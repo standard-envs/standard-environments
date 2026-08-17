@@ -126,7 +126,9 @@ import tomllib
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
+from math import ceil
 from pathlib import Path
+from random import Random
 from typing import Any
 from uuid import UUID
 
@@ -260,9 +262,16 @@ class TaskOutcome:
     #: task so an unresolvable image is attributable rather than a global count.
     images: list[str] = field(default_factory=list)
     unresolved_images: list[str] = field(default_factory=list)
+    #: True when `computed_digest` was *copied from the manifest* rather than
+    #: derived from the bytes (ticket 004). Without this flag `digest_checked`
+    #: would report every trusted task as verified -- a report claiming 480
+    #: checks when 24 ran is worse than no report at all.
+    digest_trusted: bool = False
 
     @property
     def digest_checked(self) -> bool:
+        if self.digest_trusted:
+            return False
         return self.manifest_digest is not None and self.computed_digest is not None
 
     @property
@@ -293,6 +302,10 @@ class DatasetIngestReport:
     #: -- our packer is wrong, or the manifest was written by a different
     #: Harbor than the one we pin -- and the version is what separates them.
     harbor_version: str | None = None
+    #: Whether every task's bytes were rehashed, or only a sample (ticket 004).
+    #: Reported so a summary can never imply more verification than happened.
+    verify_all: bool = False
+    sampled: int = 0
 
     def _count(self, status: str) -> int:
         return sum(1 for o in self.outcomes if o.status == status)
@@ -410,6 +423,27 @@ def dataset_content_hash(entries: Iterable[ManifestEntry]) -> str:
     return f"sha256:{outer.hexdigest()}"
 
 
+#: Spot-check sizing (SPEC 5.3d, ticket 004). The manifest is the authority for
+#: an imported corpus; recomputing every digest means reading ~168 GB of logical
+#: content to re-derive numbers Harbor already wrote. A sample is what keeps
+#: determinism requirements off the import path without trusting blindly.
+_SAMPLE_FLOOR = 10
+_SAMPLE_FRACTION = 0.05
+
+
+def select_digest_sample(count: int, *, seed: int = 0) -> frozenset[int]:
+    """Indices to recompute: `max(10, 5%)`, chosen deterministically.
+
+    Seeded so a re-run checks the *same* tasks. An unseeded sample would make a
+    passing import unreproducible -- and worse, would make a flaky mismatch look
+    like a flaky packer, which is the exact confusion ticket 001 exists to end.
+    """
+    if count <= 0:
+        return frozenset()
+    size = min(count, max(_SAMPLE_FLOOR, ceil(count * _SAMPLE_FRACTION)))
+    return frozenset(Random(seed).sample(range(count), size))
+
+
 async def ingest_dataset(
     session: AsyncSession,
     storage: ObjectStorage,
@@ -423,6 +457,8 @@ async def ingest_dataset(
     record_images: bool = True,
     extra_images: Sequence[str] = (),
     allow_digest_drift: bool = False,
+    verify_all: bool = False,
+    sample_seed: int = 0,
     on_progress: Callable[[DatasetIngestReport], None] | None = None,
 ) -> DatasetIngestReport:
     """Index every task in a Harbor dataset directory.
@@ -464,6 +500,15 @@ async def ingest_dataset(
     report.harbor_version = detect_harbor_version(root)
     selected = entries[:limit] if limit is not None else entries
     report.attempted = len(selected)
+    # Which entries get their bytes rehashed. `verify_all` restores the old
+    # behaviour for when full verification is actually wanted.
+    sample = (
+        frozenset(range(len(selected)))
+        if verify_all
+        else select_digest_sample(len(selected), seed=sample_seed)
+    )
+    report.verify_all = verify_all
+    report.sampled = len(sample)
 
     # The build context first, so every image row can point at the source that
     # produces it rather than being backfilled afterwards.
@@ -510,6 +555,7 @@ async def ingest_dataset(
             provenance=provenance,
             images=images,
             allow_digest_drift=allow_digest_drift,
+            verify_digest=(index - 1) in sample,
         )
         report.outcomes.append(outcome)
         report.bytes_stored += outcome.size_bytes
@@ -561,8 +607,18 @@ async def _ingest_one_task(
     provenance: TaskProvenance,
     images: ImageCache | None,
     allow_digest_drift: bool = False,
+    verify_digest: bool = True,
 ) -> TaskOutcome:
-    """Verify one task's digest, then index it unless we already have it."""
+    """Index one task, verifying its digest only when it is in the sample.
+
+    `verify_digest=False` takes `entry.digest` as identity. That is the default
+    import path per SPEC 5.3d: the manifest is Harbor's own output, and
+    recomputing it means reading the corpus's full logical content to re-derive
+    a number we already have.
+
+    An entry with **no** digest is always recomputed regardless -- trusting an
+    absent value is not trusting the manifest, it is inventing one.
+    """
     outcome = TaskOutcome(name=entry.qualified_name, manifest_digest=entry.digest)
     task_dir = root / entry.dir_name
     if not task_dir.is_dir():
@@ -570,12 +626,16 @@ async def _ingest_one_task(
         outcome.detail = f"no directory {task_dir}"
         return outcome
 
-    try:
-        outcome.computed_digest = harbor_content_digest(task_dir)
-    except OSError as exc:
-        outcome.status = "failed"
-        outcome.detail = f"could not hash bundle: {exc}"
-        return outcome
+    if verify_digest or entry.digest is None:
+        try:
+            outcome.computed_digest = harbor_content_digest(task_dir)
+        except OSError as exc:
+            outcome.status = "failed"
+            outcome.detail = f"could not hash bundle: {exc}"
+            return outcome
+    else:
+        outcome.computed_digest = entry.digest
+        outcome.digest_trusted = True
 
     drifted = entry.digest is not None and outcome.computed_digest != entry.digest
     if drifted and not allow_digest_drift:

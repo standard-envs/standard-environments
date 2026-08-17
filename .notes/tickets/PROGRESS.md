@@ -32,7 +32,7 @@ Order is dependency order. `003` is closed by the manifest refresh above.
 | 001 | packer determinism harness | DONE |
 | 002 | pin Harbor 0.21.0, digest conformance | DONE |
 | 003 | reconcile drifted corpus | DONE (Wave 0) |
-| 004 | trust manifest, spot-check sample | TODO |
+| 004 | trust manifest, spot-check sample | DONE |
 | 005 | **layers** — per-file CAS, shared bytes once | TODO |
 | 006 | full corpus ingest (480 rows) | TODO |
 | 007 | task visibility | TODO |

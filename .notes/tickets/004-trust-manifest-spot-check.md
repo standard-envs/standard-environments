@@ -54,3 +54,31 @@ in the sample, and the sample selection must be seeded so the test is not flaky.
   manifest digest in hand, resumption costs one indexed SELECT and no file IO at all.
 - Keep `DigestMismatchError`'s three-causes message. Under sampling, cause 1 (stale
   manifest) is the near-certain one, so the message should lead with `--verify` from 003.
+
+## Review
+
+**Acceptance met, with both numbers measured on the real 480-task corpus:**
+
+| mode | wall clock | report line |
+|---|---|---|
+| sampled (new default) | **6.8s** | `digests: sample-checked 24/480 (manifest trusted)` |
+| `--verify-all` (previous behaviour) | **65.7s** | `digests: verified 480/480 (all rehashed)` |
+
+Under the 60s bar with 53s of margin; 9.7x faster. Sample size is `max(10, 5%)` = 24 of 480.
+
+- **`digest_checked` would have lied.** Copying `entry.digest` into `computed_digest` makes
+  the existing `digest_checked` property true for every task, so a sampled run would have
+  reported 480/480 verified. Added `TaskOutcome.digest_trusted`, which that property now
+  excludes. A report claiming 480 checks when 24 ran is worse than no report — it is a false
+  statement made of true numbers.
+- **Sample selection is seeded** (`Random(seed).sample`), so a re-run checks the same tasks.
+  Unseeded, a passing import would be unreproducible and an intermittent mismatch would read
+  as a flaky packer, which is exactly the confusion ticket 001 exists to end.
+- **A missing digest is always recomputed**, per scope. Trusting an absent value is not
+  trusting the manifest, it is inventing one. Covered by
+  `test_entry_without_a_digest_is_always_recomputed`.
+- **Small datasets are unaffected**: the floor of 10 means every existing fixture corpus
+  (3-10 tasks) is still fully verified, which is why all 37 prior corpus tests pass unchanged.
+- Deferred, outside this diff: `--no-images` was needed for the timing runs because image
+  resolution shells out to docker. Not a defect; noted because the acceptance command in the
+  ticket omits it and would otherwise include docker time in the measurement.

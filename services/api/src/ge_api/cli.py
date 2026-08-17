@@ -105,6 +105,23 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     dataset.add_argument(
+        "--verify-all",
+        action="store_true",
+        help=(
+            "Rehash every task instead of a seeded sample (SPEC 5.3d). The "
+            "default trusts the manifest -- Harbor's own output -- and spot-"
+            "checks max(10, 5%%) of entries, because recomputing all of them "
+            "means reading the corpus's full logical content to re-derive "
+            "numbers we already have."
+        ),
+    )
+    dataset.add_argument(
+        "--sample-seed",
+        type=int,
+        default=0,
+        help="Seed for spot-check selection. Fixed so a re-run checks the same tasks.",
+    )
+    dataset.add_argument(
         "--no-images",
         action="store_true",
         help=(
@@ -178,6 +195,8 @@ async def _run_dataset(args: argparse.Namespace) -> int:
                 commit_every=None if args.dry_run else args.commit_every,
                 record_images=not args.no_images,
                 allow_digest_drift=args.allow_digest_drift,
+                verify_all=args.verify_all,
+                sample_seed=args.sample_seed,
                 extra_images=args.extra_image,
             )
         except DigestMismatchError as exc:
@@ -212,10 +231,24 @@ def _print_dataset_report(report: DatasetIngestReport) -> None:
     print(f"manifest tasks     {report.manifest_task_count}")
     suffix = "  (dry run)" if report.dry_run else ""
     print(f"attempted          {report.attempted}{suffix}")
-    print(
-        f"DIGEST MATCH       {report.digest_matched}/{report.digest_checked}"
-        + (f"  ({rate:.2%})" if rate is not None else "  (none comparable)")
-    )
+    # Says which mode ran, so the line can never imply more verification than
+    # happened -- "digests: 480/480" after a sampled run would be a lie told by
+    # a true number.
+    if report.verify_all:
+        print(
+            f"digests: verified {report.digest_matched}/{report.digest_checked} "
+            "(all rehashed)"
+        )
+    else:
+        print(
+            f"digests: sample-checked {report.digest_checked}/{report.attempted} "
+            "(manifest trusted)"
+        )
+    if report.digest_checked and rate is not None and rate < 1.0:
+        print(
+            f"  MISMATCHES       {report.digest_checked - report.digest_matched}"
+            f" of {report.digest_checked} sampled"
+        )
     print(f"ingested           {report.ingested}")
     if report.ingested_drifted:
         print(

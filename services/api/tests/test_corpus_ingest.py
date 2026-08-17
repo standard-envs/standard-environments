@@ -1169,3 +1169,111 @@ async def test_allowed_drift_indexes_under_the_computed_digest(
     # manifest value -- storing the latter would make the index a lie.
     assert task.digest == harbor_content_digest(root / "alpha")
     assert task.digest != "sha256:" + "0" * 64
+
+
+# --- sampled digest verification (ticket 004) ------------------------------
+#
+# SPEC 5.3d: the manifest is Harbor's own output and is the authority for an
+# imported corpus. Recomputing every digest means reading the corpus's full
+# logical content -- ~168 GB for apex once hardlinks expand -- to re-derive
+# numbers we already have. A seeded sample keeps determinism requirements off
+# the import path without trusting blindly.
+
+
+def test_sample_is_seeded_and_sized() -> None:
+    from ge_api.services.ingest import select_digest_sample
+
+    # Floor of 10 dominates below 200 entries; 5% above it.
+    assert len(select_digest_sample(3)) == 3
+    assert len(select_digest_sample(100)) == 10
+    assert len(select_digest_sample(480)) == 24
+    assert select_digest_sample(0) == frozenset()
+
+    # Seeded: a re-run checks the same tasks. Unseeded, a passing import would
+    # be unreproducible and an intermittent mismatch would look like a flaky
+    # packer -- the exact confusion ticket 001 exists to end.
+    assert select_digest_sample(480) == select_digest_sample(480)
+    assert select_digest_sample(480, seed=1) != select_digest_sample(480)
+
+
+async def test_sampled_mismatch_aborts_the_run(
+    session, bundle_storage, tmp_path: Path
+) -> None:
+    """A manifest right for 9 of 10 and wrong for the tenth must abort.
+
+    Not skip the one task: a sampled mismatch is evidence about the *manifest*,
+    so continuing would write nine rows keyed to digests nothing corroborated.
+    """
+    names = [f"task{i:02d}" for i in range(10)]
+    # Every entry is in the sample at this size (floor of 10), so the corrupt
+    # one is certain to be drawn -- the test asserts the abort, not the odds.
+    root = write_dataset(tmp_path / "corpus", names, corrupt={"task07"})
+
+    with pytest.raises(DigestMismatchError):
+        await ingest_dataset(session, bundle_storage, ADMIN, root, dry_run=True)
+
+
+async def test_unsampled_tasks_are_trusted_not_rehashed(
+    session, bundle_storage, tmp_path: Path
+) -> None:
+    """Outside the sample the manifest digest is taken as identity.
+
+    The report must say so: `digest_checked` counts only tasks whose bytes were
+    actually read, so a summary can never imply more verification than happened.
+    """
+    names = [f"task{i:02d}" for i in range(30)]
+    root = write_dataset(tmp_path / "corpus", names)
+
+    report = await ingest_dataset(session, bundle_storage, ADMIN, root, dry_run=True)
+
+    assert report.sampled == 10, "max(10, 5% of 30) is 10"
+    assert report.digest_checked == 10, "only sampled tasks are rehashed"
+    assert report.digest_matched == 10
+    assert report.attempted == 30
+    trusted = [o for o in report.outcomes if o.digest_trusted]
+    assert len(trusted) == 20
+    # A trusted digest is still the task's identity -- it is just not evidence.
+    assert all(o.computed_digest == o.manifest_digest for o in trusted)
+
+
+async def test_verify_all_restores_full_rehashing(
+    session, bundle_storage, tmp_path: Path
+) -> None:
+    names = [f"task{i:02d}" for i in range(30)]
+    root = write_dataset(tmp_path / "corpus", names)
+
+    report = await ingest_dataset(
+        session, bundle_storage, ADMIN, root, dry_run=True, verify_all=True
+    )
+
+    assert report.verify_all is True
+    assert report.digest_checked == 30
+    assert not any(o.digest_trusted for o in report.outcomes)
+
+
+async def test_entry_without_a_digest_is_always_recomputed(
+    session, bundle_storage, tmp_path: Path
+) -> None:
+    """Trusting an absent value is not trusting the manifest, it is inventing one."""
+    names = [f"task{i:02d}" for i in range(30)]
+    root = write_dataset(tmp_path / "corpus", names)
+    manifest = root / "dataset.toml"
+    # Strip the digest from one entry that the sample would not have drawn.
+    lines = manifest.read_text().splitlines()
+    out, drop_next_digest = [], False
+    for line in lines:
+        if line == 'name = "apex-agents/task29"':
+            drop_next_digest = True
+            out.append(line)
+            continue
+        if drop_next_digest and line.startswith("digest = "):
+            drop_next_digest = False
+            continue
+        out.append(line)
+    manifest.write_text("\n".join(out))
+
+    report = await ingest_dataset(session, bundle_storage, ADMIN, root, dry_run=True)
+
+    stripped = next(o for o in report.outcomes if o.name.endswith("task29"))
+    assert stripped.digest_trusted is False
+    assert stripped.computed_digest is not None
