@@ -62,6 +62,8 @@ judge**, so the exit criterion needs a working credential either way.
 - Note: `gpt-4.1` and `gpt-4o` are verified broken (rewardkit always sends `reasoning_effort`).
 
 ### D6 — Does `visibility` replace the state-based rule or AND with it? [schema Q7.1]
+
+**RESOLVED [SPEC §11 R1].** Principal: tasks are visible to others only if the author chooses to share or collaborate. Visibility ANDs with state; the 294 existing rows backfill to private.
 Highest-stakes question in the schema cluster. Today what a user sees is derived from task
 state. 007 adds an explicit visibility column. If it replaces the old rule, previously-hidden
 tasks may become visible; if it ANDs, some tasks become unreachable.
@@ -70,6 +72,8 @@ tasks may become visible; if it ANDs, some tasks become unreachable.
   by default, per CLAUDE.md rule 5.
 
 ### D7 — After the manifest refresh, 480 or 724 task rows? [corpus 3c, 6a]
+
+**RESOLVED [SPEC §11 R3].** Principal: "the tasks are also safe to reimport to the db.. 480 total". Truncate and re-ingest to 480 clean rows, after the manifest refresh.
 Refreshing `dataset.toml` makes the existing 294 rows unreachable by name. Ingesting all 480
 on top gives 724 rows, of which 244 are superseded versions of the pre-refresh corpus.
 
@@ -88,6 +92,8 @@ whose credential source is unknown.
   as ineligible, so the safe answer is the default.
 
 ### D9 — Where do MCP components come from? [images Q2, Q3]
+
+**RESOLVED IN PART [SPEC §11 R4].** Principal: MCPs are chosen from a selector or added by GitHub address, and the image builds them dynamically. Still open: the component *descriptor format* and what pins a version.
 There is no source today: `catalog/` is empty, and nothing defines what an MCP component *is*.
 018 cannot build an image from a selection until something can be selected. This is the real
 new design work in the wave and it is now P1 per your rescope.
@@ -120,6 +126,8 @@ good isolation, but at ~71 GB each that is a real disk bill.
   path via `GE_DATA_DIR` so the 71 GB is not multiplied.
 
 ### D13 — Can a contributed component stay private, or does reuse require review? [p2 203]
+
+**RESOLVED [SPEC §11 R2].** Principal: a component clears the security mechanism, then the author chooses community or private. Option A - the private tier exists.
 Surfaced on the way out by the P1/P2 reconciliation, and deliberately not settled by either
 wave. §8.4h says components use "the same visibility model" as tasks, but D17's task states
 (`private | shared | collaborative | rfq_submitted | benchmark | listed`) do not map onto a
