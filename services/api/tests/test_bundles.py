@@ -375,3 +375,100 @@ async def test_idempotency_keys_on_the_harbor_digest(
 
     assert second.created is False
     assert second.task.task_id == first.task.task_id
+
+
+# --- packer determinism (ticket 001) --------------------------------------
+#
+# Two ingests 31 minutes apart produced different digests for the same 50 tasks
+# and the packer was the first suspect. It was innocent -- the corpus moved
+# under a stale manifest -- but nothing in the suite *proved* it, so the same
+# ambiguity would have cost the same investigation next time. These tests make
+# stability an assertion rather than a belief.
+
+
+def _tree(root: Path) -> Path:
+    """A bundle with a nested directory, so ordering has something to sort."""
+    write_bundle(root)
+    (root / "steps").mkdir(exist_ok=True)
+    (root / "steps" / "b.txt").write_text("second\n")
+    (root / "steps" / "a.txt").write_text("first\n")
+    return root
+
+
+def test_harbor_digest_is_stable_across_repeated_hashing(tmp_path: Path) -> None:
+    root = _tree(tmp_path / "bundle")
+    assert harbor_content_digest(root) == harbor_content_digest(root)
+
+
+def test_harbor_digest_ignores_mtime_mode_and_path(tmp_path: Path) -> None:
+    """Identical content at a different path, age, and umask is the same task.
+
+    The digest is over `relpath\\0filehash` pairs, so none of these may leak in.
+    If one did, a bundle would change identity by being copied -- and every
+    version row downstream would be a lie about what changed.
+    """
+    first = _tree(tmp_path / "first")
+    second = _tree(tmp_path / "somewhere" / "deeper" / "second")
+
+    for path in sorted(second.rglob("*")):
+        if path.is_file():
+            os.utime(path, (1_600_000_000, 1_600_000_000))
+            path.chmod(0o600)
+
+    assert harbor_content_digest(first) == harbor_content_digest(second)
+    assert archive_dir(first) == archive_dir(second)
+
+
+def test_harbor_digest_ignores_hardlink_aliasing(tmp_path: Path) -> None:
+    """A hardlinked duplicate inside one bundle is content, not a link.
+
+    Real branch, not a hypothetical: the apex corpus hardlinks shared world
+    files, and `tarfile.gettarinfo` emits LNKTYPE for a repeat inode. The
+    *digest* hashes bytes per relpath and must not care.
+    """
+    plain = _tree(tmp_path / "plain")
+    (plain / "steps" / "copy.txt").write_text("first\n")
+
+    linked = _tree(tmp_path / "linked")
+    os.link(linked / "steps" / "a.txt", linked / "steps" / "copy.txt")
+
+    assert harbor_content_digest(plain) == harbor_content_digest(linked)
+
+
+def test_transient_artifacts_do_not_change_the_digest(tmp_path: Path) -> None:
+    """`__pycache__` is ignored by default -- inside a hashed directory.
+
+    Placement matters and is the subtler half of this: only `task.toml`,
+    `instruction.md`, `README.md` and the `environment/ tests/ solution/ steps/`
+    trees contribute at all (`bundles.py:101-102`). A `__pycache__` at the
+    bundle *root* is outside the hashed set entirely and would pass this test
+    for the wrong reason, proving nothing about the ignore rules.
+    """
+    root = _tree(tmp_path / "bundle")
+    before = harbor_content_digest(root)
+
+    (root / "steps" / "__pycache__").mkdir()
+    (root / "steps" / "__pycache__" / "x.pyc").write_bytes(b"\x00transient")
+
+    assert harbor_content_digest(root) == before
+
+
+def test_gitignore_replaces_default_ignores(tmp_path: Path) -> None:
+    """A bundle's own .gitignore *replaces* Harbor's defaults, never extends them.
+
+    So a bundle shipping a .gitignore that does not list `__pycache__` gets its
+    bytecode hashed into its identity. That is live behaviour today
+    (`bundles.py:127-133`), and it is exactly the kind of asymmetry that reads
+    as a non-deterministic packer when it surfaces months later. Asserted here
+    so it is a documented rule rather than a surprise.
+    """
+    root = _tree(tmp_path / "bundle")
+    (root / ".gitignore").write_text("*.log\n")
+    before = harbor_content_digest(root)
+
+    (root / "steps" / "__pycache__").mkdir()
+    (root / "steps" / "__pycache__" / "x.pyc").write_bytes(b"\x00transient")
+
+    assert harbor_content_digest(root) != before, (
+        "a .gitignore that omits __pycache__ must let it into the digest"
+    )

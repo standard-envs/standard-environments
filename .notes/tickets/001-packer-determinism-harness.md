@@ -67,3 +67,15 @@ must print `stable: sha256:0bee8533c1334bbbc2a1598ee1f49f8be72a7811d1ec5624c1e12
 - The `.gitignore`-replaces-defaults behaviour is `bundles.py:127-133`: a bundle carrying its
   own `.gitignore` loses `_DEFAULT_IGNORES` entirely. No apex task has one today
   (verified), so it is latent, not active.
+
+## Review
+
+- **Ticket defect found by the failing test, corrected.** The scope said a bundle shipping a
+  `.gitignore` that omits `__pycache__` gets its bytecode hashed. True, but only *inside a
+  hashed directory*: `collect_hashed_files` restricts to three root files and the
+  `environment/ tests/ solution/ steps/` trees (`bundles.py:101-102`) **before** the ignore
+  spec is applied. Written as specified, the test placed `__pycache__` at the bundle root,
+  where it is outside the hashed set entirely — it would have passed for the wrong reason and
+  asserted nothing about the ignore rules. Both tests now place the artifact under `steps/`.
+- Path-scoping happens before ignore filtering. Worth stating in the module docstring; not
+  done here because it widens the diff beyond this ticket (deferred, low priority).

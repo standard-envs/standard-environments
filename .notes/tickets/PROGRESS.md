@@ -29,7 +29,7 @@ Order is dependency order. `003` is closed by the manifest refresh above.
 
 | id | title | status |
 |---|---|---|
-| 001 | packer determinism harness | TODO |
+| 001 | packer determinism harness | DONE |
 | 002 | pin Harbor 0.21.0, digest conformance | TODO |
 | 003 | reconcile drifted corpus | DONE (Wave 0) |
 | 004 | trust manifest, spot-check sample | TODO |
