@@ -41,9 +41,19 @@ In:
   403 guarantees a support thread.
 - Eligibility is a property of the **delivery target**, not of submission in general: §5.3c
   permits BYO for self-testing and authoring iteration, which is the whole point of D14. So
-  a draft submission for ordinary review passes; an RFQ submission (`rfq_id` is not null) and
-  a benchmark promotion require platform-metered provenance. Encode that distinction rather
-  than blanket-refusing, or the onboarding lever this wave is built on stops working.
+  a submission for ordinary review passes; one bound for an RFQ or a benchmark requires
+  platform-metered provenance. Encode that distinction rather than blanket-refusing, or the
+  onboarding lever this wave is built on stops working.
+- **The target is declared, not inferred.** P2's 202 supplies an explicit submission target
+  (`review_only | rfq | catalog`) and this ticket consumes it. Do not branch on
+  `rfq_id IS NOT NULL` — a task can be submitted `review_only`, accepted, and promoted later,
+  so the presence of an RFQ id at submission time answers a narrower question than the rule
+  asks. If 202 has not landed when this starts, add the column here with the same three
+  values and hand it over rather than inventing a second vocabulary.
+- **This is the first of three enforcement points, not the only one.** P2 owns the other two:
+  204 re-checks at RFQ acceptance and 210 at benchmark suite composition. The check itself
+  must therefore be a reusable function taking (task version, target) — a private branch
+  inside `open_submission` would force two waves to reimplement the rule and drift on it.
 - A re-validation path: a contributor told "this needs a platform-metered run" gets an action
   that re-runs the gate on the platform tier rather than a dead end.
 - Reporting: `GET /tasks/{id}` surfaces the task version's credential provenance, so a
@@ -62,12 +72,16 @@ uv run pytest services/api/tests/test_review_pipeline.py -q -k credential
 ```
 passes, including:
 - `test_byo_trial_blocks_rfq_submission` — a task whose gate trials carry
-  `byo_subscription` is refused on `POST /review/submissions` with `rfq_id` set, with a
+  `byo_subscription` is refused on `POST /review/submissions` with target `rfq`, with a
   message naming the tier and the remedy.
-- `test_byo_trial_allows_ordinary_submission` — the same task submits fine without an
-  `rfq_id`. This is the test that keeps D14's onboarding property alive; if it ever gets
+- `test_byo_trial_allows_review_only_submission` — the same task submits fine at target
+  `review_only`. This is the test that keeps D14's onboarding property alive; if it ever gets
   "fixed" to fail, D14 has been undone.
-- `test_platform_trial_passes_both`.
+- `test_platform_trial_passes_every_target`.
+- `test_the_rule_is_callable_outside_open_submission` — the eligibility function is invoked
+  directly with (task version, target) and returns the same verdict the route does. P2's 204
+  and 210 call it at acceptance and at suite composition; a rule reachable only through the
+  submission route would be reimplemented there.
 - `test_missing_provenance_is_refused_not_assumed` — a trial with `credential_source` NULL
   does not default to `platform`. An unknown tier is a refusal, because the failure mode of
   guessing wrong here is selling work produced on someone's personal quota.
@@ -105,7 +119,14 @@ is no relation in §7.1 linking the two, and `submissions` has no trial column t
 sentence cannot be implemented as written without inventing that relation, which this ticket
 does. It should be written back into §7.1.
 
-Second, smaller: §5.3c says `byo_*` is ineligible for "delivery or benchmark inclusion", but
-§8.3's benchmark promotion is a *review outcome* (§7.1 visibility rules), not a submission.
-So the same rule needs a second enforcement point at promotion that this ticket cannot build,
-because promotion has no code yet. Recorded here so it is not lost when it does.
+Second: **"checked at submission" reads as sufficient and is not.** §5.3c says `byo_*` is
+ineligible for "delivery or benchmark inclusion", but §8.3's benchmark promotion is a *review
+outcome* (§7.1 visibility rules), not a submission — so a task can be submitted `review_only`
+on a BYO credential, legitimately accepted, and promoted to a benchmark later without ever
+passing the check again. One enforcement point cannot cover that, and the spec sentence
+implies it can.
+
+Owned across two waves as of the P2 reconciliation: this ticket enforces at submission, P2's
+204 re-checks at RFQ acceptance, and P2's 210 re-checks at suite composition. That is why the
+rule ships as a reusable function rather than a branch inside `open_submission`. §5.3c should
+be amended to name all three points.

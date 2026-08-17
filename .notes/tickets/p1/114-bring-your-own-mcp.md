@@ -68,6 +68,13 @@ Not in:
   stay unwritten by this ticket, `scope = 'catalog'` is never set by it, and no contributor-
   supplied binary is ever promoted. The constraint that enforces the last part is already in
   the schema.
+- **The `scope = 'catalog'` write path.** `mcp_intake` has two writers across two waves and
+  the split is by scope, not by table: this ticket owns `task_scoped` (and the private
+  cross-task state it adds), P2's 203 owns the promotion *submission* into `scope = 'catalog'`
+  as one of the four component kinds it publishes, and P3 owns the review-decision columns and
+  the signed rebuild. Neither wave adds a constraint to this table without telling the other —
+  `approved_intake_has_signed_image` and the `(repo_url, source_commit, scope)` unique key are
+  the shared invariants, and both already exist.
 - The in-platform dev container for building an MCP server interactively (§8.4h step 1 —
   clone into a dev container on the task's base image, hot-reload, exercise tools). That is
   the same ringfenced-container machinery as D22's agent-assisted authoring, which §8.4j

@@ -62,6 +62,37 @@ impossible to approve an intake without an image we rebuilt ourselves. 114's acc
 includes a test asserting the P1 path never sets a review state beyond `task_scoped`, so a
 later ticket cannot widen it by accident.
 
+`mcp_intake` therefore has writers in three waves, split by scope rather than by table: **114
+owns `task_scoped`**, **P2's 203 owns the promotion submission into `catalog`** (as one of the
+four component kinds its publish flow covers), and **P3 owns the review-decision columns and
+the signed rebuild**. The shared invariants are `approved_intake_has_signed_image` and the
+`(repo_url, source_commit, scope)` unique key; both already exist and neither wave changes
+this table's constraints without telling the other.
+
+## Seams with the P2 wave
+
+Reconciled with `../p2/` directly. Recorded here because each of these is a place two waves
+could have built the same thing twice, and one where nobody builds it at all.
+
+| Seam | Owner | Consumers |
+|---|---|---|
+| Diagnostics store + `diagnostics/<digest>.json` export shape | **110** | P2 207 (delivery package), 210 (suite composition). P2's original 208 duplicated it and is retired. |
+| Per-criterion judge results keyed by rewardkit criterion id | **106** | P2 218 (GT capture + calibration) — calibration cannot join `gt_grades` against `trial_rewards`, which is per-dimension only |
+| Credential vault, `SecretStore`, shape-based scrubber | **101** | P2 215 (agent-IDE sandbox), which proves the boundary rather than re-implementing it |
+| Agent roster derived from credentials | **102** | P2 216 (agent-IDE sessions), filtered to sandbox-capable agents |
+| Bundle draft write path | **108** | P2 216 commits authored bundles through it |
+| Live ATIF stream | **105** | P2 216 reuses the transport where it fits. A PTY is not an ATIF stream — the viewers stay separate, correctly |
+| `credential_source` eligibility rule | **103** (function) | P2 202 declares the target, 204 and 210 re-check |
+| `mcp_intake` by scope | **114** (`task_scoped`) | P2 203 (`catalog` submission), P3 (review decision) |
+
+**Unowned, and it should not stay that way: projects + module layout config.** §9 lists it in
+P1's scope and neither wave claims it. Layouts are still hardcoded in
+`web/src/data/layouts.ts`, whose own docstring says they belong to a server-side `projects`
+service — "the ~10% of the dead world object that survives" (§7). It does not block this
+wave: the workbench and trial views work against the hardcoded layouts, so authoring is
+unaffected. It does block P2's 213/214, which build screens on top of it. Flagged for the
+team lead rather than absorbed here, since this wave is already three tickets over its target.
+
 ## Definition of done — applies to every ticket
 
 Unchanged from P0. Reproduced so nobody has to open two files:
@@ -215,11 +246,15 @@ of how much they cost.
    the credential in plaintext outside the container" is not achievable as written — our API
    receives it and our worker composes the child env. The implementable property is *never
    persisted in plaintext and never logged*. Also no OAuth expiry or refresh story.
-6. **`credential_source` is a check with no subject** (103). §5.3c says the `byo_*` rule is
-   "checked at submission", but a submission references a task version and §7.1 defines no
-   relation from a submission to the trials that validated it. The relation is invented in
-   103 and should be written back. Separately, benchmark promotion is a review outcome rather
-   than a submission, so the same rule needs a second enforcement point that has no code yet.
+6. **`credential_source` is a check with no subject, and "at submission" is not sufficient**
+   (103). §5.3c says the `byo_*` rule is "checked at submission", but a submission references
+   a task version and §7.1 defines no relation from a submission to the trials that validated
+   it — that relation is invented in 103. Worse, a task can be submitted `review_only` on a
+   BYO credential, legitimately accepted, and promoted to a benchmark later without passing
+   the check again, because promotion is a review outcome rather than a submission. The rule
+   needs three enforcement points; §5.3c names one. Now owned across waves — 103 at
+   submission, P2's 204 at RFQ acceptance, P2's 210 at suite composition — which is why 103
+   ships it as a reusable function rather than a branch inside `open_submission`.
 7. **No generation rules for a task's environment stanzas** (113). §5.3 says selection writes
    the MCP entries and install lines and §5.3f says the workbench generates `task.toml` from
    the five-verb contract, but nothing defines how two apps' collect steps compose into the
