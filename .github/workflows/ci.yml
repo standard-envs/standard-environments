@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        # Matches the local native install. The suite asserts native enums,
+        # generated columns, partial indexes, NULLS NOT DISTINCT, append-only
+        # triggers, and FOR UPDATE SKIP LOCKED -- none of which exist in SQLite.
+        # A suite that passes on SQLite proves nothing about this schema.
+        image: postgres:18
+        env:
+          POSTGRES_USER: ge
+          POSTGRES_PASSWORD: ge
+          POSTGRES_DB: ge_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready --health-interval 10s
+          --health-timeout 5s --health-retries 5
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - run: uv sync --all-packages
+
+      # Docker-dependent suites (tickets 012, 015, 018) need a multi-gigabyte
+      # image and are deselected here. The deselection is printed rather than
+      # silent: a Docker test quietly skipped in CI is how an exit criterion
+      # stays broken for a week.
+      - name: Test
+        env:
+          GE_API_TEST_DATABASE_URL: postgresql+asyncpg://ge:ge@localhost:5432/ge_test
+        run: |
+          echo "::notice::Docker-marked suites are not run in CI -- run 'make test-docker' locally"
+          uv run pytest packages services cli -q -m "not docker"
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - run: uv sync --all-packages
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .

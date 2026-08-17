@@ -1,7 +1,8 @@
 """Value checks against the workbook the agent was asked to produce."""
 
-import ge_criteria  # noqa: F401 -- registers ge-criteria into rewardkit
 import rewardkit as rk
+
+import ge_criteria  # noqa: F401 -- registers ge-criteria into rewardkit
 
 # A built-in and a ge-criteria check side by side: they compose identically.
 rk.file_exists("book.xlsx", weight=1.0)

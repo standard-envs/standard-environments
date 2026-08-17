@@ -507,9 +507,7 @@ async def test_job_and_trials_land_with_promoted_stats(
     digest = await session.scalar(sa.select(Task.digest))
 
     job_dir = write_job(tmp_path / "job")
-    write_trial(
-        job_dir, trial_name="alpha__aaa", task_name="alpha", task_digest=digest
-    )
+    write_trial(job_dir, trial_name="alpha__aaa", task_name="alpha", task_digest=digest)
 
     report = await ingest_job(session, bundle_storage, ADMIN, job_dir)
 
@@ -594,9 +592,7 @@ async def test_ingesting_a_job_before_its_dataset_resolves_on_the_re_run(
     digest = harbor_content_digest(root / "alpha")
 
     job_dir = write_job(tmp_path / "job")
-    write_trial(
-        job_dir, trial_name="alpha__aaa", task_name="alpha", task_digest=digest
-    )
+    write_trial(job_dir, trial_name="alpha__aaa", task_name="alpha", task_digest=digest)
 
     early = await ingest_job(session, bundle_storage, ADMIN, job_dir)
     assert early.tasks_resolved == 0
@@ -723,9 +719,7 @@ async def test_incomplete_trials_are_skipped_not_invented(
     """
     digest = "sha256:" + "b" * 64
     job_dir = write_job(tmp_path / "job", finished=False, n_running=2)
-    write_trial(
-        job_dir, trial_name="done__aaa", task_name="alpha", task_digest=digest
-    )
+    write_trial(job_dir, trial_name="done__aaa", task_name="alpha", task_digest=digest)
     write_trial(
         job_dir,
         trial_name="running__bbb",
@@ -775,9 +769,7 @@ async def test_a_completed_trial_appears_on_the_next_run(
 
     assert (await ingest_job(session, bundle_storage, ADMIN, job_dir)).incomplete == 1
 
-    write_trial(
-        job_dir, trial_name="late__aaa", task_name="alpha", task_digest=digest
-    )
+    write_trial(job_dir, trial_name="late__aaa", task_name="alpha", task_digest=digest)
     second = await ingest_job(session, bundle_storage, ADMIN, job_dir)
 
     assert second.ingested == 1
@@ -1063,9 +1055,12 @@ async def test_extra_images_record_what_no_task_declares(
     assert references == ["apex-agents-env:0.2.0", "apex-agents-grader:0.2.0"]
     # The grader is recorded but linked to no task, which is the truth: it is
     # built from each task's own tests/, not declared by any of them.
-    assert await session.scalar(
-        sa.select(sa.func.count()).select_from(TaskEnvironmentImage)
-    ) == 1
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count()).select_from(TaskEnvironmentImage)
+        )
+        == 1
+    )
 
 
 async def test_images_are_linked_on_a_re_run_for_already_indexed_tasks(
@@ -1078,21 +1073,25 @@ async def test_images_are_linked_on_a_re_run_for_already_indexed_tasks(
     them as already done.
     """
     root = write_dataset(tmp_path / "ds", ["alpha"])
-    await ingest_dataset(
-        session, bundle_storage, ADMIN, root, record_images=False
+    await ingest_dataset(session, bundle_storage, ADMIN, root, record_images=False)
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count()).select_from(TaskEnvironmentImage)
+        )
+        == 0
     )
-    assert await session.scalar(
-        sa.select(sa.func.count()).select_from(TaskEnvironmentImage)
-    ) == 0
 
     monkeypatch.setattr("ge_api.services.ingest.resolve_image", fake_resolver())
     second = await ingest_dataset(session, bundle_storage, ADMIN, root)
 
     assert second.already_indexed == 1
     assert second.ingested == 0
-    assert await session.scalar(
-        sa.select(sa.func.count()).select_from(TaskEnvironmentImage)
-    ) == 1
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count()).select_from(TaskEnvironmentImage)
+        )
+        == 1
+    )
 
 
 async def test_the_same_tag_resolving_to_new_bytes_is_a_new_row(

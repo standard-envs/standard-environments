@@ -23,7 +23,7 @@ import shutil
 import zipfile
 from collections.abc import Iterable
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
@@ -59,7 +59,7 @@ FILE_OUTPUTS = {
 }
 
 
-class WorldSource(str, Enum):
+class WorldSource(StrEnum):
     EMBED = "embed"
     IMAGE = "image"
 

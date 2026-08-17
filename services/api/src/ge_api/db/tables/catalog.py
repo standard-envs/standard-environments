@@ -452,6 +452,4 @@ class TaskEnvironmentImage(Base):
     #: "agent" | "verifier". Free text rather than an enum: Harbor may grow a
     #: third phase, and a migration to record one is a poor trade against a
     #: string this table never branches on.
-    role: Mapped[str] = mapped_column(
-        sa.Text, primary_key=True, server_default="agent"
-    )
+    role: Mapped[str] = mapped_column(sa.Text, primary_key=True, server_default="agent")

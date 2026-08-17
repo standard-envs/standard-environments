@@ -470,7 +470,9 @@ async def ingest_dataset(
     images: ImageCache | None = None
     if record_images:
         component = (
-            None if dry_run else await _ingest_build_context(
+            None
+            if dry_run
+            else await _ingest_build_context(
                 session, storage, principal, root, dataset, report
             )
         )
@@ -499,8 +501,14 @@ async def ingest_dataset(
 
     for index, entry in enumerate(selected, start=1):
         outcome = await _ingest_one_task(
-            session, storage, principal, root, entry, dry_run=dry_run,
-            provenance=provenance, images=images,
+            session,
+            storage,
+            principal,
+            root,
+            entry,
+            dry_run=dry_run,
+            provenance=provenance,
+            images=images,
             allow_digest_drift=allow_digest_drift,
         )
         report.outcomes.append(outcome)
@@ -592,7 +600,6 @@ async def _ingest_one_task(
         # a no-op. Interning is idempotent, so doing this twice is free.
         await _link_images(session, existing, task_dir, images, outcome)
         return outcome
-
 
     if dry_run:
         outcome.status = "verified"
@@ -882,9 +889,7 @@ async def _link_images(
         )
         if exists is None:
             session.add(
-                TaskEnvironmentImage(
-                    task_id=task_id, image_id=row.image_id, role=role
-                )
+                TaskEnvironmentImage(task_id=task_id, image_id=row.image_id, role=role)
             )
     await session.flush()
 
@@ -1084,9 +1089,7 @@ async def ingest_job(
 
     # Their reader, not ours -- it merges each trial's `lock.json` digest in as
     # `_lock_task_digest`, which is the join key, and skips unreadable files.
-    payloads = {
-        str(p.get("trial_name") or ""): p for p in read_trial_results(job_dir)
-    }
+    payloads = {str(p.get("trial_name") or ""): p for p in read_trial_results(job_dir)}
     selected = trial_dirs[:limit] if limit is not None else trial_dirs
 
     for trial_dir in selected:
@@ -1115,9 +1118,7 @@ async def ingest_job(
 
     # `trial_results` is set explicitly so `--limit` means something here too;
     # left absent, `ingest_job_result` reads the whole directory itself.
-    ingestable = [
-        payloads[d.name] for d in selected if d.name in payloads
-    ]
+    ingestable = [payloads[d.name] for d in selected if d.name in payloads]
     summary = await ingest_job_result(
         session,
         submission.job_id,

@@ -80,7 +80,7 @@ weight = 1.0
 
 
 def write_manifest(root: Path, names: list[str]) -> None:
-    body = ['[dataset]', 'name = "apex-agents/apex-agents"', 'version = "1.0.0"', ""]
+    body = ["[dataset]", 'name = "apex-agents/apex-agents"', 'version = "1.0.0"', ""]
     for name in names:
         body += [
             "[[tasks]]",
