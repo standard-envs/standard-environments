@@ -24,7 +24,9 @@ import asyncio
 import gzip
 import hashlib
 import io
+import json
 import os
+import shutil
 import tarfile
 import tempfile
 from collections.abc import AsyncIterator
@@ -93,6 +95,24 @@ class _HashingWriter:
         tb: TracebackType | None,
     ) -> None:
         self._handle.close()
+
+
+
+_LAYER_MANIFEST_VERSION = 2
+
+
+def _sha256_file(path: Path) -> str:
+    """`sha256:<hex>` of one file, read in chunks.
+
+    Chunked because bundle payloads are not all small text -- the apex corpus
+    carries 400 MB recordings inside `environment/filesystem/` -- and sha256
+    over chunks is the same number as over the whole buffer.
+    """
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        while chunk := handle.read(1024 * 1024):
+            digest.update(chunk)
+    return f"{_ALGO}:{digest.hexdigest()}"
 
 
 class LocalFileStorage:
@@ -250,6 +270,104 @@ class LocalFileStorage:
 
     # -- reads -----------------------------------------------------------
 
+    # --- layers (SPEC 12, D23, ticket 005) --------------------------------
+
+    def _put_layered_sync(self, source: Path) -> StoredObject:
+        """Store a directory as per-file blobs plus a manifest.
+
+        Each distinct file lands once under its own sha256; a task that shares
+        world content with 400 others contributes those bytes zero additional
+        times. The returned digest addresses the *manifest*, so a task still has
+        one identity and `archive_digest` stays meaningful (it just names a
+        manifest rather than a tarball).
+
+        Files are hardlinked into the store where the filesystem allows it and
+        copied otherwise. Hardlinking is not an optimisation here so much as the
+        difference between an import that reads 156 GB and one that reads 11 --
+        but it is attempted, never required, because a store on another device
+        is a normal configuration and not an error.
+        """
+        source = Path(source).resolve()
+        if not source.is_dir():
+            raise NotADirectoryError(source)
+
+        entries: list[dict[str, object]] = []
+        stored_bytes = 0
+        for path in sorted(source.rglob("*"), key=lambda p: p.as_posix()):
+            if path.is_symlink() or not (path.is_file() or path.is_dir()):
+                continue
+            rel = path.relative_to(source).as_posix()
+            if path.is_dir():
+                entries.append({"path": rel, "dir": True})
+                continue
+            digest = _sha256_file(path)
+            target = self._path_for(digest)
+            if not target.exists():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    os.link(path, target)
+                except OSError:
+                    # Cross-device, or a filesystem without hardlinks. Copying
+                    # is correct and merely slower; failing here would make the
+                    # store's location a correctness question.
+                    shutil.copyfile(path, target)
+                stored_bytes += path.stat().st_size
+            entries.append(
+                {"path": rel, "digest": digest, "size": path.stat().st_size}
+            )
+
+        manifest = json.dumps(
+            {"version": _LAYER_MANIFEST_VERSION, "entries": entries},
+            separators=(",", ":"),
+            sort_keys=True,
+        ).encode()
+        manifest_digest = f"{_ALGO}:{hashlib.sha256(manifest).hexdigest()}"
+        manifest_path = self._path_for(manifest_digest)
+        if not manifest_path.exists():
+            manifest_path.parent.mkdir(parents=True, exist_ok=True)
+            manifest_path.write_bytes(manifest)
+        return StoredObject(
+            digest=manifest_digest,
+            size_bytes=stored_bytes,
+            content_type="application/vnd.ge.layer-manifest+json",
+        )
+
+    async def put_dir_layered(self, source: Path) -> StoredObject:
+        """Async wrapper. `size_bytes` is bytes *newly* stored, not bundle size.
+
+        That distinction is the whole point of the ticket: the second task
+        sharing a world reports near zero, and summing the field across an
+        import gives the store's real growth rather than the corpus's logical
+        size.
+        """
+        return await asyncio.to_thread(self._put_layered_sync, source)
+
+    def _materialise_sync(self, digest: str, target: Path) -> None:
+        """Rebuild a directory from its layer manifest."""
+        manifest = json.loads(self._get_bytes_sync(digest))
+        version = manifest.get("version")
+        if version != _LAYER_MANIFEST_VERSION:
+            raise ValueError(
+                f"layer manifest version {version!r}, expected "
+                f"{_LAYER_MANIFEST_VERSION}"
+            )
+        target = Path(target)
+        target.mkdir(parents=True, exist_ok=True)
+        for entry in manifest["entries"]:
+            out = target / str(entry["path"])
+            if entry.get("dir"):
+                out.mkdir(parents=True, exist_ok=True)
+                continue
+            out.parent.mkdir(parents=True, exist_ok=True)
+            blob = self._path_for(str(entry["digest"]))
+            try:
+                os.link(blob, out)
+            except OSError:
+                shutil.copyfile(blob, out)
+
+    async def materialise_dir(self, digest: str, target: Path) -> None:
+        await asyncio.to_thread(self._materialise_sync, digest, target)
+
     def _get_bytes_sync(self, digest: str) -> bytes:
         path = self._path_for(digest)
         if not path.exists():
@@ -296,3 +414,32 @@ class LocalFileStorage:
         local URL expires."""
         del expires_seconds
         return self._path_for(digest).as_uri()
+
+
+# --- layers: per-file content addressing (SPEC 12, D23, ticket 005) --------
+#
+# Measured on the apex corpus: 156.5 GB logical, 11.1 GB of unique content,
+# 145.4 GB recoverable, and task-unique content is 0.0 GB across 4,802 files.
+# Effectively the whole volume of a task bundle is content it shares with
+# hundreds of other tasks -- the conversion preserves that with hardlinks, and
+# `tar` follows hardlinks and writes full bytes, which is how 11 GB on disk
+# becomes ~116 GB in the store.
+#
+# A layer is a set of files shared by many tasks, stored once and referenced by
+# digest. It is *data, not an entity*: sharing is a consequence of identical
+# bytes producing identical digests, so nothing declares membership and nothing
+# owns a lifecycle. Bundles stay self-contained and independently versioned.
+
+#: JSON manifest naming every file in a bundle by content digest. This is the
+#: THIRD manifest of a tree in this codebase and they disagree about which files
+#: count -- documented here because the disagreement is load-bearing:
+#:
+#:   1. Harbor's digest set (`collect_hashed_files`): three root files plus
+#:      environment/ tests/ solution/ steps/, gitignore-filtered. Task identity.
+#:   2. The packer's set (`_pack_dir_into`): `rglob("*")`, everything. What a
+#:      buyer receives.
+#:   3. This CAS manifest: also `rglob("*")`, because it must be able to
+#:      reproduce (2) byte for byte. Built from the packer's set, NOT Harbor's:
+#:      a manifest built from (1) would silently drop any file the packer
+#:      includes and the hasher skips, and materialisation would hand back a
+#:      different archive than the one we promised.

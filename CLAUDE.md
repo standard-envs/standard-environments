@@ -36,3 +36,14 @@ Backlog and state: `.notes/tickets/`, with `PROGRESS.md` as the source of truth.
    pass@k, and container providers. We own the marketplace, calibration, catalog, and
    authoring. Test for whether the boundary holds: delete our domain tables and a plain
    Harbor installation should remain.
+
+8. **Never `ScheduleWakeup` for compute-bound work.** The tool ends the turn the moment it
+   returns, so "arming the loop" *is* stopping. It is built for waiting on external events
+   (CI, a deploy, a remote queue) where there is genuinely nothing to do meanwhile. Grinding
+   through a backlog has nothing to wait for: keep issuing tool calls back to back in one
+   turn, and use `run_in_background` for anything long. Self-check: if the next action is a
+   wakeup and no external system is being waited on, that is a stop wearing a loop's clothing.
+
+9. **Fan out independent tickets to agents.** Tickets whose `depends_on` do not overlap should
+   run as concurrent agents, not sequentially in the foreground. One agent per ticket, each
+   owning its own files per the collision matrix in `.notes/tickets/questions/collisions.md`.
