@@ -116,7 +116,11 @@ returns populated rows after the fixture run — exactly one of `agreement_rate`
   confusing them "makes every calibration report wrong in a way that looks plausible"), `:140`
   (`CalibrationSummary`).
 - Per-criterion judge scores come from P1 106. Until it lands there is nothing to join to:
-  `db/tables/harbor.py:238` (`TrialReward`) is per-dimension.
+  `db/tables/harbor.py:238` (`TrialReward`) is per-dimension. 106 already asserts the join
+  property from its side (`test_criterion_ids_join_to_gt_grades`), so this ticket's job is to
+  keep the ids intact on the way in — 106 stores rewardkit's ids **verbatim**, and any
+  normalizing, prefixing, or slugifying here produces a join that silently returns nothing
+  rather than erroring. That is the failure mode this whole feature dies of quietly.
 - Self-review precedent to mirror: `services/api/src/ge_api/services/review.py:221` — and its
   reason is this ticket's reason: "judge-vs-GT agreement is worthless if the GT came from the
   person being measured".

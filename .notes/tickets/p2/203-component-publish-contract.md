@@ -43,6 +43,17 @@ In:
   the review state it landed in.
 - Component download for approved components, so the registry is usable by someone running
   plain Harbor (§8.4's argument for why contributing is attractive at all).
+- **A `visibility` column on `registry_components`**, carrying a shared `ComponentVisibility`
+  enum in `ge_core` — `task_scoped | private | community` — defaulting to the narrowest value,
+  with `community` settable only as a review outcome. This is D17's shape applied to
+  components (§8.4h step 4: "the publish decision is the author's, not ours"), and it is
+  deliberately **not** a third value on `mcp_intake.scope`. That column is the two-stage §5.4
+  intake vocabulary — its docstring says "stage 1 or stage 2" — and it carries
+  `task_scoped_intake_has_task` plus the `(repo_url, source_commit, scope)` unique key, both
+  of which change meaning if a third value appears. One enum, two columns, two lifecycles:
+  `scope` says what was asked for, `visibility` says who can see the result. P1 114 needs the
+  same value for §8.4h's private-across-my-own-tasks tier and should use this enum rather than
+  minting a parallel one.
 
 Not in:
 - Running the security review itself — the checklist fields already exist on `mcp_intake`
@@ -77,6 +88,11 @@ passing, including:
 - `test_ui_module_importing_api_client_is_rejected`.
 - `test_reward_function_without_a_criterion_is_rejected`.
 - `test_approved_component_is_downloadable_and_submitted_is_not`.
+- `test_component_defaults_to_narrowest_visibility` and
+  `test_community_visibility_is_not_user_settable` — the D17 rule (promotion is a review
+  outcome, never a toggle), asserted the way 007 asserts it for tasks.
+- `test_mcp_intake_scope_constraints_unchanged` — a canary: this ticket must not widen
+  `scope`, because P1 114 and P3 both depend on its current two values and its unique key.
 
 ```
 cd cli && uv run pytest tests/ -q -k publish
