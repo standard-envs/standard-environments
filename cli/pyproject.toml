@@ -8,7 +8,7 @@ requires-python = ">=3.12"
 # imported, so the CLI does not pin their dependency trees -- which is what
 # lets `ng` wrap whatever harbor the contributor already has installed.
 dependencies = [
-    "typer>=0.15",
+    "typer==0.27.1",
 ]
 
 [project.scripts]
@@ -23,7 +23,7 @@ packages = ["src/ng_cli"]
 
 [dependency-groups]
 dev = [
-    "pytest>=8.3",
+    "pytest==9.1.1",
 ]
 
 [tool.pytest.ini_options]

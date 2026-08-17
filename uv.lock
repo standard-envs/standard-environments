@@ -951,26 +951,26 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "alembic", specifier = ">=1.14" },
-    { name = "asyncpg", specifier = ">=0.30" },
-    { name = "boto3", specifier = ">=1.35" },
-    { name = "fastapi", specifier = ">=0.115" },
+    { name = "alembic", specifier = "==1.19.1" },
+    { name = "asyncpg", specifier = "==0.31.0" },
+    { name = "boto3", specifier = "==1.43.72" },
+    { name = "fastapi", specifier = "==0.141.1" },
     { name = "ge-core", editable = "packages/ge-core" },
-    { name = "pathspec", specifier = ">=0.12" },
+    { name = "pathspec", specifier = "==1.1.1" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2" },
-    { name = "pydantic", specifier = ">=2.9" },
-    { name = "pydantic-settings", specifier = ">=2.6" },
-    { name = "python-multipart", specifier = ">=0.0.20" },
+    { name = "pydantic", specifier = "==2.13.4" },
+    { name = "pydantic-settings", specifier = "==2.15.0" },
+    { name = "python-multipart", specifier = "==0.0.32" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.36" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.32" },
 ]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "anyio", specifier = ">=4.6" },
-    { name = "httpx", specifier = ">=0.28" },
-    { name = "pytest", specifier = ">=8.3" },
-    { name = "pytest-asyncio", specifier = ">=0.24" },
+    { name = "anyio", specifier = "==4.14.2" },
+    { name = "httpx", specifier = "==0.28.1" },
+    { name = "pytest", specifier = "==9.1.1" },
+    { name = "pytest-asyncio", specifier = "==1.4.0" },
 ]
 
 [[package]]
@@ -997,16 +997,16 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "harbor", marker = "extra == 'harbor'", specifier = "==0.21.0" },
-    { name = "pydantic", specifier = ">=2.9" },
-    { name = "pydantic-settings", specifier = ">=2.6" },
-    { name = "pyyaml", specifier = ">=6.0" },
+    { name = "pydantic", specifier = "==2.13.4" },
+    { name = "pydantic-settings", specifier = "==2.15.0" },
+    { name = "pyyaml", specifier = "==6.0.3" },
 ]
 provides-extras = ["harbor"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "pytest", specifier = ">=8.3" },
-    { name = "pytest-asyncio", specifier = ">=0.24" },
+    { name = "pytest", specifier = "==9.1.1" },
+    { name = "pytest-asyncio", specifier = "==1.4.0" },
 ]
 
 [[package]]
@@ -1065,29 +1065,29 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "asyncpg", marker = "extra == 'database'", specifier = ">=0.30" },
-    { name = "duckdb", marker = "extra == 'database'", specifier = ">=1.1" },
+    { name = "asyncpg", marker = "extra == 'database'", specifier = "==0.31.0" },
+    { name = "duckdb", marker = "extra == 'database'", specifier = "==1.5.5" },
     { name = "ge-criteria", extras = ["spreadsheet", "documents", "database", "structured"], marker = "extra == 'all'", editable = "packages/ge-criteria" },
-    { name = "harbor-rewardkit", specifier = ">=0.1.7" },
-    { name = "icalendar", marker = "extra == 'structured'", specifier = ">=6.0" },
-    { name = "jsonpath-ng", marker = "extra == 'structured'", specifier = ">=1.7" },
-    { name = "jsonschema", marker = "extra == 'structured'", specifier = ">=4.23" },
-    { name = "openpyxl", marker = "extra == 'spreadsheet'", specifier = ">=3.1" },
-    { name = "pdf2image", marker = "extra == 'documents'", specifier = ">=1.17" },
-    { name = "pillow", marker = "extra == 'documents'", specifier = ">=11.0" },
-    { name = "pypdf", marker = "extra == 'documents'", specifier = ">=5.0" },
-    { name = "python-docx", marker = "extra == 'documents'", specifier = ">=1.1" },
-    { name = "python-pptx", marker = "extra == 'documents'", specifier = ">=1.0" },
-    { name = "sqlglot", marker = "extra == 'database'", specifier = ">=25.0" },
-    { name = "xlrd", marker = "extra == 'spreadsheet'", specifier = ">=2.0" },
-    { name = "xls2xlsx", marker = "extra == 'spreadsheet'", specifier = ">=0.2" },
+    { name = "harbor-rewardkit", specifier = "==0.1.7" },
+    { name = "icalendar", marker = "extra == 'structured'", specifier = "==7.2.2" },
+    { name = "jsonpath-ng", marker = "extra == 'structured'", specifier = "==1.8.0" },
+    { name = "jsonschema", marker = "extra == 'structured'", specifier = "==4.26.0" },
+    { name = "openpyxl", marker = "extra == 'spreadsheet'", specifier = "==3.1.5" },
+    { name = "pdf2image", marker = "extra == 'documents'", specifier = "==1.17.0" },
+    { name = "pillow", marker = "extra == 'documents'", specifier = "==12.3.0" },
+    { name = "pypdf", marker = "extra == 'documents'", specifier = "==6.16.1" },
+    { name = "python-docx", marker = "extra == 'documents'", specifier = "==1.2.0" },
+    { name = "python-pptx", marker = "extra == 'documents'", specifier = "==1.0.2" },
+    { name = "sqlglot", marker = "extra == 'database'", specifier = "==30.17.0" },
+    { name = "xlrd", marker = "extra == 'spreadsheet'", specifier = "==2.0.2" },
+    { name = "xls2xlsx", marker = "extra == 'spreadsheet'", specifier = "==0.2.0" },
 ]
 provides-extras = ["spreadsheet", "documents", "database", "structured", "all"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "pytest", specifier = ">=8.3" },
-    { name = "pytest-asyncio", specifier = ">=0.24" },
+    { name = "pytest", specifier = "==9.1.1" },
+    { name = "pytest-asyncio", specifier = "==1.4.0" },
 ]
 
 [[package]]
@@ -1112,19 +1112,19 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "asyncpg", specifier = ">=0.30" },
+    { name = "asyncpg", specifier = "==0.31.0" },
     { name = "ge-api", editable = "services/api" },
     { name = "ge-core", editable = "packages/ge-core" },
-    { name = "pydantic", specifier = ">=2.9" },
-    { name = "pydantic-settings", specifier = ">=2.6" },
+    { name = "pydantic", specifier = "==2.13.4" },
+    { name = "pydantic-settings", specifier = "==2.15.0" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.36" },
 ]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "httpx", specifier = ">=0.28" },
-    { name = "pytest", specifier = ">=8.3" },
-    { name = "pytest-asyncio", specifier = ">=0.24" },
+    { name = "httpx", specifier = "==0.28.1" },
+    { name = "pytest", specifier = "==9.1.1" },
+    { name = "pytest-asyncio", specifier = "==1.4.0" },
 ]
 
 [[package]]
@@ -1159,9 +1159,9 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "pytest", specifier = ">=8.3" },
-    { name = "pytest-asyncio", specifier = ">=0.24" },
-    { name = "ruff", specifier = ">=0.8" },
+    { name = "pytest", specifier = "==9.1.1" },
+    { name = "pytest-asyncio", specifier = "==1.4.0" },
+    { name = "ruff", specifier = "==0.16.3" },
 ]
 
 [[package]]
@@ -1925,10 +1925,10 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "typer", specifier = ">=0.15" }]
+requires-dist = [{ name = "typer", specifier = "==0.27.1" }]
 
 [package.metadata.requires-dev]
-dev = [{ name = "pytest", specifier = ">=8.3" }]
+dev = [{ name = "pytest", specifier = "==9.1.1" }]
 
 [[package]]
 name = "openai"

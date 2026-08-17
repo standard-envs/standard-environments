@@ -7,33 +7,33 @@ requires-python = ">=3.12"
 # rewardkit supplies the @criterion decorator and the registry these functions
 # register into. It is a hard dependency: without it there is nothing to import.
 dependencies = [
-    "harbor-rewardkit>=0.1.7",
+    "harbor-rewardkit==0.1.7",
 ]
 
 [project.optional-dependencies]
 # Grouped so a task that only grades spreadsheets does not pull a PDF stack.
 # The platform verifier image (images/verifier) installs [all].
 spreadsheet = [
-    "openpyxl>=3.1",
-    "xlrd>=2.0",
-    "xls2xlsx>=0.2",
+    "openpyxl==3.1.5",
+    "xlrd==2.0.2",
+    "xls2xlsx==0.2.0",
 ]
 documents = [
-    "python-docx>=1.1",
-    "python-pptx>=1.0",
-    "pypdf>=5.0",
-    "pdf2image>=1.17",
-    "pillow>=11.0",
+    "python-docx==1.2.0",
+    "python-pptx==1.0.2",
+    "pypdf==6.16.1",
+    "pdf2image==1.17.0",
+    "pillow==12.3.0",
 ]
 database = [
-    "duckdb>=1.1",
-    "asyncpg>=0.30",
-    "sqlglot>=25.0",
+    "duckdb==1.5.5",
+    "asyncpg==0.31.0",
+    "sqlglot==30.17.0",
 ]
 structured = [
-    "jsonschema>=4.23",
-    "jsonpath-ng>=1.7",
-    "icalendar>=6.0",
+    "jsonschema==4.26.0",
+    "jsonpath-ng==1.8.0",
+    "icalendar==7.2.2",
 ]
 all = [
     "ge-criteria[spreadsheet,documents,database,structured]",
@@ -48,8 +48,8 @@ packages = ["src/ge_criteria"]
 
 [dependency-groups]
 dev = [
-    "pytest>=8.3",
-    "pytest-asyncio>=0.24",
+    "pytest==9.1.1",
+    "pytest-asyncio==1.4.0",
 ]
 
 [tool.pytest.ini_options]

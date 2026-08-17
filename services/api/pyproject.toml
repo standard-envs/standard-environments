@@ -5,18 +5,18 @@ description = "FastAPI backend: bundle ingest, task index, trials, review pipeli
 requires-python = ">=3.12"
 dependencies = [
     "ge-core",
-    "fastapi>=0.115",
+    "fastapi==0.141.1",
     "uvicorn[standard]>=0.32",
     "sqlalchemy[asyncio]>=2.0.36",
-    "asyncpg>=0.30",
-    "alembic>=1.14",
-    "pydantic>=2.9",
-    "pydantic-settings>=2.6",
-    "python-multipart>=0.0.20",
-    "boto3>=1.35",
+    "asyncpg==0.31.0",
+    "alembic==1.19.1",
+    "pydantic==2.13.4",
+    "pydantic-settings==2.15.0",
+    "python-multipart==0.0.32",
+    "boto3==1.43.72",
     # gitignore matching, so our bundle digest applies the same file filter
     # Harbor does. Same library Harbor uses in publisher/packager.py.
-    "pathspec>=0.12",
+    "pathspec==1.1.1",
     # Sync driver, used only by alembic: migrations are serial by nature and
     # async buys nothing while making every op.execute harder to write.
     "psycopg[binary]>=3.2",
@@ -40,8 +40,8 @@ ge-core = { workspace = true }
 
 [dependency-groups]
 dev = [
-    "pytest>=8.3",
-    "pytest-asyncio>=0.24",
-    "httpx>=0.28",
-    "anyio>=4.6",
+    "pytest==9.1.1",
+    "pytest-asyncio==1.4.0",
+    "httpx==0.28.1",
+    "anyio==4.14.2",
 ]
