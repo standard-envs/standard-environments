@@ -119,6 +119,26 @@ good isolation, but at ~71 GB each that is a real disk bill.
 - **Recommend:** per-worktree database names (`ge_test_<ticket>`), and a shared blob store
   path via `GE_DATA_DIR` so the 71 GB is not multiplied.
 
+### D13 — Can a contributed component stay private, or does reuse require review? [p2 203]
+Surfaced on the way out by the P1/P2 reconciliation, and deliberately not settled by either
+wave. §8.4h says components use "the same visibility model" as tasks, but D17's task states
+(`private | shared | collaborative | rfq_submitted | benchmark | listed`) do not map onto a
+component, and §7.1 gives components no column for visibility at all. What transfers is the
+*rules* — narrowest by default, widening is a review outcome — not the *values*.
+
+The fork underneath is a product decision, not a schema one:
+
+- **Option A (assumed by both waves):** a three-value ladder with a `private` tier, so a
+  contributor can build and use a component in their own tasks without any review.
+- **Option B:** review is required before **any** cross-task reuse, which deletes `private`
+  entirely. Materially stricter, slower for contributors, and a stronger trust story.
+
+- **Recommend A.** It matches your P1/P3 split — private use in P1, community promotion in P3 —
+  and B would move the security review back into the authoring loop, which is the thing that
+  rescope just took out of it.
+
+Whichever you pick, §7.1 needs the column and §8.4h needs to name the values it means.
+
 ---
 
 ## 2. What I have decided, so you do not have to
