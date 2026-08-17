@@ -2,7 +2,7 @@
 id: 207
 title: The delivered package — what is actually in the box, and which SKU bought it
 spec: "§8.1a, §8.1, §5.3e, §2, §3.3"
-depends_on: [005, 017, 206]
+depends_on: [005, 017, 206, 110]
 estimate: L
 ---
 
@@ -36,7 +36,7 @@ In:
     `reference`, `resolved_digest`, and `digest_source` from `environment_images`. A package
     that names a tag is refused: §5.3e is explicit that a tag can name different bytes next
     month and silently break the reproducibility guarantee the digest exists to provide.
-  - `diagnostics/<digest>.json` per task version, from 208, joined by digest so a diagnostic
+  - `diagnostics/<digest>.json` per task version, from P1 110, joined by digest so a diagnostic
     can never describe a task that has since changed.
   - `trajectories/` — trial artifacts, only for the SKU that includes them, and only for
     platform-metered trials (§5.3c: a `byo_*` trial is ineligible for delivery).
@@ -56,7 +56,7 @@ In:
 
 Not in:
 - Shipping image bytes. The 20.6 GB image is pulled by digest, never packed (§5.3e).
-- Producing diagnostics (208 stores them; the instruments that generate them are the
+- Producing or storing diagnostics (P1 110 owns the store; the instruments that fill it are the
   hint-curve and failure-analysis work, D19/D18).
 - Payment, pricing per SKU, or the ledger postings (209).
 - Cloud object storage. `ObjectStorage` already abstracts it; this is the local adapter path.
@@ -71,7 +71,8 @@ acceptance? at first sale? on demand per buyer?) or the payer. Ticket the mechan
 economics.
 
 Second: §8.1a lists `diagnostics/<digest>.json` as a per-version artifact but never defines
-its schema. 208 proposes one; it belongs in `format/` next to the profile spec.
+its schema. P1 110 defines the export shape — consume it, do not re-derive it here, and if the
+shape needs a change for packaging, change it there so one definition serves both.
 
 ## Acceptance
 ```

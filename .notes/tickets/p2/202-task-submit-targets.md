@@ -2,7 +2,7 @@
 id: 202
 title: Give `ng task submit` a server contract — targets and delivery eligibility
 spec: "§4, §8.2, §5.3c (D14), §3.4, §7 'review'"
-depends_on: [010, 201]
+depends_on: [010, 201, 103]
 estimate: M
 ---
 
@@ -19,11 +19,13 @@ So a contributor's task reaches the platform in two calls with no statement of i
 `submissions.rfq_id` — the column that says which RFQ this was built for — can only ever be
 set by something that does not exist.
 
-The second half of this ticket is the eligibility check §5.3c specifies and P0 gap 3 says has
-no home. BYO-credential trials are self-testing only: "a trial with `byo_*` provenance is
-ineligible for delivery or benchmark inclusion, checked at submission rather than trusted."
-Submission is precisely where that check belongs, and this is the ticket that creates the
-place to put it.
+The second half is the *target*'s relationship to §5.3c's eligibility rule. BYO-credential
+trials are self-testing only: "a trial with `byo_*` provenance is ineligible for delivery or
+benchmark inclusion, checked at submission rather than trusted." **P1 103 owns that check** —
+it gives `credential_source` a home and enforces it at submission. This ticket does not
+re-implement it; it supplies the thing 103 needs in order to know whether the check applies at
+all, which is the declared target. A `review_only` submission has no delivery in its future
+and no reason to be blocked; an `rfq` or `catalog` submission does.
 
 ## Scope
 In:
@@ -37,11 +39,10 @@ In:
   Stored on `submissions` as a `submission_target` enum column plus the existing nullable
   `rfq_id`, with a check constraint that `rfq` implies `rfq_id IS NOT NULL` and the other two
   imply it is null.
-- Delivery eligibility, enforced at submit for the `rfq` and `catalog` targets:
-  the validity-gate trials backing this task version must be platform-metered. Read
-  `credential_source` (added by 013 on `cost_attribution`); a `byo_*` value is a 409 naming
-  the offending trial and telling the contributor to re-run platform-metered. `review_only`
-  does not require it.
+- The target is passed to 103's eligibility check, and only `rfq` and `catalog` invoke it.
+  103 does the reading of `credential_source` and the refusal; this ticket owns the branch and
+  the error surface — a 409 that names the offending trial and says to re-run platform-metered,
+  rather than a generic rejection.
 - Idempotency on digest. Submitting the same task version twice is the first submission
   returned, not a second row — `submissions` already has `UNIQUE(task_id)`, so this is about
   turning the IntegrityError into a coherent response rather than a 500.
@@ -54,6 +55,7 @@ In:
   not "invalid request".
 
 Not in:
+- The `credential_source` eligibility check itself (P1 103), and the vault behind it (P1 101).
 - The listing row and catalog surface (205).
 - The RFQ acceptance bar and auto-delivery (204).
 - `ng component publish` (203) — different artifact, different table, different review.
@@ -68,11 +70,14 @@ Two, both created by writing this contract down:
    resolves it as *intent recorded at submit, listing created after acceptance* (205), which
    means the price is set post-acceptance. If the intended design is a price quoted upfront
    and honoured on acceptance, that is a different data model and should be said.
-2. **`credential_source` has no writer.** 013 adds the column; §5.3c says the value comes
-   from how a run was authenticated, but nothing specifies who sets it or how a claim of
-   `platform` is trusted. This ticket reads it and will happily read a lie. The write path —
-   set by the runner from the credential it actually injected, never by the client — needs
-   its own ticket in the execution wave.
+2. **Submission is only the first of two enforcement points, and §5.3c names one.** The spec
+   says a `byo_*` trial is ineligible "for delivery **or benchmark inclusion**", checked at
+   submission. But a task can be submitted `review_only`, accepted, and *later* promoted —
+   listed for sale (205), delivered against an RFQ (204), or composed into a suite (210) —
+   without passing through submission again. P1 103 builds the submit-side check and flags
+   exactly this. The second point is in this wave: 204 re-checks at RFQ acceptance and 210 at
+   suite composition. Worth writing into §5.3c, because "checked at submission" reads as
+   sufficient and is not.
 
 ## Acceptance
 ```
@@ -87,7 +92,8 @@ passing, including:
   `listings`.
 - `test_byo_credential_trial_blocks_rfq_submission` — a task whose gate trials carry
   `credential_source = 'byo_subscription'` is refused for `rfq` and `catalog`, allowed for
-  `review_only`.
+  `review_only`. The refusal comes from 103; what this asserts is that the branch is wired and
+  the error names the trial.
 - `test_resubmitting_same_digest_is_idempotent`.
 
 ```

@@ -2,7 +2,7 @@
 id: 204
 title: The RFQ acceptance bar — machine-checked at review, delivered on acceptance
 spec: "§8.2, §7 'review', §5.2 item 3, §8.1 (delivery), D17"
-depends_on: [201, 202]
+depends_on: [201, 202, 218]
 estimate: M
 ---
 
@@ -46,12 +46,19 @@ In:
     this ticket is the caller).
   - Ledger entries for the obligation (209 owns the postings; this ticket is the caller).
   - RFQ state recomputed — `fulfilled` when accepted submissions reach `target_volume`.
+- **The second `credential_source` enforcement point.** P1 103 checks eligibility at
+  submission; §5.3c's rule is about *delivery*, and a task can reach delivery without passing
+  through submission again (202's gap 2). Acceptance re-checks that the trials backing this
+  version are platform-metered, and refuses to deliver otherwise. Cheap, and it is the check
+  that actually protects the promise made to the lab.
 - Rejection and changes-requested release the slot back per 201's accounting.
 
 Not in:
-- Producing GT grades or the calibration number. Those are the P1 grading/calibration work;
-  this ticket reads `gt_grades` and `calibration_summaries`, which already exist
-  (`db/tables/grading.py:34` and `:140`).
+- Producing GT grades or computing the calibration number — that is 218, which is why this
+  ticket depends on it. Here the bar only *reads* `gt_grades` and `calibration_summaries`
+  (`db/tables/grading.py:34` and `:140`). Until 218 lands, every calibration check reports
+  `not_measurable`, which is the correct behaviour and is exactly why that outcome is modelled
+  as distinct from a failure.
 - The grant and ledger mechanics themselves (206, 209). This ticket calls them and must land
   after or alongside; if either is not ready, gate the call behind a service seam rather than
   inlining a half-version.
@@ -84,6 +91,8 @@ passing, including:
 - `test_acceptance_writes_agreed_price_within_band` — outside the band is refused.
 - `test_rfq_becomes_fulfilled_at_target_volume`.
 - `test_rejection_releases_the_slot`.
+- `test_byo_credential_trials_block_delivery_at_acceptance` — the second enforcement point,
+  proving a task that slipped past submission as `review_only` cannot be delivered.
 - `test_non_rfq_submission_is_unaffected_by_any_bar` — the general queue does not inherit
   RFQ semantics.
 
