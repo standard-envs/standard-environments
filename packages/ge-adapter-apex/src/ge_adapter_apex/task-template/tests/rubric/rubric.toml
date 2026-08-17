@@ -1,0 +1,15 @@
+# Generated from the APEX rubric for %%APEX_TASK_ID%%.
+# Each [[criterion]] is one upstream rubric entry; `id` is the upstream
+# verifier_id, carried through to reward-details.json so judge scores can be
+# joined against human GT grades (SPEC 3.3 / 5.2).
+
+[judge]
+judge = "%%JUDGE_MODEL%%"
+files = [%%JUDGE_FILES%%]
+mode = "batched"
+reasoning_effort = "medium"
+timeout = 600
+
+%%CRITERIA%%
+[scoring]
+aggregation = "weighted_mean"

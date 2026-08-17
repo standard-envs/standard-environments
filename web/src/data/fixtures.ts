@@ -1,0 +1,328 @@
+/**
+ * Typed fixtures standing in for the API (SPEC §7 is not built yet).
+ *
+ * These are shaped exactly like the eventual responses, so swapping in
+ * openapi-fetch + generated types is a change to `client.ts` only. Nothing
+ * outside `src/data` knows these are fixtures.
+ */
+
+import type {
+  CriteriaSet,
+  GradeReport,
+  Task,
+  TaskSummary,
+  Transcript,
+  TrialSummary,
+} from "@/contracts";
+
+export const TASK_ID = "tsk_q3_ledger_reconcile";
+export const TRIAL_ID = "trl_8f2a41";
+
+export const task: Task = {
+  id: TASK_ID,
+  org: "bookkeeping",
+  name: "q3-ledger-reconcile",
+  version: "0.3.0",
+  digest: "sha256:a3f9c1d84be2077c5f1b9e3a6c0d2418ff5e7b9a1c3d5e7f9a1b3c5d7e9f1a3b",
+  title: "Q3 ledger reconciliation",
+  instruction: `You are the bookkeeper for Harbor Lane Coffee. Reconcile the Q3 general
+ledger against the bank statement in /app/filesystem/statements/.
+
+Produce reconciliation.xlsx with every variance itemized, and write a
+short memo.md explaining what caused each one to a non-accountant.`,
+  domain: "accounting",
+  state: "draft",
+  harborVersion: "0.21.0",
+  contributorId: "usr_dev",
+  updatedAt: new Date(Date.now() - 42 * 60_000).toISOString(),
+  apps: [
+    { id: "filesystem", name: "Filesystem", image: "apps/filesystem:1.4", stateful: false },
+    { id: "sheets", name: "Spreadsheets", image: "apps/sheets:2.1", stateful: false },
+    { id: "ledger", name: "ERPNext Books", image: "apps/erpnext:14.2", stateful: true },
+  ],
+  gate: [
+    { id: "schema", label: "schema", status: "pass" },
+    { id: "nop", label: "nop 0.0", status: "pass", detail: "do-nothing agent scored 0.0" },
+    { id: "oracle", label: "oracle 1.0", status: "pending", detail: "not run since last edit" },
+    { id: "quality", label: "quality check", status: "pending" },
+  ],
+};
+
+export const criteria: CriteriaSet = {
+  aggregation: "weighted_mean",
+  criteria: [
+    {
+      id: "balance_ties",
+      statement: "Reconciled balance ties to the bank statement to the cent",
+      kind: "programmatic",
+      weight: 2,
+      path: "tests/ledger/balance_ties.py",
+      dimension: "ledger",
+      fn: "rk.spreadsheet_cell_equals",
+      config: {
+        target: "reconciliation.xlsx!B42",
+        compare: "final",
+        tolerance: "0.00",
+      },
+    },
+    {
+      id: "no_orphans",
+      statement: "Every ledger row is matched or explicitly flagged — no orphans left",
+      kind: "programmatic",
+      weight: 2,
+      path: "tests/ledger/no_orphans.py",
+      dimension: "ledger",
+      fn: "rk.column_no_blanks",
+      config: { file: "reconciliation.xlsx", column: "status" },
+      shared: true,
+    },
+    {
+      id: "workbook_exists",
+      statement: "reconciliation.xlsx is written to the working tree",
+      kind: "programmatic",
+      weight: 1,
+      path: "tests/ledger/workbook_exists.py",
+      dimension: "ledger",
+      fn: "rk.file_exists",
+      config: { path: "/app/filesystem/reconciliation.xlsx" },
+    },
+    {
+      id: "memo_plain",
+      statement: "Memo explains each variance in plain language a non-accountant follows",
+      kind: "judge",
+      weight: 1,
+      path: "tests/memo/memo_plain.toml",
+      dimension: "memo",
+      fn: "rk.llm_judge",
+      config: { file: "memo.md", model: "judge-default" },
+      rubric: {
+        type: "binary",
+        judge: "claude-code",
+        prompt:
+          "Rewards concrete causes over jargon. Penalizes unexplained accounting terms and any variance left unaddressed.",
+      },
+    },
+    {
+      id: "memo_no_fabrication",
+      statement: "Memo cites no figure absent from the reconciliation workbook",
+      kind: "judge",
+      weight: 2,
+      path: "tests/memo/memo_no_fabrication.toml",
+      dimension: "memo",
+      fn: "rk.llm_judge",
+      config: { file: "memo.md", artifacts: "reconciliation.xlsx" },
+      rubric: {
+        type: "binary",
+        judge: "claude-code",
+        prompt: "Fails if any monetary figure in the memo is absent from the workbook.",
+        negated: true,
+      },
+    },
+  ],
+};
+
+export const transcript: Transcript = {
+  trialId: TRIAL_ID,
+  agent: "claude-code",
+  model: "anthropic/claude-sonnet-4-5",
+  status: "complete",
+  startedAt: new Date(Date.now() - 12 * 60_000).toISOString(),
+  durationMs: 6500,
+  costUsd: 0.1842,
+  steps: [
+    {
+      id: "s1",
+      kind: "setup",
+      name: "environment ready",
+      detail: "apps/erpnext:14.2 · 3 MCP servers · snapshot captured",
+      durationMs: 600,
+    },
+    {
+      id: "s2",
+      kind: "tool",
+      name: "read_file",
+      detail: "/app/filesystem/statements/q3-bank.csv",
+      durationMs: 900,
+      tokens: { input: 4120, output: 96 },
+      payload:
+        "date,description,amount\n2024-07-02,DEPOSIT 4412,+12,480.00\n2024-07-05,SUPPLIER ACH,-3,209.14\n… 136 more rows",
+    },
+    {
+      id: "s3",
+      kind: "tool",
+      name: "query_ledger",
+      detail: "SELECT * FROM journal WHERE period = 'Q3'",
+      durationMs: 1100,
+      tokens: { input: 810, output: 2240 },
+      payload: "142 rows · 8 accounts · debit total 481,209.44 · credit total 481,209.44",
+    },
+    {
+      id: "s4",
+      kind: "think",
+      name: "thinking",
+      detail: "142 journal rows, 138 statement lines — 4 unmatched",
+      durationMs: 1400,
+      tokens: { input: 6200, output: 780 },
+    },
+    {
+      id: "s5",
+      kind: "tool",
+      name: "write_sheet",
+      detail: "reconciliation.xlsx · 142 rows · variance column",
+      durationMs: 1000,
+      tokens: { input: 1100, output: 3400 },
+    },
+    {
+      id: "s6",
+      kind: "tool",
+      name: "write_file",
+      detail: "memo.md · 310 words",
+      durationMs: 800,
+      tokens: { input: 900, output: 620 },
+    },
+    {
+      id: "s7",
+      kind: "final",
+      name: "final answer",
+      detail: "Reconciled Q3. Four variances itemized in the memo.",
+      durationMs: 700,
+    },
+  ],
+};
+
+export const grade: GradeReport = {
+  trialId: TRIAL_ID,
+  aggregation: "weighted_mean",
+  total: 0.75,
+  entries: [
+    {
+      criterionId: "balance_ties",
+      score: 1,
+      weight: 2,
+      note: "Cell B42 = 48,213.66 · matches statement total exactly.",
+      groundTruth: 1,
+    },
+    {
+      criterionId: "no_orphans",
+      score: 0,
+      weight: 2,
+      failureReason:
+        "3 rows have a blank `status` (rows 88, 91, 104). The agent reconciled the totals but never flagged the unmatched entries.",
+    },
+    {
+      criterionId: "workbook_exists",
+      score: 1,
+      weight: 1,
+      note: "Found at /app/filesystem/reconciliation.xlsx (41 KB).",
+    },
+    {
+      criterionId: "memo_plain",
+      score: 1,
+      weight: 1,
+      note: "Judge: explains all four variances with concrete causes; no unexplained jargon. Agreement with GT on 12/12 prior runs.",
+      groundTruth: 1,
+    },
+    {
+      criterionId: "memo_no_fabrication",
+      score: 1,
+      weight: 2,
+      note: "Every figure in the memo resolves to a workbook cell.",
+    },
+  ],
+};
+
+export const trials: readonly TrialSummary[] = [
+  {
+    id: TRIAL_ID,
+    taskId: TASK_ID,
+    agent: "claude-code",
+    model: "anthropic/claude-sonnet-4-5",
+    status: "complete",
+    score: 0.75,
+    costUsd: 0.1842,
+    startedAt: transcript.startedAt,
+  },
+  {
+    id: "trl_71c0de",
+    taskId: TASK_ID,
+    agent: "oracle",
+    model: "—",
+    status: "complete",
+    score: 1,
+    costUsd: 0,
+    startedAt: new Date(Date.now() - 55 * 60_000).toISOString(),
+  },
+  {
+    id: "trl_00a1b2",
+    taskId: TASK_ID,
+    agent: "nop",
+    model: "—",
+    status: "complete",
+    score: 0,
+    costUsd: 0,
+    startedAt: new Date(Date.now() - 56 * 60_000).toISOString(),
+  },
+];
+
+export const taskList: readonly TaskSummary[] = [
+  {
+    id: TASK_ID,
+    org: task.org,
+    name: task.name,
+    title: task.title,
+    domain: task.domain,
+    state: "draft",
+    version: task.version,
+    updatedAt: task.updatedAt,
+    criteriaCount: criteria.criteria.length,
+    lastScore: 0.75,
+  },
+  {
+    id: "tsk_ar_aging_memo",
+    org: "bookkeeping",
+    name: "ar-aging-memo",
+    title: "AR aging summary + collections memo",
+    domain: "accounting",
+    state: "submitted",
+    version: "1.1.0",
+    updatedAt: new Date(Date.now() - 5 * 3600_000).toISOString(),
+    criteriaCount: 7,
+    lastScore: 1,
+  },
+  {
+    id: "tsk_emr_intake",
+    org: "clinical",
+    name: "emr-intake-triage",
+    title: "New-patient intake triage in OpenEMR",
+    domain: "healthcare",
+    state: "in_review",
+    version: "0.9.2",
+    updatedAt: new Date(Date.now() - 26 * 3600_000).toISOString(),
+    criteriaCount: 11,
+    lastScore: 0.82,
+  },
+  {
+    id: "tsk_pipeline_migration",
+    org: "data",
+    name: "pipeline-migration",
+    title: "Migrate a nightly ETL job to the new warehouse schema",
+    domain: "data-engineering",
+    state: "accepted",
+    version: "2.0.0",
+    updatedAt: new Date(Date.now() - 3 * 86400_000).toISOString(),
+    criteriaCount: 14,
+    lastScore: 0.93,
+  },
+  {
+    id: "tsk_crm_dedupe",
+    org: "sales-ops",
+    name: "crm-dedupe",
+    title: "Deduplicate 400 CRM contacts without losing activity history",
+    domain: "operations",
+    state: "changes_requested",
+    version: "0.4.1",
+    updatedAt: new Date(Date.now() - 8 * 3600_000).toISOString(),
+    criteriaCount: 6,
+    lastScore: 0.41,
+  },
+];

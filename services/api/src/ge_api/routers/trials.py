@@ -1,0 +1,161 @@
+"""Trials: list, detail, rewards (SPEC 7.1 category A, read side).
+
+Everything here reads what the worker ingested. Nothing in this module computes
+a score, aggregates a reward, or derives pass@k -- Harbor does all three inside
+a run, and doing any of it here is how our numbers start disagreeing with the
+ones a customer reads out of `harbor` directly (D11, SPEC 8.7).
+
+The one place we go beyond passthrough is `min_reward` / `max_reward`, and that
+is a *filter* over `trial_rewards`, not a computation: the rows exist precisely
+because a reward map inside jsonb cannot be queried across trials.
+"""
+
+from __future__ import annotations
+
+from typing import Annotated
+from uuid import UUID
+
+import sqlalchemy as sa
+from fastapi import APIRouter, HTTPException, Query, status
+
+from ge_api.db.tables import Trial, TrialReward
+from ge_api.deps import ApiConfig, CurrentUser, DbSession
+from ge_api.schemas import Page, TrialDetail, TrialRead, TrialRewardRead
+
+router = APIRouter(prefix="/trials", tags=["trials"])
+
+
+@router.get("", response_model=Page[TrialRead], summary="Search trials")
+async def list_trials(
+    principal: CurrentUser,
+    session: DbSession,
+    settings: ApiConfig,
+    task_id: Annotated[UUID | None, Query()] = None,
+    task_name: Annotated[str | None, Query(description="Harbor's org/name")] = None,
+    job_id: Annotated[UUID | None, Query()] = None,
+    agent_name: Annotated[str | None, Query()] = None,
+    model_name: Annotated[str | None, Query()] = None,
+    dataset_source: Annotated[str | None, Query(description="Dataset/suite")] = None,
+    failed_only: Annotated[bool, Query(description="Only trials that errored")] = False,
+    dimension: Annotated[
+        str | None, Query(description="Reward dimension for min/max filters")
+    ] = None,
+    min_reward: Annotated[float | None, Query()] = None,
+    max_reward: Annotated[float | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> Page[TrialRead]:
+    """List trials, filtered.
+
+    Non-admins see only trials they submitted. Cached public trials for the task
+    explorer (SPEC 8.5) will need a broader rule; the narrow one is the safe
+    default to start from, since widening access later is easy and narrowing it
+    after people have linked to things is not.
+    """
+    limit = min(limit, settings.max_page_size)
+    conditions: list[sa.ColumnElement[bool]] = []
+
+    if not principal.is_admin:
+        conditions.append(Trial.submitted_by == principal.user_id)
+    if task_id is not None:
+        conditions.append(Trial.task_id == task_id)
+    if task_name:
+        conditions.append(Trial.task_name == task_name)
+    if job_id is not None:
+        conditions.append(Trial.job_id == job_id)
+    if agent_name:
+        conditions.append(Trial.agent_name == agent_name)
+    if model_name:
+        conditions.append(Trial.model_name == model_name)
+    if dataset_source:
+        conditions.append(Trial.dataset_source == dataset_source)
+    if failed_only:
+        conditions.append(Trial.exception_type.is_not(None))
+
+    if min_reward is not None or max_reward is not None:
+        # EXISTS rather than a join: a trial with several reward dimensions
+        # would otherwise be returned once per matching row, and the `total`
+        # count would be wrong in the same way.
+        reward_conditions = [TrialReward.trial_id == Trial.trial_id]
+        if dimension:
+            reward_conditions.append(TrialReward.dimension == dimension)
+        if min_reward is not None:
+            reward_conditions.append(TrialReward.value >= min_reward)
+        if max_reward is not None:
+            reward_conditions.append(TrialReward.value <= max_reward)
+        conditions.append(sa.exists(sa.select(1).where(sa.and_(*reward_conditions))))
+
+    where = sa.and_(*conditions) if conditions else sa.true()
+    total = await session.scalar(
+        sa.select(sa.func.count()).select_from(Trial).where(where)
+    )
+    rows = await session.scalars(
+        sa.select(Trial)
+        .where(where)
+        .order_by(Trial.started_at.desc().nullslast(), Trial.trial_id.desc())
+        .limit(limit)
+        .offset(offset)
+    )
+    return Page(
+        items=[TrialRead.model_validate(row) for row in rows],
+        total=total or 0,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get("/{trial_id}", response_model=TrialDetail, summary="Trial detail")
+async def get_trial(
+    principal: CurrentUser, session: DbSession, trial_id: UUID
+) -> TrialDetail:
+    """One trial, its rewards, and the whole Harbor document.
+
+    The payload is returned in full rather than filtered. A client that needs a
+    field we did not promote should read it here rather than wait for a column,
+    which is the practical benefit of storing the record whole.
+    """
+    trial = await _get_visible_trial(session, principal, trial_id)
+    rewards = await session.scalars(
+        sa.select(TrialReward)
+        .where(TrialReward.trial_id == trial_id)
+        .order_by(TrialReward.dimension)
+    )
+    detail = TrialDetail.model_validate(trial)
+    detail.rewards = [TrialRewardRead.model_validate(row) for row in rewards]
+    detail.harbor_payload = trial.harbor_payload
+    return detail
+
+
+@router.get(
+    "/{trial_id}/rewards",
+    response_model=list[TrialRewardRead],
+    summary="Per-dimension rewards for a trial",
+)
+async def get_trial_rewards(
+    principal: CurrentUser, session: DbSession, trial_id: UUID
+) -> list[TrialRewardRead]:
+    """`VerifierResult.rewards`, one row per dimension.
+
+    `dimension` is rewardkit's reward name -- the subdirectory under `tests/`,
+    or `"reward"` for a single-dimension task. It is not a criterion id;
+    per-criterion detail is in `reward-details.json` and joins to GT grades
+    through the criterion id (SPEC 3.3).
+    """
+    await _get_visible_trial(session, principal, trial_id)
+    rewards = await session.scalars(
+        sa.select(TrialReward)
+        .where(TrialReward.trial_id == trial_id)
+        .order_by(TrialReward.dimension)
+    )
+    return [TrialRewardRead.model_validate(row) for row in rewards]
+
+
+async def _get_visible_trial(session: DbSession, principal, trial_id: UUID) -> Trial:
+    trial = await session.get(Trial, trial_id)
+    if trial is None or (
+        not principal.is_admin and trial.submitted_by != principal.user_id
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
+        )
+    return trial

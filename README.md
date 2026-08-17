@@ -1,0 +1,62 @@
+# general-environments
+
+> Working name. An open market for verifiable agent tasks.
+> Vision: `../studio/.notes/NEXT-GEN/VISION_RFC.md` · Spec: `../studio/.notes/NEXT-GEN/SPEC.md`
+
+**Harbor is the first-class citizen of this project** (SPEC D11). Harbor v0.21.0 owns
+execution, grading (rewardkit), adapters, metrics, pass@k, and container providers.
+We own the marketplace, the calibration loop, the app catalog, and the authoring UX.
+
+The test for whether that boundary is holding: delete our domain tables and a plain
+Harbor installation should remain.
+
+## Layout
+
+```
+packages/
+  ge-core/          shared contracts — ports, domain models, config, local adapters
+  ge-criteria/      our rewardkit criteria package (the ported grading logic)
+  ge-adapter-apex/  Harbor adapter for the 480-task apex-agents corpus → first benchmark
+services/
+  api/              FastAPI: bundles, trials, review, catalog, market
+  worker/           durable job service around `harbor run`
+web/                Next.js app — module system, workbench, explorer
+cli/                thin wrapper over `harbor`
+images/verifier/    platform verifier image: rewardkit + ge-criteria + heavy deps
+catalog/            app catalog definitions (open-source apps + their MCP servers)
+```
+
+## Local-first, cloud-ready
+
+Everything runs locally with Docker. The move to GCP is a config change, not a
+rewrite, because all infrastructure sits behind ports in `ge_core.ports`:
+
+| Port | Local (now) | Cloud (later) |
+|---|---|---|
+| `ObjectStorage` | filesystem, sha256-addressed | GCS |
+| `IdentityProvider` | dev header stub (no auth per D2) | OIDC |
+| `JobRunner` | `harbor run --env docker` | `harbor run --env gke` |
+| `CostMeter` | noop | LiteLLM virtual keys |
+| `JobQueue` | in-memory | Cloud Tasks |
+
+**Rule:** application code imports protocols from `ge_core.ports`, never a concrete
+adapter. `ge_core.adapters.factory` is the single wiring point. Violating this is
+what turns a config change back into a rewrite.
+
+## Container topology (D9)
+
+```
+┌─ agent container ──────────────┐   artifacts   ┌─ verifier container ─┐
+│  agent harness (Harbor's)      │  ──────────▶  │  platform image      │
+│  MCP servers (stdio/localhost) │               │  rewardkit + criteria│
+│  the applications + state      │               │  network: none       │
+└────────────────────────────────┘               └──────────────────────┘
+```
+
+Apps live *inside* the agent container, never as sidecars — a sidecar puts app state
+behind HTTP and cuts the harness's own tools off from it. The verifier is separate for
+isolation and pre-baked dependencies, and therefore sees only declared artifacts.
+
+## Status
+
+POC. Nothing here is production. See the spec's phasing section.

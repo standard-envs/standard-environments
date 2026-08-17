@@ -1,0 +1,526 @@
+"""The job service survives restarts, crashes, and stolen leases (SPEC 8.7).
+
+`harbor run` is a process: if it dies, the job dies. Everything here tests the
+durability we wrap around that, and each test corresponds to a specific way a
+job is lost without it.
+
+* **Restart.** The API or worker is redeployed mid-job. Harbor's child was
+  started in its own session and is still running, so the job must be *adopted*
+  and polled -- not re-queued, which would start a second Harbor process
+  against the same output directory.
+* **Crash.** A worker is killed between claim and finish. Its lease expires and
+  the job becomes claimable again, rather than sitting in `running` forever.
+* **Stolen lease.** The killed worker comes back and tries to ack work someone
+  else has taken over. It must be refused.
+
+The runner is a fake rather than a real `harbor` subprocess. What is under test
+is our bookkeeping around the runner, and driving a real container run would
+make the suite slow, flaky, and dependent on a Harbor install -- while testing
+Harbor rather than us.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+import sqlalchemy as sa
+from harbor_fixtures import job_result, trial_result
+
+from ge_api.db.tables import Job, JobSubmission, Trial
+from ge_core.adapters.factory import Services
+from ge_core.config import Settings
+from ge_core.ports.meter import CeilingDecision, SpendRefused
+from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
+from ge_worker import store
+from ge_worker.service import JobService
+from ge_worker.settings import WorkerSettings
+
+
+class FakeRunner:
+    """A `JobRunner` we can step through deliberately.
+
+    Records every `submit` so a test can assert that a restart did *not* launch
+    a second Harbor process -- which is the single most expensive thing this
+    service can get wrong.
+    """
+
+    def __init__(self, *, result: dict[str, Any] | None = None) -> None:
+        self.submissions: list[JobSpec] = []
+        self.status_value = RunStatus.RUNNING
+        self.result = result
+        self.collect_error: Exception | None = None
+        self.submit_error: Exception | None = None
+
+    async def submit(self, spec: JobSpec) -> RunHandle:
+        if self.submit_error is not None:
+            raise self.submit_error
+        self.submissions.append(spec)
+        return RunHandle(
+            job_id=spec.job_id,
+            status=RunStatus.RUNNING,
+            external_ref="4242",
+            output_dir=Path(f"/tmp/ge-runs/{spec.job_id}/jobs/{spec.job_id}"),
+            started_at=datetime.now(UTC),
+        )
+
+    async def status(self, handle: RunHandle) -> RunHandle:
+        return handle.model_copy(update={"status": self.status_value})
+
+    async def cancel(self, handle: RunHandle) -> RunHandle:
+        return handle.model_copy(update={"status": RunStatus.CANCELLED})
+
+    async def collect(self, handle: RunHandle) -> dict[str, Any]:
+        if self.collect_error is not None:
+            raise self.collect_error
+        return self.result or job_result([trial_result()])
+
+
+class RefusingMeter:
+    """A `CostMeter` that always says no.
+
+    Refusing *before* the run is the only point at which we can still say no;
+    Harbor reports spend after the fact (SPEC 5.5, 8.7 item 4).
+    """
+
+    async def ceiling_for(self, user_id: str):  # pragma: no cover -- unused
+        raise NotImplementedError
+
+    async def check_ceiling(self, *, user_id: str, estimated_usd: float):
+        return CeilingDecision(
+            allowed=False,
+            estimated_usd=estimated_usd,
+            remaining_usd=0.0,
+            reason=f"estimated ${estimated_usd:.2f} exceeds the remaining balance",
+        )
+
+    async def record(self, record) -> None:  # pragma: no cover -- unused
+        raise NotImplementedError
+
+    async def total_spend(self, **kwargs) -> float:  # pragma: no cover -- unused
+        return 0.0
+
+
+@pytest.fixture
+def worker_settings() -> WorkerSettings:
+    return WorkerSettings(lease_seconds=60, poll_interval_seconds=0.01, max_attempts=2)
+
+
+@pytest.fixture
+def runner() -> FakeRunner:
+    return FakeRunner()
+
+
+def make_service(session, runner, worker_settings, *, meter=None) -> JobService:
+    """A `JobService` bound to the test session.
+
+    The sessionmaker is a stub returning the *same* session, so everything the
+    service does happens inside the test's rolled-back transaction.
+    """
+    from ge_core.adapters.factory import build_services
+
+    real = build_services(Settings())
+    services = Services(
+        settings=real.settings,
+        storage=real.storage,
+        identity=real.identity,
+        runner=runner,
+        queue=real.queue,
+        meter=meter or real.meter,
+    )
+
+    class _Sessionmaker:
+        def __call__(self):
+            return _NonClosingSession(session)
+
+    return JobService(_Sessionmaker(), services, worker_settings)
+
+
+class _NonClosingSession:
+    """Hands out the test's session without closing or committing it.
+
+    The service opens and commits sessions of its own; letting it do that for
+    real would end the test's outer transaction and leak rows.
+    """
+
+    def __init__(self, session) -> None:
+        self._session = session
+
+    async def __aenter__(self):
+        return self._session
+
+    async def __aexit__(self, *exc) -> None:
+        return None
+
+
+# --------------------------------------------------------------------------
+# submit
+# --------------------------------------------------------------------------
+
+
+async def test_submit_persists_before_anything_runs(
+    session, users, runner, worker_settings
+) -> None:
+    """The job is durable the moment submit commits.
+
+    Nothing has been launched yet, and that ordering is deliberate: a job that
+    exists only in a runner's memory cannot be resumed.
+    """
+    service = make_service(session, runner, worker_settings)
+    job = await service.submit(
+        session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
+    )
+
+    assert job.status is RunStatus.PENDING
+    assert runner.submissions == []
+    assert await store.pending_count(session) == 1
+
+
+async def test_a_job_over_budget_is_refused_before_it_starts(
+    session, users, runner, worker_settings
+) -> None:
+    """Refused, not silently shrunk.
+
+    Degrading a lab's 5,000-trial job into a smaller one is worse than
+    refusing it: they would not find out until the results were wrong.
+    """
+    service = make_service(session, runner, worker_settings, meter=RefusingMeter())
+
+    with pytest.raises(SpendRefused) as caught:
+        await service.submit(
+            session, {"jobs": []}, submitted_by="dev-contributor", estimated_usd=500.0
+        )
+
+    assert "exceeds" in str(caught.value)
+    assert await store.pending_count(session) == 0
+    assert runner.submissions == []
+
+
+# --------------------------------------------------------------------------
+# claim and launch
+# --------------------------------------------------------------------------
+
+
+async def test_launch_persists_the_handle_immediately(
+    session, users, runner, worker_settings
+) -> None:
+    """`external_ref` and `output_dir` are written the moment Harbor starts.
+
+    A job we launched and cannot find again is worse than one we never
+    launched: it burns metered spend nobody can attribute and leaves containers
+    nobody will clean up.
+    """
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+
+    job = await service.claim_and_launch(session)
+    assert job is not None
+    assert job.status is RunStatus.RUNNING
+    assert job.external_ref == "4242"
+    assert job.output_dir is not None
+    assert job.lease_token is not None
+    assert job.attempts == 1
+
+
+async def test_a_launch_failure_returns_the_job_to_the_queue(
+    session, users, runner, worker_settings
+) -> None:
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    runner.submit_error = RuntimeError("docker daemon unreachable")
+
+    job = await service.claim_and_launch(session)
+    assert job.status is RunStatus.PENDING
+    assert "docker daemon unreachable" in job.last_error
+    assert job.attempts == 1
+
+
+async def test_a_launch_that_keeps_failing_eventually_gives_up(
+    session, users, runner, worker_settings
+) -> None:
+    """Bounded retries at the *job* level.
+
+    Retrying individual trials is Harbor's job (`max_retries`); a second retry
+    policy here would multiply with theirs.
+    """
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    runner.submit_error = RuntimeError("nope")
+
+    for _ in range(worker_settings.max_attempts):
+        job = await session.scalar(sa.select(JobSubmission))
+        job.available_at = datetime.now(UTC) - timedelta(seconds=1)
+        await session.flush()
+        await service.claim_and_launch(session)
+
+    job = await session.scalar(sa.select(JobSubmission))
+    assert job.status is RunStatus.FAILED
+    assert job.attempts == worker_settings.max_attempts
+
+
+async def test_two_workers_do_not_claim_the_same_job(
+    session, users, runner, worker_settings
+) -> None:
+    """`FOR UPDATE SKIP LOCKED` in practice.
+
+    Tested here as "a claimed job is not claimable again" -- the single-session
+    half of the guarantee. The concurrent half is Postgres's, and it is the
+    reason the claim is a query rather than application-level locking.
+    """
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+
+    first = await store.claim(session)
+    second = await store.claim(session)
+    assert first is not None
+    assert second is None
+
+
+# --------------------------------------------------------------------------
+# restart
+# --------------------------------------------------------------------------
+
+
+async def test_a_running_job_is_adopted_not_relaunched(
+    session, users, runner, worker_settings
+) -> None:
+    """The core restart guarantee.
+
+    Harbor's child outlived us (`start_new_session=True`) and is still writing
+    results. Re-queueing the job would start a *second* Harbor process against
+    the same output directory; adopting it costs one poll interval.
+    """
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    launched = await service.claim_and_launch(session)
+    assert len(runner.submissions) == 1
+
+    # Simulate the process dying: the lease token belonged to a worker that no
+    # longer exists.
+    launched.lease_token = None
+    launched.lease_expires_at = None
+    await session.flush()
+
+    resumed = await service.resume()
+
+    assert resumed == [launched.job_id]
+    await session.refresh(launched)
+    assert launched.status is RunStatus.RUNNING
+    # The whole point: no second launch.
+    assert len(runner.submissions) == 1
+    # And a fresh lease, so this worker can finish what the last one started.
+    assert launched.lease_token is not None
+
+
+async def test_resume_finds_the_handle_in_the_database_not_in_memory(
+    session, users, runner, worker_settings
+) -> None:
+    """`poll` rebuilds the `RunHandle` from columns.
+
+    There is no in-process state to lose, which is exactly what makes the
+    resume path work rather than merely exist.
+    """
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+
+    # A brand-new service, as after a deploy. It has never seen this job.
+    fresh_runner = FakeRunner()
+    fresh_runner.status_value = RunStatus.SUCCEEDED
+    fresh = make_service(session, fresh_runner, worker_settings)
+    await fresh.resume()
+
+    outcome = await fresh.poll(session, job)
+    assert outcome.status is RunStatus.SUCCEEDED
+    assert fresh_runner.submissions == []
+
+
+# --------------------------------------------------------------------------
+# leases
+# --------------------------------------------------------------------------
+
+
+async def test_an_expired_lease_returns_the_job_to_the_queue(
+    session, users, runner, worker_settings
+) -> None:
+    """A worker killed mid-job must not take the job with it."""
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+
+    job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    await session.flush()
+
+    assert await store.reclaim_expired(session) == 1
+    await session.refresh(job)
+    assert job.status is RunStatus.PENDING
+    assert job.lease_token is None
+
+
+async def test_an_exhausted_job_fails_instead_of_looping(
+    session, users, runner, worker_settings
+) -> None:
+    """A job that has burned its attempts is failed, not retried forever."""
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+
+    job.attempts = worker_settings.max_attempts
+    job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    await session.flush()
+
+    await store.reclaim_expired(session)
+    await session.refresh(job)
+    assert job.status is RunStatus.FAILED
+    assert "giving up" in job.last_error
+
+
+async def test_a_stale_lease_cannot_ack(
+    session, users, runner, worker_settings
+) -> None:
+    """The lease token is what stops two workers finishing the same job.
+
+    Without it, a worker returning from a long pause acks work someone else has
+    taken over -- and the symptom appears much later, somewhere else.
+    """
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+
+    job.lease_token = None
+    await session.flush()
+
+    with pytest.raises(store.StaleLease):
+        await store.ack(session, job)
+
+
+async def test_heartbeat_extends_a_long_running_job(
+    session, users, runner, worker_settings
+) -> None:
+    """Harbor jobs outlive any sane lease, so a healthy one must renew."""
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+
+    before = job.lease_expires_at
+    job.lease_expires_at = datetime.now(UTC) + timedelta(seconds=1)
+    await session.flush()
+
+    outcome = await service.poll(session, job)
+    assert outcome.status is RunStatus.RUNNING
+    assert job.lease_expires_at > before - timedelta(seconds=5)
+
+
+# --------------------------------------------------------------------------
+# completion
+# --------------------------------------------------------------------------
+
+
+async def test_a_finished_job_is_ingested_and_acked(
+    session, users, runner, worker_settings
+) -> None:
+    """The full loop: submit -> launch -> poll -> ingest -> ack."""
+    runner.result = job_result([trial_result(), trial_result()])
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+
+    runner.status_value = RunStatus.SUCCEEDED
+    outcome = await service.poll(session, job)
+
+    assert outcome.status is RunStatus.SUCCEEDED
+    assert outcome.ingested.n_trials == 2
+    await session.refresh(job)
+    assert job.status is RunStatus.SUCCEEDED
+    assert job.lease_token is None
+    assert job.finished_at is not None
+
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Job)) == 1
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Trial)) == 2
+
+
+async def test_a_failed_job_still_keeps_the_trials_it_produced(
+    session, users, runner, worker_settings
+) -> None:
+    """Partial results are worth having.
+
+    A job that died after 4,000 of 5,000 trials still cost real money for those
+    4,000, and throwing them away would mean paying for them twice.
+    """
+    runner.result = job_result([trial_result()])
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+
+    runner.status_value = RunStatus.FAILED
+    outcome = await service.poll(session, job)
+
+    assert outcome.status is RunStatus.FAILED
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Trial)) == 1
+
+
+async def test_an_ingest_failure_retries_rather_than_losing_results(
+    session, users, runner, worker_settings
+) -> None:
+    """The results are on disk and ingest is idempotent.
+
+    A retry costs nothing; dropping the job costs everything it produced.
+    """
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+
+    runner.status_value = RunStatus.SUCCEEDED
+    runner.collect_error = RuntimeError("disk is on fire")
+    outcome = await service.poll(session, job)
+
+    assert outcome.status is RunStatus.FAILED
+    await session.refresh(job)
+    assert job.status is RunStatus.PENDING  # attempts not yet exhausted
+    assert "disk is on fire" in job.last_error
+
+
+async def test_a_success_with_no_result_file_is_retried(
+    session, users, runner, worker_settings
+) -> None:
+    """Harbor claiming success and writing nothing is a real failure mode.
+
+    Acking it would silently record a job with no trials as complete.
+    """
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+
+    runner.status_value = RunStatus.SUCCEEDED
+    runner.collect_error = FileNotFoundError("no result.json")
+    outcome = await service.poll(session, job)
+
+    assert outcome.status is RunStatus.FAILED
+    await session.refresh(job)
+    assert job.status is RunStatus.PENDING
+
+
+async def test_tick_drives_the_whole_loop(
+    session, users, runner, worker_settings
+) -> None:
+    """One pass: reclaim, launch, poll.
+
+    Exposed separately from `run_forever` so tests drive it deterministically
+    instead of sleeping and hoping.
+    """
+    runner.result = job_result([trial_result()])
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+
+    touched = await service.tick()
+    assert touched >= 1
+    assert len(runner.submissions) == 1
+
+    runner.status_value = RunStatus.SUCCEEDED
+    await service.tick()
+
+    job = await session.scalar(sa.select(JobSubmission))
+    assert job.status is RunStatus.SUCCEEDED
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Trial)) == 1

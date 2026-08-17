@@ -1,0 +1,21 @@
+# Reproduces both metrics APEX reports, from a single judge pass.
+#
+# The `rubric` dimension is the weighted mean of the binary criteria. APEX
+# calls that "Mean score"; `mean_score` re-exports it under the upstream name.
+#
+# APEX "Pass@1" is strict: every criterion must be met. `threshold` with
+# threshold = 1.0 gives exactly that, because the mean equals 1.0 if and only
+# if every criterion scored 1.0.
+#
+# Do NOT use aggregation = "all_pass" here. It tests `value > 0` against the
+# already-averaged dimension score (rewardkit reward.py:45), so a task with
+# 1 of 4 criteria met would score 1.0.
+
+[[reward]]
+name = "mean_score"
+aggregation = "weighted_mean"
+
+[[reward]]
+name = "reward"
+aggregation = "threshold"
+threshold = 1.0

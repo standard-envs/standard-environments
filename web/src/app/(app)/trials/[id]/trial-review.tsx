@@ -1,0 +1,102 @@
+"use client";
+
+/**
+ * Trial review (SPEC §6.4 screen 2).
+ *
+ * The evidence that composition works: this page shares zero rendering code
+ * with the workbench and reuses three of the same four modules. The only
+ * difference is `trialReviewLayout` — thinking steps hidden, density dense,
+ * ground-truth capture on, score animation off, criteria filtered to judge
+ * rubrics. In the predecessor this would have been a second bespoke view.
+ */
+
+import { useRouter } from "next/navigation";
+import { useMemo } from "react";
+
+import { Button } from "@/components/ui/button";
+import { Chip } from "@/components/ui/chip";
+import { TASK_ID } from "@/data/fixtures";
+import { useWorkspace } from "@/data/hooks";
+import { trialReviewLayout } from "@/data/layouts";
+import { useIdentity } from "@/lib/identity";
+import { formatUsd } from "@/lib/utils";
+import { ModuleHost } from "@/modules/host";
+
+export function TrialReview({ trialId }: { trialId: string }) {
+  const router = useRouter();
+  const { capabilities } = useIdentity();
+
+  const intents = useMemo(
+    () => ({
+      openTrial: (id: string) => router.push(`/trials/${id}`),
+      openCriterion: (criterionId: string) =>
+        router.push(`/tasks/${TASK_ID}?criterion=${criterionId}`),
+    }),
+    [router],
+  );
+
+  // A trial belongs to a task; until the server exists the association comes
+  // from the fixture. The lookup, not the layout, is what changes later.
+  const { resources, actions, isLoading, error } = useWorkspace(
+    TASK_ID,
+    trialId,
+    intents,
+  );
+
+  if (error) {
+    return (
+      <p className="p-4 font-mono text-[12px] text-err">
+        Failed to load trial: {error.message}
+      </p>
+    );
+  }
+  if (isLoading || !resources.transcript) {
+    return <p className="p-4 font-mono text-[11.5px] text-faint">loading trial…</p>;
+  }
+
+  const transcript = resources.transcript;
+
+  return (
+    <div className="grid h-full grid-rows-[auto_1fr] overflow-hidden">
+      <div className="flex h-[37px] shrink-0 items-center gap-2.5 border-b border-border bg-panel px-3.5">
+        <span className="text-[13px] text-muted">trial</span>
+        <span className="text-faint">/</span>
+        <b className="font-mono text-[12.5px] font-medium">{trialId}</b>
+        <Chip tone={transcript.status === "complete" ? "ok" : "accent"}>
+          {transcript.status}
+        </Chip>
+        <Chip>{transcript.model}</Chip>
+        <Chip>{formatUsd(transcript.costUsd)}</Chip>
+        <div className="flex-1" />
+        {capabilities.canReview ? (
+          <Chip tone="accent">can_review</Chip>
+        ) : (
+          <Chip>ground truth locked</Chip>
+        )}
+        <Button variant="ghost" onClick={() => router.push(`/tasks/${TASK_ID}`)}>
+          Open task ↗
+        </Button>
+      </div>
+
+      <div className="grid min-h-0 grid-cols-1 overflow-hidden lg:grid-cols-[minmax(360px,1fr)_1px_minmax(380px,1fr)]">
+        <ModuleHost
+          layout={trialReviewLayout}
+          slot="transcript"
+          resources={resources}
+          actions={actions}
+          capabilities={capabilities}
+          className="h-full"
+        />
+        <div className="hidden bg-border lg:block" />
+        <ModuleHost
+          layout={trialReviewLayout}
+          slot="grading"
+          resources={resources}
+          actions={actions}
+          capabilities={capabilities}
+          className="h-full border-t border-border lg:border-t-0"
+        />
+      </div>
+    </div>
+  );
+}

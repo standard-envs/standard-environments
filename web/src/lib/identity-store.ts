@@ -1,0 +1,85 @@
+import type { Identity, Role } from "@/contracts";
+
+/**
+ * The dev identity, held outside React.
+ *
+ * localStorage is an external mutable source, so it is subscribed to via
+ * `useSyncExternalStore` rather than mirrored into state with an effect.
+ * Hydration happens on first subscribe — after commit, never during render —
+ * so the server and the first client render agree and React is told about the
+ * change through the normal store path.
+ */
+
+const STORAGE_KEY = "ng.dev-identity";
+
+export const PRESETS: Record<Role, Identity> = {
+  contributor: {
+    userId: "usr_dev_contributor",
+    displayName: "Dev Contributor",
+    role: "contributor",
+    canReview: false,
+  },
+  lab: {
+    userId: "usr_dev_lab",
+    displayName: "Dev Lab",
+    role: "lab",
+    canReview: false,
+  },
+  admin: {
+    userId: "usr_dev_admin",
+    displayName: "Dev Admin",
+    role: "admin",
+    canReview: true,
+  },
+};
+
+const SERVER_SNAPSHOT: Identity = PRESETS.contributor;
+
+let current: Identity = SERVER_SNAPSHOT;
+let hydrated = false;
+const listeners = new Set<() => void>();
+
+function emit() {
+  for (const listener of listeners) listener();
+}
+
+function hydrate() {
+  hydrated = true;
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return;
+    const stored = JSON.parse(raw) as Identity;
+    if (stored && typeof stored.userId === "string" && stored.role in PRESETS) {
+      current = stored;
+      emit();
+    }
+  } catch {
+    /* first run, private mode, or a stale shape — the preset default holds */
+  }
+}
+
+export function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  if (!hydrated) hydrate();
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+export function getSnapshot(): Identity {
+  return current;
+}
+
+export function getServerSnapshot(): Identity {
+  return SERVER_SNAPSHOT;
+}
+
+export function setIdentity(next: Identity) {
+  current = next;
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    /* private mode — the switch still applies for this session */
+  }
+  emit();
+}

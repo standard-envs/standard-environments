@@ -1,0 +1,8 @@
+--- mcp_state.txt ---
+widget
+gadget
+doohickey
+--- count.txt ---
+3
+---
+REWARD=1

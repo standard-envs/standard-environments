@@ -1,0 +1,333 @@
+"""The durable job service (SPEC 8.7).
+
+    submit -> queue -> run via JobRunner -> poll -> ingest -> ack
+
+Read that as a division of labour, because it is the entire point of the
+module. **Harbor owns what happens inside a run**: fan-out across datasets ×
+agents × models, concurrency (`n_concurrent_trials`), repeat attempts
+(`n_attempts`), retries (`max_retries`), pass@k, and aggregation. **We own
+durability around it**: accepting the job, surviving our own restart, refusing
+work that exceeds a budget, and getting the results into a database that
+outlives the process that produced them.
+
+If you find scheduling logic, a retry policy for individual trials, or anything
+resembling a pass@k computation in this file, the seam has slipped (D11).
+
+**Restart behaviour, concretely.** `LocalHarborRunner` starts `harbor run` in
+its own session, so the child outlives us, and it writes `handle.json` before
+returning. We persist `external_ref` and `output_dir` in the same breath. On
+startup, `resume()` reads back every job still marked running and continues
+polling it. A deploy therefore costs one poll interval -- not a duplicated run,
+which is what re-queueing those jobs would produce.
+
+**Metering is pre-flight.** `CostMeter.check_ceiling` runs before the runner is
+touched. Harbor reports spend after the fact; refusing beforehand is ours, and
+it is the only point at which we can still say no (SPEC 5.5, 8.7 item 4).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from ge_api.db.tables import JobSubmission
+from ge_core.adapters.factory import Services
+from ge_core.ports.meter import SpendRefused
+from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
+from ge_worker import store
+from ge_worker.ingest import IngestSummary, ingest_job_result
+from ge_worker.settings import WorkerSettings
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(slots=True)
+class PollOutcome:
+    """What one poll of one job concluded."""
+
+    job_id: UUID
+    status: RunStatus
+    ingested: IngestSummary | None = None
+    error: str | None = None
+
+
+class JobService:
+    """Owns the lifecycle of every job this worker is responsible for."""
+
+    def __init__(
+        self,
+        sessionmaker: async_sessionmaker[AsyncSession],
+        services: Services,
+        settings: WorkerSettings,
+    ) -> None:
+        self._sessionmaker = sessionmaker
+        self._services = services
+        self._settings = settings
+
+    # -- submit ----------------------------------------------------------
+
+    async def submit(
+        self,
+        session: AsyncSession,
+        harbor_job_config: dict[str, Any],
+        *,
+        submitted_by: str | None = None,
+        estimated_usd: float = 0.0,
+        environment: str | None = None,
+    ) -> JobSubmission:
+        """Accept a job, or refuse it before a cent is spent.
+
+        The ceiling check happens here rather than in the worker loop because a
+        refusal has to reach the person who submitted it. Refusing at dequeue
+        time would mean telling them minutes later, after they had walked away.
+
+        `SpendRefused` propagates rather than being caught and degraded into a
+        smaller run: silently shrinking a lab's job is worse than refusing it.
+        """
+        if submitted_by is not None:
+            decision = await self._services.meter.check_ceiling(
+                user_id=submitted_by, estimated_usd=estimated_usd
+            )
+            if not decision.allowed:
+                raise SpendRefused(decision)
+
+        return await store.enqueue(
+            session,
+            harbor_job_config=harbor_job_config,
+            submitted_by=submitted_by,
+            environment=environment or self._settings.environment,
+            estimated_usd=estimated_usd,
+            max_attempts=self._settings.max_attempts,
+        )
+
+    # -- run -------------------------------------------------------------
+
+    async def claim_and_launch(self, session: AsyncSession) -> JobSubmission | None:
+        """Take one job off the queue and hand it to Harbor.
+
+        The handle is persisted immediately after launch and before anything
+        else can fail. That ordering is the durability guarantee: a crash one
+        instruction later leaves a job we can still find.
+        """
+        job = await store.claim(
+            session,
+            kinds=[self._settings.kind],
+            lease_seconds=self._settings.lease_seconds,
+        )
+        if job is None:
+            return None
+
+        spec = JobSpec(
+            job_id=job.job_id,
+            harbor_job_config=job.harbor_job_config,
+            environment=job.environment,
+            submitted_by=job.submitted_by,
+            litellm_key=job.litellm_key,
+        )
+        try:
+            handle = await self._services.runner.submit(spec)
+        except Exception as exc:  # noqa: BLE001 -- a launch failure is a nack
+            logger.exception("failed to launch job %s", job.job_id)
+            await store.nack(
+                session,
+                job,
+                error=f"{type(exc).__name__}: {exc}",
+                retry_in_seconds=self._settings.retry_backoff_seconds,
+            )
+            return job
+
+        await store.record_handle(
+            session,
+            job,
+            external_ref=handle.external_ref,
+            output_dir=str(handle.output_dir) if handle.output_dir else None,
+        )
+        logger.info(
+            "launched job %s ref=%s output=%s",
+            job.job_id,
+            handle.external_ref,
+            handle.output_dir,
+        )
+        return job
+
+    # -- poll ------------------------------------------------------------
+
+    async def poll(self, session: AsyncSession, job: JobSubmission) -> PollOutcome:
+        """Ask Harbor how a job is doing, and finish it if it has.
+
+        The handle is rebuilt from database columns rather than held in memory,
+        which is exactly what makes this work after a restart -- there is no
+        in-process state to lose.
+        """
+        handle = RunHandle(
+            job_id=job.job_id,
+            status=RunStatus.RUNNING,
+            external_ref=job.external_ref,
+            output_dir=Path(job.output_dir) if job.output_dir else None,
+        )
+
+        try:
+            current = await self._services.runner.status(handle)
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("status check failed for job %s", job.job_id)
+            return PollOutcome(
+                job_id=job.job_id,
+                status=RunStatus.RUNNING,
+                error=f"{type(exc).__name__}: {exc}",
+            )
+
+        if current.status in (RunStatus.PENDING, RunStatus.RUNNING):
+            await store.heartbeat(
+                session, job, lease_seconds=self._settings.lease_seconds
+            )
+            return PollOutcome(job_id=job.job_id, status=RunStatus.RUNNING)
+
+        if current.status is RunStatus.CANCELLED:
+            await store.ack(session, job, status=RunStatus.CANCELLED)
+            return PollOutcome(job_id=job.job_id, status=RunStatus.CANCELLED)
+
+        # Succeeded or failed: either way Harbor may have written results, and
+        # a failed job's completed trials are still worth having. Ingest first,
+        # decide the job's fate second.
+        ingested: IngestSummary | None = None
+        try:
+            result = await self._services.runner.collect(handle)
+            ingested = await ingest_job_result(
+                session,
+                job.job_id,
+                result,
+                submitted_by=job.submitted_by,
+                litellm_key=job.litellm_key,
+                # A real `harbor run` omits `trial_results` from the job
+                # document and writes one file per trial here instead, so the
+                # output directory is not optional context -- it is where the
+                # trials actually are.
+                output_dir=job.output_dir,
+            )
+        except FileNotFoundError as exc:
+            # No result.json. For a failed job that is expected -- Harbor died
+            # before writing one -- and the job's own error is the useful
+            # message, not this.
+            if current.status is RunStatus.SUCCEEDED:
+                await store.nack(
+                    session,
+                    job,
+                    error=f"harbor reported success but wrote no result: {exc}",
+                    retry_in_seconds=self._settings.retry_backoff_seconds,
+                )
+                return PollOutcome(
+                    job_id=job.job_id, status=RunStatus.FAILED, error=str(exc)
+                )
+        except Exception as exc:  # noqa: BLE001
+            # Ingest failed on results that do exist. Nack so it is retried:
+            # the results are on disk and ingest is idempotent, so a retry
+            # costs nothing and losing them costs a whole job.
+            logger.exception("ingest failed for job %s", job.job_id)
+            await store.nack(
+                session,
+                job,
+                error=f"ingest failed: {type(exc).__name__}: {exc}",
+                retry_in_seconds=self._settings.retry_backoff_seconds,
+            )
+            return PollOutcome(
+                job_id=job.job_id, status=RunStatus.FAILED, error=str(exc)
+            )
+
+        job.last_error = current.error
+        await store.ack(session, job, status=current.status)
+        logger.info(
+            "job %s finished status=%s trials=%s",
+            job.job_id,
+            current.status.value,
+            ingested.n_trials if ingested else 0,
+        )
+        return PollOutcome(
+            job_id=job.job_id,
+            status=current.status,
+            ingested=ingested,
+            error=current.error,
+        )
+
+    # -- the loop --------------------------------------------------------
+
+    async def resume(self) -> list[UUID]:
+        """Re-adopt jobs that were running when this process last stopped.
+
+        Called once at startup, before the loop. Harbor's process outlived us;
+        adopting it is a poll, whereas re-queueing it would be a second run
+        against the same output directory.
+        """
+        async with self._sessionmaker() as session:
+            jobs = await store.adopt_running(session, kinds=[self._settings.kind])
+            for job in jobs:
+                # The row is legitimately running, but its lease token belongs
+                # to a process that no longer exists -- and `heartbeat` and
+                # `ack` both require a live one. Issue a fresh token so this
+                # worker can finish what the last one started.
+                await _release(session, job, self._settings.lease_seconds)
+            await session.commit()
+            resumed = [job.job_id for job in jobs]
+        if resumed:
+            logger.info("resumed %d running job(s): %s", len(resumed), resumed)
+        return resumed
+
+    async def tick(self) -> int:
+        """One pass: reclaim, launch, poll. Returns work items touched.
+
+        Split out from `run_forever` so tests can drive the loop
+        deterministically instead of sleeping and hoping.
+        """
+        touched = 0
+        async with self._sessionmaker() as session:
+            touched += await store.reclaim_expired(session)
+
+            for _ in range(self._settings.max_launches_per_tick):
+                job = await self.claim_and_launch(session)
+                if job is None:
+                    break
+                touched += 1
+
+            running = await store.adopt_running(session, kinds=[self._settings.kind])
+            for job in running:
+                await self.poll(session, job)
+                touched += 1
+
+            await session.commit()
+        return touched
+
+    async def run_forever(self, stop: asyncio.Event | None = None) -> None:
+        await self.resume()
+        stop = stop or asyncio.Event()
+        while not stop.is_set():
+            try:
+                await self.tick()
+            except Exception:  # noqa: BLE001 -- the loop must outlive one bad tick
+                logger.exception("worker tick failed; continuing")
+            try:
+                await asyncio.wait_for(
+                    stop.wait(), timeout=self._settings.poll_interval_seconds
+                )
+            except TimeoutError:
+                continue
+
+
+async def _release(
+    session: AsyncSession, job: JobSubmission, lease_seconds: int
+) -> None:
+    """Give an adopted job a fresh lease token.
+
+    Only used on resume: the row is legitimately running, but its lease belongs
+    to a process that no longer exists.
+    """
+    from datetime import UTC, datetime, timedelta
+    from uuid import uuid4
+
+    job.lease_token = uuid4()
+    job.lease_expires_at = datetime.now(UTC) + timedelta(seconds=lease_seconds)
+    await session.flush()

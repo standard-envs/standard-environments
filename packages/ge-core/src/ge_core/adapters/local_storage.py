@@ -1,0 +1,298 @@
+"""Filesystem content-addressed storage.
+
+Real sha256 addressing, not a stub with a UUID in it. The digest has to be the
+genuine content hash from day one because it is the identity of a task version
+(SPEC 2) and because it must match what Harbor computes for the same bundle --
+a POC that fakes this hides every dedup and reproducibility bug until the cloud
+adapter lands.
+
+Directory archiving is deterministic on purpose: same tree in, same digest out,
+across machines and across runs. tar records mtimes, uids, and directory order
+by default, so an ordinary `tar czf` gives a different digest every time and
+dedup silently stops working. Sorting entries and zeroing metadata is what makes
+"a new version is a new digest" mean "changed content", not "ran the packer
+again".
+
+Layout is `<root>/sha256/<aa>/<bb>/<hex>`: two levels of fanout, because a flat
+directory of a hundred thousand bundles is slow on every filesystem worth
+supporting.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import gzip
+import hashlib
+import io
+import os
+import tarfile
+import tempfile
+from collections.abc import AsyncIterator
+from pathlib import Path
+from types import TracebackType
+from typing import IO
+
+from ge_core.ports.storage import StoredObject
+
+_ALGO = "sha256"
+_FANOUT = (2, 4)  # <hex[0:2]>/<hex[2:4]>/<hex>
+
+
+class _HashingWriter:
+    """A write-only file wrapper that hashes and counts on the way past.
+
+    Exists so packing a directory costs one pass rather than two: the
+    alternative is writing the archive and then re-reading it to hash it, which
+    on a corpus of this size is a hundred gigabytes of pointless IO. Only the
+    handful of methods `gzip.GzipFile` actually calls are implemented -- this is
+    a sink, not a general file object, and pretending otherwise would invite
+    someone to seek on it.
+
+    **It must never expose a string `name`, and that is load-bearing.**
+    `GzipFile` reads `fileobj.name` and stamps it into the gzip header's FNAME
+    field (verified: `open(path)` as the sink sets FLG=0x8 and embeds the
+    basename). A random temp filename in the header would make identical
+    content hash differently on every run, and content addressing would quietly
+    stop working.
+
+    Two things prevent that, and only one is obvious. `os.fdopen` yields a
+    handle whose `.name` is the integer descriptor, which `GzipFile` rejects as
+    a filename -- so the current code would be safe even unwrapped. That is an
+    accident of how the temp file is opened, not a decision, and switching to
+    `open(tmp_path, "wb")` would silently break determinism. This wrapper makes
+    it a decision by hiding the attribute regardless, and the test pinning
+    `put_dir`'s bytes against `archive_dir`'s is what catches a regression in
+    either.
+    """
+
+    def __init__(self, handle: IO[bytes]) -> None:
+        self._handle = handle
+        self._hasher = hashlib.sha256()
+        self.size_bytes = 0
+
+    def write(self, data: bytes) -> int:
+        self._hasher.update(data)
+        written = self._handle.write(data)
+        self.size_bytes += written
+        return written
+
+    def flush(self) -> None:
+        self._handle.flush()
+
+    @property
+    def digest(self) -> str:
+        return f"{_ALGO}:{self._hasher.hexdigest()}"
+
+    def __enter__(self) -> _HashingWriter:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        self._handle.close()
+
+
+class LocalFileStorage:
+    """`ObjectStorage` over a local directory."""
+
+    def __init__(self, root: Path) -> None:
+        self._root = Path(root)
+        self._root.mkdir(parents=True, exist_ok=True)
+
+    # -- addressing ------------------------------------------------------
+
+    @staticmethod
+    def digest_of(data: bytes) -> str:
+        return f"{_ALGO}:{hashlib.sha256(data).hexdigest()}"
+
+    def _path_for(self, digest: str) -> Path:
+        algo, _, hexdigest = digest.partition(":")
+        if algo != _ALGO or len(hexdigest) != 64:
+            raise ValueError(f"expected 'sha256:<64 hex>', got {digest!r}")
+        return (
+            self._root
+            / algo
+            / hexdigest[: _FANOUT[0]]
+            / hexdigest[_FANOUT[0] : _FANOUT[1]]
+            / hexdigest
+        )
+
+    # -- writes ----------------------------------------------------------
+
+    def _put_bytes_sync(self, data: bytes, content_type: str | None) -> StoredObject:
+        digest = self.digest_of(data)
+        target = self._path_for(digest)
+        if not target.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            # Write-then-rename: a reader must never see a partial blob, and a
+            # crash mid-write must not leave one addressed by a digest it does
+            # not actually have.
+            fd, tmp_name = tempfile.mkstemp(dir=target.parent, suffix=".tmp")
+            try:
+                with os.fdopen(fd, "wb") as handle:
+                    handle.write(data)
+                os.replace(tmp_name, target)
+            except BaseException:
+                Path(tmp_name).unlink(missing_ok=True)
+                raise
+        return StoredObject(
+            digest=digest, size_bytes=len(data), content_type=content_type
+        )
+
+    async def put_bytes(
+        self, data: bytes, *, content_type: str | None = None
+    ) -> StoredObject:
+        return await asyncio.to_thread(self._put_bytes_sync, data, content_type)
+
+    @staticmethod
+    def _pack_dir_into(source: Path, sink: IO[bytes]) -> None:
+        """Write a reproducible tar.gz of *source* into *sink*.
+
+        Every source of nondeterminism is pinned: entry order (sorted), mtime,
+        uid/gid, owner names, and the gzip header's own timestamp. Permissions
+        are normalized to 0644/0755 so a contributor's umask does not change a
+        task's digest.
+
+        Factored out of `archive_dir` so the same byte-for-byte packing serves
+        both the in-memory caller and the streaming one. Two packers would be
+        two digests for one tree, and the disagreement would surface months
+        later as dedup that silently stopped working.
+        """
+        source = Path(source)
+        if not source.is_dir():
+            raise NotADirectoryError(source)
+
+        # mtime=0 -- gzip stamps the current time into its header otherwise,
+        # which alone would make every archive of the same tree differ.
+        with (
+            gzip.GzipFile(fileobj=sink, mode="wb", mtime=0) as gz,
+            tarfile.open(fileobj=gz, mode="w") as tar,
+        ):
+            for path in sorted(source.rglob("*"), key=lambda p: p.as_posix()):
+                if path.is_symlink() or not (path.is_file() or path.is_dir()):
+                    # Symlinks and devices are not part of a task bundle's
+                    # contract; carrying them would make extraction a
+                    # security question for no benefit.
+                    continue
+                info = tar.gettarinfo(str(path), arcname=str(path.relative_to(source)))
+                info.mtime = 0
+                info.uid = info.gid = 0
+                info.uname = info.gname = ""
+                info.mode = 0o755 if path.is_dir() else 0o644
+                if path.is_dir():
+                    tar.addfile(info)
+                else:
+                    with path.open("rb") as handle:
+                        tar.addfile(info, handle)
+
+    @staticmethod
+    def archive_dir(source: Path) -> bytes:
+        """Pack a directory into a reproducible tar.gz, in memory.
+
+        Fine for a hand-written bundle and for tests. `put_dir` deliberately
+        does *not* use it -- see there.
+        """
+        raw = io.BytesIO()
+        LocalFileStorage._pack_dir_into(source, raw)
+        return raw.getvalue()
+
+    def _put_dir_sync(self, source: Path) -> StoredObject:
+        """Pack, hash, and store a directory without ever holding it in memory.
+
+        The obvious implementation is `put_bytes(archive_dir(source))`, and it
+        works right up until a real bundle arrives. The apex-agents corpus has
+        single tasks of 2.0 GB, which that path would materialize twice -- once
+        in the `BytesIO` and again in `getvalue()`'s copy -- for a peak near
+        4 GB on one task, times 480 tasks back to back.
+
+        So the archive is written straight to a temp file inside the store,
+        hashed as it streams past, and moved into place under its digest. Memory
+        stays flat regardless of bundle size. The bytes are identical to what
+        `archive_dir` produces -- same packer, different sink -- which is what
+        keeps the digest a property of the content rather than of the code path
+        that happened to store it.
+        """
+        source = Path(source)
+        if not source.is_dir():
+            raise NotADirectoryError(source)
+
+        staging = self._root / "tmp"
+        staging.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(dir=staging, suffix=".tar.gz")
+        tmp_path = Path(tmp_name)
+        try:
+            counter = _HashingWriter(os.fdopen(fd, "wb"))
+            with counter:
+                self._pack_dir_into(source, counter)
+            digest = counter.digest
+            size_bytes = counter.size_bytes
+
+            target = self._path_for(digest)
+            if target.exists():
+                # Content-addressed writes are idempotent by definition:
+                # identical bytes are already at this address.
+                tmp_path.unlink(missing_ok=True)
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(tmp_path, target)
+        except BaseException:
+            tmp_path.unlink(missing_ok=True)
+            raise
+        return StoredObject(
+            digest=digest, size_bytes=size_bytes, content_type="application/gzip"
+        )
+
+    async def put_dir(self, source: Path) -> StoredObject:
+        return await asyncio.to_thread(self._put_dir_sync, source)
+
+    # -- reads -----------------------------------------------------------
+
+    def _get_bytes_sync(self, digest: str) -> bytes:
+        path = self._path_for(digest)
+        if not path.exists():
+            raise FileNotFoundError(f"no object for {digest}")
+        return path.read_bytes()
+
+    async def get_bytes(self, digest: str) -> bytes:
+        return await asyncio.to_thread(self._get_bytes_sync, digest)
+
+    def _extract_dir_sync(self, digest: str, target: Path) -> None:
+        data = self._get_bytes_sync(digest)
+        target = Path(target)
+        target.mkdir(parents=True, exist_ok=True)
+        with (
+            gzip.GzipFile(fileobj=io.BytesIO(data), mode="rb") as gz,
+            tarfile.open(fileobj=gz, mode="r") as tar,
+        ):
+            # filter="data" rejects absolute paths, parent traversal, and
+            # special files. Bundles are contributor-supplied, so extraction is
+            # an untrusted-input path even when the digest is ours.
+            tar.extractall(path=target, filter="data")
+
+    async def extract_dir(self, digest: str, target: Path) -> None:
+        await asyncio.to_thread(self._extract_dir_sync, digest, target)
+
+    async def exists(self, digest: str) -> bool:
+        return await asyncio.to_thread(self._path_for(digest).exists)
+
+    async def iter_digests(self, prefix: str = "") -> AsyncIterator[str]:
+        base = self._root / _ALGO
+        if not base.exists():
+            return
+        paths = await asyncio.to_thread(
+            lambda: sorted(p for p in base.rglob("*") if p.is_file())
+        )
+        for path in paths:
+            digest = f"{_ALGO}:{path.name}"
+            if digest.startswith(prefix) or path.name.startswith(prefix):
+                yield digest
+
+    def url_for(self, digest: str, *, expires_seconds: int = 3600) -> str:
+        """A `file://` URL. `expires_seconds` is ignored locally -- there is
+        nothing to sign, and pretending otherwise would let a caller believe a
+        local URL expires."""
+        del expires_seconds
+        return self._path_for(digest).as_uri()

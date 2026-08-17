@@ -1,0 +1,219 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+
+import type { Criterion, GradeEntry } from "@/contracts";
+import { Glyph } from "@/components/ui/chip";
+import { cn } from "@/lib/utils";
+
+import type { ModuleProps } from "../types";
+import type { GradePanelConfig } from "./manifest";
+
+type Props = ModuleProps<
+  GradePanelConfig,
+  "grade" | "criteria",
+  "grade.setGroundTruth"
+>;
+
+export default function GradePanel({
+  instanceId,
+  config,
+  data,
+  actions,
+  capabilities,
+}: Props) {
+  const byId = useMemo(
+    () => new Map(data.criteria.criteria.map((c) => [c.id, c])),
+    [data.criteria.criteria],
+  );
+
+  const rows = useMemo(
+    () =>
+      data.grade.entries.map((entry) => ({
+        entry,
+        criterion: byId.get(entry.criterionId),
+      })),
+    [data.grade.entries, byId],
+  );
+
+  const passing = rows.filter((r) => r.entry.score >= 1).length;
+  const totalWeight = data.grade.entries.reduce((s, e) => s + e.weight, 0);
+  const score = useAnimatedScore(data.grade.total, config.animateScore);
+
+  return (
+    <div>
+      <header className="flex items-center gap-3.5 border-b border-border-soft px-3 py-3.5">
+        <div>
+          <div className="font-mono text-[30px] font-semibold leading-none tracking-[-0.02em]">
+            {score.toFixed(2)}
+          </div>
+          <div className="mt-2 h-[3px] w-[150px] overflow-hidden rounded-[3px] bg-elev2">
+            <i
+              className="block h-full bg-accent transition-[width] duration-700 ease-out"
+              style={{ width: `${score * 100}%` }}
+            />
+          </div>
+        </div>
+        <div className="font-mono text-[11.5px] leading-[1.7] text-faint">
+          {data.grade.aggregation}
+          <br />
+          {passing} of {rows.length} criteria
+          {config.showWeights ? ` · ${totalWeight} weight` : ""}
+          {/* Said once, at the panel, rather than repeated under every row. */}
+          {config.showGroundTruth && !capabilities.canReview ? (
+            <>
+              <br />
+              ground truth locked · needs can_review
+            </>
+          ) : null}
+        </div>
+      </header>
+
+      {rows.map(({ entry, criterion }) => (
+        <GradeRow
+          key={entry.criterionId}
+          instanceId={instanceId}
+          entry={entry}
+          criterion={criterion}
+          config={config}
+          canReview={capabilities.canReview}
+          onGroundTruth={(v) => void actions["grade.setGroundTruth"](entry.criterionId, v)}
+        />
+      ))}
+
+      {rows.length === 0 ? (
+        <p className="px-3 py-6 text-center text-[12.5px] text-faint">
+          No grades yet. Run an agent against this task to produce a trial.
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+function GradeRow({
+  instanceId,
+  entry,
+  criterion,
+  config,
+  canReview,
+  onGroundTruth,
+}: {
+  instanceId: string;
+  entry: GradeEntry;
+  criterion: Criterion | undefined;
+  config: GradePanelConfig;
+  canReview: boolean;
+  onGroundTruth: (score: number) => void;
+}) {
+  const pass = entry.score >= 1;
+  const [open, setOpen] = useState(!pass || !config.collapsePassing);
+
+  /**
+   * A grade for a criterion that is not in the criteria set is not a rendering
+   * edge case — it means the trial was graded against a different bundle
+   * version. Say so rather than showing a blank statement.
+   */
+  const statement =
+    criterion?.statement ??
+    `Unknown criterion "${entry.criterionId}" — graded against a different bundle version.`;
+
+  return (
+    <div className="border-b border-border-soft">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={`${instanceId}-${entry.criterionId}-detail`}
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center gap-2.5 px-3 py-2.5 text-left hover:bg-elev"
+      >
+        <Glyph tone={pass ? "ok" : "err"} className="h-4 w-4 rounded-[4px] text-[10px]">
+          {pass ? "✓" : "✗"}
+        </Glyph>
+        <span className="min-w-0 flex-1 text-[12.5px]">
+          <span className={cn(!criterion && "text-warn")}>{statement}</span>
+          <br />
+          <span className="font-mono text-[10.5px] text-faint">
+            {entry.criterionId}
+            {config.showWeights ? ` · w ${entry.weight}` : ""}
+            {criterion ? ` · ${criterion.fn}` : ""}
+            {entry.groundTruth !== undefined ? ` · GT ${entry.groundTruth.toFixed(1)}` : ""}
+          </span>
+        </span>
+        <span
+          className={cn(
+            "font-mono text-[12.5px] font-semibold",
+            pass ? "text-ok" : "text-err",
+          )}
+        >
+          {entry.score.toFixed(1)}
+        </span>
+      </button>
+
+      {open ? (
+        <div
+          id={`${instanceId}-${entry.criterionId}-detail`}
+          className="px-3 pb-3 pl-[38px] text-[12px] leading-relaxed text-muted"
+        >
+          {entry.failureReason ? (
+            <div className="rounded-r-md border-l-2 border-err bg-err-dim px-2.5 py-2 font-mono text-[11.5px] text-text">
+              {entry.failureReason}
+            </div>
+          ) : null}
+          {entry.note ? <p className={cn(entry.failureReason && "mt-2")}>{entry.note}</p> : null}
+
+          {config.showGroundTruth && canReview ? (
+            <div className="mt-2.5 flex items-center gap-2 rounded-[var(--radius)] border border-border bg-elev px-2.5 py-2">
+              <span className="font-mono text-[11px] text-faint">ground truth</span>
+              <div className="flex-1" />
+              {[0, 0.5, 1].map((value) => (
+                <button
+                  key={value}
+                  type="button"
+                  onClick={() => onGroundTruth(value)}
+                  aria-pressed={entry.groundTruth === value}
+                  className={cn(
+                    "h-6 rounded-[5px] border px-2 font-mono text-[11px] transition-colors",
+                    entry.groundTruth === value
+                      ? "border-accent bg-accent-dim text-accent"
+                      : "border-border text-muted hover:border-faint hover:text-text",
+                  )}
+                >
+                  {value.toFixed(1)}
+                </button>
+              ))}
+            </div>
+          ) : null}
+
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * Count-up on the headline score — the one flourish the prototype keeps.
+ *
+ * When disabled the target is returned directly rather than pushed through
+ * state, so the effect never sets state synchronously and a reviewer working
+ * a queue sees the real number on first paint.
+ */
+function useAnimatedScore(target: number, enabled: boolean): number {
+  const [value, setValue] = useState(0);
+
+  useEffect(() => {
+    if (!enabled) return;
+    let current = 0;
+    const step = target / 22;
+    const id = setInterval(() => {
+      current += step;
+      if (current >= target) {
+        current = target;
+        clearInterval(id);
+      }
+      setValue(current);
+    }, 22);
+    return () => clearInterval(id);
+  }, [target, enabled]);
+
+  return enabled ? value : target;
+}

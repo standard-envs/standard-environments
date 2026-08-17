@@ -1,0 +1,88 @@
+"""Alembic environment.
+
+Two things worth knowing.
+
+**The URL comes from `ApiSettings`, never from alembic.ini.** One source means
+`alembic upgrade head` and the running API cannot point at different databases,
+which is the failure that produces "the migration ran but the column isn't
+there". `GE_API_DATABASE_URL` overrides both at once, which is how the test
+suite targets `ge_test`.
+
+**Migrations run over a sync driver.** The application uses asyncpg; alembic
+here swaps it for psycopg (v3) sync on a normalized URL.
+Async migrations are possible but buy nothing -- migrations are serial by
+nature -- and they make every `op.execute` in a version file harder to write.
+"""
+
+from __future__ import annotations
+
+import sys
+from logging.config import fileConfig
+from pathlib import Path
+
+from alembic import context
+from sqlalchemy import engine_from_config, pool
+
+_SRC = Path(__file__).resolve().parents[1] / "src"
+if str(_SRC) not in sys.path:
+    sys.path.insert(0, str(_SRC))
+
+from ge_api.db.tables import Base  # noqa: E402  -- needs the path above
+from ge_api.settings import get_api_settings  # noqa: E402
+
+config = context.config
+
+if config.config_file_name is not None:
+    fileConfig(config.config_file_name)
+
+target_metadata = Base.metadata
+
+
+def _sync_url() -> str:
+    """The configured DSN with the async driver stripped.
+
+    `-x url=...` wins if given (handy for one-off targets); otherwise
+    `ApiSettings` decides, so there is one answer to "which database".
+    """
+    override = context.get_x_argument(as_dictionary=True).get("url")
+    url = override or get_api_settings().database_url
+    return url.replace("postgresql+asyncpg://", "postgresql+psycopg://")
+
+
+def run_migrations_offline() -> None:
+    context.configure(
+        url=_sync_url(),
+        target_metadata=target_metadata,
+        literal_binds=True,
+        dialect_opts={"paramstyle": "named"},
+        compare_type=True,
+    )
+    with context.begin_transaction():
+        context.run_migrations()
+
+
+def run_migrations_online() -> None:
+    section = config.get_section(config.config_ini_section, {})
+    section["sqlalchemy.url"] = _sync_url()
+
+    connectable = engine_from_config(
+        section, prefix="sqlalchemy.", poolclass=pool.NullPool
+    )
+
+    with connectable.connect() as connection:
+        context.configure(
+            connection=connection,
+            target_metadata=target_metadata,
+            # Catches a Python-side type change that would otherwise pass
+            # autogenerate silently and diverge from the live schema.
+            compare_type=True,
+            compare_server_default=True,
+        )
+        with context.begin_transaction():
+            context.run_migrations()
+
+
+if context.is_offline_mode():
+    run_migrations_offline()
+else:
+    run_migrations_online()

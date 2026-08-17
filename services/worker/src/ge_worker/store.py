@@ -1,0 +1,280 @@
+"""The durable job queue, in Postgres (SPEC 8.7 item 1).
+
+`ge_core`'s `InMemoryQueue` says of itself that it is process-local and not
+durable, which is honest and correct for the POC -- and unusable for the thing
+this service exists to guarantee. A lab's 5,000-trial job has to survive a
+deploy, so the queue is a table.
+
+The protocol is the one `ge_core.ports.queue.JobQueue` describes, implemented
+against SQL:
+
+* **Dequeue leases, it does not remove.** A worker that dies mid-job must not
+  take the job with it. The lease expires and the row becomes claimable again.
+* **Ack and nack are explicit.** A queue you can only pop from cannot recover
+  from a crash.
+* **The lease token proves the acker is the current lessee.** A worker
+  returning from a long pause must not be able to ack work someone else has
+  taken over. This is the failure that produces two Harbor processes writing
+  the same output directory.
+
+`FOR UPDATE SKIP LOCKED` is what makes the claim safe with many workers: each
+one takes a different row instead of blocking on the same one, without any
+worker-side coordination.
+
+**At-least-once, not exactly-once.** That is the only guarantee that survives a
+hard kill, so ingestion is idempotent (see `ingest.py`) rather than the queue
+pretending otherwise.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from uuid import UUID, uuid4
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import JobSubmission
+from ge_core.ports.runner import RunStatus
+
+DEFAULT_KIND = "harbor_run"
+
+
+class StaleLease(RuntimeError):
+    """The lease token presented is not the current one.
+
+    Raised rather than silently ignored: a worker acting on a lease it no
+    longer holds is a bug that otherwise shows up as duplicated work much
+    later, somewhere else.
+    """
+
+
+async def enqueue(
+    session: AsyncSession,
+    *,
+    harbor_job_config: dict[str, Any],
+    submitted_by: str | None = None,
+    environment: str = "docker",
+    kind: str = DEFAULT_KIND,
+    estimated_usd: float | None = None,
+    litellm_key: str | None = None,
+    max_attempts: int = 3,
+) -> JobSubmission:
+    """Accept a job. It is durable the moment this commits."""
+    job = JobSubmission(
+        kind=kind,
+        submitted_by=submitted_by,
+        status=RunStatus.PENDING,
+        environment=environment,
+        harbor_job_config=harbor_job_config,
+        estimated_usd=estimated_usd,
+        litellm_key=litellm_key,
+        max_attempts=max_attempts,
+    )
+    session.add(job)
+    await session.flush()
+    return job
+
+
+async def claim(
+    session: AsyncSession,
+    *,
+    kinds: list[str] | None = None,
+    lease_seconds: int = 300,
+) -> JobSubmission | None:
+    """Lease the next available job, or None.
+
+    Oldest-available first, so a job that has been waiting cannot be starved by
+    a steady arrival of new ones.
+    """
+    now = datetime.now(UTC)
+    conditions = [
+        JobSubmission.status == RunStatus.PENDING,
+        JobSubmission.available_at <= now,
+    ]
+    if kinds:
+        conditions.append(JobSubmission.kind.in_(kinds))
+
+    candidate = await session.scalar(
+        sa.select(JobSubmission)
+        .where(sa.and_(*conditions))
+        .order_by(JobSubmission.available_at.asc(), JobSubmission.submitted_at.asc())
+        .limit(1)
+        # SKIP LOCKED: another worker mid-claim on this row means take the next
+        # one, not wait. Without it, N workers serialize on the queue head.
+        .with_for_update(skip_locked=True)
+    )
+    if candidate is None:
+        return None
+
+    candidate.status = RunStatus.RUNNING
+    candidate.lease_token = uuid4()
+    candidate.lease_expires_at = now + timedelta(seconds=lease_seconds)
+    candidate.attempts += 1
+    candidate.started_at = candidate.started_at or now
+    await session.flush()
+    return candidate
+
+
+async def reclaim_expired(session: AsyncSession, *, limit: int = 100) -> int:
+    """Return jobs whose lease ran out to the pending pool.
+
+    This is the recovery half of the lease. A worker killed between claiming
+    and finishing leaves a row in `running` with an expired lease; without this
+    sweep the job is stuck forever, which is worse than failing it.
+
+    The lease token is cleared, so the dead worker's eventual ack is rejected
+    rather than clobbering whoever picked the job up.
+    """
+    now = datetime.now(UTC)
+    stale = await session.scalars(
+        sa.select(JobSubmission)
+        .where(
+            JobSubmission.status == RunStatus.RUNNING,
+            JobSubmission.lease_expires_at.is_not(None),
+            JobSubmission.lease_expires_at < now,
+        )
+        .order_by(JobSubmission.lease_expires_at.asc())
+        .limit(limit)
+        .with_for_update(skip_locked=True)
+    )
+
+    reclaimed = 0
+    for job in stale:
+        job.lease_token = None
+        job.lease_expires_at = None
+        if job.attempts >= job.max_attempts:
+            job.status = RunStatus.FAILED
+            job.finished_at = now
+            job.last_error = f"lease expired after {job.attempts} attempt(s); giving up"
+        else:
+            job.status = RunStatus.PENDING
+            job.available_at = now
+            job.last_error = "lease expired; returned to the queue"
+        reclaimed += 1
+
+    await session.flush()
+    return reclaimed
+
+
+async def record_handle(
+    session: AsyncSession,
+    job: JobSubmission,
+    *,
+    external_ref: str | None,
+    output_dir: str | None,
+) -> None:
+    """Persist where the running process can be found again.
+
+    Written the moment Harbor is launched, before anything else happens. A job
+    we started and cannot find again is strictly worse than one we never
+    started -- it burns metered spend nobody can attribute and leaves
+    containers nobody will clean up.
+    """
+    job.external_ref = external_ref
+    job.output_dir = output_dir
+    await session.flush()
+
+
+async def heartbeat(
+    session: AsyncSession, job: JobSubmission, *, lease_seconds: int = 300
+) -> None:
+    """Extend the lease on a job that is genuinely still running.
+
+    Harbor jobs outlive any sane lease, so a long job must renew or the sweeper
+    reclaims work that is progressing fine.
+    """
+    _require_lease(job)
+    job.lease_expires_at = datetime.now(UTC) + timedelta(seconds=lease_seconds)
+    await session.flush()
+
+
+async def ack(
+    session: AsyncSession,
+    job: JobSubmission,
+    *,
+    status: RunStatus = RunStatus.SUCCEEDED,
+) -> None:
+    """Mark leased work complete."""
+    _require_lease(job)
+    job.status = status
+    job.finished_at = datetime.now(UTC)
+    job.lease_token = None
+    job.lease_expires_at = None
+    await session.flush()
+
+
+async def nack(
+    session: AsyncSession,
+    job: JobSubmission,
+    *,
+    error: str | None = None,
+    retry_in_seconds: int = 0,
+) -> None:
+    """Return work to the queue, or fail it once attempts are exhausted."""
+    _require_lease(job)
+    now = datetime.now(UTC)
+    job.last_error = error
+    job.lease_token = None
+    job.lease_expires_at = None
+    if job.is_exhausted:
+        job.status = RunStatus.FAILED
+        job.finished_at = now
+    else:
+        job.status = RunStatus.PENDING
+        job.available_at = now + timedelta(seconds=retry_in_seconds)
+    await session.flush()
+
+
+async def adopt_running(
+    session: AsyncSession, *, kinds: list[str] | None = None
+) -> list[JobSubmission]:
+    """Jobs that were running when we last stopped, and have a live handle.
+
+    This is the restart path, and it is why `external_ref` is persisted at
+    launch. `harbor run` was started in its own session (`start_new_session`),
+    so it outlived us; the process is still going and its results are still
+    landing on disk. Re-queueing those jobs would start a *second* Harbor
+    process against the same output directory. Adopting them instead means a
+    deploy costs a poll interval, not a duplicated 5,000-trial run.
+    """
+    conditions = [
+        JobSubmission.status == RunStatus.RUNNING,
+        JobSubmission.external_ref.is_not(None),
+    ]
+    if kinds:
+        conditions.append(JobSubmission.kind.in_(kinds))
+    rows = await session.scalars(
+        sa.select(JobSubmission)
+        .where(sa.and_(*conditions))
+        .order_by(JobSubmission.started_at.asc())
+    )
+    return list(rows)
+
+
+async def get(session: AsyncSession, job_id: UUID) -> JobSubmission | None:
+    """Read a job's current state -- the status half of submit/status/resume."""
+    return await session.get(JobSubmission, job_id)
+
+
+async def pending_count(
+    session: AsyncSession, *, kinds: list[str] | None = None
+) -> int:
+    conditions = [JobSubmission.status == RunStatus.PENDING]
+    if kinds:
+        conditions.append(JobSubmission.kind.in_(kinds))
+    return (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(sa.and_(*conditions))
+        )
+    ) or 0
+
+
+def _require_lease(job: JobSubmission) -> None:
+    if job.lease_token is None:
+        raise StaleLease(
+            f"job {job.job_id} holds no lease; another worker has taken it over"
+        )

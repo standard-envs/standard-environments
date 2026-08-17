@@ -1,0 +1,12 @@
+--- mcp_state.txt ---
+(missing)
+--- count.txt ---
+(missing)
+---
+FAIL: MCP server never wrote /app/mcp_state.txt
+FAIL: agent shell never wrote /app/count.txt
+FAIL: missing item widget
+FAIL: missing item gadget
+FAIL: missing item doohickey
+FAIL: count.txt != 3
+REWARD=0

@@ -1,0 +1,181 @@
+"""Configuration -- the local/cloud switch.
+
+Every port has exactly one setting choosing its implementation, and
+`ge_core.adapters.factory` is the only module that reads them. That pairing is
+what makes SPEC 2's "everything runnable locally" real: a laptop reproduces the
+whole loop with no environment variables set at all, because every default here
+is the local one -- filesystem blobs, a natively-installed Postgres, and Docker
+only where Harbor actually needs it (running task containers).
+
+Defaults are deliberately not "safe but useless". `GE_RUNNER__ENVIRONMENT` is
+`docker` because that is what a contributor's laptop has; the GKE move is the
+same flag with a different value (D12), which is the entire promised cost of
+the cloud migration.
+
+Nested settings use a double underscore:
+
+    GE_STORAGE__BACKEND=gcs
+    GE_RUNNER__ENVIRONMENT=gke
+    GE_METER__DEFAULT_MAX_JOB_USD=25
+"""
+
+from __future__ import annotations
+
+from enum import StrEnum
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import BaseModel, Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def _default_data_dir() -> Path:
+    """Local state lives under the working directory by default.
+
+    Not `~/.ge`: two checkouts of the platform on one machine must not share a
+    blob store, or a digest collision test in one becomes a mystery in the
+    other.
+    """
+    return Path.cwd() / ".ge-data"
+
+
+class StorageBackend(StrEnum):
+    LOCAL = "local"
+    GCS = "gcs"
+
+
+class IdentityBackend(StrEnum):
+    DEV_HEADER = "dev_header"  # D2: no auth in the POC
+    OIDC = "oidc"
+
+
+class RunnerEnvironment(StrEnum):
+    """Harbor's `--env` provider.
+
+    Named for Harbor's values rather than ours, so the setting is the flag.
+    Harbor ships 20+ providers; these are the two we wire. Adding `ec2` or
+    `modal` is a member here plus a factory branch (SPEC 8.7).
+    """
+
+    DOCKER = "docker"
+    GKE = "gke"
+
+
+class QueueBackend(StrEnum):
+    MEMORY = "memory"
+    CLOUD_TASKS = "cloud_tasks"
+
+
+class MeterBackend(StrEnum):
+    NOOP = "noop"
+    LITELLM = "litellm"
+
+
+class StorageSettings(BaseModel):
+    backend: StorageBackend = StorageBackend.LOCAL
+    #: Unset means "under `data_dir`" -- read it through `Settings.storage_root`
+    #: so moving `data_dir` moves everything with it.
+    root: Path | None = None
+    bucket: str | None = None  # GCS only
+
+
+class IdentitySettings(BaseModel):
+    backend: IdentityBackend = IdentityBackend.DEV_HEADER
+    #: Which header the dev provider trusts. Configurable so the name never
+    #: reaches route code (SPEC 7 identity seam).
+    dev_header: str = "X-Dev-User"
+    #: Principal returned when the header is absent, so `curl` works on a fresh
+    #: checkout. Set to None to require the header even locally.
+    dev_default_user_id: str | None = "dev-contributor"
+    #: JSON file of fixture principals, overriding the built-in three.
+    dev_fixtures_path: Path | None = None
+    api_key_prefix: str = "ge-sk-"  # CLI/CI auth, provider-independent
+    oidc_issuer: str | None = None
+    oidc_audience: str | None = None
+
+
+class RunnerSettings(BaseModel):
+    environment: RunnerEnvironment = RunnerEnvironment.DOCKER
+    harbor_bin: str = "harbor"
+    #: Where job configs, handle files, and Harbor's `jobs/` output live. The
+    #: handle file is what lets `status()` and `collect()` work after a restart,
+    #: so this must be durable storage in any real deployment. Unset means
+    #: "under `data_dir`" -- read it through `Settings.runner_work_dir`.
+    work_dir: Path | None = None
+    n_concurrent_trials: int | None = None  # None leaves Harbor's default alone
+    startup_timeout_seconds: int = 30
+
+
+class QueueSettings(BaseModel):
+    backend: QueueBackend = QueueBackend.MEMORY
+    lease_seconds: int = 300
+    max_attempts: int = 3
+    project_id: str | None = None  # Cloud Tasks only
+    location: str | None = None
+    queue_name: str | None = None
+
+
+class MeterSettings(BaseModel):
+    backend: MeterBackend = MeterBackend.NOOP
+    #: Per-job ceiling applied when a user has no explicit one. None means
+    #: unlimited, which is the POC default -- metering is stubbed in P0.
+    default_max_job_usd: float | None = None
+    #: Starting account balance. None means unmetered; set it to make the local
+    #: meter behave like production without a LiteLLM proxy.
+    default_balance_usd: float | None = None
+    litellm_base_url: str | None = None
+    litellm_master_key: str | None = None
+
+
+class Settings(BaseSettings):
+    """The whole configuration surface.
+
+    Read it once through `get_settings()`; pass `Settings` explicitly into
+    anything that needs it. Modules that reach for the global at import time
+    cannot be tested against a second configuration.
+    """
+
+    model_config = SettingsConfigDict(
+        env_prefix="GE_",
+        env_nested_delimiter="__",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    environment_name: str = "local"  # "local" | "staging" | "prod", for logging
+    data_dir: Path = Field(default_factory=_default_data_dir)
+    storage: StorageSettings = Field(default_factory=StorageSettings)
+    identity: IdentitySettings = Field(default_factory=IdentitySettings)
+    runner: RunnerSettings = Field(default_factory=RunnerSettings)
+    queue: QueueSettings = Field(default_factory=QueueSettings)
+    meter: MeterSettings = Field(default_factory=MeterSettings)
+
+    @property
+    def storage_root(self) -> Path:
+        return self.storage.root or self.data_dir / "blobs"
+
+    @property
+    def runner_work_dir(self) -> Path:
+        return self.runner.work_dir or self.data_dir / "runs"
+
+    @property
+    def is_local(self) -> bool:
+        """True when every port is on its local implementation.
+
+        Useful as an assertion in dev-only code paths: if this is False, the
+        dev-header identity provider must not be in play.
+        """
+        return (
+            self.storage.backend is StorageBackend.LOCAL
+            and self.identity.backend is IdentityBackend.DEV_HEADER
+            and self.runner.environment is RunnerEnvironment.DOCKER
+            and self.queue.backend is QueueBackend.MEMORY
+            and self.meter.backend is MeterBackend.NOOP
+        )
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Process-wide settings. Cached; call `get_settings.cache_clear()` in tests."""
+    return Settings()

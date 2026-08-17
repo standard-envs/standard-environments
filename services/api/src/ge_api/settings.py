@@ -1,0 +1,75 @@
+"""API configuration.
+
+`ge_core.Settings` owns every *port* setting -- storage backend, identity
+backend, runner environment, queue, meter. This class owns only what is specific
+to running an HTTP service in front of them: a database URL, the object-store
+endpoint, and CORS.
+
+Keeping them separate matters because the worker reads the same `ge_core`
+settings and none of these. Folding a database URL into `ge_core.Settings` would
+put a service concern into the shared contracts package and make every consumer
+of the ports carry it.
+
+Defaults point at a natively-installed Postgres on `localhost:5432` and at
+filesystem blob storage, so a fresh checkout runs with no environment set at
+all. We deliberately ship no compose file: Docker's job here is running Harbor
+task containers, not standing up a second database beside the one the machine
+already has.
+"""
+
+from __future__ import annotations
+
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class ApiSettings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="GE_API_",
+        env_nested_delimiter="__",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    #: asyncpg DSN pointing at a natively-installed Postgres on the default
+    #: port. We do not ship a compose file: Docker is reserved for running
+    #: Harbor task containers, and standing up a second Postgres beside the one
+    #: already on the machine only creates a port clash and a second thing to
+    #: keep migrated. Override with `GE_API_DATABASE_URL` for any other host.
+    database_url: str = "postgresql+asyncpg://ge:ge@localhost:5432/ge"
+    #: Emitted SQL, for debugging a query nobody can explain.
+    database_echo: bool = False
+    #: Pool sizing is deliberately small: the API is IO-bound on Postgres and a
+    #: large pool on a laptop mostly buys connection-limit errors.
+    database_pool_size: int = 10
+    database_max_overflow: int = 5
+
+    # --- object storage (filesystem locally, GCS later) ------------------------
+    #: Empty means "use ge_core's local filesystem storage". Set it and the S3
+    #: adapter takes over -- the same switch, one level up from ge_core's
+    #: `GE_STORAGE__BACKEND`, because ge_core ships no S3 implementation yet.
+    s3_endpoint_url: str | None = "http://localhost:9000"
+    s3_access_key: str = "ge-access-key"
+    s3_secret_key: str = "ge-secret-key"
+    s3_region: str = "us-east-1"
+    bundle_bucket: str = "ge-bundles"
+    artifact_bucket: str = "ge-artifacts"
+
+    # --- service ----------------------------------------------------------
+    title: str = "general-environments API"
+    #: Bumped when the OpenAPI contract changes, since the frontend generates
+    #: its types from it.
+    version: str = "0.1.0"
+    cors_origins: list[str] = ["http://localhost:3000"]
+    #: Cap on how many rows any list endpoint will return, whatever the caller
+    #: asks for. An unbounded list endpoint is a denial of service with good
+    #: intentions.
+    max_page_size: int = 200
+
+
+@lru_cache(maxsize=1)
+def get_api_settings() -> ApiSettings:
+    """Process-wide API settings. Call `.cache_clear()` in tests."""
+    return ApiSettings()

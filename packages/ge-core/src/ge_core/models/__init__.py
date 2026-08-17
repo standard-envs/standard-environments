@@ -1,0 +1,104 @@
+"""Domain models.
+
+Storage strategy differs by who *owns* a record (SPEC 7.1), and the modules
+here are grouped by that rather than by feature:
+
+    category A -- Harbor authors it, we receive it     trial
+    category B -- we author and mutate it              user, review, grading,
+                                                       catalog, market
+    category C -- content-addressed blob + thin index  task
+
+The heuristic, worth repeating because getting it backwards is expensive in
+both directions: jsonb for records that arrive validated from outside and never
+change; ordinary columns with real foreign keys for anything we write,
+constrain, or join on.
+"""
+
+from ge_core.models.catalog import (
+    AppDefinition,
+    ComponentKind,
+    CredentialRequirement,
+    McpToolSummary,
+    McpTransport,
+    RegistryComponent,
+    SecurityReviewState,
+)
+from ge_core.models.common import Digest, UsdCents
+from ge_core.models.grading import CalibrationPoint, CalibrationSummary, GtGrade
+from ge_core.models.market import (
+    AccessGrant,
+    AccessSource,
+    LedgerEntry,
+    LedgerEntryKind,
+    LicenseKind,
+    Listing,
+    ListingState,
+    Rfq,
+    RfqState,
+    RfqSubmission,
+    RfqSubmissionState,
+    VerificationStandard,
+)
+from ge_core.models.review import (
+    ALLOWED_TRANSITIONS,
+    Review,
+    ReviewComment,
+    ReviewDecision,
+    ReviewState,
+    Submission,
+    can_transition,
+)
+from ge_core.models.task import TaskRecord, ValidityGateResult
+from ge_core.models.trial import TrialRecord, TrialReward
+from ge_core.models.user import (
+    Capability,
+    Contributor,
+    ContributorStatus,
+    Identity,
+    Role,
+    User,
+)
+
+__all__ = [
+    "ALLOWED_TRANSITIONS",
+    "AccessGrant",
+    "AccessSource",
+    "AppDefinition",
+    "CalibrationPoint",
+    "CalibrationSummary",
+    "Capability",
+    "ComponentKind",
+    "Contributor",
+    "ContributorStatus",
+    "CredentialRequirement",
+    "Digest",
+    "GtGrade",
+    "Identity",
+    "LedgerEntry",
+    "LedgerEntryKind",
+    "LicenseKind",
+    "Listing",
+    "ListingState",
+    "McpToolSummary",
+    "McpTransport",
+    "RegistryComponent",
+    "Review",
+    "ReviewComment",
+    "ReviewDecision",
+    "ReviewState",
+    "Rfq",
+    "RfqState",
+    "RfqSubmission",
+    "RfqSubmissionState",
+    "Role",
+    "SecurityReviewState",
+    "Submission",
+    "TaskRecord",
+    "TrialRecord",
+    "TrialReward",
+    "User",
+    "UsdCents",
+    "ValidityGateResult",
+    "VerificationStandard",
+    "can_transition",
+]

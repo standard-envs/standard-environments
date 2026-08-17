@@ -1,0 +1,111 @@
+"""The FastAPI application.
+
+Ports are built once, in the lifespan, and hung on `app.state`. Building them
+per request would be slow and -- worse -- would make every request a second
+place a backend gets chosen, which is exactly the thing
+`ge_core.adapters.factory` exists to prevent.
+
+**Operation ids are explicit and stable.** The frontend generates its client
+from this document (the `mise openapi` pattern, ported per SPEC 7), so an
+operation id that changes because a function was renamed is a breaking change to
+generated code. Deriving them from the route name plus method makes them
+predictable rather than accidental.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.routing import APIRoute
+
+from ge_api.db.session import dispose_engine, get_sessionmaker
+from ge_api.deps import build_bundle_storage
+from ge_api.routers import bundles, catalog, health, review, tasks, trials
+from ge_api.settings import ApiSettings, get_api_settings
+from ge_core.adapters.factory import build_services
+from ge_core.config import get_settings
+
+logger = logging.getLogger(__name__)
+
+
+def _operation_id(route: APIRoute) -> str:
+    """`listTasks`, `createSubmission` -- stable and readable in generated code.
+
+    Derived from the handler name rather than the path so that adding a query
+    parameter or a path prefix does not rename a method on the generated
+    client.
+    """
+    parts = route.name.split("_")
+    return parts[0] + "".join(word.capitalize() for word in parts[1:])
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    api_settings: ApiSettings = (
+        getattr(app.state, "api_settings", None) or get_api_settings()
+    )
+    core_settings = get_settings()
+
+    app.state.api_settings = api_settings
+    app.state.services = build_services(core_settings)
+    app.state.bundle_storage = build_bundle_storage(api_settings, app.state.services)
+    app.state.sessionmaker = get_sessionmaker(api_settings)
+
+    logger.info(
+        "started environment=%s storage=%s identity=%s runner=%s",
+        core_settings.environment_name,
+        core_settings.storage.backend.value,
+        core_settings.identity.backend.value,
+        core_settings.runner.environment.value,
+    )
+    if not core_settings.is_local:
+        # D2's dev identity provider trusts a header completely. Saying so
+        # loudly at startup is the only guard there is until a real provider
+        # lands (P3), and a silent one is how it ships to production.
+        logger.warning(
+            "non-local configuration detected while identity backend is %s",
+            core_settings.identity.backend.value,
+        )
+    try:
+        yield
+    finally:
+        await dispose_engine()
+
+
+def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
+    settings = api_settings or get_api_settings()
+    app = FastAPI(
+        title=settings.title,
+        version=settings.version,
+        lifespan=lifespan,
+        generate_unique_id_function=_operation_id,
+        description=(
+            "Backend for the general-environments platform. Harbor owns "
+            "execution and grading; this service owns the index, the review "
+            "pipeline, the catalog, and the market."
+        ),
+    )
+    app.state.api_settings = settings
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    app.include_router(health.router)
+    app.include_router(bundles.router)
+    app.include_router(tasks.router)
+    app.include_router(trials.router)
+    app.include_router(review.router)
+    app.include_router(catalog.router)
+    return app
+
+
+app = create_app()

@@ -1,0 +1,126 @@
+"""Category B -- the ledger and cost attribution (SPEC 8.8, 5.5).
+
+The ledger is double-entry from the start even though there is no payment
+processor yet. Retrofitting double-entry onto a table of single-sided amounts
+means recomputing history you no longer have the inputs for. Adding Stripe
+Connect later should be an adapter, not a schema change.
+
+Entries are **append-only, enforced by a trigger**. A correction is a reversing
+entry, never an edit -- that is the property that makes the ledger auditable at
+all, and a rule that lives only in a code review is a rule that gets broken by
+the first migration script someone writes at 2am.
+
+Accounts are opaque strings (`user:<user_id>`, `platform:fees`,
+`external:stripe`) so a new account type never needs a migration. The split
+percentages that produce these entries are config, not code.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.orm import Mapped, mapped_column
+
+from ge_api.db.base import Base, created_at, pg_enum
+from ge_core.models.market import LedgerEntryKind
+
+
+class LedgerEntry(Base):
+    """One double-entry event."""
+
+    __tablename__ = "ledger_entries"
+    __table_args__ = (
+        sa.CheckConstraint("amount_usd_cents >= 0", name="amount_non_negative"),
+        # Money moving from an account to itself is a no-op that will later be
+        # read as real activity.
+        sa.CheckConstraint("debit_account <> credit_account", name="accounts_differ"),
+        sa.CheckConstraint(
+            "(ref_type IS NULL) = (ref_id IS NULL)", name="ref_type_and_id_together"
+        ),
+        sa.Index("ix_ledger_entries_transaction_id", "transaction_id"),
+        sa.Index("ix_ledger_entries_debit_account", "debit_account"),
+        sa.Index("ix_ledger_entries_credit_account", "credit_account"),
+    )
+
+    entry_id: Mapped[UUID] = mapped_column(
+        sa.Uuid, primary_key=True, server_default=sa.func.gen_random_uuid()
+    )
+    kind: Mapped[LedgerEntryKind] = mapped_column(
+        pg_enum(LedgerEntryKind, "ledger_entry_kind"), nullable=False, index=True
+    )
+    amount_usd_cents: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
+    debit_account: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    credit_account: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: Groups the entries of one economic event, so a purchase's payment, fee,
+    #: and contributor credit can be read -- and reversed -- together.
+    transaction_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
+    #: "listing", "rfq_submission", "trial". Deliberately not a foreign key:
+    #: the ledger must outlive the rows it describes, and a delivered task
+    #: being deleted must never cascade into someone's payment history.
+    ref_type: Mapped[str | None] = mapped_column(sa.Text)
+    ref_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    memo: Mapped[str | None] = mapped_column(sa.Text)
+    occurred_at: Mapped[datetime] = created_at()
+    reverses_entry_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("ledger_entries.entry_id", ondelete="RESTRICT")
+    )
+
+
+class CostAttribution(Base):
+    """Settled model spend and compute, attributed to one trial (SPEC 5.5).
+
+    Primary-keyed on `trial_id` because `CostMeter.record` is required to be
+    idempotent per trial, and a primary key is the cheapest way to make that
+    true rather than merely intended -- a duplicate LiteLLM webhook becomes a
+    conflict the upsert absorbs instead of double-billing a contributor.
+
+    `cost_usd` is a float, matching Harbor's `JobStats`. It is a measurement we
+    inherit; everything that settles in the ledger is integer cents. Mixing the
+    two is how rounding errors become payout disputes.
+    """
+
+    __tablename__ = "cost_attribution"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "cost_usd IS NULL OR cost_usd >= 0", name="cost_non_negative"
+        ),
+        sa.CheckConstraint(
+            "compute_seconds IS NULL OR compute_seconds >= 0",
+            name="compute_seconds_non_negative",
+        ),
+        sa.Index("ix_cost_attribution_user_recorded", "user_id", "recorded_at"),
+    )
+
+    trial_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("trials.trial_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    job_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("jobs.job_id", ondelete="SET NULL"), index=True
+    )
+    user_id: Mapped[str | None] = mapped_column(
+        sa.Text, sa.ForeignKey("users.user_id", ondelete="SET NULL")
+    )
+    model_name: Mapped[str | None] = mapped_column(sa.Text)
+    n_input_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
+    n_cache_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
+    n_output_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
+    cost_usd: Mapped[float | None] = mapped_column(sa.Float)
+    compute_seconds: Mapped[float | None] = mapped_column(sa.Float)
+    #: The virtual key this was attributed through, which is what makes
+    #: attribution accurate rather than estimated (D10).
+    litellm_key: Mapped[str | None] = mapped_column(sa.Text)
+    recorded_at: Mapped[datetime] = created_at()
+
+
+#: Name of the trigger that makes `ledger_entries` append-only.
+#:
+#: The DDL itself lives in the initial migration, not here: a migration is a
+#: historical record, and importing this module into it would let a later
+#: refactor silently rewrite what that revision did. Tests assert the
+#: *behaviour* (an UPDATE raises) rather than the text, which is the thing
+#: anyone actually depends on.
+LEDGER_APPEND_ONLY_TRIGGER = "trg_ledger_entries_append_only"

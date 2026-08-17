@@ -1,0 +1,140 @@
+Downloading pydantic-core (1.9MiB)
+Downloading aiohttp (1.7MiB)
+Downloading tiktoken (1.1MiB)
+Downloading tokenizers (3.2MiB)
+Downloading litellm (22.9MiB)
+Downloading hf-xet (4.1MiB)
+Downloading openai (1.6MiB)
+ Downloaded tiktoken
+ Downloaded pydantic-core
+ Downloaded hf-xet
+ Downloaded tokenizers
+ Downloaded aiohttp
+ Downloaded openai
+ Downloaded litellm
+Installed 50 packages in 66ms
+
+[1;31mGive Feedback / Get Help: https://github.com/BerriAI/litellm/issues/new[0m
+LiteLLM.Info: If you need to debug this error, use `litellm._turn_on_debug()'.
+
+  + Exception Group Traceback (most recent call last):
+  |   File "/root/.cache/uv/archive-v0/3WL7ekjSOew6yEDn/bin/rewardkit", line 12, in <module>
+  |     sys.exit(main())
+  |              ~~~~^^
+  |   File "/root/.cache/uv/archive-v0/3WL7ekjSOew6yEDn/lib/python3.14/site-packages/rewardkit/__main__.py", line 61, in main
+  |     result = run(
+  |         args.tests_dirs[0],
+  |     ...<2 lines>...
+  |         **concurrency_kwargs,
+  |     )
+  |   File "/root/.cache/uv/archive-v0/3WL7ekjSOew6yEDn/lib/python3.14/site-packages/rewardkit/runner.py", line 333, in run
+  |     asyncio.run(
+  |     ~~~~~~~~~~~^
+  |         _run_all(
+  |         ^^^^^^^^^
+  |     ...<4 lines>...
+  |         )
+  |         ^
+  |     )
+  |     ^
+  |   File "/root/.local/share/uv/python/cpython-3.14.7-linux-aarch64-gnu/lib/python3.14/asyncio/runners.py", line 205, in run
+  |     return runner.run(main)
+  |            ~~~~~~~~~~^^^^^^
+  |   File "/root/.local/share/uv/python/cpython-3.14.7-linux-aarch64-gnu/lib/python3.14/asyncio/runners.py", line 128, in run
+  |     return self._loop.run_until_complete(task)
+  |            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^
+  |   File "/root/.local/share/uv/python/cpython-3.14.7-linux-aarch64-gnu/lib/python3.14/asyncio/base_events.py", line 720, in run_until_complete
+  |     return future.result()
+  |            ~~~~~~~~~~~~~^^
+  |   File "/root/.cache/uv/archive-v0/3WL7ekjSOew6yEDn/lib/python3.14/site-packages/rewardkit/runner.py", line 271, in _run_all
+  |     async with asyncio.TaskGroup() as tg:
+  |                ~~~~~~~~~~~~~~~~~^^
+  |   File "/root/.local/share/uv/python/cpython-3.14.7-linux-aarch64-gnu/lib/python3.14/asyncio/taskgroups.py", line 72, in __aexit__
+  |     return await self._aexit(et, exc)
+  |            ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |   File "/root/.local/share/uv/python/cpython-3.14.7-linux-aarch64-gnu/lib/python3.14/asyncio/taskgroups.py", line 174, in _aexit
+  |     raise BaseExceptionGroup(
+  |     ...<2 lines>...
+  |     ) from None
+  | ExceptionGroup: unhandled errors in a TaskGroup (1 sub-exception)
+  +-+---------------- 1 ----------------
+    | Traceback (most recent call last):
+    |   File "/root/.cache/uv/archive-v0/3WL7ekjSOew6yEDn/lib/python3.14/site-packages/litellm/llms/anthropic/chat/handler.py", line 273, in acompletion_function
+    |     response: Final = await async_handler.post(
+    |                       ^^^^^^^^^^^^^^^^^^^^^^^^^
+    |     ...<5 lines>...
+    |     )
+    |     ^
+    |   File "/root/.cache/uv/archive-v0/3WL7ekjSOew6yEDn/lib/python3.14/site-packages/litellm/litellm_core_utils/logging_utils.py", line 289, in async_wrapper
+    |     result: Final = await func(*args, **kwargs)
+    |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/root/.cache/uv/archive-v0/3WL7ekjSOew6yEDn/lib/python3.14/site-packages/litellm/llms/custom_httpx/http_handler.py", line 706, in post
+    |     await _raise_masked_async_error(e, stream)
+    |   File "/root/.cache/uv/archive-v0/3WL7ekjSOew6yEDn/lib/python3.14/site-packages/litellm/llms/custom_httpx/http_handler.py", line 472, in _raise_masked_async_error
+    |     raise MaskedHTTPStatusError(e, message=_text, text=_text) from None
+    | litellm.llms.custom_httpx.http_handler.MaskedHTTPStatusError: Client error '401 Unauthorized' for url 'https://api.anthropic.com/v1/messages'
+    | For more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/401
+    | 
+    | During handling of the above exception, another exception occurred:
+    | 
+    | Traceback (most recent call last):
+    |   File "/root/.cache/uv/archive-v0/3WL7ekjSOew6yEDn/lib/python3.14/site-packages/litellm/main.py", line 639, in acompletion
+    |     response = await init_response
+    |                ^^^^^^^^^^^^^^^^^^^
+    |   File "/root/.cache/uv/archive-v0/3WL7ekjSOew6yEDn/lib/python3.14/site-packages/litellm/llms/anthropic/chat/handler.py", line 296, in acompletion_function
+    |     raise AnthropicError(
+    |     ...<3 lines>...
+    |     )
+    | litellm.llms.anthropic.common_utils.AnthropicError: {"type":"error","error":{"type":"authentication_error","message":"API key is invalid."},"request_id":null}
+    | 
+    | During handling of the above exception, another exception occurred:
+    | 
+    | Traceback (most recent call last):
+    |   File "/root/.cache/uv/archive-v0/3WL7ekjSOew6yEDn/lib/python3.14/site-packages/rewardkit/runner.py", line 269, in _run_reward
+    |     await r.arun(sem=sem_llm)
+    |   File "/root/.cache/uv/archive-v0/3WL7ekjSOew6yEDn/lib/python3.14/site-packages/rewardkit/reward.py", line 148, in arun
+    |     scores, self.judge_output, self.warnings = await _guarded(coro, sem)
+    |                                                ^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/root/.cache/uv/archive-v0/3WL7ekjSOew6yEDn/lib/python3.14/site-packages/rewardkit/reward.py", line 28, in _guarded
+    |     return await coro
+    |            ^^^^^^^^^^
+    |   File "/root/.cache/uv/archive-v0/3WL7ekjSOew6yEDn/lib/python3.14/site-packages/rewardkit/judges.py", line 234, in arun_llm
+    |     resp = await litellm.acompletion(
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |     ...<6 lines>...
+    |     )
+    |     ^
+    |   File "/root/.cache/uv/archive-v0/3WL7ekjSOew6yEDn/lib/python3.14/site-packages/litellm/utils.py", line 1850, in wrapper_async
+    |     raise e
+    |   File "/root/.cache/uv/archive-v0/3WL7ekjSOew6yEDn/lib/python3.14/site-packages/litellm/utils.py", line 1667, in wrapper_async
+    |     result = await original_function(*args, **kwargs)
+    |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "/root/.cache/uv/archive-v0/3WL7ekjSOew6yEDn/lib/python3.14/site-packages/litellm/main.py", line 692, in acompletion
+    |     raise exception_type(
+    |           ~~~~~~~~~~~~~~^
+    |         model=model,
+    |         ^^^^^^^^^^^^
+    |     ...<3 lines>...
+    |         extra_kwargs=kwargs,
+    |         ^^^^^^^^^^^^^^^^^^^^
+    |     )
+    |     ^
+    |   File "/root/.cache/uv/archive-v0/3WL7ekjSOew6yEDn/lib/python3.14/site-packages/litellm/litellm_core_utils/exception_mapping_utils.py", line 2503, in exception_type
+    |     raise e  # it's already mapped
+    |     ^^^^^^^
+    |   File "/root/.cache/uv/archive-v0/3WL7ekjSOew6yEDn/lib/python3.14/site-packages/litellm/litellm_core_utils/exception_mapping_utils.py", line 2282, in exception_type
+    |     _map_anthropic_exception(
+    |     ~~~~~~~~~~~~~~~~~~~~~~~~^
+    |         model=model,
+    |         ^^^^^^^^^^^^
+    |     ...<5 lines>...
+    |         extra_information=extra_information,
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |     )
+    |     ^
+    |   File "/root/.cache/uv/archive-v0/3WL7ekjSOew6yEDn/lib/python3.14/site-packages/litellm/litellm_core_utils/exception_mapping_utils.py", line 541, in _map_anthropic_exception
+    |     raise AuthenticationError(
+    |     ...<3 lines>...
+    |     )
+    | litellm.exceptions.AuthenticationError: litellm.AuthenticationError: AnthropicException - {"type":"error","error":{"type":"authentication_error","message":"API key is invalid."},"request_id":null}
+    +------------------------------------

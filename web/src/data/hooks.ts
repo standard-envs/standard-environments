@@ -1,0 +1,181 @@
+"use client";
+
+/**
+ * The host's data layer: TanStack Query over `client.ts`, assembled into the
+ * envelopes `ModuleHost` expects.
+ *
+ * This is the only place that knows both "how to fetch" and "what the module
+ * contract is named". Modules see neither.
+ */
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMemo } from "react";
+
+import type { ActionEnvelope, ResourceEnvelope } from "@/modules/types";
+
+import * as api from "./client";
+
+export const queryKeys = {
+  taskList: () => ["tasks"] as const,
+  task: (taskId: string) => ["task", taskId] as const,
+  criteria: (taskId: string) => ["task", taskId, "criteria"] as const,
+  trials: (taskId: string) => ["task", taskId, "trials"] as const,
+  transcript: (trialId: string) => ["trial", trialId, "transcript"] as const,
+  grade: (trialId: string) => ["trial", trialId, "grade"] as const,
+};
+
+export function useTaskList() {
+  return useQuery({ queryKey: queryKeys.taskList(), queryFn: api.fetchTaskList });
+}
+
+export interface NavigationIntents {
+  openTrial: (trialId: string) => void;
+  openCriterion: (criterionId: string) => void;
+}
+
+export interface Workspace {
+  isLoading: boolean;
+  error: Error | null;
+  resources: ResourceEnvelope;
+  actions: ActionEnvelope;
+}
+
+/**
+ * Everything the workbench and trial surfaces need, in module-contract shape.
+ *
+ * `trialId` is optional: a task with no runs yet resolves `transcript` and
+ * `grade` to undefined, which is exactly why a layout for that state must not
+ * place modules requiring them. The host makes that mismatch visible instead
+ * of silently rendering an empty panel.
+ */
+export function useWorkspace(
+  taskId: string,
+  trialId: string | undefined,
+  intents: NavigationIntents,
+): Workspace {
+  const queryClient = useQueryClient();
+
+  const task = useQuery({
+    queryKey: queryKeys.task(taskId),
+    queryFn: () => api.fetchTask(taskId),
+  });
+  const criteria = useQuery({
+    queryKey: queryKeys.criteria(taskId),
+    queryFn: () => api.fetchCriteria(taskId),
+  });
+  const trials = useQuery({
+    queryKey: queryKeys.trials(taskId),
+    queryFn: () => api.fetchTrials(taskId),
+  });
+  const transcript = useQuery({
+    queryKey: queryKeys.transcript(trialId ?? ""),
+    queryFn: () => api.fetchTranscript(trialId as string),
+    enabled: Boolean(trialId),
+  });
+  const grade = useQuery({
+    queryKey: queryKeys.grade(trialId ?? ""),
+    queryFn: () => api.fetchGrade(trialId as string),
+    enabled: Boolean(trialId),
+  });
+
+  const setInstruction = useMutation({
+    mutationFn: (instruction: string) => api.setTaskInstruction(taskId, instruction),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.task(taskId) }),
+  });
+  const setTitle = useMutation({
+    mutationFn: (title: string) => api.setTaskTitle(taskId, title),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.task(taskId) }),
+  });
+  const setWeight = useMutation({
+    mutationFn: ({ id, weight }: { id: string; weight: number }) =>
+      api.setCriterionWeight(taskId, id, weight),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: queryKeys.criteria(taskId) }),
+  });
+  const setStatement = useMutation({
+    mutationFn: ({ id, statement }: { id: string; statement: string }) =>
+      api.setCriterionStatement(taskId, id, statement),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: queryKeys.criteria(taskId) }),
+  });
+  const removeCriterion = useMutation({
+    mutationFn: (id: string) => api.removeCriterion(taskId, id),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: queryKeys.criteria(taskId) }),
+  });
+  const setGroundTruth = useMutation({
+    mutationFn: ({ id, score }: { id: string; score: number }) =>
+      api.setGroundTruth(trialId as string, id, score),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: queryKeys.grade(trialId ?? "") }),
+  });
+
+  const resources: ResourceEnvelope = useMemo(
+    () => ({
+      task: task.data,
+      criteria: criteria.data,
+      trials: trials.data,
+      transcript: transcript.data,
+      grade: grade.data,
+    }),
+    [task.data, criteria.data, trials.data, transcript.data, grade.data],
+  );
+
+  /**
+   * Bind `mutateAsync` up front. TanStack keeps these referentially stable,
+   * whereas the mutation objects change identity on every status transition —
+   * depending on those would hand every module a fresh `actions` prop on each
+   * render for no reason. Naming them as consts also lets the exhaustive-deps
+   * rule verify the dependency list instead of being suppressed.
+   */
+  const setInstructionAsync = setInstruction.mutateAsync;
+  const setTitleAsync = setTitle.mutateAsync;
+  const setWeightAsync = setWeight.mutateAsync;
+  const setStatementAsync = setStatement.mutateAsync;
+  const removeCriterionAsync = removeCriterion.mutateAsync;
+  const setGroundTruthAsync = setGroundTruth.mutateAsync;
+
+  const actions: ActionEnvelope = useMemo(
+    () => ({
+      "task.setInstruction": async (instruction: string) => {
+        await setInstructionAsync(instruction);
+      },
+      "task.setTitle": async (title: string) => {
+        await setTitleAsync(title);
+      },
+      "criteria.setWeight": async (id: string, weight: number) => {
+        await setWeightAsync({ id, weight });
+      },
+      "criteria.setStatement": async (id: string, statement: string) => {
+        await setStatementAsync({ id, statement });
+      },
+      "criteria.remove": async (id: string) => {
+        await removeCriterionAsync(id);
+      },
+      "grade.setGroundTruth": async (id: string, score: number) => {
+        await setGroundTruthAsync({ id, score });
+      },
+      "ui.openTrial": intents.openTrial,
+      "ui.openCriterion": intents.openCriterion,
+    }),
+    [
+      setInstructionAsync,
+      setTitleAsync,
+      setWeightAsync,
+      setStatementAsync,
+      removeCriterionAsync,
+      setGroundTruthAsync,
+      intents.openTrial,
+      intents.openCriterion,
+    ],
+  );
+
+  const queries = [task, criteria, trials, transcript, grade];
+
+  return {
+    isLoading: queries.some((q) => q.isPending && q.fetchStatus !== "idle"),
+    error: (queries.find((q) => q.error)?.error as Error | undefined) ?? null,
+    resources,
+    actions,
+  };
+}

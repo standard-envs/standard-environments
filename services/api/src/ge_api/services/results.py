@@ -1,0 +1,474 @@
+"""Results ingestion: Harbor's `JobResult` -> category A tables (SPEC 8.7 item 3).
+
+This module reads Harbor's output and writes it down. That is the whole
+contract, and the discipline it implies is worth stating plainly:
+
+**Nothing here computes a metric.** Not pass@k -- Harbor computes it in
+`utils/pass_at_k.py` and it arrives inside `JobStats`, where it stays. Not
+reward aggregation -- rewardkit does that and emits the result. Not success
+rates. If a number can be derived from what Harbor already sent, deriving it
+here creates a second answer that will eventually disagree with theirs, and the
+customer will be reading both (D11, SPEC 8.7).
+
+The one aggregation performed is token and cost totals, and it is a
+transcription of `TrialResult.compute_token_cost_totals()` rather than a
+judgement of our own: single-step trials carry one `AgentContext`, multi-step
+trials carry one per step, and the totals are the sum. Harbor's semantics are
+preserved exactly, `n_input_tokens` included -- that is total input *including*
+cache, not input minus cache.
+
+**Ingest is idempotent.** `trials.trial_id` is Harbor's own `TrialResult.id`,
+so re-reading a `result.json` after a crash upserts the same rows rather than
+double-counting. That property is what makes at-least-once delivery safe, and
+at-least-once is the only guarantee that survives a hard kill.
+
+**Trials are read off disk, not out of the job document.** Verified against a
+real `harbor run`: the persisted job `result.json` carries `id`, `stats`, and
+the trial counts, and **omits `trial_results` entirely** -- each trial is
+written to `<job_dir>/<trial_name>/result.json` beside its own `lock.json`.
+Trusting the in-memory `JobResult` shape would ingest a job with zero trials and
+report success, which is exactly what happened before this was fixed.
+
+**The join key is the lock digest, not `task_checksum`.** Harbor emits three
+different hashes for one task directory and only one of them is the durable
+content digest:
+
+    lock.json  task.digest      sha256:b7dd55d0...   durable; == our tasks.digest
+    result.json task_checksum   000d03d9...          deprecated dirhash, bare hex
+    (ours)     archive_digest   d656a0b4...          the tar.gz we store
+
+`task_checksum` is `Task.checksum`, which Harbor has marked deprecated in favour
+of `TrialLock.task.digest`. Joining on it would silently never match.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import (
+    UNKNOWN_PROVIDER,
+    Agent,
+    CostAttribution,
+    Job,
+    Model,
+    Trial,
+    TrialReward,
+)
+
+logger = logging.getLogger(__name__)
+
+#: Fields of `JobStats` promoted to columns on `jobs`. Listed rather than
+#: reflected so that a Harbor release adding a counter does not silently start
+#: writing to a column we have not thought about.
+_JOB_STAT_COLUMNS = (
+    "n_completed_trials",
+    "n_errored_trials",
+    "n_running_trials",
+    "n_pending_trials",
+    "n_cancelled_trials",
+    "n_retries",
+    "n_input_tokens",
+    "n_cache_tokens",
+    "n_output_tokens",
+    "cost_usd",
+)
+
+
+@dataclass(slots=True)
+class IngestSummary:
+    job_id: UUID
+    n_trials: int
+    n_rewards: int
+    n_cost_records: int
+
+
+def read_trial_results(output_dir: Path | str | None) -> list[dict[str, Any]]:
+    """Every `TrialResult` Harbor wrote under a job's output directory.
+
+    One `result.json` per trial subdirectory, each paired with a `lock.json`.
+    The lock's `task.digest` is merged in under `_lock_task_digest` so the
+    caller has the durable join key without re-reading the directory -- an
+    underscore-prefixed key because it is ours, not Harbor's, and nothing should
+    mistake it for a field of `TrialResult`.
+
+    Unreadable files are skipped rather than fatal: one corrupt trial must not
+    cost us the other four thousand.
+    """
+    if output_dir is None:
+        return []
+    root = Path(output_dir)
+    if not root.is_dir():
+        return []
+
+    trials: list[dict[str, Any]] = []
+    for result_path in sorted(root.glob("*/result.json")):
+        try:
+            payload = json.loads(result_path.read_text())
+        except (OSError, json.JSONDecodeError):
+            logger.warning("skipping unreadable trial result at %s", result_path)
+            continue
+        if not isinstance(payload, dict) or "id" not in payload:
+            continue
+        digest = _read_lock_digest(result_path.parent / "lock.json")
+        if digest:
+            payload["_lock_task_digest"] = digest
+        trials.append(payload)
+    return trials
+
+
+def _read_lock_digest(lock_path: Path) -> str | None:
+    """`task.digest` from a trial's `lock.json`, if present and well-formed."""
+    try:
+        lock = json.loads(lock_path.read_text())
+    except (OSError, json.JSONDecodeError):
+        return None
+    digest = (lock.get("task") or {}).get("digest")
+    return _digest(digest)
+
+
+async def ingest_job_result(
+    session: AsyncSession,
+    job_id: UUID,
+    result: dict[str, Any],
+    *,
+    submitted_by: str | None = None,
+    litellm_key: str | None = None,
+    output_dir: Path | str | None = None,
+) -> IngestSummary:
+    """Write a Harbor `JobResult` into the category A tables.
+
+    `job_id` is *ours* -- the id generated at submit time that already indexes
+    `job_submissions`. Harbor's own id is recorded alongside it so a
+    `result.json` found on disk can be traced back here, but it is not the key:
+    our row exists from the moment a job is queued, before Harbor has produced
+    anything at all.
+    """
+    stats: dict[str, Any] = result.get("stats") or {}
+    # Prefer whatever the document carries (a programmatic JobResult does hold
+    # them); fall back to the per-trial files, which is what a real `harbor run`
+    # actually leaves behind.
+    trial_results: list[dict[str, Any]] = result.get("trial_results") or []
+    if not trial_results:
+        trial_results = read_trial_results(output_dir)
+
+    # The payload minus `trial_results`: those become rows, and duplicating a
+    # 5,000-trial array in a jsonb column makes the row unreadable and the
+    # table enormous for no query anyone runs.
+    payload = {k: v for k, v in result.items() if k != "trial_results"}
+
+    values: dict[str, Any] = {
+        "job_id": job_id,
+        "harbor_job_id": _uuid(result.get("id")),
+        "n_total_trials": result.get("n_total_trials") or 0,
+        "started_at": _timestamp(result.get("started_at")),
+        "updated_at": _timestamp(result.get("updated_at")),
+        "finished_at": _timestamp(result.get("finished_at")),
+        "harbor_payload": payload,
+    }
+    for column in _JOB_STAT_COLUMNS:
+        if stats.get(column) is not None:
+            values[column] = stats[column]
+
+    await session.execute(
+        pg_insert(Job)
+        .values(**values)
+        # Upsert: a job polled twice, or re-ingested after a worker restart,
+        # must converge rather than conflict.
+        .on_conflict_do_update(index_elements=[Job.job_id], set_=values)
+    )
+
+    n_rewards = 0
+    n_costs = 0
+    for trial_result in trial_results:
+        rewards, costed = await ingest_trial_result(
+            session,
+            trial_result,
+            job_id=job_id,
+            submitted_by=submitted_by,
+            litellm_key=litellm_key,
+        )
+        n_rewards += rewards
+        n_costs += int(costed)
+
+    await session.flush()
+    return IngestSummary(
+        job_id=job_id,
+        n_trials=len(trial_results),
+        n_rewards=n_rewards,
+        n_cost_records=n_costs,
+    )
+
+
+async def ingest_trial_result(
+    session: AsyncSession,
+    trial_result: dict[str, Any],
+    *,
+    job_id: UUID | None = None,
+    submitted_by: str | None = None,
+    litellm_key: str | None = None,
+) -> tuple[int, bool]:
+    """Write one `TrialResult`. Returns (rewards written, cost recorded)."""
+    trial_id = _uuid(trial_result.get("id"))
+    if trial_id is None:
+        raise ValueError("TrialResult has no id; refusing to invent one")
+
+    agent_info = trial_result.get("agent_info") or {}
+    model_info = agent_info.get("model_info") or {}
+    exception_info = trial_result.get("exception_info") or {}
+
+    agent_id = await _intern_agent(session, agent_info)
+    model_id = await _intern_model(session, model_info)
+
+    # Stored verbatim: this is Harbor's deprecated bare-hex dirhash, not a
+    # digest in our sense, and pretending otherwise is what broke the join.
+    task_checksum = trial_result.get("task_checksum")
+    if not isinstance(task_checksum, str):
+        task_checksum = None
+
+    # The durable digest, from the trial's lock file. This is the whole point of
+    # content addressing: the trial names the exact bytes it ran.
+    task_digest = _digest(trial_result.get("_lock_task_digest"))
+    task_id = None
+    if task_digest:
+        task_id = await session.scalar(
+            sa.text("SELECT task_id FROM tasks WHERE digest = :digest").bindparams(
+                digest=task_digest
+            )
+        )
+
+    n_input, n_cache, n_output, cost = _token_cost_totals(trial_result)
+
+    values: dict[str, Any] = {
+        "trial_id": trial_id,
+        "job_id": job_id,
+        "trial_name": trial_result.get("trial_name") or str(trial_id),
+        "trial_uri": trial_result.get("trial_uri"),
+        "task_id": task_id,
+        "task_name": trial_result.get("task_name") or "unknown",
+        "task_checksum": task_checksum,
+        "task_digest": task_digest,
+        "dataset_source": trial_result.get("source"),
+        "agent_id": agent_id,
+        "agent_name": agent_info.get("name") or "unknown",
+        "agent_version": agent_info.get("version"),
+        "model_id": model_id,
+        "model_name": model_info.get("name"),
+        "model_provider": model_info.get("provider"),
+        "verifier_environment_mode": trial_result.get("verifier_environment_mode"),
+        "exception_type": exception_info.get("exception_type"),
+        "started_at": _timestamp(trial_result.get("started_at")),
+        "finished_at": _timestamp(trial_result.get("finished_at")),
+        "n_input_tokens": n_input,
+        "n_cache_tokens": n_cache,
+        "n_output_tokens": n_output,
+        "cost_usd": cost,
+        "submitted_by": submitted_by,
+        "harbor_payload": trial_result,
+    }
+
+    await session.execute(
+        pg_insert(Trial)
+        .values(**values)
+        .on_conflict_do_update(index_elements=[Trial.trial_id], set_=values)
+    )
+
+    n_rewards = await _ingest_rewards(session, trial_id, trial_result)
+
+    costed = False
+    if any(v is not None for v in (n_input, n_cache, n_output, cost)):
+        cost_values = {
+            "trial_id": trial_id,
+            "job_id": job_id,
+            "user_id": submitted_by,
+            "model_name": model_info.get("name"),
+            "n_input_tokens": n_input,
+            "n_cache_tokens": n_cache,
+            "n_output_tokens": n_output,
+            "cost_usd": cost,
+            "litellm_key": litellm_key,
+        }
+        # Primary-keyed on trial_id, so `CostMeter.record`'s idempotency
+        # requirement is enforced by the database rather than remembered.
+        await session.execute(
+            pg_insert(CostAttribution)
+            .values(**cost_values)
+            .on_conflict_do_update(
+                index_elements=[CostAttribution.trial_id], set_=cost_values
+            )
+        )
+        costed = True
+
+    return n_rewards, costed
+
+
+async def _ingest_rewards(
+    session: AsyncSession, trial_id: UUID, trial_result: dict[str, Any]
+) -> int:
+    """Flatten `VerifierResult.rewards` into rows.
+
+    Multi-step trials carry a verifier result per step; their rewards are
+    namespaced by step so two steps scoring the same dimension do not collide
+    into one row and silently lose a score.
+    """
+    rewards: dict[str, float] = {}
+
+    verifier_result = trial_result.get("verifier_result") or {}
+    for dimension, value in (verifier_result.get("rewards") or {}).items():
+        rewards[dimension] = float(value)
+
+    for step in trial_result.get("step_results") or []:
+        step_name = step.get("step_name") or "step"
+        step_rewards = (step.get("verifier_result") or {}).get("rewards") or {}
+        for dimension, value in step_rewards.items():
+            rewards[f"{step_name}/{dimension}"] = float(value)
+
+    if not rewards:
+        return 0
+
+    # Replace rather than merge: a regrade produces a new authoritative reward
+    # map, and leaving a stale dimension behind would show a score the verifier
+    # no longer emits.
+    await session.execute(
+        sa.delete(TrialReward).where(TrialReward.trial_id == trial_id)
+    )
+    await session.execute(
+        sa.insert(TrialReward),
+        [
+            {"trial_id": trial_id, "dimension": dimension, "value": value}
+            for dimension, value in rewards.items()
+        ],
+    )
+    return len(rewards)
+
+
+async def _intern_agent(
+    session: AsyncSession, agent_info: dict[str, Any]
+) -> UUID | None:
+    name = agent_info.get("name")
+    if not name:
+        return None
+    version = agent_info.get("version") or "unknown"
+    statement = (
+        pg_insert(Agent)
+        .values(name=name, version=version)
+        # DO NOTHING would return no row on a conflict, forcing a second query.
+        # A no-op UPDATE returns the existing row, which is the id we need.
+        .on_conflict_do_update(
+            index_elements=[Agent.name, Agent.version], set_={"name": name}
+        )
+        .returning(Agent.agent_id)
+    )
+    return await session.scalar(statement)
+
+
+async def _intern_model(
+    session: AsyncSession, model_info: dict[str, Any]
+) -> UUID | None:
+    name = model_info.get("name")
+    if not name:
+        return None
+    # Harbor's own fallback when `-m gpt-5.4` is passed with no provider prefix.
+    # Reusing their sentinel keeps the unique constraint working: NULLs do not
+    # conflict with each other, so a nullable provider interns duplicates.
+    provider = model_info.get("provider") or UNKNOWN_PROVIDER
+    statement = (
+        pg_insert(Model)
+        .values(name=name, provider=provider)
+        .on_conflict_do_update(
+            index_elements=[Model.name, Model.provider], set_={"name": name}
+        )
+        .returning(Model.model_id)
+    )
+    return await session.scalar(statement)
+
+
+def _token_cost_totals(
+    trial_result: dict[str, Any],
+) -> tuple[int | None, int | None, int | None, float | None]:
+    """Transcription of `TrialResult.compute_token_cost_totals()`.
+
+    Single-step trials record an `AgentContext` on `agent_result`; multi-step
+    trials never set that and record one per step instead. Summing whichever is
+    populated -- and returning None rather than 0 when neither reports a field
+    -- is what keeps "not measured" distinguishable from "measured as zero".
+    """
+    contexts: list[dict[str, Any]] = []
+    agent_result = trial_result.get("agent_result")
+    if isinstance(agent_result, dict):
+        contexts = [agent_result]
+    else:
+        contexts = [
+            step["agent_result"]
+            for step in trial_result.get("step_results") or []
+            if isinstance(step.get("agent_result"), dict)
+        ]
+
+    totals: dict[str, float | None] = {
+        "n_input_tokens": None,
+        "n_cache_tokens": None,
+        "n_output_tokens": None,
+        "cost_usd": None,
+    }
+    for context in contexts:
+        for field in totals:
+            value = context.get(field)
+            if value is not None:
+                totals[field] = (totals[field] or 0) + value
+
+    return (
+        _int_or_none(totals["n_input_tokens"]),
+        _int_or_none(totals["n_cache_tokens"]),
+        _int_or_none(totals["n_output_tokens"]),
+        totals["cost_usd"],
+    )
+
+
+def _int_or_none(value: float | None) -> int | None:
+    return None if value is None else int(value)
+
+
+def _uuid(value: Any) -> UUID | None:
+    if isinstance(value, UUID):
+        return value
+    if isinstance(value, str):
+        try:
+            return UUID(value)
+        except ValueError:
+            return None
+    return None
+
+
+def _timestamp(value: Any) -> datetime | None:
+    if isinstance(value, datetime):
+        return value
+    if isinstance(value, str):
+        try:
+            return datetime.fromisoformat(value)
+        except ValueError:
+            return None
+    return None
+
+
+def _digest(value: Any) -> str | None:
+    """Keep a digest only if it is well-formed `sha256:<64 hex>`.
+
+    A malformed one would fail the table's CHECK constraint and take the whole
+    ingest down with it. Losing the join for one trial is better than losing
+    the job's results.
+    """
+    if not isinstance(value, str):
+        return None
+    algo, _, hexdigest = value.partition(":")
+    if algo == "sha256" and len(hexdigest) == 64:
+        return value
+    return None

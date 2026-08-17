@@ -1,0 +1,52 @@
+"""Worker configuration.
+
+Only what the loop needs. Everything about *how* a job runs -- the Harbor
+binary, the `--env` provider, concurrency -- belongs to `ge_core.Settings`
+(`GE_RUNNER__*`) and is read through the `JobRunner` port. Restating any of it
+here would create a second place the runner is configured, and the two would
+disagree the first time someone changed one.
+"""
+
+from __future__ import annotations
+
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class WorkerSettings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="GE_WORKER_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    #: Routing key this worker claims. A second worker pool for a different
+    #: kind of job is a new value here, not a new service.
+    kind: str = "harbor_run"
+    #: Harbor's `--env` provider for jobs submitted without one: "docker"
+    #: locally, "gke" in cloud (D12).
+    environment: str = "docker"
+
+    #: How long a claim is valid before the sweeper reclaims it. Comfortably
+    #: longer than a poll interval: a lease that can expire between two polls
+    #: of a healthy worker would have jobs stolen from underneath it.
+    lease_seconds: int = 300
+    poll_interval_seconds: float = 2.0
+    #: Bounded so one tick cannot launch a hundred Harbor processes at once and
+    #: take the host down. Throughput comes from more workers, not a bigger
+    #: batch.
+    max_launches_per_tick: int = 4
+    #: Attempts at the *job* level -- launching Harbor, collecting its output.
+    #: Retries of individual trials are Harbor's (`max_retries`), and adding a
+    #: second retry policy here would multiply with theirs.
+    max_attempts: int = 3
+    retry_backoff_seconds: int = 30
+
+    log_level: str = "INFO"
+
+
+@lru_cache(maxsize=1)
+def get_worker_settings() -> WorkerSettings:
+    return WorkerSettings()

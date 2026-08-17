@@ -1,0 +1,9 @@
+{
+    "job_name": "sep-oracle",
+    "jobs_dir": "/Users/djb/Projects/general-environments/docs/spike/jobs",
+    "tasks": [
+        {
+            "path": "examples/tasks/separate-verifier-environment"
+        }
+    ]
+}

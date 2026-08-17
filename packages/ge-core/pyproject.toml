@@ -1,0 +1,35 @@
+[project]
+name = "ge-core"
+version = "0.1.0"
+description = "Shared contracts for the general-environments platform: ports, domain models, and local adapters."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "pydantic>=2.9",
+    "pydantic-settings>=2.6",
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+# Harbor is a dependency of the runtime, not of the contracts. ge-core shells
+# out to the `harbor` CLI and passes its models through as dicts (SPEC 7.1
+# category A), so nothing here imports harbor -- keeping it optional means a
+# service that only needs the models does not pull in Harbor's dependency tree.
+harbor = ["harbor>=0.21.0,<0.22"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ge_core"]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "pytest-asyncio>=0.24",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"

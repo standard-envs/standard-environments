@@ -1,0 +1,198 @@
+"use client";
+
+/**
+ * The contributor workbench (SPEC §6.4 screen 1).
+ *
+ * This file is the host, and it is deliberately thin: it fetches, it routes,
+ * it decides what the viewer may do, and it hands a layout config to
+ * `ModuleHost`. Every pixel inside the two panes is rendered by modules that
+ * could be swapped by editing `workbenchLayout` — no bespoke view code.
+ */
+
+import { useRouter } from "next/navigation";
+import { useCallback, useMemo, useState } from "react";
+
+import { StateChip } from "@/components/state-chip";
+import { Button } from "@/components/ui/button";
+import { Chip } from "@/components/ui/chip";
+import type { GateCheck } from "@/contracts";
+import { useWorkspace } from "@/data/hooks";
+import { workbenchLayout } from "@/data/layouts";
+import { useIdentity } from "@/lib/identity";
+import { cn } from "@/lib/utils";
+import { ModuleHost } from "@/modules/host";
+
+export function Workbench({ taskId }: { taskId: string }) {
+  const router = useRouter();
+  const { capabilities } = useIdentity();
+  const [activeTrial, setActiveTrial] = useState<string | undefined>(undefined);
+
+  /**
+   * Navigation intents. Modules express "open this" and the host decides it
+   * means a route push — which is why the same modules work unchanged inside
+   * the trial page, where "open" could mean something else entirely.
+   */
+  const intents = useMemo(
+    () => ({
+      openTrial: (trialId: string) => router.push(`/trials/${trialId}`),
+      openCriterion: (criterionId: string) =>
+        router.push(`/tasks/${taskId}?criterion=${criterionId}`),
+    }),
+    [router, taskId],
+  );
+
+  const { resources, actions, isLoading, error } = useWorkspace(
+    taskId,
+    activeTrial,
+    intents,
+  );
+
+  const task = resources.task;
+  const trials = resources.trials ?? [];
+  const latestTrial = trials[0];
+
+  const startRun = useCallback(() => {
+    // Stands in for POST /tasks/{id}/trials. The seam is the point: when the
+    // server exists, this becomes a mutation and nothing else changes.
+    if (latestTrial) setActiveTrial(latestTrial.id);
+  }, [latestTrial]);
+
+  const gatePassed = task?.gate.every((c) => c.status === "pass") ?? false;
+
+  if (error) {
+    return (
+      <p className="p-4 font-mono text-[12px] text-err">
+        Failed to load task: {error.message}
+      </p>
+    );
+  }
+
+  if (isLoading || !task) {
+    return <p className="p-4 font-mono text-[11.5px] text-faint">loading workspace…</p>;
+  }
+
+  return (
+    <div className="grid h-full grid-rows-[auto_1fr_auto] overflow-hidden">
+      <div className="flex h-[37px] shrink-0 items-center gap-2.5 border-b border-border bg-panel px-3.5">
+        <span className="text-[13px] text-muted">{task.org}</span>
+        <span className="text-faint">/</span>
+        <b className="font-mono text-[12.5px] font-medium">{task.name}</b>
+        <StateChip state={task.state} />
+        <Chip>harbor {task.harborVersion}</Chip>
+        <Chip title={task.digest}>{task.digest.slice(0, 13)}…</Chip>
+        <div className="flex-1" />
+        <Button onClick={startRun} disabled={!latestTrial}>
+          ▸ {activeTrial ? "Run again" : "Run"}
+        </Button>
+        <Button
+          variant="primary"
+          disabled={!gatePassed || !capabilities.canWrite}
+          title={
+            !capabilities.canWrite
+              ? "Read-only identity"
+              : gatePassed
+                ? "Ready to submit"
+                : "Validity gate must pass first"
+          }
+        >
+          Submit
+        </Button>
+      </div>
+
+      <div className="grid min-h-0 grid-cols-1 overflow-hidden lg:grid-cols-[minmax(360px,1fr)_1px_minmax(400px,1.1fr)]">
+        <section className="flex min-h-0 flex-col overflow-hidden">
+          <div className="flex h-[37px] shrink-0 items-center gap-2 border-b border-border bg-panel px-3">
+            <span className="section-label">Task definition</span>
+            <div className="flex-1" />
+            <Chip>task.toml</Chip>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <ModuleHost
+              layout={workbenchLayout}
+              slot="author"
+              resources={resources}
+              actions={actions}
+              capabilities={capabilities}
+            />
+          </div>
+        </section>
+
+        <div className="hidden bg-border lg:block" />
+
+        <section className="flex min-h-0 flex-col overflow-hidden border-t border-border lg:border-t-0">
+          {activeTrial ? (
+            <ModuleHost
+              layout={workbenchLayout}
+              slot="run"
+              resources={resources}
+              actions={actions}
+              capabilities={capabilities}
+              className="h-full"
+              toolbar={
+                <Chip>
+                  {resources.transcript?.model ?? "—"} · {resources.transcript?.agent ?? "—"}
+                </Chip>
+              }
+            />
+          ) : (
+            <EmptyRun onRun={startRun} disabled={!latestTrial} />
+          )}
+        </section>
+      </div>
+
+      <footer className="flex h-[33px] shrink-0 items-center gap-3.5 border-t border-border bg-panel px-3 font-mono text-[11px] text-faint">
+        {task.gate.map((check) => (
+          <GateIndicator key={check.id} check={check} />
+        ))}
+        <div className="flex-1" />
+        <span>
+          {gatePassed
+            ? "all checks passed · ready to submit"
+            : `${task.gate.filter((c) => c.status !== "pass").length} checks must pass before submit`}
+        </span>
+      </footer>
+    </div>
+  );
+}
+
+function GateIndicator({ check }: { check: GateCheck }) {
+  const tone =
+    check.status === "pass"
+      ? "text-ok"
+      : check.status === "fail"
+        ? "text-err"
+        : check.status === "running"
+          ? "text-accent"
+          : "text-warn";
+  const dot =
+    check.status === "pass"
+      ? "bg-ok"
+      : check.status === "fail"
+        ? "bg-err"
+        : check.status === "running"
+          ? "bg-accent pulse-dot"
+          : "bg-warn";
+
+  return (
+    <span className={cn("flex items-center gap-1.5", tone)} title={check.detail}>
+      <span className={cn("h-1.5 w-1.5 rounded-full", dot)} />
+      {check.label}
+    </span>
+  );
+}
+
+function EmptyRun({ onRun, disabled }: { onRun: () => void; disabled: boolean }) {
+  return (
+    <div className="grid flex-1 place-content-center justify-items-center gap-3 p-10 text-center text-faint">
+      <div className="text-[26px] opacity-35">◈</div>
+      <h3 className="text-sm font-medium text-muted">No run yet</h3>
+      <p className="max-w-[270px] text-[12.5px] leading-relaxed">
+        Run an agent against this task to see its transcript and how your criteria
+        score it.
+      </p>
+      <Button onClick={onRun} disabled={disabled}>
+        ▸ Run agent
+      </Button>
+    </div>
+  );
+}

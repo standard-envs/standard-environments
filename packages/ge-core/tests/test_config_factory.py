@@ -1,0 +1,130 @@
+"""Config selects the adapter, and it is the only thing that does.
+
+If these pass, the local-to-cloud move is a settings change; if the factory
+ever grows a second way to pick a backend, they are the tests that should
+start failing.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from ge_core.adapters import (
+    DevHeaderIdentity,
+    InMemoryQueue,
+    LocalFileStorage,
+    LocalHarborRunner,
+    NoopCostMeter,
+    build_services,
+)
+from ge_core.adapters.factory import (
+    build_cost_meter,
+    build_identity_provider,
+    build_job_queue,
+    build_object_storage,
+)
+from ge_core.config import (
+    IdentityBackend,
+    MeterBackend,
+    QueueBackend,
+    RunnerEnvironment,
+    Settings,
+    StorageBackend,
+)
+from ge_core.ports.identity import IdentityProvider
+from ge_core.ports.meter import CostMeter
+from ge_core.ports.queue import JobQueue
+from ge_core.ports.runner import JobRunner
+
+
+@pytest.fixture
+def local_settings(tmp_path: Path) -> Settings:
+    return Settings(data_dir=tmp_path)
+
+
+def test_defaults_are_fully_local(local_settings: Settings) -> None:
+    """A fresh checkout must run with no environment variables set."""
+    assert local_settings.is_local
+    assert local_settings.storage.backend is StorageBackend.LOCAL
+    assert local_settings.identity.backend is IdentityBackend.DEV_HEADER
+    assert local_settings.runner.environment is RunnerEnvironment.DOCKER
+    assert local_settings.queue.backend is QueueBackend.MEMORY
+    assert local_settings.meter.backend is MeterBackend.NOOP
+
+
+def test_paths_follow_data_dir(tmp_path: Path) -> None:
+    settings = Settings(data_dir=tmp_path / "elsewhere")
+
+    assert settings.storage_root == tmp_path / "elsewhere" / "blobs"
+    assert settings.runner_work_dir == tmp_path / "elsewhere" / "runs"
+
+
+def test_factory_builds_the_local_adapters(local_settings: Settings) -> None:
+    services = build_services(local_settings)
+
+    assert isinstance(services.storage, LocalFileStorage)
+    assert isinstance(services.identity, DevHeaderIdentity)
+    assert isinstance(services.runner, LocalHarborRunner)
+    assert isinstance(services.queue, InMemoryQueue)
+    assert isinstance(services.meter, NoopCostMeter)
+
+
+def test_every_adapter_satisfies_its_port(local_settings: Settings) -> None:
+    services = build_services(local_settings)
+
+    assert isinstance(services.identity, IdentityProvider)
+    assert isinstance(services.runner, JobRunner)
+    assert isinstance(services.queue, JobQueue)
+    assert isinstance(services.meter, CostMeter)
+
+
+def test_cloud_backends_fail_loudly(tmp_path: Path) -> None:
+    """A selected-but-unbuilt backend must raise, never silently fall back.
+
+    Falling back would write production data to a local disk and lose it on
+    the next deploy -- the failure mode this check exists to prevent.
+    """
+    cases = [
+        (Settings(data_dir=tmp_path, storage={"backend": "gcs"}), build_object_storage),
+        (
+            Settings(data_dir=tmp_path, identity={"backend": "oidc"}),
+            build_identity_provider,
+        ),
+        (
+            Settings(data_dir=tmp_path, queue={"backend": "cloud_tasks"}),
+            build_job_queue,
+        ),
+        (Settings(data_dir=tmp_path, meter={"backend": "litellm"}), build_cost_meter),
+    ]
+    for settings, build in cases:
+        with pytest.raises(NotImplementedError):
+            build(settings)
+
+
+def test_runner_environment_switches_the_harbor_flag(tmp_path: Path) -> None:
+    """D12's claim, asserted: GCP is a flag, not a second implementation."""
+    docker = build_services(Settings(data_dir=tmp_path)).runner
+    gke = build_services(
+        Settings(data_dir=tmp_path, runner={"environment": "gke"})
+    ).runner
+
+    assert isinstance(docker, LocalHarborRunner)
+    assert isinstance(gke, LocalHarborRunner)
+    assert docker._environment == "docker"
+    assert gke._environment == "gke"
+
+
+def test_env_vars_drive_the_switch(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    monkeypatch.setenv("GE_STORAGE__BACKEND", "gcs")
+    monkeypatch.setenv("GE_RUNNER__ENVIRONMENT", "gke")
+    monkeypatch.setenv("GE_METER__DEFAULT_MAX_JOB_USD", "12.5")
+    monkeypatch.setenv("GE_DATA_DIR", str(tmp_path))
+
+    settings = Settings()
+
+    assert settings.storage.backend is StorageBackend.GCS
+    assert settings.runner.environment is RunnerEnvironment.GKE
+    assert settings.meter.default_max_job_usd == 12.5
+    assert not settings.is_local

@@ -1,0 +1,389 @@
+"""Wire models -- what the API actually returns.
+
+Separate from both the ORM classes and `ge_core`'s domain models, on purpose.
+
+The ORM classes carry Harbor payloads, foreign keys, and internal columns that
+have no business in a response. `ge_core`'s models are the *domain*; they are
+shared with the worker and the CLI and must not acquire pagination envelopes or
+`_url` fields just because HTTP needs them.
+
+Where a response is genuinely the domain model, it says so by reusing the field
+names verbatim -- `TrialRead` is `ge_core.models.trial.TrialRecord` minus the
+payload, and keeping the names identical is what lets a caller move between the
+two without a translation table.
+
+Every list endpoint returns a `Page`, never a bare array. An endpoint that
+returns an unbounded list is a denial of service with good intentions, and
+adding pagination to a shipped array response is a breaking change.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from ge_core.models.catalog import ComponentKind, McpTransport, SecurityReviewState
+from ge_core.models.review import ReviewDecision, ReviewState
+from ge_core.models.task import TaskProvenance
+from ge_core.ports.identity import Capability, Role
+
+
+class Page[T](BaseModel):
+    """One page of results.
+
+    `total` is the unfiltered-by-page count, so a UI can render "1-50 of 812"
+    without a second request.
+    """
+
+    items: list[T]
+    total: int
+    limit: int
+    offset: int
+
+    @property
+    def has_more(self) -> bool:
+        return self.offset + len(self.items) < self.total
+
+
+class ORMModel(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+
+# --------------------------------------------------------------------------
+# identity
+# --------------------------------------------------------------------------
+
+
+class PrincipalRead(BaseModel):
+    """Who the server thinks you are.
+
+    Returned by `/health/whoami` because with a dev-header identity (D2) the
+    single most common confusion is acting as the wrong fixture user.
+    """
+
+    user_id: str
+    role: Role
+    capabilities: list[Capability]
+    display_name: str | None = None
+
+
+# --------------------------------------------------------------------------
+# tasks + bundles (categories C)
+# --------------------------------------------------------------------------
+
+
+class TaskRead(ORMModel):
+    task_id: UUID
+    org: str
+    name: str
+    #: Harbor's content digest -- the identity, and what trials join on.
+    digest: str
+    #: Where the bytes live in object storage. An address, not an identity.
+    archive_digest: str | None
+    state: ReviewState
+    #: Commercial eligibility (SPEC 8.6), orthogonal to `state`. Exposed
+    #: because the task explorer lists the benchmark corpus and the catalog
+    #: must not -- one field answers both, and hiding it would leave the
+    #: frontend guessing from the contributor id.
+    provenance: TaskProvenance
+    contributor_id: str
+    title: str
+    summary: str | None
+    domain: str
+    difficulty: str | None
+    tags: list[str]
+    profile_version: str | None
+    task_format_version: str | None
+    has_structured_prompt: bool
+    has_golden_trajectory: bool
+    app_slugs: list[str]
+    created_at: datetime
+    superseded_by_task_id: UUID | None
+
+    @property
+    def qualified_name(self) -> str:
+        return f"{self.org}/{self.name}"
+
+
+class ValidityGateRead(ORMModel):
+    """The SPEC 3.4 gate as recorded.
+
+    `nop_reward` and `oracle_reward` are nullable and that nullability is
+    meaningful: NULL means the check has not run, which is different from
+    having run and failed. A client that renders them as 0 is wrong.
+    """
+
+    task_id: UUID
+    digest: str
+    nop_reward: float | None
+    oracle_reward: float | None
+    canary_present: bool
+    schema_valid: bool
+    quality_check_passed: bool
+    quality_check_notes: str | None
+    checked_at: datetime | None
+    passed: bool
+
+
+class TaskDetail(TaskRead):
+    """A task plus everything a detail page needs in one round trip."""
+
+    validity_gate: ValidityGateRead | None = None
+    #: Presigned (or file://) URL for the bundle archive. Always generated
+    #: through the storage port, never assembled from a bucket name, so the
+    #: bucket can stop being public without touching this response.
+    bundle_url: str | None = None
+
+
+class BundleIngestResponse(BaseModel):
+    task: TaskRead
+    #: Harbor's content digest for the bundle.
+    digest: str
+    archive_digest: str | None = None
+    size_bytes: int
+    #: False when the digest was already indexed. The status code says the same
+    #: thing (201 vs 200); this makes it readable without inspecting it.
+    created: bool
+    validity_gate: ValidityGateRead
+
+
+# --------------------------------------------------------------------------
+# trials (category A)
+# --------------------------------------------------------------------------
+
+
+class TrialRewardRead(ORMModel):
+    dimension: str
+    value: float
+
+
+class TrialRead(ORMModel):
+    """Promoted columns only.
+
+    Field names are Harbor's, verbatim. `n_input_tokens` in particular carries
+    Harbor's semantics -- total input *including* cache -- and renaming it to
+    something clearer would make every number a user compares against a Harbor
+    report silently disagree.
+    """
+
+    trial_id: UUID
+    job_id: UUID | None
+    trial_name: str
+    trial_uri: str | None
+    task_id: UUID | None
+    task_name: str
+    #: Harbor's deprecated `Task.checksum` (bare hex), kept verbatim.
+    task_checksum: str | None
+    #: Harbor's durable content digest, from the trial lock. The join key.
+    task_digest: str | None
+    dataset_source: str | None
+    agent_name: str
+    agent_version: str | None
+    model_name: str | None
+    model_provider: str | None
+    verifier_environment_mode: str | None
+    exception_type: str | None
+    started_at: datetime | None
+    finished_at: datetime | None
+    n_input_tokens: int | None
+    n_cache_tokens: int | None
+    n_output_tokens: int | None
+    cost_usd: float | None
+    submitted_by: str | None
+    artifacts_digest: str | None
+
+
+class TrialDetail(TrialRead):
+    """A trial with its rewards and the full Harbor document.
+
+    `harbor_payload` is exposed deliberately: it is the whole validated
+    `TrialResult`, and a client that needs a field we did not promote should
+    read it from here rather than wait for us to add a column.
+    """
+
+    rewards: list[TrialRewardRead] = Field(default_factory=list)
+    harbor_payload: dict = Field(default_factory=dict)
+
+
+# --------------------------------------------------------------------------
+# review (category B)
+# --------------------------------------------------------------------------
+
+
+class SubmissionRead(ORMModel):
+    submission_id: UUID
+    task_id: UUID
+    contributor_id: str
+    rfq_id: UUID | None
+    state: ReviewState
+    assigned_reviewer_id: str | None
+    is_qualifying: bool
+    supersedes_submission_id: UUID | None
+    submitted_at: datetime
+    decided_at: datetime | None
+
+
+class ReviewCommentIn(BaseModel):
+    """Feedback anchored where the problem is.
+
+    `anchor` is a path inside the bundle (`tests/reward.toml`) or a criterion
+    id, so the workbench can render the comment next to the thing it is about.
+    """
+
+    anchor: str | None = None
+    body: str = Field(min_length=1)
+
+
+class ReviewCommentRead(ORMModel):
+    comment_id: UUID
+    position: int
+    anchor: str | None
+    body: str
+
+
+class ReviewRead(ORMModel):
+    review_id: UUID
+    submission_id: UUID
+    reviewer_id: str
+    decision: ReviewDecision
+    summary: str | None
+    time_spent_seconds: int | None
+    created_at: datetime
+    comments: list[ReviewCommentRead] = Field(default_factory=list)
+
+
+class SubmissionDetail(SubmissionRead):
+    task: TaskRead | None = None
+    reviews: list[ReviewRead] = Field(default_factory=list)
+
+
+class SubmissionCreate(BaseModel):
+    task_id: UUID
+    rfq_id: UUID | None = None
+
+
+class DecisionCreate(BaseModel):
+    decision: ReviewDecision
+    summary: str | None = None
+    comments: list[ReviewCommentIn] = Field(default_factory=list)
+    time_spent_seconds: int | None = Field(default=None, ge=0)
+
+
+# --------------------------------------------------------------------------
+# catalog (category B)
+# --------------------------------------------------------------------------
+
+
+class McpToolIn(BaseModel):
+    name: str
+    description: str | None = None
+    is_destructive: bool = False
+
+
+class CredentialIn(BaseModel):
+    env_var: str
+    description: str | None = None
+    required: bool = True
+    third_party_api: bool = False
+
+
+class CatalogAppCreate(BaseModel):
+    """A curated application (SPEC 5.3).
+
+    `source_repo_url` + `source_commit` are required because we rebuild from
+    source and never promote a contributor-supplied binary. A catalog entry
+    that cannot be reproduced from a pin is not a catalog entry.
+    """
+
+    slug: str = Field(min_length=1, pattern=r"^[a-z0-9][a-z0-9._-]*$")
+    name: str
+    version: str
+    description: str | None = None
+    domains: list[str] = Field(default_factory=list)
+    source_repo_url: str
+    source_commit: str
+    license: str
+    license_allows_commercial_redistribution: bool = False
+    transport: McpTransport = McpTransport.STDIO
+    command: str | None = None
+    args: list[str] = Field(default_factory=list)
+    url: str | None = None
+    image_ref: str | None = None
+    install_lines: list[str] = Field(default_factory=list)
+    tools: list[McpToolIn] = Field(default_factory=list)
+    credentials: list[CredentialIn] = Field(default_factory=list)
+    is_stateful: bool = False
+    seed_data_digest: str | None = None
+    state_dump_command: str | None = None
+    state_dump_path: str | None = None
+
+
+class CatalogAppRead(ORMModel):
+    app_id: UUID
+    slug: str
+    name: str
+    description: str | None
+    version: str
+    source_repo_url: str
+    source_commit: str
+    license: str
+    license_allows_commercial_redistribution: bool
+    transport: McpTransport
+    command: str | None
+    args: list[str]
+    url: str | None
+    image_ref: str | None
+    install_lines: list[str]
+    is_stateful: bool
+    seed_data_digest: str | None
+    state_dump_command: str | None
+    state_dump_path: str | None
+    review_state: SecurityReviewState
+    created_at: datetime
+
+
+class ComponentCreate(BaseModel):
+    kind: ComponentKind
+    org: str
+    name: str
+    version: str
+    digest: str = Field(pattern=r"^sha256:[a-f0-9]{64}$")
+    description: str | None = None
+    license: str | None = None
+    app_id: UUID | None = None
+    is_paid: bool = False
+    price_usd_cents: int | None = Field(default=None, ge=0)
+
+
+class ComponentRead(ORMModel):
+    component_id: UUID
+    kind: ComponentKind
+    org: str
+    name: str
+    version: str
+    digest: str
+    publisher_id: str
+    app_id: UUID | None
+    description: str | None
+    license: str | None
+    is_paid: bool
+    price_usd_cents: int | None
+    review_state: SecurityReviewState
+    superseded_by_component_id: UUID | None
+    created_at: datetime
+
+
+# --------------------------------------------------------------------------
+# health
+# --------------------------------------------------------------------------
+
+
+class HealthRead(BaseModel):
+    status: str
+    version: str
+    #: NULL when the check was not attempted. `/health` stays cheap enough for
+    #: a load balancer; `/health/ready` is the one that touches Postgres.
+    database: str | None = None
+    object_storage: str | None = None

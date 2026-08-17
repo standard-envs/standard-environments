@@ -1,0 +1,172 @@
+@import "tailwindcss";
+
+/* ─────────────────────────────────────────────────────────────────────────
+   Theme variant
+
+   Dark is the default (dark-first, per SPEC §6.4). `[data-theme="light"]`
+   opts out. The `dark:` variant is wired to the same attribute so component
+   code can use it when a token pair is not worth minting.
+   ───────────────────────────────────────────────────────────────────────── */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/* ─────────────────────────────────────────────────────────────────────────
+   Design tokens — the ONLY place a color literal may appear.
+
+   Ported verbatim from .notes/NEXT-GEN/prototypes/workbench.html. Every
+   component references these through Tailwind utilities (`bg-panel`,
+   `text-muted`, `border-border`…). Hardcoding a hex, rgb, or oklch value
+   anywhere else is a lint-worthy bug — the whole point of a token layer is
+   that a palette change is one edit in one file.
+   ───────────────────────────────────────────────────────────────────────── */
+:root {
+  --bg: #09090b;
+  --panel: #0f0f11;
+  --elev: #16161a;
+  --elev2: #1c1c21;
+  --border: #26262b;
+  --border-soft: #1c1c21;
+  --text: #ededf0;
+  --muted: #8b8b96;
+  --faint: #5a5a64;
+  --accent: #7c8cff;
+  --accent-dim: #7c8cff22;
+  --accent-fg: #ffffff;
+  --ok: #4ac26b;
+  --ok-dim: #4ac26b1a;
+  --err: #f4645c;
+  --err-dim: #f4645c1a;
+  --warn: #d6a53a;
+  --warn-dim: #d6a53a1a;
+  --scrim: #000000a6;
+
+  --radius: 7px;
+  --radius-lg: 11px;
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
+}
+
+[data-theme="light"] {
+  --bg: #fbfbfc;
+  --panel: #ffffff;
+  --elev: #f7f7f8;
+  --elev2: #f0f0f2;
+  --border: #e3e3e8;
+  --border-soft: #ededf0;
+  --text: #18181b;
+  --muted: #6b6b76;
+  --faint: #9a9aa4;
+  --accent: #5b5bd6;
+  --accent-dim: #5b5bd612;
+  --accent-fg: #ffffff;
+  --ok: #1a7f37;
+  --ok-dim: #1a7f3712;
+  --err: #cf222e;
+  --err-dim: #cf222e12;
+  --warn: #9a6700;
+  --warn-dim: #9a670012;
+  --scrim: #1c1c2166;
+}
+
+/* Map tokens into Tailwind's theme so `bg-panel` / `text-faint` /
+   `border-border-soft` exist as first-class utilities. `inline` keeps the
+   var() reference live, so utilities follow the theme attribute. */
+@theme inline {
+  --color-bg: var(--bg);
+  --color-panel: var(--panel);
+  --color-elev: var(--elev);
+  --color-elev2: var(--elev2);
+  --color-border: var(--border);
+  --color-border-soft: var(--border-soft);
+  --color-text: var(--text);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-accent: var(--accent);
+  --color-accent-dim: var(--accent-dim);
+  --color-accent-fg: var(--accent-fg);
+  --color-ok: var(--ok);
+  --color-ok-dim: var(--ok-dim);
+  --color-err: var(--err);
+  --color-err-dim: var(--err-dim);
+  --color-warn: var(--warn);
+  --color-warn-dim: var(--warn-dim);
+  --color-scrim: var(--scrim);
+
+  --radius-token: var(--radius);
+  --radius-token-lg: var(--radius-lg);
+
+  --font-mono: var(--mono);
+  --font-sans: var(--sans);
+}
+
+@layer base {
+  html,
+  body {
+    height: 100%;
+  }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Dense dev-tool register: thin, low-contrast scrollbars that do not
+     compete with content. */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 9px;
+    height: 9px;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background: var(--border);
+    border-radius: 9px;
+    border: 3px solid transparent;
+    background-clip: padding-box;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+}
+
+@layer components {
+  /* Two recurring shapes from the prototype that are used everywhere and
+     read badly as 12-utility strings. Everything else stays inline. */
+  .section-label {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    color: var(--faint);
+  }
+
+  .pulse-dot {
+    animation: pulse 1.2s infinite;
+  }
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+@keyframes slide-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+}

@@ -1,0 +1,1172 @@
+"""Corpus ingest: digest verification, resumability, rewards, partial output.
+
+Four properties, in order of how much it would cost to get them wrong.
+
+**Digest verification** is the correctness proof for the whole content-addressed
+design (SPEC 2). Harbor writes a digest per task into `dataset.toml`; we
+recompute it from the bytes. If those disagree, `trials.task_digest` never
+resolves to `tasks.digest`, and nothing downstream works -- so a systematic
+disagreement must stop the run loudly rather than produce a plausible-looking
+index. Verified for real against the live corpus at 480/480; these tests pin the
+behaviour on both sides of the branch, including the abort.
+
+**Idempotence and resumability.** A 100 GB import gets interrupted, so re-running
+is the normal case. The second run must skip rather than duplicate, and must
+skip *before* re-packing two gigabytes.
+
+**Reward flattening.** `verifier_result.rewards` is a map, and a map inside jsonb
+is not queryable across trials. Every key becomes a row, whatever it is named --
+a task that adds a dimension must not need a schema change.
+
+**Partial output.** Harbor snapshots a job while trials are still running, so a
+job directory legitimately contains trials with no `result.json` -- and, more
+awkwardly, trials that finished *grading* after the snapshot and have a
+`verifier/reward.json` but still no result document. Neither may crash the
+ingest, and neither may be invented into a row.
+
+A fifth test covers the provenance guard: SPEC 8.6 says benchmark content can
+never reach a listing without explicit promotion, and "never" means the database
+says so, not a route.
+"""
+
+from __future__ import annotations
+
+import json
+import tomllib
+from pathlib import Path
+from uuid import UUID, uuid4
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.exc import DBAPIError
+
+from ge_api.db.tables import (
+    Agent,
+    Dataset,
+    EnvironmentImage,
+    Job,
+    Listing,
+    Model,
+    RegistryComponent,
+    Task,
+    TaskEnvironmentImage,
+    Trial,
+    TrialReward,
+)
+from ge_api.services.bundles import harbor_content_digest
+from ge_api.services.images import ResolvedImage, parse_reference
+from ge_api.services.ingest import (
+    DigestMismatchError,
+    IngestError,
+    dataset_content_hash,
+    ingest_dataset,
+    ingest_job,
+    read_dataset_manifest,
+)
+from ge_api.testing import write_bundle
+from ge_core.models.catalog import ComponentKind, ImageDigestSource
+from ge_core.models.market import LicenseKind
+from ge_core.models.task import TaskProvenance
+from ge_core.ports.identity import Principal, Role
+
+ADMIN = Principal(user_id="dev-admin", role=Role.ADMIN)
+
+#: Harbor's job/trial ids are UUIDs and `trials.trial_id` reuses them, so the
+#: fixtures use real ones rather than strings that merely look like ids.
+JOB_UUID = UUID("78c9a4b6-98b2-411e-a4ce-55ad1a8f965c")
+
+
+# ---------------------------------------------------------------------------
+# fixtures: a Harbor dataset directory and a Harbor job output directory
+# ---------------------------------------------------------------------------
+
+
+def write_dataset(
+    root: Path,
+    names: list[str],
+    *,
+    corrupt: set[str] | None = None,
+    image: str = "apex-agents-env:0.2.0",
+) -> Path:
+    """A Harbor dataset directory: `dataset.toml` plus one dir per task.
+
+    Digests in the manifest are the *real* ones, computed the same way Harbor
+    does, so a test that expects a match is testing agreement rather than a
+    string it just wrote. `corrupt` names tasks whose manifest digest is
+    deliberately wrong, which is the only way to exercise the mismatch branch.
+    """
+    corrupt = corrupt or set()
+    root.mkdir(parents=True, exist_ok=True)
+    entries = []
+    for name in names:
+        task_dir = write_bundle(root / name, name=f"apex-agents/{name}")
+        # The apex shape: a prebuilt image the bundle names but does not carry
+        # (SPEC 5.3e), rather than an `environment/Dockerfile`.
+        toml_path = task_dir / "task.toml"
+        declared = f'[environment]\ndocker_image = "{image}"\ncpus = 1'
+        toml_path.write_text(
+            toml_path.read_text().replace("[environment]\ncpus = 1", declared)
+        )
+        digest = harbor_content_digest(task_dir)
+        if name in corrupt:
+            digest = "sha256:" + "0" * 64
+        entries.append((f"apex-agents/{name}", digest))
+
+    body = [
+        "[dataset]",
+        'name = "apex-agents/apex-agents"',
+        'version = "1.0.0"',
+        'description = "test corpus"',
+        "",
+    ]
+    for qualified, digest in entries:
+        body += ["[[tasks]]", f'name = "{qualified}"', f'digest = "{digest}"', ""]
+    (root / "dataset.toml").write_text("\n".join(body))
+    return root
+
+
+def write_trial(
+    job_dir: Path,
+    *,
+    trial_name: str,
+    task_name: str,
+    task_digest: str,
+    rewards: dict[str, float] | None = None,
+    result: bool = True,
+    graded_only: bool = False,
+    trial_id: UUID | None = None,
+) -> Path:
+    """One trial directory.
+
+    `result=False` reproduces a trial Harbor has not finished; `graded_only`
+    reproduces the more interesting case -- grading completed *after* the job
+    snapshot, so `verifier/reward.json` exists but `result.json` does not.
+    """
+    trial_dir = job_dir / trial_name
+    trial_dir.mkdir(parents=True, exist_ok=True)
+    (trial_dir / "lock.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 2,
+                "task": {
+                    "name": task_name,
+                    "version": "1.0.0",
+                    "type": "local",
+                    "digest": task_digest,
+                    "source": "tasks",
+                },
+                "environment": {"type": "docker"},
+            }
+        )
+    )
+    (trial_dir / "config.json").write_text(
+        json.dumps({"trial_name": trial_name, "job_id": str(JOB_UUID)})
+    )
+
+    if graded_only or result:
+        (trial_dir / "verifier").mkdir(exist_ok=True)
+        (trial_dir / "verifier" / "reward.json").write_text(
+            json.dumps(rewards or {"mean_score": 1.0, "reward": 1.0})
+        )
+    if not result:
+        return trial_dir
+
+    (trial_dir / "result.json").write_text(
+        json.dumps(
+            {
+                "id": str(trial_id or uuid4()),
+                "task_name": f"apex-agents/{task_name}",
+                "trial_name": trial_name,
+                "trial_uri": f"file://{trial_dir}",
+                "task_id": {"path": f"tasks/{task_name}"},
+                "source": "tasks",
+                "task_checksum": "b6" + "1" * 62,
+                "agent_info": {
+                    "name": "codex",
+                    "version": "0.147.0",
+                    "model_info": {"name": "gpt-5.4-mini", "provider": "openai"},
+                },
+                "agent_result": {
+                    "n_input_tokens": 2054299,
+                    "n_cache_tokens": 1950592,
+                    "n_output_tokens": 29226,
+                    "cost_usd": 0.35036565,
+                },
+                "verifier_result": {
+                    "rewards": rewards or {"mean_score": 1.0, "reward": 1.0}
+                },
+                "verifier_environment_mode": "separate",
+                "exception_info": None,
+                # Harbor is inconsistent about zoning these; both shapes appear
+                # in one real job document, so both appear here.
+                "started_at": "2026-08-17T19:45:27.879385Z",
+                "finished_at": "2026-08-17T19:54:35.001441",
+            }
+        )
+    )
+    return trial_dir
+
+
+def write_job(job_dir: Path, *, finished: bool = True, n_running: int = 0) -> Path:
+    job_dir.mkdir(parents=True, exist_ok=True)
+    (job_dir / "config.json").write_text(
+        json.dumps({"job_name": job_dir.name, "agents": [{"name": "codex"}]})
+    )
+    (job_dir / "lock.json").write_text(
+        json.dumps({"trials": [{"environment": {"type": "docker"}}]})
+    )
+    (job_dir / "result.json").write_text(
+        json.dumps(
+            {
+                "id": str(JOB_UUID),
+                "started_at": "2026-08-17T15:41:38.187844",
+                "updated_at": "2026-08-17T19:55:28.975378Z",
+                "finished_at": "2026-08-17T19:55:28.975378Z" if finished else None,
+                "n_total_trials": 8,
+                "stats": {
+                    "n_completed_trials": 5,
+                    "n_errored_trials": 0,
+                    "n_running_trials": n_running,
+                    "n_pending_trials": 0,
+                    "n_cancelled_trials": 0,
+                    "n_retries": 0,
+                    "n_input_tokens": 9095455,
+                    "n_cache_tokens": 8459520,
+                    "n_output_tokens": 94046,
+                    "cost_usd": 1.4954916,
+                    "evals": {"codex__gpt-5.4-mini__tasks": {"pass_at_k": {}}},
+                },
+            }
+        )
+    )
+    return job_dir
+
+
+# ---------------------------------------------------------------------------
+# digest verification -- the correctness proof
+# ---------------------------------------------------------------------------
+
+
+async def test_manifest_digests_match_what_we_compute(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """The headline property, in miniature.
+
+    Our `harbor_content_digest` must reproduce the digest Harbor recorded for
+    every task. Against the real 480-task corpus this holds 480/480; here it is
+    pinned so a regression in the packer fails a test rather than a production
+    import.
+    """
+    root = write_dataset(tmp_path / "ds", ["alpha", "beta", "gamma"])
+
+    report = await ingest_dataset(session, bundle_storage, ADMIN, root)
+
+    assert report.digest_checked == 3
+    assert report.digest_matched == 3
+    assert report.digest_match_rate == 1.0
+    assert report.ingested == 3
+    assert report.failed == 0
+
+
+async def test_a_mismatched_digest_is_never_ingested(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A task whose digest we cannot corroborate does not get stored.
+
+    Storing the bytes anyway would make a wrong digest permanent and
+    indistinguishable from a right one, and the task would be unrunnable in a
+    way nothing later could detect.
+    """
+    root = write_dataset(tmp_path / "ds", ["alpha", "beta"], corrupt={"beta"})
+
+    report = await ingest_dataset(session, bundle_storage, ADMIN, root)
+
+    assert report.ingested == 1
+    assert [o.name for o in report.mismatches] == ["apex-agents/beta"]
+    assert report.digest_match_rate == 0.5
+
+    indexed = list(await session.scalars(sa.select(Task.name)))
+    assert indexed == ["alpha"]
+
+
+async def test_systematic_mismatch_stops_the_run(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Enough disagreement means our packer is wrong, not the corpus.
+
+    The failure mode this prevents is grinding through 480 tasks and reporting
+    a tidy summary of an index that cannot resolve a single trial.
+    """
+    names = [f"t{i}" for i in range(5)]
+    root = write_dataset(tmp_path / "ds", names, corrupt=set(names[:3]))
+
+    with pytest.raises(DigestMismatchError) as excinfo:
+        await ingest_dataset(session, bundle_storage, ADMIN, root)
+
+    message = str(excinfo.value)
+    # The message must carry a concrete example -- "digests disagree" is not
+    # actionable, "this task, these two values" is.
+    assert "example:" in message
+    assert "manifest:" in message and "computed:" in message
+
+
+async def test_dry_run_verifies_without_writing(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    root = write_dataset(tmp_path / "ds", ["alpha", "beta"])
+
+    report = await ingest_dataset(session, bundle_storage, ADMIN, root, dry_run=True)
+
+    assert report.digest_match_rate == 1.0
+    assert report.verified_only == 2
+    assert report.ingested == 0
+    assert report.bytes_stored == 0
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Task)) == 0
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Dataset)) == 0
+
+
+async def test_limit_takes_the_first_n_in_manifest_order(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Deterministic, not sampled: `--limit 5` twice means the same five."""
+    root = write_dataset(tmp_path / "ds", ["alpha", "beta", "gamma"])
+
+    report = await ingest_dataset(session, bundle_storage, ADMIN, root, limit=2)
+
+    assert report.attempted == 2
+    assert report.manifest_task_count == 3
+    assert sorted(await session.scalars(sa.select(Task.name))) == ["alpha", "beta"]
+
+
+# ---------------------------------------------------------------------------
+# idempotence and resumability
+# ---------------------------------------------------------------------------
+
+
+async def test_re_ingest_skips_instead_of_duplicating(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    root = write_dataset(tmp_path / "ds", ["alpha", "beta"])
+
+    first = await ingest_dataset(session, bundle_storage, ADMIN, root)
+    second = await ingest_dataset(session, bundle_storage, ADMIN, root)
+
+    assert first.ingested == 2 and first.already_indexed == 0
+    assert second.ingested == 0 and second.already_indexed == 2
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Task)) == 2
+    # And one dataset row, not two: the manifest content hash is unchanged, so
+    # re-importing must not fork the suite a leaderboard refers to.
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Dataset)) == 1
+
+
+async def test_resume_after_interruption_completes_the_rest(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A partial first pass plus a full second pass equals one complete import.
+
+    This is what makes an interrupted hours-long run recoverable by re-running it
+    rather than by starting over.
+    """
+    root = write_dataset(tmp_path / "ds", ["alpha", "beta", "gamma"])
+
+    await ingest_dataset(session, bundle_storage, ADMIN, root, limit=1)
+    resumed = await ingest_dataset(session, bundle_storage, ADMIN, root)
+
+    assert resumed.already_indexed == 1
+    assert resumed.ingested == 2
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Task)) == 3
+
+
+async def test_commit_every_makes_partial_work_durable(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Without batch commits, "resumable" is a claim rather than a property.
+
+    The whole import is otherwise one transaction: blobs land in object storage
+    as they are written, but a crash rolls back every row, so the next run
+    re-packs and re-hashes everything to rediscover work already on disk.
+
+    Simulated by aborting mid-run through the mismatch guard, which raises after
+    a batch has been committed. The tasks before the abort must survive it.
+    """
+    names = [f"t{i}" for i in range(6)]
+    # t0-t2 are good, t3-t5 are corrupt. The guard aborts on the third
+    # mismatch, at t5 -- by which point the batch boundaries at 2 and 4 have
+    # committed all three good tasks.
+    root = write_dataset(tmp_path / "ds", names, corrupt=set(names[3:]))
+
+    with pytest.raises(DigestMismatchError):
+        await ingest_dataset(session, bundle_storage, ADMIN, root, commit_every=2)
+
+    # The rollback the abort triggers must not reach what was already committed.
+    await session.rollback()
+    survived = sorted(await session.scalars(sa.select(Task.name)))
+    assert survived == ["t0", "t1", "t2"]
+    # And the abort still wrote nothing it could not verify.
+    assert not await session.scalar(
+        sa.select(sa.func.count()).select_from(Task).where(Task.name.in_(names[3:]))
+    )
+
+
+async def test_dataset_content_hash_is_order_independent(tmp_path: Path) -> None:
+    """Same tasks at same digests, same hash -- whatever order they arrive in."""
+    root = write_dataset(tmp_path / "ds", ["alpha", "beta"])
+    _, entries = read_dataset_manifest(root)
+
+    reversed_entries = list(reversed(entries))
+    assert dataset_content_hash(entries) == dataset_content_hash(reversed_entries)
+
+
+def test_manifest_entry_maps_qualified_name_to_directory(tmp_path: Path) -> None:
+    """`org/name` in the manifest, `name` on disk. Joining on the wrong one
+    finds nothing, which is why this is its own test."""
+    root = write_dataset(tmp_path / "ds", ["alpha"])
+    _, entries = read_dataset_manifest(root)
+
+    assert entries[0].qualified_name == "apex-agents/alpha"
+    assert entries[0].dir_name == "alpha"
+
+
+# ---------------------------------------------------------------------------
+# provenance (SPEC 8.6)
+# ---------------------------------------------------------------------------
+
+
+async def test_imported_tasks_are_tagged_benchmark_reference(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    root = write_dataset(tmp_path / "ds", ["alpha"])
+
+    await ingest_dataset(session, bundle_storage, ADMIN, root)
+
+    task = await session.scalar(sa.select(Task))
+    assert task.provenance is TaskProvenance.BENCHMARK_REFERENCE
+
+
+async def test_benchmark_tasks_cannot_be_listed_for_sale(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """The database refuses, not a route.
+
+    SPEC 8.6 requires that benchmark content never reaches a catalog listing
+    without explicit promotion. A filter in the listing handler would satisfy
+    that until the second write path appeared; this is the version that holds.
+    """
+    root = write_dataset(tmp_path / "ds", ["alpha"])
+    await ingest_dataset(session, bundle_storage, ADMIN, root)
+    task = await session.scalar(sa.select(Task))
+
+    session.add(
+        Listing(
+            task_id=task.task_id,
+            contributor_id=users["contributor"],
+            title="benchmark task for sale",
+            price_usd_cents=50_000,
+            license=LicenseKind.NON_EXCLUSIVE,
+        )
+    )
+    with pytest.raises(DBAPIError) as excinfo:
+        await session.flush()
+    assert "cannot be listed or delivered" in str(excinfo.value)
+
+
+async def test_promotion_makes_a_task_listable(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Promotion is possible and deliberate -- a guard, not a wall."""
+    root = write_dataset(tmp_path / "ds", ["alpha"])
+    await ingest_dataset(session, bundle_storage, ADMIN, root)
+    task = await session.scalar(sa.select(Task))
+
+    task.provenance = TaskProvenance.CONTRIBUTED
+    await session.flush()
+
+    session.add(
+        Listing(
+            task_id=task.task_id,
+            contributor_id=users["contributor"],
+            title="promoted task",
+            price_usd_cents=50_000,
+            license=LicenseKind.NON_EXCLUSIVE,
+        )
+    )
+    await session.flush()
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Listing)) == 1
+
+
+# ---------------------------------------------------------------------------
+# job and trial ingest (category A)
+# ---------------------------------------------------------------------------
+
+
+async def test_job_and_trials_land_with_promoted_stats(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    root = write_dataset(tmp_path / "ds", ["alpha"])
+    await ingest_dataset(session, bundle_storage, ADMIN, root)
+    digest = await session.scalar(sa.select(Task.digest))
+
+    job_dir = write_job(tmp_path / "job")
+    write_trial(
+        job_dir, trial_name="alpha__aaa", task_name="alpha", task_digest=digest
+    )
+
+    report = await ingest_job(session, bundle_storage, ADMIN, job_dir)
+
+    assert report.ingested == 1
+    job = await session.scalar(sa.select(Job))
+    assert job.harbor_job_id == JOB_UUID
+    assert job.n_input_tokens == 9095455
+    assert job.cost_usd == pytest.approx(1.4954916)
+    # `pass_at_k` stays in the payload rather than becoming a column: Harbor
+    # computes it, and a column would invite us to recompute and disagree.
+    assert "evals" in job.harbor_payload["stats"]
+
+    trial = await session.scalar(sa.select(Trial))
+    assert trial.task_digest == digest
+    assert trial.agent_name == "codex"
+    assert trial.model_provider == "openai"
+    assert trial.verifier_environment_mode == "separate"
+    assert trial.cost_usd == pytest.approx(0.35036565)
+    # The whole validated document survives, not just the columns we promoted.
+    assert trial.harbor_payload["task_checksum"].startswith("b6")
+
+
+async def test_trial_resolves_to_its_task_through_the_lock_digest(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """The join that content addressing exists to enable.
+
+    Not through `task_checksum` (Harbor's deprecated dirhash) and not through
+    `task_id` (a local path), both of which are present in the same document
+    and neither of which is comparable to `tasks.digest`.
+    """
+    root = write_dataset(tmp_path / "ds", ["alpha"])
+    await ingest_dataset(session, bundle_storage, ADMIN, root)
+    task = await session.scalar(sa.select(Task))
+
+    job_dir = write_job(tmp_path / "job")
+    write_trial(
+        job_dir, trial_name="alpha__aaa", task_name="alpha", task_digest=task.digest
+    )
+    await ingest_job(session, bundle_storage, ADMIN, job_dir)
+
+    trial = await session.scalar(sa.select(Trial))
+    assert trial.task_id == task.task_id
+
+
+async def test_a_trial_for_an_unknown_task_is_still_recorded(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Losing the run is worse than losing the link.
+
+    A trial can legitimately run a bundle we never indexed. `task_id` stays
+    NULL and `task_digest` is kept, so the link resolves later if the task
+    arrives.
+    """
+    job_dir = write_job(tmp_path / "job")
+    unknown = "sha256:" + "a" * 64
+    write_trial(
+        job_dir, trial_name="ghost__aaa", task_name="ghost", task_digest=unknown
+    )
+
+    report = await ingest_job(session, bundle_storage, ADMIN, job_dir)
+
+    assert report.ingested == 1
+    assert report.tasks_resolved == 0
+    trial = await session.scalar(sa.select(Trial))
+    assert trial.task_id is None
+    assert trial.task_digest == unknown
+
+
+async def test_ingesting_a_job_before_its_dataset_resolves_on_the_re_run(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Order does not have to be right the first time.
+
+    Importing a job before the tasks it ran leaves `task_id` NULL -- correct,
+    since losing the run would be worse than losing the link. Because the trial
+    upsert carries `task_id` in its updated values, importing the dataset and
+    re-running the job then backfills it. Observed for real: the job's eight
+    trials resolved 0/8 before the corpus finished importing and 7/7 after.
+    """
+    root = write_dataset(tmp_path / "ds", ["alpha"])
+    digest = harbor_content_digest(root / "alpha")
+
+    job_dir = write_job(tmp_path / "job")
+    write_trial(
+        job_dir, trial_name="alpha__aaa", task_name="alpha", task_digest=digest
+    )
+
+    early = await ingest_job(session, bundle_storage, ADMIN, job_dir)
+    assert early.tasks_resolved == 0
+    assert (await session.scalar(sa.select(Trial))).task_id is None
+
+    await ingest_dataset(session, bundle_storage, ADMIN, root)
+    await ingest_job(session, bundle_storage, ADMIN, job_dir)
+
+    task = await session.scalar(sa.select(Task))
+    trial = await session.scalar(sa.select(Trial))
+    assert trial.task_id == task.task_id
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Trial)) == 1
+
+
+async def test_rewards_are_flattened_into_queryable_rows(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Every key becomes a row, including per-dimension names we never saw.
+
+    A map inside jsonb cannot answer "every trial that scored below 0.5 on
+    accuracy" across trials. Rows can, and a task that adds a dimension must
+    not need a schema change to be queryable.
+    """
+    job_dir = write_job(tmp_path / "job")
+    write_trial(
+        job_dir,
+        trial_name="alpha__aaa",
+        task_name="alpha",
+        task_digest="sha256:" + "b" * 64,
+        rewards={
+            "mean_score": 0.75,
+            "reward": 0.75,
+            "correctness": 1.0,
+            "structure": 0.5,
+            "quality": 0.25,
+        },
+    )
+
+    report = await ingest_job(session, bundle_storage, ADMIN, job_dir)
+
+    assert report.rewards_written == 5
+    rows = dict(
+        (await session.execute(sa.select(TrialReward.dimension, TrialReward.value)))
+        .tuples()
+        .all()
+    )
+    assert rows == {
+        "mean_score": 0.75,
+        "reward": 0.75,
+        "correctness": 1.0,
+        "structure": 0.5,
+        "quality": 0.25,
+    }
+
+
+async def test_job_re_ingest_is_idempotent_and_refreshes_stats(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Re-reading a job must not duplicate trials, and must move the counters.
+
+    A job snapshotted with three trials still running has counters that are
+    stale the moment they are written, so a later read has to update them --
+    which is why the job is upserted while trials are insert-or-skip.
+    """
+    job_dir = write_job(tmp_path / "job", finished=False, n_running=3)
+    write_trial(
+        job_dir,
+        trial_name="alpha__aaa",
+        task_name="alpha",
+        task_digest="sha256:" + "b" * 64,
+        trial_id=UUID("11111111-1111-1111-1111-111111111111"),
+    )
+
+    first = await ingest_job(session, bundle_storage, ADMIN, job_dir)
+    assert first.job_created is True
+    assert (await session.scalar(sa.select(Job))).n_running_trials == 3
+
+    # The job finishes; Harbor rewrites result.json.
+    write_job(job_dir, finished=True, n_running=0)
+    second = await ingest_job(session, bundle_storage, ADMIN, job_dir)
+
+    assert second.job_created is False
+    assert second.ingested == 0
+    assert second.already_indexed == 1
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Trial)) == 1
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Job)) == 1
+    job = await session.scalar(sa.select(Job))
+    assert job.n_running_trials == 0
+    assert job.finished_at is not None
+
+
+async def test_agents_and_models_are_interned_not_repeated(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    job_dir = write_job(tmp_path / "job")
+    for i in range(3):
+        write_trial(
+            job_dir,
+            trial_name=f"alpha__{i}",
+            task_name="alpha",
+            task_digest="sha256:" + "b" * 64,
+        )
+
+    await ingest_job(session, bundle_storage, ADMIN, job_dir)
+
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Agent)) == 1
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Model)) == 1
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Trial)) == 3
+
+
+# ---------------------------------------------------------------------------
+# partial output -- the real corpus has this, so the ingest must survive it
+# ---------------------------------------------------------------------------
+
+
+async def test_incomplete_trials_are_skipped_not_invented(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Three shapes in one directory, which is exactly what the real job had.
+
+    A trial row is keyed by Harbor's `TrialResult.id`; a trial with no result
+    document has no such id. Minting one would create a row the real result can
+    never reconcile with, turning a re-run from a repair into a duplication.
+    """
+    digest = "sha256:" + "b" * 64
+    job_dir = write_job(tmp_path / "job", finished=False, n_running=2)
+    write_trial(
+        job_dir, trial_name="done__aaa", task_name="alpha", task_digest=digest
+    )
+    write_trial(
+        job_dir,
+        trial_name="running__bbb",
+        task_name="beta",
+        task_digest=digest,
+        result=False,
+    )
+    write_trial(
+        job_dir,
+        trial_name="graded__ccc",
+        task_name="gamma",
+        task_digest=digest,
+        result=False,
+        graded_only=True,
+    )
+
+    report = await ingest_job(session, bundle_storage, ADMIN, job_dir)
+
+    assert report.trial_dirs == 3
+    assert report.ingested == 1
+    assert report.incomplete == 2
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Trial)) == 1
+
+    # The two incomplete ones are distinguished, because "still running" and
+    # "graded but not yet recorded" are different situations.
+    details = {
+        o.trial_name: o.detail for o in report.outcomes if o.status == "incomplete"
+    }
+    assert "did not finish" in details["running__bbb"]
+    assert "graded but no result.json yet" in details["graded__ccc"]
+
+
+async def test_a_completed_trial_appears_on_the_next_run(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """The payoff of skipping rather than inventing: re-running is the repair."""
+    digest = "sha256:" + "b" * 64
+    job_dir = write_job(tmp_path / "job", finished=False, n_running=1)
+    write_trial(
+        job_dir,
+        trial_name="late__aaa",
+        task_name="alpha",
+        task_digest=digest,
+        result=False,
+        graded_only=True,
+    )
+
+    assert (await ingest_job(session, bundle_storage, ADMIN, job_dir)).incomplete == 1
+
+    write_trial(
+        job_dir, trial_name="late__aaa", task_name="alpha", task_digest=digest
+    )
+    second = await ingest_job(session, bundle_storage, ADMIN, job_dir)
+
+    assert second.ingested == 1
+    assert second.incomplete == 0
+
+
+async def test_a_corrupt_result_json_does_not_crash_the_run(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Half-written JSON is expected, not exceptional -- a running job writes
+    these files while we read them. It counts as absent; the next run gets it."""
+    digest = "sha256:" + "b" * 64
+    job_dir = write_job(tmp_path / "job")
+    good = write_trial(
+        job_dir, trial_name="good__aaa", task_name="alpha", task_digest=digest
+    )
+    bad = write_trial(
+        job_dir, trial_name="bad__bbb", task_name="beta", task_digest=digest
+    )
+    (bad / "result.json").write_text('{"id": "78c9a4b6-98b2-4')
+    assert good.exists()
+
+    report = await ingest_job(session, bundle_storage, ADMIN, job_dir)
+
+    assert report.ingested == 1
+    assert report.incomplete == 1
+
+
+async def test_a_job_directory_without_a_result_is_rejected_clearly(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    empty = tmp_path / "job"
+    empty.mkdir()
+    with pytest.raises(IngestError, match="result.json"):
+        await ingest_job(session, bundle_storage, ADMIN, empty)
+
+
+async def test_a_directory_without_a_manifest_is_rejected_clearly(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    empty = tmp_path / "ds"
+    empty.mkdir()
+    with pytest.raises(IngestError, match="dataset.toml"):
+        await ingest_dataset(session, bundle_storage, ADMIN, empty)
+
+
+# ---------------------------------------------------------------------------
+# streaming: the property that lets a 2 GB task through at all
+# ---------------------------------------------------------------------------
+
+
+def test_streaming_put_dir_produces_the_same_bytes_as_archive_dir(
+    tmp_path: Path,
+) -> None:
+    """Two sinks, one packer, one digest.
+
+    `put_dir` streams to a temp file so a 168 GB corpus does not pass through
+    memory; `archive_dir` buffers. If those ever produced different bytes, the
+    same content would land under two addresses and dedup would silently stop
+    working -- so this pins them together.
+    """
+    import asyncio
+    import hashlib
+
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    bundle = write_bundle(tmp_path / "bundle")
+    storage = LocalFileStorage(tmp_path / "blobs")
+
+    buffered = LocalFileStorage.archive_dir(bundle)
+    streamed = asyncio.run(storage.put_dir(bundle))
+
+    assert streamed.digest == f"sha256:{hashlib.sha256(buffered).hexdigest()}"
+    assert streamed.size_bytes == len(buffered)
+
+
+def test_manifest_round_trips(tmp_path: Path) -> None:
+    """The fixture writes TOML Harbor's parser shape accepts -- worth pinning,
+    since every digest assertion above rests on it."""
+    root = write_dataset(tmp_path / "ds", ["alpha"])
+    raw = tomllib.loads((root / "dataset.toml").read_text())
+
+    assert raw["dataset"]["name"] == "apex-agents/apex-agents"
+    assert raw["tasks"][0]["name"] == "apex-agents/alpha"
+    assert raw["tasks"][0]["digest"].startswith("sha256:")
+
+
+# ---------------------------------------------------------------------------
+# environment images (SPEC 5.3e)
+# ---------------------------------------------------------------------------
+
+
+def write_build_context(root: Path) -> Path:
+    """The dataset root's image sources: `environment/` plus `build.sh`.
+
+    Mirrors the apex layout, where these sit one level *above* `tasks/`. Small
+    on purpose -- 40 MB in the real corpus against a 20.6 GB image output.
+    """
+    (root / "environment" / "agent").mkdir(parents=True, exist_ok=True)
+    (root / "environment" / "grader").mkdir(parents=True, exist_ok=True)
+    (root / "environment" / "agent" / "Dockerfile").write_text("FROM ubuntu:24.04\n")
+    (root / "environment" / "grader" / "Dockerfile").write_text("FROM python:3.12\n")
+    (root / "build.sh").write_text("#!/usr/bin/env bash\necho build\n")
+    return root
+
+
+def fake_resolver(**overrides: ResolvedImage):
+    """A stand-in for `resolve_image` so tests never depend on a docker daemon.
+
+    Resolution is exercised for real against docker in `test_images.py`; what
+    these tests are about is what the ingest *does* with the answer.
+    """
+
+    async def _resolve(reference: str) -> ResolvedImage:
+        if reference in overrides:
+            return overrides[reference]
+        repository, tag, host = parse_reference(reference)
+        return ResolvedImage(
+            reference=reference,
+            repository=repository,
+            tag=tag,
+            registry_host=host,
+            resolved_digest="sha256:" + "c" * 64,
+            digest_source=ImageDigestSource.LOCAL_IMAGE_ID,
+            size_bytes=20_600_000_000,
+            resolved_on_host="test-host",
+        )
+
+    return _resolve
+
+
+async def test_declared_image_is_resolved_and_linked_to_the_task(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """The link that makes "what does this need to run" a query (SPEC 5.3e).
+
+    A bundle names an image it does not contain, so without this the package is
+    a set of task directories nobody can execute.
+    """
+    monkeypatch.setattr("ge_api.services.ingest.resolve_image", fake_resolver())
+    root = write_dataset(tmp_path / "ds", ["alpha", "beta"])
+
+    report = await ingest_dataset(session, bundle_storage, ADMIN, root)
+
+    # One row for the image, not one per task: all 480 apex tasks name the same
+    # image, and resolving it 480 times would be 480 subprocesses for one fact.
+    images = list(await session.scalars(sa.select(EnvironmentImage)))
+    assert len(images) == 1
+    assert images[0].reference == "apex-agents-env:0.2.0"
+    assert images[0].tag == "0.2.0"
+    assert images[0].size_bytes == 20_600_000_000
+
+    links = list(await session.scalars(sa.select(TaskEnvironmentImage)))
+    assert len(links) == 2
+    assert {link.role for link in links} == {"agent"}
+    assert len(report.images) == 1
+
+
+async def test_an_unresolvable_image_is_recorded_not_fatal(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """SPEC 5.3e: report, do not fix, and never abandon the other 479 tasks."""
+    missing = ResolvedImage(
+        reference="apex-agents-env:0.2.0",
+        repository="apex-agents-env",
+        tag="0.2.0",
+        registry_host=None,
+        resolution_error="No such image: apex-agents-env:0.2.0",
+    )
+    monkeypatch.setattr(
+        "ge_api.services.ingest.resolve_image",
+        fake_resolver(**{"apex-agents-env:0.2.0": missing}),
+    )
+    root = write_dataset(tmp_path / "ds", ["alpha"])
+
+    report = await ingest_dataset(session, bundle_storage, ADMIN, root)
+
+    assert report.ingested == 1  # the task still landed
+    row = await session.scalar(sa.select(EnvironmentImage))
+    assert row.resolved_digest is None
+    assert row.digest_source is ImageDigestSource.UNRESOLVED
+    assert "No such image" in row.resolution_error
+    assert report.outcomes[0].unresolved_images == ["apex-agents-env:0.2.0"]
+
+
+async def test_an_unportable_image_is_surfaced(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """A local image ID is precise and useless to anyone else.
+
+    This is the real state of the apex corpus: the images were built locally
+    and never pushed, so the reference names no registry and the bytes exist on
+    one machine. Reporting it as resolved-and-fine would let a package claim a
+    portability it does not have.
+    """
+    monkeypatch.setattr("ge_api.services.ingest.resolve_image", fake_resolver())
+    root = write_dataset(tmp_path / "ds", ["alpha"])
+
+    report = await ingest_dataset(session, bundle_storage, ADMIN, root)
+
+    assert len(report.unportable_images) == 1
+    assert report.unportable_images[0].registry_host is None
+    assert report.unportable_images[0].is_portable is False
+
+
+async def test_a_registry_qualified_image_is_portable(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    pushed = ResolvedImage(
+        reference="ghcr.io/acme/env:1.0",
+        repository="ghcr.io/acme/env",
+        tag="1.0",
+        registry_host="ghcr.io",
+        resolved_digest="sha256:" + "d" * 64,
+        digest_source=ImageDigestSource.REGISTRY_DIGEST,
+    )
+    monkeypatch.setattr(
+        "ge_api.services.ingest.resolve_image",
+        fake_resolver(**{"ghcr.io/acme/env:1.0": pushed}),
+    )
+    root = write_dataset(tmp_path / "ds", ["alpha"], image="ghcr.io/acme/env:1.0")
+
+    report = await ingest_dataset(session, bundle_storage, ADMIN, root)
+
+    assert report.unportable_images == []
+    row = await session.scalar(sa.select(EnvironmentImage))
+    assert row.registry_host == "ghcr.io"
+    assert row.digest_source is ImageDigestSource.REGISTRY_DIGEST
+
+
+async def test_build_context_is_stored_but_image_bytes_are_not(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """SPEC 5.3e requirement 2: the source, not the 20.6 GB output.
+
+    Storing the context is what lets an image be rebuilt rather than only
+    pulled -- which matters most here, where it was never pushed anywhere to
+    pull it from.
+    """
+    monkeypatch.setattr("ge_api.services.ingest.resolve_image", fake_resolver())
+    dataset_root = write_build_context(tmp_path / "corpus")
+    root = write_dataset(dataset_root / "tasks", ["alpha"])
+
+    report = await ingest_dataset(session, bundle_storage, ADMIN, root)
+
+    component = await session.scalar(
+        sa.select(RegistryComponent).where(
+            RegistryComponent.kind == ComponentKind.ENVIRONMENT_IMAGE
+        )
+    )
+    assert component is not None
+    assert report.build_context_component_id == component.component_id
+    # Small: the build context, never the image. A 20 GB blob here would make
+    # the storage layer about images rather than about task content.
+    assert 0 < report.build_context_bytes < 1_000_000
+
+    # And the image row points back at the source that produces it.
+    image = await session.scalar(sa.select(EnvironmentImage))
+    assert image.build_context_component_id == component.component_id
+
+
+async def test_extra_images_record_what_no_task_declares(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """The grader is built per task from `tests/`, so no `task.toml` names it.
+
+    Passed in explicitly rather than scraped out of `build.sh`: parsing a shell
+    script for image tags is a guess that breaks the first time it is
+    reformatted.
+    """
+    monkeypatch.setattr("ge_api.services.ingest.resolve_image", fake_resolver())
+    root = write_dataset(tmp_path / "ds", ["alpha"])
+
+    await ingest_dataset(
+        session,
+        bundle_storage,
+        ADMIN,
+        root,
+        extra_images=["apex-agents-grader:0.2.0"],
+    )
+
+    references = sorted(await session.scalars(sa.select(EnvironmentImage.reference)))
+    assert references == ["apex-agents-env:0.2.0", "apex-agents-grader:0.2.0"]
+    # The grader is recorded but linked to no task, which is the truth: it is
+    # built from each task's own tests/, not declared by any of them.
+    assert await session.scalar(
+        sa.select(sa.func.count()).select_from(TaskEnvironmentImage)
+    ) == 1
+
+
+async def test_images_are_linked_on_a_re_run_for_already_indexed_tasks(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """A second run must be able to add a link the first could not.
+
+    Exactly the situation this corpus produced: 244 tasks were indexed before
+    image recording existed, so the re-run has to repair them rather than skip
+    them as already done.
+    """
+    root = write_dataset(tmp_path / "ds", ["alpha"])
+    await ingest_dataset(
+        session, bundle_storage, ADMIN, root, record_images=False
+    )
+    assert await session.scalar(
+        sa.select(sa.func.count()).select_from(TaskEnvironmentImage)
+    ) == 0
+
+    monkeypatch.setattr("ge_api.services.ingest.resolve_image", fake_resolver())
+    second = await ingest_dataset(session, bundle_storage, ADMIN, root)
+
+    assert second.already_indexed == 1
+    assert second.ingested == 0
+    assert await session.scalar(
+        sa.select(sa.func.count()).select_from(TaskEnvironmentImage)
+    ) == 1
+
+
+async def test_the_same_tag_resolving_to_new_bytes_is_a_new_row(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """Tags are mutable; that is the whole reason to resolve them.
+
+    A rebuilt image under the same tag must not overwrite the row the earlier
+    trials were run against, or those trials would silently claim to have run
+    against bytes they never saw.
+    """
+    monkeypatch.setattr("ge_api.services.ingest.resolve_image", fake_resolver())
+    root = write_dataset(tmp_path / "ds", ["alpha"])
+    await ingest_dataset(session, bundle_storage, ADMIN, root)
+
+    rebuilt = ResolvedImage(
+        reference="apex-agents-env:0.2.0",
+        repository="apex-agents-env",
+        tag="0.2.0",
+        registry_host=None,
+        resolved_digest="sha256:" + "e" * 64,
+        digest_source=ImageDigestSource.LOCAL_IMAGE_ID,
+    )
+    monkeypatch.setattr(
+        "ge_api.services.ingest.resolve_image",
+        fake_resolver(**{"apex-agents-env:0.2.0": rebuilt}),
+    )
+    root2 = write_dataset(tmp_path / "ds2", ["beta"])
+    await ingest_dataset(session, bundle_storage, ADMIN, root2)
+
+    digests = sorted(
+        d for d in await session.scalars(sa.select(EnvironmentImage.resolved_digest))
+    )
+    assert len(digests) == 2
+
+
+# ---------------------------------------------------------------------------
+# digest drift -- the manifest going stale under a live corpus
+# ---------------------------------------------------------------------------
+
+
+async def test_drift_is_refused_by_default(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    root = write_dataset(tmp_path / "ds", ["alpha"], corrupt={"alpha"})
+
+    report = await ingest_dataset(session, bundle_storage, ADMIN, root)
+
+    assert report.ingested == 0
+    assert len(report.mismatches) == 1
+
+
+async def test_allowed_drift_indexes_under_the_computed_digest(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """A stale manifest must not permanently block ingest.
+
+    Observed for real: the corpus was edited under a `dataset.toml` that was
+    not regenerated, so every digest disagreed. The content on disk is still
+    the truth about the task -- it is the manifest that is behind -- so the
+    task is indexed under the digest we computed and the drift is reported
+    rather than hidden in a success count.
+    """
+    monkeypatch.setattr("ge_api.services.ingest.resolve_image", fake_resolver())
+    root = write_dataset(tmp_path / "ds", ["alpha"], corrupt={"alpha"})
+
+    report = await ingest_dataset(
+        session, bundle_storage, ADMIN, root, allow_digest_drift=True
+    )
+
+    assert report.ingested == 1
+    assert report.ingested_drifted == 1
+    task = await session.scalar(sa.select(Task))
+    # Indexed under what the bytes actually hash to, never under the stale
+    # manifest value -- storing the latter would make the index a lie.
+    assert task.digest == harbor_content_digest(root / "alpha")
+    assert task.digest != "sha256:" + "0" * 64

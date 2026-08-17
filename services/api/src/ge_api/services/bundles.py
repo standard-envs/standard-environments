@@ -1,0 +1,507 @@
+"""Bundle ingest: parse -> store by digest -> index -> validity gate (SPEC 7).
+
+The flow, and why each step is where it is.
+
+**Two digests, doing two different jobs.** This is the part that is easy to get
+wrong, and getting it wrong silently breaks the join between a trial and the
+task it ran.
+
+* `tasks.digest` is **Harbor's content hash** -- sha256 over `relpath\\0filehash`
+  lines, the algorithm in `harbor/publisher/packager.py`. It is the *identity*.
+  Harbor writes exactly this value into every trial's `lock.json` as
+  `task.digest`, and it is the `sha256:<hex>` form `DatasetTaskRef` expects. Our
+  row therefore converts to a Harbor task reference without translation, which
+  is the concrete content of D11 rather than an aspiration.
+* `tasks.archive_digest` is **the object-storage address**: sha256 of the
+  deterministic tar.gz we pack. It answers "where are the bytes", nothing more.
+
+Computing only the archive digest -- the obvious first move -- produces a value
+Harbor never emits, so `trials.task_id` never resolves and content addressing
+buys nothing. Verified against a real run: for `harbor/hello-world` the archive
+digest, Harbor's packager digest, and the deprecated `Task.checksum` dirhash are
+three different numbers. `test_bundles.py::test_digest_matches_harbors_own` pins
+ours to Harbor's.
+
+**Re-archive before storing.** The client uploads a tar.gz they packed
+themselves, and two contributors packing the same tree get different bytes --
+tar records mtimes, uids, and directory order. So the upload is extracted and
+re-packed with `LocalFileStorage.archive_dir`, whose output is deterministic.
+That keeps the storage address stable for identical content, which is what makes
+blob dedup work.
+
+**Parse before storing.** A bundle whose `task.toml` will not parse is not a
+task, and indexing it would put a row in `tasks` that nothing can ever run.
+
+**Index is idempotent on digest.** Re-uploading identical bytes returns the
+existing row rather than creating a second one, which is what lets a contributor
+retry a failed submit without polluting the index.
+
+**The validity gate is honest about what it checked.** Two of the five checks
+(canary GUID, schema validity) are answerable from the bundle alone and are
+answered here for real. The other three -- nop scores 0.0, oracle scores 1.0,
+LLM quality check -- each cost a metered trial and belong to the worker
+(SPEC 3.4, 5.5). They are recorded as NULL rather than as `false`, because
+"not yet run" and "ran and failed" are different states and the review queue
+has to tell them apart. `passed` stays false until all five actually hold.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import pathspec
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import Task, ValidityGateResult
+from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.ports.identity import Principal
+from ge_core.ports.storage import ObjectStorage
+
+#: Harbor's canary marker. Its presence in `instruction.md` is check 3 of the
+#: SPEC 3.4 gate: benchmark content must be identifiable in a training corpus.
+CANARY_MARKER = "t-bench-canary"
+
+#: Our additive profile table in `task.toml`. SPEC writes it `[ng]`; `ge_core`
+#: and the repo both use `ge`, and `ge_core.models.task` is the authority here.
+PROFILE_TABLE = "ge"
+
+#: Profile files (SPEC 3.2). Presence of each is promoted to a boolean column
+#: because "tasks with a golden trajectory" is a filter a lab applies when
+#: buying, not a detail on a page.
+STRUCTURED_PROMPT_PATH = "prompt/messages.json"
+GOLDEN_TRAJECTORY_PATH = "solution/trajectory.jsonl"
+
+#: Files stock Harbor requires. Their absence is a schema failure, not a parse
+#: failure -- we still index the bundle, and the gate records why it is not
+#: valid.
+REQUIRED_FILES = ("task.toml", "instruction.md")
+
+
+#: Harbor's `DEFAULT_IGNORES`, applied when a bundle has no `.gitignore`.
+#: Copied verbatim: a file we hash and they skip produces a different digest,
+#: and the symptom is a trial that never resolves to its task.
+_DEFAULT_IGNORES = (
+    "__pycache__/",
+    "*.pyc",
+    ".DS_Store",
+    "*.swp",
+    "*.swo",
+    "*~",
+)
+
+#: The files Harbor considers publishable, in its order: three single files,
+#: then four recursive directories. `steps/` covers per-step instruction, tests,
+#: solution, and workdir for multi-step tasks and simply does not exist for
+#: single-step ones.
+_HASHED_FILES = ("task.toml", "instruction.md", "README.md")
+_HASHED_DIRS = ("environment", "tests", "solution", "steps")
+
+
+def collect_hashed_files(root: Path) -> list[Path]:
+    """The files that contribute to a bundle's Harbor digest.
+
+    A faithful reimplementation of `Packager.collect_files`
+    (`harbor/publisher/packager.py`). Reimplemented rather than imported so the
+    API does not depend on the whole Harbor package to index a bundle -- ge-core
+    keeps `harbor` an optional extra for exactly this reason.
+
+    The drift risk that creates is real, and it is covered by a test that pins
+    our output against a digest Harbor itself wrote
+    (`test_digest_matches_harbors_own`). If Harbor changes the algorithm, that
+    test fails rather than trials quietly stopping resolving.
+    """
+    root = root.resolve()
+    files: list[Path] = [
+        root / name for name in _HASHED_FILES if (root / name).is_file()
+    ]
+    for directory in _HASHED_DIRS:
+        target = root / directory
+        if target.is_dir():
+            files.extend(p for p in target.rglob("*") if p.is_file())
+
+    gitignore = root / ".gitignore"
+    lines = (
+        gitignore.read_text(encoding="utf-8", errors="replace").splitlines()
+        if gitignore.is_file()
+        else list(_DEFAULT_IGNORES)
+    )
+    spec = pathspec.PathSpec.from_lines("gitignore", lines)
+    files = [f for f in files if not spec.match_file(f.relative_to(root).as_posix())]
+    files.sort(key=lambda p: p.relative_to(root).as_posix())
+    return files
+
+
+#: Read size for per-file hashing. Bundle payloads are not all small text --
+#: the apex-agents corpus carries 400 MB meeting recordings inside
+#: `environment/filesystem/` -- so files are hashed in chunks rather than read
+#: whole. sha256 over chunks is the same number as sha256 over the buffer, so
+#: this is purely a memory bound.
+_HASH_CHUNK_BYTES = 1024 * 1024
+
+
+def _file_sha256(path: Path) -> str:
+    hasher = hashlib.sha256()
+    with path.open("rb") as handle:
+        while chunk := handle.read(_HASH_CHUNK_BYTES):
+            hasher.update(chunk)
+    return hasher.hexdigest()
+
+
+def harbor_content_digest(root: Path) -> str:
+    """Harbor's content hash for a task directory, as `sha256:<hex>`.
+
+    This is the value Harbor records as `task.digest` in every trial's
+    `lock.json`, and the form `DatasetTaskRef.digest` requires. It is
+    deliberately *not* the hash of an archive: Harbor hashes a manifest of
+    per-file hashes, so the digest is independent of how anyone packed the tree.
+
+    Not to be confused with `TrialResult.task_checksum`, which is the
+    deprecated `Task.checksum` (a `dirhash` over the directory, bare hex, a
+    different value entirely). Harbor's own deprecation notice points at the
+    lock digest instead, which is what we join on.
+    """
+    root = Path(root)
+    outer = hashlib.sha256()
+    for path in collect_hashed_files(root):
+        relative = path.relative_to(root.resolve()).as_posix()
+        outer.update(f"{relative}\0{_file_sha256(path)}\n".encode())
+    return f"sha256:{outer.hexdigest()}"
+
+
+class BundleError(ValueError):
+    """The upload is not a task bundle at all.
+
+    Distinct from "the bundle is invalid": an invalid bundle still gets a row
+    and a gate result explaining itself, while this never reaches the database.
+    """
+
+
+@dataclass(slots=True)
+class BundleMetadata:
+    """Everything promoted out of a bundle, and nothing else.
+
+    Deliberately not a mirror of `task.toml`. Each field here earns its place by
+    appearing in a WHERE or an ORDER BY somewhere; the rest of the file stays in
+    object storage and is read from there.
+    """
+
+    org: str
+    name: str
+    title: str
+    summary: str | None = None
+    domain: str = "uncategorized"
+    difficulty: str | None = None
+    tags: list[str] = field(default_factory=list)
+    profile_version: str | None = None
+    task_format_version: str | None = None
+    has_structured_prompt: bool = False
+    has_golden_trajectory: bool = False
+    app_slugs: list[str] = field(default_factory=list)
+    #: `[environment] docker_image` -- the image the agent runs in. Promoted
+    #: because a bundle names an image it does not contain (SPEC 5.3e), so
+    #: "what does this need to run" has to be answerable without opening it.
+    docker_image: str | None = None
+    #: `[verifier.environment] docker_image`. Usually absent: separate-verifier
+    #: mode builds the grader from the task's own `tests/` directory, which is
+    #: how the per-task rubric gets in.
+    verifier_docker_image: str | None = None
+
+    # --- gate inputs, answered from the bundle alone ----------------------
+    canary_present: bool = False
+    schema_valid: bool = False
+    schema_errors: list[str] = field(default_factory=list)
+
+    @property
+    def qualified_name(self) -> str:
+        return f"{self.org}/{self.name}"
+
+
+def parse_bundle(root: Path) -> BundleMetadata:
+    """Read a bundle directory into promoted metadata.
+
+    Tolerant by design past the point of `[task] name`: Harbor's own examples
+    disagree about whether the format version key is `version` or
+    `schema_version`, and a task we refuse to index because an optional key
+    moved is worse than one indexed with a null column.
+    """
+    task_toml = root / "task.toml"
+    if not task_toml.is_file():
+        raise BundleError("bundle has no task.toml at its root")
+
+    try:
+        raw: dict[str, Any] = tomllib.loads(task_toml.read_text(encoding="utf-8"))
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
+        raise BundleError(f"task.toml is not valid TOML: {exc}") from exc
+
+    task_table = raw.get("task") or {}
+    qualified = task_table.get("name")
+    if not isinstance(qualified, str) or "/" not in qualified:
+        raise BundleError(
+            "task.toml [task] name must be 'org/name' (Harbor's PackageTaskId shape)"
+        )
+    org, _, name = qualified.partition("/")
+
+    metadata = raw.get("metadata") or {}
+    profile = raw.get(PROFILE_TABLE) or {}
+    environment = raw.get("environment") or {}
+
+    errors: list[str] = [
+        f"missing required file: {required}"
+        for required in REQUIRED_FILES
+        if not (root / required).is_file()
+    ]
+    if not org or not name:
+        errors.append("[task] name must have a non-empty org and name")
+
+    instruction = root / "instruction.md"
+    instruction_text = (
+        instruction.read_text(encoding="utf-8", errors="replace")
+        if instruction.is_file()
+        else ""
+    )
+    # The canary can sit in either file; Harbor's own template puts it in the
+    # task.toml header comment and the instruction. Either counts.
+    canary_present = CANARY_MARKER in instruction_text or CANARY_MARKER in (
+        task_toml.read_text(encoding="utf-8", errors="replace")
+    )
+
+    return BundleMetadata(
+        org=org,
+        name=name,
+        title=_first_str(task_table.get("title"), metadata.get("title")) or name,
+        summary=_first_str(task_table.get("description"), metadata.get("description")),
+        domain=_first_str(
+            metadata.get("domain"), metadata.get("category"), profile.get("domain")
+        )
+        or "uncategorized",
+        difficulty=_first_str(metadata.get("difficulty")),
+        tags=_string_list(metadata.get("tags"), task_table.get("keywords")),
+        profile_version=_first_str(profile.get("profile_version")),
+        # Harbor's examples use both spellings; read whichever is present rather
+        # than picking a winner they have not picked themselves.
+        task_format_version=_first_str(raw.get("version"), raw.get("schema_version")),
+        has_structured_prompt=(root / STRUCTURED_PROMPT_PATH).is_file(),
+        has_golden_trajectory=(root / GOLDEN_TRAJECTORY_PATH).is_file(),
+        app_slugs=_app_slugs(environment, profile),
+        docker_image=_first_str(environment.get("docker_image")),
+        verifier_docker_image=_first_str(
+            ((raw.get("verifier") or {}).get("environment") or {}).get("docker_image")
+        ),
+        canary_present=canary_present,
+        schema_valid=not errors,
+        schema_errors=errors,
+    )
+
+
+def _first_str(*candidates: Any) -> str | None:
+    """First non-empty string among the candidates."""
+    for candidate in candidates:
+        if isinstance(candidate, str) and candidate.strip():
+            return candidate.strip()
+    return None
+
+
+def _string_list(*candidates: Any) -> list[str]:
+    """Union of the string lists given, order-preserving and deduplicated.
+
+    Order is preserved because tags render in the UI and a set would reshuffle
+    them on every read.
+    """
+    seen: dict[str, None] = {}
+    for candidate in candidates:
+        if isinstance(candidate, list):
+            for item in candidate:
+                if isinstance(item, str) and item.strip():
+                    seen.setdefault(item.strip(), None)
+    return list(seen)
+
+
+def _app_slugs(environment: dict[str, Any], profile: dict[str, Any]) -> list[str]:
+    """Catalog apps the bundle uses.
+
+    Read from `[[environment.mcp_servers]]` -- the apps *are* the MCP server
+    entries (D9), so there is no separate list to keep in sync. An explicit
+    `[ge] app_slugs` wins when present, since a task may install an app whose
+    server name does not match its catalog slug.
+    """
+    declared = _string_list(profile.get("app_slugs"))
+    if declared:
+        return declared
+    servers = environment.get("mcp_servers")
+    if not isinstance(servers, list):
+        return []
+    return _string_list(
+        [entry.get("name") for entry in servers if isinstance(entry, dict)]
+    )
+
+
+@dataclass(slots=True)
+class IngestResult:
+    task: Task
+    #: Harbor's content digest -- the task's identity, and what trials join on.
+    digest: str
+    #: Where the bytes live in object storage.
+    archive_digest: str
+    size_bytes: int
+    #: False when this digest was already indexed. The caller turns it into 200
+    #: vs 201, which is how a client tells "stored" from "already had it".
+    created: bool
+    gate: ValidityGateResult
+
+
+async def ingest_bundle(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    source_dir: Path,
+) -> IngestResult:
+    """Store a bundle and index one row per version.
+
+    Identity is Harbor's content digest; the archive digest is only an address.
+    See the module docstring for why conflating them breaks trial resolution.
+    """
+    metadata = parse_bundle(source_dir)
+    digest = harbor_content_digest(source_dir)
+
+    # Deterministic re-pack, so identical content lands on one blob.
+    stored = await storage.put_dir(source_dir)
+
+    existing = await session.scalar(sa.select(Task).where(Task.digest == digest))
+    if existing is not None:
+        gate = await session.get(ValidityGateResult, existing.task_id)
+        if gate is None:  # pragma: no cover -- ingest always writes one
+            gate = await _write_gate(session, existing, metadata)
+        return IngestResult(
+            task=existing,
+            digest=digest,
+            archive_digest=stored.digest,
+            size_bytes=stored.size_bytes,
+            created=False,
+            gate=gate,
+        )
+
+    # Version is a label, not the identity. Derived at insert time from what is
+    # already indexed under this (org, name), so it stays a dense 1..N sequence
+    # a human can talk about.
+    next_version = (
+        await session.scalar(
+            sa.select(sa.func.coalesce(sa.func.max(Task.version), 0) + 1).where(
+                Task.org == metadata.org, Task.name == metadata.name
+            )
+        )
+    ) or 1
+
+    task = Task(
+        org=metadata.org,
+        name=metadata.name,
+        version=next_version,
+        digest=digest,
+        archive_digest=stored.digest,
+        contributor_id=principal.user_id,
+        title=metadata.title,
+        summary=metadata.summary,
+        domain=metadata.domain,
+        difficulty=metadata.difficulty,
+        tags=metadata.tags,
+        profile_version=metadata.profile_version,
+        task_format_version=metadata.task_format_version,
+        has_structured_prompt=metadata.has_structured_prompt,
+        has_golden_trajectory=metadata.has_golden_trajectory,
+        app_slugs=metadata.app_slugs,
+    )
+    session.add(task)
+    await session.flush()
+
+    # Supersede the previous version so the catalog can show one current row
+    # per task without a window function on every query.
+    if next_version > 1:
+        await session.execute(
+            sa.update(Task)
+            .where(
+                Task.org == metadata.org,
+                Task.name == metadata.name,
+                Task.version == next_version - 1,
+            )
+            .values(superseded_by_task_id=task.task_id)
+        )
+
+    gate = await _write_gate(session, task, metadata)
+    return IngestResult(
+        task=task,
+        digest=digest,
+        archive_digest=stored.digest,
+        size_bytes=stored.size_bytes,
+        created=True,
+        gate=gate,
+    )
+
+
+async def _write_gate(
+    session: AsyncSession, task: Task, metadata: BundleMetadata
+) -> ValidityGateResult:
+    """Record the two checks answerable without running anything.
+
+    `nop_reward` and `oracle_reward` stay NULL: they cost a metered trial each
+    and are the worker's to fill in. Writing 0.0 here would be a lie the
+    database's generated `passed` column would then happily act on.
+    """
+    gate = ValidityGateResult(
+        task_id=task.task_id,
+        digest=task.digest,
+        canary_present=metadata.canary_present,
+        schema_valid=metadata.schema_valid,
+        quality_check_passed=False,
+        quality_check_notes=(
+            "; ".join(metadata.schema_errors) if metadata.schema_errors else None
+        ),
+        checked_at=None,
+    )
+    session.add(gate)
+    await session.flush()
+    return gate
+
+
+def extract_upload(archive_bytes: bytes, target: Path) -> Path:
+    """Unpack an uploaded tar.gz and return the bundle root.
+
+    Contributors reasonably pack either the bundle's contents or the directory
+    containing them. Both are accepted: if the archive has exactly one top-level
+    directory and no `task.toml` beside it, that directory is the bundle. The
+    alternative is rejecting half of all first uploads over a `tar` flag.
+    """
+    import gzip
+    import io
+    import tarfile
+
+    target.mkdir(parents=True, exist_ok=True)
+    try:
+        with (
+            gzip.GzipFile(fileobj=io.BytesIO(archive_bytes), mode="rb") as gz,
+            tarfile.open(fileobj=gz, mode="r") as tar,
+        ):
+            # filter="data" rejects absolute paths, parent traversal, and
+            # special files. This is an untrusted-input path by definition.
+            tar.extractall(path=target, filter="data")
+    except (OSError, tarfile.TarError, EOFError) as exc:
+        raise BundleError(f"upload is not a readable .tar.gz: {exc}") from exc
+
+    if (target / "task.toml").is_file():
+        return target
+    entries = [p for p in target.iterdir() if not p.name.startswith(".")]
+    if len(entries) == 1 and entries[0].is_dir():
+        return entries[0]
+    raise BundleError("bundle has no task.toml at its root")
+
+
+def archive_dir(source: Path) -> bytes:
+    """Deterministic tar.gz of a directory.
+
+    Re-exported from `ge_core` so callers and tests have one packer, and so the
+    digest a test computes is the digest the server will compute.
+    """
+    return LocalFileStorage.archive_dir(source)

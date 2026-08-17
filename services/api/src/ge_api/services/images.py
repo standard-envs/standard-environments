@@ -1,0 +1,219 @@
+"""Resolve a declared container image reference to the bytes it names (SPEC 5.3e).
+
+A task bundle names its environment image by tag -- `apex-agents-env:0.2.0` --
+and a tag is mutable. The same string can name different bytes next month, which
+silently voids the reproducibility that digest-addressed bundles exist to
+provide. Every declared reference is therefore resolved to a digest at ingest
+time and both are stored: the tag is what the task said, the digest is what it
+meant.
+
+**We record identity, never bytes.** The apex agent image is 20.6 GB and its
+grader 3.9 GB. Those stay in a container registry; putting them in object
+storage would make the blob store mostly about images rather than about task
+content, and would buy nothing a registry does not already do better. What we
+store instead is small and sufficient: the reference, the digest it resolved to,
+where that digest came from, and the build context that can rebuild it.
+
+---
+
+**The part that is not obvious, and the reason this module exists at all.**
+
+The natural implementation is "take `RepoDigests[0]`; if it is empty the image
+was never pushed, so fall back to `.Id`". That test does not work on a
+containerd image store, which is the default on current Docker.
+
+Verified on Docker 29.6.2, containerd/overlayfs:
+
+    postgres:16            RepoDigests[0] = postgres@sha256:e17e8606...
+                           .Id            =          sha256:e17e8606...
+    apex-agents-env:0.2.0  RepoDigests[0] = apex-agents-env@sha256:9fbd62f7...
+                           .Id            =                 sha256:9fbd62f7...
+
+`postgres:16` was pulled from a registry and `apex-agents-env:0.2.0` was built
+locally and never pushed anywhere -- and both report a `RepoDigest`, both equal
+to their own `.Id`. The containerd store keys images on the manifest digest, so
+the field that used to mean "this came from a registry" no longer does.
+
+**What still discriminates is the reference itself.** A name carrying no
+registry component -- `apex-agents-env` rather than `ghcr.io/org/apex-agents-env`
+-- has no registry to have been pushed to, so its digest cannot be resolved by
+anyone else. That is the signal this module reports, and it is reported as a
+finding rather than smoothed over: the honest conclusion about the apex corpus
+today is that its images are not portable, and a package export that pretended
+otherwise would fail in the recipient's hands rather than in ours.
+
+Unresolvable images are never fatal. An image absent from the local daemon is a
+fact about the package, recorded per task, and not a reason to abandon the other
+479.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import shutil
+import socket
+from dataclasses import dataclass
+
+from ge_core.models.catalog import ImageDigestSource
+
+logger = logging.getLogger(__name__)
+
+#: Docker's own default when a reference omits a tag. Stored explicitly rather
+#: than left NULL so the rule lives in one place instead of at every read.
+DEFAULT_TAG = "latest"
+
+#: Give up rather than hang the import behind an unresponsive daemon.
+INSPECT_TIMEOUT_SECONDS = 30.0
+
+#: One inspect call, three fields. `{{if .RepoDigests}}` guards the list --
+#: `index` on an empty slice is a template error, not an empty string, and would
+#: turn "image has no repo digest" into a resolution failure.
+_INSPECT_FORMAT = "{{if .RepoDigests}}{{index .RepoDigests 0}}{{end}}|{{.Id}}|{{.Size}}"
+
+
+@dataclass(slots=True)
+class ResolvedImage:
+    """One image reference and whatever we could learn about it."""
+
+    reference: str
+    repository: str
+    tag: str
+    registry_host: str | None
+    resolved_digest: str | None = None
+    digest_source: ImageDigestSource = ImageDigestSource.UNRESOLVED
+    size_bytes: int | None = None
+    resolution_error: str | None = None
+    resolved_on_host: str | None = None
+
+    @property
+    def is_portable(self) -> bool:
+        """Whether anyone else could obtain these bytes from this reference.
+
+        Requires both a digest and a registry to pull it from. A local image ID
+        satisfies neither, however precise it looks.
+        """
+        return (
+            self.resolved_digest is not None
+            and self.digest_source is ImageDigestSource.REGISTRY_DIGEST
+        )
+
+
+def parse_reference(reference: str) -> tuple[str, str, str | None]:
+    """Split a docker reference into (repository, tag, registry_host).
+
+    Docker's own rule for the registry component, which is not the obvious one:
+    the part before the first `/` is a registry **only if** it contains a `.` or
+    a `:`, or is exactly `localhost`. Otherwise it is a namespace --
+    `library/postgres` has no registry, `ghcr.io/org/img` does. Implementing
+    "anything before the first slash is a host" would label every Docker Hub
+    namespace a registry and invert the portability answer.
+    """
+    remainder = reference
+    digest_part = ""
+    if "@" in remainder:
+        remainder, _, digest_part = remainder.partition("@")
+
+    head, slash, rest = remainder.partition("/")
+    if slash and ("." in head or ":" in head or head == "localhost"):
+        registry_host: str | None = head
+        path = rest
+    else:
+        registry_host = None
+        path = remainder
+
+    # Split the tag off the *last* path segment: a registry host may carry a
+    # port (`localhost:5000/img`), and splitting on the first colon would take
+    # the port for a tag.
+    repository, tag = path, DEFAULT_TAG
+    last_segment = path.rsplit("/", 1)[-1]
+    if ":" in last_segment:
+        base, _, candidate = path.rpartition(":")
+        if "/" not in candidate:
+            repository, tag = base, candidate
+
+    if digest_part:
+        # A reference pinned by digest already names its bytes; the tag is
+        # decorative at that point.
+        tag = tag if tag != DEFAULT_TAG else DEFAULT_TAG
+
+    full_repository = f"{registry_host}/{repository}" if registry_host else repository
+    return full_repository, tag, registry_host
+
+
+async def resolve_image(reference: str) -> ResolvedImage:
+    """Inspect one image locally and classify what came back.
+
+    Never raises for a missing image or a missing docker: both are recorded on
+    the result. The only thing that should stop an import is a mistake we made,
+    not an image someone forgot to build.
+    """
+    repository, tag, registry_host = parse_reference(reference)
+    resolved = ResolvedImage(
+        reference=reference,
+        repository=repository,
+        tag=tag,
+        registry_host=registry_host,
+        resolved_on_host=socket.gethostname(),
+    )
+
+    if shutil.which("docker") is None:
+        resolved.resolution_error = "docker is not on PATH"
+        return resolved
+
+    try:
+        process = await asyncio.create_subprocess_exec(
+            "docker",
+            "image",
+            "inspect",
+            reference,
+            "--format",
+            _INSPECT_FORMAT,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        stdout, stderr = await asyncio.wait_for(
+            process.communicate(), timeout=INSPECT_TIMEOUT_SECONDS
+        )
+    except TimeoutError:
+        resolved.resolution_error = (
+            f"docker image inspect timed out after {INSPECT_TIMEOUT_SECONDS:.0f}s"
+        )
+        return resolved
+    except OSError as exc:
+        resolved.resolution_error = f"could not run docker: {exc}"
+        return resolved
+
+    if process.returncode != 0:
+        message = stderr.decode(errors="replace").strip().splitlines()
+        resolved.resolution_error = (
+            message[-1] if message else f"docker exited {process.returncode}"
+        )
+        return resolved
+
+    repo_digest, _, remainder = stdout.decode(errors="replace").strip().partition("|")
+    image_id, _, size = remainder.partition("|")
+    resolved.size_bytes = int(size) if size.strip().isdigit() else None
+
+    repo_hash = repo_digest.rpartition("@")[2] if repo_digest else ""
+    image_id = image_id.strip()
+
+    if repo_hash and registry_host is not None:
+        # A registry in the name and a digest to go with it: pullable.
+        resolved.resolved_digest = repo_hash
+        resolved.digest_source = ImageDigestSource.REGISTRY_DIGEST
+    elif repo_hash and repo_hash != image_id:
+        # Classic (graphdriver) store: a RepoDigest that differs from the config
+        # ID is a genuine manifest digest, so the image really was pushed.
+        resolved.resolved_digest = repo_hash
+        resolved.digest_source = ImageDigestSource.REGISTRY_DIGEST
+    elif image_id:
+        # Either no RepoDigest at all, or one that merely echoes the local
+        # content hash on a containerd store. Precise, and meaningless
+        # elsewhere -- see the module docstring.
+        resolved.resolved_digest = image_id
+        resolved.digest_source = ImageDigestSource.LOCAL_IMAGE_ID
+    else:
+        resolved.resolution_error = "docker returned no digest or image id"
+
+    return resolved

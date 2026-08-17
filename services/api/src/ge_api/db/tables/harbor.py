@@ -1,0 +1,297 @@
+"""Category A -- records Harbor authors and we only receive (SPEC 7.1).
+
+The storage rule here is the opposite of the one next door in the category B
+modules, and both directions are load-bearing.
+
+Harbor's `TrialResult` is validated upstream, immutable once written, and grows
+fields with every release. Shredding it into forty columns would mean
+renegotiating this schema against each of those releases, and silently dropping
+whatever we did not think to model. So the whole validated document lands in
+`harbor_payload` and only the fields we *filter, sort, or join on* become
+columns. Adding a promoted column is cheap and reversible; recovering a field we
+never stored is not.
+
+Every promoted column is named for the Harbor field it carries, verbatim --
+`n_cache_tokens`, not `cached_tokens`; `task_checksum`, not `bundle_digest`.
+Renaming on the way in is how a codebase ends up with a translation layer nobody
+can hold in their head (D11).
+
+`agents` and `models` are dimension tables rather than repeated strings because
+"every trial run by claude-code at any version" is a question the catalog asks
+constantly. They are still category A: their content is Harbor's `AgentInfo` and
+`ModelInfo`, we merely intern it.
+
+    trials          TrialResult
+    trial_rewards   VerifierResult.rewards, flattened to rows
+    jobs            JobResult + JobStats
+    datasets        DatasetManifest
+    agents          AgentInfo
+    models          ModelInfo
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column
+
+from ge_api.db.base import Base, Timestamp, created_at, digest_check
+
+#: Harbor's own fallback when `-m gpt-5.4` is passed with no `<provider>/`
+#: prefix. Reusing their sentinel rather than NULL keeps the unique constraint
+#: on (name, provider) working -- NULLs do not conflict with each other in
+#: Postgres, so a nullable provider would let the same model be interned twice.
+UNKNOWN_PROVIDER = "unknown"
+
+
+class Agent(Base):
+    """One `AgentInfo`: a harness at a version.
+
+    There is no platform agent library (D7), so every row here names one of
+    Harbor's built-ins or a task-scoped custom harness. That is the point --
+    the table stays small because the agent set is not ours to grow.
+    """
+
+    __tablename__ = "agents"
+    __table_args__ = (sa.UniqueConstraint("name", "version"),)
+
+    agent_id: Mapped[UUID] = mapped_column(
+        sa.Uuid, primary_key=True, server_default=sa.func.gen_random_uuid()
+    )
+    name: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    version: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    created_at: Mapped[datetime] = created_at()
+
+
+class Model(Base):
+    """One `ModelInfo`: a model name and the provider that served it."""
+
+    __tablename__ = "models"
+    __table_args__ = (sa.UniqueConstraint("name", "provider"),)
+
+    model_id: Mapped[UUID] = mapped_column(
+        sa.Uuid, primary_key=True, server_default=sa.func.gen_random_uuid()
+    )
+    name: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    provider: Mapped[str] = mapped_column(
+        sa.Text, nullable=False, server_default=UNKNOWN_PROVIDER
+    )
+    created_at: Mapped[datetime] = created_at()
+
+
+class Job(Base):
+    """Harbor's `JobResult` for one of our submissions.
+
+    Keyed by *our* `job_id`, not Harbor's. `JobSpec.job_id` is generated at
+    submit time and indexes our tables from the moment a job is queued -- before
+    Harbor has produced anything to have an id of. Harbor's own id is kept
+    beside it so a `result.json` found on disk can be traced back here.
+
+    The `n_*` counters and `cost_usd` are `JobStats` verbatim. Note what is
+    *not* here: `pass_at_k`. Harbor computes it (`utils/pass_at_k.py`) and it
+    lives in the payload; a column for it would invite someone to recompute it,
+    and the moment we do that our number and theirs start disagreeing (D11).
+    """
+
+    __tablename__ = "jobs"
+
+    job_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("job_submissions.job_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    harbor_job_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+
+    n_total_trials: Mapped[int] = mapped_column(sa.Integer, nullable=False, default=0)
+    n_completed_trials: Mapped[int] = mapped_column(
+        sa.Integer, nullable=False, default=0
+    )
+    n_errored_trials: Mapped[int] = mapped_column(sa.Integer, nullable=False, default=0)
+    n_running_trials: Mapped[int] = mapped_column(sa.Integer, nullable=False, default=0)
+    n_pending_trials: Mapped[int] = mapped_column(sa.Integer, nullable=False, default=0)
+    n_cancelled_trials: Mapped[int] = mapped_column(
+        sa.Integer, nullable=False, default=0
+    )
+    n_retries: Mapped[int] = mapped_column(sa.Integer, nullable=False, default=0)
+
+    n_input_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
+    n_cache_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
+    n_output_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
+    cost_usd: Mapped[float | None] = mapped_column(sa.Float)
+
+    started_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    updated_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    finished_at: Mapped[datetime | None] = mapped_column(Timestamp)
+
+    #: The whole `JobResult`, minus `trial_results` -- those become `trials`
+    #: rows, and duplicating a 5,000-trial array here would make the row
+    #: unreadable and the table enormous for no query anyone runs.
+    harbor_payload: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict
+    )
+    ingested_at: Mapped[datetime] = created_at()
+
+
+class Trial(Base):
+    """One rollout, as we index it (`TrialResult`).
+
+    `trial_id` is Harbor's `TrialResult.id`, reused rather than reassigned: a
+    trial that means two different things in two systems is a debugging problem
+    we can decline to create. It also makes ingest idempotent on primary key --
+    re-reading a `result.json` cannot double-count.
+    """
+
+    __tablename__ = "trials"
+    __table_args__ = (
+        # No format check on `task_checksum`: Harbor emits bare hex there (the
+        # deprecated `Task.checksum` dirhash), not the `sha256:<hex>` form. It
+        # is stored verbatim because it is Harbor's field, in Harbor's shape.
+        digest_check("task_digest"),
+        digest_check("artifacts_digest"),
+        sa.Index("ix_trials_task_id_started_at", "task_id", "started_at"),
+        sa.Index("ix_trials_agent_model", "agent_name", "model_name"),
+        # Partial index: "which trials blew up" is a page in the workbench, and
+        # the successful trials are the overwhelming majority of the table.
+        sa.Index(
+            "ix_trials_exception_type",
+            "exception_type",
+            postgresql_where=sa.text("exception_type IS NOT NULL"),
+        ),
+    )
+
+    trial_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    job_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("jobs.job_id", ondelete="SET NULL"), index=True
+    )
+
+    trial_name: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    trial_uri: Mapped[str | None] = mapped_column(sa.Text)
+
+    # --- what was run -----------------------------------------------------
+    #: Resolved from `task_digest` against `tasks.digest`. Nullable because a
+    #: trial can legitimately run a bundle we have never indexed (a local task
+    #: during development), and refusing to record that trial would lose the
+    #: run rather than the ambiguity.
+    task_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("tasks.task_id", ondelete="SET NULL")
+    )
+    task_name: Mapped[str] = mapped_column(sa.Text, nullable=False, index=True)
+    #: `TrialResult.task_checksum` verbatim -- Harbor's deprecated
+    #: `Task.checksum`, a bare-hex dirhash over the task directory. Kept because
+    #: it is what the result document says, and deliberately *not* used as a
+    #: join key: it is a different value from the durable digest below.
+    task_checksum: Mapped[str | None] = mapped_column(sa.Text, index=True)
+    #: `task.digest` from the trial's `lock.json` -- Harbor's durable content
+    #: hash, in `sha256:<hex>` form, and the value their own deprecation notice
+    #: points at. This is what joins to `tasks.digest`.
+    task_digest: Mapped[str | None] = mapped_column(sa.Text, index=True)
+    #: `TrialResult.source` -- the dataset a trial came from, and the key
+    #: `JobStats` aggregates on. Promoted so "this suite's results" is a filter.
+    dataset_source: Mapped[str | None] = mapped_column(sa.Text, index=True)
+
+    agent_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("agents.agent_id", ondelete="RESTRICT")
+    )
+    agent_name: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    agent_version: Mapped[str | None] = mapped_column(sa.Text)
+    model_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("models.model_id", ondelete="RESTRICT")
+    )
+    model_name: Mapped[str | None] = mapped_column(sa.Text)
+    model_provider: Mapped[str | None] = mapped_column(sa.Text)
+
+    #: "shared" | "separate" (D9). Promoted because the two-container topology
+    #: is a claim we make about a task, and checking it is a query.
+    verifier_environment_mode: Mapped[str | None] = mapped_column(sa.Text)
+    #: NULL means the trial completed. The message and traceback stay in the
+    #: payload -- we filter on the type, we read the rest.
+    exception_type: Mapped[str | None] = mapped_column(sa.Text)
+
+    started_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    finished_at: Mapped[datetime | None] = mapped_column(Timestamp)
+
+    # --- token and cost totals; names are Harbor's (SPEC 5.5) -------------
+    #: `n_input_tokens` carries Harbor's semantics: total input *including*
+    #: cache, not input minus cache. Renaming it to something clearer here
+    #: would make it disagree with every Harbor number a user compares against.
+    n_input_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
+    n_cache_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
+    n_output_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
+    cost_usd: Mapped[float | None] = mapped_column(sa.Float)
+
+    # --- ours -------------------------------------------------------------
+    submitted_by: Mapped[str | None] = mapped_column(
+        sa.Text, sa.ForeignKey("users.user_id", ondelete="SET NULL"), index=True
+    )
+    artifacts_digest: Mapped[str | None] = mapped_column(sa.Text)
+
+    harbor_payload: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict
+    )
+    ingested_at: Mapped[datetime] = created_at()
+
+
+class TrialReward(Base):
+    """One entry of `VerifierResult.rewards`, flattened into a row.
+
+    A map inside jsonb is not queryable across trials. Flattening is what makes
+    "every trial that scored below 0.5 on accuracy" a query rather than a scan
+    of every payload in the table.
+
+    `dimension` is rewardkit's reward name -- the subdirectory under `tests/`,
+    or `"reward"` for a single-dimension task. It is *not* a criterion id:
+    per-criterion detail lives in `reward-details.json` and joins to GT grades
+    through `gt_grades.criterion_id` (SPEC 3.3).
+    """
+
+    __tablename__ = "trial_rewards"
+    __table_args__ = (
+        sa.Index("ix_trial_rewards_dimension_value", "dimension", "value"),
+    )
+
+    trial_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("trials.trial_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    dimension: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    value: Mapped[float] = mapped_column(sa.Float, nullable=False)
+
+
+class Dataset(Base):
+    """A `DatasetManifest`: a pinned collection of task versions.
+
+    Benchmark suites are these (SPEC 8.3) -- a suite is a manifest, so composing
+    one is writing a row here rather than inventing a parallel "suite" entity.
+
+    `content_hash` is Harbor's `compute_content_hash()` over the sorted task and
+    file digests, which is what makes a suite reproducible: same hash, same
+    tasks, same everything.
+    """
+
+    __tablename__ = "datasets"
+    __table_args__ = (sa.UniqueConstraint("name", "content_hash"),)
+
+    dataset_id: Mapped[UUID] = mapped_column(
+        sa.Uuid, primary_key=True, server_default=sa.func.gen_random_uuid()
+    )
+    #: Harbor's `org/name` form, kept whole. `org` is split out beside it
+    #: because "everything published by this org" is a filter.
+    name: Mapped[str] = mapped_column(sa.Text, nullable=False, index=True)
+    org: Mapped[str] = mapped_column(sa.Text, nullable=False, index=True)
+    version: Mapped[str | None] = mapped_column(sa.Text)
+    schema_version: Mapped[str] = mapped_column(
+        sa.Text, nullable=False, server_default="1.0"
+    )
+    description: Mapped[str | None] = mapped_column(sa.Text)
+    content_hash: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    task_count: Mapped[int] = mapped_column(sa.Integer, nullable=False, default=0)
+
+    harbor_payload: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict
+    )
+    created_at: Mapped[datetime] = created_at()

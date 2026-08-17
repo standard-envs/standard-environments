@@ -1,0 +1,72 @@
+[project]
+name = "general-environments"
+version = "0.1.0"
+description = "Monorepo root. Not a package -- see packages/ and services/."
+requires-python = ">=3.12"
+# The root depends on every workspace member so a bare `uv sync` at the repo
+# root produces an environment that can run all of them.
+dependencies = [
+    "ge-core",
+    "ge-criteria[all]",
+    "ge-api",
+    "ge-worker",
+    "ng-cli",
+    # Un-parked 2026-08-17: the converted corpus exists, so the loader is real.
+    "ge-adapter-apex",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+# Globs, so a new package is a directory with a pyproject.toml and nothing
+# else. uv skips scaffold directories that do not have one yet.
+members = ["packages/*", "services/*", "cli"]
+
+[tool.uv.sources]
+ge-core = { workspace = true }
+ge-api = { workspace = true }
+ge-worker = { workspace = true }
+ge-criteria = { workspace = true }
+ng-cli = { workspace = true }
+ge-adapter-apex = { workspace = true }
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "pytest-asyncio>=0.24",
+    "ruff>=0.8",
+]
+
+[tool.ruff]
+line-length = 88
+target-version = "py312"
+# Throwaway spike probes are not production code and should not gate lint.
+# Alembic version files are generated artifacts whose long lines are `op.*`
+# calls emitted by autogenerate -- reflowing them by hand makes the next
+# regeneration a conflict, and a migration is a historical record rather than
+# code anyone reads for style.
+extend-exclude = ["docs/spike", "services/api/migrations/versions"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.ruff.lint.per-file-ignores]
+# typer declares CLI options as `arg: T = typer.Option(...)` -- calling in the
+# default is the framework's required idiom, not the mutable-default bug B008
+# exists to catch.
+"cli/src/ng_cli/main.py" = ["B008"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["ge_core", "ge_criteria", "ge_adapter_apex", "ge_api", "ge_worker", "ng_cli"]
+
+[tool.pytest.ini_options]
+testpaths = [
+    "packages/ge-adapter-apex/tests",
+    "packages/ge-core/tests",
+    "packages/ge-criteria/tests",
+    "services/api/tests",
+    "services/worker/tests",
+    "cli/tests",
+]
+asyncio_mode = "auto"

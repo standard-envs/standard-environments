@@ -1,0 +1,535 @@
+"""Ingestion writes Harbor's results down faithfully -- and computes nothing.
+
+Two properties, and the second is as important as the first.
+
+**Faithful.** Promoted columns carry Harbor's field names and Harbor's
+semantics. `n_input_tokens` is total input *including* cache, because that is
+what `AgentContext` means by it; a "clearer" definition here would make every
+number a customer compares against a Harbor report silently disagree.
+
+**Idempotent.** `trials.trial_id` is Harbor's own `TrialResult.id`, so
+re-ingesting the same `result.json` -- which happens after any crash between
+collect and ack -- converges instead of double-counting. That is what makes
+at-least-once delivery safe, and at-least-once is the only guarantee that
+survives a hard kill.
+
+The fixtures below are shaped from the real models at
+`harbor/src/harbor/models/` -- `TrialResult`, `JobResult`, `JobStats`,
+`VerifierResult`, `AgentInfo`, `ModelInfo` -- not invented.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+import sqlalchemy as sa
+from harbor_fixtures import CHECKSUM, DIGEST, job_result, trial_result
+
+from ge_api.db.tables import (
+    UNKNOWN_PROVIDER,
+    Agent,
+    CostAttribution,
+    Job,
+    JobSubmission,
+    Model,
+    Trial,
+    TrialReward,
+)
+from ge_core.ports.runner import RunStatus
+from ge_worker.ingest import ingest_job_result, ingest_trial_result
+
+
+@pytest.fixture
+async def submission(session, users) -> JobSubmission:
+    job = JobSubmission(
+        submitted_by="dev-contributor",
+        status=RunStatus.RUNNING,
+        harbor_job_config={"jobs": []},
+    )
+    session.add(job)
+    await session.flush()
+    return job
+
+
+# --------------------------------------------------------------------------
+# trials
+# --------------------------------------------------------------------------
+
+
+async def test_promoted_columns_use_harbors_field_names(session, users) -> None:
+    payload = trial_result()
+    await ingest_trial_result(session, payload, submitted_by="dev-contributor")
+
+    trial = await session.get(Trial, payload["id"])
+    assert trial.task_name == "acme/widget"
+    assert trial.trial_name.startswith("widget__")
+    # Harbor's deprecated dirhash, stored verbatim and never used as a key.
+    assert trial.task_checksum == CHECKSUM
+    # The durable digest from the lock file -- this is the join key.
+    assert trial.task_digest == DIGEST
+    # `TrialResult.source` -- the dataset a trial came from, and the key
+    # `JobStats` aggregates on.
+    assert trial.dataset_source == "acme/benchmark-v1"
+    assert trial.agent_name == "claude-code"
+    assert trial.agent_version == "1.4.2"
+    assert trial.model_name == "claude-opus-5"
+    assert trial.model_provider == "anthropic"
+    assert trial.verifier_environment_mode == "separate"
+    assert trial.exception_type is None
+    # Harbor's semantics: total input INCLUDING cache.
+    assert trial.n_input_tokens == 1200
+    assert trial.n_cache_tokens == 400
+    assert trial.n_output_tokens == 300
+    assert trial.cost_usd == pytest.approx(0.42)
+
+
+async def test_the_whole_document_is_kept(session, users) -> None:
+    """Fields we never promoted survive, which is the point of the payload.
+
+    A Harbor release that adds a field costs us nothing; we regenerate a
+    promoted column only when we want to query on it.
+    """
+    payload = trial_result(
+        environment_setup={"started_at": "2026-08-17T09:59:00+00:00"}
+    )
+    await ingest_trial_result(session, payload)
+
+    trial = await session.get(Trial, payload["id"])
+    assert trial.harbor_payload["environment_setup"]["started_at"].startswith("2026")
+    assert trial.harbor_payload["config"]["trial_name"] == payload["trial_name"]
+
+
+async def test_rewards_are_flattened_into_queryable_rows(session, users) -> None:
+    """A reward map inside jsonb is not queryable across trials.
+
+    Flattening is what makes "every trial that scored below 0.5 on accuracy" a
+    query rather than a scan of every payload in the table.
+    """
+    payload = trial_result()
+    await ingest_trial_result(session, payload)
+
+    rows = {
+        row.dimension: row.value
+        for row in await session.scalars(
+            sa.select(TrialReward).where(TrialReward.trial_id == payload["id"])
+        )
+    }
+    assert rows == {"reward": 1.0, "accuracy": 0.75}
+
+    low = list(
+        await session.scalars(
+            sa.select(TrialReward.trial_id).where(
+                TrialReward.dimension == "accuracy", TrialReward.value < 0.8
+            )
+        )
+    )
+    assert len(low) == 1
+
+
+async def test_multi_step_rewards_are_namespaced_by_step(session, users) -> None:
+    """Two steps scoring the same dimension must not collide into one row."""
+    payload = trial_result(
+        verifier_result=None,
+        agent_result=None,
+        step_results=[
+            {
+                "step_name": "setup",
+                "agent_result": {"n_input_tokens": 100, "cost_usd": 0.01},
+                "verifier_result": {"rewards": {"reward": 1.0}},
+            },
+            {
+                "step_name": "solve",
+                "agent_result": {"n_input_tokens": 500, "cost_usd": 0.09},
+                "verifier_result": {"rewards": {"reward": 0.5}},
+            },
+        ],
+    )
+    await ingest_trial_result(session, payload)
+
+    rows = {
+        row.dimension: row.value
+        for row in await session.scalars(
+            sa.select(TrialReward).where(TrialReward.trial_id == payload["id"])
+        )
+    }
+    assert rows == {"setup/reward": 1.0, "solve/reward": 0.5}
+
+    # Totals sum across steps, exactly as `compute_token_cost_totals` does.
+    trial = await session.get(Trial, payload["id"])
+    assert trial.n_input_tokens == 600
+    assert trial.cost_usd == pytest.approx(0.10)
+
+
+async def test_unmeasured_totals_stay_null(session, users) -> None:
+    """None and 0 are different claims.
+
+    A trial that reported no token counts must not look like one that used no
+    tokens -- the second is a cost report, the first is a gap in it.
+    """
+    payload = trial_result(agent_result=None, step_results=None)
+    await ingest_trial_result(session, payload)
+
+    trial = await session.get(Trial, payload["id"])
+    assert trial.n_input_tokens is None
+    assert trial.cost_usd is None
+
+
+async def test_a_failed_trial_records_its_exception_type(session, users) -> None:
+    payload = trial_result(
+        verifier_result=None,
+        exception_info={
+            "exception_type": "TimeoutError",
+            "exception_message": "agent exceeded 1800s",
+            "exception_traceback": "...",
+            "occurred_at": datetime(2026, 8, 17, 10, 4, tzinfo=UTC).isoformat(),
+        },
+    )
+    await ingest_trial_result(session, payload)
+
+    trial = await session.get(Trial, payload["id"])
+    assert trial.exception_type == "TimeoutError"
+    # The message and traceback stay in the payload: we filter on the type and
+    # read the rest.
+    assert "1800s" in trial.harbor_payload["exception_info"]["exception_message"]
+
+
+async def test_ingest_is_idempotent(session, users) -> None:
+    """The same result.json twice is one trial and one set of rewards."""
+    payload = trial_result()
+    await ingest_trial_result(session, payload)
+    await ingest_trial_result(session, payload)
+
+    trials = await session.scalar(sa.select(sa.func.count()).select_from(Trial))
+    rewards = await session.scalar(sa.select(sa.func.count()).select_from(TrialReward))
+    assert trials == 1
+    assert rewards == 2
+
+
+async def test_a_regrade_replaces_rewards_rather_than_merging(session, users) -> None:
+    """A regrade is authoritative.
+
+    Merging would leave a stale dimension behind, showing a score the verifier
+    no longer emits.
+    """
+    payload = trial_result()
+    await ingest_trial_result(session, payload)
+
+    regraded = dict(payload)
+    regraded["verifier_result"] = {"rewards": {"reward": 0.0}}
+    await ingest_trial_result(session, regraded)
+
+    rows = {
+        row.dimension: row.value
+        for row in await session.scalars(
+            sa.select(TrialReward).where(TrialReward.trial_id == payload["id"])
+        )
+    }
+    assert rows == {"reward": 0.0}
+
+
+async def test_trials_resolve_to_the_task_they_ran(
+    session, users, indexed_task
+) -> None:
+    """Content addressing paying off.
+
+    The trial names the exact bytes it ran, so the join to our index needs no
+    lookup table and no naming convention.
+    """
+    payload = trial_result(task_checksum=indexed_task.digest)
+    await ingest_trial_result(session, payload)
+
+    trial = await session.get(Trial, payload["id"])
+    assert trial.task_id == indexed_task.task_id
+
+
+async def test_an_unknown_digest_still_records_the_trial(session, users) -> None:
+    """A local task we never indexed is a legitimate case.
+
+    Refusing the trial would lose the run rather than the ambiguity.
+    """
+    payload = trial_result(_lock_task_digest="sha256:" + "f" * 64)
+    await ingest_trial_result(session, payload)
+
+    trial = await session.get(Trial, payload["id"])
+    assert trial.task_id is None
+    assert trial.task_digest is not None
+
+
+async def test_a_malformed_lock_digest_is_dropped_not_fatal(session, users) -> None:
+    """Losing a join for one trial beats losing a whole job's results.
+
+    A malformed digest would fail the column's CHECK constraint and take the
+    entire ingest down with it. The bare-hex checksum beside it is unaffected --
+    it carries no format constraint precisely because Harbor's value has no
+    prefix.
+    """
+    payload = trial_result(_lock_task_digest="not-a-digest")
+    await ingest_trial_result(session, payload)
+
+    trial = await session.get(Trial, payload["id"])
+    assert trial.task_digest is None
+    assert trial.task_checksum == CHECKSUM
+
+
+async def test_agents_and_models_are_interned(session, users) -> None:
+    """Dimension tables, not repeated strings.
+
+    "Every trial run by claude-code at any version" is a question the catalog
+    asks constantly.
+    """
+    await ingest_trial_result(session, trial_result())
+    await ingest_trial_result(session, trial_result())
+
+    agents = list(await session.scalars(sa.select(Agent)))
+    models = list(await session.scalars(sa.select(Model)))
+    assert len(agents) == 1
+    assert (agents[0].name, agents[0].version) == ("claude-code", "1.4.2")
+    assert len(models) == 1
+    assert (models[0].name, models[0].provider) == ("claude-opus-5", "anthropic")
+
+
+async def test_a_model_with_no_provider_gets_harbors_sentinel(session, users) -> None:
+    """`-m gpt-5.4` with no `<provider>/` prefix.
+
+    Harbor's own DB defaults this to 'unknown'; reusing their sentinel rather
+    than NULL keeps the unique constraint working, since NULLs never conflict
+    and would intern a duplicate on every trial.
+    """
+    payload = trial_result(
+        agent_info={
+            "name": "codex",
+            "version": "2.0",
+            "model_info": {"name": "gpt-5.4", "provider": None},
+        }
+    )
+    await ingest_trial_result(session, payload)
+    await ingest_trial_result(
+        session, trial_result(**{"agent_info": payload["agent_info"]})
+    )
+
+    models = list(
+        await session.scalars(sa.select(Model).where(Model.name == "gpt-5.4"))
+    )
+    assert len(models) == 1
+    assert models[0].provider == UNKNOWN_PROVIDER
+
+
+# --------------------------------------------------------------------------
+# jobs
+# --------------------------------------------------------------------------
+
+
+async def test_job_stats_are_promoted_and_the_payload_kept(
+    session, users, submission
+) -> None:
+    trials = [trial_result(), trial_result()]
+    summary = await ingest_job_result(
+        session, submission.job_id, job_result(trials), submitted_by="dev-contributor"
+    )
+
+    assert summary.n_trials == 2
+    job = await session.get(Job, submission.job_id)
+    assert job.n_completed_trials == 2
+    assert job.n_total_trials == 2
+    assert job.n_input_tokens == 2400
+    assert job.cost_usd == pytest.approx(0.84)
+
+
+async def test_pass_at_k_is_never_recomputed(session, users, submission) -> None:
+    """Harbor computes pass@k. We store it and do not touch it.
+
+    There is deliberately no column for it: a column invites recomputation, and
+    the moment we recompute, our number and theirs start disagreeing in front
+    of a customer (D11, SPEC 8.7).
+    """
+    result = job_result([trial_result()])
+    await ingest_job_result(session, submission.job_id, result)
+
+    job = await session.get(Job, submission.job_id)
+    assert not hasattr(job, "pass_at_k")
+    evals = job.harbor_payload["stats"]["evals"]
+    assert evals["claude-code__claude-opus-5__acme/benchmark-v1"]["pass_at_k"] == {
+        "1": 1.0
+    }
+
+
+async def test_trial_results_are_not_duplicated_into_the_job_payload(
+    session, users, submission
+) -> None:
+    """They become rows. Keeping the array too would make a 5,000-trial job's
+    row unreadable for no query anyone runs."""
+    await ingest_job_result(
+        session, submission.job_id, job_result([trial_result(), trial_result()])
+    )
+    job = await session.get(Job, submission.job_id)
+    assert "trial_results" not in job.harbor_payload
+    assert job.harbor_payload["stats"]["n_completed_trials"] == 2
+
+
+async def test_job_ingest_is_idempotent(session, users, submission) -> None:
+    result = job_result([trial_result(), trial_result()])
+    await ingest_job_result(session, submission.job_id, result)
+    await ingest_job_result(session, submission.job_id, result)
+
+    jobs = await session.scalar(sa.select(sa.func.count()).select_from(Job))
+    trials = await session.scalar(sa.select(sa.func.count()).select_from(Trial))
+    assert jobs == 1
+    assert trials == 2
+
+
+async def test_cost_is_attributed_per_trial_and_deduplicated(
+    session, users, submission
+) -> None:
+    """`CostMeter.record` must be idempotent per trial.
+
+    Primary-keying `cost_attribution` on `trial_id` makes that true rather than
+    intended -- a duplicate LiteLLM webhook becomes a conflict the upsert
+    absorbs instead of double-billing a contributor.
+    """
+    result = job_result([trial_result()])
+    await ingest_job_result(
+        session,
+        submission.job_id,
+        result,
+        submitted_by="dev-contributor",
+        litellm_key="sk-virtual-123",
+    )
+    await ingest_job_result(
+        session,
+        submission.job_id,
+        result,
+        submitted_by="dev-contributor",
+        litellm_key="sk-virtual-123",
+    )
+
+    rows = list(await session.scalars(sa.select(CostAttribution)))
+    assert len(rows) == 1
+    assert rows[0].user_id == "dev-contributor"
+    assert rows[0].litellm_key == "sk-virtual-123"
+    assert rows[0].cost_usd == pytest.approx(0.42)
+
+
+@pytest.fixture
+async def indexed_task(session, users):
+    from ge_api.db.tables import Task
+
+    task = Task(
+        org="acme",
+        name="widget",
+        version=1,
+        digest=DIGEST,
+        contributor_id="dev-contributor",
+        title="Widget",
+        domain="office",
+    )
+    session.add(task)
+    await session.flush()
+    return task
+
+
+# --------------------------------------------------------------------------
+# reading trials off disk -- the shape a real `harbor run` leaves behind
+# --------------------------------------------------------------------------
+
+
+def write_job_output(root: Path, trials: list[dict]) -> Path:
+    """Lay out a job output directory the way Harbor actually does.
+
+    `<job_dir>/<trial_name>/result.json` + `lock.json` per trial, and a job
+    `result.json` that carries stats but **no** `trial_results`. That omission
+    is the real behaviour, verified against `harbor run`; a fixture that
+    included them would test a code path Harbor never exercises.
+    """
+    root.mkdir(parents=True, exist_ok=True)
+    for payload in trials:
+        trial_dir = root / payload["trial_name"]
+        trial_dir.mkdir(parents=True, exist_ok=True)
+        digest = payload.pop("_lock_task_digest", None)
+        (trial_dir / "result.json").write_text(json.dumps(payload))
+        (trial_dir / "lock.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": "1.0",
+                    "task": {
+                        "name": payload["task_name"].split("/")[-1],
+                        "type": "local",
+                        "digest": digest,
+                    },
+                }
+            )
+        )
+    document = job_result(trials)
+    document.pop("trial_results")
+    (root / "result.json").write_text(json.dumps(document))
+    return root
+
+
+async def test_reads_trials_from_disk_when_the_document_omits_them(
+    session, users, submission, tmp_path
+) -> None:
+    """The bug a fake runner could not catch.
+
+    Harbor's persisted job `result.json` has no `trial_results` key at all. An
+    ingest that trusted the document recorded a job with correct counters and
+    zero trials, and reported success.
+    """
+    output = write_job_output(tmp_path / "job", [trial_result(), trial_result()])
+    document = json.loads((output / "result.json").read_text())
+    assert "trial_results" not in document
+
+    summary = await ingest_job_result(
+        session, submission.job_id, document, output_dir=output
+    )
+
+    assert summary.n_trials == 2
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Trial)) == 2
+
+
+async def test_disk_trials_resolve_through_their_lock_files(
+    session, users, submission, tmp_path, indexed_task
+) -> None:
+    """The lock digest travels with the trial, so the join survives the trip."""
+    output = write_job_output(
+        tmp_path / "job", [trial_result(_lock_task_digest=indexed_task.digest)]
+    )
+    document = json.loads((output / "result.json").read_text())
+
+    await ingest_job_result(session, submission.job_id, document, output_dir=output)
+
+    trial = await session.scalar(sa.select(Trial))
+    assert trial.task_id == indexed_task.task_id
+
+
+async def test_a_corrupt_trial_file_does_not_sink_the_job(
+    session, users, submission, tmp_path
+) -> None:
+    """One unreadable trial must not cost us the other four thousand."""
+    output = write_job_output(tmp_path / "job", [trial_result(), trial_result()])
+    corrupt = next(output.glob("*/result.json"))
+    corrupt.write_text("{ this is not json")
+
+    document = json.loads((output / "result.json").read_text())
+    summary = await ingest_job_result(
+        session, submission.job_id, document, output_dir=output
+    )
+
+    assert summary.n_trials == 1
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Trial)) == 1
+
+
+async def test_a_missing_output_directory_is_not_an_error(
+    session, users, submission, tmp_path
+) -> None:
+    """A job that produced nothing still gets its row.
+
+    The counters are what tell an operator the job ran and yielded no trials;
+    raising here would lose that.
+    """
+    summary = await ingest_job_result(
+        session, submission.job_id, job_result([]), output_dir=tmp_path / "absent"
+    )
+    assert summary.n_trials == 0
+    assert await session.get(Job, submission.job_id) is not None

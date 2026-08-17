@@ -1,0 +1,150 @@
+"""Cost metering port.
+
+Harbor reports spend after a job finishes; refusing a job *before* it starts is
+ours (SPEC 8.7 item 4). That asymmetry is the whole reason this port exists --
+`check_ceiling` is a pre-flight gate, and a caller that runs a job without
+passing through it has skipped the only place we can still say no. Reconciling
+afterwards is not a substitute: the money is already spent (SPEC 5.5).
+
+CostRecord mirrors Harbor's `JobStats` field names exactly -- `n_input_tokens`,
+`n_cache_tokens`, `n_output_tokens`, `cost_usd` -- at trial granularity rather
+than job granularity. Harbor already models cost, so D10 extends its accounting
+instead of defining a parallel scheme (SPEC D11, 7.1).
+
+Note the money-type split. `cost_usd` is a float because Harbor's is; anything
+that settles in the ledger uses integer cents (`ge_core.models.market`). Model
+spend is an estimate we inherit, an obligation is an exact amount we owe.
+
+    NoopCostMeter      -> local arithmetic, no proxy   (POC)
+    LiteLlmCostMeter   -> virtual key per user/trial   (D10)
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Protocol, runtime_checkable
+from uuid import UUID
+
+from pydantic import BaseModel
+
+
+class CostRecord(BaseModel):
+    """Spend attributable to one trial.
+
+    Field names are Harbor's `JobStats` names. `n_input_tokens` carries Harbor's
+    semantics too: total input *including* cache, not input minus cache.
+    """
+
+    trial_id: UUID
+    job_id: UUID | None = None
+    user_id: str | None = None
+    model_name: str | None = None
+    n_input_tokens: int | None = None
+    n_cache_tokens: int | None = None
+    n_output_tokens: int | None = None
+    cost_usd: float | None = None
+    compute_seconds: float | None = None  # billed alongside model spend, SPEC 5.5
+    litellm_key: str | None = None  # the virtual key this was attributed through
+    recorded_at: datetime | None = None
+
+
+class SpendCeiling(BaseModel):
+    """What a user is allowed to spend.
+
+    `max_job_usd` is the per-run ceiling and `balance_usd` the account balance;
+    a job must clear both. `balance_usd = None` means unmetered, which is the
+    POC default and also how the free tier browses cached trials (SPEC 5.5).
+    """
+
+    user_id: str
+    max_job_usd: float | None = None
+    balance_usd: float | None = None
+
+    def check(self, *, estimated_usd: float, spent_usd: float = 0.0) -> CeilingDecision:
+        """The refusal rule, in one place.
+
+        It lives on the model rather than in an adapter so the local and
+        LiteLLM meters cannot drift on the question of what "over budget"
+        means -- only on where the numbers come from.
+        """
+        if self.max_job_usd is not None and estimated_usd > self.max_job_usd:
+            return CeilingDecision(
+                allowed=False,
+                reason=(
+                    f"estimated ${estimated_usd:.2f} exceeds the per-job ceiling "
+                    f"of ${self.max_job_usd:.2f}"
+                ),
+                estimated_usd=estimated_usd,
+            )
+
+        if self.balance_usd is not None:
+            remaining = self.balance_usd - spent_usd
+            if estimated_usd > remaining:
+                return CeilingDecision(
+                    allowed=False,
+                    reason=(
+                        f"estimated ${estimated_usd:.2f} exceeds the remaining "
+                        f"balance of ${remaining:.2f}"
+                    ),
+                    estimated_usd=estimated_usd,
+                    remaining_usd=remaining,
+                )
+            return CeilingDecision(
+                allowed=True, estimated_usd=estimated_usd, remaining_usd=remaining
+            )
+
+        return CeilingDecision(allowed=True, estimated_usd=estimated_usd)
+
+
+class CeilingDecision(BaseModel):
+    """The pre-flight verdict.
+
+    A refusal carries its reason because it surfaces to a contributor who is
+    about to lose a run -- "over budget" with no number is a support ticket.
+    """
+
+    allowed: bool
+    estimated_usd: float
+    remaining_usd: float | None = None
+    reason: str | None = None
+
+
+@runtime_checkable
+class CostMeter(Protocol):
+    """Enforces budgets before a run and records spend after it.
+
+    Implementations must treat `check_ceiling` as authoritative and side-effect
+    free: it may not reserve, hold, or debit. Reservation belongs to the
+    LiteLLM virtual key, which is the only thing that can actually stop spend
+    mid-run.
+    """
+
+    async def ceiling_for(self, user_id: str) -> SpendCeiling: ...
+
+    async def check_ceiling(
+        self, *, user_id: str, estimated_usd: float
+    ) -> CeilingDecision:
+        """Pre-flight gate. Call this before submitting to a JobRunner."""
+        ...
+
+    async def record(self, record: CostRecord) -> None:
+        """Attribute settled spend to a trial. Must be idempotent per trial_id."""
+        ...
+
+    async def total_spend(
+        self, *, user_id: str | None = None, job_id: UUID | None = None
+    ) -> float:
+        """Spend so far, filtered by user, job, or both."""
+        ...
+
+
+class SpendRefused(Exception):
+    """Raised when a run is refused before starting.
+
+    Callers should let this reach the API layer rather than degrading into a
+    smaller run -- silently shrinking a lab's job is worse than refusing it.
+    """
+
+    def __init__(self, decision: CeilingDecision) -> None:
+        self.decision = decision
+        super().__init__(decision.reason or "spend ceiling exceeded")

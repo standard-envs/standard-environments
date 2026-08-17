@@ -1,0 +1,14 @@
+{
+    "job_name": "nop-hello",
+    "jobs_dir": "/Users/djb/Projects/general-environments/docs/spike/jobs",
+    "agents": [
+        {
+            "name": "nop"
+        }
+    ],
+    "tasks": [
+        {
+            "path": "examples/tasks/hello-world"
+        }
+    ]
+}

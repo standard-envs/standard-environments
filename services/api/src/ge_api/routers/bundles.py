@@ -1,0 +1,132 @@
+"""Bundle ingest (SPEC 7 `bundles` service).
+
+One endpoint does the whole flow: parse, store by digest, index one row per
+version, run the part of the validity gate that does not cost a metered trial.
+
+**Idempotency is visible in the status code.** A first upload is 201; the same
+bytes again is 200 with the same task. That distinction matters because a
+contributor retrying a timed-out submit needs to know whether they created a
+second version -- and with a content-addressed store, they did not.
+
+The upload is a `.tar.gz` rather than a multi-file form. A bundle is a
+directory tree with a Dockerfile, a `tests/` tree, and a solution in it, and
+reassembling that from form parts would mean re-implementing tar badly.
+"""
+
+from __future__ import annotations
+
+import tempfile
+from pathlib import Path
+from typing import Annotated
+
+import sqlalchemy as sa
+from fastapi import APIRouter, File, HTTPException, Response, UploadFile, status
+
+from ge_api.db.tables import Task, ValidityGateResult
+from ge_api.deps import Contributor, DbSession, Storage
+from ge_api.schemas import BundleIngestResponse, TaskRead, ValidityGateRead
+from ge_api.services.bundles import BundleError, extract_upload, ingest_bundle
+
+router = APIRouter(prefix="/bundles", tags=["bundles"])
+
+#: Refused before reading the body into memory. Bundles are source trees plus
+#: seed data; anything past this is either a mistake or an image that should
+#: have been a registry component (SPEC 8.4).
+MAX_BUNDLE_BYTES = 256 * 1024 * 1024
+
+
+@router.post(
+    "",
+    response_model=BundleIngestResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Ingest a task bundle",
+)
+async def ingest(
+    principal: Contributor,
+    session: DbSession,
+    storage: Storage,
+    response: Response,
+    bundle: Annotated[UploadFile, File(description="Task bundle as .tar.gz")],
+) -> BundleIngestResponse:
+    """Store a bundle under its content digest and index it.
+
+    The digest is computed from a *re-packed* archive, not from the upload as
+    received, so two contributors packing the same tree get the same digest.
+    See `services.bundles` for why that is load-bearing.
+    """
+    payload = await bundle.read()
+    if not payload:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="empty upload"
+        )
+    if len(payload) > MAX_BUNDLE_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"bundle exceeds {MAX_BUNDLE_BYTES} bytes",
+        )
+
+    with tempfile.TemporaryDirectory(prefix="ge-bundle-") as tmp:
+        try:
+            root = extract_upload(payload, Path(tmp))
+            result = await ingest_bundle(session, storage, principal, root)
+        except BundleError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+            ) from exc
+
+    if not result.created:
+        response.status_code = status.HTTP_200_OK
+
+    return BundleIngestResponse(
+        task=TaskRead.model_validate(result.task),
+        digest=result.digest,
+        archive_digest=result.archive_digest,
+        size_bytes=result.size_bytes,
+        created=result.created,
+        validity_gate=ValidityGateRead.model_validate(result.gate),
+    )
+
+
+@router.get(
+    "/{digest}",
+    response_model=BundleIngestResponse,
+    summary="Look up a bundle by digest",
+)
+async def get_bundle(
+    principal: Contributor,
+    session: DbSession,
+    storage: Storage,
+    digest: str,
+) -> BundleIngestResponse:
+    """Resolve Harbor's content digest to the task version it indexes.
+
+    The reverse of ingest, and the reason the digest is the identity: given the
+    `task.digest` from any trial's `lock.json`, anywhere, this says what was
+    run. Not `task_checksum` -- that is Harbor's deprecated dirhash and lives in
+    a different hash space (see `services.bundles`).
+    """
+    del principal
+    task = await session.scalar(sa.select(Task).where(Task.digest == digest))
+    if task is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"no bundle {digest}"
+        )
+    gate = await session.get(ValidityGateResult, task.task_id)
+    # Existence is checked against the storage *address*, not the identity:
+    # `digest` is Harbor's content hash and names no object in the bucket.
+    if task.archive_digest and not await storage.exists(task.archive_digest):
+        # Indexed but not stored: the row and the blob have diverged, which is
+        # a real incident rather than a 404 -- the task is unrunnable and
+        # somebody needs to know why.
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"bundle {digest} is indexed but missing from object storage",
+        )
+    return BundleIngestResponse(
+        task=TaskRead.model_validate(task),
+        digest=digest,
+        archive_digest=task.archive_digest,
+        size_bytes=0,
+        created=False,
+        validity_gate=ValidityGateRead.model_validate(gate),
+    )

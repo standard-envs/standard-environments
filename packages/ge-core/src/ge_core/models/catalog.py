@@ -1,0 +1,208 @@
+"""App catalog and component registry -- SPEC 7.1 category B.
+
+An `AppDefinition` is the manifest for one curated application: the software
+itself, the MCP server exposing it, its seed data, and what it needs to run
+(SPEC 5.3). Selecting apps in the workbench writes `[[environment.mcp_servers]]`
+entries and Dockerfile install lines from these fields, so the manifest has to
+carry enough to generate both -- that is why transport, command, and image are
+explicit rather than free text.
+
+Apps live *inside* the agent container, never as sidecars (D9): a sidecar puts
+the application behind HTTP, so the harness's own bash and file tools can no
+longer touch what the app writes. `is_stateful` and `state_dump_command` exist
+because of the corresponding constraint on the other side -- a separate verifier
+container sees only copied artifacts, so a task that grades application state
+must dump it to an artifact path first (SPEC 5.2a).
+
+`RegistryComponent` is the generic publishing record for all four contributable
+types (SPEC 8.4). It deliberately does *not* embed a per-kind manifest blob:
+kind-specific content is content-addressed in object storage and referenced by
+digest, which keeps this table normalized while letting each kind's manifest
+evolve on its own schedule.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from enum import StrEnum
+from uuid import UUID
+
+from pydantic import BaseModel, Field
+
+from ge_core.models.common import Digest
+
+
+class McpTransport(StrEnum):
+    """Harbor's `[[environment.mcp_servers]]` transports."""
+
+    STDIO = "stdio"
+    SSE = "sse"
+    STREAMABLE_HTTP = "streamable-http"
+
+
+class SecurityReviewState(StrEnum):
+    """The SPEC 5.4 two-stage intake.
+
+    `task_scoped` is not an unreviewed backlog item -- it is a terminal, legal
+    state. A contributor-supplied MCP server pinned to a commit and built into
+    one task's image needs no review, because the blast radius is a task that
+    contributor already controls. Review is the price of becoming available to
+    everyone else.
+    """
+
+    TASK_SCOPED = "task_scoped"
+    SUBMITTED = "submitted"
+    IN_REVIEW = "in_review"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    REVOKED = "revoked"
+
+
+class CredentialRequirement(BaseModel):
+    """A secret the app needs at run time.
+
+    Declared, never stored. The platform prompts and injects per run, so a
+    contributor's key never enters an image and never becomes ours to leak
+    (SPEC 5.4).
+    """
+
+    env_var: str
+    description: str | None = None
+    required: bool = True
+    #: True when grading depends on a live third-party API. Such tasks are
+    #: inherently less reproducible and are flagged at submission (SPEC 5.4).
+    third_party_api: bool = False
+
+
+class McpToolSummary(BaseModel):
+    """One tool the server exposes.
+
+    Recorded at review time, not discovered at run time: the manual read of the
+    tool surface for destructive or exfiltrating capability is a review step,
+    and it needs something durable to point at.
+    """
+
+    name: str
+    description: str | None = None
+    is_destructive: bool = False
+
+
+class AppDefinition(BaseModel):
+    """A curated application in the catalog (SPEC 5.3)."""
+
+    app_id: UUID
+    slug: str  # stable id used in task bundles and image cache keys
+    name: str
+    description: str | None = None
+    version: str
+    domains: frozenset[str] = Field(default_factory=frozenset)
+
+    # --- provenance: we rebuild from source, never promote a supplied binary ---
+    source_repo_url: str
+    source_commit: str  # pinned; a new upstream release re-enters review
+    license: str
+    license_allows_commercial_redistribution: bool = False
+
+    # --- how it runs, mirroring [[environment.mcp_servers]] ---
+    transport: McpTransport = McpTransport.STDIO
+    command: str | None = None  # stdio
+    args: list[str] = Field(default_factory=list)  # stdio
+    url: str | None = None  # sse / streamable-http, localhost inside the container
+    image_ref: str | None = None  # prebuilt layer, keeps image builds fast
+    install_lines: list[str] = Field(default_factory=list)  # appended to Dockerfile
+    tools: list[McpToolSummary] = Field(default_factory=list)
+    credentials: list[CredentialRequirement] = Field(default_factory=list)
+
+    # --- state, which is what makes an app gradeable ---
+    is_stateful: bool = False
+    seed_data_digest: Digest | None = None
+    #: Run before verification to materialize live state as an artifact the
+    #: separate verifier can actually see (SPEC 5.2a).
+    state_dump_command: str | None = None
+    state_dump_path: str | None = None
+
+    review_state: SecurityReviewState = SecurityReviewState.SUBMITTED
+    reviewed_by: str | None = None  # -> User.user_id
+    reviewed_at: datetime | None = None
+    submitted_by: str | None = None  # -> User.user_id
+    created_at: datetime | None = None
+
+
+class ComponentKind(StrEnum):
+    """The contributable component types (SPEC 8.4)."""
+
+    CATALOG_APP = "catalog_app"
+    REWARD_FUNCTION = "reward_function"
+    HARNESS = "harness"  # rare by design (D7): no platform agent library
+    UI_MODULE = "ui_module"
+    #: An environment base image's *build context* -- `environment/` plus the
+    #: build script (SPEC 5.3e). The component is the source that produces the
+    #: image, never the image bytes: a 20.6 GB layer set belongs in a container
+    #: registry, and putting it in object storage would make every package
+    #: export unusable. `EnvironmentImage` records the identity of what the
+    #: build produced.
+    ENVIRONMENT_IMAGE = "environment_image"
+
+
+class ImageDigestSource(StrEnum):
+    """Which docker field a resolved image digest came from.
+
+    The distinction is the whole point of resolving, so it is stored rather
+    than inferred later: a registry digest is a reference anyone can pull, and
+    a local image ID is a hash that means nothing off the machine that built
+    it. Recording them as if they were the same thing would let a package claim
+    a reproducibility it does not have.
+
+    **`docker image inspect` cannot cleanly tell them apart on a containerd
+    image store, which is what made this an enum rather than a boolean.**
+    Verified on Docker 29.6.2: `RepoDigests[0]` and `.Id` carry the *same*
+    sha256 for a genuinely pulled image (`postgres:16`) and for a purely local
+    build (`apex-agents-env:0.2.0`) alike, because that store keys both on the
+    manifest digest. So "has a RepoDigest" does not mean "was pushed", and the
+    reference's own registry host is the surviving signal -- see
+    `EnvironmentImage.registry_host`.
+    """
+
+    #: A digest that names bytes obtainable from a registry.
+    REGISTRY_DIGEST = "registry_digest"
+    #: A content hash local to the machine that built it. Not pullable from the
+    #: reference as written. Deliberately conservative: an unqualified Docker
+    #: Hub name like `postgres:16` also lands here, because proving it pullable
+    #: would need a network call to a registry and this resolution is offline
+    #: and deterministic by design. Under-claiming portability is the safe
+    #: direction -- the cost is a false warning, and the cost of the opposite
+    #: error is a package that fails in the recipient's hands.
+    LOCAL_IMAGE_ID = "local_image_id"
+    #: The image was declared but is not present locally and could not be
+    #: resolved at all. Recorded, never fatal (SPEC 5.3e).
+    UNRESOLVED = "unresolved"
+
+
+class RegistryComponent(BaseModel):
+    """A published, versioned, content-hashed component.
+
+    One publishing flow for all four kinds. Base images and harnesses are useful
+    to anyone running plain Harbor, so the registry is a contribution to the
+    open ecosystem rather than only to our platform -- which is what makes
+    publishing to it attractive (SPEC 8.4).
+    """
+
+    component_id: UUID
+    kind: ComponentKind
+    org: str
+    name: str
+    version: str
+    digest: Digest  # the manifest + content in object storage
+    publisher_id: str  # -> User.user_id
+    app_id: UUID | None = None  # set when kind is CATALOG_APP
+    description: str | None = None
+    license: str | None = None
+    is_paid: bool = False  # paid mechanics are post-prototype
+    price_usd_cents: int | None = None
+    review_state: SecurityReviewState = SecurityReviewState.SUBMITTED
+    superseded_by_component_id: UUID | None = None
+    created_at: datetime | None = None
+
+    @property
+    def qualified_name(self) -> str:
+        return f"{self.org}/{self.name}"

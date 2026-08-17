@@ -1,0 +1,8 @@
+{
+    "job_name": "a3mcp-2",
+    "tasks": [
+        {
+            "path": "a3-mcp"
+        }
+    ]
+}

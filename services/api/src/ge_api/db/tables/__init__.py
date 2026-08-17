@@ -1,0 +1,114 @@
+"""Every table, grouped by SPEC 7.1 storage category.
+
+The file layout *is* the D11 seam. Delete `identity`, `review`, `grading`,
+`market`, `catalog`, `ledger`, and `jobs` -- everything in category B -- and
+what remains is a plain Harbor installation with an index in front of it. That
+is the stated test for whether Harbor is still the first-class citizen, and it
+is checkable by reading the imports below rather than by argument.
+
+    category A   harbor.py   jsonb payload + promoted columns
+    category B   the rest    normalized columns, real FKs, no jsonb
+    category C   tasks.py    digest + thin index row; content in object storage
+"""
+
+from ge_api.db.base import Base
+from ge_api.db.tables.catalog import (
+    CatalogApp,
+    CatalogAppCredential,
+    CatalogAppDomain,
+    CatalogAppTool,
+    EnvironmentImage,
+    McpIntake,
+    RegistryComponent,
+    TaskEnvironmentImage,
+)
+from ge_api.db.tables.grading import (
+    CalibrationPoint,
+    CalibrationSummary,
+    GtGrade,
+)
+from ge_api.db.tables.harbor import (
+    UNKNOWN_PROVIDER,
+    Agent,
+    Dataset,
+    Job,
+    Model,
+    Trial,
+    TrialReward,
+)
+from ge_api.db.tables.identity import (
+    Contributor,
+    ContributorDomain,
+    Identity,
+    User,
+    UserCapability,
+)
+from ge_api.db.tables.jobs import JobSubmission
+from ge_api.db.tables.ledger import (
+    LEDGER_APPEND_ONLY_TRIGGER,
+    CostAttribution,
+    LedgerEntry,
+)
+from ge_api.db.tables.market import (
+    AccessGrant,
+    Listing,
+    ListingDomainTag,
+    ListingSampleTask,
+    Rfq,
+    RfqDomainTag,
+    RfqRequiredApp,
+    RfqRequiredCriterionKind,
+    RfqSubmission,
+)
+from ge_api.db.tables.review import Review, ReviewComment, Submission
+from ge_api.db.tables.tasks import (
+    LISTING_PROVENANCE_TRIGGER,
+    Task,
+    ValidityGateResult,
+)
+
+__all__ = [
+    "LEDGER_APPEND_ONLY_TRIGGER",
+    "LISTING_PROVENANCE_TRIGGER",
+    "UNKNOWN_PROVIDER",
+    "AccessGrant",
+    "Agent",
+    "Base",
+    "CalibrationPoint",
+    "CalibrationSummary",
+    "CatalogApp",
+    "CatalogAppCredential",
+    "CatalogAppDomain",
+    "CatalogAppTool",
+    "Contributor",
+    "ContributorDomain",
+    "CostAttribution",
+    "Dataset",
+    "EnvironmentImage",
+    "GtGrade",
+    "Identity",
+    "Job",
+    "JobSubmission",
+    "LedgerEntry",
+    "Listing",
+    "ListingDomainTag",
+    "ListingSampleTask",
+    "McpIntake",
+    "Model",
+    "RegistryComponent",
+    "Review",
+    "ReviewComment",
+    "Rfq",
+    "RfqDomainTag",
+    "RfqRequiredApp",
+    "RfqRequiredCriterionKind",
+    "RfqSubmission",
+    "Submission",
+    "Task",
+    "TaskEnvironmentImage",
+    "Trial",
+    "TrialReward",
+    "User",
+    "UserCapability",
+    "ValidityGateResult",
+]

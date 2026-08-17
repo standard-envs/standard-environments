@@ -1,0 +1,36 @@
+"""Swappable infrastructure ports.
+
+Every port has a local implementation for the POC and a cloud implementation
+later. Nothing outside `ge_core.adapters` may import a concrete implementation --
+application code depends on these protocols only. That rule is what makes the
+local -> GCP move a wiring change instead of a rewrite.
+
+    local (POC)                 cloud (later)
+    ---------------------------------------------------
+    LocalFileStorage            GcsStorage
+    DevHeaderIdentity           OidcIdentity
+    LocalHarborRunner           GkeHarborRunner
+    NoopCostMeter               LiteLlmCostMeter
+    InMemoryQueue               CloudTasksQueue
+"""
+
+from ge_core.ports.identity import IdentityProvider, Principal
+from ge_core.ports.meter import CostMeter, CostRecord, SpendCeiling
+from ge_core.ports.queue import JobQueue, QueuedJob
+from ge_core.ports.runner import JobRunner, RunHandle, RunStatus
+from ge_core.ports.storage import ObjectStorage, StoredObject
+
+__all__ = [
+    "CostMeter",
+    "CostRecord",
+    "IdentityProvider",
+    "JobQueue",
+    "JobRunner",
+    "ObjectStorage",
+    "Principal",
+    "QueuedJob",
+    "RunHandle",
+    "RunStatus",
+    "SpendCeiling",
+    "StoredObject",
+]

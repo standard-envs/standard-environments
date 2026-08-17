@@ -1,0 +1,13 @@
+--- what this verifier container can actually see ---
+sidecar dump  : PRESENT
+main dump     : PRESENT
+agent file    : PRESENT
+agent scratch : absent
+postgres reachable: NO
+psql binary   : absent
+--- sidecar dump contents ---
+INSERT INTO public.orders VALUES (1, 'widget');
+INSERT INTO public.orders VALUES (2, 'gadget');
+INSERT INTO public.orders VALUES (3, 'doohickey');
+--- end ---
+REWARD=1

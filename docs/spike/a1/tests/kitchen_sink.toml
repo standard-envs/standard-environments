@@ -1,0 +1,62 @@
+[judge]
+judge = "anthropic/claude-sonnet-4-6"
+files = ["/app/main.py", "/app/utils.py"]
+mode = "individual"
+timeout = 120
+reasoning_effort = "high"
+atif-trajectory = "/logs/agent/trajectory.json"
+reference = "/app/reference_solution.py"
+weight = 2.5
+prompt_template = "my_prompt.md"
+
+[[criterion]]
+id = "1.1"
+name = "correctness"
+description = "Is the code correct?"
+type = "binary"
+weight = 3.0
+files = ["/app/main.py"]
+
+[[criterion]]
+id = "1.2"
+name = "readability"
+description = "How readable is the code?"
+type = "likert"
+points = 7
+weight = 2.0
+
+[[criterion]]
+id = "1.3"
+name = "coverage"
+description = "Rate the test coverage from 0 to 100"
+type = "numeric"
+min = 0
+max = 100
+weight = 1.0
+
+[[criterion]]
+id = "1.4"
+name = "no_hardcoding"
+description = "Does the solution hardcode the expected answer?"
+type = "binary"
+negate = true
+
+[[criterion]]
+id = "1.5"
+name = "nice_to_have"
+description = "Are there docstrings?"
+type = "binary"
+optional = true
+
+[[criterion]]
+id = "1.6"
+name = "annotated_negative"
+description = "Claims the database has no history tracking"
+type = "binary"
+[criterion.annotations]
+type = "negative"
+importance = "optional"
+
+[scoring]
+aggregation = "required_pass"
+threshold = 0.7

@@ -1,0 +1,96 @@
+"""Identity port.
+
+There is no auth in the POC (SPEC D2) -- the dev implementation reads a header
+and believes it. The seam exists anyway because of the specific way rl-studio
+got this wrong: Clerk's user-id *format* reached a schema CHECK constraint and
+17 foreign keys, which made the provider unremovable (SPEC 1.3). So `user_id`
+here is an opaque internal string with no format anyone may depend on, and
+provider subjects live beside it in `identities` rather than inside it.
+
+The protocol takes headers rather than a request object on purpose: the dev
+provider reads `X-Dev-User`, a real one reads `Authorization`, and the CLI path
+reads an API key -- none of which the calling route should know about. Swapping
+providers must not touch a single route (SPEC 7).
+
+    DevHeaderIdentity  -> X-Dev-User / fixture principals   (POC)
+    OidcIdentity       -> bearer token verification         (P3)
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from enum import StrEnum
+from typing import Protocol, runtime_checkable
+
+from pydantic import BaseModel, Field
+
+
+class Role(StrEnum):
+    """The three identities of SPEC 6.2.
+
+    rl-studio had 7 role types across 3 scopes plus arbitrary subroles, driving
+    9 parallel page trees. Everything finer-grained than these three is a
+    Capability instead.
+    """
+
+    CONTRIBUTOR = "contributor"
+    LAB = "lab"
+    ADMIN = "admin"
+
+
+class Capability(StrEnum):
+    """Grants that cut across roles.
+
+    Reviewing is the load-bearing example (SPEC 6.2): it is earned by
+    contributors through the benchmark's talent filter, so making it a role
+    would resurrect the subrole system it exists to delete. Add members here
+    rather than adding roles.
+    """
+
+    CAN_REVIEW = "can_review"
+    CAN_CURATE_BENCHMARK = "can_curate_benchmark"  # suite composer, SPEC 8.3
+
+
+class Principal(BaseModel):
+    """The authenticated caller.
+
+    This is the only identity object application code sees. It carries no
+    provider detail -- a route that branches on how the user authenticated is
+    a route that will need rewriting when the provider changes.
+    """
+
+    user_id: str  # opaque; never parse, never constrain the format (SPEC 1.3)
+    role: Role
+    capabilities: frozenset[Capability] = Field(default_factory=frozenset)
+    display_name: str | None = None
+
+    @property
+    def is_admin(self) -> bool:
+        return self.role is Role.ADMIN
+
+    def has(self, capability: Capability) -> bool:
+        """Admins hold every capability implicitly; nobody else does."""
+        return self.is_admin or capability in self.capabilities
+
+
+@runtime_checkable
+class IdentityProvider(Protocol):
+    """Resolves a caller into a Principal.
+
+    Two entry points because there are two paths into the system. `authenticate`
+    serves a live request. `principal_for` serves everything without one -- a
+    queued job resuming after a restart still needs the submitter's principal to
+    check what it is allowed to do (SPEC 8.7).
+    """
+
+    async def authenticate(self, headers: Mapping[str, str]) -> Principal | None:
+        """Return the caller, or None if the request carries no valid identity.
+
+        Implementations decide which headers matter. Returning None means
+        unauthenticated, not forbidden -- authorization is the caller's job.
+        """
+        ...
+
+    async def principal_for(self, user_id: str) -> Principal | None:
+        """Look up a principal by id, for work that has no request attached."""
+        ...

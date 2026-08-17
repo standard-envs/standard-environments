@@ -1,0 +1,41 @@
+import type { ModuleCapabilities } from "@/modules/types";
+import type { Identity } from "@/contracts";
+
+/**
+ * ONE route tree (SPEC §6.2). No role segments, no second copy of a page for
+ * a second role — a capability predicate decides what renders in the nav and
+ * what a route allows. The predecessor carried 7 role types across 3 scopes
+ * driving 9 parallel page trees, with ~40 files existing only to pass a role
+ * string around.
+ */
+export interface NavItem {
+  href: string;
+  label: string;
+  visible: (identity: Identity, capabilities: ModuleCapabilities) => boolean;
+}
+
+const always = () => true;
+
+export const NAV: readonly NavItem[] = [
+  { href: "/tasks", label: "Tasks", visible: always },
+  {
+    href: "/catalog",
+    label: "Catalog",
+    // Customer-visible, never public (VISION_RFC §6).
+    visible: (identity, caps) => caps.isAdmin || identity.role === "lab",
+  },
+  {
+    href: "/review",
+    label: "Review",
+    visible: (_identity, caps) => caps.canReview,
+  },
+  { href: "/bench", label: "Bench", visible: always },
+  { href: "/registry", label: "Registry", visible: always },
+];
+
+export function visibleNav(
+  identity: Identity,
+  capabilities: ModuleCapabilities,
+): readonly NavItem[] {
+  return NAV.filter((item) => item.visible(identity, capabilities));
+}
