@@ -43,17 +43,22 @@ In:
   the review state it landed in.
 - Component download for approved components, so the registry is usable by someone running
   plain Harbor (§8.4's argument for why contributing is attractive at all).
-- **A `visibility` column on `registry_components`**, carrying a shared `ComponentVisibility`
-  enum in `ge_core` — `task_scoped | private | community` — defaulting to the narrowest value,
-  with `community` settable only as a review outcome. This is D17's shape applied to
-  components (§8.4h step 4: "the publish decision is the author's, not ours"), and it is
-  deliberately **not** a third value on `mcp_intake.scope`. That column is the two-stage §5.4
-  intake vocabulary — its docstring says "stage 1 or stage 2" — and it carries
-  `task_scoped_intake_has_task` plus the `(repo_url, source_commit, scope)` unique key, both
-  of which change meaning if a third value appears. One enum, two columns, two lifecycles:
-  `scope` says what was asked for, `visibility` says who can see the result. P1 114 needs the
-  same value for §8.4h's private-across-my-own-tasks tier and should use this enum rather than
-  minting a parallel one.
+- **A `visibility` column on `registry_components`**, using `ComponentVisibility` —
+  `task_scoped | private | community` — which **P1 114 owns and defines** in
+  `packages/ge-core/src/ge_core/models/catalog.py`, beside `McpTransport:35`,
+  `SecurityReviewState:43`, `ComponentKind:131`, and `ImageDigestSource:147`. Import it; do not
+  redefine it. If this ticket lands first, define it there and 114 imports instead — one
+  definition either way.
+  Two rules on the column, both tested: the narrowest value is the default whatever a request
+  body asks for, and `community` is settable **only** as a review outcome — including for an
+  admin acting outside the review path, because admin-implies-everything is the wrong default
+  for a promotion decision.
+  It is deliberately **not** a third value on `mcp_intake.scope`. That column is the two-stage
+  §5.4 intake vocabulary — its comment at `db/tables/catalog.py:299` says "stage 1 or stage 2"
+  — and it carries `task_scoped_intake_has_task` (`:274-277`) plus the
+  `(repo_url, source_commit, scope)` unique key (`:284`), both of which change meaning if a
+  third value appears. One enum, two columns, two lifecycles: `scope` says what was asked for,
+  `visibility` says who can see the result.
 
 Not in:
 - Running the security review itself — the checklist fields already exist on `mcp_intake`

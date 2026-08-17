@@ -65,9 +65,21 @@ later ticket cannot widen it by accident.
 `mcp_intake` therefore has writers in three waves, split by scope rather than by table: **114
 owns `task_scoped`**, **P2's 203 owns the promotion submission into `catalog`** (as one of the
 four component kinds its publish flow covers), and **P3 owns the review-decision columns and
-the signed rebuild**. The shared invariants are `approved_intake_has_signed_image` and the
-`(repo_url, source_commit, scope)` unique key; both already exist and neither wave changes
-this table's constraints without telling the other.
+the signed rebuild**. The shared invariants are `task_scoped_intake_has_task`,
+`approved_intake_has_signed_image`, and the `(repo_url, source_commit, scope)` unique key; all
+three already exist and neither wave changes this table's constraints without telling the
+other. Both sides carry a canary test asserting `scope` is still two-valued.
+
+**Component visibility is a separate column, not a third `scope` value.** 114 defines
+`ComponentVisibility = task_scoped | private | community` in `ge_core.models.catalog` and P2's
+203 imports it for the identically-named column on `registry_components` — one vocabulary,
+two lifecycles (pre- and post-publication). The reason it is not folded into `scope` is that
+`scope` is the §5.4 *intake* vocabulary — what was asked for — while visibility is who can see
+the result; overloading it would force `task_scoped_intake_has_task` to be loosened for the
+private tier (which has no single task) and silently change what the unique key means. Two
+rules ride on it, lifted from D17 so components and tasks behave alike: narrowest default, and
+`community` only ever as a review outcome — never a user toggle, exactly as 007 treats
+`benchmark`/`listed` on tasks. P1 never sets `community`.
 
 ## Seams with the P2 wave
 
@@ -269,11 +281,15 @@ of how much they cost.
    bundle files directly; the only route is a whole-archive upload. Related: §5.3d's
    "freely-mutable draft" needs somewhere mutable to live, which contradicts §2's
    content-addressed immutable blobs — a draft workspace is assumed and never described.
-10. **A private-across-my-own-tasks MCP server has no representable state** (114). §8.4h
-    describes the tier; `McpIntake.scope` has only `task_scoped` (constrained to carry a
-    `task_id`) and `catalog` (which means reviewed). 114 adds one. The alternative reading —
-    that §8.4h intends review before *any* cross-task reuse — is a materially stricter
-    product and should be settled rather than inferred.
+10. **Components have no visibility concept at all** (114). D17 defines visibility for tasks
+    and §8.4h asserts components use "the same visibility model", but §7.1 gives components no
+    column for it — so §8.4h's private-across-my-own-tasks tier has no representable state.
+    Resolved across waves as a shared `ComponentVisibility` enum on two tables (see the
+    boundary section). §7.1 should gain the column, and §8.4h should say which values it
+    means: D17's task states do not map onto components, so "the same model" is true of the
+    *rules*, not the *values*. The alternative reading — that §8.4h intends review before
+    *any* cross-task reuse — deletes the `private` value and is a materially stricter product;
+    worth settling rather than inferring.
 11. **No cost-estimation method** (104). §5.5 and §8.7 item 4 make pre-flight refusal ours and
     never say how to estimate an agentic run's spend from a bundle. 104 ships a crude estimate
     and labels it.

@@ -46,6 +46,27 @@ In:
   the author can reuse in their other tasks without it becoming visible to anyone else. Same
   visibility model as tasks (D17) applied to components — §8.4h calls this "one mental model
   for everything a contributor makes." Enforced in the query layer, like task visibility (007).
+- **A new `visibility` column, not a third value on `scope`.** Reconciled with P2's 203; this
+  ticket defines the enum in `ge_core.models.catalog` (alongside `McpTransport`,
+  `SecurityReviewState`, `ComponentKind`) since it lands first, and 203 imports it for the
+  identically-named column on `registry_components`. One vocabulary, two lifecycles —
+  `mcp_intake` carries the pre-publication one, `registry_components` the post-publication one.
+
+  `ComponentVisibility = task_scoped | private | community`. The reason it is not a `scope`
+  value is that `scope` is the §5.4 *intake* vocabulary — what was asked for, stage 1 or stage
+  2 — while visibility is a property of the resulting thing: who can see it. Overloading one
+  column breaks two constraints that already exist and that P3 depends on:
+  `task_scoped_intake_has_task` (`catalog.py:274`) assumes `scope = 'task_scoped'` implies a
+  `task_id`, which the private tier has none of, so a third scope value would force that check
+  to be loosened for the very case it was written to guarantee; and
+  `UniqueConstraint(repo_url, source_commit, scope)` (`catalog.py:284`) would silently change
+  meaning from two rows per repo+commit to three. **`scope` stays two-valued and its
+  constraints are untouched by this ticket.**
+
+  Two rules on the new column, lifted from D17 so components and tasks behave alike: the
+  default is the **narrowest** value, and `community` is settable **only as a review
+  outcome, never as a user toggle** — the same rule 007 enforces for `benchmark`/`listed` on
+  tasks. P1 never sets `community`; that is the P3 promotion path.
 - Blast-radius enforcement, because it is what makes no-review defensible:
   - a task-scoped server is usable only in tasks whose contributor is its submitter, checked
     server-side and not merely filtered in the UI;
@@ -68,13 +89,16 @@ Not in:
   stay unwritten by this ticket, `scope = 'catalog'` is never set by it, and no contributor-
   supplied binary is ever promoted. The constraint that enforces the last part is already in
   the schema.
-- **The `scope = 'catalog'` write path.** `mcp_intake` has two writers across two waves and
-  the split is by scope, not by table: this ticket owns `task_scoped` (and the private
-  cross-task state it adds), P2's 203 owns the promotion *submission* into `scope = 'catalog'`
-  as one of the four component kinds it publishes, and P3 owns the review-decision columns and
-  the signed rebuild. Neither wave adds a constraint to this table without telling the other —
-  `approved_intake_has_signed_image` and the `(repo_url, source_commit, scope)` unique key are
-  the shared invariants, and both already exist.
+- **The `scope = 'catalog'` write path.** `mcp_intake` has writers in three waves and the
+  split is by scope, not by table: this ticket owns `scope = 'task_scoped'`, P2's 203 owns the
+  promotion *submission* into `scope = 'catalog'` as one of the four component kinds it
+  publishes, and P3 owns the review-decision columns and the signed rebuild. Neither wave
+  changes this table's constraints without telling the other — `task_scoped_intake_has_task`,
+  `approved_intake_has_signed_image`, and the `(repo_url, source_commit, scope)` unique key
+  are the shared invariants, and all three already exist. 203 carries
+  `test_mcp_intake_scope_constraints_unchanged` as a canary against exactly this.
+- **Setting `visibility = community`.** This ticket defines the enum and the two D17 rules;
+  only the P3 review outcome may assign the widest value.
 - The in-platform dev container for building an MCP server interactively (§8.4h step 1 —
   clone into a dev container on the task's base image, hot-reload, exercise tools). That is
   the same ringfenced-container machinery as D22's agent-assisted authoring, which §8.4j
@@ -93,6 +117,14 @@ passes, including:
   the intake id gets 404, not 403.
 - `test_task_scoped_never_sets_a_review_state_beyond_task_scoped` — asserts the P1/P3
   boundary in code, so a later ticket cannot quietly widen this path into promotion.
+- `test_visibility_defaults_to_the_narrowest_value` — a new intake is `task_scoped`, never
+  `private` and never `community`, whatever the request body asks for.
+- `test_community_visibility_is_not_settable_by_a_user` — a contributor (and an admin acting
+  outside the review path) cannot set `community`; it is a review outcome, mirroring 007's
+  rule that promotion to `benchmark`/`listed` is never a user toggle.
+- `test_scope_stays_two_valued` — inserting `scope = 'private'` fails, and
+  `task_scoped_intake_has_task` and the `(repo_url, source_commit, scope)` unique key are
+  unchanged from their P0 definitions. The mirror of 203's canary, asserted from this side.
 - `test_private_server_is_reusable_across_the_authors_own_tasks` — and invisible in another
   user's selector.
 - `test_intake_changes_the_build_spec_digest` — adding a contributed server to a selection
@@ -113,10 +145,15 @@ catalog app, compose the image (018), and confirm the agent can call its tools a
 files it wrote with ordinary shell tools (D9, verified in the spike at `docs/spike/a3-mcp/`).
 
 ## Notes
-- `McpIntake`: `services/api/src/ge_api/db/tables/catalog.py:255`. Read the docstring before
-  designing anything — it already argues why `task_scoped` is terminal and legal, and why
-  each review step is its own column. It also notes `ge_core` has no model for this record,
-  which is a small gap this ticket closes on the write side.
+- `McpIntake`: `services/api/src/ge_api/db/tables/catalog.py:255`, constraints at `:273-285`.
+  Read the docstring before designing anything — it already argues why `task_scoped` is
+  terminal and legal, why each review step is its own column, and (in the `scope` column
+  comment at `:299`) that `scope` is the two-stage §5.4 vocabulary. That comment is the
+  argument for why visibility is a separate column. It also notes `ge_core` has no model for
+  this record, which is a small gap this ticket closes on the write side.
+- Enum home: `packages/ge-core/src/ge_core/models/catalog.py`, which already holds
+  `McpTransport:35`, `SecurityReviewState:43`, `ComponentKind:131`, and `ImageDigestSource:147`.
+  `ComponentVisibility` goes beside them and P2's 203 imports it — one definition, two tables.
 - The existing review route `POST /catalog/apps/{id}/review`
   (`services/api/src/ge_api/routers/catalog.py:178`) is the **P3** promotion path. This ticket
   adds no route that can reach it.
@@ -132,9 +169,20 @@ files it wrote with ordinary shell tools (D9, verified in the spike at `docs/spi
 ## Spec gap
 §8.4h describes four tiers (dev container → task-scoped → security review → publish decision)
 and the private branch of tier 4 is the one this ticket implements — but **the spec never says
-how a private-across-my-tasks server is stored**. `McpIntake.scope` has exactly two values,
-`task_scoped` and `catalog`, and `task_scoped` is constrained to carry a `task_id`. So a
-server private to an author but shared across their tasks has no representable state today.
-This ticket adds one; the alternative reading is that §8.4h intends review before *any*
-cross-task reuse, which would be a materially different (and stricter) product and should be
-settled rather than inferred.
+how a private-across-my-tasks server is stored, and it has no concept of component visibility
+at all.** D17 defines visibility for tasks and §8.4h asserts components use "the same
+visibility model", without §7.1 giving components a column for it. `McpIntake.scope` has
+exactly two values and `task_scoped` is constrained to carry a `task_id`, so a server private
+to an author but shared across their tasks has no representable state today.
+
+Resolved across waves rather than in one ticket: a shared `ComponentVisibility` enum
+(`task_scoped | private | community`) defined here and imported by P2's 203, as a `visibility`
+column on both `mcp_intake` and `registry_components`, with `scope` left alone. §7.1 should
+gain the column, and §8.4h's "same visibility model" should say which values it means —
+D17's task states (`private | shared | collaborative | rfq_submitted | benchmark | listed`)
+do not map onto components, so "the same model" is true of the *rules* (narrowest default,
+widening is a review outcome) and not of the *values*.
+
+The alternative reading remains worth settling explicitly: that §8.4h intends review before
+*any* cross-task reuse, which would delete the `private` value and be a materially stricter
+product.
