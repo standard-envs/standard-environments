@@ -30,7 +30,7 @@ Order is dependency order. `003` is closed by the manifest refresh above.
 | id | title | status |
 |---|---|---|
 | 001 | packer determinism harness | DONE |
-| 002 | pin Harbor 0.21.0, digest conformance | TODO |
+| 002 | pin Harbor 0.21.0, digest conformance | DONE |
 | 003 | reconcile drifted corpus | DONE (Wave 0) |
 | 004 | trust manifest, spot-check sample | TODO |
 | 005 | **layers** — per-file CAS, shared bytes once | TODO |
@@ -48,6 +48,13 @@ Order is dependency order. `003` is closed by the manifest refresh above.
 | 017 | image origin | TODO |
 | 018 | composed image builder | TODO |
 | 019 | test suite + CI | PARTIAL (CI + gate done; web tests outstanding) |
+
+## Standing rule (principal, 2026-08-17)
+
+**Never stop progress until complete.** Resolve blockers rather than reporting them; execute
+with extreme precision. Where something is genuinely unknown, do everything that does not
+depend on it, state the assumption in the ticket, and keep going. Approval is not required
+between rounds.
 
 ## Known risks accepted by ruling
 

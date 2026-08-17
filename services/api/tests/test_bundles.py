@@ -27,12 +27,13 @@ from ge_api.db.tables import Task, ValidityGateResult
 from ge_api.services.bundles import (
     BundleError,
     archive_dir,
+    collect_hashed_files,
     extract_upload,
     harbor_content_digest,
     ingest_bundle,
     parse_bundle,
 )
-from ge_api.testing import as_user, write_bundle
+from ge_api.testing import API_ROOT, as_user, write_bundle
 from ge_core.ports.identity import Principal, Role
 
 CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
@@ -472,3 +473,77 @@ def test_gitignore_replaces_default_ignores(tmp_path: Path) -> None:
     assert harbor_content_digest(root) != before, (
         "a .gitignore that omits __pycache__ must let it into the digest"
     )
+
+
+# --- Harbor conformance (ticket 002) --------------------------------------
+#
+# `collect_hashed_files` is a hand reimplementation of Harbor's
+# `publisher/packager.py`, so ge-core need not pull Harbor's whole dependency
+# tree just to index a bundle. That independence owes a conformance check: if
+# Harbor changes the algorithm, our digest silently diverges from what Harbor
+# writes into every lock.json, and trials stop resolving to tasks. Silently is
+# the operative word -- nothing raises.
+
+
+def _pinned_harbor_version() -> str:
+    """The pin, read from where it is declared -- never restated here.
+
+    Two copies of a version string is one copy too many: the day someone bumps
+    the dependency, a hardcoded constant in a test keeps asserting the old
+    number and the drift check passes while drifting.
+    """
+    import tomllib
+
+    pyproject = API_ROOT.parents[1] / "packages" / "ge-core" / "pyproject.toml"
+    extras = tomllib.loads(pyproject.read_text())["project"]["optional-dependencies"]
+    (spec,) = extras["harbor"]
+    assert spec.startswith("harbor=="), (
+        f"harbor extra must be an exact pin, got {spec!r}"
+    )
+    return spec.removeprefix("harbor==")
+
+
+def test_harbor_conformance_version_matches_the_pin() -> None:
+    harbor = pytest.importorskip("harbor", reason="harbor not installed")
+    assert harbor.__version__ == _pinned_harbor_version(), (
+        f"installed harbor {harbor.__version__} != pinned {_pinned_harbor_version()}; "
+        "a conformance check against an unpinned Harbor proves nothing"
+    )
+
+
+@pytest.mark.parametrize("shape", ["plain", "with_steps", "with_gitignore"])
+def test_harbor_conformance_digest_matches_harbors_packager(
+    tmp_path: Path, shape: str
+) -> None:
+    """Our digest equals Harbor's own, computed by Harbor's own code.
+
+    Upgrades `test_digest_matches_harbors_own` from a frozen fixture -- one
+    digest Harbor wrote once -- to a live cross-check that fails on the upgrade
+    that breaks it rather than months later. Both the file *set* and the final
+    hash are compared: a set mismatch says which file diverged, which a bare
+    hash comparison cannot.
+    """
+    pytest.importorskip("harbor", reason="harbor not installed")
+    from harbor.publisher.packager import Packager
+
+    root = _tree(tmp_path / "bundle")
+    if shape == "with_steps":
+        (root / "steps" / "nested").mkdir()
+        (root / "steps" / "nested" / "deep.txt").write_text("deep\n")
+    elif shape == "with_gitignore":
+        (root / ".gitignore").write_text("*.log\n")
+        (root / "steps" / "ignored.log").write_text("noise\n")
+
+    resolved = root.resolve()
+    theirs_hash, theirs_files = Packager.compute_content_hash(root)
+    ours = {p.relative_to(resolved).as_posix() for p in collect_hashed_files(root)}
+    theirs = {p.resolve().relative_to(resolved).as_posix() for p in theirs_files}
+
+    assert ours == theirs, (
+        f"file set diverged from Harbor's packager\n"
+        f"  only ours:   {sorted(ours - theirs)}\n"
+        f"  only theirs: {sorted(theirs - ours)}"
+    )
+    # Harbor returns a bare hexdigest; we namespace ours with the algorithm so
+    # a stored digest says what produced it.
+    assert harbor_content_digest(root) == f"sha256:{theirs_hash}"

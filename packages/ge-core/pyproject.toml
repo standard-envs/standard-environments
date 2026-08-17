@@ -15,7 +15,14 @@ dependencies = [
 # out to the `harbor` CLI and passes its models through as dicts (SPEC 7.1
 # category A), so nothing here imports harbor -- keeping it optional means a
 # service that only needs the models does not pull in Harbor's dependency tree.
-harbor = ["harbor>=0.21.0,<0.22"]
+#
+# Pinned exactly, not a range. A `>=x,<y` range silently accepts a patch
+# release, and the thing we depend on is Harbor's *content-digest algorithm*: if it
+# changes, our `tasks.digest` stops matching what Harbor writes into every
+# trial's lock.json and trials stop resolving to tasks -- with no error. This
+# string is the single source of truth for the pin; the conformance test reads
+# it from this file rather than restating it (ticket 002).
+harbor = ["harbor==0.21.0"]
 
 [build-system]
 requires = ["hatchling"]

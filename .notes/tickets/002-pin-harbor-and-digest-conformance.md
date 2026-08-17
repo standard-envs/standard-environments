@@ -46,3 +46,23 @@ test that reads it, and nothing else).
 - Harbor source for comparison: `/Users/djb/Projects/datasets/harbor`, `harbor/publisher/packager.py`.
 - Installed Harbor's version can also be read from any corpus `lock.json` — see
   `services/api/src/ge_api/services/ingest.py:628` (`detect_harbor_version`).
+
+## Review
+
+- **The "pin" was a range.** `harbor>=0.21.0,<0.22` would silently accept 0.21.4. What we
+  actually depend on is Harbor's content-digest algorithm, and a patch release changing it
+  makes `tasks.digest` stop matching what Harbor writes into every lock.json — with no error
+  anywhere. Now `harbor==0.21.0`.
+- **Ticket assumption corrected:** `Packager` is not instantiable (`Packager() takes no
+  arguments`). `collect_files` and `compute_content_hash` are staticmethods taking `task_dir`.
+- **Improved on the ticket's scope.** Harbor exposes `compute_content_hash`, so the test
+  compares the *actual digest* as well as the file set, not just the file set. The set
+  comparison is kept because it names which file diverged; a bare hash comparison cannot.
+- **The pin is read, never restated.** The test parses it from `ge-core/pyproject.toml` via
+  tomllib. A hardcoded constant in a test keeps asserting the old number after a bump, so the
+  drift check would pass while drifting.
+- Harbor's optional extra is now installed in the workspace. Assumption stated: a conformance
+  test that always skips proves nothing, so the extra must be present for CI to mean anything.
+  `importorskip` still degrades cleanly where it is absent.
+- Deferred (outside this ticket's diff): running Harbor's full example-task suite on upgrade,
+  which the ticket itself records as a follow-up.
