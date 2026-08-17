@@ -81,6 +81,20 @@ Related, and worth deciding at the same time: a component's digest currently has
 computation. Task bundles have one (`harbor_content_digest`, asserted by 001/002). Components
 should reuse it rather than inventing a second content-addressing scheme.
 
+**Components have no visibility model at all** — the wider version of a gap P1 114 hit from
+the other side, filed once between the two waves rather than twice in halves. D17 defines
+visibility for *tasks*; §8.4h asserts components use "the same visibility model, applied to
+components — one mental model for everything a contributor makes"; §7.1 gives components no
+column for it. So "the same model" cannot be literally true: D17's task states
+(`private | shared | collaborative | rfq_submitted | benchmark | listed`) do not map onto a
+component. What transfers is the **rules** — narrowest by default, widening is a review
+outcome — not the **values**. §7.1 should gain the column and §8.4h should say which values it
+means.
+
+Kept on the record because neither wave should settle it by shipping: §8.4h may instead intend
+review before *any* cross-task reuse, which deletes `private` entirely and is a materially
+stricter product than the three-value ladder both waves are building.
+
 ## Acceptance
 ```
 uv run pytest services/api/tests/test_component_publish.py -q

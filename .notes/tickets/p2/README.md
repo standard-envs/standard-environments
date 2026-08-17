@@ -314,3 +314,14 @@ And from the ticket added after P1's boundaries landed:
     mean, because the case where the humans disagree more than the judge does is the most
     important thing that number could reveal. Scale alignment between rewardkit's normalized
     likert and a human's score is also assumed rather than specified.
+18. **Components have no visibility model at all** (203, filed jointly with P1 114). D17
+    defines visibility for *tasks*; §8.4h asserts components use "the same visibility model";
+    §7.1 gives components no column for it. "The same model" cannot be literally true, because
+    D17's task states (`private | shared | collaborative | rfq_submitted | benchmark | listed`)
+    do not map onto a component. What transfers is the **rules** — narrowest by default,
+    widening is a review outcome — not the **values**. Both waves adopt a shared
+    `ComponentVisibility` (`task_scoped | private | community`, defined by 114) rather than
+    overloading `mcp_intake.scope`, whose two-stage vocabulary and two constraints would both
+    change meaning under a third value. §7.1 should gain the column; §8.4h should say which
+    values it means. The stricter reading stays open and neither wave settles it by shipping:
+    §8.4h may intend review before *any* cross-task reuse, which deletes `private` entirely.
