@@ -1,7 +1,7 @@
 ---
 id: 005
-title: Store ingested bundles by reference, not by copying bytes
-spec: "§2, §5.3d, §5.3e"
+title: Layers — per-file content-addressed storage, shared bytes stored once
+spec: "D23, §12, §2, §5.3d, §5.3e"
 depends_on: [001]
 estimate: L
 ---
@@ -63,3 +63,23 @@ materialised tree equals `archive_dir` of the original, byte for byte.
   and are verifiable: `du -sh` the corpus (11 G) against `du -shL` / a per-file byte sum.
 - Port to extend: `packages/ge-core/src/ge_core/ports/storage.py`. Adding a method there is
   fine; adding a concrete adapter import into application code is not (README rule).
+
+## Amendment (principal rulings R21/R22, SPEC §12 D23)
+
+Superseding the original scope. Decided, not open:
+
+- **Store the bytes.** "Store by reference" is rejected (R22). Its four failure modes are all
+  silent: `bundle_url` nulls out, the integrity check at `bundles.py:117` short-circuits to
+  pass, the platform gains a dependency on a laptop path, and the corpus becomes mutable under
+  the index.
+- **Per-file content-addressed storage — this is the `layers` concept (SPEC §12).** Measured:
+  156.5 GB logical, 11.1 GB unique, 145.4 GB recoverable, and task-unique content is 0.0 GB
+  across 4,802 files. The duplication is entirely shared world content re-serialized per task.
+- **The acceptance target changes.** "Under 5 GB per 100 tasks" is below the physical floor
+  (5.31 GB of distinct content in the first 100) and silently mandated the rejected design.
+  New target: **≤15 GB for all 480**, against ~116 GB today.
+- **Archive format v2 is adopted (D3, resolved).** Packing becomes hardlink-blind and the CAS
+  manifest is built from the packer's `rglob("*")` file set, not `collect_hashed_files`. This
+  changes every existing `archive_digest`; R26 deletes those rows anyway.
+- **Three manifests of a tree now exist** and disagree about which files count: Harbor's digest
+  set, the packer's set, and the CAS manifest. Document all three in the module docstring.
