@@ -37,6 +37,13 @@ from ge_api.schemas import (
     ValidityGateRead,
     VisibilityUpdate,
 )
+from ge_api.services.credentials import (
+    CredentialForbidden,
+    CredentialNotFound,
+    CredentialRolesConflict,
+    CredentialSelectionAmbiguous,
+    CredentialUnusable,
+)
 from ge_api.services.gate import GateRunRefused, enqueue_gate_run
 from ge_api.services.visibility import (
     VisibilityForbidden,
@@ -311,10 +318,36 @@ async def create_gate_run(
             submitted_by=principal.user_id,
             estimated_usd=estimated_usd,
             environment=services.settings.runner.environment.value,
+            credential_id=body.credential_id if body is not None else None,
+            judge_credential_id=(
+                body.judge_credential_id if body is not None else None
+            ),
+            env=body.env if body is not None else None,
         )
     except SpendRefused as exc:
         raise HTTPException(
             status_code=status.HTTP_402_PAYMENT_REQUIRED, detail=str(exc)
+        ) from exc
+    except (CredentialSelectionAmbiguous, CredentialRolesConflict) as exc:
+        # 409, alongside the other "no amount of money fixes this" refusal.
+        # These reached the caller as an unhandled 500 before: the gate uses
+        # the spendless fallback, which considers *every* live credential, so
+        # any user holding two hit it on the ordinary path.
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
+    except CredentialUnusable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
+    except CredentialNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"no credential {exc}"
+        ) from exc
+    except CredentialForbidden as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="a credential belongs to the user who registered it",
         ) from exc
     except GateRunRefused as exc:
         raise HTTPException(

@@ -76,6 +76,7 @@ from ge_api.db.tables import (
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
+    CredentialRolesConflict,
     CredentialSelectionAmbiguous,
     CredentialUnusable,
     select_credentials_for_job,
@@ -506,9 +507,17 @@ async def record_gate_result(
             gate_error_detail = f"oracle rung refused: {exc}"[:2000]
         except (
             CredentialSelectionAmbiguous,
+            CredentialRolesConflict,
             CredentialNotFound,
             CredentialForbidden,
             CredentialUnusable,
+            # `GateRunRefused` too: the oracle rung now carries the nop rung's
+            # `job_env`, and `build_job_env` validates against the *live*
+            # surface and shape set. A row that was legal when the nop rung was
+            # queued becomes illegal the day a provider variable is added --
+            # and uncaught, that refusal rolls back the nop rung's ingest and
+            # re-polls into the same crash forever.
+            GateRunRefused,
         ) as exc:
             # **This runs inside `JobService.poll`.** Uncaught, a credential
             # failure while chaining the oracle rung propagated out of

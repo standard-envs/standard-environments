@@ -39,6 +39,7 @@ from ge_core.models.credential import (
     CredentialNotMaterialisable,
     CredentialProvider,
     CredentialRole,
+    conflicting_variables,
     env_for,
     health_of,
 )
@@ -57,6 +58,7 @@ __all__ = [
     "SPENDLESS_AGENTS",
     "assert_usable_for_run",
     "CredentialConflict",
+    "CredentialRolesConflict",
     "CredentialSelectionAmbiguous",
     "resolve_job_credentials",
     "select_credentials_for_job",
@@ -127,6 +129,16 @@ class CredentialConflict(Exception):
     """This credential is already registered and live."""
 
 
+class CredentialRolesConflict(Exception):
+    """Two roles need the same variable in opposite states.
+
+    Its own class rather than a `CredentialUnusable`, because nothing is wrong
+    with either credential -- each works alone. What cannot exist is the
+    environment that satisfies both, and the remedy is different too: pick
+    credentials whose providers differ, rather than re-registering anything.
+    """
+
+
 class CredentialSelectionAmbiguous(Exception):
     """More than one stored credential could satisfy this run.
 
@@ -192,6 +204,35 @@ async def assert_usable_for_run(
     return credential
 
 
+def _refuse_conflicting_roles(
+    selected: Mapping[CredentialRole, UserCredential],
+) -> None:
+    """Refuse an unsatisfiable pair while the caller is still on the wire.
+
+    Probes `env_for` with a placeholder rather than the real secret: the
+    conflict is a property of (provider, kind), not of the bytes, so this needs
+    no secret store and can run at submit time. Discovering it at launch
+    instead would cost a queued job and a nack whose message arrives after
+    everyone has walked away.
+    """
+    materials = []
+    for credential in selected.values():
+        try:
+            materials.append(
+                env_for(credential.provider, credential.kind, "probe-not-a-secret")
+            )
+        except CredentialNotMaterialisable:
+            continue
+    contested = conflicting_variables(materials)
+    if contested:
+        raise CredentialRolesConflict(
+            "these credentials cannot run together: "
+            + ", ".join(sorted(contested))
+            + " is required absent by one role and present by another. Use "
+            "credentials whose providers differ, or run the judge separately."
+        )
+
+
 async def select_credentials_for_job(
     session: AsyncSession,
     *,
@@ -251,6 +292,7 @@ async def select_credentials_for_job(
         )
         # Named, so there is nothing to select and nothing that can be
         # ambiguous. Returning here is what keeps the escape hatch reachable.
+        _refuse_conflicting_roles(selected)
         return selected
 
     live = [
@@ -298,6 +340,7 @@ async def select_credentials_for_job(
             + "); name one explicitly with credential_id"
         )
     selected[CredentialRole.AGENT] = candidates[0]
+    _refuse_conflicting_roles(selected)
     return selected
 
 
@@ -327,16 +370,21 @@ async def resolve_job_credentials(
     silently overwrote the agent's token would fail as "the model refused",
     which is the least diagnosable failure in the system.
 
-    **A variable one role sets is never left in the composed `unset` list, and
-    getting that wrong annihilated both credentials.** Each role's `unset` says
-    "this must be absent *for me*"; unioning them and handing the union to the
-    runner applies it one layer up, *after* the merged environment, so an R27
-    user with an OpenAI API key (agent) and a Codex subscription (judge) got:
-    the judge's vars set, then popped by the agent's unset in-loop, then
-    `OPENAI_API_KEY` popped by the judge's unset at the end. The child process
-    received nothing at all, Harbor and rewardkit both failed on missing auth,
-    and `cost_attribution` still recorded `byo_api_key`. Subtracting the
-    composed keys is what makes the union safe to apply late.
+    **A role's `unset` is never applied to another role's environment.** Each
+    `unset` says "this must be absent *for me*", and there are two ways to get
+    that wrong, both of which shipped. Unioning the lists and handing the union
+    to the runner applies it after the merged env, which annihilated both
+    credentials outright. Applying each role's `unset` in-loop instead -- the
+    obvious repair -- is worse: the agent silently erases the judge's variables
+    and the judge then runs on *the agent's* credential, a working run billed
+    to something the submitter never named for that role. Verified against
+    rewardkit's branch (agents.py:216-225): with the judge's Codex blob gone
+    and the agent's `OPENAI_API_KEY` present, the judge takes `--with-api-key`.
+
+    So composition is a plain merge with the agent last, and the composed
+    `unset` is the union minus everything anything actually set. Pairs that
+    genuinely cannot coexist are refused by `conflicting_variables` before we
+    get here rather than resolved by whichever role happens to compose last.
 
     The composed `source` is the agent's when there is one and the judge's
     otherwise -- a judge-only run (the gate's oracle rung) is still BYO, and
@@ -349,12 +397,25 @@ async def resolve_job_credentials(
     # before both. Driven off `bindings` rather than a literal tuple, so a
     # third role is an enum member and a row -- which is what this design
     # promises and what a hardcoded pair would quietly break.
-    for role in sorted(bindings, key=_ROLE_COMPOSE_ORDER.__getitem__):
-        credential_id = bindings[role]
-        resolved = await resolve_for_run(
-            session, store, credential_id=credential_id, user_id=user_id, now=now
+    resolved_by_role: dict[CredentialRole, CredentialMaterial] = {}
+    for role in sorted(bindings, key=lambda r: _ROLE_COMPOSE_ORDER.get(r, 0)):
+        resolved_by_role[role] = await resolve_for_run(
+            session, store, credential_id=bindings[role], user_id=user_id, now=now
         )
-        env = resolved.apply(material.env)
+
+    contested = conflicting_variables(resolved_by_role.values())
+    if contested:
+        raise CredentialRolesConflict(
+            "these credentials cannot run together: "
+            + ", ".join(sorted(contested))
+            + " is required absent by one role and present by another. Use "
+            "credentials whose providers differ, or run the judge separately."
+        )
+
+    for role, resolved in resolved_by_role.items():
+        # A plain merge. The agent composed last wins a name collision; nothing
+        # a role set is ever removed by another role's `unset`.
+        env = {**material.env, **resolved.env}
         # The agent's tier is the reported one; any other role only fills in
         # when nothing has claimed it, so a judge-only run still reads BYO
         # rather than falling through to `unknown` and delivery-eligible.

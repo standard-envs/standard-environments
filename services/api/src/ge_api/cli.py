@@ -48,6 +48,7 @@ from ge_api.services.credential_import import import_credentials
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
+    CredentialRolesConflict,
     CredentialSelectionAmbiguous,
     CredentialUnusable,
     collect_orphaned_secrets,
@@ -106,6 +107,7 @@ DEFAULT_OWNER = "dev-admin"
 #: Anthropic and a Codex subscription makes auto-selection ambiguous by
 #: construction and the fix is a flag, not a stack trace.
 CREDENTIAL_ERRORS = (
+    CredentialRolesConflict,
     CredentialSelectionAmbiguous,
     CredentialNotFound,
     CredentialForbidden,
@@ -875,6 +877,12 @@ async def _run_gate(args: argparse.Namespace) -> int:
         principal = await _ensure_user(session, args.as_user)
         task = await session.get(Task, UUID(args.task_id))
         if task is None:
+            # `_ensure_user` has already added and flushed a user row, and a
+            # bare `return` from inside `session_scope` is a *success* exit that
+            # commits it -- so a mistyped task id durably created an account.
+            # Same reasoning as the refusal handlers below: an error path must
+            # undo its writes, not merely stop adding to them.
+            await session.rollback()
             print(f"error: no task {args.task_id}", file=sys.stderr)
             return 2
         try:
@@ -922,6 +930,12 @@ async def _run_job_submit(args: argparse.Namespace) -> int:
         principal = await _ensure_user(session, args.as_user)
         task = await session.get(Task, UUID(args.task_id))
         if task is None:
+            # `_ensure_user` has already added and flushed a user row, and a
+            # bare `return` from inside `session_scope` is a *success* exit that
+            # commits it -- so a mistyped task id durably created an account.
+            # Same reasoning as the refusal handlers below: an error path must
+            # undo its writes, not merely stop adding to them.
+            await session.rollback()
             print(f"error: no task {args.task_id}", file=sys.stderr)
             return 2
         try:

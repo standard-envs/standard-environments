@@ -379,7 +379,6 @@ def test_an_unparseable_codex_blob_is_passed_through_unread() -> None:
     inspects it. Harbor's codex agent is the only thing that parses it, so a
     file we cannot read is still a file it might.
     """
-    import base64
 
     blob = "not json at all"
     material = env_for(
@@ -389,7 +388,14 @@ def test_an_unparseable_codex_blob_is_passed_through_unread() -> None:
     assert material.env["CODEX_AUTH_JSON"] == blob
     assert base64.b64decode(material.env["CODEX_AUTH_JSON_B64"]).decode() == blob
     # No derived variable: nothing here read the blob to produce one.
-    assert not any(v == blob for k, v in material.env.items() if "AUTH_JSON" not in k)
+    # The exact variable set, not a filtered generator: every key this branch
+    # produces contains "AUTH_JSON", so a filtered `any()` is empty and always
+    # passes -- which is the same vacuity the rename was meant to remove.
+    assert set(material.env) == {
+        "CODEX_AUTH_JSON",
+        "CODEX_AUTH_JSON_B64",
+        "CODEX_FORCE_AUTH_JSON",
+    }
 
 
 def test_api_keys_map_to_their_provider_variables() -> None:

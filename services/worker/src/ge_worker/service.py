@@ -41,6 +41,7 @@ from ge_api.db.tables import JobSubmission, UserCredential
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
+    CredentialRolesConflict,
     CredentialUnusable,
     live_secrets,
     resolve_job_credentials,
@@ -179,14 +180,13 @@ class JobService:
             # platform-metered run for a job that asked for BYO. A credential is
             # scoped to a user, so a job naming one without naming a submitter
             # is unresolvable rather than unprivileged -- refuse it.
-            await store.nack(
+            await self._nack(
                 session,
                 job,
                 error=(
                     "credential unusable: job names a credential but has no "
                     "submitted_by to scope it to"
                 ),
-                retry_in_seconds=self._settings.retry_backoff_seconds,
             )
             return job
 
@@ -204,17 +204,18 @@ class JobService:
                     bindings=bindings,
                     user_id=job.submitted_by,
                 )
-            except (CredentialUnusable, CredentialForbidden, CredentialNotFound) as exc:
+            except (
+                CredentialUnusable,
+                CredentialForbidden,
+                CredentialNotFound,
+                CredentialRolesConflict,
+            ) as exc:
                 # A nack rather than a crash, and the message is the reason:
-                # "expired", "revoked", "no verified mapping" are three
-                # different things a contributor fixes three different ways.
+                # "expired", "revoked", "no verified mapping", "these two
+                # cannot run together" are four different things a contributor
+                # fixes four different ways.
                 logger.warning("credential unusable for job %s: %s", job.job_id, exc)
-                await store.nack(
-                    session,
-                    job,
-                    error=f"credential unusable: {exc}",
-                    retry_in_seconds=self._settings.retry_backoff_seconds,
-                )
+                await self._nack(session, job, error=f"credential unusable: {exc}")
                 return job
 
         spec = JobSpec(
@@ -232,12 +233,7 @@ class JobService:
             handle = await self._services.runner.submit(spec)
         except Exception as exc:  # noqa: BLE001 -- a launch failure is a nack
             logger.exception("failed to launch job %s", job.job_id)
-            await store.nack(
-                session,
-                job,
-                error=f"{type(exc).__name__}: {exc}",
-                retry_in_seconds=self._settings.retry_backoff_seconds,
-            )
+            await self._nack(session, job, error=f"{type(exc).__name__}: {exc}")
             return job
 
         await store.record_handle(
@@ -253,6 +249,32 @@ class JobService:
             handle.output_dir,
         )
         return job
+
+    async def _nack(
+        self, session: AsyncSession, job: JobSubmission, *, error: str
+    ) -> None:
+        """Return work to the queue, destroying its material if this is the end.
+
+        `store.nack` fails the job outright once attempts are exhausted, and
+        that transition is terminal -- nothing looks at the row again. But the
+        credential file was written just before `Popen`, so a launch that keeps
+        failing left a live OAuth bundle on disk permanently: `poll` never sees
+        a job that never reached RUNNING, and the lease sweep never sees one
+        whose lease was already released.
+
+        Checked *before* the nack, because after it `attempts` has already been
+        incremented and the comparison would be off by one on the retry that
+        still has a launch left.
+        """
+        terminal = job.attempts + 1 >= job.max_attempts
+        await store.nack(
+            session,
+            job,
+            error=error,
+            retry_in_seconds=self._settings.retry_backoff_seconds,
+        )
+        if terminal:
+            self._discard_run_secrets(job)
 
     def _discard_run_secrets(self, job: JobSubmission) -> None:
         """Destroy credential material this job's runner wrote to disk.

@@ -37,6 +37,7 @@ from ge_core.models.credential import (
     CredentialKind,
     CredentialProvider,
     CredentialRole,
+    env_for,
 )
 from ge_core.models.market import CredentialSource, is_delivery_eligible
 from ge_core.ports.secrets import SecretNotFound
@@ -1354,21 +1355,22 @@ async def test_the_gate_refuses_a_credential_in_its_env_too(
 # ── the regressions the final review found ─────────────────────────────────
 
 
-async def test_composing_two_roles_does_not_annihilate_both_credentials(
+async def test_composing_two_roles_keeps_both_credentials(
     session: AsyncSession, users: dict[str, str], secret_store
 ) -> None:
-    """The severe one: a run could end with NO credential and still record BYO.
+    """The severe one, and the assertion the first fix was missing.
 
-    Each role's `unset` means "absent for me". Unioning them and handing the
-    union to the runner applies it one layer up, *after* the merged
-    environment. An R27 user with an OpenAI API key (agent) and a Codex
-    subscription (judge) got: judge vars set, popped by the agent's unset
-    in-loop, then `OPENAI_API_KEY` popped by the judge's unset at the end. The
-    child process received nothing, Harbor and rewardkit both failed on missing
-    auth, and `cost_attribution` still said `byo_api_key`.
+    Two bugs shipped here in sequence. Unioning both roles' `unset` and letting
+    the runner apply it after the merged env annihilated *both* credentials.
+    Applying each role's `unset` in-loop instead — the obvious repair — was
+    worse: the agent erased the judge's variables and the judge then ran on the
+    agent's credential, a working run billed to something the submitter never
+    named for that role.
 
-    Asserted through `apply`, which is what the runner actually calls — the
-    bug was invisible to any test that stopped at the composed `env`.
+    So this asserts **both** halves survive, not just the agent's. The first
+    version of this test checked the agent and the mechanism (`env` disjoint
+    from `unset`) and passed while the goal failed — the mechanism held and the
+    judge was gone.
     """
     from ge_api.services.credentials import resolve_job_credentials
 
@@ -1376,10 +1378,10 @@ async def test_composing_two_roles_does_not_annihilate_both_credentials(
         session,
         secret_store,
         user_id=users["contributor"],
-        provider=CredentialProvider.OPENAI,
-        kind=CredentialKind.API_KEY,
-        label="openai key",
-        secret="sk-proj-" + "Lb4Rt8v" * 7,
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label="claude",
+        secret=FAKE_ANTHROPIC_OAUTH,
         salt=SALT,
     )
     judge = await register_credential(
@@ -1404,10 +1406,126 @@ async def test_composing_two_roles_does_not_annihilate_both_credentials(
     )
     child = material.apply({"PATH": "/usr/bin"})
 
-    assert child["OPENAI_API_KEY"] == "sk-proj-" + "Lb4Rt8v" * 7
+    # The agent half.
+    assert child["CLAUDE_CODE_OAUTH_TOKEN"] == FAKE_ANTHROPIC_OAUTH
+    assert child["CLAUDE_FORCE_OAUTH"] == "1"
+    # The judge half — the assertion whose absence hid the second bug.
+    assert child["CODEX_AUTH_JSON"] == FAKE_CODEX_AUTH_JSON
+    assert child["CODEX_FORCE_AUTH_JSON"] == "1"
     assert child["PATH"] == "/usr/bin"
-    # A variable a role set is never left in the composed unset list.
     assert not (set(material.env) & material.unset)
+
+
+@pytest.mark.parametrize(
+    ("agent_kind", "judge_kind"),
+    [
+        (CredentialKind.OAUTH_SUBSCRIPTION, CredentialKind.API_KEY),
+        (CredentialKind.API_KEY, CredentialKind.OAUTH_SUBSCRIPTION),
+    ],
+)
+async def test_two_roles_that_cannot_share_an_environment_are_refused_by_name(
+    session: AsyncSession,
+    users: dict[str, str],
+    secret_store,
+    agent_kind,
+    judge_kind,
+) -> None:
+    """Four of the twenty-five provider/kind pairs are unsatisfiable.
+
+    An Anthropic OAuth agent needs `ANTHROPIC_API_KEY` absent (`CLAUDE_FORCE_OAUTH`
+    drops it); an Anthropic API-key judge needs it present. No environment
+    satisfies both, so composing one is a silent choice about which role loses.
+    Refusing by name, listing the contested variables, is the honest answer —
+    and the same reasoning as `CredentialSelectionAmbiguous`.
+    """
+    from ge_api.services.credentials import (
+        CredentialRolesConflict,
+        resolve_job_credentials,
+    )
+
+    secrets = {
+        CredentialKind.OAUTH_SUBSCRIPTION: FAKE_ANTHROPIC_OAUTH,
+        CredentialKind.API_KEY: FAKE_ANTHROPIC_KEY,
+    }
+    agent = await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.ANTHROPIC,
+        kind=agent_kind,
+        label="agent",
+        secret=secrets[agent_kind],
+        salt=SALT,
+    )
+    judge = await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.ANTHROPIC,
+        kind=judge_kind,
+        label="judge",
+        secret=secrets[judge_kind],
+        salt=SALT,
+    )
+
+    with pytest.raises(CredentialRolesConflict) as excinfo:
+        await resolve_job_credentials(
+            session,
+            secret_store,
+            bindings={
+                CredentialRole.AGENT: agent.credential_id,
+                CredentialRole.JUDGE: judge.credential_id,
+            },
+            user_id=users["contributor"],
+        )
+
+    assert "ANTHROPIC_API_KEY" in str(excinfo.value)
+
+
+def test_every_provider_kind_pair_either_composes_or_is_refused() -> None:
+    """The whole matrix, because enumerating it is what found the bug.
+
+    Twenty-five combinations. Each must either compose with *both* roles'
+    variables intact, or be refused by `conflicting_variables`. A pair that
+    composes while silently dropping one role's credential is the failure this
+    asserts cannot exist — it is exactly what shipped twice.
+    """
+    from ge_core.models.credential import CredentialMaterial, conflicting_variables
+
+    secrets = {
+        (CredentialProvider.ANTHROPIC, CredentialKind.OAUTH_SUBSCRIPTION): (
+            FAKE_ANTHROPIC_OAUTH
+        ),
+        (CredentialProvider.ANTHROPIC, CredentialKind.API_KEY): FAKE_ANTHROPIC_KEY,
+        (CredentialProvider.OPENAI, CredentialKind.OAUTH_SUBSCRIPTION): (
+            FAKE_CODEX_AUTH_JSON
+        ),
+        (CredentialProvider.OPENAI, CredentialKind.API_KEY): "sk-proj-" + "Lb4Rt8v" * 7,
+        (CredentialProvider.GOOGLE, CredentialKind.API_KEY): "AIza" + "b7Kq2mZ" * 5,
+    }
+
+    refused = 0
+    for agent_key, agent_secret in secrets.items():
+        for judge_key, judge_secret in secrets.items():
+            agent = env_for(*agent_key, agent_secret)
+            judge = env_for(*judge_key, judge_secret)
+            if conflicting_variables([judge, agent]):
+                refused += 1
+                continue
+            material = CredentialMaterial()
+            for role_material in (judge, agent):
+                env = {**material.env, **role_material.env}
+                material = CredentialMaterial(
+                    env=env, unset=(material.unset | role_material.unset) - set(env)
+                )
+            child = material.apply({})
+            for name in judge.env:
+                assert name in child, f"{agent_key} + {judge_key} lost judge {name}"
+            for name in agent.env:
+                assert name in child, f"{agent_key} + {judge_key} lost agent {name}"
+
+    # The four same-provider opposite-kind pairs, and only those.
+    assert refused == 4
 
 
 async def test_a_named_credential_is_reachable_when_selection_is_ambiguous(
@@ -1474,9 +1592,8 @@ async def test_a_same_provider_judge_does_not_make_the_agent_ambiguous(
         "/settings/credentials",
         json=_body(
             provider="openai",
-            label="openai key",
-            kind="api_key",
-            secret="sk-proj-" + "Lb4Rt8v" * 7,
+            label="second codex",
+            secret=FAKE_CODEX_AUTH_JSON.replace("chatgpt", "chatgpt2"),
         ),
         headers=headers,
     )
@@ -1605,3 +1722,48 @@ async def test_the_database_check_covers_every_live_provider_variable(
     assert missing == [], (
         f"the frozen CHECK does not cover {missing}; add them in a new migration"
     )
+
+
+async def test_the_gate_route_refuses_ambiguity_instead_of_500ing(
+    client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
+) -> None:
+    """`POST /tasks/{id}/gate` used to 500 for any user holding two credentials.
+
+    The gate names `nop`, which is spendless, so the fallback considers every
+    live credential — meaning the ordinary R27 setup (one Anthropic
+    subscription for the agent, one Codex for the judge) hit ambiguity on the
+    normal path. The route caught only `SpendRefused` and `GateRunRefused`, so
+    it surfaced as an unhandled 500.
+
+    Worse, the message it should have returned told the caller to "name one
+    explicitly with credential_id" — a field `GateRunRequest` did not have.
+    Both halves are asserted here: the status, and that the remedy works.
+    """
+    task = await _stored_task(session, users)
+    headers = as_user(users["contributor"])
+    anthropic = await client.post(
+        "/settings/credentials", json=_body(), headers=headers
+    )
+    await client.post(
+        "/settings/credentials",
+        json=_body(provider="openai", label="codex", secret=FAKE_CODEX_AUTH_JSON),
+        headers=headers,
+    )
+
+    ambiguous = await client.post(
+        f"/tasks/{task.task_id}/gate", json={"estimated_usd": 0.0}, headers=headers
+    )
+    assert ambiguous.status_code == 409, ambiguous.text
+    assert "credential_id" in ambiguous.json()["detail"]
+
+    # The remedy the message names is now a field the request can carry.
+    named = await client.post(
+        f"/tasks/{task.task_id}/gate",
+        json={
+            "estimated_usd": 0.0,
+            "credential_id": anthropic.json()["credential_id"],
+            "env": {"REWARDKIT_JUDGE": "codex"},
+        },
+        headers=headers,
+    )
+    assert named.status_code in (200, 201, 202), named.text

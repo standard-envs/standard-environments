@@ -179,6 +179,13 @@ class GateRunRequest(BaseModel):
     """
 
     estimated_usd: float | None = Field(default=None, ge=0)
+    #: Parity with `POST /jobs` and with both CLI verbs. Without these the
+    #: 409 this route returns ("name one explicitly with credential_id") named
+    #: a field the request had no way to carry, so an R27 user holding two
+    #: subscriptions could not gate a task at all over HTTP.
+    credential_id: UUID | None = None
+    judge_credential_id: UUID | None = None
+    env: dict[str, str] = Field(default_factory=dict)
 
 
 class GateRunRead(BaseModel):

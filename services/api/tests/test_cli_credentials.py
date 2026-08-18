@@ -19,6 +19,7 @@ from ge_api.cli import CREDENTIAL_ERRORS, build_parser
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
+    CredentialRolesConflict,
     CredentialSelectionAmbiguous,
     CredentialUnusable,
 )
@@ -56,6 +57,11 @@ def test_every_credential_failure_a_submission_can_hit_is_caught() -> None:
     """
     assert set(CREDENTIAL_ERRORS) == {
         CredentialSelectionAmbiguous,
+        # Added by 101 after a review found four provider/kind pairs that
+        # cannot share an environment at all -- an Anthropic OAuth agent needs
+        # ANTHROPIC_API_KEY absent and an Anthropic API-key judge needs it
+        # present. This test is what caught the omission.
+        CredentialRolesConflict,
         CredentialNotFound,
         CredentialForbidden,
         CredentialUnusable,

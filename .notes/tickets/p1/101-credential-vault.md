@@ -282,6 +282,34 @@ authenticates.** The vault is, or an explicit `extra_env` entry for anything
 that is not a credential. 015's ticket has been corrected to mark its exports
 as a historical record of the first run rather than instructions.
 
+### The composition bug, shipped twice, and what it teaches
+
+The final review enumerated all 25 (agent kind x judge kind) combinations and
+found four broken. Worth recording because **the second version was worse than
+the first**, and only enumeration caught it.
+
+* **v1** unioned both roles' `unset` and let the runner apply the union after
+  the merged env. Result: an R27 user with an OpenAI API key (agent) and a
+  Codex subscription (judge) got a child process with **no credential at all**.
+  Loud failure.
+* **v2** — the obvious repair — applied each role's `unset` in-loop. Result:
+  the agent silently erased the judge's variables, and rewardkit's branch
+  (`agents.py:216-225`) then took `--with-api-key` and ran **the judge on the
+  agent's credential**. A working run, billed to a credential the submitter
+  never named for that role, recorded as `byo_api_key`. Silent failure, and
+  exactly what `CredentialSelectionAmbiguous` exists to refuse.
+* **v3** composes by plain merge, agent last, and never applies one role's
+  `unset` to another role's env. The four genuinely unsatisfiable pairs — same
+  provider, opposite kind, where one role needs a variable absent that the
+  other needs present — are refused by name via `conflicting_variables`, which
+  lists the contested variables.
+
+A test asserted v2 was fine. It checked the agent's variable and the
+*mechanism* (`env` disjoint from `unset`) and never asserted the judge's
+variable — so the mechanism held while the goal failed. The replacement asserts
+both halves and a separate test walks the whole 25-cell matrix, because
+enumerating it is what found this both times.
+
 ### Deferred, with reasons
 
 1. **Automatic token refresh is not built.** SPEC §5.3c does not say whether we

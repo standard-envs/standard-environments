@@ -40,6 +40,7 @@ way to tell why.
 from __future__ import annotations
 
 import base64
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 
@@ -56,6 +57,7 @@ __all__ = [
     "CredentialNotMaterialisable",
     "CredentialProvider",
     "CredentialRole",
+    "conflicting_variables",
     "credential_source_for",
     "env_for",
     "health_of",
@@ -214,6 +216,31 @@ RUNNABLE_HEALTH = frozenset(
         CredentialHealth.UNKNOWN,
     }
 )
+
+
+def conflicting_variables(
+    materials: Iterable[CredentialMaterial],
+) -> frozenset[str]:
+    """Variables one role needs absent that another role needs present.
+
+    **Some role pairs cannot be composed at all, and composing them anyway is
+    how a run silently authenticates on the wrong credential.** An Anthropic
+    OAuth agent requires `ANTHROPIC_API_KEY` absent (`CLAUDE_FORCE_OAUTH`
+    drops it, claude_code.py:1588); an Anthropic API-key judge requires it
+    present. There is no environment satisfying both, so any composition is a
+    choice about which role loses -- made silently, discovered as "the model
+    refused", and billed to whichever credential happened to survive.
+
+    Returning the names rather than a bool because the refusal has to say which
+    variable is contested; "your credentials conflict" sends someone to guess.
+    """
+    materials = list(materials)
+    contested: set[str] = set()
+    for index, material in enumerate(materials):
+        others = materials[:index] + materials[index + 1 :]
+        for other in others:
+            contested |= material.unset & set(other.env)
+    return frozenset(contested)
 
 
 def credential_source_for(kind: CredentialKind) -> CredentialSource:

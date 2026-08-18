@@ -1193,3 +1193,34 @@ async def test_the_queue_refuses_a_credential_shaped_env_value(
             submitted_by="dev-contributor",
             env={"HARMLESS_NAME": "sk-ant-api03-" + "Zq7Wm2p" * 8},
         )
+
+
+async def test_giving_up_on_a_launch_destroys_the_credential_material(
+    session, users, worker_settings, tmp_path
+) -> None:
+    """A launch that keeps failing is terminal, and nothing else cleaned up.
+
+    `_materialise_credential_files` writes the 0600 `auth.json` just before
+    `Popen`. If the launch raises, the job is nacked; on the last attempt
+    `store.nack` marks it FAILED directly. `poll` never sees a job that never
+    reached RUNNING and the lease sweep never sees one whose lease was already
+    released — so the OAuth bundle stayed on disk permanently.
+    """
+    runner = FakeRunner()
+    runner.submit_error = RuntimeError("harbor is not installed")
+    service = make_service(session, runner, worker_settings)
+    job = await service.submit(
+        session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
+    )
+
+    # Each nack backs the job off, so the retry has to be made available again
+    # -- the same pattern `test_a_launch_that_keeps_failing_eventually_gives_up`
+    # uses, rather than sleeping through the backoff.
+    for _ in range(worker_settings.max_attempts):
+        job.available_at = datetime.now(UTC) - timedelta(seconds=1)
+        await session.flush()
+        await service.claim_and_launch(session)
+
+    await session.refresh(job)
+    assert job.status is RunStatus.FAILED
+    assert job.job_id in runner.discarded
