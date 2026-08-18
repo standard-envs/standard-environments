@@ -2,7 +2,7 @@
 
 import { Button } from "@/components/ui/button";
 
-const STORAGE_KEY = "ng.theme";
+const STORAGE_KEY = "ge.theme";
 
 /**
  * Dark-first with a light toggle.

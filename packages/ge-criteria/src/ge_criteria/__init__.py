@@ -36,7 +36,7 @@ from ge_criteria import database, documents, images, spreadsheet, structured
 __version__ = "0.1.0"
 
 #: Every criterion this package registers, grouped by the module that owns it.
-#: Used by the test suite and by ``ng`` to report what a verifier image ships.
+#: Used by the test suite and by ``ge`` to report what a verifier image ships.
 CRITERIA: dict[str, tuple[str, ...]] = {
     "spreadsheet": tuple(spreadsheet.__all__),
     "documents": tuple(documents.__all__),

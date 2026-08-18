@@ -39,7 +39,7 @@ Order is dependency order. `003` is closed by the manifest refresh above.
 | 008 | fork lineage | DONE (folded into 007's migration `007a1b2c3d4e`) |
 | 009 | void is not zero | DONE (exceptions + `gate_error` taxonomy, 6-value read model; 591 tests) |
 | 010 | server-side validity gate | TODO |
-| 011 | CLI against real Harbor | TODO |
+| 011 | CLI against real Harbor | TODO (R30 rename `ng`→`ge` landed; loop-vs-Harbor work outstanding) |
 | 012 | base image contract check | DONE (`ge-minimal` certifies; apex fails on a silent `collect`) |
 | 013 | job/trial ingest backfill | TODO |
 | 014 | one task through our queue | TODO |

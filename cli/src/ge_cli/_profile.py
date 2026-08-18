@@ -1,7 +1,7 @@
-"""The NG profile (SPEC 3.2) -- additive extensions over a stock Harbor task.
+"""The ge profile (SPEC 3.2) -- additive extensions over a stock Harbor task.
 
-The governing constraint is that an NG task must remain runnable by plain
-`harbor run`. So the profile is never a different format: it is an `[ng]` table
+The governing constraint is that a ge task must remain runnable by plain
+`harbor run`. So the profile is never a different format: it is an `[ge]` table
 that vanilla Harbor ignores, plus optional sidecar files it never reads. This
 module writes and validates that table and nothing else.
 
@@ -67,7 +67,7 @@ def profile_block(
     separate_verifier: bool = True,
     no_network: bool = False,
 ) -> str:
-    """Render the NG profile additions for appending to a task.toml.
+    """Render the ge profile additions for appending to a task.toml.
 
     Two things are deliberately *not* set here, both learned by running a real
     task rather than reading the schema:
@@ -88,10 +88,10 @@ def profile_block(
     """
     lines = [
         "",
-        "# --- NG profile (SPEC 3.2) ---------------------------------------",
+        "# --- ge profile (SPEC 3.2) ---------------------------------------",
         "# Vanilla Harbor ignores this table, so the task stays runnable by",
         "# stock `harbor run`.",
-        "[ng]",
+        "[ge]",
         f'profile_version = "{PROFILE_VERSION}"',
         'review_state = "draft"',
         "",
@@ -128,14 +128,14 @@ def profile_block(
 
 
 def apply_profile(task_dir: Path, no_network: bool = False) -> bool:
-    """Append the NG profile to a scaffolded task. Returns False if already present.
+    """Append the ge profile to a scaffolded task. Returns False if already present.
 
-    Idempotent, because `ng task init` may be re-run over a partially created
+    Idempotent, because `ge task init` may be re-run over a partially created
     directory and appending the table twice produces invalid TOML.
     """
     path = task_dir / "task.toml"
     existing = path.read_text(encoding="utf-8")
-    if "[ng]" in existing:
+    if "[ge]" in existing:
         return False
 
     updated = existing.rstrip() + "\n" + profile_block(no_network=no_network)
@@ -147,7 +147,7 @@ def apply_profile(task_dir: Path, no_network: bool = False) -> bool:
         tomllib.loads(updated)
     except tomllib.TOMLDecodeError as exc:
         raise ValueError(
-            f"applying the NG profile would make {path} invalid TOML: {exc}"
+            f"applying the ge profile would make {path} invalid TOML: {exc}"
         ) from exc
 
     path.write_text(updated, "utf-8")
@@ -291,7 +291,7 @@ def check_canary(task_dir: Path) -> Finding:
 
 
 def check_profile(task_dir: Path) -> list[Finding]:
-    """Check the [ng] table and the verifier environment wiring."""
+    """Check the [ge] table and the verifier environment wiring."""
     try:
         config = load_task_toml(task_dir)
     except (FileNotFoundError, ValueError) as exc:
@@ -315,21 +315,21 @@ def check_profile(task_dir: Path) -> list[Finding]:
         )
     )
 
-    ng = config.get("ng")
-    if ng is None:
+    ge = config.get("ge")
+    if ge is None:
         findings.append(
-            Finding("[ng] profile", False, "missing -- run `ng task init` or add it")
+            Finding("[ge] profile", False, "missing -- run `ge task init` or add it")
         )
         return findings
 
-    found = ng.get("profile_version")
+    found = ge.get("profile_version")
     findings.append(
         Finding(
-            "[ng] profile",
+            "[ge] profile",
             found == PROFILE_VERSION,
             f'profile_version = "{found}"'
             if found
-            else "profile_version missing from [ng]",
+            else "profile_version missing from [ge]",
         )
     )
 

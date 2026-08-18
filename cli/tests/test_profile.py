@@ -1,6 +1,6 @@
-"""Tests for the NG profile and the validity-gate checks.
+"""Tests for the ge profile and the validity-gate checks.
 
-These cover the logic `ng` owns. The harbor and rewardkit subprocess paths are
+These cover the logic `ge` owns. The harbor and rewardkit subprocess paths are
 covered by running a real task end-to-end, not mocked here -- mocking a
 subprocess would only assert that we build the argv we think we build, which is
 exactly the assumption that was wrong three times while writing this.
@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from ng_cli import _profile
+from ge_cli import _profile
 
 
 @pytest.fixture
@@ -54,7 +54,7 @@ def test_applied_profile_is_valid_toml(task_dir):
     """The regression that mattered: appending [verifier] twice is invalid TOML."""
     assert _profile.apply_profile(task_dir) is True
     config = tomllib.loads((task_dir / "task.toml").read_text())
-    assert config["ng"]["profile_version"] == _profile.PROFILE_VERSION
+    assert config["ge"]["profile_version"] == _profile.PROFILE_VERSION
     assert "environment" in config["verifier"]
 
 
@@ -178,7 +178,7 @@ def test_shared_verifier_needs_neither_dockerfile_nor_artifacts(task_dir):
     """A shared verifier grades in the agent's container, so neither applies."""
     path = task_dir / "task.toml"
     path.write_text(
-        path.read_text() + f'\n[ng]\nprofile_version = "{_profile.PROFILE_VERSION}"\n'
+        path.read_text() + f'\n[ge]\nprofile_version = "{_profile.PROFILE_VERSION}"\n'
     )
     findings = _profile.check_profile(task_dir)
     assert _by_name(findings, "verifier image").ok

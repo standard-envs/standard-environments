@@ -1,25 +1,25 @@
 [project]
-name = "ng-cli"
+name = "ge-cli"
 version = "0.1.0"
-description = "The `ng` CLI: a thin wrapper over `harbor` that adds the NG profile, the validity gate, and platform I/O."
+description = "The `ge` CLI: a thin wrapper over `harbor` that adds the ge profile, the validity gate, and platform I/O."
 readme = "README.md"
 requires-python = ">=3.12"
 # Deliberately light. harbor and rewardkit are invoked as subprocesses, not
 # imported, so the CLI does not pin their dependency trees -- which is what
-# lets `ng` wrap whatever harbor the contributor already has installed.
+# lets `ge` wrap whatever harbor the contributor already has installed.
 dependencies = [
     "typer==0.27.1",
 ]
 
 [project.scripts]
-ng = "ng_cli.main:app"
+ge = "ge_cli.main:app"
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/ng_cli"]
+packages = ["src/ge_cli"]
 
 [dependency-groups]
 dev = [

@@ -24,7 +24,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <header className="flex h-[46px] shrink-0 items-center gap-3.5 border-b border-border bg-panel px-3.5">
         <Link href="/tasks" className="flex items-center gap-2 font-semibold tracking-[-0.01em]">
           <span className="h-4 w-4 rounded-[4px] bg-gradient-to-br from-accent to-accent-dim" />
-          ng
+          ge
         </Link>
 
         <nav className="flex items-center gap-0.5">
