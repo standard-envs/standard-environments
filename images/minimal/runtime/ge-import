@@ -1,0 +1,52 @@
+#!/bin/sh
+# Verb 5 of 5, optional (SPEC 5.3f): fetch a world from a URL rather than from
+# the bundle, for corpora too large to ship inline.
+#
+# Writes a sentinel the healthcheck gates on, so `stage` and `import` compose:
+# a task using both blocks the agent until the download has landed *and* been
+# moved into place. Failure writes a `failed` sentinel with the reason rather
+# than leaving the healthcheck to spin until Harbor's retry budget runs out.
+#
+# **Recorded honestly by the contract checker as present-but-unexercised.**
+# `ge-image-contract` verifies this verb exists and refuses to run without its
+# input, and does not certify that a download works -- exercising it needs a
+# network and a URL, which certification deliberately does not have. Apex's
+# equivalent is a good argument for the caution: `apex-import`'s own header says
+# it "runs in the background from apex-entrypoint", and `apex-entrypoint` in
+# 0.2.0 is `mkdir ... ; exec "$@"` and calls nothing. Certifying that verb by
+# `command -v` alone would certify a binary nothing invokes.
+set -u
+
+STATE=/var/lib/ge
+mkdir -p "$STATE"
+
+fail() {
+    echo "ge-import: $*" >&2
+    mkdir -p "$STATE"
+    printf '%s\n' "$*" >"$STATE/import.failed"
+    exit 1
+}
+
+URL="${GE_SOURCE_URL:-}"
+[ -n "$URL" ] || fail "GE_SOURCE_URL is required"
+
+DEST="${GE_IMPORT_DIR:-/app}"
+mkdir -p "$DEST" || fail "cannot create $DEST"
+
+rm -f "$STATE/import.ready" "$STATE/import.failed"
+
+ARCHIVE="$STATE/import.tar.gz"
+if command -v curl >/dev/null 2>&1; then
+    curl -fsSL --retry 3 -o "$ARCHIVE" "$URL" || fail "download failed: $URL"
+else
+    python3 -c 'import shutil,sys,urllib.request
+with urllib.request.urlopen(sys.argv[1]) as r, open(sys.argv[2], "wb") as f:
+    shutil.copyfileobj(r, f)' "$URL" "$ARCHIVE" || fail "download failed: $URL"
+fi
+
+[ -s "$ARCHIVE" ] || fail "downloaded an empty archive from $URL"
+tar xzf "$ARCHIVE" -C "$DEST" || fail "could not unpack $ARCHIVE into $DEST"
+rm -f "$ARCHIVE"
+
+touch "$STATE/import.ready"
+echo "imported $URL into $DEST"

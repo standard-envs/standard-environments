@@ -1,0 +1,67 @@
+#!/bin/sh
+# Verb 4 of 5 (SPEC 5.3f): snapshot the agent's world into one archive before
+# teardown. Runs as `[[verifier.collect]]`.
+#
+# One archive rather than an artifact list, because the file set is
+# task-dependent: most tasks answer in prose and touch nothing, the rest create
+# files whose names are not known until the agent runs.
+#
+# **Every line after the tar call exists because of a real defect in the image
+# this contract was derived from.** `apex-collect` ends with an `echo`, discards
+# tar's status, and sends tar's stderr to /dev/null, so given an unwritable
+# output path it prints "collected  to /nonexistent/dir/x.tgz" and **exits 0
+# having produced no file**. Verified against `apex-agents-env:0.2.0`. The
+# verifier downstream sees a successful collect and an empty artifact, and the
+# task grades empty with no error anywhere -- which is precisely the failure
+# mode SPEC 5.3f consequence 1 says must fail at review, mechanically.
+#
+# So this verb reports on its own output rather than on its own intentions:
+# tar's status is checked, the file must exist, and it must be non-empty and
+# listable. `ge-image-contract` asserts all of that from the outside, and fails
+# any image whose `collect` exits 0 without producing an artifact.
+set -u
+
+OUT="${GE_COLLECT_PATH:-/tmp/ge_final.tar.gz}"
+
+OUTDIR=$(dirname "$OUT")
+if [ ! -d "$OUTDIR" ]; then
+    echo "ge-collect: output directory does not exist: $OUTDIR" >&2
+    exit 1
+fi
+
+# An empty answer file keeps the archive shape identical across task types, so
+# the grader never has to special-case its absence.
+mkdir -p /app
+[ -f /app/answer.md ] || : >/app/answer.md
+
+# Members are relative to /, so the archive unpacks onto a container root. Only
+# paths that exist are named: `tar` fails the whole archive on a missing member.
+MEMBERS="app/answer.md"
+for root in $(ge-roots); do
+    rel=${root#/}
+    [ -e "$root" ] && MEMBERS="$MEMBERS $rel"
+done
+[ -d /var/lib/ge/pristine ] && MEMBERS="$MEMBERS var/lib/ge/pristine"
+# The trajectory travels inside the archive rather than as its own artifact:
+# some agents never write one, and a declared artifact that does not exist
+# fails collection outright.
+[ -f /logs/agent/trajectory.json ] && MEMBERS="$MEMBERS logs/agent/trajectory.json"
+
+cd /
+# shellcheck disable=SC2086 -- MEMBERS is a deliberately word-split path list.
+if ! tar czf "$OUT" $MEMBERS; then
+    echo "ge-collect: tar failed writing $OUT" >&2
+    exit 1
+fi
+
+if [ ! -s "$OUT" ]; then
+    echo "ge-collect: produced no archive at $OUT" >&2
+    exit 1
+fi
+
+if ! tar tzf "$OUT" >/dev/null 2>&1; then
+    echo "ge-collect: archive at $OUT is not readable" >&2
+    exit 1
+fi
+
+echo "collected $(wc -c <"$OUT" | tr -d ' ') bytes to $OUT"

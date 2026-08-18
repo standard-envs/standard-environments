@@ -1,0 +1,26 @@
+#!/bin/sh
+# Verb 1 of 5 (SPEC 5.3f): prepare mount points, then start.
+#
+# This is the container's ENTRYPOINT. Harbor overrides the container `command`
+# with a keepalive but never replaces the entrypoint, so this is the only hook
+# guaranteed to run before anything else -- which is why the directories the
+# other four verbs assume are created here and nowhere else.
+#
+# It must `exec` its arguments. A wrapper that forks and waits would put a shell
+# at PID 1 that does not forward signals, and the container would stop only on
+# the 10s kill timeout.
+set -eu
+
+# Base roots, plus whatever each installed MCP declares. Globbing
+# /opt/ge/mcp/*/roots rather than hardcoding a list is what makes this verb
+# independent of which MCP servers the image was composed with.
+for root in $(ge-roots); do
+    mkdir -p "$root"
+done
+mkdir -p /app /var/lib/ge
+
+# `exec "$@"` with no arguments is an error under `set -u`, and a base image
+# run interactively with no command should get a shell rather than a crash.
+[ "$#" -eq 0 ] && set -- /bin/sh
+
+exec "$@"

@@ -1,0 +1,66 @@
+#!/bin/sh
+# Verb 3 of 5 (SPEC 5.3f): launch one MCP server over stdio.
+#
+# Exists because Harbor's `[[environment.mcp_servers]]` entries carry only
+# `command` and `args` -- no `cwd`, no `env` (harbor.models.task.config.
+# MCPServerConfig) -- so something inside the image has to supply both, by name.
+#
+# **Dispatch is drop-in, not a case statement.** Apex's equivalent is one bash
+# `case` in a base layer carrying every server's package dir and environment,
+# so adding a twelfth MCP means editing a base-layer file and invalidating every
+# layer built on top of it. Here each MCP layer drops a directory into
+# /opt/ge/mcp and nothing in the base changes for any selection:
+#
+#   /opt/ge/mcp/<name>/run    executable; exec's the server, stdio in and out
+#   /opt/ge/mcp/<name>/env    optional KEY=value lines, sourced before exec
+#   /opt/ge/mcp/<name>/roots  optional; state roots stage and collect must cover
+#
+# `--list` prints the installed names. Advertising them is what lets the
+# contract checker probe each server rather than only the dispatcher, and what
+# lets the workbench generate `[[environment.mcp_servers]]` stanzas.
+set -eu
+
+ROOT=/opt/ge/mcp
+
+usage() {
+    echo "usage: ge-mcp <server_name> | ge-mcp --list" >&2
+}
+
+SERVER="${1:-}"
+
+case "$SERVER" in
+    "")
+        echo "ge-mcp: missing server name" >&2
+        usage
+        exit 2
+        ;;
+    --list)
+        # Zero installed servers is a legal answer, not an error: the contract
+        # must degrade to a base with no apps at all (SPEC 5.3f item 3).
+        for dir in "$ROOT"/*/; do
+            if [ -x "$dir/run" ]; then
+                basename "$dir"
+            fi
+        done
+        exit 0
+        ;;
+esac
+
+DIR="$ROOT/$SERVER"
+if [ ! -x "$DIR/run" ]; then
+    echo "ge-mcp: unknown server '$SERVER'" >&2
+    exit 2
+fi
+
+export MCP_TRANSPORT=stdio
+export GE_MCP_SERVER_NAME="$SERVER"
+
+# Sourced rather than parsed: an MCP's env file is part of its own layer and is
+# as trusted as its `run` script, which this shell is about to exec anyway.
+if [ -f "$DIR/env" ]; then
+    # shellcheck disable=SC1091
+    . "$DIR/env"
+fi
+
+cd "$DIR"
+exec ./run

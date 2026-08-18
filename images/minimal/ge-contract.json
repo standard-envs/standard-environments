@@ -1,0 +1,17 @@
+{
+  "contract_version": "1",
+  "image": "ge-minimal:0.1.0",
+  "verbs": {
+    "entrypoint": "/usr/local/bin/ge-entrypoint",
+    "stage": "/usr/local/bin/ge-stage",
+    "mcp": "/usr/local/bin/ge-mcp",
+    "collect": "/usr/local/bin/ge-collect",
+    "import": "/usr/local/bin/ge-import"
+  },
+  "mcp_servers": ["echo"],
+  "state_roots": ["/filesystem"],
+  "collect_path_env": "GE_COLLECT_PATH",
+  "collect_default_path": "/tmp/ge_final.tar.gz",
+  "stage_dir_env": "GE_STAGE_DIR",
+  "stage_expect_env": "GE_STAGE_EXPECT"
+}

@@ -1,0 +1,4 @@
+# Sourced by `ge-mcp` before exec'ing ./run. Harbor's mcp_servers entries carry
+# no `env` field, which is the entire reason this file exists.
+GE_ECHO_STATE_ROOT=/.ge_state/echo
+export GE_ECHO_STATE_ROOT

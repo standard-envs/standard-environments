@@ -1,0 +1,8 @@
+#!/bin/sh
+# Launch the echo MCP server. `ge-mcp echo` exec's this after sourcing ./env.
+#
+# `-u` matters: without unbuffered stdio the JSON-RPC reply sits in Python's
+# output buffer and the client sees a server that started and then said nothing,
+# which is indistinguishable from a deadlock.
+set -eu
+exec python3 -u "$(dirname "$0")/server.py"

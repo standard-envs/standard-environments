@@ -13,9 +13,12 @@ would invert an answer if implemented the obvious way.
 from __future__ import annotations
 
 import shutil
+from datetime import UTC, datetime
 
 import pytest
+from sqlalchemy.exc import DBAPIError, IntegrityError
 
+from ge_api.db.tables import EnvironmentImage
 from ge_api.services.images import (
     ResolvedImage,
     parse_reference,
@@ -117,3 +120,71 @@ async def test_an_unpushed_local_build_is_not_reported_as_portable() -> None:
     assert resolved.resolved_digest is not None
     assert resolved.resolved_digest.startswith("sha256:")
     assert resolved.resolved_on_host
+
+
+# --------------------------------------------------------------------------
+# the five-verb contract (SPEC 5.3f, D16)
+#
+# The behavioural half lives in `test_image_contract.py`. What belongs here is
+# the part that is about *this table*: an image row cannot claim certification
+# it does not have. Kept in the schema rather than in the service, so the rule
+# survives a backfill, a psql session, and a writer who never read
+# `image_contract.py`.
+# --------------------------------------------------------------------------
+
+
+async def test_an_image_with_a_failed_contract_check_is_not_certified(session) -> None:
+    """`contract_ok = false` is recordable, and is not certification.
+
+    Both halves matter, and they pull in opposite directions. Refusing to
+    record a failure would throw away the finding -- and the finding here is
+    real: `apex-agents-env:0.2.0`'s `collect` exits 0 having written nothing
+    when it cannot reach its declared path. Recording it as certified would be
+    the bug that certification exists to prevent.
+    """
+    image = EnvironmentImage(
+        reference="ge-broken:0.1.0",
+        repository="ge-broken",
+        tag="0.1.0",
+        contract_version="1",
+        contract_checked_at=datetime.now(UTC),
+        contract_ok=False,
+    )
+    session.add(image)
+    await session.flush()
+
+    assert image.contract_ok is False
+
+    # And no update can promote it without a check to point at.
+    savepoint = await session.begin_nested()
+    try:
+        image.contract_ok = True
+        image.contract_checked_at = None
+        image.contract_version = None
+        await session.flush()
+    except (IntegrityError, DBAPIError) as exc:
+        assert "certified_has_a_check_behind_it" in str(exc).lower()
+        await savepoint.rollback()
+    else:
+        await savepoint.rollback()
+        raise AssertionError("the database allowed a certified row with no check")
+
+
+async def test_an_image_nobody_has_checked_is_neither_certified_nor_failed(
+    session,
+) -> None:
+    """NULL is a third answer, and flattening it would be a claim we never made.
+
+    Every row the corpus ingest wrote is NULL here. Certification starts
+    containers and ingest resolves 480 references, so folding one into the
+    other would mean either a very slow import or an invented result.
+    """
+    image = EnvironmentImage(
+        reference="ge-unseen:0.1.0", repository="ge-unseen", tag="0.1.0"
+    )
+    session.add(image)
+    await session.flush()
+
+    assert image.contract_ok is None
+    assert image.contract_checked_at is None
+    assert image.contract_version is None

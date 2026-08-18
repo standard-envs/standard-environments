@@ -1,0 +1,4 @@
+# State roots this MCP owns. `ge-roots` unions these across every installed
+# server, which is how `ge-stage` and `ge-collect` stay independent of which
+# MCPs the image was composed with.
+/.ge_state/echo

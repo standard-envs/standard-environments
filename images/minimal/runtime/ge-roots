@@ -1,0 +1,31 @@
+#!/bin/sh
+# Print every state root this image is responsible for, one per line.
+#
+# Not one of the five contract verbs -- an internal helper the other four share,
+# and the single reason `stage` and `collect` do not have to know which MCP
+# servers the image was composed with. Apex's equivalents hardcode
+# `/filesystem` and `/.apps_data` in both scripts, so adding an MCP with a new
+# state root there silently produces tasks that grade against a snapshot
+# missing that MCP's data.
+#
+# Two sources, unioned and de-duplicated:
+#   /etc/ge-roots             base roots the image always has
+#   /opt/ge/mcp/<name>/roots  one line per root, dropped in by that MCP's layer
+set -u
+
+collect() {
+    [ -f /etc/ge-roots ] && cat /etc/ge-roots
+    for roots in /opt/ge/mcp/*/roots; do
+        [ -f "$roots" ] && cat "$roots"
+    done
+    return 0
+}
+
+# Absolute paths only, comments and trailing whitespace stripped. `grep` exiting
+# 1 on an image with no roots at all is success here, not failure -- that is the
+# empty base, which the contract is required to degrade to (SPEC 5.3f item 3).
+collect 2>/dev/null \
+    | sed -e 's/#.*//' -e 's/[[:space:]]*$//' \
+    | grep '^/' \
+    | sort -u \
+    || true

@@ -1,0 +1,75 @@
+#!/bin/sh
+# Verb 2 of 5 (SPEC 5.3f): move the task's uploaded world into the app trees,
+# then report ready. Runs as `[environment.healthcheck]`.
+#
+# **This verb is a barrier, and that is the whole point of it.** Harbor polls
+# the healthcheck after container start and before agent setup, so a non-zero
+# exit here holds the agent back. An image whose `stage` returns 0 immediately
+# lets the agent begin against a half-populated world, which produces a task
+# that fails intermittently and for no visible reason.
+#
+# Idempotent, because a healthcheck is polled: exits 0 once staged, and keeps
+# exiting non-zero while the upload is still incomplete.
+#
+# **Why the expectation is explicit.** Apex's stage infers "nothing to do" from
+# "no upload directory", which cannot distinguish an upload that has not landed
+# yet from a task that has no world at all -- so a task with no world data
+# fails its healthcheck forever. `GE_STAGE_EXPECT` is written into `task.toml`
+# by the generator when the bundle's `environment/` is non-empty, which keeps
+# the barrier real *and* lets the contract degrade to a task that stages
+# nothing.
+set -u
+
+STATE=/var/lib/ge
+STAGE="${GE_STAGE_DIR:-/app}"
+LOG="$STATE/stage.log"
+mkdir -p "$STATE"
+
+log() { echo "[ge-stage $(date -u +%H:%M:%S)] $*" >>"$LOG"; }
+
+# Already staged. Must stay cheap: the healthcheck calls this repeatedly.
+[ -f "$STATE/ready" ] && exit 0
+
+ROOTS=$(ge-roots)
+
+# Has anything landed? The uploaded tree carries one subdirectory per state
+# root, named by that root's basename -- `/filesystem` arrives as
+# `$STAGE/filesystem`, exactly as Harbor's upload of `environment/` delivers it.
+staged_any=0
+for root in $ROOTS; do
+    [ -d "$STAGE/$(basename "$root")" ] && staged_any=1
+done
+
+if [ "$staged_any" -eq 0 ]; then
+    if [ "${GE_STAGE_EXPECT:-0}" = "1" ]; then
+        # The task declares a world and it is not here yet. Hold the agent.
+        log "waiting for world upload in $STAGE"
+        exit 1
+    fi
+    # No world declared and none present: staging is complete by definition.
+    log "no world expected; nothing to stage"
+    touch "$STATE/ready"
+    exit 0
+fi
+
+log "staging world from $STAGE"
+for root in $ROOTS; do
+    src="$STAGE/$(basename "$root")"
+    [ -d "$src" ] || continue
+    mkdir -p "$root"
+    cp -a "$src/." "$root/" || { log "failed to stage $root"; exit 1; }
+    rm -rf "$src"
+    log "staged $root"
+done
+
+# Pristine baseline, for debugging and for shared-verifier fallback. Note the
+# trust boundary: this lives inside the container the agent controls, so it is
+# fine for computing what changed and is not a tamper-proof channel.
+mkdir -p "$STATE/pristine"
+for root in $ROOTS; do
+    [ -d "$root" ] && cp -a "$root" "$STATE/pristine/" 2>/dev/null
+done
+chmod -R a-w "$STATE/pristine" 2>/dev/null
+
+touch "$STATE/ready"
+exit 0

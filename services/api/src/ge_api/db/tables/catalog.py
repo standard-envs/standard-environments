@@ -35,6 +35,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from ge_api.db.base import Base, Timestamp, created_at, digest_check, pg_enum
 from ge_core.models.catalog import (
     ComponentKind,
+    ContractVerbStatus,
     ImageDigestSource,
     McpTransport,
     SecurityReviewState,
@@ -374,6 +375,17 @@ class EnvironmentImage(Base):
         sa.CheckConstraint(
             "size_bytes IS NULL OR size_bytes >= 0", name="size_non_negative"
         ),
+        # An image cannot be recorded as certified without a check behind it
+        # (SPEC 5.3f, D16). In the database rather than in the service, because
+        # the value of this rule is that it holds against a backfill, a psql
+        # session, and a future writer that has not read `image_contract.py`.
+        # NULL stays legal and means "never checked", which is what every row
+        # written before certification existed honestly is.
+        sa.CheckConstraint(
+            "contract_ok IS NOT TRUE "
+            "OR (contract_checked_at IS NOT NULL AND contract_version IS NOT NULL)",
+            name="certified_has_a_check_behind_it",
+        ),
     )
 
     image_id: Mapped[UUID] = mapped_column(
@@ -420,6 +432,26 @@ class EnvironmentImage(Base):
     resolution_error: Mapped[str | None] = mapped_column(sa.Text)
     resolved_at: Mapped[datetime] = created_at()
 
+    # --- the five-verb contract (SPEC 5.3f, D16) --------------------------
+    # The columns above answer "which bytes is this"; these answer "can it run
+    # a task". Nothing else here says anything about capability, which is how
+    # an image missing `collect` could have been indexed, exported, and run
+    # before anyone noticed that every task against it graded empty.
+    #
+    # All three are nullable and every pre-existing row stays uncertified. A
+    # backfill would have had to invent a result it never measured, and the
+    # ingest path deliberately does not certify: resolution runs over 480
+    # tasks and certification starts containers.
+    #: Which revision of the contract was checked. Stored rather than assumed,
+    #: so a row certified under version 1 does not silently read as certified
+    #: under version 2 once a sixth verb exists.
+    contract_version: Mapped[str | None] = mapped_column(sa.Text)
+    contract_checked_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    #: NULL means never checked, which is not the same as failed and must not
+    #: be flattened into one. Per-verb detail lives in
+    #: `environment_image_contract_checks`.
+    contract_ok: Mapped[bool | None] = mapped_column(sa.Boolean, index=True)
+
 
 class TaskEnvironmentImage(Base):
     """Which images a task version needs in order to run.
@@ -453,3 +485,49 @@ class TaskEnvironmentImage(Base):
     #: third phase, and a migration to record one is a poor trade against a
     #: string this table never branches on.
     role: Mapped[str] = mapped_column(sa.Text, primary_key=True, server_default="agent")
+
+
+class EnvironmentImageContractCheck(Base):
+    """One verb's result from the most recent contract check of one image.
+
+    A child table rather than a jsonb blob, per category B: `verb` and `status`
+    are both queried from this direction -- "which images fail `collect`" is the
+    review question this table exists to answer, and it is a `WHERE`, not a
+    `->>`.
+
+    **Latest run only, by construction.** The primary key is `(image_id, verb)`,
+    so re-checking an image replaces its rows instead of accumulating them.
+    History would need a `check_run_id` and a different uniqueness rule, and
+    nothing asks how an image did last month; what a reviewer asks is whether it
+    is certified now. That is a deliberate trade and the migration says so.
+
+    **Why `detail` is text and not structured.** The most valuable thing this
+    table has ever held is a sentence: *"SILENT FAILURE: exited 0 having written
+    nothing to an unwritable declared path."* Structuring that into codes would
+    have meant enumerating failure modes before finding them, and the one that
+    mattered was not on anybody's list.
+    """
+
+    __tablename__ = "environment_image_contract_checks"
+    __table_args__ = (
+        sa.Index("ix_environment_image_contract_checks_verb_status", "verb", "status"),
+    )
+
+    image_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("environment_images.image_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    #: `entrypoint` | `stage` | `mcp` | `collect` | `import`. Text rather than an
+    #: enum: the verb set is the contract, and a sixth verb should be a version
+    #: bump and a new row, not a type migration in the middle of a release.
+    verb: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    status: Mapped[ContractVerbStatus] = mapped_column(
+        pg_enum(ContractVerbStatus, "contract_verb_status"), nullable=False
+    )
+    #: Where the executable was found. Recorded because SPEC 5.3f renames the
+    #: verbs per image family and every `task.toml` names them by absolute path,
+    #: so this column is what a `task.toml` generator reads.
+    verb_path: Mapped[str | None] = mapped_column(sa.Text)
+    detail: Mapped[str | None] = mapped_column(sa.Text)
+    checked_at: Mapped[datetime] = created_at()
