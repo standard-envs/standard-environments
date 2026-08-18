@@ -40,6 +40,7 @@ way to tell why.
 from __future__ import annotations
 
 import base64
+import re
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -60,6 +61,7 @@ __all__ = [
     "conflicting_variables",
     "credential_source_for",
     "env_for",
+    "is_sensitive_environment_name",
     "health_of",
 ]
 
@@ -347,6 +349,25 @@ PROVIDER_ENV_SURFACE: frozenset[str] = frozenset(
         "GEMINI_API_KEY",
     }
 )
+
+#: Names that make an otherwise opaque value credential material by context.
+#:
+#: `job_env` is intentionally broader than the LLM provider surface because a
+#: worker host carries other credentials too: cloud keys, GitHub tokens,
+#: database URLs, and SSH agent sockets. Token boundaries avoid false positives
+#: such as `AUTHORS`, while still refusing `SSH_AUTH_SOCK` and
+#: `AWS_SECRET_ACCESS_KEY`. `DATABASE_URL` is named separately because a DSN's
+#: password is commonly embedded even when the value has no token-like shape.
+_SENSITIVE_ENV_NAME_RE = re.compile(
+    r"(?:^|_)(?:KEY|SECRET|TOKEN|PASSWORD|CREDENTIAL|AUTH)(?:_|$)"
+    r"|(?:^|_)DATABASE_URL(?:_|$)",
+    re.IGNORECASE,
+)
+
+
+def is_sensitive_environment_name(name: str) -> bool:
+    """Whether *name* belongs in the vault rather than non-secret job env."""
+    return name in PROVIDER_ENV_SURFACE or bool(_SENSITIVE_ENV_NAME_RE.search(name))
 
 
 def env_for(

@@ -40,8 +40,9 @@ from uuid import UUID
 
 import yaml
 
-from ge_core.models.credential import PROVIDER_ENV_SURFACE
+from ge_core.models.credential import is_sensitive_environment_name
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
+from ge_core.scrubber import credential_shape_in
 
 _HANDLE_FILE = "handle.json"
 _CONFIG_FILE = "job.yaml"
@@ -49,6 +50,20 @@ _EXIT_CODE_FILE = "exit_code"
 _LOG_FILE = "harbor.log"
 _JOBS_SUBDIR = "jobs"
 _SECRETS_SUBDIR = "secrets"
+
+#: The complete ambient host environment Harbor may inherit.
+#:
+#: `PATH` is required twice: the shell resolves the configured `harbor` binary
+#: when it is a command name, and Harbor resolves `docker` plus its local helper
+#: processes. No other host value is required for the local Docker provider.
+#: In particular HOME/config/cache paths, Docker credential paths, cloud
+#: settings, database DSNs, SSH agents, CI tokens, and provider variables are
+#: absent unless an authorized later layer deliberately supplies them.
+INHERITED_ENV_ALLOWLIST: frozenset[str] = frozenset({"PATH"})
+
+
+class UnsafeJobEnvironment(ValueError):
+    """An explicit per-job entry that must travel through the vault instead."""
 
 
 class LocalHarborRunner:
@@ -90,38 +105,46 @@ class LocalHarborRunner:
     def _child_env(self, spec: JobSpec, job_dir: Path | None = None) -> dict[str, str]:
         """The environment `harbor run` inherits, in four ordered layers.
 
-            1. our own environment, MINUS every provider variable
-            2. spec.extra_env       -- per-job overrides the caller chose
+            1. the named runtime allowlist from our own environment
+            2. spec.extra_env       -- validated non-secret per-job values
             3. spec.litellm_key     -- the platform virtual key (D10)
             4. spec.credential      -- the submitter's BYO credential (5.3c)
 
-        **Layer 1 subtracts, and that subtraction is the whole vault.** Harbor's
-        agents read the ambient environment, so anything a provider variable is
-        set to in the process that runs the worker is a credential the run will
-        use. An operator with `ANTHROPIC_API_KEY` exported, or a machine where
-        `CODEX_FORCE_AUTH_JSON=1` points Harbor at `~/.codex/auth.json`, hands
-        every job on that host the operator's own subscription -- while
-        `credential_source` records `platform` or `unknown`, because nothing
-        about our bookkeeping noticed. Unsetting only what the *selected*
-        credential names closes that for BYO runs and leaves it wide open for
-        the default case, which is every user who has stored nothing.
+        **Layer 1 is an allowlist, not inherited-host-minus-a-denylist.** Harbor
+        resolves `${VAR}` in contributor-controlled agent/MCP, verifier, and
+        solution environment stanzas directly from this process environment.
+        A denylist protects only names somebody remembered; an allowlist makes
+        AWS, GitHub, database, SSH-agent, platform, and provider secrets absent
+        by default. Harbor then reports a missing interpolation by variable
+        name and exits before task execution, without ever receiving its value.
 
-        So `PROVIDER_ENV_SURFACE` -- the declared set of every variable any
-        credential mapping touches -- is removed wholesale before anything is
-        layered back on. After that the only way a provider variable reaches a
-        child is `extra_env` (a deliberate per-job override), the platform
-        virtual key, or the vault. That is what makes "the vault is the only
-        path a run reads a credential through" true rather than aspirational.
+        `extra_env` is the intentional non-secret channel persisted as
+        `job_env`. The API validates names and values, and this last boundary
+        independently refuses credential-bearing names so direct `JobSpec`
+        construction cannot bypass the vault. Provider variables therefore
+        enter only through layers 3 and 4.
 
         The order of what follows is then the ordinary rule: the credential
         goes last and its `unset` list runs after that, so a subscription run
         cannot carry an API key that some earlier layer set.
         """
         env = {
-            name: value
-            for name, value in os.environ.items()
-            if name not in PROVIDER_ENV_SURFACE
+            name: os.environ[name]
+            for name in INHERITED_ENV_ALLOWLIST
+            if name in os.environ
         }
+        refused = sorted(
+            name
+            for name, value in spec.extra_env.items()
+            if is_sensitive_environment_name(name)
+            or credential_shape_in(value) is not None
+        )
+        if refused:
+            names = ", ".join(refused)
+            raise UnsafeJobEnvironment(
+                f"job environment contains credential-bearing entries: {names}; "
+                "register credentials in the vault instead"
+            )
         env.update(spec.extra_env)
         if spec.litellm_key:
             # Model traffic routes through the proxy under a per-run virtual

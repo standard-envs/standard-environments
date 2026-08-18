@@ -69,6 +69,9 @@ class JobSpec(BaseModel):
     environment: str = "docker"  # "docker" locally, "gke" in cloud (D12)
     submitted_by: str | None = None
     litellm_key: str | None = None  # per-run virtual key for attribution (D10)
+    #: Explicit non-secret per-job values (persisted as `job_env`). The API and
+    #: runner both reject credential-bearing names and token-shaped values;
+    #: credentials have dedicated platform/vault layers below.
     extra_env: dict[str, str] = Field(default_factory=dict)
     #: The submitter's BYO credential, resolved to environment (SPEC 5.3c,
     #: R14/R24). `None` means the run is platform-metered and `litellm_key`

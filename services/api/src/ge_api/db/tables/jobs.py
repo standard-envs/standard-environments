@@ -49,10 +49,11 @@ class JobEnv(Base):
     `extra_env` existed and nothing populated it from the queue, so a job could
     carry a judge credential and still not say what to use it for.
 
-    **The CHECK constraint is the point.** Refusing every name in
-    `PROVIDER_ENV_SURFACE` at the database means a raw INSERT that bypasses the
-    application still cannot put a credential here. Application-level
-    validation would have been a promise; this is a property.
+    The CHECK refuses every known LLM-provider name at rest. Application
+    validation is intentionally broader (cloud/GitHub/DB/SSH credential names
+    too), and the runner repeats that broader rule before process launch. A
+    raw insert can therefore create a bad queue row but cannot turn it into an
+    environment visible to Harbor.
     """
 
     __tablename__ = "job_env"

@@ -224,8 +224,9 @@ class JobService:
             environment=job.environment,
             submitted_by=job.submitted_by,
             litellm_key=job.litellm_key,
-            # Non-secret selectors like `REWARDKIT_JUDGE`. The database refuses
-            # a credential name here, so this channel cannot smuggle one.
+            # Non-secret selectors like `REWARDKIT_JUDGE`. Submission validates
+            # names and values, and the runner repeats the check at the process
+            # boundary so even a raw queue insert cannot smuggle a credential.
             extra_env={row.name: row.value for row in job.env},
             credential=credential,
         )

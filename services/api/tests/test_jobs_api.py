@@ -95,6 +95,52 @@ async def test_a_submitted_job_is_queued_and_answerable(
     assert read_back.json()["job_id"] == body["job_id"]
 
 
+async def test_explicit_non_secret_environment_is_preserved(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """An intentional selector uses job_env, not the worker's ambient env."""
+    from ge_api.db.tables import JobEnv
+
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["nop"],
+            "estimated_usd": 0.0,
+            "env": {"REWARDKIT_JUDGE": "codex"},
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    job_id = response.json()["job_id"]
+    row = await session.get(JobEnv, (job_id, "REWARDKIT_JUDGE"))
+    assert row is not None
+    assert row.value == "codex"
+
+
+async def test_secret_named_environment_is_refused_without_echoing_its_value(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """Intentional job_env is non-secret configuration, never a second vault."""
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    value = "short-opaque-password"
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["nop"],
+            "env": {"AWS_SECRET_ACCESS_KEY": value},
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert "AWS_SECRET_ACCESS_KEY" in response.json()["detail"]
+    assert value not in response.text
+
+
 async def test_a_job_over_the_ceiling_is_refused_with_402(
     client, api_app, session, users, task, tmp_path
 ) -> None:

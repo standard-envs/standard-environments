@@ -80,27 +80,15 @@ async def create_job(
     run writes a verdict onto someone else's task, and this writes trials that
     belong to the person who asked for them.
 
-    **That rule rests on an assumption about the runner, and the assumption is
-    currently false.** This docstring used to justify it as "running a task
-    they can already download costs them their own ceiling and nobody else's",
-    which is wrong, and wrong in the direction that matters: a run also hands
-    the task's own `task.toml` a read of the *worker host's* environment.
-    Verified chain -- `POST /bundles` is open to any contributor and validates
-    no `[verifier.env]` key; `LocalHarborRunner._child_env` passes `os.environ`
-    minus the twelve names in `PROVIDER_ENV_SURFACE`; Harbor's
-    `resolve_env_vars` then copies whatever `${VAR}` the task names out of that
-    environment, raising only when the variable is *absent*. So a bundle
-    declaring `X = "${AWS_SECRET_ACCESS_KEY}"` resolves and leaves in an
-    artifact, at exit 0. `AWS_SECRET_ACCESS_KEY`, `GITHUB_TOKEN` and
-    `GE_API_DATABASE_URL` are all outside `PROVIDER_ENV_SURFACE`, which is a
-    provider denylist rather than an allowlist.
-
-    Until `_child_env` takes an allowlist, "may run it" means "may read this
-    host's environment through a task.toml someone else wrote". The fix belongs
-    in the runner, not here -- narrowing this route to author-or-admin would
-    only mean the *author* exfiltrates, which is the easier attack anyway. It
-    is recorded as deferred finding 10 in `.notes/tickets/015-apex-task-end-to-end.md`;
-    when it lands, delete this paragraph rather than the rule it qualifies.
+    The runner is the security boundary behind that rule (ticket 022). Harbor
+    receives a named runtime allowlist, then validated non-secret `job_env`,
+    then only the platform/vault credential layers. A contributor-controlled
+    `${VAR}` therefore cannot read AWS, GitHub, database, SSH-agent, or provider
+    state exported by the worker host; a required absent name fails Harbor's
+    preflight before task execution. Narrowing this route to author-or-admin
+    would not provide that property -- the author is the easiest exfiltration
+    path -- so the boundary remains at process launch where every task phase
+    shares it.
 
     Nothing is launched here. The worker claims the row, materialises the
     bundle, and starts Harbor -- see `ge_worker.service.claim_and_launch`.

@@ -12,6 +12,8 @@ import asyncio
 import json
 import os
 import stat
+import sys
+import textwrap
 from pathlib import Path
 from uuid import uuid4
 
@@ -286,7 +288,7 @@ def test_a_platform_run_inherits_no_provider_credential(
 
     Unsetting only what the *selected* credential names closes this for BYO
     runs and leaves it open for every user who has stored nothing, which is
-    most of them. So the whole declared surface is stripped from layer 1.
+    most of them. The inherited layer is now a positive runtime allowlist.
     """
     for name in PROVIDER_ENV_SURFACE:
         monkeypatch.setenv(name, f"operator-value-for-{name}")
@@ -296,26 +298,166 @@ def test_a_platform_run_inherits_no_provider_credential(
     env = runner._child_env(_spec())
 
     assert [name for name in PROVIDER_ENV_SURFACE if name in env] == []
-    # Everything Harbor actually needs survives; this is a subtraction of one
-    # declared set, not a scrubbed environment.
+    # The one host value Harbor needs to resolve its own executable and helpers
+    # survives; every provider value is absent.
     assert env["PATH"] == "/usr/bin"
 
 
-def test_extra_env_can_still_set_a_provider_variable(
+def test_host_secrets_are_not_inherited_by_harbor(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Stripping layer 1 must not remove the deliberate per-job override.
+    """The inherited layer is an allowlist, not a growing denylist."""
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "aws-host-secret-never-for-a-task")
+    monkeypatch.setenv("GITHUB_TOKEN", "github-host-token-never-for-a-task")
+    monkeypatch.setenv(
+        "GE_API_DATABASE_URL", "postgresql://ge:database-password@localhost/ge"
+    )
+    monkeypatch.setenv("SSH_AUTH_SOCK", "/private/tmp/operator-agent.sock")
+    for name in PROVIDER_ENV_SURFACE:
+        monkeypatch.setenv(name, f"operator-provider-value-for-{name}")
 
-    `extra_env` is a caller's explicit choice for one job; the inherited
-    environment is an accident of whichever machine the worker runs on. Only
-    the second is a hazard, and only the second is removed.
-    """
+    env = LocalHarborRunner(tmp_path, harbor_bin="true")._child_env(_spec())
+
+    assert env == {"PATH": "/usr/bin:/bin"}
+
+
+def test_explicit_safe_job_env_still_reaches_harbor(tmp_path: Path) -> None:
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+
+    env = runner._child_env(
+        _spec(extra_env={"REWARDKIT_JUDGE": "codex", "AUTHORS": "Ada"})
+    )
+
+    assert env["REWARDKIT_JUDGE"] == "codex"
+    assert env["AUTHORS"] == "Ada"  # `AUTH` must be an underscore-delimited token.
+
+
+def test_extra_env_cannot_bypass_the_vault_with_a_provider_variable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only the platform-key and vault layers may introduce credentials."""
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-inherited")
     runner = LocalHarborRunner(tmp_path, harbor_bin="true")
 
-    env = runner._child_env(_spec(extra_env={"ANTHROPIC_API_KEY": "sk-ant-chosen"}))
+    with pytest.raises(ValueError, match="ANTHROPIC_API_KEY") as excinfo:
+        runner._child_env(
+            _spec(extra_env={"ANTHROPIC_API_KEY": "sk-ant-chosen-secret"})
+        )
 
-    assert env["ANTHROPIC_API_KEY"] == "sk-ant-chosen"
+    assert "sk-ant-chosen-secret" not in str(excinfo.value)
+
+
+def test_extra_env_cannot_smuggle_a_credential_under_a_safe_name(
+    tmp_path: Path,
+) -> None:
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+    value = "sk-ant-api03-" + "Zq7Wm2p" * 8
+
+    with pytest.raises(ValueError, match="HARMLESS_SELECTOR") as excinfo:
+        runner._child_env(_spec(extra_env={"HARMLESS_SELECTOR": value}))
+
+    assert value not in str(excinfo.value)
+
+
+def _write_interpolation_probe(tmp_path: Path) -> tuple[Path, Path]:
+    """A Harbor stand-in for its preflight-then-execute environment contract."""
+    marker = tmp_path / "task-executed"
+    script = tmp_path / "interpolation-probe.py"
+    script.write_text(
+        textwrap.dedent(
+            f"""\
+            import os
+            import pathlib
+            import re
+            import sys
+            import tomllib
+            import yaml
+
+            config = yaml.safe_load(pathlib.Path("job.yaml").read_text())
+            task_root = pathlib.Path(config["tasks"][0]["path"])
+            task = tomllib.loads((task_root / "task.toml").read_text())
+            values = [
+                *task["environment"]["env"].values(),
+                *task["verifier"]["env"].values(),
+            ]
+            required = [
+                match.group(1)
+                for value in values
+                if (match := re.fullmatch(r"\\$\\{{([^}}:]+)\\}}", value))
+            ]
+            missing = [name for name in required if name not in os.environ]
+            if missing:
+                message = "Missing environment variables: " + ", ".join(missing)
+                print(message, file=sys.stderr)
+                raise SystemExit(1)
+
+            pathlib.Path({str(marker)!r}).write_text(
+                "\\n".join(os.environ[name] for name in required)
+            )
+            """
+        )
+    )
+    binary = tmp_path / "harbor-probe"
+    binary.write_text(f'#!/bin/sh\nexec {sys.executable} {script} "$@"\n')
+    binary.chmod(0o755)
+    return binary, marker
+
+
+async def test_a_bundle_cannot_resolve_an_ambient_host_secret(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Agent, verifier, and MCP interpolation all see the same safe boundary."""
+    secrets = {
+        "AWS_SECRET_ACCESS_KEY": "aws-secret-value-must-not-reach-agent",
+        "GITHUB_TOKEN": "github-secret-value-must-not-reach-verifier",
+        "GE_API_DATABASE_URL": "postgresql://ge:secret@localhost/platform",
+    }
+    for name, value in secrets.items():
+        monkeypatch.setenv(name, value)
+
+    # `[environment.env]` feeds the agent container and its stdio MCP servers;
+    # `[verifier.env]` feeds grading. The probe models Harbor's real preflight:
+    # resolve the referenced host names, or exit before task execution.
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    (bundle / "task.toml").write_text(
+        """schema_version = "1.4"
+
+[task]
+name = "ge/env-probe"
+version = "1.0.0"
+description = "Environment boundary probe"
+authors = []
+keywords = []
+
+[metadata]
+
+[environment]
+mcp_servers = [{ name = "probe", transport = "stdio", command = "true" }]
+
+[environment.env]
+AGENT_SECRET = "${AWS_SECRET_ACCESS_KEY}"
+MCP_SECRET = "${GE_API_DATABASE_URL}"
+
+[verifier]
+
+[verifier.env]
+VERIFIER_SECRET = "${GITHUB_TOKEN}"
+"""
+    )
+    harbor, marker = _write_interpolation_probe(tmp_path)
+    runner = LocalHarborRunner(tmp_path / "runs", harbor_bin=str(harbor))
+    spec = _spec(harbor_job_config={"tasks": [{"path": str(bundle)}]})
+
+    handle = await _await_terminal(runner, await runner.submit(spec))
+
+    assert handle.status is RunStatus.FAILED
+    assert not marker.exists(), "the task ran with ambient host secrets"
+    log = (runner.job_dir(spec.job_id) / "harbor.log").read_text()
+    for name, value in secrets.items():
+        assert name in log
+        assert value not in log
 
 
 def test_credential_material_never_prints_its_values() -> None:

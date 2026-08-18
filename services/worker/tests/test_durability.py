@@ -1042,7 +1042,7 @@ async def test_revoking_mid_run_does_not_unmask_the_artifacts(
 
 
 async def test_the_launch_environment_carries_both_roles_and_the_selector(
-    session, users, worker_settings, tmp_path
+    session, users, worker_settings, tmp_path, monkeypatch
 ) -> None:
     """End to end, what 015's failing oracle rung needed and did not get.
 
@@ -1057,6 +1057,11 @@ async def test_the_launch_environment_carries_both_roles_and_the_selector(
 
     token = "sk-ant-oat01-" + "A9x_Kd3" * 8
     blob = '{"auth_mode": "chatgpt", "tokens": {"access_token": "abcdefghij"}}'
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "ambient-aws-secret")
+    monkeypatch.setenv("GITHUB_TOKEN", "ambient-github-secret")
+    monkeypatch.setenv(
+        "GE_API_DATABASE_URL", "postgresql://ge:ambient-password@localhost/ge"
+    )
     store_ = LocalFileSecretStore(tmp_path / "secrets")
     agent = await register_credential(
         session,
@@ -1109,6 +1114,10 @@ async def test_the_launch_environment_carries_both_roles_and_the_selector(
     assert Path(env["CODEX_AUTH_JSON_PATH"]).read_text() == blob
     # And the selector that says which judge to run with it.
     assert env["REWARDKIT_JUDGE"] == "codex"
+    # Nothing else from the worker host crosses the same process boundary.
+    assert "AWS_SECRET_ACCESS_KEY" not in env
+    assert "GITHUB_TOKEN" not in env
+    assert "GE_API_DATABASE_URL" not in env
 
 
 async def test_a_job_naming_only_a_judge_still_resolves_it(

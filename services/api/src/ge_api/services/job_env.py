@@ -14,9 +14,12 @@ what to use it for.
 **What it must never become.** A place to put a credential.
 
 Two checks, because the first one alone was a hole with a lock on the door.
-The *name* check refuses `ANTHROPIC_API_KEY` and its eleven siblings, and the
-database refuses the same list with a CHECK constraint so a raw INSERT cannot
-bypass it. But `{"MY_JUDGE_TOKEN": "<a whole auth.json>"}` passes both while
+The *name* check refuses credential-bearing names broadly: provider variables,
+cloud/GitHub tokens, database URLs, SSH auth sockets, and the same suffixes for
+providers we have not catalogued. The database independently refuses the known
+LLM provider surface, while the runner repeats this broader check at the final
+process boundary so a raw INSERT cannot turn into execution. But
+`{"HARMLESS_NAME": "<a whole auth.json>"}` passes a name check while
 storing plaintext in `job_env.value`, where it survives in `pg_dump`, in a
 replica, and in anything that read the queue for debugging -- which is verbatim
 the argument `JobSubmission.credentials` uses to justify storing an id.
@@ -36,7 +39,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from ge_api.db.tables import JobEnv
-from ge_core.models.credential import PROVIDER_ENV_SURFACE
+from ge_core.models.credential import is_sensitive_environment_name
 from ge_core.scrubber import credential_shape_in
 
 __all__ = ["JobEnvRefused", "build_job_env"]
@@ -64,11 +67,6 @@ def build_job_env(env: Mapping[str, str] | None) -> list[JobEnv]:
     """
     rows: list[JobEnv] = []
     for name, value in (env or {}).items():
-        if name in PROVIDER_ENV_SURFACE:
-            raise JobEnvRefused(
-                f"{name} is a credential variable and cannot be set through the "
-                "job environment; register it in the vault instead"
-            )
         shape = credential_shape_in(value)
         if shape is not None:
             # The name says selector and the value says token. Refused by shape
@@ -78,6 +76,11 @@ def build_job_env(env: Mapping[str, str] | None) -> list[JobEnv]:
                 f"the value of {name} looks like a credential ({shape}) and "
                 "cannot be set through the job environment; register it in the "
                 "vault instead"
+            )
+        if is_sensitive_environment_name(name):
+            raise JobEnvRefused(
+                f"{name} is credential-bearing and cannot be set through the "
+                "job environment; register it in the vault instead"
             )
         rows.append(JobEnv(name=name, value=value))
     return rows
