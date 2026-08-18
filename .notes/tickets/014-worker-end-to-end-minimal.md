@@ -447,3 +447,40 @@ inherited variable away from billing an API key while the run records
 list. This is the same mechanism with a wider blast radius, so it is a change of
 *set* rather than of design — `PROVIDER_ENV_SURFACE` subtracted becomes an
 allowlist kept.
+
+## Known gap: the launch path is the last mile for per-job env and credentials
+
+Raised by 015 as structural, and by the time it was checked, 101 had already
+landed the schema for both halves. What has *not* landed is the consumer, and
+the consumer is `JobService.claim_and_launch` — 014's file. Recorded here
+because that is where the next person will look, and because a column with no
+reader is the failure its own docstring complains about, moved up one layer.
+
+**What exists (101):**
+
+* `job_env` rows via `JobSubmission.env`, with a database `CHECK` refusing every
+  name in `PROVIDER_ENV_SURFACE`. Rows rather than a jsonb blob, and the
+  constraint is a property rather than an application promise.
+* `job_credentials` rows via `JobSubmission.credentials`, plus
+  `credential_for(role)` — because an apex trial needs **two** credentials at
+  once: the agent authenticates to one provider and the verifier's judge to
+  another (R24).
+
+**What does not:** `claim_and_launch` builds its `JobSpec` with a single
+`credential` resolved from `job.credential_id`, and never populates
+`JobSpec.extra_env`. So a job can carry a judge credential and still not say
+what to use it for — `REWARDKIT_JUDGE=codex` is a selector, not a secret, and
+has no channel to the runner.
+
+**Two things the fix needs, and only one of them is 014's.** Wiring
+`job.env` into `JobSpec.extra_env` is local to `claim_and_launch`. Per-role
+credentials are not: `JobSpec.credential` is **singular**, so carrying two means
+changing a `ge-core` port, which is 101's layer. Whoever takes it should do the
+port first; doing the launch path first just moves the shape mismatch.
+
+**Not built here, deliberately.** The representation changed under an open
+editor twice inside fifteen minutes — a jsonb `extra_env` column became
+`job_env` rows — and `services/credentials.py` and `db/tables/jobs.py` both had
+uncommitted edits at the time of writing. Building a consumer against that is
+the stale-read mistake this ticket already made once today against `cli.py`.
+The schema owner should close the loop, or reopen this once it settles.
