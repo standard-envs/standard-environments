@@ -73,9 +73,10 @@ class JobSpec(BaseModel):
     #: runner accept only exact name/value pairs from the shared registry;
     #: credentials have dedicated platform/vault layers.
     extra_env: dict[str, str] = Field(default_factory=dict)
-    #: The submitter's BYO credential, resolved to environment (SPEC 5.3c,
-    #: R14/R24). `None` means the run is platform-metered and `litellm_key`
-    #: is what pays.
+    #: The submitter's BYO credential for the agent phase (SPEC 5.3c,
+    #: R14/R24). The runner delivers it through Harbor's agent-only channel;
+    #: it must never be ambient where a contributed verifier can interpolate
+    #: it. `None` means the agent is platform-metered and `litellm_key` pays.
     #:
     #: **This is where the precedence rule is written down.** `extra_env` and
     #: `litellm_key` were the only inputs before, and `_child_env` overwrote
@@ -85,6 +86,11 @@ class JobSpec(BaseModel):
     #: dictionary order. A separate field makes the order explicit: platform
     #: key first, credential last, credential's `unset` list last of all.
     credential: CredentialMaterial | None = None
+    #: The independently selected verifier/judge credential. Keeping the roles
+    #: separate on the port is the security boundary: a judge credential is
+    #: delivered through Harbor's verifier-only channel, and an agent token is
+    #: never available to the verifier container.
+    judge_credential: CredentialMaterial | None = None
 
     @property
     def credential_source(self) -> CredentialSource:
@@ -99,6 +105,8 @@ class JobSpec(BaseModel):
         """
         if self.credential is not None:
             return self.credential.source
+        if self.judge_credential is not None:
+            return self.judge_credential.source
         return (
             CredentialSource.PLATFORM if self.litellm_key else CredentialSource.UNKNOWN
         )

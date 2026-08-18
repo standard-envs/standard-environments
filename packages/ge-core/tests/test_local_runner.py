@@ -12,10 +12,12 @@ import asyncio
 import json
 import os
 import stat
+import subprocess
 import sys
 import textwrap
 import threading
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -156,6 +158,32 @@ async def test_submit_writes_a_config_harbor_can_read(tmp_path: Path) -> None:
     assert handle.status is RunStatus.RUNNING
 
 
+async def test_failed_supervisor_spawn_removes_role_channel_material(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    secret = "sk-ant-oat01-" + "A9x_Kd3" * 8
+    spec = _spec(
+        credential=env_for(
+            CredentialProvider.ANTHROPIC,
+            CredentialKind.OAUTH_SUBSCRIPTION,
+            secret,
+        )
+    )
+
+    def fail_spawn(*args: object, **kwargs: object) -> None:
+        raise OSError("forced spawn failure")
+
+    monkeypatch.setattr("ge_core.adapters.local_runner.subprocess.Popen", fail_spawn)
+
+    with pytest.raises(OSError, match="forced spawn failure"):
+        await runner.submit(spec)
+
+    job_dir = runner.job_dir(spec.job_id)
+    assert not (job_dir / "secrets").exists()
+    assert secret not in (job_dir / "job.yaml").read_text()
+
+
 async def test_the_run_is_non_interactive(tmp_path: Path) -> None:
     """A queued job has nobody to answer Harbor's env-access prompt.
 
@@ -286,11 +314,16 @@ def test_a_byo_credential_beats_an_inherited_key(
     runner = LocalHarborRunner(tmp_path, harbor_bin="true")
     spec = _spec(credential=_oauth_material())
 
-    env = runner._child_env(spec)
+    child_env = runner._child_env(spec)
+    agent_env, verifier_env = runner._credential_channels(
+        spec, runner.job_dir(spec.job_id)
+    )
 
-    assert "ANTHROPIC_API_KEY" not in env
-    assert "CLAUDE_FORCE_OAUTH" not in env
-    assert env["CLAUDE_CODE_OAUTH_TOKEN"].startswith("sk-ant-oat01-")
+    assert child_env == {"PATH": os.environ.get("PATH", os.defpath)}
+    assert "ANTHROPIC_API_KEY" not in agent_env
+    assert "CLAUDE_FORCE_OAUTH" not in agent_env
+    assert agent_env["CLAUDE_CODE_OAUTH_TOKEN"].startswith("sk-ant-oat01-")
+    assert verifier_env == {}
 
 
 def test_a_byo_credential_beats_the_platform_virtual_key(tmp_path: Path) -> None:
@@ -309,12 +342,18 @@ def test_a_byo_credential_beats_the_platform_virtual_key(tmp_path: Path) -> None
         ),
     )
 
-    env = runner._child_env(spec)
+    agent_env, verifier_env = runner._credential_channels(
+        spec, runner.job_dir(spec.job_id)
+    )
 
-    assert env["OPENAI_API_KEY"].startswith("sk-proj-")
+    assert agent_env["OPENAI_API_KEY"].startswith("sk-proj-")
     # The virtual key is still exported under its own name: attribution needs
     # it even when the model traffic does not route through the proxy.
-    assert env["LITELLM_KEY"] == "sk-litellm-virtual-key-for-this-run"
+    assert agent_env["LITELLM_KEY"] == "sk-litellm-virtual-key-for-this-run"
+    assert verifier_env == {
+        "OPENAI_API_KEY": "sk-litellm-virtual-key-for-this-run",
+        "LITELLM_KEY": "sk-litellm-virtual-key-for-this-run",
+    }
 
 
 def test_a_platform_run_is_unchanged(tmp_path: Path) -> None:
@@ -322,9 +361,14 @@ def test_a_platform_run_is_unchanged(tmp_path: Path) -> None:
     runner = LocalHarborRunner(tmp_path, harbor_bin="true")
     spec = _spec(litellm_key="sk-litellm-virtual")
 
-    env = runner._child_env(spec)
+    child_env = runner._child_env(spec)
+    agent_env, verifier_env = runner._credential_channels(
+        spec, runner.job_dir(spec.job_id)
+    )
 
-    assert env["OPENAI_API_KEY"] == "sk-litellm-virtual"
+    assert "OPENAI_API_KEY" not in child_env
+    assert agent_env["OPENAI_API_KEY"] == "sk-litellm-virtual"
+    assert verifier_env["OPENAI_API_KEY"] == "sk-litellm-virtual"
     assert spec.credential_source is CredentialSource.PLATFORM
 
 
@@ -343,13 +387,20 @@ def test_a_codex_blob_lands_as_an_owner_only_file(tmp_path: Path) -> None:
         )
     )
 
-    env = runner._child_env(spec, runner.job_dir(spec.job_id))
+    child_env = runner._child_env(spec, runner.job_dir(spec.job_id))
+    agent_env, verifier_env = runner._credential_channels(
+        spec, runner.job_dir(spec.job_id)
+    )
 
-    path = Path(env["CODEX_AUTH_JSON_PATH"])
+    path = Path(agent_env["CODEX_AUTH_JSON_PATH"])
     assert path.read_text() == blob
     assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
     assert stat.S_IMODE(os.stat(path.parent).st_mode) == 0o700
-    assert "OPENAI_API_KEY" not in env
+    assert "OPENAI_API_KEY" not in agent_env
+    assert "CODEX_AUTH_JSON" not in agent_env
+    assert "CODEX_AUTH_JSON_B64" not in agent_env
+    assert verifier_env == {}
+    assert "CODEX_AUTH_JSON_PATH" not in child_env
 
 
 def test_the_recorded_tier_follows_what_was_injected(tmp_path: Path) -> None:
@@ -358,6 +409,158 @@ def test_the_recorded_tier_follows_what_was_injected(tmp_path: Path) -> None:
     assert _spec(credential=_oauth_material()).credential_source is (
         CredentialSource.BYO_OAUTH
     )
+    assert _spec(judge_credential=_oauth_material()).credential_source is (
+        CredentialSource.BYO_OAUTH
+    )
+
+
+def test_agent_and_judge_credentials_stay_in_their_harbor_channels(
+    tmp_path: Path,
+) -> None:
+    """A contributed verifier cannot interpolate the agent subscription token."""
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    agent_secret = "sk-ant-oat01-" + "A9x_Kd3" * 8
+    judge_secret = '{"auth_mode":"chatgpt","tokens":{"refresh_token":"judge"}}'
+    spec = _spec(
+        credential=env_for(
+            CredentialProvider.ANTHROPIC,
+            CredentialKind.OAUTH_SUBSCRIPTION,
+            agent_secret,
+        ),
+        judge_credential=env_for(
+            CredentialProvider.OPENAI,
+            CredentialKind.OAUTH_SUBSCRIPTION,
+            judge_secret,
+        ),
+    )
+
+    child_env = runner._child_env(spec)
+    agent_env, verifier_env = runner._credential_channels(
+        spec, runner.job_dir(spec.job_id)
+    )
+
+    assert not (set(PROVIDER_ENV_SURFACE) & set(child_env))
+    assert agent_env == {"CLAUDE_CODE_OAUTH_TOKEN": agent_secret}
+    assert verifier_env["CODEX_AUTH_JSON"] == judge_secret
+    assert verifier_env["CODEX_AUTH_JSON_B64"]
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in verifier_env
+    assert not (set(agent_env) & set(verifier_env))
+
+
+async def test_submit_pipes_large_role_credentials_without_argv_or_disk_leakage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    recorder = tmp_path / "resolved-role-env.json"
+    argv_recorder = tmp_path / "harbor-argv.json"
+    stub = tmp_path / "harbor-stub"
+    stub.write_text(
+        f"""#!{sys.executable}
+import json
+import pathlib
+import sys
+import yaml
+
+pathlib.Path({str(argv_recorder)!r}).write_text(json.dumps(sys.argv[1:]))
+args = sys.argv[1:]
+config_path = pathlib.Path(args[args.index("-c") + 1])
+config = yaml.safe_load(config_path.read_text())
+pathlib.Path({str(recorder)!r}).write_text(json.dumps({{
+    "agent": config["agents"][0].get("env", {{}}),
+    "verifier": config.get("verifier", {{}}).get("env", {{}}),
+}}))
+"""
+    )
+    stub.chmod(0o755)
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin=str(stub))
+    agent_secret = "sk-ant-oat01-" + "A9x_Kd3" * 8
+    judge_secret = json.dumps(
+        {
+            "auth_mode": "chatgpt",
+            "tokens": {
+                "refresh_token": "judge\n" + "x" * 160_000,
+            },
+        }
+    )
+    spec = _spec(
+        credential=env_for(
+            CredentialProvider.ANTHROPIC,
+            CredentialKind.OAUTH_SUBSCRIPTION,
+            agent_secret,
+        ),
+        judge_credential=env_for(
+            CredentialProvider.OPENAI,
+            CredentialKind.OAUTH_SUBSCRIPTION,
+            judge_secret,
+        ),
+    )
+    outer_commands: list[list[str]] = []
+    real_popen = subprocess.Popen
+
+    def observed_popen(command: list[str], *args: object, **kwargs: object):
+        outer_commands.append(command)
+        return real_popen(command, *args, **kwargs)
+
+    monkeypatch.setattr(
+        "ge_core.adapters.local_runner.subprocess.Popen", observed_popen
+    )
+
+    handle = await _await_terminal(runner, await runner.submit(spec))
+    resolved = json.loads(recorder.read_text())
+    harbor_argv = json.loads(argv_recorder.read_text())
+
+    assert handle.status is RunStatus.SUCCEEDED
+    assert resolved["agent"] == {"CLAUDE_CODE_OAUTH_TOKEN": agent_secret}
+    assert resolved["verifier"]["CODEX_AUTH_JSON"] == judge_secret
+    assert resolved["verifier"]["CODEX_AUTH_JSON_B64"]
+    assert agent_secret not in resolved["verifier"].values()
+    assert judge_secret not in resolved["agent"].values()
+    assert harbor_argv == ["run", "-c", ".runtime-job.yaml", "--yes"]
+    assert len(outer_commands) == 1
+    outer_argv = " ".join(outer_commands[0])
+    assert "ge_core.harbor_process" in outer_argv
+    assert "--ae" not in outer_commands[0]
+    assert "--ve" not in outer_commands[0]
+    assert agent_secret not in outer_argv
+    assert judge_secret not in outer_argv
+
+    job_dir = runner.job_dir(spec.job_id)
+    persisted = "\n".join(
+        path.read_text(errors="replace")
+        for path in (
+            job_dir / "job.yaml",
+            job_dir / "handle.json",
+            job_dir / "harbor.log",
+        )
+    )
+    assert agent_secret not in persisted
+    assert judge_secret not in persisted
+    assert not (job_dir / ".runtime-job.yaml").exists()
+    assert not (job_dir / "secrets" / "agent-channel.json").exists()
+    assert not (job_dir / "secrets" / "verifier-channel.json").exists()
+
+
+def test_pinned_harbor_accepts_role_env_and_redacts_persisted_config() -> None:
+    """Exercise the exact Harbor 0.21 model that writes ``config.json``."""
+    from harbor.models.job.config import JobConfig
+
+    from ge_core.harbor_process import _inject_channels
+
+    agent_secret = "sk-ant-oat01-" + "A9x_Kd3" * 8
+    judge_secret = '{"auth_mode":"chatgpt","tokens":{"refresh_token":"judge"}}'
+    config: dict[str, Any] = {"agents": [{"name": "claude-code"}]}
+
+    _inject_channels(
+        config,
+        {"CLAUDE_CODE_OAUTH_TOKEN": agent_secret},
+        {"CODEX_AUTH_JSON": judge_secret},
+    )
+    parsed = JobConfig.model_validate(config)
+
+    assert parsed.agents[0].env == {"CLAUDE_CODE_OAUTH_TOKEN": agent_secret}
+    assert parsed.verifier.env == {"CODEX_AUTH_JSON": judge_secret}
+    persisted = parsed.model_dump_json(indent=2)
+    assert agent_secret not in persisted
+    assert judge_secret not in persisted
 
 
 def test_a_platform_run_inherits_no_provider_credential(
@@ -699,7 +902,12 @@ VERIFIER_SECRET = "${GITHUB_TOKEN}"
     )
     harbor, marker = _write_interpolation_probe(tmp_path)
     runner = LocalHarborRunner(tmp_path / "runs", harbor_bin=str(harbor))
-    spec = _spec(harbor_job_config={"tasks": [{"path": str(bundle)}]})
+    spec = _spec(
+        harbor_job_config={
+            "agents": [{"name": "claude-code"}],
+            "tasks": [{"path": str(bundle)}],
+        }
+    )
 
     handle = await _await_terminal(runner, await runner.submit(spec))
 

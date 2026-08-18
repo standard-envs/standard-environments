@@ -23,6 +23,10 @@ export CLAUDE_FORCE_OAUTH=1
 # this file during a long run, and overwriting it would restore a stale access
 # token. A hard-link publication is atomic and refuses to replace a cache that
 # appeared after the initial check.
+#
+# Any seeding failure is an intentional void: exit before RewardKit and leave
+# no reward.json. Harbor must record a verifier exception, not turn broken
+# judge authentication into a model score of zero.
 codex_home="${CODEX_HOME:-${HOME:-/tmp}/.codex}"
 codex_auth_file="${codex_home}/auth.json"
 if [ ! -f "$codex_auth_file" ]; then
@@ -34,6 +38,7 @@ if [ ! -f "$codex_auth_file" ]; then
         fi
     fi
     if [ -n "$codex_auth" ]; then
+        previous_umask="$(umask)"
         umask 077
         if ! mkdir -p "$codex_home" || ! chmod 700 "$codex_home"; then
             echo "could not prepare Codex subscription cache directory" >&2
@@ -82,12 +87,36 @@ PY
                 echo "could not publish Codex subscription credential" >&2
                 exit 1
             }
+        else
+            # The link is visible atomically, but the directory entry is not
+            # durable until its containing directory is synced as well. If
+            # that fails, remove only the link to our staging inode and leave
+            # the run void rather than claiming a durable cache exists.
+            if ! python3 - "$codex_home" <<'PY'
+import os
+import sys
+
+flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+fd = os.open(sys.argv[1], flags)
+try:
+    os.fsync(fd)
+finally:
+    os.close(fd)
+PY
+            then
+                if [ "$codex_auth_tmp" -ef "$codex_auth_file" ]; then
+                    rm -f -- "$codex_auth_file"
+                fi
+                echo "could not durably publish Codex subscription credential" >&2
+                exit 1
+            fi
         fi
         if ! cleanup_codex_auth_tmp; then
             echo "could not remove Codex subscription cache staging file" >&2
             exit 1
         fi
         codex_auth_tmp=""
+        umask "$previous_umask"
     fi
 fi
 

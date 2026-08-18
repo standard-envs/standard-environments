@@ -54,7 +54,11 @@ from ge_api.services.gate import (
 )
 from ge_api.services.jobs import prepare_task_job
 from ge_core.adapters.factory import Services
-from ge_core.models.credential import CredentialRole, credential_source_for
+from ge_core.models.credential import (
+    CredentialMaterial,
+    CredentialRole,
+    credential_source_for,
+)
 from ge_core.models.market import CredentialSource
 from ge_core.ports.meter import enforce_ceiling
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
@@ -219,15 +223,14 @@ class JobService:
             )
             return job
 
-        credential = None
+        credentials: dict[CredentialRole, CredentialMaterial] = {}
         if bindings and job.submitted_by is not None:
             try:
-                # Every role, composed into one environment. A trial needs two:
-                # the agent drives the harness and the verifier's judge
-                # authenticates separately (R24). Resolved *here*, one step
-                # before the subprocess -- not at enqueue, where the plaintext
-                # would sit in a row for as long as the job waited.
-                credential = await resolve_job_credentials(
+                # Resolve each role separately: the agent drives the harness
+                # and the verifier's judge authenticates independently (R24).
+                # Resolved *here*, one step before the subprocess -- not at
+                # enqueue, where plaintext would sit in a row while queued.
+                credentials = await resolve_job_credentials(
                     session,
                     self._services.secrets,
                     bindings=bindings,
@@ -240,9 +243,8 @@ class JobService:
                 CredentialRolesConflict,
             ) as exc:
                 # A nack rather than a crash, and the message is the reason:
-                # "expired", "revoked", "no verified mapping", "these two
-                # cannot run together" are four different things a contributor
-                # fixes four different ways.
+                # "expired", "revoked", and "no verified mapping" are
+                # different things a contributor fixes in different ways.
                 logger.warning("credential unusable for job %s: %s", job.job_id, exc)
                 await self._nack(session, job, error=f"credential unusable: {exc}")
                 return job
@@ -257,7 +259,8 @@ class JobService:
             # exact registered pairs, and the runner repeats the check at the
             # process boundary so even a raw insert cannot smuggle a credential.
             extra_env={row.name: row.value for row in job.env},
-            credential=credential,
+            credential=credentials.get(CredentialRole.AGENT),
+            judge_credential=credentials.get(CredentialRole.JUDGE),
         )
         try:
             handle = await self._services.runner.submit(spec)
@@ -418,7 +421,7 @@ class JobService:
 
         # Terminal, whichever way it went: the credential material we wrote for
         # Harbor has no further reader. Destroying it here is what makes
-        # `_materialise_credential_files`' claimed lifetime real -- nothing else
+        # `_materialise_agent_credential_files`' claimed lifetime real -- nothing else
         # removes a runner job directory, so without this every codex run would
         # leave a live OAuth bundle on disk forever.
         self._discard_run_secrets(job)

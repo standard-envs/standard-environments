@@ -689,8 +689,9 @@ async def test_agent_env_is_composed_from_the_users_credential(
 
     The inherited `ANTHROPIC_API_KEY` is deliberate. A developer with one
     exported is the realistic case, and before the credential got its own layer
-    in `_child_env` it would have won on dictionary order -- producing a run
-    billed to an API key while `credential_source` recorded `byo_oauth`.
+    in the agent role channel it would have won on dictionary order --
+    producing a run billed to an API key while `credential_source` recorded
+    `byo_oauth`.
     """
     from ge_api.services.credentials import register_credential
     from ge_core.adapters.local_runner import LocalHarborRunner
@@ -722,7 +723,7 @@ async def test_agent_env_is_composed_from_the_users_credential(
     # takes a raw Harbor config and is not the vault-aware entrypoint --
     # `submit_task_job` is, and `test_submitting_a_job_attaches_the_stored_credential`
     # in the API suite is what proves the real path attaches it. This test is
-    # about what `_child_env` composes once a job carries one.
+    # about what the agent channel composes once a job carries one.
     await _bind(session, job, credential)
 
     await service.claim_and_launch(session)
@@ -731,10 +732,16 @@ async def test_agent_env_is_composed_from_the_users_credential(
     spec = runner.submissions[0]
     assert spec.credential_source is CredentialSource.BYO_OAUTH
 
-    env = LocalHarborRunner(tmp_path / "work", harbor_bin="true")._child_env(spec)
-    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == token
-    assert "CLAUDE_FORCE_OAUTH" not in env
-    assert "ANTHROPIC_API_KEY" not in env
+    local_runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    child_env = local_runner._child_env(spec)
+    agent_env, verifier_env = local_runner._credential_channels(
+        spec, local_runner.job_dir(spec.job_id)
+    )
+    assert agent_env["CLAUDE_CODE_OAUTH_TOKEN"] == token
+    assert "CLAUDE_FORCE_OAUTH" not in agent_env
+    assert "ANTHROPIC_API_KEY" not in agent_env
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in verifier_env
+    assert token not in child_env.values()
 
 
 async def test_an_unusable_credential_nacks_the_job_with_the_reason(
@@ -1207,25 +1214,30 @@ async def test_the_launch_environment_carries_both_roles_and_the_selector(
     await service.claim_and_launch(session)
 
     spec = runner.submissions[0]
-    env = LocalHarborRunner(tmp_path / "work", harbor_bin="true")._child_env(
+    local_runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    child_env = local_runner._child_env(spec, tmp_path / "work" / str(spec.job_id))
+    agent_env, verifier_env = local_runner._credential_channels(
         spec, tmp_path / "work" / str(spec.job_id)
     )
     # The agent half.
-    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == token
-    assert "CLAUDE_FORCE_OAUTH" not in env
-    assert "ANTHROPIC_API_KEY" not in env
+    assert agent_env["CLAUDE_CODE_OAUTH_TOKEN"] == token
+    assert "CLAUDE_FORCE_OAUTH" not in agent_env
+    assert "ANTHROPIC_API_KEY" not in agent_env
     # The judge half — the part that was missing when rewardkit died on
     # `Missing credentials … OPENAI_API_KEY`.
-    assert env["CODEX_AUTH_JSON"] == blob
-    assert env["CODEX_AUTH_JSON_B64"]
-    assert "CODEX_FORCE_AUTH_JSON" not in env
-    assert Path(env["CODEX_AUTH_JSON_PATH"]).read_text() == blob
+    assert verifier_env["CODEX_AUTH_JSON"] == blob
+    assert verifier_env["CODEX_AUTH_JSON_B64"]
+    assert "CODEX_FORCE_AUTH_JSON" not in verifier_env
+    assert "CODEX_AUTH_JSON_PATH" not in verifier_env
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in verifier_env
     # And the selector that says which judge to run with it.
-    assert env["REWARDKIT_JUDGE"] == "codex"
+    assert child_env["REWARDKIT_JUDGE"] == "codex"
     # Nothing else from the worker host crosses the same process boundary.
-    assert "AWS_SECRET_ACCESS_KEY" not in env
-    assert "GITHUB_TOKEN" not in env
-    assert "GE_API_DATABASE_URL" not in env
+    assert "AWS_SECRET_ACCESS_KEY" not in child_env
+    assert "GITHUB_TOKEN" not in child_env
+    assert "GE_API_DATABASE_URL" not in child_env
+    assert token not in child_env.values()
+    assert blob not in child_env.values()
 
 
 async def test_a_job_naming_only_a_judge_still_resolves_it(
@@ -1258,8 +1270,9 @@ async def test_a_job_naming_only_a_judge_still_resolves_it(
     await service.claim_and_launch(session)
 
     spec = runner.submissions[0]
-    assert spec.credential is not None
-    assert spec.credential.env["CODEX_AUTH_JSON"] == blob
+    assert spec.credential is None
+    assert spec.judge_credential is not None
+    assert spec.judge_credential.env["CODEX_AUTH_JSON"] == blob
 
 
 async def test_a_judge_only_job_records_byo_and_scrubs(

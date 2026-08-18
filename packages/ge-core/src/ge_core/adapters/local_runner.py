@@ -1,4 +1,4 @@
-"""Local Harbor runner -- shells out to `harbor run -c <job.yaml> --env docker`.
+"""Local Harbor runner -- launches ``harbor run`` through a durable supervisor.
 
 The whole adapter exists to make a subprocess survivable. `harbor run` is a
 process; if our server restarts, the job must not be lost with the connection
@@ -33,6 +33,7 @@ import os
 import shutil
 import signal
 import subprocess
+import sys
 import threading
 from datetime import UTC, datetime
 from pathlib import Path
@@ -50,6 +51,9 @@ _EXIT_CODE_FILE = "exit_code"
 _LOG_FILE = "harbor.log"
 _JOBS_SUBDIR = "jobs"
 _SECRETS_SUBDIR = "secrets"
+_AGENT_CHANNEL_FILE = "agent-channel.json"
+_VERIFIER_CHANNEL_FILE = "verifier-channel.json"
+_RUNTIME_CONFIG_FILE = ".runtime-job.yaml"
 
 
 class UnsafeJobEnvironment(ValueError):
@@ -125,17 +129,18 @@ class LocalHarborRunner:
         config = dict(spec.harbor_job_config)
         config["job_name"] = str(spec.job_id)
         config["jobs_dir"] = _JOBS_SUBDIR
+        environment = dict(config.get("environment") or {})
+        environment["type"] = spec.environment or self._environment
+        config["environment"] = environment
         if self._n_concurrent_trials is not None:
             config.setdefault("n_concurrent_trials", self._n_concurrent_trials)
         return config
 
     def _child_env(self, spec: JobSpec, job_dir: Path | None = None) -> dict[str, str]:
-        """The environment `harbor run` inherits, in four ordered layers.
+        """The non-secret environment inherited by the Harbor process.
 
-            1. the frozen platform bootstrap environment
-            2. spec.extra_env       -- the two reviewed selector values
-            3. spec.litellm_key     -- the platform virtual key (D10)
-            4. spec.credential      -- the submitter's BYO credential (5.3c)
+        1. the frozen platform bootstrap environment
+        2. spec.extra_env       -- the two reviewed selector values
 
         **Layer 1 is fixed, not inherited-host-minus-a-denylist.** Harbor
         resolves `${VAR}` in contributor-controlled agent/MCP, verifier, and
@@ -152,11 +157,14 @@ class LocalHarborRunner:
         `JobSpec` construction or a raw queue insert cannot turn PATH, loader,
         shell, Docker, proxy, TLS, home, credential-file variables, or opaque
         credential text into host process control. Provider variables enter
-        only through layers 3 and 4.
+        only through the role-scoped channels below.
 
-        The order of what follows is then the ordinary rule: the credential
-        goes last and its `unset` list runs after that, so a subscription run
-        cannot carry an API key that some earlier layer set.
+        Provider credentials are deliberately absent here. Harbor resolves
+        contributor-controlled ``[environment.env]`` and ``[verifier.env]``
+        from this process environment, so putting either role here lets a task
+        copy an agent token into its verifier or a judge token into its agent.
+        `_credential_channels` delivers them through Harbor's distinct
+        agent/verifier configuration instead.
         """
         _, env = self._runtime()
         refused = sorted(refused_job_env_selector_names(spec.extra_env))
@@ -168,22 +176,39 @@ class LocalHarborRunner:
                 "credentials in the vault"
             )
         env.update(spec.extra_env)
-        if spec.litellm_key:
-            # Model traffic routes through the proxy under a per-run virtual
-            # key, which is what makes attribution accurate rather than
-            # estimated (SPEC 5.5).
-            env["OPENAI_API_KEY"] = spec.litellm_key
-            env["LITELLM_KEY"] = spec.litellm_key
-        if spec.credential is not None:
-            env = spec.credential.apply(env)
-            if job_dir is not None:
-                env = self._materialise_credential_files(env, job_dir)
         return env
 
-    def _materialise_credential_files(
+    def _credential_channels(
+        self, spec: JobSpec, job_dir: Path
+    ) -> tuple[dict[str, str], dict[str, str]]:
+        """Return Harbor agent/verifier overrides without an ambient secret.
+
+        A platform virtual key is scoped to the run and may serve both phases.
+        A BYO role then applies only to its own phase, including its `unset`
+        requirements, so an agent subscription never reaches the verifier and
+        a judge credential never reaches the contributed agent container.
+        """
+        platform_env = (
+            {
+                "OPENAI_API_KEY": spec.litellm_key,
+                "LITELLM_KEY": spec.litellm_key,
+            }
+            if spec.litellm_key
+            else {}
+        )
+        agent_env = dict(platform_env)
+        verifier_env = dict(platform_env)
+        if spec.credential is not None:
+            agent_env = spec.credential.apply(agent_env)
+            agent_env = self._materialise_agent_credential_files(agent_env, job_dir)
+        if spec.judge_credential is not None:
+            verifier_env = spec.judge_credential.apply(verifier_env)
+        return agent_env, verifier_env
+
+    def _materialise_agent_credential_files(
         self, env: dict[str, str], job_dir: Path
     ) -> dict[str, str]:
-        """Write the credential files Harbor reads from disk rather than env.
+        """Write files required by an agent-side credential.
 
         Exactly one exists today and it is not optional: Harbor's `codex` agent
         takes its OAuth credential as a *file*, resolved from
@@ -221,8 +246,37 @@ class LocalHarborRunner:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(blob)
         composed = dict(env)
+        # The codex agent consumes the owner-only file. Do not also expose the
+        # raw or base64 bundle as agent variables when the narrower path is
+        # sufficient. The verifier receives its own role's inline material.
+        composed.pop("CODEX_AUTH_JSON", None)
+        composed.pop("CODEX_AUTH_JSON_B64", None)
         composed["CODEX_AUTH_JSON_PATH"] = str(path)
         return composed
+
+    @staticmethod
+    def _write_channel(path: Path, values: dict[str, str]) -> Path | None:
+        """Stage one owner-only role mapping for the launch supervisor.
+
+        The supervisor reads and unlinks this before Harbor starts. Values do
+        not enter argv, ambient environment, ``job.yaml``, or the log.
+        """
+        if not values:
+            return None
+        path.parent.mkdir(parents=True, exist_ok=True)
+        os.chmod(path.parent, 0o700)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+        flags |= getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(path, flags, 0o600)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(values, handle)
+                handle.flush()
+                os.fsync(handle.fileno())
+        except BaseException:
+            path.unlink(missing_ok=True)
+            raise
+        return path
 
     def discard_secrets(self, job_id: UUID) -> None:
         """Destroy any credential material materialised for *job_id*.
@@ -255,6 +309,18 @@ class LocalHarborRunner:
             yaml.safe_dump(self._render_config(spec), sort_keys=True)
         )
         (job_dir / _EXIT_CODE_FILE).unlink(missing_ok=True)
+        try:
+            agent_env, verifier_env = self._credential_channels(spec, job_dir)
+            secrets_dir = job_dir / _SECRETS_SUBDIR
+            agent_channel = self._write_channel(
+                secrets_dir / _AGENT_CHANNEL_FILE, agent_env
+            )
+            verifier_channel = self._write_channel(
+                secrets_dir / _VERIFIER_CHANNEL_FILE, verifier_env
+            )
+        except BaseException:
+            self.discard_secrets(spec.job_id)
+            raise
 
         # `--yes` because there is nobody at this terminal. A task whose
         # `[environment.env]`, `[verifier.env]` or -- under the oracle agent --
@@ -285,34 +351,62 @@ class LocalHarborRunner:
         # `${VAR:-}` carries a default, so it is never "missing" -- which is
         # why the prompt, not the error, was the only gate here, and why
         # finding 10 in ticket 015 asks for an allowlist rather than a prompt.
-        command = (
-            f"{_shell_quote(harbor_bin)} run "
-            f"-c {_shell_quote(_CONFIG_FILE)} "
-            f"--env {_shell_quote(spec.environment or self._environment)} "
-            f"--yes "
-            f">> {_shell_quote(_LOG_FILE)} 2>&1; "
-            f"echo $? > {_shell_quote(_EXIT_CODE_FILE)}"
-        )
-        process = subprocess.Popen(  # noqa: S602 -- command is built from quoted parts
-            ["/bin/sh", "-c", command],
-            cwd=job_dir,
-            env=self._child_env(spec, job_dir),
-            # Own session: the job outlives the API process that started it.
-            start_new_session=True,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+        process: subprocess.Popen[bytes] | None = None
+        try:
+            command = [
+                sys.executable,
+                "-m",
+                "ge_core.harbor_process",
+                "--harbor-bin",
+                harbor_bin,
+                "--config",
+                _CONFIG_FILE,
+                "--runtime-config",
+                _RUNTIME_CONFIG_FILE,
+                "--log",
+                _LOG_FILE,
+                "--exit-code",
+                _EXIT_CODE_FILE,
+            ]
+            if agent_channel is not None:
+                command.extend(("--agent-channel", str(agent_channel)))
+            if verifier_channel is not None:
+                command.extend(("--verifier-channel", str(verifier_channel)))
+            process = subprocess.Popen(
+                command,
+                cwd=job_dir,
+                env=self._child_env(spec, job_dir),
+                # Own session: the job outlives the API process that started it.
+                start_new_session=True,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
 
-        handle = RunHandle(
-            job_id=spec.job_id,
-            status=RunStatus.RUNNING,
-            external_ref=str(process.pid),
-            output_dir=self._harbor_output_dir(spec.job_id),
-            started_at=datetime.now(UTC),
-        )
-        self._write_handle(handle)
-        return handle
+            handle = RunHandle(
+                job_id=spec.job_id,
+                status=RunStatus.RUNNING,
+                external_ref=str(process.pid),
+                output_dir=self._harbor_output_dir(spec.job_id),
+                started_at=datetime.now(UTC),
+            )
+            self._write_handle(handle)
+            return handle
+        except BaseException:
+            # No durable handle means the worker will retry. Do not leave a
+            # supervisor (or its Harbor child) spending in the background, and
+            # do not leave fixed-name channel files that make every retry fail.
+            if process is not None:
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.killpg(os.getpgid(process.pid), signal.SIGTERM)
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    process.wait(timeout=5)
+                if process.poll() is None:
+                    with contextlib.suppress(ProcessLookupError, PermissionError):
+                        os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+                    process.wait()
+            self.discard_secrets(spec.job_id)
+            raise
 
     async def submit(self, spec: JobSpec) -> RunHandle:
         return await asyncio.to_thread(self._submit_sync, spec)
@@ -418,7 +512,3 @@ def _read_exit_code(path: Path) -> int:
         return int(text)
     except ValueError:
         return 1
-
-
-def _shell_quote(value: str) -> str:
-    return "'" + value.replace("'", "'\\''") + "'"

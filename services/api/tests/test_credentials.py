@@ -1161,17 +1161,10 @@ async def test_a_judge_credential_is_never_auto_selected(
     assert job.credential_for(CredentialRole.JUDGE) is None
 
 
-async def test_both_roles_compose_into_one_environment(
+async def test_both_roles_resolve_without_collapsing_their_environments(
     session: AsyncSession, users: dict[str, str], secret_store
 ) -> None:
-    """Two credentials, one child environment, agent last on collision.
-
-    The roles usually touch disjoint variables — an Anthropic agent sets
-    `CLAUDE_*`, a Codex judge sets `CODEX_*` — but nothing guarantees it, and
-    when they collide the agent must win: a judge silently overwriting the
-    agent's token fails as "the model refused", the least diagnosable failure
-    in the system.
-    """
+    """The resolver preserves the role boundary the runner enforces."""
     from ge_api.services.credentials import resolve_job_credentials
 
     agent = await register_credential(
@@ -1195,7 +1188,7 @@ async def test_both_roles_compose_into_one_environment(
         salt=SALT,
     )
 
-    material = await resolve_job_credentials(
+    materials = await resolve_job_credentials(
         session,
         secret_store,
         bindings={
@@ -1205,17 +1198,15 @@ async def test_both_roles_compose_into_one_environment(
         user_id=users["contributor"],
     )
 
-    # Both halves present: this is what the failing oracle rung was missing.
-    assert material.env["CLAUDE_CODE_OAUTH_TOKEN"] == FAKE_ANTHROPIC_OAUTH
-    assert material.env["CODEX_AUTH_JSON"] == FAKE_CODEX_AUTH_JSON
-    assert material.env["CODEX_AUTH_JSON_B64"]
-    # Each role's `unset` applied as its own layer, so the judge cannot strip a
-    # variable the agent then sets.
-    assert "ANTHROPIC_API_KEY" not in material.env
-    assert "OPENAI_API_KEY" not in material.env
-    # Provenance follows the agent — whose credential paid for the model spend
-    # 013's column is about. Judge spend is 103's to attribute.
-    assert material.source is CredentialSource.BYO_OAUTH
+    agent_material = materials[CredentialRole.AGENT]
+    judge_material = materials[CredentialRole.JUDGE]
+    assert agent_material.env == {"CLAUDE_CODE_OAUTH_TOKEN": FAKE_ANTHROPIC_OAUTH}
+    assert judge_material.env["CODEX_AUTH_JSON"] == FAKE_CODEX_AUTH_JSON
+    assert judge_material.env["CODEX_AUTH_JSON_B64"]
+    assert "CODEX_AUTH_JSON" not in agent_material.env
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in judge_material.env
+    assert agent_material.source is CredentialSource.BYO_OAUTH
+    assert judge_material.source is CredentialSource.BYO_OAUTH
 
 
 async def test_the_job_env_channel_carries_a_selector(
@@ -1362,7 +1353,7 @@ async def test_the_gate_refuses_a_credential_in_its_env_too(
 # ── the regressions the final review found ─────────────────────────────────
 
 
-async def test_composing_two_roles_keeps_both_credentials(
+async def test_resolving_two_roles_keeps_both_credentials_separate(
     session: AsyncSession, users: dict[str, str], secret_store
 ) -> None:
     """The severe one, and the assertion the first fix was missing.
@@ -1402,7 +1393,7 @@ async def test_composing_two_roles_keeps_both_credentials(
         salt=SALT,
     )
 
-    material = await resolve_job_credentials(
+    materials = await resolve_job_credentials(
         session,
         secret_store,
         bindings={
@@ -1411,16 +1402,13 @@ async def test_composing_two_roles_keeps_both_credentials(
         },
         user_id=users["contributor"],
     )
-    child = material.apply({"PATH": "/usr/bin"})
-
-    # The agent half.
-    assert child["CLAUDE_CODE_OAUTH_TOKEN"] == FAKE_ANTHROPIC_OAUTH
-    assert "CLAUDE_FORCE_OAUTH" not in child
-    # The judge half — the assertion whose absence hid the second bug.
-    assert child["CODEX_AUTH_JSON"] == FAKE_CODEX_AUTH_JSON
-    assert "CODEX_FORCE_AUTH_JSON" not in child
-    assert child["PATH"] == "/usr/bin"
-    assert not (set(material.env) & material.unset)
+    agent_material = materials[CredentialRole.AGENT]
+    judge_material = materials[CredentialRole.JUDGE]
+    assert agent_material.env["CLAUDE_CODE_OAUTH_TOKEN"] == FAKE_ANTHROPIC_OAUTH
+    assert "CLAUDE_FORCE_OAUTH" not in agent_material.env
+    assert judge_material.env["CODEX_AUTH_JSON"] == FAKE_CODEX_AUTH_JSON
+    assert "CODEX_FORCE_AUTH_JSON" not in judge_material.env
+    assert not (set(agent_material.env) & set(judge_material.env))
 
 
 @pytest.mark.parametrize(
@@ -1430,25 +1418,15 @@ async def test_composing_two_roles_keeps_both_credentials(
         (CredentialKind.API_KEY, CredentialKind.OAUTH_SUBSCRIPTION),
     ],
 )
-async def test_two_roles_that_cannot_share_an_environment_are_refused_by_name(
+async def test_opposite_same_provider_requirements_are_isolated_by_role(
     session: AsyncSession,
     users: dict[str, str],
     secret_store,
     agent_kind,
     judge_kind,
 ) -> None:
-    """Four of the twenty-five provider/kind pairs are unsatisfiable.
-
-    An Anthropic OAuth agent needs `ANTHROPIC_API_KEY` absent (`CLAUDE_FORCE_OAUTH`
-    drops it); an Anthropic API-key judge needs it present. No environment
-    satisfies both, so composing one is a silent choice about which role loses.
-    Refusing by name, listing the contested variables, is the honest answer —
-    and the same reasoning as `CredentialSelectionAmbiguous`.
-    """
-    from ge_api.services.credentials import (
-        CredentialRolesConflict,
-        resolve_job_credentials,
-    )
+    """Opposite requirements are valid because the roles no longer coexist."""
+    from ge_api.services.credentials import resolve_job_credentials
 
     secrets = {
         CredentialKind.OAUTH_SUBSCRIPTION: FAKE_ANTHROPIC_OAUTH,
@@ -1475,29 +1453,30 @@ async def test_two_roles_that_cannot_share_an_environment_are_refused_by_name(
         salt=SALT,
     )
 
-    with pytest.raises(CredentialRolesConflict) as excinfo:
-        await resolve_job_credentials(
-            session,
-            secret_store,
-            bindings={
-                CredentialRole.AGENT: agent.credential_id,
-                CredentialRole.JUDGE: judge.credential_id,
-            },
-            user_id=users["contributor"],
-        )
+    materials = await resolve_job_credentials(
+        session,
+        secret_store,
+        bindings={
+            CredentialRole.AGENT: agent.credential_id,
+            CredentialRole.JUDGE: judge.credential_id,
+        },
+        user_id=users["contributor"],
+    )
 
-    assert "ANTHROPIC_API_KEY" in str(excinfo.value)
+    agent_env = materials[CredentialRole.AGENT].apply({})
+    judge_env = materials[CredentialRole.JUDGE].apply({})
+    assert agent_env
+    assert judge_env
+    if agent_kind is CredentialKind.OAUTH_SUBSCRIPTION:
+        assert "ANTHROPIC_API_KEY" not in agent_env
+        assert "ANTHROPIC_API_KEY" in judge_env
+    else:
+        assert "ANTHROPIC_API_KEY" in agent_env
+        assert "ANTHROPIC_API_KEY" not in judge_env
 
 
-def test_every_provider_kind_pair_either_composes_or_is_refused() -> None:
-    """The whole matrix, because enumerating it is what found the bug.
-
-    Twenty-five combinations. Each must either compose with *both* roles'
-    variables intact, or be refused by `conflicting_variables`. A pair that
-    composes while silently dropping one role's credential is the failure this
-    asserts cannot exist — it is exactly what shipped twice.
-    """
-    from ge_core.models.credential import CredentialMaterial, conflicting_variables
+def test_every_provider_kind_pair_remains_role_isolated() -> None:
+    """All 25 pairs retain each role's exact material independently."""
 
     secrets = {
         (CredentialProvider.ANTHROPIC, CredentialKind.OAUTH_SUBSCRIPTION): (
@@ -1511,28 +1490,14 @@ def test_every_provider_kind_pair_either_composes_or_is_refused() -> None:
         (CredentialProvider.GOOGLE, CredentialKind.API_KEY): "AIza" + "b7Kq2mZ" * 5,
     }
 
-    refused = 0
     for agent_key, agent_secret in secrets.items():
         for judge_key, judge_secret in secrets.items():
             agent = env_for(*agent_key, agent_secret)
             judge = env_for(*judge_key, judge_secret)
-            if conflicting_variables([judge, agent]):
-                refused += 1
-                continue
-            material = CredentialMaterial()
-            for role_material in (judge, agent):
-                env = {**material.env, **role_material.env}
-                material = CredentialMaterial(
-                    env=env, unset=(material.unset | role_material.unset) - set(env)
-                )
-            child = material.apply({})
-            for name in judge.env:
-                assert name in child, f"{agent_key} + {judge_key} lost judge {name}"
-            for name in agent.env:
-                assert name in child, f"{agent_key} + {judge_key} lost agent {name}"
-
-    # The four same-provider opposite-kind pairs, and only those.
-    assert refused == 4
+            agent_child = agent.apply({})
+            judge_child = judge.apply({})
+            assert agent_child == agent.env
+            assert judge_child == judge.env
 
 
 async def test_a_named_credential_is_reachable_when_selection_is_ambiguous(

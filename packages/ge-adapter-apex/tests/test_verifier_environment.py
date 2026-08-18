@@ -17,6 +17,7 @@ from harbor.utils.env import resolve_env_vars
 
 from ge_adapter_apex.adapter import AdapterConfig, ApexAdapter, WorldSource
 from ge_core.adapters.local_runner import LocalHarborRunner, UnsafeJobEnvironment
+from ge_core.models.credential import CredentialKind, CredentialProvider, env_for
 from ge_core.models.job_env import JOB_ENV_SELECTOR_VALUES
 from ge_core.ports.runner import JobSpec
 
@@ -74,6 +75,9 @@ def _verifier_harness_env(
     rewardkit = bin_dir / "rewardkit"
     rewardkit.write_text(
         """#!/bin/sh
+if [ -n "${GE_TEST_REWARDKIT_CALLED:-}" ]; then
+    printf '%s' "$(umask)" > "$GE_TEST_REWARDKIT_CALLED"
+fi
 while [ "$#" -gt 0 ]; do
     if [ "$1" = "--output" ]; then
         shift
@@ -97,6 +101,18 @@ exit 2
         **verifier_env,
     }
     return env, codex_home / "auth.json"
+
+
+def test_rendered_verifier_pins_the_codex_executable_rewardkit_invokes(
+    tmp_path: Path,
+) -> None:
+    """The generated image, not only the direct-dataset grader, carries Codex."""
+    task_dir = _render_apex_task(tmp_path)
+    dockerfile = (task_dir / "tests" / "Dockerfile").read_text()
+
+    assert "ARG CODEX_CLI_VERSION=0.147.0" in dockerfile
+    assert '"@openai/codex@${CODEX_CLI_VERSION}"' in dockerfile
+    assert 'test "$(codex --version)" = "codex-cli ${CODEX_CLI_VERSION}"' in dockerfile
 
 
 def _run_verifier_harness(
@@ -199,7 +215,6 @@ def test_rendered_verifier_seeds_subscription_auth_without_host_only_flags(
         }
     )
     values = {
-        "CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat01-" + "a" * 48,
         "REWARDKIT_JUDGE": "codex",
         "REWARDKIT_MODEL": "gpt-5.2",
     }
@@ -214,13 +229,53 @@ def test_rendered_verifier_seeds_subscription_auth_without_host_only_flags(
 
     verifier_env = resolve_env_vars(declared)
 
-    assert verifier_env["CLAUDE_CODE_OAUTH_TOKEN"] == values["CLAUDE_CODE_OAUTH_TOKEN"]
+    assert verifier_env["CLAUDE_CODE_OAUTH_TOKEN"] == ""
     assert "CODEX_AUTH_JSON_PATH" not in verifier_env
     assert "CODEX_FORCE_AUTH_JSON" not in verifier_env
     auth_file = _run_verifier_harness(tmp_path, task_dir, verifier_env)
     assert auth_file.read_text() == blob
     assert stat.S_IMODE(auth_file.stat().st_mode) == 0o600
     assert stat.S_IMODE(auth_file.parent.stat().st_mode) == 0o700
+
+
+def test_rendered_verifier_receives_only_the_selected_judge_credential(
+    tmp_path: Path,
+) -> None:
+    """The agent subscription stays out of the generated verifier."""
+    task_dir = _render_apex_task(tmp_path)
+    task_config = tomllib.loads((task_dir / "task.toml").read_text())
+    runner = LocalHarborRunner(tmp_path / "runs", harbor_bin="true")
+    agent_secret = '{"auth_mode":"chatgpt","tokens":{"refresh_token":"agent"}}'
+    judge_secret = "sk-ant-oat01-" + "j" * 48
+    spec = JobSpec(
+        job_id=uuid4(),
+        harbor_job_config={"agents": [{"name": "codex"}]},
+        credential=env_for(
+            CredentialProvider.OPENAI,
+            CredentialKind.OAUTH_SUBSCRIPTION,
+            agent_secret,
+        ),
+        judge_credential=env_for(
+            CredentialProvider.ANTHROPIC,
+            CredentialKind.OAUTH_SUBSCRIPTION,
+            judge_secret,
+        ),
+        extra_env={"REWARDKIT_JUDGE": "claude-code"},
+    )
+    child_env = runner._child_env(spec)
+    agent_env, verifier_override = runner._credential_channels(
+        spec, runner.job_dir(spec.job_id)
+    )
+
+    # Model Harbor's task env followed by its job-level verifier override.
+    resolved = {name: "" for name in task_config["verifier"]["env"]} | verifier_override
+
+    assert child_env["REWARDKIT_JUDGE"] == "claude-code"
+    assert resolved["CLAUDE_CODE_OAUTH_TOKEN"] == judge_secret
+    assert resolved["CODEX_AUTH_JSON"] == ""
+    assert resolved["CODEX_AUTH_JSON_B64"] == ""
+    assert agent_secret not in resolved.values()
+    assert "CODEX_AUTH_JSON_PATH" in agent_env
 
 
 def test_verifier_harness_never_overwrites_a_refreshed_codex_cache(
@@ -243,11 +298,37 @@ def test_verifier_harness_never_overwrites_a_refreshed_codex_cache(
     assert published.read_text() == '{"tokens":{"access_token":"refreshed"}}'
 
 
+def test_verifier_harness_restores_the_callers_umask_after_cache_seeding(
+    tmp_path: Path,
+) -> None:
+    task_dir = _render_apex_task(tmp_path)
+    env, auth_file = _verifier_harness_env(
+        tmp_path,
+        task_dir,
+        {"CODEX_AUTH_JSON": '{"tokens":{"access_token":"complete"}}'},
+    )
+    marker = tmp_path / "rewardkit-umask"
+    env["GE_TEST_REWARDKIT_CALLED"] = str(marker)
+
+    result = subprocess.run(
+        ["/bin/sh", "-c", f"umask 0027; exec {task_dir / 'tests' / 'test.sh'}"],
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert auth_file.exists()
+    assert marker.read_text() in {"0027", "027"}
+
+
 @pytest.mark.parametrize(
     ("failed_command", "expected_error"),
     [
         ("mktemp", "could not write Codex subscription cache staging file"),
-        ("python3", "could not durably write Codex subscription cache staging file"),
+        ("file-fsync", "could not durably write Codex subscription cache staging file"),
+        ("directory-fsync", "could not durably publish Codex subscription credential"),
     ],
 )
 def test_verifier_harness_never_publishes_or_leaves_a_partial_cache(
@@ -262,21 +343,35 @@ def test_verifier_harness_never_publishes_or_leaves_a_partial_cache(
         {"CODEX_AUTH_JSON": '{"tokens":{"access_token":"complete"}}'},
     )
     bin_dir = Path(env["PATH"].split(":", 1)[0])
-    failed = bin_dir / failed_command
+    failed = bin_dir / ("mktemp" if failed_command == "mktemp" else "python3")
     if failed_command == "mktemp":
-        # Return an existing non-writable staging file so the shell's printf
-        # fails after mktemp. The EXIT trap must unlink that staging path.
+        # A symlink to a directory makes shell redirection fail with EISDIR
+        # under every uid, including root in the verifier container. The EXIT
+        # trap unlinks the staging symlink without touching the directory.
         failed.write_text(
             """#!/bin/sh
 target="${1%XXXXXX}forced"
-: > "$target"
-chmod 400 "$target"
+ln -s / "$target"
 printf '%s\n' "$target"
 """
         )
     else:
-        # The only Python invocation in this minimal harness is the fsync step.
-        failed.write_text("#!/bin/sh\nexit 9\n")
+        # The harness calls Python first for the staged file and then for the
+        # containing directory. Fail exactly the requested durability phase.
+        real_python = Path("/usr/bin/python3")
+        assert real_python.exists()
+        fail_on = "1" if failed_command == "file-fsync" else "2"
+        counter = tmp_path / f"{failed_command}-count"
+        failed.write_text(
+            f"""#!/bin/sh
+count=0
+[ ! -f {counter} ] || count=$(cat {counter})
+count=$((count + 1))
+printf '%s' "$count" > {counter}
+[ "$count" -ne {fail_on} ] || exit 9
+exec {real_python} "$@"
+"""
+        )
     failed.chmod(0o755)
 
     result = subprocess.run(
@@ -291,6 +386,7 @@ printf '%s\n' "$target"
     assert expected_error in result.stderr
     assert not auth_file.exists()
     assert list(auth_file.parent.glob(".auth.json.*")) == []
+    assert not Path(env["GE_VERIFIER_LOG_DIR"]).joinpath("reward.json").exists()
 
 
 def test_concurrent_verifiers_publish_one_complete_cache_without_clobbering(
