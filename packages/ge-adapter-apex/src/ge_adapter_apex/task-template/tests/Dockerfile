@@ -15,15 +15,19 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
 ARG CODEX_CLI_VERSION=0.147.0
+ARG CLAUDE_CODE_VERSION=2.1.234
 
-# RewardKit's codex judge shells out to the Codex CLI.  The direct APEX dataset
-# grader carries the CLI for exactly this reason; installing RewardKit alone
-# provides only the Python adapter and leaves the first judge call failing with
-# ``codex: not found``.  Pin the executable just as tightly as RewardKit.
+# RewardKit's approved judges shell out to their respective CLIs. The direct
+# APEX dataset grader carries them for exactly this reason; installing
+# RewardKit alone leaves first use to a mutable runtime installer. Pin both
+# executables just as tightly as RewardKit.
 RUN test "$(node --version)" = "v24.14.0" \
     && test "$(npm --version)" = "11.9.0" \
-    && npm install --global "@openai/codex@${CODEX_CLI_VERSION}" \
+    && npm install --global \
+        "@openai/codex@${CODEX_CLI_VERSION}" \
+        "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
     && test "$(codex --version)" = "codex-cli ${CODEX_CLI_VERSION}" \
+    && test "$(claude --version)" = "${CLAUDE_CODE_VERSION} (Claude Code)" \
     && rm -rf /root/.npm
 
 RUN pip install --no-cache-dir 'harbor-rewardkit[all]==0.1.7'

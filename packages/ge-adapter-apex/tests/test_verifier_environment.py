@@ -109,10 +109,10 @@ exit 2
     return env, codex_home / "auth.json"
 
 
-def test_rendered_verifier_pins_the_codex_executable_rewardkit_invokes(
+def test_rendered_verifier_pins_the_approved_judge_executables(
     tmp_path: Path,
 ) -> None:
-    """The generated image, not only the direct-dataset grader, carries Codex."""
+    """The generated image carries both CLIs used by approved RewardKit judges."""
     task_dir = _render_apex_task(tmp_path)
     dockerfile = (task_dir / "tests" / "Dockerfile").read_text()
 
@@ -124,8 +124,14 @@ def test_rendered_verifier_pins_the_codex_executable_rewardkit_invokes(
     assert 'test "$(npm --version)" = "11.9.0"' in dockerfile
     assert "apt-get install" not in dockerfile
     assert "ARG CODEX_CLI_VERSION=0.147.0" in dockerfile
+    assert "ARG CLAUDE_CODE_VERSION=2.1.234" in dockerfile
     assert '"@openai/codex@${CODEX_CLI_VERSION}"' in dockerfile
+    assert '"@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"' in dockerfile
     assert 'test "$(codex --version)" = "codex-cli ${CODEX_CLI_VERSION}"' in dockerfile
+    assert (
+        'test "$(claude --version)" = "${CLAUDE_CODE_VERSION} (Claude Code)"'
+        in dockerfile
+    )
 
 
 def _run_verifier_harness(
