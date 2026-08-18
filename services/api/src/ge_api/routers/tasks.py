@@ -29,6 +29,7 @@ from ge_api.deps import ApiConfig, CoreServices, CurrentUser, DbSession, Storage
 from ge_api.schemas import (
     GateRunRead,
     GateRunRequest,
+    JobEnvSelectors,
     Page,
     ShareCreate,
     ShareRead,
@@ -52,6 +53,7 @@ from ge_api.services.visibility import (
     set_visibility,
     visible_to,
 )
+from ge_core.models.job_env import safe_job_env_selectors
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.ports.identity import Principal
@@ -322,7 +324,7 @@ async def create_gate_run(
             judge_credential_id=(
                 body.judge_credential_id if body is not None else None
             ),
-            env=body.env if body is not None else None,
+            env=body.env.as_mapping() if body is not None else None,
         )
     except SpendRefused as exc:
         raise HTTPException(
@@ -361,6 +363,9 @@ async def create_gate_run(
         kind=job.kind,
         status=str(job.status),
         estimated_usd=job.estimated_usd,
+        env=JobEnvSelectors.from_mapping(
+            safe_job_env_selectors({row.name: row.value for row in job.env})
+        ),
     )
 
 

@@ -275,6 +275,36 @@ async def test_a_launch_failure_returns_the_job_to_the_queue(
     assert job.attempts == 1
 
 
+async def test_missing_harbor_does_not_claim_and_recovers_after_install(
+    session, users, worker_settings, tmp_path
+) -> None:
+    """Worker infrastructure outages must not consume durable job attempts."""
+    from ge_core.adapters.local_runner import LocalHarborRunner
+
+    harbor = tmp_path / "late-install" / "harbor"
+    local_runner = LocalHarborRunner(tmp_path / "runs", harbor_bin=str(harbor))
+    service = make_service(session, local_runner, worker_settings)
+    job = await service.submit(
+        session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
+    )
+
+    assert await service.claim_and_launch(session) is None
+    await session.refresh(job)
+    assert job.status is RunStatus.PENDING
+    assert job.attempts == 0
+    assert job.lease_token is None
+
+    harbor.parent.mkdir()
+    harbor.write_text("#!/bin/sh\nexit 0\n")
+    harbor.chmod(0o755)
+    launched = await service.claim_and_launch(session)
+
+    assert launched is job
+    assert job.status is RunStatus.RUNNING
+    assert job.attempts == 1
+    assert job.lease_token is not None
+
+
 async def test_a_launch_that_keeps_failing_eventually_gives_up(
     session, users, runner, worker_settings
 ) -> None:
@@ -577,8 +607,8 @@ async def test_agent_env_is_composed_from_the_users_credential(
     This is the whole vault, end to end, in one assertion: a row in
     `user_credentials`, a `credential_id` on the queued job, resolution one
     step before the subprocess, and an environment that matches what Harbor's
-    `claude_code` agent actually reads (`CLAUDE_FORCE_OAUTH` +
-    `CLAUDE_CODE_OAUTH_TOKEN`, api key dropped -- claude_code.py:1588).
+    `claude_code` agent actually reads (`CLAUDE_CODE_OAUTH_TOKEN`, with its API
+    key absent -- claude_code.py:1607).
 
     The inherited `ANTHROPIC_API_KEY` is deliberate. A developer with one
     exported is the realistic case, and before the credential got its own layer
@@ -626,7 +656,7 @@ async def test_agent_env_is_composed_from_the_users_credential(
 
     env = LocalHarborRunner(tmp_path / "work", harbor_bin="true")._child_env(spec)
     assert env["CLAUDE_CODE_OAUTH_TOKEN"] == token
-    assert env["CLAUDE_FORCE_OAUTH"] == "1"
+    assert "CLAUDE_FORCE_OAUTH" not in env
     assert "ANTHROPIC_API_KEY" not in env
 
 
@@ -1105,12 +1135,13 @@ async def test_the_launch_environment_carries_both_roles_and_the_selector(
     )
     # The agent half.
     assert env["CLAUDE_CODE_OAUTH_TOKEN"] == token
-    assert env["CLAUDE_FORCE_OAUTH"] == "1"
+    assert "CLAUDE_FORCE_OAUTH" not in env
     assert "ANTHROPIC_API_KEY" not in env
     # The judge half — the part that was missing when rewardkit died on
     # `Missing credentials … OPENAI_API_KEY`.
     assert env["CODEX_AUTH_JSON"] == blob
     assert env["CODEX_AUTH_JSON_B64"]
+    assert "CODEX_FORCE_AUTH_JSON" not in env
     assert Path(env["CODEX_AUTH_JSON_PATH"]).read_text() == blob
     # And the selector that says which judge to run with it.
     assert env["REWARDKIT_JUDGE"] == "codex"

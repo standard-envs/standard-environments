@@ -16,8 +16,10 @@ from collections.abc import Mapping
 from types import MappingProxyType
 
 __all__ = [
+    "JOB_ENV_SELECTOR_HELP",
     "JOB_ENV_SELECTOR_NAMES",
     "JOB_ENV_SELECTOR_VALUES",
+    "safe_job_env_selectors",
     "is_approved_job_env_selector",
     "refused_job_env_selector_names",
 ]
@@ -40,6 +42,12 @@ JOB_ENV_SELECTOR_VALUES: Mapping[str, frozenset[str]] = MappingProxyType(
 )
 
 JOB_ENV_SELECTOR_NAMES: frozenset[str] = frozenset(JOB_ENV_SELECTOR_VALUES)
+
+JOB_ENV_SELECTOR_HELP = (
+    "Per-job selector, repeatable. Approved values: REWARDKIT_JUDGE="
+    "codex|claude-code; REWARDKIT_MODEL=gpt-5.2 requires "
+    "REWARDKIT_JUDGE=codex."
+)
 
 
 def is_approved_job_env_selector(name: str, value: str) -> bool:
@@ -68,3 +76,12 @@ def refused_job_env_selector_names(env: Mapping[str, str]) -> frozenset[str]:
         if "REWARDKIT_JUDGE" in env:
             refused.add("REWARDKIT_JUDGE")
     return frozenset(refused)
+
+
+def safe_job_env_selectors(env: Mapping[str, str]) -> dict[str, str]:
+    """Return the complete mapping only when it is safe to display.
+
+    Historical rows predate the exact registry. Reads must not turn those rows
+    into a credential echo merely because the current write path is strict.
+    """
+    return {} if refused_job_env_selector_names(env) else dict(env)

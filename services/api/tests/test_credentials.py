@@ -368,7 +368,7 @@ async def test_resolving_for_a_run_produces_harbors_env(
     )
 
     assert material.env["CLAUDE_CODE_OAUTH_TOKEN"] == FAKE_ANTHROPIC_OAUTH
-    assert material.env["CLAUDE_FORCE_OAUTH"] == "1"
+    assert "CLAUDE_FORCE_OAUTH" not in material.env
     assert "ANTHROPIC_API_KEY" in material.unset
     assert material.source is CredentialSource.BYO_OAUTH
     # Resolution is what "in use" means, so the row records it.
@@ -402,7 +402,7 @@ async def test_a_codex_blob_resolves_to_the_apex_verifier_contract(
     )
 
     assert "CODEX_AUTH_JSON_B64" in material.env
-    assert material.env["CODEX_FORCE_AUTH_JSON"] == "1"
+    assert "CODEX_FORCE_AUTH_JSON" not in material.env
     assert "OPENAI_API_KEY" in material.unset
 
 
@@ -1267,8 +1267,8 @@ async def test_the_env_channel_refuses_a_credential_variable(
         headers=as_user(users["contributor"]),
     )
 
-    assert response.status_code == 409, response.text
-    assert "register it in the vault" in response.json()["detail"]
+    assert response.status_code == 422, response.text
+    assert "ANTHROPIC_API_KEY" in response.text
     # And the secret did not travel into the error either.
     assert FAKE_ANTHROPIC_KEY not in response.text
 
@@ -1415,10 +1415,10 @@ async def test_composing_two_roles_keeps_both_credentials(
 
     # The agent half.
     assert child["CLAUDE_CODE_OAUTH_TOKEN"] == FAKE_ANTHROPIC_OAUTH
-    assert child["CLAUDE_FORCE_OAUTH"] == "1"
+    assert "CLAUDE_FORCE_OAUTH" not in child
     # The judge half — the assertion whose absence hid the second bug.
     assert child["CODEX_AUTH_JSON"] == FAKE_CODEX_AUTH_JSON
-    assert child["CODEX_FORCE_AUTH_JSON"] == "1"
+    assert "CODEX_FORCE_AUTH_JSON" not in child
     assert child["PATH"] == "/usr/bin"
     assert not (set(material.env) & material.unset)
 
@@ -1674,8 +1674,8 @@ async def test_the_env_channel_refuses_a_credential_under_an_innocent_name(
         headers=as_user(users["contributor"]),
     )
 
-    assert response.status_code == 409, response.text
-    assert "not a supported non-secret job selector" in response.json()["detail"]
+    assert response.status_code == 422, response.text
+    assert "MY_JUDGE_TOKEN" in response.text
     # The refused value is not echoed back either.
     assert "refresh_token" not in response.text
 

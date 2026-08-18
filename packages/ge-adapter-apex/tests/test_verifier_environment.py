@@ -5,7 +5,10 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
+import subprocess
 import tomllib
+from base64 import b64encode
 from pathlib import Path
 from uuid import uuid4
 
@@ -56,6 +59,49 @@ def _render_apex_task(tmp_path: Path) -> Path:
         )
     )
     return adapter.convert(entry)
+
+
+def _run_verifier_harness(
+    tmp_path: Path, task_dir: Path, verifier_env: dict[str, str]
+) -> Path:
+    """Run the rendered shell harness with a deterministic RewardKit stand-in."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    rewardkit = bin_dir / "rewardkit"
+    rewardkit.write_text(
+        """#!/bin/sh
+while [ "$#" -gt 0 ]; do
+    if [ "$1" = "--output" ]; then
+        shift
+        printf '%s' '{"reward":1.0,"mean_score":1.0,"rubric":1.0}' > "$1"
+        exit 0
+    fi
+    shift
+done
+exit 2
+"""
+    )
+    rewardkit.chmod(0o755)
+    codex_home = tmp_path / "codex-home"
+    logs = tmp_path / "logs"
+    env = {
+        "PATH": f"{bin_dir}:/usr/bin:/bin",
+        "CODEX_HOME": str(codex_home),
+        "GE_VERIFIER_LOG_DIR": str(logs),
+        "GE_REWARDKIT_TESTS_DIR": str(task_dir / "tests"),
+        "GE_REWARDKIT_WORKSPACE": str(tmp_path / "workspace"),
+        **verifier_env,
+    }
+    result = subprocess.run(
+        [str(task_dir / "tests" / "test.sh")],
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads((logs / "reward.json").read_text())["reward"] == 1.0
+    return codex_home / "auth.json"
 
 
 def test_rendered_verifier_transports_model_selector_to_pinned_rewardkit(
@@ -119,6 +165,65 @@ def test_rendered_verifier_transports_model_selector_to_pinned_rewardkit(
     assert os.environ["REWARDKIT_MODEL"] == selectors["REWARDKIT_MODEL"]
     assert os.environ["ANTHROPIC_API_KEY"] == ""
     assert os.environ["OPENAI_API_KEY"] == ""
+
+
+@pytest.mark.parametrize("encoding", ["raw", "base64"])
+def test_rendered_verifier_seeds_subscription_auth_without_host_only_flags(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, encoding: str
+) -> None:
+    """Producer -> Harbor resolver -> real verifier shell harness."""
+    task_dir = _render_apex_task(tmp_path)
+    task_config = tomllib.loads((task_dir / "task.toml").read_text())
+    declared = task_config["verifier"]["env"]
+    blob = json.dumps(
+        {
+            "auth_mode": "chatgpt",
+            "tokens": {"access_token": "access", "refresh_token": "refresh"},
+        }
+    )
+    values = {
+        "CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat01-" + "a" * 48,
+        "REWARDKIT_JUDGE": "codex",
+        "REWARDKIT_MODEL": "gpt-5.2",
+    }
+    name = "CODEX_AUTH_JSON" if encoding == "raw" else "CODEX_AUTH_JSON_B64"
+    values[name] = blob if encoding == "raw" else b64encode(blob.encode()).decode()
+    for variable in declared:
+        monkeypatch.delenv(variable, raising=False)
+    monkeypatch.setenv("CODEX_AUTH_JSON_PATH", "/host/must-not-cross/auth.json")
+    monkeypatch.setenv("CODEX_FORCE_AUTH_JSON", "1")
+    for variable, value in values.items():
+        monkeypatch.setenv(variable, value)
+
+    verifier_env = resolve_env_vars(declared)
+
+    assert verifier_env["CLAUDE_CODE_OAUTH_TOKEN"] == values["CLAUDE_CODE_OAUTH_TOKEN"]
+    assert "CODEX_AUTH_JSON_PATH" not in verifier_env
+    assert "CODEX_FORCE_AUTH_JSON" not in verifier_env
+    auth_file = _run_verifier_harness(tmp_path, task_dir, verifier_env)
+    assert auth_file.read_text() == blob
+    assert stat.S_IMODE(auth_file.stat().st_mode) == 0o600
+    assert stat.S_IMODE(auth_file.parent.stat().st_mode) == 0o700
+
+
+def test_verifier_harness_never_overwrites_a_refreshed_codex_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_dir = _render_apex_task(tmp_path)
+    task_config = tomllib.loads((task_dir / "task.toml").read_text())
+    declared = task_config["verifier"]["env"]
+    for variable in declared:
+        monkeypatch.delenv(variable, raising=False)
+    monkeypatch.setenv("CODEX_AUTH_JSON", '{"tokens":{"access_token":"stale"}}')
+    verifier_env = resolve_env_vars(declared)
+    auth_file = tmp_path / "codex-home" / "auth.json"
+    auth_file.parent.mkdir()
+    auth_file.write_text('{"tokens":{"access_token":"refreshed"}}')
+    auth_file.chmod(0o600)
+
+    published = _run_verifier_harness(tmp_path, task_dir, verifier_env)
+
+    assert published.read_text() == '{"tokens":{"access_token":"refreshed"}}'
 
 
 @pytest.mark.parametrize(

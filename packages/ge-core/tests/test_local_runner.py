@@ -76,6 +76,24 @@ async def test_harbor_resolution_is_deferred_until_first_submit(
     assert handle.status is RunStatus.SUCCEEDED
 
 
+async def test_failed_readiness_recovers_after_harbor_is_installed(
+    tmp_path: Path,
+) -> None:
+    harbor = tmp_path / "installed-after-worker-start" / "harbor"
+    runner = LocalHarborRunner(tmp_path / "runs", harbor_bin=str(harbor))
+
+    with pytest.raises(FileNotFoundError):
+        await runner.ensure_ready()
+
+    harbor.parent.mkdir()
+    harbor.write_text("#!/bin/sh\nexit 0\n")
+    harbor.chmod(0o755)
+    await runner.ensure_ready()
+    handle = await _await_terminal(runner, await runner.submit(_spec()))
+
+    assert handle.status is RunStatus.SUCCEEDED
+
+
 async def test_concurrent_first_submits_resolve_and_freeze_harbor_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -271,7 +289,7 @@ def test_a_byo_credential_beats_an_inherited_key(
     env = runner._child_env(spec)
 
     assert "ANTHROPIC_API_KEY" not in env
-    assert env["CLAUDE_FORCE_OAUTH"] == "1"
+    assert "CLAUDE_FORCE_OAUTH" not in env
     assert env["CLAUDE_CODE_OAUTH_TOKEN"].startswith("sk-ant-oat01-")
 
 
@@ -405,6 +423,14 @@ def test_explicit_safe_job_env_still_reaches_harbor(tmp_path: Path) -> None:
     assert env["REWARDKIT_MODEL"] == "gpt-5.2"
 
 
+def test_claude_selector_reaches_harbor_from_a_raw_jobspec(tmp_path: Path) -> None:
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+
+    env = runner._child_env(_spec(extra_env={"REWARDKIT_JUDGE": "claude-code"}))
+
+    assert env["REWARDKIT_JUDGE"] == "claude-code"
+
+
 @pytest.mark.parametrize(
     "extra_env",
     [
@@ -432,6 +458,7 @@ def test_allowed_model_selector_is_consumed_by_pinned_rewardkit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Exercise RewardKit's real selector lookup, not our spelling alone."""
+    monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "true")
     from rewardkit.models import AgentJudge
     from rewardkit.runner import _build_judge_from_toml
 

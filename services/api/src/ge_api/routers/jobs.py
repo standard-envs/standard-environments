@@ -27,7 +27,7 @@ from fastapi import APIRouter, HTTPException, status
 
 from ge_api.db.tables import JobSubmission, Task
 from ge_api.deps import ApiConfig, CoreServices, CurrentUser, DbSession
-from ge_api.schemas import JobSubmissionRead, JobSubmitRequest
+from ge_api.schemas import JobEnvSelectors, JobSubmissionRead, JobSubmitRequest
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
@@ -36,18 +36,21 @@ from ge_api.services.credentials import (
 )
 from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
 from ge_api.services.visibility import visible_to
+from ge_core.models.job_env import safe_job_env_selectors
 from ge_core.ports.meter import SpendRefused
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
 
 def _read(job: JobSubmission) -> JobSubmissionRead:
+    selector_env = safe_job_env_selectors({row.name: row.value for row in job.env})
     return JobSubmissionRead(
         job_id=job.job_id,
         kind=job.kind,
         status=str(job.status),
         estimated_usd=job.estimated_usd,
         submitted_by=job.submitted_by,
+        env=JobEnvSelectors.from_mapping(selector_env),
         external_ref=job.external_ref,
         attempts=job.attempts,
         last_error=job.last_error,
@@ -116,7 +119,7 @@ async def create_job(
             agents=body.agents,
             credential_id=body.credential_id,
             judge_credential_id=body.judge_credential_id,
-            env=body.env,
+            env=body.env.as_mapping(),
             models=body.models,
             n_attempts=body.n_attempts,
             submitted_by=principal.user_id,

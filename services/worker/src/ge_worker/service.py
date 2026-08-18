@@ -133,6 +133,17 @@ class JobService:
         else can fail. That ordering is the durability guarantee: a crash one
         instruction later leaves a job we can still find.
         """
+        ensure_ready = getattr(self._services.runner, "ensure_ready", None)
+        if ensure_ready is not None:
+            try:
+                await ensure_ready()
+            except OSError as exc:
+                # Runtime availability is a worker property, not a job failure.
+                # Claiming before this check would consume attempts across the
+                # entire durable queue during an installation or rollout gap.
+                logger.warning("runner unavailable; leaving queue untouched: %s", exc)
+                return None
+
         job = await store.claim(
             session,
             kinds=self._settings.kinds,

@@ -479,12 +479,12 @@ def test_the_hint_is_recognisable_without_being_usable() -> None:
 # ── materialisation ────────────────────────────────────────────────────────
 
 
-def test_anthropic_oauth_forces_oauth_and_drops_the_api_key() -> None:
+def test_anthropic_oauth_uses_the_token_without_a_short_force_flag() -> None:
     """R24's primary path, and the acceptance criterion in the ticket.
 
-    `CLAUDE_FORCE_OAUTH` is what makes Harbor's claude_code drop the API key
-    (claude_code.py:1588). Setting the token without it produces a run billed
-    to whatever key the shell happened to export.
+    Pinned Harbor uses the OAuth token when no API key is present. The runner
+    removes that key, so emitting CLAUDE_FORCE_OAUTH=1 is redundant and would
+    make Harbor scrub every digit 1 from captured result files.
     """
     material = env_for(
         CredentialProvider.ANTHROPIC,
@@ -493,8 +493,9 @@ def test_anthropic_oauth_forces_oauth_and_drops_the_api_key() -> None:
     )
 
     assert material.env["CLAUDE_CODE_OAUTH_TOKEN"] == FAKE_ANTHROPIC_OAUTH
-    assert material.env["CLAUDE_FORCE_OAUTH"] == "1"
+    assert "CLAUDE_FORCE_OAUTH" not in material.env
     assert "ANTHROPIC_API_KEY" in material.unset
+    assert "CLAUDE_FORCE_OAUTH" in material.unset
     assert material.source is CredentialSource.BYO_OAUTH
 
 
@@ -530,7 +531,8 @@ def test_codex_oauth_travels_in_the_encodings_its_consumers_read() -> None:
     assert material.env["CODEX_AUTH_JSON"] == FAKE_CODEX_AUTH_JSON
     decoded = base64.b64decode(material.env["CODEX_AUTH_JSON_B64"]).decode()
     assert decoded == FAKE_CODEX_AUTH_JSON
-    assert material.env["CODEX_FORCE_AUTH_JSON"] == "1"
+    assert "CODEX_FORCE_AUTH_JSON" not in material.env
+    assert "CODEX_FORCE_AUTH_JSON" in material.unset
     assert "OPENAI_API_KEY" in material.unset
 
 
@@ -599,7 +601,6 @@ def test_an_unparseable_codex_blob_is_passed_through_unread() -> None:
     assert set(material.env) == {
         "CODEX_AUTH_JSON",
         "CODEX_AUTH_JSON_B64",
-        "CODEX_FORCE_AUTH_JSON",
     }
 
 

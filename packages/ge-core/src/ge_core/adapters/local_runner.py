@@ -100,6 +100,16 @@ class LocalHarborRunner:
                     self._bootstrap_env = {"PATH": bootstrap_path}
         return self._harbor_bin, dict(self._bootstrap_env)
 
+    async def ensure_ready(self) -> None:
+        """Resolve the runtime without launching or consuming a queued job.
+
+        API-only processes never call this method, so constructing the shared
+        services container remains lazy. The worker calls it before claiming a
+        lease; a missing optional executable therefore applies backpressure to
+        the queue instead of spending each durable job's attempt budget.
+        """
+        await asyncio.to_thread(self._runtime)
+
     # -- paths -----------------------------------------------------------
 
     def job_dir(self, job_id: UUID) -> Path:
