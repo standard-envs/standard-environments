@@ -99,7 +99,11 @@ def build_bundle_storage(
         region=api_settings.s3_region,
     )
     storage.ensure_bucket()
-    return storage
+    # The legacy S3 adapter predates layered bundle storage and therefore does
+    # not yet implement the two layer-only methods on ObjectStorage. Its
+    # configured call sites still use tar archives; P4 owns closing that cloud
+    # adapter gap before S3 can become the default bundle backend.
+    return storage  # type: ignore[return-value]
 
 
 async def get_current_user(

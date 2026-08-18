@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -14,7 +17,7 @@ jobs:
         # generated columns, partial indexes, NULLS NOT DISTINCT, append-only
         # triggers, and FOR UPDATE SKIP LOCKED -- none of which exist in SQLite.
         # A suite that passes on SQLite proves nothing about this schema.
-        image: postgres:18
+        image: postgres:18@sha256:06cad38a5d9f5d24b4d83d86def30795d5e4b757fedbf5281172b576dedcd941
         env:
           POSTGRES_USER: ge
           POSTGRES_PASSWORD: ge
@@ -25,78 +28,70 @@ jobs:
           --health-timeout 5s --health-retries 5
 
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: astral-sh/setup-uv@e58605a9b6da7c637471fab8847a5e5a6b8df081 # v5
         with:
           enable-cache: true
-      - run: uv sync --all-packages
+          version: "0.11.32"
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+        with:
+          version: "10.32.1"
+          run_install: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: uv sync --locked --all-packages
+      - run: cd web && pnpm install --frozen-lockfile
+
+      # Chromium only -- see the note in playwright.config.ts. The whole frozen
+      # lockfile is the cache key, so any dependency change safely busts it.
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('web/pnpm-lock.yaml') }}
+      - if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: cd web && pnpm exec playwright install --with-deps chromium
+      - if: steps.playwright-cache.outputs.cache-hit == 'true'
+        run: cd web && pnpm exec playwright install-deps chromium
 
       # Docker-dependent suites (tickets 012, 015, 018) need a multi-gigabyte
       # image and are deselected here. The deselection is printed rather than
       # silent: a Docker test quietly skipped in CI is how an exit criterion
       # stays broken for a week.
-      - name: Test
+      - name: Check
         env:
           GE_API_TEST_DATABASE_URL: postgresql+asyncpg://ge:ge@localhost:5432/ge_test
         run: |
           echo "::notice::Docker-marked suites are not run in CI -- run 'make test-docker' locally"
-          uv run pytest packages services cli -q -m "not docker"
-
-  lint:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
-        with:
-          enable-cache: true
-      - run: uv sync --all-packages
-      - run: uv run ruff check .
-      - run: uv run ruff format --check .
-
-  # Deliberately no `paths:` filter. A required check that is skipped by a path
-  # filter never reports, and a PR waiting on a check that will never arrive
-  # blocks forever. The whole web job is under two minutes; running it on every
-  # PR costs less than the first time someone has to explain that footgun.
-  web:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: web
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with:
-          # `web/package.json` pins the package manager; this reads it.
-          run_install: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
-          cache-dependency-path: web/pnpm-lock.yaml
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm type-check
-      - run: pnpm lint
-      - run: pnpm test
-
-      # Chromium only -- see the note in playwright.config.ts. The browser is
-      # keyed on the resolved Playwright version so a version bump busts it.
-      - name: Cache Playwright browsers
-        id: playwright-cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('web/pnpm-lock.yaml') }}
-      - if: steps.playwright-cache.outputs.cache-hit != 'true'
-        run: pnpm exec playwright install --with-deps chromium
-      - if: steps.playwright-cache.outputs.cache-hit == 'true'
-        run: pnpm exec playwright install-deps chromium
-
-      # The e2e suite runs against fixtures: no API, no database. It proves the
-      # front end's own path and nothing about the server (ticket 019 Review).
-      - run: pnpm test:e2e
-      - uses: actions/upload-artifact@v4
+          make check
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: failure()
         with:
           name: playwright-report
           path: web/playwright-report/
           retention-days: 7
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: astral-sh/setup-uv@e58605a9b6da7c637471fab8847a5e5a6b8df081 # v5
+        with:
+          enable-cache: true
+          version: "0.11.32"
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+        with:
+          version: "10.32.1"
+          run_install: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: uv sync --locked --all-packages
+      - run: cd web && pnpm install --frozen-lockfile
+      - run: make lint

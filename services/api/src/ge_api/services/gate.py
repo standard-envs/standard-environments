@@ -647,11 +647,11 @@ async def _read_rungs(
     ).scalars()
 
     by_agent: dict[str, Trial] = {}
-    for trial in rows:
-        if trial.agent_name in RUNG_TARGETS:
+    for row in rows:
+        if row.agent_name in RUNG_TARGETS:
             # Last write wins: `n_attempts` is 1, so a second trial for one
             # agent means a Harbor-level retry and the later one is the outcome.
-            by_agent[trial.agent_name] = trial
+            by_agent[row.agent_name] = row
 
     rungs: dict[str, RungResult] = {}
     finished: list[datetime] = []

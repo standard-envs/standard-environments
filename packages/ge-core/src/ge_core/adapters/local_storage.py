@@ -32,7 +32,7 @@ import tempfile
 from collections.abc import AsyncIterator
 from pathlib import Path
 from types import TracebackType
-from typing import IO
+from typing import IO, cast
 
 from ge_core.ports.storage import StoredObject
 
@@ -265,7 +265,10 @@ class LocalFileStorage:
         try:
             counter = _HashingWriter(os.fdopen(fd, "wb"))
             with counter:
-                self._pack_dir_into(source, counter)
+                # `_HashingWriter` deliberately exposes only the write/flush
+                # surface GzipFile uses; the cast narrows a typeshed mismatch,
+                # not the runtime contract documented on the class.
+                self._pack_dir_into(source, cast("IO[bytes]", counter))
             digest = counter.digest
             size_bytes = counter.size_bytes
 

@@ -446,12 +446,12 @@ def criteria_list(
         return
 
     total = 0
-    for group, names in groups.items():
-        typer.secho(f"\n{group} ({len(names)})", bold=True)
-        for name in names:
+    for group, group_names in groups.items():
+        typer.secho(f"\n{group} ({len(group_names)})", bold=True)
+        for name in group_names:
             registered = "" if name in _factory_registry else "  [NOT REGISTERED]"
             typer.echo(f"  rk.{name}{registered}")
-        total += len(names)
+        total += len(group_names)
     typer.echo(f"\n{total} criteria available.")
 
 

@@ -40,6 +40,7 @@ from pathlib import Path
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.session import dispose_engine, session_scope
 from ge_api.db.tables import Task, User, ValidityGateResult
@@ -699,7 +700,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-async def _ensure_user(session: sa.orm.Session, user_id: str) -> Principal:
+async def _ensure_user(session: AsyncSession, user_id: str) -> Principal:
     """Make sure the owning user row exists, since `contributor_id` is an FK.
 
     Created rather than demanded because there is no auth yet (D2) and a fresh

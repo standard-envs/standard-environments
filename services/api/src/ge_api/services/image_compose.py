@@ -565,9 +565,12 @@ async def compose_image(
         result.elapsed_seconds = time.monotonic() - started
         return result
 
-    kwargs = {} if mcp_timeout is None else {"mcp_timeout": mcp_timeout}
     try:
-        report = await certify_image(spec.tag, **kwargs)
+        report = (
+            await certify_image(spec.tag)
+            if mcp_timeout is None
+            else await certify_image(spec.tag, mcp_timeout=mcp_timeout)
+        )
     except ContractCheckError as exc:
         result.status = ImageBuildStatus.FAILED
         result.error = str(exc)

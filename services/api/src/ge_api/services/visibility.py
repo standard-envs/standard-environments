@@ -37,7 +37,10 @@ table. `assert_user_settable` restates it at the edge only so the caller gets a
 
 from __future__ import annotations
 
+from typing import Any, cast
+
 import sqlalchemy as sa
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import Task, TaskShare
@@ -216,4 +219,4 @@ async def revoke_share(
         )
     )
     await session.flush()
-    return bool(result.rowcount)
+    return bool(cast(CursorResult[Any], result).rowcount)
