@@ -341,8 +341,11 @@ did not cover this, because the isolated database is the thing that went stale.
 Now it does — the principal amended rules 2 and 10 after this was reported
 (`886603d`).
 
-After the rebuild, on the hardened tree: **848 python passed, 0 failed**, in
-both random order and `-p no:randomly`, plus 148 web tests across 9 files.
+After the rebuild, on the hardened tree: `make check` exits 0 —
+`All checks passed!`, **854 python passed / 8 deselected, 411 web passed**. The
+python suite was also run twice on its own, in random order and under
+`-p no:randomly`, with 848 passed and 0 failed both times (the tree gained tests
+between those runs and the final gate).
 A separate red run of 16 failures did not reproduce twice and came from running
 the suite while three other agents were mid-write in the same checkout — worth
 knowing as a property of the shared tree rather than of any test.
