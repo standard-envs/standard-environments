@@ -33,6 +33,8 @@ renaming a variable.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 from ge_api.db.tables import JobEnv
 from ge_core.models.credential import PROVIDER_ENV_SURFACE
 from ge_core.scrubber import credential_shape_in
@@ -50,7 +52,7 @@ class JobEnvRefused(ValueError):
     """
 
 
-def build_job_env(env: dict[str, str] | None) -> list[JobEnv]:
+def build_job_env(env: Mapping[str, str] | None) -> list[JobEnv]:
     """Validate *env* and return the rows for it, refusing anything credential-shaped.
 
     Returns rows rather than adding them, so a caller can hand them to

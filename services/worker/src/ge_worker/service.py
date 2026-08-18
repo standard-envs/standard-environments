@@ -528,8 +528,8 @@ class JobService:
             touched += await store.reclaim_expired(session)
 
             for _ in range(self._settings.max_launches_per_tick):
-                job = await self.claim_and_launch(session)
-                if job is None:
+                claimed = await self.claim_and_launch(session)
+                if claimed is None:
                     break
                 touched += 1
 

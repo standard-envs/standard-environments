@@ -44,7 +44,7 @@ def _similarity(first, second) -> float:
     from PIL import Image, ImageChops
 
     if first.size != second.size:
-        second = second.resize(first.size, Image.BILINEAR)
+        second = second.resize(first.size, Image.Resampling.BILINEAR)
 
     diff = ImageChops.difference(first, second)
     pixels = diff.width * diff.height * len(diff.getbands())

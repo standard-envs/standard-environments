@@ -110,7 +110,7 @@ async def _validation_error_without_echo(
     value it just sent is not something it needs handed back.
     """
     del request
-    errors = getattr(exc, "errors", lambda: [])()
+    errors: list[dict[str, object]] = getattr(exc, "errors", lambda: [])()
     return JSONResponse(
         status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
         content={

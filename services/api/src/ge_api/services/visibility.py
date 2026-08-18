@@ -216,4 +216,4 @@ async def revoke_share(
         )
     )
     await session.flush()
-    return bool(result.rowcount)
+    return bool(getattr(result, "rowcount", 0))

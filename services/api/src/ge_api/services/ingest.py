@@ -1190,7 +1190,7 @@ class ImageCache:
             .values(imported_from_dataset_id=dataset_id)
         )
         await self._session.flush()
-        return result.rowcount or 0
+        return getattr(result, "rowcount", 0) or 0
 
 
 def _declared_images(task_dir: Path) -> list[tuple[str, str]]:

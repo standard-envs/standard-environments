@@ -26,6 +26,7 @@ from __future__ import annotations
 import os
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 import sqlalchemy as sa
@@ -33,6 +34,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from ge_core.models.user import ContributorStatus
 from ge_core.ports.identity import Capability, Role
+
+if TYPE_CHECKING:
+    import httpx
 
 #: A database used *only* by tests, so a failed run can never leave the
 #: development database half-migrated. Separate from `ge` on purpose — the

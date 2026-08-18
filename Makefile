@@ -1,12 +1,12 @@
 # One entry point. The loop and CI both call `make check`; if it is green the
 # round is shippable, and if it is not the round does not land.
-.PHONY: check test test-py test-web test-e2e test-docker lint lint-py lint-web fmt
+.PHONY: check test test-py test-web test-e2e test-docker lint lint-py type-py lint-web fmt
 
 check: lint test
 
 test: test-py test-web
 
-lint: lint-py lint-web
+lint: lint-py type-py lint-web
 
 test-py:
 	uv run pytest packages services cli -q -m "not docker"
@@ -31,6 +31,9 @@ test-docker:
 lint-py:
 	uv run ruff check .
 	uv run ruff format --check .
+
+type-py:
+	uv run mypy packages/ge-core/src packages/ge-criteria/src packages/ge-adapter-apex/src services/api/src services/worker/src cli/src
 
 lint-web: web/node_modules
 	cd web && pnpm type-check
