@@ -233,6 +233,29 @@ def test_composite_matching_uses_json_types_not_python_numeric_equality() -> Non
         )
 
 
+def test_registering_a_noncanonicalisable_composite_still_masks_by_text() -> None:
+    """`json.loads` accepts `NaN`; canonical JSON has no form for it.
+
+    Registration must not raise a bare `ValueError` past the
+    `CredentialTooShort`/422 path the vault is designed around, and the secret
+    must still be masked by its exact text.
+    """
+    secret = '{"expires": NaN, "refresh_token": "rt_' + "Qw8Ex2m" * 6 + '"}'
+    scrubber = Scrubber([secret])
+
+    assert scrubber(f"leaked: {secret}") == "leaked: [redacted:credential]"
+    assert scrubber.scrub_composite({"expires": None}) is None
+
+
+def test_composite_matching_is_skipped_when_no_composite_is_registered() -> None:
+    """Ingest walks every node; an unregistered composite must cost nothing."""
+    scrubber = Scrubber([FAKE_ANTHROPIC_KEY])
+    unserialisable = {"value": object()}
+
+    # A node canonical JSON cannot represent would raise if it were serialised.
+    assert scrubber.scrub_composite(unserialisable) is None
+
+
 def test_sensitive_key_policy_covers_common_and_cloud_credentials() -> None:
     for key in (
         "api_key",
@@ -307,6 +330,34 @@ def test_noncanonical_escape_prefix_does_not_hide_later_keyed_json() -> None:
 
     assert "opaque-renewable-material" not in scrubbed
     assert "[redacted:keyed-secret]" in scrubbed
+
+
+def test_a_json_document_under_an_innocuous_key_is_still_scanned() -> None:
+    """Adapters routinely stuff a whole JSON blob into a `data`/`output` field.
+
+    The outer key says nothing, so the scan has to descend into the value
+    rather than skipping past it, or the inner keyed credential ships whole.
+    """
+    artifact = json.dumps({"data": json.dumps({"refresh_token": _REFRESH})})
+
+    masked = scrub(artifact)
+
+    assert _REFRESH not in masked
+    assert json.loads(json.loads(masked)["data"]) == {
+        "refresh_token": "[redacted:keyed-secret]"
+    }
+
+
+def test_scanning_descends_through_every_encoding_layer_of_a_value() -> None:
+    inner = json.dumps({"api_key": _REFRESH})
+    artifact = json.dumps({"note": json.dumps({"output": inner})})
+
+    masked = scrub(artifact)
+
+    assert _REFRESH not in masked
+    assert json.loads(json.loads(json.loads(masked)["note"])["output"]) == {
+        "api_key": "[redacted:keyed-secret]"
+    }
 
 
 def test_registered_composites_are_masked_through_repeated_encoding() -> None:

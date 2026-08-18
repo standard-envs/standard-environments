@@ -655,6 +655,31 @@ describe("trial extraction credential boundary", () => {
     expect(scrubbed).toContain("«redacted:keyed-secret»");
   });
 
+  it("scans a JSON document carried by an innocuous key", () => {
+    // Adapters routinely stuff a whole document into a `data`/`output` field.
+    // The outer key says nothing, so the scan has to descend into the value.
+    const scrubbed = redactSecrets(
+      JSON.stringify({ data: JSON.stringify({ refresh_token: "opaque-renewable-material" }) }),
+    );
+
+    expect(scrubbed).not.toContain("opaque-renewable-material");
+    expect(JSON.parse(JSON.parse(scrubbed).data)).toEqual({
+      refresh_token: "«redacted:keyed-secret»",
+    });
+  });
+
+  it("descends through every encoding layer of an innocuous value", () => {
+    const inner = JSON.stringify({ api_key: "opaque-renewable-material" });
+    const scrubbed = redactSecrets(
+      JSON.stringify({ note: JSON.stringify({ output: inner }) }),
+    );
+
+    expect(scrubbed).not.toContain("opaque-renewable-material");
+    expect(JSON.parse(JSON.parse(JSON.parse(scrubbed).note).output)).toEqual({
+      api_key: "«redacted:keyed-secret»",
+    });
+  });
+
   it("handles backslash-heavy text in bounded time without missing keyed JSON", () => {
     const start = performance.now();
     expect(redactSecrets(`{"refreshToken":"opaque-renewable-value"}${"\\".repeat(50_000)}`)).not.toContain(

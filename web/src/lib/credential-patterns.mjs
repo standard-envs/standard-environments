@@ -195,14 +195,24 @@ function redactKeyedJsonStrings(text) {
     if (value.trim() !== "" && isSensitiveKey(key) && !isRedactionMarker(value)) {
       parts.push(text.slice(copied, valueOpen + 1), "«redacted:keyed-secret»");
       copied = valueEnd;
+      cursor = valueClose + 1;
+    } else if (value.includes('\\"')) {
+      // An innocuous key can carry a JSON document as its string value, and
+      // that document has its own keys. Resume inside the value so the deeper
+      // encoding level is paired rather than skipped.
+      cursor = valueOpen + 1;
+    } else {
+      cursor = valueClose + 1;
     }
-    cursor = valueClose + 1;
   }
   parts.push(text.slice(copied));
   return parts.join("");
 }
 
 function parsedExactSecret(value, prepared) {
+  // Artifact walks visit every node, so canonicalising a node before knowing
+  // whether any composite credential exists is wasted work in the common case.
+  if (prepared.composites.size === 0) return false;
   if (value === null || typeof value !== "object") return false;
   return prepared.composites.has(canonicalJson(value));
 }

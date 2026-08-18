@@ -350,7 +350,14 @@ def _scrub_keyed_json_strings(text: str) -> str:
         ):
             out.extend((text[copied : value_open + 1], "[redacted:keyed-secret]"))
             copied = value_end
-        cursor = value_close + 1
+            cursor = value_close + 1
+        elif '\\"' in value:
+            # An innocuous key can carry a JSON document as its string value,
+            # and that document has its own keys. Resume inside the value so
+            # the deeper encoding level is paired rather than skipped.
+            cursor = value_open + 1
+        else:
+            cursor = value_close + 1
     out.append(text[copied:])
     return "".join(out)
 
@@ -494,10 +501,16 @@ class Scrubber:
                 parsed = json.loads(secret)
             except json.JSONDecodeError:
                 return
-            if isinstance(parsed, (dict, list)):
-                self._composites.append(
-                    (_canonical_json(parsed), f"[redacted:{shape_label(secret)}]")
-                )
+            if not isinstance(parsed, (dict, list)):
+                return
+            try:
+                canonical = _canonical_json(parsed)
+            except (TypeError, ValueError):
+                # `json.loads` accepts `NaN`/`Infinity`, which have no
+                # canonical form. Registration still masks the secret by its
+                # exact text; only the parsed-object match is unavailable.
+                return
+            self._composites.append((canonical, f"[redacted:{shape_label(secret)}]"))
 
     def __call__(self, text: str) -> str:
         masked = text
@@ -527,7 +540,9 @@ class Scrubber:
         dictionary rather than a string. Exact matching must happen before
         recursing into its JWT fields for the same reason it does in `scrub`.
         """
-        if not isinstance(value, (dict, list)):
+        if not self._composites or not isinstance(value, (dict, list)):
+            # Ingest walks every node of a payload, so canonicalising before
+            # knowing there is anything to compare against is the common case.
             return None
         try:
             canonical = _canonical_json(value)
