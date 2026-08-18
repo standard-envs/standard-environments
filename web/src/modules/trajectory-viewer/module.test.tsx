@@ -218,3 +218,184 @@ describe("empty and degenerate trajectories", () => {
     expect(visibleCount()).toEqual({ shown: 1, total: 1 });
   });
 });
+
+/* ─────────────────────────────────────────────────────────────────────────
+   Regressions found by independent review
+   ───────────────────────────────────────────────────────────────────────── */
+
+describe("the source filter means one thing on every click", () => {
+  it("starts with only the sources it will actually show pressed", () => {
+    // It used to start empty and lean on filterSteps reading empty as "all",
+    // so every chip rendered pressed while only agent steps were listed.
+    renderViewer(CODEX);
+    expect(screen.getByRole("button", { name: "agent" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "system" })).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("presses every chip when scene steps are shown", () => {
+    renderViewer(CODEX, { showScene: true });
+    for (const source of ["agent", "user", "system"]) {
+      expect(screen.getByRole("button", { name: source })).toHaveAttribute("aria-pressed", "true");
+    }
+  });
+
+  it("clicking a lit chip hides THAT source, not the others", async () => {
+    // The inverted behaviour: with all chips lit, clicking `agent` set
+    // sources to ["agent"] and hid user/system — the opposite of the click.
+    const user = userEvent.setup();
+    renderViewer(CODEX, { showScene: true });
+    const total = deriveRun(CODEX).steps.length;
+    const agentSteps = deriveRun(CODEX).steps.filter((s) => s.source === "agent").length;
+
+    expect(visibleCount()).toEqual({ shown: total, total });
+    await user.click(screen.getByRole("button", { name: "agent" }));
+
+    expect(screen.getByRole("button", { name: "agent" })).toHaveAttribute("aria-pressed", "false");
+    expect(visibleCount().shown).toBe(total - agentSteps);
+  });
+
+  it("shows nothing when every source is switched off", async () => {
+    const user = userEvent.setup();
+    renderViewer(CODEX, { showScene: true });
+    for (const source of ["agent", "user", "system"]) {
+      await user.click(screen.getByRole("button", { name: source }));
+    }
+    expect(visibleCount().shown).toBe(0);
+    expect(screen.getByText(/No step matches/)).toBeInTheDocument();
+  });
+
+  it("round-trips: switching a source off and on restores the count", async () => {
+    const user = userEvent.setup();
+    renderViewer(CODEX, { showScene: true });
+    const before = visibleCount().shown;
+    await user.click(screen.getByRole("button", { name: "system" }));
+    expect(visibleCount().shown).toBeLessThan(before);
+    await user.click(screen.getByRole("button", { name: "system" }));
+    expect(visibleCount().shown).toBe(before);
+  });
+});
+
+describe("the stall label reports the pause it measured", () => {
+  const at = (s: number) => new Date(Date.UTC(2026, 7, 17, 12, 0, s)).toISOString();
+
+  it("names the gap BEFORE the step, not the one after it", () => {
+    renderViewer({
+      ...CODEX,
+      steps: [
+        { step_id: 1, source: "agent", timestamp: at(0), message: "one" },
+        { step_id: 2, source: "agent", timestamp: at(1), message: "two" },
+        { step_id: 3, source: "agent", timestamp: at(2), message: "three" },
+        { step_id: 4, source: "agent", timestamp: at(92), message: "after the stall" },
+        { step_id: 5, source: "agent", timestamp: at(93), message: "five" },
+      ],
+    });
+    // 90s of silence preceded step 4; 1s followed it. The label read "1s".
+    expect(screen.getByText(/stalled 1m 30s before this/)).toBeInTheDocument();
+    expect(screen.queryByText(/stalled 1.0s/)).not.toBeInTheDocument();
+  });
+
+  it("labels a stall on the final step, which has no duration at all", () => {
+    renderViewer({
+      ...CODEX,
+      steps: [
+        { step_id: 1, source: "agent", timestamp: at(0), message: "one" },
+        { step_id: 2, source: "agent", timestamp: at(1), message: "two" },
+        { step_id: 3, source: "agent", timestamp: at(2), message: "three" },
+        { step_id: 4, source: "agent", timestamp: at(92), message: "last" },
+      ],
+    });
+    expect(screen.getByText(/stalled 1m 30s before this/)).toBeInTheDocument();
+  });
+});
+
+describe("credentials never reach the screen", () => {
+  const SECRET = `sk-ant-api03-${"Q".repeat(40)}`;
+
+  it("redacts a token out of a message, an argument, and a result", () => {
+    const { container } = renderViewer({
+      ...CODEX,
+      steps: [
+        {
+          step_id: 1,
+          source: "agent",
+          message: `using ${SECRET}`,
+          tool_calls: [
+            { tool_call_id: "c1", function_name: "curl", arguments: { header: `Bearer ${SECRET}` } },
+          ],
+          observation: { results: [{ source_call_id: "c1", content: `echoed ${SECRET}` }] },
+        },
+      ],
+    });
+    expect(container.textContent).not.toContain(SECRET);
+    expect(screen.getAllByText(/«redacted:anthropic»/).length).toBeGreaterThan(0);
+  });
+
+  it("badges the step so the redaction is visible, not silent", () => {
+    renderViewer({
+      ...CODEX,
+      steps: [{ step_id: 1, source: "agent", message: `token ${SECRET}` }],
+    });
+    expect(screen.getByText("credential redacted")).toBeInTheDocument();
+  });
+
+  it("leaves a clean real trajectory unbadged", () => {
+    renderViewer(CODEX);
+    expect(screen.queryByText("credential redacted")).not.toBeInTheDocument();
+  });
+});
+
+describe("malformed and truncated trajectories degrade rather than crash", () => {
+  it("renders a step whose observation is an unrecognised shape", () => {
+    renderViewer({
+      ...CODEX,
+      steps: [
+        {
+          step_id: 1,
+          source: "agent",
+          message: "probe",
+          tool_calls: [{ tool_call_id: "c1", function_name: "ls", arguments: {} }],
+          observation: "[1,2,3]" as never,
+        },
+      ],
+    });
+    // Preserved as text AND attributed to the single call that produced it,
+    // rather than shown as a loose payload under "no result recorded".
+    expect(screen.getByText("[1,2,3]")).toBeInTheDocument();
+    expect(screen.queryByText("no result recorded")).not.toBeInTheDocument();
+  });
+
+  it("renders a truncated JSON observation as the text it is", () => {
+    const truncated = '{"results": [{"source_call_id": "c1", "content": "half a resu';
+    renderViewer({
+      ...CODEX,
+      steps: [
+        {
+          step_id: 1,
+          source: "agent",
+          message: "probe",
+          tool_calls: [{ tool_call_id: "c1", function_name: "ls", arguments: {} }],
+          observation: truncated as never,
+        },
+      ],
+    });
+    expect(screen.getByText(truncated)).toBeInTheDocument();
+  });
+
+  it("survives steps missing every optional field", () => {
+    renderViewer({ ...CODEX, steps: [{ step_id: 1, source: "agent" }] });
+    expect(visibleCount()).toEqual({ shown: 1, total: 1 });
+  });
+
+  it("survives a trajectory with no final_metrics and no timestamps", () => {
+    renderViewer({
+      ...CODEX,
+      final_metrics: null,
+      steps: [
+        { step_id: 2, source: "agent", message: "out of order" },
+        { step_id: 1, source: "agent", message: "first" },
+      ],
+    });
+    expect(screen.getByText("streaming")).toBeInTheDocument();
+    expect(visibleCount()).toEqual({ shown: 2, total: 2 });
+  });
+});

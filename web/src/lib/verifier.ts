@@ -246,24 +246,43 @@ export function deriveGateFromTrials(
     ...new Set(runs.map((r) => classifyException(r.exceptionType)).filter((e): e is GateError => e !== null)),
   ];
 
+  /**
+   * Classification, in blocker-first order.
+   *
+   * The terminal rule is the one that matters and it is stated positively:
+   * **`passing` requires every rung to have actually passed.** Deriving it as
+   * "none of the failure branches matched" is how this function previously
+   * reported `passing` — with the sentence "nop scores 0.0 and the oracle
+   * scores 1.0" — for a task whose nop rung had never run. Two tasks in the
+   * real corpus are exactly that shape, so the gate was asserting a
+   * measurement nobody had taken. A gate that fabricates its own evidence is
+   * worse than no gate, and the only safe default is that an unmeasured rung
+   * can never contribute to a pass.
+   */
+  const anyVoid = rungs.some((r) => r.status === "void");
+  const unmeasured = rungs.filter((r) => r.status !== "pass");
+
   let outcome: GateOutcome;
   let reading: string;
 
-  if (nop.status === "not_run" && oracle.status === "not_run") {
-    outcome = "not_run";
-    reading = "The gate has not run. Nothing about this task's validity is established yet.";
-  } else if (rungs.every((r) => r.status === "void" || r.status === "not_run")) {
-    outcome = "void";
-    reading = "Every gate run voided. These are harness failures, not scores — excluded from metrics (§8.4d).";
-  } else if (nop.status === "fail") {
+  if (nop.status === "fail") {
     outcome = "nop_positive";
     reading = "A do-nothing agent already scores above zero, so the task measures nothing. Blocker.";
   } else if (oracle.status === "fail") {
     outcome = "oracle_below_one";
     reading = "The reference solution does not satisfy the criteria. Nothing above this rung is interpretable.";
-  } else if (oracle.status === "not_run") {
+  } else if (rungs.every((r) => r.status === "not_run")) {
+    outcome = "not_run";
+    reading = "The gate has not run. Nothing about this task's validity is established yet.";
+  } else if (rungs.every((r) => r.status === "void" || r.status === "not_run") && anyVoid) {
+    outcome = "void";
+    reading = "Every gate run voided. These are harness failures, not scores — excluded from metrics (§8.4d).";
+  } else if (unmeasured.length > 0) {
     outcome = "checks_failed";
-    reading = "No oracle run, so a solution path has never been shown to exist. The rung is mandatory (D19).";
+    const names = unmeasured.map((r) => r.id).join(" and ");
+    reading =
+      `Half a ladder. ${names} ${unmeasured.length === 1 ? "has" : "have"} no usable result, so this task is not ` +
+      `established as gradeable — an unmeasured rung is not a passing one. Both rungs are mandatory (§3.4, D19).`;
   } else {
     outcome = "passing";
     reading = "nop scores 0.0 and the oracle scores 1.0 — a solution path exists and the task is gradeable.";

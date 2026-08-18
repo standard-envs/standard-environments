@@ -14,6 +14,7 @@
 import { Fragment, useMemo, useState } from "react";
 
 import { Chip, Glyph } from "@/components/ui/chip";
+import { Provenance } from "@/components/ui/provenance";
 import {
   analyzeFailures,
   ATTRIBUTION_TAXONOMY,
@@ -68,8 +69,27 @@ export default function FailureModes({ config, data }: Props) {
     ? analysis.signals
     : analysis.signals.filter((s) => s.basis === "derived");
 
+  const derived = analysis.signals.filter((s) => s.basis === "derived").length;
+  const pending = analysis.signals.filter((s) => s.basis === "needs-analysis").length;
+
   return (
     <div>
+      <Provenance
+        state={derived === 0 ? "awaiting" : pending > 0 ? "partial" : "measured"}
+        measured={
+          derived > 0
+            ? `${derived} finding${derived === 1 ? "" : "s"} derived from ${analysis.gradedTrials} graded trial${analysis.gradedTrials === 1 ? "" : "s"}`
+            : undefined
+        }
+        awaiting={
+          pending > 0
+            ? `the failure-mode analyzer (${pending} finding${pending === 1 ? "" : "s"} it owes)`
+            : derived === 0
+              ? "graded trials for this task"
+              : undefined
+        }
+      />
+
       <header className="border-b border-border-soft px-3.5 py-3">
         <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1.5 font-mono text-[11.5px]">
           <Stat label="graded trials" value={String(analysis.gradedTrials)} />

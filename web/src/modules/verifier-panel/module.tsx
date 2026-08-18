@@ -16,6 +16,7 @@
 import { useState } from "react";
 
 import { Chip, Glyph } from "@/components/ui/chip";
+import { Provenance } from "@/components/ui/provenance";
 import {
   deriveGateFromTrials,
   deriveVerdict,
@@ -36,8 +37,26 @@ export default function VerifierPanel({ config, data }: Props) {
   const gate = deriveGateFromTrials(data.gateEvidence.taskName, data.gateEvidence.runs);
   const voided = data.verifier.reward === null && data.verifier.exceptionType !== null;
 
+  const gateRan = gate.outcome !== "not_run";
+
   return (
     <div>
+      <Provenance
+        state={verdict.hasDetails && gateRan ? "measured" : verdict.hasDetails ? "partial" : "awaiting"}
+        measured={
+          verdict.hasDetails
+            ? `reward-details.json · ${verdict.criteriaCount} criteria${gateRan ? " · real nop/oracle trials" : ""}`
+            : undefined
+        }
+        awaiting={
+          !verdict.hasDetails
+            ? "a graded trial for this run"
+            : gateRan
+              ? undefined
+              : "a validity-gate run for this task"
+        }
+      />
+
       {/* The headline. A void trial gets a dash, never a zero (SPEC R9). */}
       <header className="flex items-start gap-4 border-b border-border-soft px-3.5 py-3.5">
         <div>

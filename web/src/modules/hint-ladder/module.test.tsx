@@ -146,3 +146,18 @@ describe("the recorded scalars and provenance", () => {
     expect(screen.getAllByText("not run")).toHaveLength(5);
   });
 });
+
+describe("provenance is stated, not implied", () => {
+  it("names what is measured and what input is missing", () => {
+    renderLadder(REAL_PAIR, evidenceFor("apex-agents/world425-jcf-01"));
+    expect(screen.getByText("partly measured")).toBeInTheDocument();
+    expect(screen.getByText(/oracle, L0 from real trials/)).toBeInTheDocument();
+    expect(screen.getByText(/awaiting a hint sweep for L1, L2, L3/)).toBeInTheDocument();
+  });
+
+  it("says nothing is measured when no rung has data", () => {
+    renderLadder({ taskName: "t", trials: [] }, { taskName: "t", runs: [] });
+    expect(screen.getByText("not measured")).toBeInTheDocument();
+    expect(screen.getByText(/awaiting a hint sweep for oracle, L0, L1, L2, L3/)).toBeInTheDocument();
+  });
+})

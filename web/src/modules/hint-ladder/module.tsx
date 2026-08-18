@@ -18,6 +18,7 @@
 import { useMemo } from "react";
 
 import { Chip, Glyph } from "@/components/ui/chip";
+import { Provenance } from "@/components/ui/provenance";
 import {
   CURVE_ACTION_TONE,
   deriveHintCurve,
@@ -26,7 +27,7 @@ import {
   type HintRun,
   type RungInput,
 } from "@/lib/hint-ladder";
-import { deriveVerdict } from "@/lib/verifier";
+import { deriveGateFromTrials, deriveVerdict } from "@/lib/verifier";
 import { cn } from "@/lib/utils";
 
 import type { ModuleProps } from "../types";
@@ -53,11 +54,37 @@ export default function HintLadder({ config, data }: Props) {
     const input: RungInput = {};
     if (oracle.length > 0) Object.assign(input, { oracle });
     if (l0.length > 0) Object.assign(input, { L0: l0 });
-    return deriveHintCurve(input);
+
+    // The baseline check is the EMPTY environment — the gate's nop rung — not
+    // L0. `undefined` when nop never ran, because "unknown" and "no" are
+    // different answers and only one of them is safe to render as a blocker.
+    const nop = deriveGateFromTrials(data.gateEvidence.taskName, data.gateEvidence.runs).rungs.find(
+      (r) => r.id === "nop",
+    );
+    const baselinePasses = nop?.status === "fail" ? true : nop?.status === "pass" ? false : undefined;
+
+    return deriveHintCurve(input, { baselinePasses });
   }, [data.gateEvidence, data.taskTrials]);
+
+  const ran = curve.rungs.filter((r) => r.ran);
+  const notRun = curve.rungs.filter((r) => !r.ran);
 
   return (
     <div>
+      <Provenance
+        state={ran.length === 0 ? "awaiting" : notRun.length > 0 ? "partial" : "measured"}
+        measured={
+          ran.length > 0
+            ? `${ran.map((r) => r.id).join(", ")} from real trials`
+            : undefined
+        }
+        awaiting={
+          notRun.length > 0
+            ? `a hint sweep for ${notRun.map((r) => r.id).join(", ")} (harbor sweeps --hints-file, n≥${MIN_RUNS_PER_RUNG})`
+            : undefined
+        }
+      />
+
       <header className="border-b border-border-soft px-3.5 py-3">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="section-label">curve shape</h3>

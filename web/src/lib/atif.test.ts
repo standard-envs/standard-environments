@@ -4,11 +4,13 @@ import type { AtifStep, AtifTrajectory, RealTrialRecord } from "@/contracts/atif
 
 import {
   callSignature,
+  containsSecret,
   deriveRun,
   filterSteps,
   isFailureContent,
   mergeSteps,
   parseObservation,
+  redactSecrets,
   resumeCursor,
   STALL_FLOOR_MS,
 } from "./atif";
@@ -430,5 +432,232 @@ describe("mergeSteps + resumeCursor", () => {
     const once = mergeSteps([], batch);
     const twice = mergeSteps(once, batch);
     expect(twice.map((s) => s.step_id)).toEqual([1, 2]);
+  });
+});
+
+/* ─────────────────────────────────────────────────────────────────────────
+   Regressions found by independent review
+   ───────────────────────────────────────────────────────────────────────── */
+
+describe("parseObservation never loses content", () => {
+  it("reads a bare ARRAY of results", () => {
+    // Previously: the string branch parsed this, recursed with an array, hit
+    // the object branch's `.results` lookup, and returned [] — every tool
+    // result on the step silently vanished and the UI said "no result
+    // recorded", inventing an absence.
+    expect(parseObservation('[{"source_call_id":"a","content":"hello"}]')).toEqual([
+      { source_call_id: "a", content: "hello" },
+    ]);
+    expect(parseObservation([{ source_call_id: "a", content: "hello" }] as never)).toEqual([
+      { source_call_id: "a", content: "hello" },
+    ]);
+  });
+
+  it("reads an array of plain strings", () => {
+    expect(parseObservation('["one","two"]')).toEqual([
+      { source_call_id: "", content: "one" },
+      { source_call_id: "", content: "two" },
+    ]);
+  });
+
+  it("defaults a missing source_call_id rather than dropping the result", () => {
+    expect(parseObservation('[{"content":"orphan"}]')).toEqual([
+      { source_call_id: "", content: "orphan" },
+    ]);
+  });
+
+  it("preserves the raw text for a shape it does not recognise", () => {
+    const weird = '[1,2,3]';
+    expect(parseObservation(weird)).toEqual([{ source_call_id: "", content: weird }]);
+
+    const nested = '{"results":{"not":"a list"}}';
+    expect(parseObservation(nested)).toEqual([{ source_call_id: "", content: nested }]);
+  });
+
+  it("surfaces an array observation through deriveRun as a real result", () => {
+    const run = deriveRun(
+      trajectoryOf([
+        step({
+          step_id: 1,
+          tool_calls: [{ tool_call_id: "c1", function_name: "ls", arguments: {} }],
+          observation: '[{"source_call_id":"c1","content":"no such file or directory"}]' as never,
+        }),
+      ]),
+    );
+    expect(run.steps[0].toolCalls[0].result).toBe("no such file or directory");
+    expect(run.steps[0].hasFailure).toBe(true);
+  });
+});
+
+describe("gapBeforeMs vs durationMs", () => {
+  const at = (seconds: number) => new Date(Date.UTC(2026, 7, 17, 12, 0, seconds)).toISOString();
+
+  it("reports the silence before a step separately from the pause after it", () => {
+    const run = deriveRun(
+      trajectoryOf([
+        step({ step_id: 1, timestamp: at(0) }),
+        step({ step_id: 2, timestamp: at(90) }),
+        step({ step_id: 3, timestamp: at(91) }),
+      ]),
+    );
+    expect(run.steps.map((s) => s.gapBeforeMs)).toEqual([null, 90_000, 1000]);
+    expect(run.steps.map((s) => s.durationMs)).toEqual([90_000, 1000, null]);
+  });
+
+  it("gives a stalled step the gap that made it a stall", () => {
+    // The label used `durationMs`, so a step preceded by 90s and followed by
+    // 1s read "stalled 1s" while the strip and header counted it as a stall.
+    const run = deriveRun(
+      trajectoryOf([
+        step({ step_id: 1, timestamp: at(0) }),
+        step({ step_id: 2, timestamp: at(1) }),
+        step({ step_id: 3, timestamp: at(2) }),
+        step({ step_id: 4, timestamp: at(92) }),
+        step({ step_id: 5, timestamp: at(93) }),
+      ]),
+    );
+    const stalled = run.steps.find((s) => s.isStall);
+    expect(stalled?.stepId).toBe(4);
+    expect(stalled?.gapBeforeMs).toBe(90_000);
+    expect(stalled?.durationMs).toBe(1000);
+  });
+
+  it("still labels a stall on the final step, which has no duration", () => {
+    const run = deriveRun(
+      trajectoryOf([
+        step({ step_id: 1, timestamp: at(0) }),
+        step({ step_id: 2, timestamp: at(1) }),
+        step({ step_id: 3, timestamp: at(2) }),
+        step({ step_id: 4, timestamp: at(92) }),
+      ]),
+    );
+    const last = run.steps[3];
+    expect(last.isStall).toBe(true);
+    expect(last.durationMs).toBeNull();
+    expect(last.gapBeforeMs).toBe(90_000);
+  });
+});
+
+describe("credential redaction (SPEC §8.4j)", () => {
+  it("redacts by shape across the vendor formats", () => {
+    const cases: readonly [string, string][] = [
+      [`sk-ant-api03-${"A".repeat(40)}`, "anthropic"],
+      [`sk-${"B".repeat(40)}`, "openai"],
+      [`ghp_${"c".repeat(36)}`, "github"],
+      ["AKIAIOSFODNN7EXAMPLE", "aws-access-key"],
+      [`AIza${"D".repeat(35)}`, "google"],
+      [`xoxb-${"1".repeat(24)}`, "slack"],
+      [`eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.${"e".repeat(30)}`, "jwt"],
+      [`Bearer ${"f".repeat(40)}`, "bearer"],
+    ];
+    for (const [secret, kind] of cases) {
+      const out = redactSecrets(`token=${secret} rest`);
+      expect(out).toContain(`«redacted:${kind}»`);
+      expect(out).not.toContain(secret);
+      expect(containsSecret(secret)).toBe(true);
+    }
+  });
+
+  it("refuses to touch short or ordinary text — the Harbor scrubber's bug", () => {
+    // Harbor's scrubber string-replaces the credential VALUE everywhere, so a
+    // secret of "1" corrupts every artifact containing that digit. Shape
+    // matching cannot do that, and this asserts it does not.
+    for (const safe of ["1", "sk-", "AKIA", "Bearer x", "the total is 1 item", "path/to/file"]) {
+      expect(redactSecrets(safe)).toBe(safe);
+      expect(containsSecret(safe)).toBe(false);
+    }
+  });
+
+  it("redacts a credential out of tool-call arguments, however deeply nested", () => {
+    const secret = `sk-ant-api03-${"Z".repeat(40)}`;
+    const run = deriveRun(
+      trajectoryOf([
+        step({
+          step_id: 1,
+          message: `exporting ${secret}`,
+          tool_calls: [
+            {
+              tool_call_id: "c1",
+              function_name: "bash",
+              arguments: { env: { headers: [`Authorization: ${secret}`] } },
+            },
+          ],
+          observation: { results: [{ source_call_id: "c1", content: `echo ${secret}` }] },
+        }),
+      ]),
+    );
+
+    const serialised = JSON.stringify(run.steps[0]);
+    expect(serialised).not.toContain(secret);
+    expect(run.steps[0].message).toContain("«redacted:anthropic»");
+    expect(run.steps[0].toolCalls[0].result).toContain("«redacted:anthropic»");
+    expect(run.steps[0].redacted).toBe(true);
+    expect(run.steps[0].toolCalls[0].redacted).toBe(true);
+  });
+
+  it("leaves a clean step unmarked", () => {
+    const run = deriveRun(CODEX.trajectory);
+    expect(run.steps.every((s) => s.redacted)).toBe(false);
+  });
+
+  it("does not let redaction fabricate a loop", () => {
+    // Signatures come from the RAW arguments. Two calls differing only in
+    // their token are different calls; collapsing them would invent a repeat.
+    const call = (token: string) => ({
+      tool_call_id: `c-${token.slice(-3)}`,
+      function_name: "post",
+      arguments: { auth: `sk-ant-api03-${token}` },
+    });
+    const run = deriveRun(
+      trajectoryOf([
+        step({ step_id: 1, tool_calls: [call("A".repeat(40))] }),
+        step({ step_id: 2, tool_calls: [call("B".repeat(40))] }),
+      ]),
+    );
+    expect(run.shape.repeatSteps).toEqual([]);
+  });
+});
+
+describe("unkeyed observations", () => {
+  const call = { tool_call_id: "c1", function_name: "ls", arguments: {} };
+
+  it("attributes a lone unkeyed result to the lone call", () => {
+    const run = deriveRun(
+      trajectoryOf([step({ step_id: 1, tool_calls: [call], observation: "plain output" })]),
+    );
+    expect(run.steps[0].toolCalls[0].result).toBe("plain output");
+    expect(run.steps[0].looseResults).toEqual([]);
+  });
+
+  it("refuses to guess when two calls share one unkeyed result", () => {
+    const run = deriveRun(
+      trajectoryOf([
+        step({
+          step_id: 1,
+          tool_calls: [call, { tool_call_id: "c2", function_name: "cat", arguments: {} }],
+          observation: "which call was this?",
+        }),
+      ]),
+    );
+    expect(run.steps[0].toolCalls.every((c) => c.result === null)).toBe(true);
+    expect(run.steps[0].looseResults).toEqual(["which call was this?"]);
+  });
+
+  it("does not override a keyed result with a loose one", () => {
+    const run = deriveRun(
+      trajectoryOf([
+        step({
+          step_id: 1,
+          tool_calls: [call],
+          observation: { results: [{ source_call_id: "c1", content: "keyed" }] },
+        }),
+      ]),
+    );
+    expect(run.steps[0].toolCalls[0].result).toBe("keyed");
+  });
+
+  it("keeps a loose result on a step with no calls at all", () => {
+    const run = deriveRun(trajectoryOf([step({ step_id: 1, observation: "orphan output" })]));
+    expect(run.steps[0].looseResults).toEqual(["orphan output"]);
   });
 });

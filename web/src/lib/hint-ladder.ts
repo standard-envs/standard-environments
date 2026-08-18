@@ -101,6 +101,7 @@ export type CurveShape =
   | "insufficient_data"
   | "flat_ceiling"
   | "flat_floor"
+  | "flat_unresponsive"
   | "non_monotonic"
   | "step"
   | "monotonic";
@@ -150,14 +151,37 @@ function deriveRung(id: HintRungId, runs: readonly HintRun[]): DerivedRung {
 }
 
 /**
+ * What the caller knows that the hint rungs cannot say.
+ *
+ * `baselinePasses` is the SPEC §8.4e **baseline check** — "an untouched
+ * environment must *fail*, or the task passes without work". That is the
+ * empty environment, i.e. the gate's nop rung, and it is emphatically NOT L0.
+ * L0 is "the instruction as written" run by a real agent, so an agent
+ * succeeding at L0 means the task is *easy*, not that it measures nothing.
+ * Conflating the two rendered a red "criteria are satisfied without work"
+ * blocker over `apex-agents/world-133-ge-task-3`, a task two agents
+ * legitimately solved.
+ */
+export interface CurveContext {
+  /** From the gate's nop rung. `undefined` means unknown, never "no". */
+  readonly baselinePasses?: boolean;
+}
+
+/**
  * Classify a task's hint ladder.
  *
- * Order is load-bearing. A blocker outranks everything downstream of it —
- * "nothing else on the ladder is interpretable until this is fixed" — and the
- * statistical floor outranks every shape claim, because a shape read off
- * one run per rung is not a finding.
+ * Order is load-bearing, and it is:
+ *
+ *   1. the oracle, and 2. the baseline — the two blockers. Both are exempt
+ *      from the run floor because neither is a claim about a curve: the
+ *      oracle is model-independent by construction (D19) and the baseline is
+ *      a property of the environment.
+ *   3. the statistical floor. Everything below this point is a claim about
+ *      the SHAPE of a curve, and SPEC's n ≥ 3 requirement outranks every one
+ *      of them. It sat at position 5 and let a two-run rung produce verdicts.
+ *   4+. the shapes, over rungs now guaranteed to be complete and powered.
  */
-export function deriveHintCurve(input: RungInput): HintCurve {
+export function deriveHintCurve(input: RungInput, context: CurveContext = {}): HintCurve {
   const rungs = RUNG_ORDER.map((id) => deriveRung(id, input[id] ?? []));
   const by = Object.fromEntries(rungs.map((r) => [r.id, r])) as Record<HintRungId, DerivedRung>;
 
@@ -188,17 +212,18 @@ export function deriveHintCurve(input: RungInput): HintCurve {
     };
   }
 
-  /* 2 — the baseline check. A task that passes untouched measures nothing. */
-  if (by.L0.mean !== null && atCeiling(by.L0.mean)) {
+  /* 2 — the baseline check, from the EMPTY environment (the nop rung). */
+  if (context.baselinePasses === true) {
     return {
       ...base,
       shape: "baseline_passes",
       action: "blocker",
-      reading: "Criteria are satisfied without work. The task measures nothing as written.",
+      reading:
+        "An untouched environment already satisfies the criteria. The task measures nothing as written.",
     };
   }
 
-  /* 3 — the statistical floor. */
+  /* 3 — the statistical floor, before any claim about a curve's shape. */
   if (ranHintRungs.length === 0 || missing.length > 0 || underpowered.length > 0) {
     return {
       ...base,
@@ -211,20 +236,23 @@ export function deriveHintCurve(input: RungInput): HintCurve {
     };
   }
 
+  // Past the floor, every hint rung ran with enough runs to carry a claim.
   const means = hintRungs.map((r) => r.mean as number);
 
-  /* 4 — flat at the ceiling: SPEC's row is literally "passes at L1".
-     Measured over L1–L3 only, because a ceiling-scoring L0 is the *baseline*
-     blocker above, not this one. Checking L0 here would mean a task that
-     jumps from a floor baseline straight to a passing L1 — the canonical
-     zero-discrimination case — never matched, and fell through to `step`. */
+  /* 4 — flat at the ceiling. Covers both "passes at L1" and the stronger
+     "solved at L0 with no hint at all": same zero-discrimination finding,
+     and neither is the baseline blocker above. */
+  // Measured from L1 up, which is SPEC's literal row ("passes at L1"). An L0
+  // also at ceiling satisfies this too and only changes the reading — it is a
+  // stronger version of the same zero-discrimination finding, not a blocker.
   if (means.slice(1).every(atCeiling)) {
     return {
       ...base,
       shape: "flat_ceiling",
       action: "revise",
-      reading:
-        "Passes as soon as any hint arrives — too easy, leaked, or contaminated. Zero discrimination.",
+      reading: atCeiling(means[0])
+        ? "Solved at every rung including L0, with no hint at all — too easy, leaked, or contaminated. Zero discrimination."
+        : "Passes as soon as any hint arrives — too easy, leaked, or contaminated. Zero discrimination.",
     };
   }
 
@@ -241,7 +269,21 @@ export function deriveHintCurve(input: RungInput): HintCurve {
     };
   }
 
-  /* 6 — non-monotonic. An instrument fault, not an interesting task. */
+  /* 6 — flat anywhere else. Information demonstrably changes nothing, which
+     is the same zero-information finding as the two rows above and is just as
+     uninterpretable in the middle of the range. It reached `monotonic` and
+     read "information helps proportionally" because the step branch is
+     guarded on `rise > 0` and a level curve has no rise to dominate. */
+  if (Math.max(...means) - Math.min(...means) < MONOTONIC_TOLERANCE) {
+    return {
+      ...base,
+      shape: "flat_unresponsive",
+      action: "fix-instrument",
+      reading: `Every rung lands within ${MONOTONIC_TOLERANCE} of the others, so information changes nothing. Either the hints do not address what actually makes this task hard, or the rungs do not differ. Fix the instrument before reading difficulty off it.`,
+    };
+  }
+
+  /* 7 — non-monotonic. An instrument fault, not an interesting task. */
   for (let i = 1; i < means.length; i += 1) {
     if (means[i] < means[i - 1] - MONOTONIC_TOLERANCE) {
       return {
@@ -254,7 +296,7 @@ export function deriveHintCurve(input: RungInput): HintCurve {
     }
   }
 
-  /* 7 — step vs clean rise. */
+  /* 8 — step vs clean rise. */
   const rise = means[means.length - 1] - means[0];
   const gaps = means.slice(1).map((m, i) => m - means[i]);
   const largest = Math.max(...gaps);

@@ -171,12 +171,31 @@ describe("deriveGateFromTrials — real evidence", () => {
     expect(gate.gateErrors).toContain("reward_file_missing");
   });
 
-  it("notes a missing nop rung rather than assuming it passed", () => {
-    // world425-jcf-01 has an oracle at 1.0 and no nop run at all.
+  it("refuses to call world425-jcf-01 passing, because its nop rung never ran", () => {
+    // This assertion previously read `passing`, which encoded the defect: the
+    // task has an oracle at 1.0 and NO nop run, and the gate was reporting
+    // "nop scores 0.0 and the oracle scores 1.0" on evidence that does not
+    // exist. Two tasks in the shipped corpus are this shape.
     const gate = deriveGateFromTrials("apex-agents/world425-jcf-01", runsFor("apex-agents/world425-jcf-01"));
     expect(gate.rungs.find((r) => r.id === "nop")?.status).toBe("not_run");
     expect(gate.rungs.find((r) => r.id === "oracle")?.status).toBe("pass");
-    expect(gate.outcome).toBe("passing");
+    expect(gate.outcome).toBe("checks_failed");
+    expect(gate.reading).not.toMatch(/nop scores 0\.0/);
+    expect(gate.reading).toMatch(/unmeasured rung is not a passing one/);
+  });
+
+  it("never claims a measurement no rung produced, across the whole corpus", () => {
+    // The invariant behind the fix, asserted over every real task rather than
+    // the one that happened to expose it.
+    for (const task of gates.tasks) {
+      const gate = deriveGateFromTrials(task.taskName, task.runs as readonly GateRungRun[]);
+      if (gate.outcome === "passing") {
+        expect(gate.rungs.every((r) => r.status === "pass")).toBe(true);
+      }
+      if (gate.reading.includes("nop scores 0.0")) {
+        expect(gate.rungs.find((r) => r.id === "nop")?.status).toBe("pass");
+      }
+    }
   });
 
   it("surfaces a recovered void: one failed oracle run, then a clean one", () => {
@@ -240,6 +259,24 @@ describe("deriveGateFromTrials — outcome classification", () => {
     const gate = deriveGateFromTrials("t", [run({ rung: "nop", reward: 0 })]);
     expect(gate.outcome).toBe("checks_failed");
     expect(gate.reading).toMatch(/mandatory/);
+  });
+
+  it("refuses to call a task passing when the nop rung voided", () => {
+    const gate = deriveGateFromTrials("t", [
+      run({ rung: "nop", exceptionType: "RewardFileNotFoundError" }),
+      run({ rung: "oracle", reward: 1 }),
+    ]);
+    expect(gate.rungs.find((r) => r.id === "nop")?.status).toBe("void");
+    expect(gate.outcome).toBe("checks_failed");
+  });
+
+  it("passes only when BOTH rungs produced their expected result", () => {
+    const gate = deriveGateFromTrials("t", [
+      run({ rung: "nop", reward: 0 }),
+      run({ rung: "oracle", reward: 1 }),
+    ]);
+    expect(gate.outcome).toBe("passing");
+    expect(gate.rungs.every((r) => r.status === "pass")).toBe(true);
   });
 
   it("maps unknown Harbor exceptions to the honest catch-all", () => {

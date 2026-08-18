@@ -29,9 +29,15 @@ import type {
  * Both real encodings of `observation`, flattened to one array.
  *
  * codex emits `{results: [...]}`; claude-code emits that same object encoded
- * as a JSON string. A string that does not parse is not an error — it is an
- * agent reporting a free-text observation — so it comes back as a single
- * unkeyed result rather than being dropped.
+ * as a JSON string.
+ *
+ * The governing rule is that **content is never lost**. A shape this function
+ * does not recognise falls back to preserving the raw text as one unkeyed
+ * result, because a tool result the viewer cannot classify is still a tool
+ * result the reader needs to see. An earlier version recursed on a parsed
+ * *array* and returned `[]` from the object branch, silently discarding every
+ * result on the step and reporting "no result recorded" — a viewer inventing
+ * an absence is worse than one showing an ugly string.
  */
 export function parseObservation(
   observation: AtifObservation | undefined,
@@ -43,15 +49,51 @@ export function parseObservation(
     if (text === "") return [];
     if (text.startsWith("{") || text.startsWith("[")) {
       try {
-        return parseObservation(JSON.parse(text) as AtifObservation);
+        const recognised = fromParsed(JSON.parse(text));
+        if (recognised !== null) return recognised;
       } catch {
-        // Fall through: unparseable JSON-looking text is still an observation.
+        // Unparseable JSON-looking text — a truncated trajectory, typically.
       }
     }
     return [{ source_call_id: "", content: observation }];
   }
 
-  return observation.results ?? [];
+  return fromParsed(observation) ?? [];
+}
+
+/** `null` means "not a shape I recognise", which the caller turns into text. */
+function fromParsed(value: unknown): readonly AtifObservationResult[] | null {
+  if (value == null) return [];
+  if (Array.isArray(value)) return fromList(value);
+  if (typeof value === "object") {
+    const results = (value as { results?: unknown }).results;
+    // An object with no `results` genuinely carries no results; an object
+    // whose `results` is not a list is a shape we do not understand.
+    if (results === undefined) return [];
+    return fromList(results);
+  }
+  return null;
+}
+
+function fromList(list: unknown): readonly AtifObservationResult[] | null {
+  if (!Array.isArray(list)) return null;
+
+  const out: AtifObservationResult[] = [];
+  for (const item of list) {
+    if (typeof item === "string") {
+      out.push({ source_call_id: "", content: item });
+      continue;
+    }
+    if (item && typeof item === "object") {
+      const { source_call_id: id, content } = item as Record<string, unknown>;
+      if (typeof content === "string") {
+        out.push({ source_call_id: typeof id === "string" ? id : "", content });
+        continue;
+      }
+    }
+    return null;
+  }
+  return out;
 }
 
 /* ─────────────────────────────────────────────────────────────────────────
@@ -86,6 +128,67 @@ export function isFailureContent(content: string): boolean {
 }
 
 /* ─────────────────────────────────────────────────────────────────────────
+   Credential redaction (SPEC §8.4j)
+   ───────────────────────────────────────────────────────────────────────── */
+
+/**
+ * Credential shapes, redacted before anything reaches the screen.
+ *
+ * SPEC §8.4j requires credentials be "scrubbed from all captured output" and
+ * is specific about how: key on token **shape**, never on blind substring
+ * replacement of a known value. Harbor's own scrubber does the latter, so a
+ * credential whose value is `"1"` corrupts every artifact containing that
+ * digit — the plugin documents exactly this. Shape matching cannot have that
+ * failure mode.
+ *
+ * This is defence in depth, not the control. Credentials are supposed to be
+ * injected as env vars and never persisted to a trajectory (§8.4j), so a
+ * match here means something upstream already leaked. The viewer is the last
+ * place that leak becomes visible to a human, so it is the last place worth
+ * stopping it — and a task authored to `curl` an API with an inline key is an
+ * ordinary way for one to land in `tool_calls.arguments`.
+ *
+ * Every pattern requires a long, high-entropy tail. Nothing here can match a
+ * short value: SPEC's own floor is ~8 characters and the shortest tail below
+ * is 16.
+ */
+export const CREDENTIAL_PATTERNS: readonly { name: string; pattern: RegExp }[] = [
+  { name: "anthropic", pattern: /\bsk-ant-[A-Za-z0-9_-]{16,}/g },
+  { name: "openai", pattern: /\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}/g },
+  { name: "github", pattern: /\bgh[pousr]_[A-Za-z0-9]{16,}/g },
+  { name: "aws-access-key", pattern: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g },
+  { name: "google", pattern: /\bAIza[0-9A-Za-z_-]{16,}/g },
+  { name: "slack", pattern: /\bxox[abprs]-[0-9A-Za-z-]{16,}/g },
+  { name: "jwt", pattern: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g },
+  // `Authorization: Bearer <opaque>` — the header form, whatever the vendor.
+  { name: "bearer", pattern: /\b[Bb]earer\s+[A-Za-z0-9._~+/-]{20,}={0,2}/g },
+  { name: "private-key", pattern: /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g },
+];
+
+/**
+ * Replace anything credential-shaped with a labelled marker.
+ *
+ * The marker names the kind rather than blanking the text, so a reader can
+ * still tell *what* the agent used — which is exactly the diagnostic value —
+ * without the value itself being on screen or in a screenshot.
+ */
+export function redactSecrets(text: string): string {
+  let out = text;
+  for (const { name, pattern } of CREDENTIAL_PATTERNS) {
+    out = out.replace(pattern, `«redacted:${name}»`);
+  }
+  return out;
+}
+
+/** True when redaction would change the text. For the "contains a credential" badge. */
+export function containsSecret(text: string): boolean {
+  return CREDENTIAL_PATTERNS.some(({ pattern }) => {
+    pattern.lastIndex = 0;
+    return pattern.test(text);
+  });
+}
+
+/* ─────────────────────────────────────────────────────────────────────────
    Call signatures — the loop detector's key
    ───────────────────────────────────────────────────────────────────────── */
 
@@ -98,7 +201,23 @@ export function isFailureContent(content: string): boolean {
  * one thing a repeat detector must not be.
  */
 export function callSignature(call: AtifToolCall): string {
-  return `${call.function_name}(${stableStringify(call.arguments ?? {})})`;
+  // Hashed, not literal. The signature has to be computed from the RAW
+  // arguments — redacting first would give two calls bearing different
+  // tokens the same signature and invent a loop that never happened — but a
+  // literal signature then carries the credential into a derived field that
+  // ships to the client. A digest keeps the only property this needs (equal
+  // iff the call is identical) and carries none of the value.
+  return `${call.function_name}#${fnv1a(stableStringify(call.arguments ?? {}))}`;
+}
+
+/** FNV-1a, 32-bit. Not cryptographic — this is an equality key, not a secret. */
+function fnv1a(input: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, "0");
 }
 
 function stableStringify(value: unknown): string {
@@ -117,6 +236,7 @@ function stableStringify(value: unknown): string {
 export interface DerivedToolCall {
   readonly id: string;
   readonly name: string;
+  /** Credential-shaped strings already replaced. Safe to render. */
   readonly args: Readonly<Record<string, unknown>>;
   /** The observation keyed to this call, when the agent reported one. */
   readonly result: string | null;
@@ -124,6 +244,29 @@ export interface DerivedToolCall {
   readonly signature: string;
   /** 1 on first occurrence, 2 on the first repeat, and so on. */
   readonly occurrence: number;
+  /** Something credential-shaped was redacted out of this call. */
+  readonly redacted: boolean;
+}
+
+/** Deep-redact every string in a tool call's arguments. */
+function redactValue(value: unknown): unknown {
+  if (typeof value === "string") return redactSecrets(value);
+  if (Array.isArray(value)) return value.map(redactValue);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, redactValue(v)]),
+    );
+  }
+  return value;
+}
+
+function anySecret(value: unknown): boolean {
+  if (typeof value === "string") return containsSecret(value);
+  if (Array.isArray(value)) return value.some(anySecret);
+  if (value && typeof value === "object") {
+    return Object.values(value as Record<string, unknown>).some(anySecret);
+  }
+  return false;
 }
 
 export interface DerivedStep {
@@ -139,6 +282,16 @@ export interface DerivedStep {
   readonly elapsedMs: number | null;
   /** ms this step occupied, i.e. until the next one. `null` for the last. */
   readonly durationMs: number | null;
+  /**
+   * ms of silence *before* this step. `null` for the first, or when untimed.
+   *
+   * Separate from `durationMs` because `isStall` is a statement about this
+   * gap and nothing else. Labelling a stall with `durationMs` reports the
+   * pause that came *after* the step — a step preceded by 90s and followed by
+   * 1s reads "stalled 1s", and a stall on the final step reads as no stall at
+   * all, while the strip and the header still count it.
+   */
+  readonly gapBeforeMs: number | null;
   readonly promptTokens: number | null;
   readonly completionTokens: number | null;
   readonly cachedTokens: number | null;
@@ -147,6 +300,8 @@ export interface DerivedStep {
   readonly cumulativeCostUsd: number | null;
   /** Any tool result on this step matched `FAILURE_MARKERS`. */
   readonly hasFailure: boolean;
+  /** Something credential-shaped was redacted out of this step. */
+  readonly redacted: boolean;
   /** Every tool call on this step had been made before, identically. */
   readonly isRepeat: boolean;
   /** Unusually long pause *before* this step. See `deriveRun`. */
@@ -261,12 +416,36 @@ export function deriveRun(trajectory: AtifTrajectory): DerivedRun {
       else loose.push(result.content);
     }
 
+    /**
+     * One call, one unkeyed result, nothing else: attribute it.
+     *
+     * Some agents report an observation with no `source_call_id` — and every
+     * observation recovered from an unrecognised shape is unkeyed by
+     * construction. Left alone, the call renders "no result recorded"
+     * directly above the result it produced, which reads as a missing
+     * observation rather than an unlabelled one. The 1:1 case is the only one
+     * where the pairing is unambiguous, so it is the only one inferred; two
+     * calls and one loose result stays loose rather than being guessed at.
+     */
+    const calls = step.tool_calls ?? [];
+    if (calls.length === 1 && loose.length === 1 && byCall.size === 0) {
+      byCall.set(calls[0].tool_call_id, loose[0]);
+      loose.length = 0;
+    }
+
     const toolCalls: DerivedToolCall[] = (step.tool_calls ?? []).map((call) => {
+      // Signature is computed from the RAW arguments, before redaction: two
+      // calls differing only in a redacted token are genuinely different
+      // calls, and collapsing them would invent a loop that never happened.
       const signature = callSignature(call);
       const occurrence = (seen.get(signature) ?? 0) + 1;
       seen.set(signature, occurrence);
 
-      const result = byCall.get(call.tool_call_id) ?? null;
+      const rawArgs = call.arguments ?? {};
+      const rawResult = byCall.get(call.tool_call_id) ?? null;
+      const result = rawResult === null ? null : redactSecrets(rawResult);
+      // Failure detection reads the redacted text: the markers are ordinary
+      // error strings and no redaction can introduce or erase one.
       const failed = result !== null && isFailureContent(result);
 
       const stat = toolStats.get(call.function_name) ?? { calls: 0, failures: 0 };
@@ -277,11 +456,12 @@ export function deriveRun(trajectory: AtifTrajectory): DerivedRun {
       return {
         id: call.tool_call_id,
         name: call.function_name,
-        args: call.arguments ?? {},
+        args: redactValue(rawArgs) as Readonly<Record<string, unknown>>,
         result,
         failed,
         signature,
         occurrence,
+        redacted: anySecret(rawArgs) || (rawResult !== null && containsSecret(rawResult)),
       };
     });
 
@@ -296,22 +476,29 @@ export function deriveRun(trajectory: AtifTrajectory): DerivedRun {
     const previous = index > 0 ? times[index - 1] : null;
     const gap = previous !== null && time !== null ? time - previous : null;
 
+    const rawMessage = step.message ?? "";
+
     return {
       stepId: step.step_id,
       source: step.source,
       timestamp: step.timestamp ?? null,
-      message: step.message ?? "",
+      message: redactSecrets(rawMessage),
       modelName: step.model_name ?? null,
       toolCalls,
-      looseResults: loose,
+      looseResults: loose.map(redactSecrets),
       elapsedMs: time !== null && firstTime !== null ? time - firstTime : null,
       durationMs: time !== null && next !== null ? next - time : null,
+      gapBeforeMs: gap,
       promptTokens: step.metrics?.prompt_tokens ?? null,
       completionTokens: step.metrics?.completion_tokens ?? null,
       cachedTokens: step.metrics?.cached_tokens ?? null,
       costUsd: cost,
       cumulativeCostUsd: anyStepCost ? running : null,
       hasFailure: toolCalls.some((c) => c.failed),
+      redacted:
+        containsSecret(rawMessage) ||
+        toolCalls.some((c) => c.redacted) ||
+        loose.some(containsSecret),
       // A step with no tool calls cannot be a repeat: `every` over an empty
       // list is vacuously true, which would flag every prose-only step.
       isRepeat: toolCalls.length > 0 && toolCalls.every((c) => c.occurrence > 1),

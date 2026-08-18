@@ -133,8 +133,16 @@ describe("deriveAgreement — real cross-agent pair", () => {
       synthetic("a", [{ name: "c", value: 1 }]),
       { ...synthetic("b", [{ name: "c", value: 0 }]), exceptionType: "RewardFileNotFoundError", verdict: deriveVerdict(null, null) },
     ]);
+    // Only the graded trial contributes an outcome, and the void agent's
+    // failure does not appear anywhere in it.
     expect(agreement[0].total).toBe(1);
-    expect(agreement[0].unanimousPass).toBe(true);
+    expect(agreement[0].outcomes.map((o) => o.agent)).toEqual(["a"]);
+    expect(agreement[0].failedBy).toBe(0);
+
+    // …and with one agent left standing, no unanimity is claimed. This
+    // assertion previously read `unanimousPass: true`, which was a
+    // cross-model verdict drawn from a single model.
+    expect(agreement[0].unanimousPass).toBe(false);
   });
 });
 
@@ -288,5 +296,96 @@ describe("classifyHarnessException", () => {
 
   it("uses the honest catch-all rather than the nearest wrong bucket", () => {
     expect(classifyHarnessException("SomeFutureHarborError")).toBe("harness_error");
+  });
+});
+
+/* ─────────────────────────────────────────────────────────────────────────
+   Regressions found by independent review
+   ───────────────────────────────────────────────────────────────────────── */
+
+describe("partial coverage cannot produce a cross-model conclusion", () => {
+  /** Two agents, but only agent `a` was graded on `solo`. */
+  const partial = [
+    synthetic("a", [{ name: "shared", value: 1 }, { name: "solo", value: 0 }], {}, [
+      "ver_shared",
+      "ver_solo",
+    ]),
+    synthetic("b", [{ name: "shared", value: 0 }], {}, ["ver_shared"]),
+  ];
+
+  it("does not call a criterion 'failed by every agent' on one agent's evidence", () => {
+    // Rubrics drift between gradings, so a criterion can appear in one
+    // agent's reward-details and not another's. It scored total:1,
+    // failedBy:1 and came out unanimousFailure — a cross-model verdict from
+    // a single model, which is the one inference this module exists to block.
+    const agreement = deriveAgreement(partial);
+    const solo = agreement.find((c) => c.name === "solo");
+    expect(solo?.total).toBe(1);
+    expect(solo?.fullyGraded).toBe(false);
+    expect(solo?.unanimousFailure).toBe(false);
+  });
+
+  it("keeps the fully-graded criterion comparable", () => {
+    const shared = deriveAgreement(partial).find((c) => c.name === "shared");
+    expect(shared?.fullyGraded).toBe(true);
+    expect(shared?.discriminating).toBe(true);
+  });
+
+  it("excludes partially-graded criteria from discrimination", () => {
+    // Counting `solo` in the denominator halves discrimination on nothing but
+    // rubric drift, and can trip the zero_discrimination blocker.
+    const analysis = analyzeFailures({ taskName: "t", oracleStatus: "pass" }, partial);
+    expect(analysis.discrimination).toBe(1);
+    expect(analysis.signals.map((s) => s.code)).not.toContain("zero_discrimination");
+    expect(analysis.signals.map((s) => s.code)).not.toContain("unanimous_criterion_failure");
+  });
+
+  it("never marks anything unanimous when only one agent was graded", () => {
+    const agreement = deriveAgreement([synthetic("a", [{ name: "c", value: 0 }])]);
+    expect(agreement[0].unanimousFailure).toBe(false);
+    expect(agreement[0].unanimousPass).toBe(false);
+  });
+
+  it("still finds a genuine unanimous failure when both agents were graded", () => {
+    const analysis = analyzeFailures({ taskName: "t", oracleStatus: "not_run" }, [
+      synthetic("a", [{ name: "c", value: 0 }]),
+      synthetic("b", [{ name: "c", value: 0 }]),
+    ]);
+    expect(analysis.signals.find((s) => s.code === "unanimous_criterion_failure")?.bucket).toBe("task");
+  });
+});
+
+describe("the unanimous-failure sentence counts its agents", () => {
+  const failing = (agent: string) => synthetic(agent, [{ name: "c", value: 0 }]);
+
+  it("says 'both' for two agents", () => {
+    const analysis = analyzeFailures({ taskName: "t", oracleStatus: "pass" }, [
+      failing("claude-code"),
+      failing("codex"),
+    ]);
+    const signal = analysis.signals.find((s) => s.code === "unanimous_criterion_failure");
+    expect(signal?.evidence).toMatch(/claude-code and codex both failed/);
+  });
+
+  it("does not say 'both' for three agents", () => {
+    // It read "claude-code, codex and gemini both failed".
+    const analysis = analyzeFailures({ taskName: "t", oracleStatus: "pass" }, [
+      failing("claude-code"),
+      failing("codex"),
+      failing("gemini"),
+    ]);
+    const signal = analysis.signals.find((s) => s.code === "unanimous_criterion_failure");
+    expect(signal?.evidence).not.toMatch(/both/);
+    expect(signal?.evidence).toMatch(/all 3 agents failed/);
+  });
+
+  it("agrees with itself about singular and plural criteria", () => {
+    const analysis = analyzeFailures({ taskName: "t", oracleStatus: "pass" }, [
+      failing("a"),
+      failing("b"),
+    ]);
+    const signal = analysis.signals.find((s) => s.code === "unanimous_criterion_failure");
+    expect(signal?.title).toMatch(/^1 criterion failed by every agent$/);
+    expect(signal?.evidence).toMatch(/the same criterion/);
   });
 });

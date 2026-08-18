@@ -79,6 +79,8 @@ export interface CriterionAgreement {
   readonly total: number;
   /** Every graded agent failed it. The task-attributable shape. */
   readonly unanimousFailure: boolean;
+  /** Graded by every agent in the job. Only these support a cross-model claim. */
+  readonly fullyGraded: boolean;
   /** Every graded agent passed it. Carries no ranking information. */
   readonly unanimousPass: boolean;
   /** Some passed, some failed — this criterion is doing work. */
@@ -149,9 +151,10 @@ function isVoid(trial: TrialOutcome): boolean {
  */
 export function deriveAgreement(trials: readonly TrialOutcome[]): readonly CriterionAgreement[] {
   const byId = new Map<string, { name: string; label: string; outcomes: CriterionOutcome[] }>();
+  const graded = trials.filter((t) => !isVoid(t));
+  const agentCount = new Set(graded.map((t) => t.agent)).size;
 
-  for (const trial of trials) {
-    if (isVoid(trial)) continue;
+  for (const trial of graded) {
     for (const dimension of trial.verdict.dimensions) {
       for (const criterion of dimension.criteria) {
         const entry =
@@ -172,6 +175,19 @@ export function deriveAgreement(trials: readonly TrialOutcome[]): readonly Crite
   return [...byId.entries()]
     .map(([id, { name, label, outcomes }]) => {
       const failedBy = outcomes.filter((o) => !o.passed).length;
+      /**
+       * Whether every agent in the job was graded on this criterion.
+       *
+       * Rubrics drift between gradings, so a criterion can appear in one
+       * agent's `reward-details.json` and not another's. Without this guard a
+       * criterion only ONE agent was graded on scored `total: 1, failedBy: 1`
+       * and came out `unanimousFailure: true` — a cross-model conclusion from
+       * a single model, which is precisely the inference this whole module
+       * exists to prevent.
+       */
+      const fullyGraded =
+        agentCount > 0 && new Set(outcomes.map((o) => o.agent)).size === agentCount;
+
       return {
         id,
         name,
@@ -179,8 +195,11 @@ export function deriveAgreement(trials: readonly TrialOutcome[]): readonly Crite
         outcomes,
         failedBy,
         total: outcomes.length,
-        unanimousFailure: outcomes.length > 0 && failedBy === outcomes.length,
-        unanimousPass: outcomes.length > 0 && failedBy === 0,
+        fullyGraded,
+        // A cross-model verdict needs cross-model evidence: every agent
+        // graded, and at least two of them.
+        unanimousFailure: fullyGraded && agentCount > 1 && failedBy === outcomes.length,
+        unanimousPass: fullyGraded && agentCount > 1 && failedBy === 0,
         discriminating: failedBy > 0 && failedBy < outcomes.length,
       };
     })
@@ -214,9 +233,18 @@ export function analyzeFailures(
   const agreement = deriveAgreement(graded);
 
   const multiAgent = agents.length > 1;
+  /**
+   * Discrimination is measured only over criteria every agent was graded on.
+   *
+   * A criterion one agent was never graded against cannot discriminate by
+   * construction, so counting it in the denominator drags the score toward 0
+   * and can trip the `zero_discrimination` blocker on nothing but rubric
+   * drift.
+   */
+  const comparable = agreement.filter((a) => a.fullyGraded);
   const discrimination =
-    multiAgent && agreement.length > 0
-      ? agreement.filter((a) => a.discriminating).length / agreement.length
+    multiAgent && comparable.length > 0
+      ? comparable.filter((a) => a.discriminating).length / comparable.length
       : null;
 
   const signals: AttributionSignal[] = [];
@@ -251,17 +279,18 @@ export function analyzeFailures(
   const unanimous = agreement.filter((a) => a.unanimousFailure);
   if (multiAgent && unanimous.length > 0) {
     const oraclePasses = context.oracleStatus === "pass";
+    // "both" is only true of two agents. With three it read
+    // "claude-code, codex and gemini both failed".
+    const allAgents = agents.length === 2 ? `${agents.join(" and ")} both` : `all ${agents.length} agents`;
+    const theSame = unanimous.length === 1 ? "the same criterion" : "the same criteria";
+    const named = unanimous.map((a) => a.name).join(", ");
     signals.push({
       code: "unanimous_criterion_failure",
       bucket: oraclePasses ? "undetermined" : "task",
       title: `${unanimous.length} criteri${unanimous.length === 1 ? "on" : "a"} failed by every agent`,
       evidence: oraclePasses
-        ? `${agents.join(" and ")} both failed: ${unanimous
-            .map((a) => a.name)
-            .join(", ")}. The oracle passes, so a solution path exists — this is genuinely hard, or the scaffold rather than the task is the bottleneck. SPEC §8.4e: flag for human review, never auto-reject.`
-        : `${agents.join(" and ")} both failed: ${unanimous
-            .map((a) => a.name)
-            .join(", ")}, with no oracle evidence that the criteria are satisfiable at all.`,
+        ? `${allAgents} failed ${theSame}: ${named}. The oracle passes, so a solution path exists — this is genuinely hard, or the scaffold rather than the task is the bottleneck. SPEC §8.4e: flag for human review, never auto-reject.`
+        : `${allAgents} failed ${theSame}: ${named}, with no oracle evidence that the criteria are satisfiable at all.`,
       basis: "derived",
     });
   }
@@ -281,7 +310,7 @@ export function analyzeFailures(
   }
 
   /* — zero discrimination — */
-  if (discrimination === 0 && agreement.length > 0) {
+  if (discrimination === 0 && comparable.length > 0) {
     signals.push({
       code: "zero_discrimination",
       bucket: "task",

@@ -143,3 +143,30 @@ describe("honesty about what is derived", () => {
     expect(screen.getByText(/nothing to attribute/)).toBeInTheDocument();
   });
 });
+
+describe("provenance is stated, not implied", () => {
+  it("separates derived findings from what the analyzer still owes", () => {
+    renderModule(REAL_PAIR);
+    expect(screen.getByText("measured")).toBeInTheDocument();
+    expect(screen.getByText(/derived from 2 graded trials/)).toBeInTheDocument();
+  });
+
+  it("names the analyzer as the missing input when a finding is pending", () => {
+    const bothFail: TaskTrials = {
+      taskName: "apex-agents/world425-jcf-01",
+      trials: ["codex", "claude-code"].map((agent) => ({
+        trialId: agent,
+        agent,
+        model: agent,
+        reward: { reward: 0 },
+        rewardDetails: {
+          mean_score: { score: 0, criteria: [{ id: "c", name: "c", value: 0, weight: 1 }] },
+        },
+        exceptionType: null,
+      })),
+    };
+    renderModule(bothFail, evidenceFor("apex-agents/world425-jcf-01"));
+    expect(screen.getByText("partly measured")).toBeInTheDocument();
+    expect(screen.getByText(/awaiting the failure-mode analyzer/)).toBeInTheDocument();
+  });
+})

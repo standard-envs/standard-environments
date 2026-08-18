@@ -43,8 +43,25 @@ const SOURCE_GLYPH: Record<AtifSource, { char: string; tone: "accent" | "faint" 
 export default function TrajectoryViewer({ instanceId, config, data }: Props) {
   const run = useMemo(() => deriveRun(data.trajectory), [data.trajectory]);
 
-  const [sources, setSources] = useState<readonly AtifSource[]>(
-    config.showScene ? [] : ["agent"],
+  // Only offer a source the trajectory actually contains — claude-code emits
+  // no `system` steps at all, and a dead toggle is worse than no toggle.
+  const present = useMemo(
+    () => SOURCES.filter((s) => run.steps.some((step) => step.source === s)),
+    [run],
+  );
+
+  /**
+   * The enabled sources, always an EXPLICIT list.
+   *
+   * It used to start empty and lean on `filterSteps` treating empty as "all".
+   * That inverted the control: with `showScene` on, every chip rendered
+   * pressed, and clicking the lit `agent` chip set `["agent"]` — hiding
+   * `user` and `system` instead of hiding agent. The chip's meaning flipped
+   * between clicks. Seeding with the real default means pressed always means
+   * shown and a click always removes what you clicked.
+   */
+  const [sources, setSources] = useState<readonly AtifSource[]>(() =>
+    config.showScene ? present : present.filter((s) => s === "agent"),
   );
   const [tool, setTool] = useState<string | null>(null);
   const [onlyFailures, setOnlyFailures] = useState(false);
@@ -52,7 +69,13 @@ export default function TrajectoryViewer({ instanceId, config, data }: Props) {
   const [query, setQuery] = useState("");
 
   const visible = useMemo(
-    () => filterSteps(run.steps, { sources, tool, onlyFailures, onlyRepeats, query }),
+    // Every source switched off means nothing is shown. `filterSteps` reads an
+    // empty list as "no source constraint", which is the right contract for a
+    // filter object but the wrong answer for a user who unticked everything.
+    () =>
+      sources.length === 0
+        ? []
+        : filterSteps(run.steps, { sources, tool, onlyFailures, onlyRepeats, query }),
     [run.steps, sources, tool, onlyFailures, onlyRepeats, query],
   );
 
@@ -75,6 +98,7 @@ export default function TrajectoryViewer({ instanceId, config, data }: Props) {
 
       <FilterBar
         run={run}
+        present={present}
         sources={sources}
         onToggleSource={toggleSource}
         tool={tool}
@@ -304,6 +328,7 @@ function minimapTitle(step: DerivedStep): string {
 
 interface FilterBarProps {
   run: DerivedRun;
+  present: readonly AtifSource[];
   sources: readonly AtifSource[];
   onToggleSource: (source: AtifSource) => void;
   tool: string | null;
@@ -319,6 +344,7 @@ interface FilterBarProps {
 
 function FilterBar({
   run,
+  present,
   sources,
   onToggleSource,
   tool,
@@ -331,16 +357,12 @@ function FilterBar({
   onQuery,
   visibleCount,
 }: FilterBarProps) {
-  // Only offer a source the trajectory actually contains — claude-code emits
-  // no `system` steps at all, and a dead toggle is worse than no toggle.
-  const present = SOURCES.filter((s) => run.steps.some((step) => step.source === s));
-
   return (
     <div className="sticky top-0 z-10 flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border bg-panel px-3.5 py-2">
       {present.map((source) => (
         <Toggle
           key={source}
-          pressed={sources.length === 0 || sources.includes(source)}
+          pressed={sources.includes(source)}
           onClick={() => onToggleSource(source)}
         >
           {source}
@@ -471,10 +493,17 @@ function Step({
                 {step.source} {open ? "▾" : "▸"}
               </button>
             ) : null}
-            {step.isStall && step.durationMs !== null ? (
-              <Chip tone="warn">stalled {formatDuration(step.durationMs)}</Chip>
+            {/* `gapBeforeMs`, not `durationMs`: the stall is the silence that
+                preceded this step, which is the thing `isStall` measured. */}
+            {step.isStall && step.gapBeforeMs !== null ? (
+              <Chip tone="warn">stalled {formatDuration(step.gapBeforeMs)} before this</Chip>
             ) : null}
             {step.isRepeat ? <Chip tone="warn">repeat</Chip> : null}
+            {step.redacted ? (
+              <Chip tone="err" title="Credential-shaped text was replaced before render (SPEC §8.4j).">
+                credential redacted
+              </Chip>
+            ) : null}
           </div>
 
           {step.message ? (
