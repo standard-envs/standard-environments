@@ -26,6 +26,12 @@ Backlog and state: `.notes/tickets/`, with `PROGRESS.md` as the source of truth.
 4. **Evidence, not assertion.** Never claim a ticket done without the real command output. If
    an acceptance criterion is impossible as written, amend the ticket and say why.
 
+   **Use `set -o pipefail` in every verification command.** `pnpm build 2>&1 | tail -40`
+   reports the *pipeline's* exit code, so a failed build comes back as exit 0 and reads as a
+   pass. An agent nearly reported a green build off exactly that. Any command whose output you
+   pipe through `tail`, `head`, or `grep` has lost its exit status unless pipefail is set —
+   which makes "evidence, not assertion" silently false in the one place it matters most.
+
 5. **Never stop progress until complete.** Resolve blockers rather than reporting them. Where
    something is genuinely unknown, do everything that does not depend on it, state the
    assumption in the ticket, and keep going.
