@@ -107,3 +107,22 @@ $ psql -U ge -d ge -c "\d tasks" | grep forked_from_digest
 The fork route, the fork UI, and the parent-vs-fork diff remain P1+. There is
 no code path that creates a fork — the column and its invariants are ready for
 one.
+
+### The R1 rescope does not change the fork rule
+
+The principal's clarification made benchmark tasks public and scoped
+private-by-default to user-authored content once accounts exist. **A fork still
+starts `private` regardless**, and that is not an inconsistency.
+
+The two rules answer different questions. "What does a new task default to" is
+the switch (`default_visibility_for_new_tasks`, public today). "What must a
+fork be at birth" is a property of the row, enforced by
+`TASK_VISIBILITY_TRIGGER` at INSERT and independent of the switch — because the
+hazard it guards is specific: forking a *public benchmark* task must not
+publish your derivative work under the parent's visibility. That hazard exists
+precisely *because* benchmarks are public and clonable (R25, SPEC 8.4a), so the
+rescope makes the fork rule more load-bearing, not less.
+
+`test_fork_starts_private_and_without_diagnostics` covers exactly this: the
+parent is `benchmark_reference` (public), the fork is inserted *asking* for
+`benchmark`, and it lands `private`.

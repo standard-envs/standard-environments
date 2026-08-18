@@ -75,23 +75,29 @@ Implemented with 008 in one migration (`007a1b2c3d4e`,
 
 ### Where this ticket was wrong, and what was done instead
 
-1. **The backfill target. The ticket says set the imported corpus to
-   `benchmark`; R1 says the 294 pre-existing rows backfill to `private`.**
-   Rulings outrank ticket text (CLAUDE.md), so they are set to `private`,
-   explicitly and guarded on `provenance = 'benchmark_reference'` rather than
-   left to the column default.
+1. **The backfill target — resolved by the principal, twice.** The ticket says
+   set the imported corpus to `benchmark`; R1 read literally says the 294 rows
+   backfill to `private`. I first implemented R1 literally and flagged the
+   conflict. The principal then rescoped it (2026-08-17): *"I was referring to
+   individual tasks, which is when we have user ids and stuff. Everything now
+   is public. Users' MCPs private until they make them public."*
 
-   R1 and R25 genuinely conflict for this population — R25 says benchmark tasks
-   are public, and 100% of the 294 rows are `benchmark_reference`, so the two
-   sentences cannot both hold literally. Resolved by separating the *backfill*
-   from the *rule*: the backfill follows R1, and R25 is satisfied structurally
-   instead, by the trigger deriving `visibility = benchmark` at INSERT for any
-   `benchmark_reference` row. Consequence, stated plainly rather than
-   discovered: **the corpus is not browsable until 006 re-ingests**, at which
-   point all 480 rows land `benchmark` with no visibility code in the ingest
-   path. R26 deletes these 294 rows anyway, so nothing is preserved by the
-   other choice. Flag it if the principal wants it flipped — it is a one-word
-   change to the migration.
+   **The clarified rule, which is what is implemented:**
+
+   - **Private-by-default is scoped to user-authored content, and only once
+     user identity exists.** Before accounts there is one dev principal and no
+     owner to be private *from*, so the tier is meaningless, not merely
+     unused.
+   - **Benchmark tasks are public by provenance** (R25). All 294 rows are
+     `provenance = benchmark_reference`, so R25 governs them.
+   - **Components and MCPs are private until published** *and* clear security
+     review (R2, R28). Unchanged by this, and the reason the private tier must
+     not be weakened.
+
+   The backfill and the INSERT-time trigger clause now say the same thing —
+   benchmark provenance implies public, at backfill and at insert, one rule
+   rather than two that disagree for a release. Landed in `eed9b37`; all 294
+   rows verified `benchmark`.
 
 2. **"480 imported rows" (line 67) is wrong; there are 294.** Confirmed against
    the live database. 480 is the corpus size, not the row count.
@@ -159,6 +165,74 @@ Implemented with 008 in one migration (`007a1b2c3d4e`,
 - **Frontend types are not regenerated.** `TaskRead` gained two fields and four
   routes were added; nothing in this wave owns `web/`.
 
+### Forward compatibility — the private-by-default switch
+
+The principal asked that public-to-private become **one flip** when auth lands
+rather than a migration plus a rewrite of every query. It is.
+
+**The one place the switch lives:**
+
+```
+packages/ge-core/src/ge_core/models/task.py
+    def default_visibility_for_new_tasks() -> TaskVisibility
+```
+
+Everything else points at it. P4 should not need to read further than that
+function.
+
+**How it is wired, and why each piece is where it is:**
+
+1. **One function, referenced once.** It is the Python-side `default` on
+   `Task.visibility` (`db/tables/tasks.py`), so every task created through the
+   ORM gets its initial visibility from it — no ingest path, importer, or
+   future authoring route knows the rule or has to remember to apply it. Not a
+   literal per call site, and not a column default that would need a migration
+   to move.
+
+2. **The condition is the auth backend, which already exists.**
+   `identity.backend` is `dev_header | oidc` in `ge_core.config` — the same
+   switch that turns on real user ids. `dev_header` yields public, `oidc`
+   yields `private`. **P4 does not have to find the function: turning on OIDC
+   turns on private-by-default in the same act**, because R1 and R25 are one
+   rule read at two points in time. `identity.default_task_visibility`
+   overrides both directions for an operator who wants the post-auth behaviour
+   early or the pre-auth behaviour late.
+
+3. **Two defaults, doing different jobs.** The Python-side default is the
+   switch. The column's `server_default` stays `private` and is deliberately
+   *not* the switch — it is the floor for writes that never touch the ORM (a
+   migration, a fixture, a `psql` insert), where the safe answer is the
+   narrowest one. **A raw INSERT can only ever under-share.**
+
+4. **The enum is already complete.** All six D17 rungs exist today though only
+   the public path is exercised. Adding a value later is a migration; carrying
+   an unused one is free.
+
+5. **Enforcement was written as if identity already exists.** `visible_to`
+   takes a `Principal` and asks "what may *this* principal see" — it never
+   asks "is auth on". So P4 changes *who the principal is*, not *how visibility
+   is enforced*, which is exactly the trap the P4 harvest found for the
+   dev-header identity leak. Nothing in the query layer needs to change.
+
+**The evidence, not the promise.** Four tests, and they fail loudly if someone
+hardcodes public anywhere on the creation path:
+
+- `test_default_visibility_switches_with_user_identity` — flips the switch,
+  asserts a newly created task is invisible to a second principal over real
+  HTTP, flips it back. A switch that only moves one way is not a switch.
+- `test_the_switch_is_derived_from_the_auth_backend` — with no override, OIDC
+  alone yields `private`. This is the half that makes P4 automatic.
+- `test_orm_created_task_is_public_before_auth` — asserts today's behaviour
+  against the real default rather than a literal, so it starts failing the
+  moment the switch is flipped.
+- `test_every_ladder_rung_exists_before_it_is_used` — the enum stays complete.
+
+**What the switch does not govern**, because these are properties of a row
+rather than defaults, and so belong to the database:
+`provenance = benchmark_reference` is forced public and `forked_from_digest` is
+forced private, both by `TASK_VISIBILITY_TRIGGER` at INSERT, regardless of the
+setting.
+
 ### Gate, recorded
 
 ```
@@ -168,15 +242,22 @@ All checks passed!
 uv run ruff format --check .
 223 files already formatted
 uv run pytest packages services cli -q -m "not docker"
-651 passed, 3 deselected, 1 warning in 21.02s
+654 passed, 1 skipped, 3 deselected, 1 warning in 21.51s
 ```
+
+After the R1 rescope and the forward-compatibility switch, the Python half of
+`make check` is green at 654. The **web** half (added to the gate by 019 in
+`12eb66f`) fails 2 of 148 in `web/src/lib/identity-store.test.ts` —
+subscriber-notification and hydration bugs in `web/src/lib/identity-store.ts`,
+a file this ticket never touched and unrelated to task visibility. Routed to
+019 rather than fixed here.
 
 ```
 $ uv run pytest services/api/tests/ -q -k visibility
-33 passed, 212 deselected in 2.16s
+37 passed, 242 deselected in 1.88s
 
 $ uv run pytest services/api/tests/ -q -k lineage
-4 passed, 241 deselected in 0.27s
+4 passed, 275 deselected in 0.35s
 ```
 
 Baseline before this ticket was 554 passed with lint red (a committed format

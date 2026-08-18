@@ -36,8 +36,13 @@ from ge_api.db.tables import Task, TaskShare, ValidityGateResult
 from ge_api.schemas import Page, TaskDetail, TaskRead
 from ge_api.services.visibility import may_edit
 from ge_api.testing import as_user
+from ge_core.config import get_settings
 from ge_core.models.review import ReviewState
-from ge_core.models.task import TaskProvenance, TaskVisibility
+from ge_core.models.task import (
+    TaskProvenance,
+    TaskVisibility,
+    default_visibility_for_new_tasks,
+)
 from ge_core.ports.identity import Principal, Role
 
 AUTHOR = "dev-contributor"
@@ -86,14 +91,20 @@ async def _task(
     version: int = 1,
     state: ReviewState = ReviewState.DRAFT,
     provenance: TaskProvenance = TaskProvenance.CONTRIBUTED,
-    visibility: TaskVisibility | None = None,
+    visibility: TaskVisibility | None = TaskVisibility.PRIVATE,
     forked_from_digest: str | None = None,
 ) -> Task:
-    """One task row, defaulted the way an ordinary ingest would leave it.
+    """One task row, private unless the caller says otherwise.
 
-    `visibility` is deliberately *not* defaulted here. Leaving it unset is how
-    `test_new_task_defaults_to_private` proves the server default rather than
-    proving that this helper passes `private`.
+    Private is spelled out here rather than inherited, because most of this
+    file tests the *private tier* -- the thing P4 turns on for everyone -- and a
+    helper that silently followed the system default would make those tests
+    quietly stop testing anything the day the default is public. Which is
+    today: `default_visibility_for_new_tasks` currently returns `benchmark`.
+
+    Pass `visibility=None` to exercise whatever the system default actually is.
+    That is what the switch tests do, and it is the only honest way to assert a
+    default -- asserting one the helper just passed proves the helper.
     """
     task = Task(
         org="acme",
@@ -121,12 +132,15 @@ async def _task(
 
 
 async def test_new_task_defaults_to_private(session, users) -> None:
-    """An INSERT that never mentions visibility produces a private task.
+    """A raw INSERT that never mentions visibility produces a private task.
 
-    Asserted against a row written without the column rather than against the
-    model's Python default, because the two can disagree: a migration, a
-    fixture, or a `psql` insert goes nowhere near the ORM, and the server
-    default is the only one all four paths share.
+    This is the **floor**, not the app default, and the distinction is the
+    whole design. Writes that never touch the ORM -- a migration, a fixture, a
+    `psql` insert -- get `private` from the column's `server_default`, so a
+    write path nobody audited can only ever under-share. What a *newly created*
+    task gets is a separate question owned by
+    `default_visibility_for_new_tasks`, which is public today; see
+    `test_default_visibility_switches_with_user_identity`.
 
     `state` is spelled out here and `visibility` is not, which is itself the
     point: `state` carries only a *Python-side* default, so a raw INSERT that
@@ -146,6 +160,87 @@ async def test_new_task_defaults_to_private(session, users) -> None:
         )
     )
     assert visibility == "private"
+
+
+async def test_orm_created_task_is_public_before_auth(session, users) -> None:
+    """Today's answer: a task created through the ORM is public.
+
+    Pre-auth there is one dev principal and no owner to be private *from*, so
+    "everything now is public" is the honest state rather than a shortcut
+    (principal, 2026-08-17). Asserted against the real default rather than a
+    literal, so this test starts failing the moment the switch is flipped --
+    which is what makes it evidence rather than decoration.
+    """
+    task = await _task(session, visibility=None)
+    assert task.visibility is default_visibility_for_new_tasks()
+    assert task.visibility.is_public
+
+
+async def test_default_visibility_switches_with_user_identity(
+    session, users, client, monkeypatch
+) -> None:
+    """**The P4 flip, proven end to end.**
+
+    Private-by-default is not a thing we intend to build later; it is a thing
+    that is built and currently switched off. This test flips it, watches a
+    newly created task become invisible to a second principal, and flips it
+    back -- so "the switch works" is a claim with a failing test behind it
+    rather than a promise in a docstring.
+
+    It also pins the switch to *one* place. If someone later hardcodes public
+    anywhere on the creation path, the flip stops working and this fails.
+    """
+    get_settings.cache_clear()
+    monkeypatch.setenv("GE_IDENTITY__DEFAULT_TASK_VISIBILITY", "private")
+
+    assert default_visibility_for_new_tasks() is TaskVisibility.PRIVATE
+    after = await _task(session, visibility=None)
+    assert after.visibility is TaskVisibility.PRIVATE
+
+    hidden = await client.get(f"/tasks/{after.task_id}", headers=as_user(STRANGER))
+    assert hidden.status_code == 404, (
+        "with the switch on, a newly created task must be invisible to a "
+        "second principal without anyone touching a route"
+    )
+
+    # And back. A switch that only moves one way is not a switch.
+    monkeypatch.delenv("GE_IDENTITY__DEFAULT_TASK_VISIBILITY")
+    get_settings.cache_clear()
+    assert default_visibility_for_new_tasks() is TaskVisibility.BENCHMARK
+
+
+def test_the_switch_is_derived_from_the_auth_backend(monkeypatch) -> None:
+    """No override set, real identity configured -> private, automatically.
+
+    This is the half that matters for P4: nobody has to *find* the switch. The
+    condition is `identity.backend`, which is already how the system knows
+    whether real user ids exist, so turning on OIDC turns on private-by-default
+    in the same act. R1 and R25 are the same rule read at two points in time.
+    """
+    get_settings.cache_clear()
+    monkeypatch.setenv("GE_IDENTITY__BACKEND", "oidc")
+    assert default_visibility_for_new_tasks() is TaskVisibility.PRIVATE
+
+    monkeypatch.setenv("GE_IDENTITY__BACKEND", "dev_header")
+    get_settings.cache_clear()
+    assert default_visibility_for_new_tasks() is TaskVisibility.BENCHMARK
+
+
+def test_every_ladder_rung_exists_before_it_is_used() -> None:
+    """The enum is complete now even though only the public path is exercised.
+
+    Adding a value later is a migration; carrying an unused one is free. All of
+    D17's ladder is present so P4 turns on behaviour rather than shipping
+    schema.
+    """
+    assert {v.value for v in TaskVisibility} == {
+        "private",
+        "shared",
+        "collaborative",
+        "rfq_submitted",
+        "benchmark",
+        "listed",
+    }
 
 
 async def test_accepted_no_longer_implies_visible(session, users, client) -> None:

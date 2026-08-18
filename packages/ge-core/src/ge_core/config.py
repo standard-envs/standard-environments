@@ -92,6 +92,25 @@ class IdentitySettings(BaseModel):
     api_key_prefix: str = "ge-sk-"  # CLI/CI auth, provider-independent
     oidc_issuer: str | None = None
     oidc_audience: str | None = None
+    #: **The private-by-default switch** (D17, R1/R25). Read only by
+    #: `ge_core.models.task.default_visibility_for_new_tasks`, which is the one
+    #: place in the system that answers "what visibility does a newly created
+    #: task get?".
+    #:
+    #: It lives beside `backend` because it is the *same* question. Private by
+    #: default is meaningless without user identity: pre-auth there is one dev
+    #: principal and no owner to be private from, so everything is public. The
+    #: moment `backend` becomes `oidc` there are real user ids, and
+    #: user-authored tasks default to `private` with no further change --
+    #: deriving it from `backend` is what makes the P4 flip automatic rather
+    #: than a thing someone has to remember.
+    #:
+    #: Set this to force the post-auth behaviour early (or the pre-auth
+    #: behaviour late); leaving it None derives from `backend`. Typed `str`
+    #: rather than `TaskVisibility` only to keep `ge_core.config` from
+    #: importing `ge_core.models`, which would be an import cycle -- the value
+    #: is coerced and validated at the single point of use.
+    default_task_visibility: str | None = None
 
 
 class RunnerSettings(BaseModel):

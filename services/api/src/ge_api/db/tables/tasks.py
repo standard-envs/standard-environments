@@ -34,6 +34,7 @@ from ge_core.models.task import (
     GateOutcome,
     TaskProvenance,
     TaskVisibility,
+    default_visibility_for_new_tasks,
     gate_outcome,
 )
 
@@ -136,10 +137,20 @@ class Task(Base):
     #: query rather than in a route, so a new read path that forgets the filter
     #: returns nothing rather than everything. Writes into the three
     #: curation-only values are refused by `TASK_VISIBILITY_TRIGGER`.
+    #:
+    #: **Two defaults, doing two different jobs.** The Python-side `default` is
+    #: `default_visibility_for_new_tasks` -- the single switch that decides what
+    #: a newly created task gets, public today and `private` the moment real
+    #: user identity exists. Wiring it here rather than at each call site is
+    #: what makes the P4 flip one function instead of an audit of every write
+    #: path. The `server_default` stays `private` and is deliberately *not* the
+    #: switch: it is the floor for writes that never touch the ORM -- a
+    #: migration, a fixture, a `psql` insert -- where the safe answer is the
+    #: narrowest one. A raw INSERT can only ever under-share.
     visibility: Mapped[TaskVisibility] = mapped_column(
         pg_enum(TaskVisibility, "task_visibility"),
         nullable=False,
-        default=TaskVisibility.PRIVATE,
+        default=default_visibility_for_new_tasks,
         server_default=TaskVisibility.PRIVATE.value,
         index=True,
     )

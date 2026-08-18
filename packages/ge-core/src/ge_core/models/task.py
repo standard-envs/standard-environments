@@ -111,6 +111,47 @@ SHARE_SCOPED: frozenset[TaskVisibility] = frozenset(
 )
 
 
+def default_visibility_for_new_tasks() -> TaskVisibility:
+    """**The private-by-default switch. This is the only place it lives.**
+
+    Every task created through the ORM gets its initial visibility from here --
+    it is wired as the Python-side `default` on `Task.visibility`, so no ingest
+    path, importer, or future authoring route has to know the rule or remember
+    to apply it. Changing what a new task gets means changing this function or
+    the setting it reads, and nothing else. Not a literal repeated per call
+    site, and not a column default that would need a migration to move.
+
+    **Today it returns `BENCHMARK`, which is public.** Private-by-default is
+    meaningless before user identity exists: with a dev-header provider there
+    is one principal and no owner to be private *from*, and everything in the
+    system right now is the imported benchmark corpus, which is public by
+    provenance anyway (R25).
+
+    **When real auth lands it returns `PRIVATE`, automatically.** The condition
+    is `identity.backend`, already in config as `dev_header | oidc` -- the same
+    switch that turns on real user ids turns on private-by-default, because
+    they are the same event (R1: private means an individual user's own tasks).
+    P4 does not have to find this function; flipping the identity backend is
+    enough. `identity.default_task_visibility` overrides both directions for an
+    operator who wants the post-auth behaviour early.
+
+    What this does *not* govern: `provenance = benchmark_reference` rows are
+    forced public by `TASK_VISIBILITY_TRIGGER` regardless of this setting, and
+    forks are forced private by the same trigger. Those are properties of the
+    row, not defaults, so they belong to the database rather than here.
+    """
+    # Imported at call time, not at module scope: `ge_core.config` must stay
+    # free of any dependency on the models, or the two form an import cycle.
+    from ge_core.config import IdentityBackend, get_settings
+
+    identity = get_settings().identity
+    if identity.default_task_visibility is not None:
+        return TaskVisibility(identity.default_task_visibility)
+    if identity.backend is IdentityBackend.DEV_HEADER:
+        return TaskVisibility.BENCHMARK
+    return TaskVisibility.PRIVATE
+
+
 class TaskProvenance(StrEnum):
     """Where a task version came from, and therefore what may be done with it.
 
