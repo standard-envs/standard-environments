@@ -158,3 +158,36 @@ Implemented with 008 in one migration (`007a1b2c3d4e`,
   and 012's concurrent route changes, because the tree is shared.
 - **Frontend types are not regenerated.** `TaskRead` gained two fields and four
   routes were added; nothing in this wave owns `web/`.
+
+### Gate, recorded
+
+```
+$ make check
+uv run ruff check .
+All checks passed!
+uv run ruff format --check .
+223 files already formatted
+uv run pytest packages services cli -q -m "not docker"
+651 passed, 3 deselected, 1 warning in 21.02s
+```
+
+```
+$ uv run pytest services/api/tests/ -q -k visibility
+33 passed, 212 deselected in 2.16s
+
+$ uv run pytest services/api/tests/ -q -k lineage
+4 passed, 241 deselected in 0.27s
+```
+
+Baseline before this ticket was 554 passed with lint red (a committed format
+error in 005's `local_storage.py`, since fixed by its own agent). The count is
+above 554 + 33 because 005, 009, and 012 landed concurrently in the same tree.
+
+Two suites failed intermittently during verification with
+`psycopg.errors.DeadlockDetected` and missing-relation errors at fixture setup,
+always in a different test each time and never reproducibly. That is R31's
+accepted risk arriving: one shared `ge_test` database, and the suite drops and
+recreates schema, so two agents testing in the same second interfere. Each
+failure passed on re-run — three consecutive clean runs of `test_migrations.py`
+and a clean full suite are the evidence. Worth revisiting now that it has
+actually bitten.
