@@ -10,6 +10,8 @@ the local `archipelago-to-harbor` plugin:
 
 Every agent assigned Harbor, verifier, image, authentication, or dataset work
 must read the applicable `skills/*/SKILL.md` completely before changing code.
+The source directory is not a Git checkout, so its exact inputs are locked in
+`archipelago-skills.sha256`; verify that file before dispatching a new wave.
 Claude sessions load the package directly while it is local:
 
 ```

@@ -1,0 +1,8 @@
+# Local execution dependency: /Users/djb/Projects/PLUGINS/plugins/archipelago-to-harbor
+# Verify with: shasum -a 256 -c .notes/runbooks/archipelago-skills.sha256
+284f8d5fddbe8c56410570ba4b0a9db4eaa1b0f46da78839291022ecb975d073  /Users/djb/Projects/PLUGINS/plugins/archipelago-to-harbor/skills/build-mcp-image/SKILL.md
+2f41fb9a1de8d552d2dfedaa57a018d9ea31c3ffcbb4889f3e5e733ea91152be  /Users/djb/Projects/PLUGINS/plugins/archipelago-to-harbor/skills/convert-benchmark/SKILL.md
+4d4c1d94129481f3913d7d8ee43f84073ec9e419417c3277179bc39a78c357f4  /Users/djb/Projects/PLUGINS/plugins/archipelago-to-harbor/skills/debug-trial/SKILL.md
+a4ae44c8cbfacb39d92d80bbb6146ba284c46096af1ea5faa4b892a7a1c9ff2f  /Users/djb/Projects/PLUGINS/plugins/archipelago-to-harbor/skills/design-verifier/SKILL.md
+fcbc6aee0c5ac4ad37eccd991b9379259ba47f31d932e91d11f43319876bd207  /Users/djb/Projects/PLUGINS/plugins/archipelago-to-harbor/skills/generate-dataset/SKILL.md
+19f66e52c7f6c15161071d7b5d598c0fea1904e2ac414d706de2e34fd52dea8f  /Users/djb/Projects/PLUGINS/plugins/archipelago-to-harbor/skills/subscription-auth/SKILL.md
