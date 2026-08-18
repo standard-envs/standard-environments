@@ -150,6 +150,40 @@ returns an answer confidently short by exactly the image that grades everything.
 the only edge that reaches it. `test_the_grader_is_reachable_only_through_the_corpus_attribution`
 asserts the premise and the fix together.
 
+### The ingest path, verified against the real 480-task corpus
+
+**Unplanned and better than the backfill.** While this ticket was finishing, 006 dropped the
+database and ran the full corpus ingest. Every `environment_images` row in the live index is
+therefore now written by the *go-forward* path -- `ImageCache(origin=ImageOrigin.IMPORTED)`
+and `attribute_to_dataset()` -- rather than by this migration's backfill, against 480 real
+tasks:
+
+```
+$ psql -U ge -d ge -c "select image_origin, count(*) from environment_images group by 1"
+ image_origin | count
+--------------+-------
+ imported     |     2
+(1 row)
+
+$ psql -U ge -d ge -c "select reference, image_origin, imported_from_dataset_id from environment_images order by reference"
+        reference         | image_origin |       imported_from_dataset_id
+--------------------------+--------------+--------------------------------------
+ apex-agents-env:0.2.0    | imported     | 810820b2-b69f-4e76-a96d-cc17bcbd5d5a
+ apex-agents-grader:0.2.0 | imported     | 810820b2-b69f-4e76-a96d-cc17bcbd5d5a
+(2 rows)
+
+$ psql -U ge -d ge -c "select dataset_id, name, task_count from datasets"
+              dataset_id              |          name           | task_count
+--------------------------------------+-------------------------+------------
+ 810820b2-b69f-4e76-a96d-cc17bcbd5d5a | apex-agents/apex-agents |        480
+(1 row)
+```
+
+Both images classified, both attributed, `imported | 2` exactly as the ticket's acceptance
+wrote it -- and the grader attributed despite no task declaring it, which is the whole point of
+the FK. The backfill evidence below is from the pre-rebuild database and still stands as
+evidence of the *migration*; this is evidence of the *code*.
+
 ### No default, demonstrated
 
 ```
@@ -241,10 +275,11 @@ its category B set, so three category-B tables are outside the "listed explicitl
 counted" guarantee that test exists to provide. Not fixed here — that file is contested (007,
 019) and this is not 017's rule to change.
 
-**3. R31 confirmed, twice.** `test_migration_round_trips` and `test_schema_matches_models`
-both failed on a first run and both passed in isolation seconds later, the second reporting a
-`validity_gate_runs` table that belongs to 010's in-flight model edit. Re-run in isolation
-before attributing anything to your own change.
+**3. R31 confirmed, twice — and since fixed.** `test_migration_round_trips` and
+`test_schema_matches_models` both failed on a first run and both passed in isolation seconds
+later, the second reporting a `validity_gate_runs` table that belonged to 010's in-flight model
+edit. Rule 10 (per-agent test databases, `02b7427`) landed while this ticket was finishing and
+should retire the class.
 
 ### Deferred, with reasons
 
