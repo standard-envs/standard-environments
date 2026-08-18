@@ -251,13 +251,16 @@ def write_bundle(root: Path, *, name: str = "acme/widget", canary: bool = True) 
     """
     shutil.copytree(SHARED_TASK_BUNDLE_DIR, root, dirs_exist_ok=True)
 
-    task_toml = (
-        (root / "task.toml")
-        .read_text()
-        .replace(_CORPUS_TASK_NAME, f'name = "{name}"', 1)
-    )
+    task_toml = (root / "task.toml").read_text()
+    if _CORPUS_TASK_NAME not in task_toml:
+        raise RuntimeError("shared task corpus no longer contains its qualified name")
+    task_toml = task_toml.replace(_CORPUS_TASK_NAME, f'name = "{name}"', 1)
     instruction = (root / "instruction.md").read_text()
     if not canary:
+        if _CANARY_LINE not in task_toml or _CANARY_LINE not in instruction:
+            raise RuntimeError(
+                "shared task corpus no longer contains its canary marker"
+            )
         task_toml = task_toml.replace(_CANARY_LINE, "")
         instruction = instruction.replace(_CANARY_LINE, "")
     (root / "task.toml").write_text(task_toml)
