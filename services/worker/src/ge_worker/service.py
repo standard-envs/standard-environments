@@ -42,6 +42,7 @@ from ge_api.services.gate import (
     prepare_gate_run,
     record_gate_result,
 )
+from ge_api.services.jobs import prepare_task_job
 from ge_core.adapters.factory import Services
 from ge_core.ports.meter import enforce_ceiling
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
@@ -127,22 +128,31 @@ class JobService:
         if job is None:
             return None
 
-        if job.kind == GATE_KIND:
-            # A gate job names a bundle directory that only exists once the
-            # bytes are pulled out of the store. Done here rather than at
-            # enqueue because the process that runs Harbor is the one that has
-            # to have Harbor's inputs on a filesystem it can see (D12).
-            try:
+        # Either kind of job names a bundle directory that only exists once the
+        # bytes are pulled out of the store. Done here rather than at enqueue
+        # because the process that runs Harbor is the one that has to have
+        # Harbor's inputs on a filesystem it can see (D12).
+        try:
+            if job.kind == GATE_KIND:
+                # The gate has a `validity_gate_runs` row naming the task, and
+                # checking it here is what stops a gate result being written
+                # against bytes it did not grade -- so it keeps its own path.
                 await prepare_gate_run(session, job, storage=self._services.storage)
-            except Exception as exc:  # noqa: BLE001 -- unmaterialisable is a nack
-                logger.exception("failed to materialise bundle for %s", job.job_id)
-                await store.nack(
-                    session,
+            else:
+                await prepare_task_job(
                     job,
-                    error=f"gate bundle unavailable: {type(exc).__name__}: {exc}",
-                    retry_in_seconds=self._settings.retry_backoff_seconds,
+                    storage=self._services.storage,
+                    bundle_root=self._services.settings.bundle_root,
                 )
-                return job
+        except Exception as exc:  # noqa: BLE001 -- unmaterialisable is a nack
+            logger.exception("failed to materialise bundle for %s", job.job_id)
+            await store.nack(
+                session,
+                job,
+                error=f"bundle unavailable: {type(exc).__name__}: {exc}",
+                retry_in_seconds=self._settings.retry_backoff_seconds,
+            )
+            return job
 
         spec = JobSpec(
             job_id=job.job_id,

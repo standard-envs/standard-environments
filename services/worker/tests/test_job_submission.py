@@ -1,0 +1,401 @@
+"""Submit a task through our own queue and let the worker run it (ticket 014).
+
+`test_gate_runs.py` covers the gate's own ladder, which submits jobs it invents
+itself. This is the other entrypoint: a caller names a task we already hold and
+asks for a Harbor run against it, which is SPEC 8.7 item 1 stated plainly.
+
+Three properties carry the ticket, and each has a test here.
+
+**The bundle is rebuilt from the store at claim time, not at submit time.** The
+job config is complete the moment it is queued -- the path is a pure function of
+the archive digest -- and the *worker* is what puts the bytes on disk, because
+the process that runs Harbor is the one that needs Harbor's inputs on a
+filesystem it can see (D12). A submit that materialised would put gigabytes on
+the API's disk for a job that may be claimed on a different host.
+
+**A refused job leaves nothing behind.** The pre-flight ceiling check is the
+only point at which spend can still be refused (SPEC 5.5), so the assertion is
+not merely that `SpendRefused` is raised but that the queue is empty afterwards:
+a refusal that enqueued and then failed would be a job someone has to reconcile.
+
+**We do not decide what a path means; we decide what a path is ours.** A config
+naming a directory outside the bundle cache is left exactly as written, which is
+how a large on-disk corpus checkout will be run before it is ever ingested.
+"""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+import sqlalchemy as sa
+from harbor_fixtures import job_result, rung_trial
+
+from ge_api.db.tables import JobSubmission, Trial
+from ge_api.services.bundles import ingest_bundle
+from ge_api.services.gate import bundle_path, digest_from_bundle_path
+from ge_api.services.jobs import (
+    HARBOR_RUN_KIND,
+    JobSubmissionRefused,
+    prepare_task_job,
+    submit_task_job,
+    task_job_config,
+)
+from ge_api.testing import write_bundle
+from ge_core.config import Settings
+from ge_core.ports.identity import Principal, Role
+from ge_core.ports.meter import CeilingDecision, SpendRefused
+from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
+from ge_worker import store
+from ge_worker.service import JobService
+from ge_worker.settings import WorkerSettings
+
+CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
+
+
+class FakeRunner:
+    """A `JobRunner` that finishes immediately, recording what it was handed.
+
+    Records `submit` calls so a test can assert the config Harbor would actually
+    have received -- the agents, the bundle path -- rather than the config the
+    caller asked for, which are the same thing only if nothing rewrote it.
+    """
+
+    def __init__(self, result: dict[str, Any] | None = None) -> None:
+        self.submissions: list[JobSpec] = []
+        self.result = result or job_result([])
+        self.status_value = RunStatus.SUCCEEDED
+
+    async def submit(self, spec: JobSpec) -> RunHandle:
+        self.submissions.append(spec)
+        return RunHandle(
+            job_id=spec.job_id,
+            status=RunStatus.RUNNING,
+            external_ref="4242",
+            output_dir=Path(f"/tmp/ge-jobs/{spec.job_id}"),
+            started_at=datetime.now(UTC),
+        )
+
+    async def status(self, handle: RunHandle) -> RunHandle:
+        return handle.model_copy(update={"status": self.status_value})
+
+    async def cancel(self, handle: RunHandle) -> RunHandle:  # pragma: no cover
+        return handle.model_copy(update={"status": RunStatus.CANCELLED})
+
+    async def collect(self, handle: RunHandle) -> dict[str, Any]:
+        return self.result
+
+
+class RefusingMeter:
+    """A `CostMeter` that always says no."""
+
+    async def ceiling_for(self, user_id: str):  # pragma: no cover -- unused
+        raise NotImplementedError
+
+    async def check_ceiling(self, *, user_id: str, estimated_usd: float):
+        return CeilingDecision(
+            allowed=False,
+            estimated_usd=estimated_usd,
+            remaining_usd=0.0,
+            reason=f"estimated ${estimated_usd:.2f} exceeds the remaining balance",
+        )
+
+    async def record(self, record) -> None:  # pragma: no cover -- unused
+        raise NotImplementedError
+
+    async def total_spend(self, **kwargs) -> float:  # pragma: no cover -- unused
+        return 0.0
+
+
+class _NonClosingSession:
+    def __init__(self, session) -> None:
+        self._session = session
+
+    async def __aenter__(self):
+        return self._session
+
+    async def __aexit__(self, *exc) -> None:
+        return None
+
+
+def make_service(session, runner, *, data_dir: Path, storage, meter=None) -> JobService:
+    """A `JobService` whose settings point at the test's own directories.
+
+    `data_dir` rather than `bundle_root` because that is the single knob the
+    worker really has: `Settings.data_dir` moves the store, the bundle cache and
+    the runner's work directory together, and a test that set one of them would
+    be testing a configuration nobody deploys.
+    """
+    from ge_core.adapters.factory import build_services
+
+    settings = Settings(data_dir=data_dir)
+    real = build_services(settings)
+    # `replace` rather than a field-by-field `Services(...)`: the container gains
+    # ports over time, and a literal constructor here breaks every test in the
+    # file the day someone adds one, for reasons that have nothing to do with
+    # what the tests are about.
+    services = replace(real, storage=storage, runner=runner, meter=meter or real.meter)
+
+    class _Sessionmaker:
+        def __call__(self):
+            return _NonClosingSession(session)
+
+    return JobService(
+        _Sessionmaker(), services, WorkerSettings(lease_seconds=60, max_attempts=2)
+    )
+
+
+@pytest.fixture
+async def ingested_task(session, users, bundle_storage, tmp_path):
+    """One small task, in the index and in the store."""
+    result = await ingest_bundle(
+        session, bundle_storage, CONTRIBUTOR, write_bundle(tmp_path / "bundle")
+    )
+    return result.task
+
+
+# --------------------------------------------------------------------------
+# the loop
+# --------------------------------------------------------------------------
+
+
+async def test_a_submitted_task_is_materialised_run_and_ingested(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """submit -> claim -> materialise -> launch -> poll -> ingest -> ack.
+
+    The whole ticket in one test, with Harbor faked and everything either side
+    of it real: the row, the lease, the bytes coming back out of the store, and
+    the trials landing in Postgres.
+    """
+    data_dir = tmp_path / "data"
+    runner = FakeRunner(
+        job_result(
+            [
+                rung_trial("nop", 0.0, task_name=ingested_task.qualified_name),
+            ]
+        )
+    )
+    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
+
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=data_dir / "bundles",
+        agents=["nop"],
+        submitted_by="dev-contributor",
+        estimated_usd=0.0,
+    )
+    assert job.kind == HARBOR_RUN_KIND
+    assert job.status is RunStatus.PENDING
+    # Nothing has been unpacked yet: the path is a promise about content, and
+    # the worker is what keeps it.
+    expected = bundle_path(data_dir / "bundles", ingested_task.archive_digest)
+    assert job.harbor_job_config["tasks"] == [{"path": str(expected)}]
+    assert not expected.exists()
+    assert runner.submissions == []
+
+    await service.tick()
+
+    # The claim materialised it, and the bundle on disk is a real task tree.
+    assert (expected / "task.toml").is_file()
+    assert len(runner.submissions) == 1
+    assert runner.submissions[0].harbor_job_config["agents"] == [{"name": "nop"}]
+
+    await service.tick()
+
+    await session.refresh(job)
+    assert job.status is RunStatus.SUCCEEDED
+    assert job.finished_at is not None
+    trials = list(
+        (
+            await session.execute(sa.select(Trial).where(Trial.job_id == job.job_id))
+        ).scalars()
+    )
+    assert [t.agent_name for t in trials] == ["nop"]
+
+
+async def test_materialising_twice_is_a_no_op(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """Content-addressed, so a retry or a second worker costs one extra unpack
+    at most -- and the second one costs nothing at all."""
+    bundle_root = tmp_path / "data" / "bundles"
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=RefusingMeterAllowing(),
+        bundle_root=bundle_root,
+        agents=["nop"],
+        submitted_by="dev-contributor",
+    )
+    first = await prepare_task_job(job, storage=bundle_storage, bundle_root=bundle_root)
+    marker = first[0] / "task.toml"
+    stamp = marker.stat().st_mtime_ns
+
+    second = await prepare_task_job(
+        job, storage=bundle_storage, bundle_root=bundle_root
+    )
+    assert second == first
+    assert marker.stat().st_mtime_ns == stamp
+
+
+class RefusingMeterAllowing(RefusingMeter):
+    """A meter that allows. Named for the class it inverts, so the refusing one
+    stays the interesting reading."""
+
+    async def check_ceiling(self, *, user_id: str, estimated_usd: float):
+        return CeilingDecision(allowed=True, estimated_usd=estimated_usd)
+
+
+# --------------------------------------------------------------------------
+# the pre-flight refusal
+# --------------------------------------------------------------------------
+
+
+async def test_a_refused_job_leaves_nothing_in_the_queue(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """`SpendRefused` reaches the caller and the runner is never touched.
+
+    The second assertion is the one with teeth. Raising is easy; raising
+    *without* having written a row is what makes the refusal free of
+    consequences a person has to clean up later.
+    """
+    runner = FakeRunner()
+    service = make_service(
+        session,
+        runner,
+        data_dir=tmp_path / "data",
+        storage=bundle_storage,
+        meter=RefusingMeter(),
+    )
+
+    with pytest.raises(SpendRefused) as caught:
+        await submit_task_job(
+            session,
+            ingested_task,
+            meter=service._services.meter,
+            bundle_root=tmp_path / "data" / "bundles",
+            agents=["nop"],
+            submitted_by="dev-contributor",
+            estimated_usd=500.0,
+        )
+
+    assert "exceeds" in str(caught.value)
+    assert await store.pending_count(session, kinds=[HARBOR_RUN_KIND]) == 0
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 0
+    )
+    assert runner.submissions == []
+
+
+async def test_a_task_with_no_bundle_is_refused_rather_than_queued(
+    session, users, ingested_task, tmp_path
+) -> None:
+    """A job that can never launch is refused while the caller is still there."""
+    ingested_task.archive_digest = None
+    await session.flush()
+
+    with pytest.raises(JobSubmissionRefused, match="no archive_digest"):
+        await submit_task_job(
+            session,
+            ingested_task,
+            meter=RefusingMeterAllowing(),
+            bundle_root=tmp_path / "bundles",
+            agents=["nop"],
+        )
+    assert await store.pending_count(session, kinds=[HARBOR_RUN_KIND]) == 0
+
+
+# --------------------------------------------------------------------------
+# which paths are ours
+# --------------------------------------------------------------------------
+
+
+async def test_a_path_outside_the_bundle_cache_is_left_alone(
+    session, bundle_storage, tmp_path
+) -> None:
+    """An on-disk corpus checkout is not something to unpack over.
+
+    This is how a 2 GB apex task gets run before it is ever ingested, so the
+    worker must pass such a path through untouched rather than treating an
+    unrecognised directory as an error.
+    """
+    corpus = tmp_path / "corpus" / "apex-agents" / "cw134"
+    corpus.mkdir(parents=True)
+    job = JobSubmission(
+        kind=HARBOR_RUN_KIND,
+        status=RunStatus.PENDING,
+        harbor_job_config={
+            "agents": [{"name": "nop"}],
+            "tasks": [{"path": str(corpus)}],
+        },
+    )
+
+    assert (
+        await prepare_task_job(
+            job, storage=bundle_storage, bundle_root=tmp_path / "bundles"
+        )
+        == []
+    )
+
+
+async def test_a_digest_shaped_path_elsewhere_is_not_materialised_into(
+    session, bundle_storage, tmp_path
+) -> None:
+    """Both conditions, not either.
+
+    A digest-shaped leaf name outside the configured cache must not be treated
+    as ours: the name alone would let a job config aim an unpack anywhere on the
+    filesystem the worker can write to.
+    """
+    elsewhere = tmp_path / "elsewhere" / ("sha256-" + "a" * 64)
+    job = JobSubmission(
+        kind=HARBOR_RUN_KIND,
+        status=RunStatus.PENDING,
+        harbor_job_config={
+            "agents": [{"name": "nop"}],
+            "tasks": [{"path": str(elsewhere)}],
+        },
+    )
+
+    assert (
+        await prepare_task_job(
+            job, storage=bundle_storage, bundle_root=tmp_path / "bundles"
+        )
+        == []
+    )
+    assert not elsewhere.exists()
+
+
+def test_the_bundle_path_encoding_round_trips() -> None:
+    """`digest_from_bundle_path` is the exact inverse of `bundle_path`.
+
+    Asserted rather than assumed because it is what stands in for a
+    `job_submissions.task_id` column: if the pair ever drifts, a plain job stops
+    being able to find its own bytes.
+    """
+    digest = "sha256:" + "b" * 64
+    assert digest_from_bundle_path(bundle_path(Path("/bundles"), digest)) == digest
+    assert digest_from_bundle_path(Path("/corpus/apex-agents/cw134")) is None
+    assert digest_from_bundle_path(Path("/bundles/sha256-notahexdigest")) is None
+
+
+def test_models_are_omitted_rather_than_sent_empty(ingested_task) -> None:
+    """An empty fan-out dimension is a different statement from silence.
+
+    nop and oracle drive no model at all; sending `models: []` would ask Harbor
+    to fan out across nothing, which is not what a deterministic rung means.
+    """
+    config = task_job_config(Path("/bundles"), ingested_task, agents=["nop"])
+    assert "models" not in config
+
+    with_models = task_job_config(
+        Path("/bundles"), ingested_task, agents=["oracle"], models=["openai/gpt-5-mini"]
+    )
+    assert with_models["models"] == [{"name": "openai/gpt-5-mini"}]

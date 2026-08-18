@@ -42,7 +42,7 @@ Order is dependency order. `003` is closed by the manifest refresh above.
 | 011 | CLI against real Harbor | TODO (R30 rename `ng`→`ge` landed; loop-vs-Harbor work outstanding) |
 | 012 | base image contract check | DONE (`ge-minimal` certifies; apex fails on a silent `collect`) |
 | 013 | job/trial ingest backfill | DONE (30 corpus trials over 21 job dirs -> 37 trials / 61 rewards / 20 cost rows; join 18/37 with an exact cut at the re-pack; `credential_source` enum, default `unknown`; **16 of 46 trial `result.json` on disk are damaged upstream** — every literal `1` rewritten as `[REDACTED]`, reversible, verified two ways, repair command in the ticket, not run — and are now reported `unreadable` rather than pending; 705 python) |
-| 014 | one task through our queue | TODO |
+| 014 | one task through our queue | DONE (`POST /jobs` + `ge-ingest job-submit`; a real `ge/gate-probe` run submit->materialise->`harbor run`->ingest in 14s; restart proved by `kill -9` on a live worker — same harbor pid, `attempts` unchanged, one output dir; 402/exit-2 refusal with nothing enqueued; **no migration**; runbook at `.notes/runbooks/worker-loop.md`; 14 new tests, and the restart test verified by three mutations rather than by passing) |
 | 015 | **P0 exit** — apex task end to end | TODO |
 | 016 | judge failure hardening | TODO |
 | 017 | image origin | DONE (`image_origin` NOT NULL no default + corpus FK; backfill 4 imported / 1 platform; 668 tests) |

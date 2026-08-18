@@ -189,6 +189,47 @@ class GateRunRead(BaseModel):
     estimated_usd: float | None = None
 
 
+class JobSubmitRequest(BaseModel):
+    """Ask for one Harbor run against one stored task version (SPEC 8.7).
+
+    `agents` is Harbor's fan-out dimension and it stays a list here for exactly
+    that reason: a caller asking for two agents is asking Harbor for two trials,
+    which is Harbor's concern, not a loop of ours (D11). Same for `models` and
+    `n_attempts` -- they are passed through into the `JobConfig` untouched.
+
+    `estimated_usd` is the same required judgement `GateRunRequest` describes:
+    `check_ceiling` with an estimate of 0.0 always allows, so a zero default
+    would make the pre-flight refusal ceremonial. Null means "use the server's
+    configured estimate", which is a real answer; zero is a claim the run is
+    free, and only a caller can know that.
+    """
+
+    task_id: UUID
+    agents: list[str] = Field(min_length=1)
+    models: list[str] | None = None
+    n_attempts: int = Field(default=1, ge=1)
+    estimated_usd: float | None = Field(default=None, ge=0)
+
+
+class JobSubmissionRead(BaseModel):
+    """A queued or running job. The *results* are on `/trials`."""
+
+    job_id: UUID
+    kind: str
+    status: str
+    estimated_usd: float | None = None
+    submitted_by: str | None = None
+    #: Populated once the worker has launched Harbor: a pid locally, a GKE job
+    #: name in cloud. Its presence is what distinguishes "queued" from
+    #: "running somewhere we can find again".
+    external_ref: str | None = None
+    attempts: int = 0
+    last_error: str | None = None
+    submitted_at: datetime | None = None
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+
+
 class VisibilityUpdate(BaseModel):
     """Move a task along D17's ladder.
 

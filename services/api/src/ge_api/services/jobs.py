@@ -1,0 +1,196 @@
+"""Submitting a plain Harbor run against a task we already hold (ticket 014).
+
+Every trial in the database arrived by importing a job directory someone ran by
+hand, or -- since 010 -- by the gate ladder, which submits its own jobs and
+names its own agents. Neither is the thing SPEC 8.7 item 1 actually promises:
+*a lab hands us a job, and we run it*. This module is that entrypoint.
+
+**It is deliberately thin, and the thinness is the design.** Everything hard is
+already built and this file must not grow a second copy of any of it:
+
+* the queue is `job_submissions` (`ge_worker.store`), leased with
+  `FOR UPDATE SKIP LOCKED`;
+* the pre-flight refusal is `CostMeter.check_ceiling`, called here for the same
+  reason `enqueue_gate_run` calls it -- a refusal has to reach the person who
+  asked, and refusing at dequeue time tells them minutes later;
+* the bytes are rebuilt on disk by `materialise_bundle`, keyed by content, and
+  the *worker* does that rather than this module, because the process that runs
+  Harbor is the one that needs Harbor's inputs on a filesystem it can see (D12);
+* fan-out across agents and models, concurrency, retries and pass@k are all
+  Harbor's. If any of them appears here the seam has slipped (D11).
+
+So what is left is: name the bundle, name the agents, check the ceiling, insert
+a row. That is the whole submission path, and it is short because the durable
+parts were built first.
+
+**Why there is no `job_submissions.task_id`.** A gate job has
+`validity_gate_runs` to look its task up in; a plain job has no such row, and
+adding a column would mean a migration plus a backfill for every job already
+queued. It is not needed: `bundle_path` promises the materialised path is a pure
+function of the archive digest, so `digest_from_bundle_path` recovers the digest
+from the config the job already carries. One fact, stored once, in the place
+Harbor is going to read it from anyway.
+"""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import JobSubmission, Task
+from ge_api.services.gate import (
+    bundle_path,
+    digest_from_bundle_path,
+    materialise_bundle,
+)
+from ge_core.ports.meter import CostMeter, enforce_ceiling
+from ge_core.ports.runner import RunStatus
+from ge_core.ports.storage import ObjectStorage
+
+logger = logging.getLogger(__name__)
+
+#: Routing key for an ordinary Harbor run. The same string `ge_worker.store`
+#: uses as its default kind and as the value the column defaults to; named here
+#: so `ge_api` does not import the worker (`ge-worker` depends on `ge-api`, so
+#: the other direction is a cycle).
+HARBOR_RUN_KIND = "harbor_run"
+
+
+class JobSubmissionRefused(RuntimeError):
+    """The job cannot be run against the task it named.
+
+    A task with no `archive_digest` has no bundle in the store, so there is
+    nothing to put on disk for Harbor to read. Raised rather than enqueued and
+    failed later: a job that can never launch should be refused while the
+    caller is still there to be told.
+    """
+
+
+def task_job_config(
+    bundle_root: Path,
+    task: Task,
+    *,
+    agents: list[str],
+    models: list[str] | None = None,
+    n_attempts: int = 1,
+) -> dict[str, Any]:
+    """The Harbor `JobConfig` for one task, as a plain dict.
+
+    Mirrors `gate_job_config` down to the omissions: `job_name` and `jobs_dir`
+    are absent because `LocalHarborRunner` pins both, and setting them here
+    would be a second place the output path is decided.
+
+    `models` is omitted entirely when empty rather than sent as `[]`. `nop` and
+    `oracle` drive no model at all, and an empty list is a different statement
+    from silence -- one of them is a fan-out dimension with no members, which is
+    not what a deterministic rung means.
+
+    The path is the materialised one, which does not exist yet. That is
+    deliberate: it is a pure function of the archive digest, so the config is
+    complete at enqueue time and the worker rebuilds the bytes at claim time.
+    """
+    config: dict[str, Any] = {
+        "n_attempts": n_attempts,
+        "agents": [{"name": agent} for agent in agents],
+        "tasks": [{"path": str(bundle_path(bundle_root, task.archive_digest or ""))}],
+    }
+    if models:
+        config["models"] = [{"name": model} for model in models]
+    return config
+
+
+async def submit_task_job(
+    session: AsyncSession,
+    task: Task,
+    *,
+    meter: CostMeter,
+    bundle_root: Path,
+    agents: list[str],
+    models: list[str] | None = None,
+    n_attempts: int = 1,
+    submitted_by: str | None = None,
+    estimated_usd: float = 0.0,
+    environment: str = "docker",
+    max_attempts: int = 3,
+    litellm_key: str | None = None,
+) -> JobSubmission:
+    """Queue one Harbor run against one stored task version.
+
+    **The ceiling is checked before the row is written, not before the runner is
+    started.** Those are different moments and the earlier one is the one that
+    can still be communicated: `SpendRefused` propagates out of here to the
+    caller who is still holding the connection, and nothing is enqueued -- so a
+    refused job leaves no trace to be reconciled, retried, or wondered about
+    later. That property is asserted rather than assumed
+    (`test_a_refused_job_leaves_nothing_in_the_queue`).
+
+    `SpendRefused` is not caught and degraded into a smaller run. Silently
+    shrinking a lab's job is worse than refusing it: they would not find out
+    until the results were wrong.
+    """
+    if not agents:
+        raise JobSubmissionRefused("a job needs at least one agent to run")
+    if not task.archive_digest:
+        raise JobSubmissionRefused(
+            f"task {task.task_id} has no archive_digest; there is no bundle to run"
+        )
+
+    await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=estimated_usd)
+
+    job = JobSubmission(
+        kind=HARBOR_RUN_KIND,
+        submitted_by=submitted_by,
+        status=RunStatus.PENDING,
+        environment=environment,
+        harbor_job_config=task_job_config(
+            bundle_root, task, agents=agents, models=models, n_attempts=n_attempts
+        ),
+        estimated_usd=estimated_usd,
+        litellm_key=litellm_key,
+        max_attempts=max_attempts,
+    )
+    session.add(job)
+    await session.flush()
+    logger.info("queued job %s for task %s agents=%s", job.job_id, task.task_id, agents)
+    return job
+
+
+async def prepare_task_job(
+    job: JobSubmission, *, storage: ObjectStorage, bundle_root: Path
+) -> list[Path]:
+    """Put every bundle the job names on disk. Returns the roots materialised.
+
+    Called from the worker's claim path, the same place and for the same reason
+    as `prepare_gate_run`.
+
+    **Only paths that are ours are touched.** A config entry is materialised
+    when it sits directly under the configured `bundle_root` *and* its leaf name
+    parses as a digest; anything else -- a path into an on-disk corpus checkout,
+    which is how a large apex task will be run before it is ever ingested -- is
+    left exactly as the caller wrote it. Both conditions, not either: the name
+    check alone would let a config aim a digest-shaped directory anywhere on the
+    filesystem and have us unpack into it, and the location check alone would
+    have us try to materialise a hand-made directory someone dropped in the
+    cache. A path we do not recognise is not an error, it is a path that needs
+    no work.
+
+    Idempotent by content address, so a retry, a second worker, or a restart all
+    cost at most one extra unpack.
+    """
+    root = Path(bundle_root).resolve()
+    materialised: list[Path] = []
+    for entry in job.harbor_job_config.get("tasks") or []:
+        raw = entry.get("path") if isinstance(entry, dict) else None
+        if not raw:
+            continue
+        target = Path(raw)
+        if target.parent.resolve() != root:
+            continue
+        digest = digest_from_bundle_path(target)
+        if digest is None:
+            continue
+        materialised.append(await materialise_bundle(storage, digest, root))
+    return materialised

@@ -38,6 +38,7 @@ the evidence is in the ticket's Review.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -62,7 +63,6 @@ from ge_api.services.gate import (
     materialise_bundle,
 )
 from ge_api.testing import write_bundle
-from ge_core.adapters.factory import Services
 from ge_core.config import Settings
 from ge_core.models.task import GateError, GateOutcome, GateRung
 from ge_core.ports.identity import Principal, Role
@@ -172,13 +172,11 @@ def make_service(session, runner, settings, *, storage=None, meter=None) -> JobS
     from ge_core.adapters.factory import build_services
 
     real = build_services(Settings())
-    services = Services(
-        settings=real.settings,
-        storage=storage or real.storage,
-        identity=real.identity,
-        runner=runner,
-        queue=real.queue,
-        meter=meter or real.meter,
+    # `replace` rather than a field-by-field `Services(...)`: the container gains
+    # ports over time, and a literal constructor here goes red the day someone
+    # adds one, for reasons that have nothing to do with the gate.
+    services = replace(
+        real, storage=storage or real.storage, runner=runner, meter=meter or real.meter
     )
 
     class _Sessionmaker:

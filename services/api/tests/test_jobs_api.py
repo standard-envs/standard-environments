@@ -1,0 +1,182 @@
+"""`POST /jobs` -- the lab's front door (ticket 014, SPEC 8.7 item 1).
+
+The service-level behaviour is `services/worker/tests/test_job_submission.py`.
+What is defended here is the seam an actual caller meets: who may submit, what a
+refusal looks like on the wire, and whether a job is still answerable after the
+process that accepted it is gone.
+
+**The refusal is the reason this file exists.** SPEC 5.5 says the pre-flight
+ceiling check is the only point at which spend can still be refused, and a
+refusal nobody receives is not a refusal. So the 402 test runs the *real*
+`NoopCostMeter` -- real arithmetic on a real `SpendCeiling`, only the balance is
+configured -- rather than a stub that always says no. A stub would prove the
+route catches an exception; this proves the ceiling produces one.
+"""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+import sqlalchemy as sa
+
+from ge_api.db.tables import JobSubmission
+from ge_api.services.bundles import ingest_bundle
+from ge_api.testing import as_user, write_bundle
+from ge_core.adapters.factory import build_services
+from ge_core.adapters.noop_meter import NoopCostMeter
+from ge_core.config import MeterSettings, Settings
+from ge_core.models.task import TaskVisibility
+from ge_core.ports.identity import Principal, Role
+
+CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
+
+
+@pytest.fixture
+async def task(session, users, bundle_storage, tmp_path):
+    result = await ingest_bundle(
+        session, bundle_storage, CONTRIBUTOR, write_bundle(tmp_path / "bundle")
+    )
+    return result.task
+
+
+def _with_meter(api_app, tmp_path: Path, *, max_job_usd: float | None) -> None:
+    """Point the app at a meter with a real ceiling, and its own data dir.
+
+    `data_dir` moves with it so a submitted job's bundle path is inside the
+    test's directory rather than the developer's `~/.ge`.
+    """
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        meter=MeterSettings(default_max_job_usd=max_job_usd),
+    )
+    # `replace` rather than a field-by-field `Services(...)`: the container gains
+    # ports over time, and a literal constructor here breaks these tests the day
+    # someone adds one, for reasons unrelated to what they assert.
+    api_app.state.services = replace(
+        build_services(settings),
+        storage=api_app.state.bundle_storage,
+        meter=NoopCostMeter(settings.meter),
+    )
+
+
+async def test_a_submitted_job_is_queued_and_answerable(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """202, a durable row, and a `GET` that reads it back.
+
+    202 rather than 200 because nothing has run: the response is a receipt for a
+    job the worker has not claimed yet, and returning 200 would suggest a result
+    exists somewhere.
+    """
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+
+    response = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"], "estimated_usd": 0.0},
+        headers=as_user("dev-contributor"),
+    )
+    assert response.status_code == 202, response.text
+    body = response.json()
+    assert body["kind"] == "harbor_run"
+    assert body["status"] == "pending"
+    assert body["external_ref"] is None  # nothing launched yet
+
+    job = await session.get(JobSubmission, body["job_id"])
+    assert job is not None
+    assert job.submitted_by == "dev-contributor"
+    assert job.harbor_job_config["agents"] == [{"name": "nop"}]
+
+    read_back = await client.get(
+        f"/jobs/{body['job_id']}", headers=as_user("dev-contributor")
+    )
+    assert read_back.status_code == 200
+    assert read_back.json()["job_id"] == body["job_id"]
+
+
+async def test_a_job_over_the_ceiling_is_refused_with_402(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """`SpendRefused` reaches the caller, and nothing is enqueued.
+
+    402 rather than 400: the request was well-formed and the caller was
+    authorized. What was missing is budget, which is the one thing a client can
+    act on.
+    """
+    _with_meter(api_app, tmp_path, max_job_usd=1.00)
+
+    response = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"], "estimated_usd": 500.0},
+        headers=as_user("dev-contributor"),
+    )
+    assert response.status_code == 402, response.text
+    assert "exceeds the per-job ceiling" in response.json()["detail"]
+
+    # The half that matters: a refusal that had enqueued would leave a job
+    # somebody has to notice and cancel.
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+    ) == 0
+
+
+async def test_a_caller_who_cannot_see_the_task_gets_404(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """Visibility decides, and it decides with the same 404 every other route
+    gives -- so "does not exist" and "is not yours" stay indistinguishable."""
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    task.visibility = TaskVisibility.PRIVATE
+    await session.flush()
+
+    response = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"]},
+        headers=as_user("dev-reviewer"),
+    )
+    assert response.status_code == 404, response.text
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+    ) == 0
+
+
+async def test_a_stranger_cannot_read_someone_elses_job(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """A job row carries `last_error` and a live process reference. Those are
+    operational details of someone else's spend, so a non-owner gets 404 rather
+    than 403 -- the existence of the job is itself not theirs to learn."""
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    created = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"], "estimated_usd": 0.0},
+        headers=as_user("dev-contributor"),
+    )
+    job_id = created.json()["job_id"]
+
+    assert (
+        await client.get(f"/jobs/{job_id}", headers=as_user("dev-reviewer"))
+    ).status_code == 404
+    # An admin may, because operating the queue is what the role is for.
+    assert (
+        await client.get(f"/jobs/{job_id}", headers=as_user("dev-admin"))
+    ).status_code == 200
+
+
+async def test_a_job_needs_at_least_one_agent(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """Rejected by the schema, not by the service.
+
+    `agents` is Harbor's fan-out dimension and an empty one asks for zero
+    trials, which is a request nobody means to make. 422 is right: the body is
+    malformed, unlike the 402 and 409 cases where it is not.
+    """
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    response = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": []},
+        headers=as_user("dev-contributor"),
+    )
+    assert response.status_code == 422, response.text

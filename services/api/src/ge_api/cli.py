@@ -1,7 +1,8 @@
 """`ge-ingest` -- the platform's operator CLI over the corpus and its images.
 
-    ge-ingest dataset /path/to/harbor/apex-agents/tasks
-    ge-ingest job     /path/to/jobs/2026-08-17__15-41-37
+    ge-ingest dataset    /path/to/harbor/apex-agents/tasks
+    ge-ingest job        /path/to/jobs/2026-08-17__15-41-37
+    ge-ingest job-submit <task_id> --agent nop
     ge-ingest image check apex-agents-env:0.2.0
 
 Named for what it started as. `image check` (SPEC 5.3f, D16) lives here rather
@@ -42,7 +43,7 @@ import sqlalchemy as sa
 
 from ge_api.db.session import dispose_engine, session_scope
 from ge_api.db.tables import Task, User
-from ge_api.services.gate import GateRunRefused, enqueue_gate_run
+from ge_api.services.gate import NOP_AGENT, GateRunRefused, enqueue_gate_run
 from ge_api.services.image_compose import (
     DEFAULT_BUILD_TIMEOUT_SECONDS,
     DEFAULT_CATALOG_ROOT,
@@ -67,6 +68,7 @@ from ge_api.services.ingest import (
     ingest_dataset,
     ingest_job,
 )
+from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
 from ge_core.adapters.factory import build_cost_meter, build_object_storage
 from ge_core.config import get_settings
 from ge_core.models.catalog import ImageOrigin
@@ -227,6 +229,97 @@ def build_parser() -> argparse.ArgumentParser:
         "--as-user",
         default=DEFAULT_OWNER,
         help=f"user_id the run is metered against (default: {DEFAULT_OWNER}).",
+    )
+
+    # Named `job-submit`, not `job`, because `job` already means the opposite
+    # direction: read a finished Harbor job directory someone else ran. Two
+    # verbs, two directions, and the hyphenated name is what stops "run
+    # `ge-ingest job`" being ambiguous in a runbook (ticket 014, harvest Q2).
+    submit = sub.add_parser(
+        "job-submit",
+        help="Queue a Harbor run against one stored task (SPEC 8.7 item 1).",
+        description=(
+            "Enqueue one `harbor_run` job for a task already in the index. The "
+            "worker claims it, materialises the bundle from the store, runs "
+            "`harbor run`, and ingests the trials. This command only queues -- "
+            "a worker has to be running for anything to happen."
+        ),
+    )
+    submit.add_argument("task_id", help="tasks.task_id to run.")
+    submit.add_argument(
+        "--agent",
+        action="append",
+        dest="agents",
+        default=None,
+        help=(
+            "Harbor agent name; repeat for fan-out, which Harbor does natively "
+            "(default: nop, which is free -- a do-nothing agent writes no "
+            "answer file, so a well-authored tests/test.sh never calls a judge)."
+        ),
+    )
+    submit.add_argument(
+        "--model",
+        action="append",
+        dest="models",
+        default=None,
+        help="Harbor model name; repeat for fan-out. nop and oracle need none.",
+    )
+    submit.add_argument(
+        "--n-attempts",
+        type=int,
+        default=1,
+        help=(
+            "Harbor's own repeat count, passed through untouched (default: 1). "
+            "Attempts, retries and pass@k are Harbor's; we do not resample."
+        ),
+    )
+    submit.add_argument(
+        "--estimated-usd",
+        type=float,
+        default=0.25,
+        help=(
+            "Pre-flight spend estimate handed to CostMeter.check_ceiling "
+            "(default: 0.25). Not zero: an estimate of zero always clears the "
+            "ceiling, which would make the SPEC 5.5 refusal ceremonial."
+        ),
+    )
+    submit.add_argument(
+        "--as-user",
+        default=DEFAULT_OWNER,
+        help=f"user_id the run is metered against (default: {DEFAULT_OWNER}).",
+    )
+
+    # Fork is here rather than in `ge` (the contributor's CLI) for the same
+    # reason `gate` is: it operates on rows already in the index, by task_id,
+    # and the first caller is an operator taking a copy of a corpus task to run
+    # against (ticket 015).
+    fork = sub.add_parser(
+        "fork",
+        help="Fork one indexed task into a new private task (SPEC 8.4g).",
+        description=(
+            "Materialise the parent's bundle from the store, rewrite `[task] "
+            "name`, and index the result as a fork: `forked_from_digest` set "
+            "to the parent's content digest, visibility forced to `private` by "
+            "the database, and the parent's provenance carried over. Stored "
+            "layered, so every unchanged file resolves to a blob the store "
+            "already holds."
+        ),
+    )
+    fork.add_argument("task_id", help="tasks.task_id to fork.")
+    fork.add_argument(
+        "--name",
+        required=True,
+        help="Name for the fork, without the org (e.g. cw134-aditi-01-fork).",
+    )
+    fork.add_argument(
+        "--org",
+        default=None,
+        help="Org for the fork. Defaults to the parent's.",
+    )
+    fork.add_argument(
+        "--as-user",
+        default=DEFAULT_OWNER,
+        help=f"user_id that owns the fork (default: {DEFAULT_OWNER}).",
     )
 
     # `image` is a group rather than a flat verb because ticket 018 adds
@@ -631,6 +724,43 @@ async def _run_gate(args: argparse.Namespace) -> int:
     return 0
 
 
+async def _run_job_submit(args: argparse.Namespace) -> int:
+    settings = get_settings()
+    agents = args.agents or [NOP_AGENT]
+    async with session_scope() as session:
+        principal = await _ensure_user(session, args.as_user)
+        task = await session.get(Task, UUID(args.task_id))
+        if task is None:
+            print(f"error: no task {args.task_id}", file=sys.stderr)
+            return 2
+        try:
+            job = await submit_task_job(
+                session,
+                task,
+                meter=build_cost_meter(settings),
+                bundle_root=settings.bundle_root,
+                agents=agents,
+                models=args.models,
+                n_attempts=args.n_attempts,
+                submitted_by=principal.user_id,
+                estimated_usd=args.estimated_usd,
+                environment=settings.runner.environment.value,
+            )
+        except (JobSubmissionRefused, SpendRefused) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+
+    print(f"queued job        {job.job_id}")
+    print(f"task              {task.qualified_name} v{task.version} ({task.task_id})")
+    print(f"digest            {task.digest}")
+    print(f"agents            {', '.join(agents)}")
+    if args.models:
+        print(f"models            {', '.join(args.models)}")
+    print(f"estimated         ${args.estimated_usd:.2f}")
+    print("\nrun a worker to execute it: uv run python -m ge_worker.main")
+    return 0
+
+
 def _print_dataset_report(report: DatasetIngestReport) -> None:
     rate = report.digest_match_rate
     print()
@@ -770,6 +900,8 @@ async def _main(argv: list[str] | None = None) -> int:
             return await _run_image_check(args)
         if args.command == "gate":
             return await _run_gate(args)
+        if args.command == "job-submit":
+            return await _run_job_submit(args)
         return await _run_job(args)
     except IngestError as exc:
         print(f"error: {exc}", file=sys.stderr)

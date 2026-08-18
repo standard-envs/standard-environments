@@ -52,6 +52,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import tempfile
 from dataclasses import dataclass
 from datetime import datetime
@@ -162,6 +163,32 @@ def bundle_path(bundle_root: Path, archive_digest: str) -> Path:
     and re-materialising is a no-op rather than a correctness question.
     """
     return Path(bundle_root) / archive_digest.replace(":", "-")
+
+
+#: `sha256-<64 hex>`, the on-disk spelling `bundle_path` produces. Anchored, so
+#: a directory that merely starts with a digest is not mistaken for one.
+_BUNDLE_DIR = re.compile(r"^(?P<algorithm>[a-z0-9]+)-(?P<hex>[0-9a-f]{32,128})$")
+
+
+def digest_from_bundle_path(path: Path | str) -> str | None:
+    """The archive digest a materialised bundle directory names, or None.
+
+    The exact inverse of `bundle_path`, and it lives beside it so the encoding
+    and the decoding cannot drift. It exists because a job config carries a
+    *path*, not a digest: a gate job has `validity_gate_runs` to look the task
+    up in, and a plain `harbor_run` job has no such row -- but `bundle_path`
+    already promises the path is a pure function of content, so the digest is
+    recoverable from the path itself rather than from a column that would have
+    to be added and backfilled.
+
+    Returns None for anything that is not one of our directories -- a config
+    pointing at an on-disk corpus tree, say -- which is the signal to leave it
+    alone rather than to try to materialise it.
+    """
+    match = _BUNDLE_DIR.match(Path(path).name)
+    if match is None:
+        return None
+    return f"{match['algorithm']}:{match['hex']}"
 
 
 async def materialise_bundle(
