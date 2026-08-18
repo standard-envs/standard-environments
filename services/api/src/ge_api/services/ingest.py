@@ -181,6 +181,7 @@ from ge_api.services.bundles import (
 from ge_api.services.images import ResolvedImage, resolve_image
 from ge_api.services.results import ingest_job_result, read_trial_results
 from ge_core.models.catalog import ComponentKind, ImageOrigin
+from ge_core.models.market import CredentialSource
 from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
@@ -1342,7 +1343,7 @@ async def _upsert_dataset(
 class TrialOutcome:
     trial_name: str
     trial_id: UUID | None = None
-    #: "ingested" | "already_indexed" | "incomplete" | "failed"
+    #: "ingested" | "already_indexed" | "incomplete" | "unreadable" | "failed"
     status: str = "failed"
     task_digest: str | None = None
     task_resolved: bool = False
@@ -1380,6 +1381,20 @@ class JobIngestReport:
     @property
     def incomplete(self) -> int:
         return self._count("incomplete")
+
+    @property
+    def unreadable(self) -> int:
+        """Trials whose `result.json` exists and cannot be parsed.
+
+        Counted apart from `incomplete` because the two need opposite
+        responses. An incomplete trial is waiting on Harbor and a re-run picks
+        it up for free; an unreadable one will never resolve itself, because
+        the bytes on disk are damaged. Folding them together reports a
+        permanent data loss as a pending job -- which is what this ticket found
+        16 of, all damaged by an upstream redaction pass that replaced numeric
+        literals in `result.json` with a marker.
+        """
+        return self._count("unreadable")
 
     @property
     def failed(self) -> int:
@@ -1473,7 +1488,7 @@ async def ingest_job(
         submission.job_id,
         report.harbor_job_id,
         len(selected),
-        sum(1 for o in report.outcomes if o.status != "incomplete"),
+        sum(1 for o in report.outcomes if o.status not in {"incomplete", "unreadable"}),
     )
 
     # `trial_results` is set explicitly so `--limit` means something here too;
@@ -1484,6 +1499,13 @@ async def ingest_job(
         submission.job_id,
         {**job_payload, "trial_results": ingestable},
         submitted_by=principal.user_id,
+        # Stated rather than inferred (SPEC 5.3c, D14). Harbor's `result.json`
+        # does not record which credential paid, and every job directory this
+        # imports is a local run from before the concept existed -- so the only
+        # true answer is that we do not know, and not knowing is ineligible for
+        # delivery. Leaving it to the inference would reach the same value by
+        # accident; saying it makes the backfill's claim reviewable.
+        credential_source=CredentialSource.UNKNOWN,
         output_dir=job_dir,
     )
     report.rewards_written = summary.n_rewards
@@ -1491,11 +1513,12 @@ async def ingest_job(
     report.elapsed_seconds = time.monotonic() - started
     logger.info(
         "job %s: %d trials ingested, %d already indexed, %d incomplete, "
-        "%d rewards, %.0fs",
+        "%d unreadable, %d rewards, %.0fs",
         submission.job_id,
         report.ingested,
         report.already_indexed,
         report.incomplete,
+        report.unreadable,
         report.rewards_written,
         report.elapsed_seconds,
     )
@@ -1516,12 +1539,21 @@ async def _classify_trial(
     """
     outcome = TrialOutcome(trial_name=trial_dir.name)
     if payload is None:
-        outcome.status = "incomplete"
-        outcome.detail = (
-            "graded but no result.json yet"
-            if (trial_dir / VERIFIER_REWARD).is_file()
-            else "no result.json (trial did not finish)"
-        )
+        # Three different things arrive here and only two of them are the
+        # trial's own fault. `read_trial_results` drops a document it cannot
+        # parse with a log line, so absence of a payload does not mean absence
+        # of a file -- and reporting a damaged result as "did not finish" tells
+        # an operator to wait for a run that already ended.
+        if (trial_dir / RESULT_JSON).is_file():
+            outcome.status = "unreadable"
+            outcome.detail = "result.json present but unparseable"
+        else:
+            outcome.status = "incomplete"
+            outcome.detail = (
+                "graded but no result.json yet"
+                if (trial_dir / VERIFIER_REWARD).is_file()
+                else "no result.json (trial did not finish)"
+            )
         return outcome
 
     outcome.trial_id = _as_uuid(payload.get("id"))

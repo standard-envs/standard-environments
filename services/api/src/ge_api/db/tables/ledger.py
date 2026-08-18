@@ -24,7 +24,11 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import Base, created_at, pg_enum
-from ge_core.models.market import LedgerEntryKind
+from ge_core.models.market import (
+    CredentialSource,
+    LedgerEntryKind,
+    is_delivery_eligible,
+)
 
 
 class LedgerEntry(Base):
@@ -113,7 +117,31 @@ class CostAttribution(Base):
     #: The virtual key this was attributed through, which is what makes
     #: attribution accurate rather than estimated (D10).
     litellm_key: Mapped[str | None] = mapped_column(sa.Text)
+    #: Whose credential paid for the model spend (SPEC 5.3c, D14). NOT NULL
+    #: with `unknown` as the default, because the default has to be the answer
+    #: that refuses delivery: a writer that has not been taught to say must not
+    #: be able to produce a row that reads as platform-metered. See
+    #: `CredentialSource` for why this is a value rather than a NULL.
+    credential_source: Mapped[CredentialSource] = mapped_column(
+        pg_enum(CredentialSource, "credential_source"),
+        nullable=False,
+        server_default=CredentialSource.UNKNOWN.value,
+        index=True,
+    )
     recorded_at: Mapped[datetime] = created_at()
+
+    @property
+    def delivery_eligible(self) -> bool:
+        """Whether this trial may be delivered, sampled, or benchmarked (D14).
+
+        The read side of the rule. The *enforcement* point §5.3c names is
+        submission time, and no submission path exists yet to hold it -- see
+        the ticket's Review section. Until one does, this property and the
+        indexed column are what make "which trials are ineligible" a query
+        rather than an inspection, which is the difference between a rule that
+        can be checked and a rule that is merely written down.
+        """
+        return is_delivery_eligible(self.credential_source)
 
 
 #: Name of the trigger that makes `ledger_entries` append-only.

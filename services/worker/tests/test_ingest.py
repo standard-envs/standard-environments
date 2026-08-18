@@ -38,6 +38,7 @@ from ge_api.db.tables import (
     Trial,
     TrialReward,
 )
+from ge_core.models.market import CredentialSource, is_delivery_eligible
 from ge_core.ports.runner import RunStatus
 from ge_worker.ingest import ingest_job_result, ingest_trial_result
 
@@ -533,3 +534,112 @@ async def test_a_missing_output_directory_is_not_an_error(
     )
     assert summary.n_trials == 0
     assert await session.get(Job, submission.job_id) is not None
+
+
+# --------------------------------------------------------------------------
+# credential source (SPEC 5.3c, D14)
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("source", list(CredentialSource))
+async def test_every_credential_tier_round_trips(
+    session, users, submission, source: CredentialSource
+) -> None:
+    """Each tier is writable and reads back as itself.
+
+    Parametrised over the enum rather than spot-checked, so adding a fifth tier
+    to `CredentialSource` without a migration fails here instead of at the
+    first write in production.
+    """
+    await ingest_job_result(
+        session,
+        submission.job_id,
+        job_result([trial_result()]),
+        submitted_by="dev-contributor",
+        credential_source=source,
+    )
+
+    row = await session.scalar(sa.select(CostAttribution))
+    assert row.credential_source is source
+    assert row.delivery_eligible is (source is CredentialSource.PLATFORM)
+
+
+async def test_a_caller_that_says_nothing_gets_unknown_not_platform(
+    session, users, submission
+) -> None:
+    """The default has to be the answer that refuses delivery.
+
+    A writer that has not been taught about credentials must not be able to
+    produce a row that reads as platform-metered -- that is the one direction
+    of error with a real cost, because it ships an unmetered trial as a
+    delivery. Ignorance is recorded as ignorance.
+    """
+    await ingest_job_result(
+        session,
+        submission.job_id,
+        job_result([trial_result()]),
+        submitted_by="dev-contributor",
+    )
+
+    row = await session.scalar(sa.select(CostAttribution))
+    assert row.credential_source is CredentialSource.UNKNOWN
+    assert not row.delivery_eligible
+
+
+async def test_a_trial_billed_through_our_key_is_platform_metered(
+    session, users, submission
+) -> None:
+    """The one inference available, and it is a recorded fact rather than a guess.
+
+    A trial attributed through one of our virtual LiteLLM keys was paid for by
+    that key, which is exactly what `platform` means (D10). A BYO run carries
+    no key, so the inference never runs the other way.
+    """
+    await ingest_job_result(
+        session,
+        submission.job_id,
+        job_result([trial_result()]),
+        submitted_by="dev-contributor",
+        litellm_key="sk-virtual-123",
+    )
+
+    row = await session.scalar(sa.select(CostAttribution))
+    assert row.credential_source is CredentialSource.PLATFORM
+    assert row.delivery_eligible
+
+
+async def test_an_explicit_byo_tier_beats_the_key_inference(
+    session, users, submission
+) -> None:
+    """A caller that knows is believed.
+
+    §5.3c meters compute for a BYO run, and compute metering can still route
+    through our infrastructure. If the inference could override a stated tier,
+    a self-test would become deliverable by virtue of where it ran.
+    """
+    await ingest_job_result(
+        session,
+        submission.job_id,
+        job_result([trial_result()]),
+        submitted_by="dev-contributor",
+        litellm_key="sk-virtual-123",
+        credential_source=CredentialSource.BYO_OAUTH,
+    )
+
+    row = await session.scalar(sa.select(CostAttribution))
+    assert row.credential_source is CredentialSource.BYO_OAUTH
+    assert not row.delivery_eligible
+
+
+def test_delivery_eligibility_refuses_anything_it_cannot_recognise() -> None:
+    """Total, and total in the safe direction.
+
+    The predicate is meant to be callable from a place that has not finished
+    thinking. Raising there would tempt the caller into a `try` whose `except`
+    says yes, which is the failure this exists to prevent.
+    """
+    assert is_delivery_eligible(CredentialSource.PLATFORM)
+    assert is_delivery_eligible("platform")
+    assert not is_delivery_eligible(None)
+    assert not is_delivery_eligible("byo_oauth")
+    assert not is_delivery_eligible("whatever-a-future-writer-invents")

@@ -1,0 +1,30 @@
+{
+    "agents": [
+        {
+            "name": "claude-code",
+            "model_name": "anthropic/claude-sonnet-5",
+            "kwargs": {
+                "disallowed_tools": "WebSearch,WebFetch"
+            },
+            "env": {
+                "CLAUDE_CODE_OAUTH_TOKEN": "${CLAUDE_CODE_OAUTH_TOKEN}",
+                "CLAUDE_FORCE_OAUTH": "****"
+            }
+        }
+    ],
+    "datasets": [
+        {
+            "path": "data/harbor/apex-agents/tasks",
+            "task_names": [
+                "world425-tas-02",
+                "world425-jcf-01",
+                "world131-ib-05",
+                "world226-rm-07",
+                "world226-ta-01",
+                "world-133-ge-task-3",
+                "world126-efa-04",
+                "world416-bb-01"
+            ]
+        }
+    ]
+}

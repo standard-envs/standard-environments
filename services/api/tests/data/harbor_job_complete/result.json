@@ -1,0 +1,73 @@
+{
+    "id": "821301c5-b46a-4b59-9868-66db900b67a9",
+    "started_at": "2026-08-17T16:58:55.072271",
+    "updated_at": "2026-08-17T17:19:36.640218",
+    "finished_at": "2026-08-17T17:19:36.640218",
+    "n_total_trials": 8,
+    "stats": {
+        "n_completed_trials": 8,
+        "n_errored_trials": 0,
+        "n_running_trials": 0,
+        "n_pending_trials": 0,
+        "n_cancelled_trials": 0,
+        "n_retries": 0,
+        "evals": {
+            "claude-code__claude-sonnet-5__tasks": {
+                "n_trials": 8,
+                "n_errors": 0,
+                "metrics": [
+                    {
+                        "mean_score": 0.409825,
+                        "reward": 0.125
+                    }
+                ],
+                "pass_at_k": {},
+                "reward_stats": {
+                    "mean_score": {
+                        "0.0": [
+                            "world226-rm-07__AqjJF6M",
+                            "world126-efa-04__eSVouP2"
+                        ],
+                        "0.25": [
+                            "world416-bb-01__W3mfh57"
+                        ],
+                        "0.8571": [
+                            "world131-ib-05__TQwQvUh"
+                        ],
+                        "0.4286": [
+                            "world226-ta-01__zEdQKW4"
+                        ],
+                        "0.6": [
+                            "world425-jcf-01__DX9Umen"
+                        ],
+                        "1.0": [
+                            "world-133-ge-task-3__hAxrSDN"
+                        ],
+                        "0.1429": [
+                            "world425-tas-02__tyitMKw"
+                        ]
+                    },
+                    "reward": {
+                        "0.0": [
+                            "world226-rm-07__AqjJF6M",
+                            "world126-efa-04__eSVouP2",
+                            "world416-bb-01__W3mfh57",
+                            "world131-ib-05__TQwQvUh",
+                            "world226-ta-01__zEdQKW4",
+                            "world425-jcf-01__DX9Umen",
+                            "world425-tas-02__tyitMKw"
+                        ],
+                        "1.0": [
+                            "world-133-ge-task-3__hAxrSDN"
+                        ]
+                    }
+                },
+                "exception_stats": {}
+            }
+        },
+        "n_input_tokens": 27086942,
+        "n_cache_tokens": 25332312,
+        "n_output_tokens": 317352,
+        "cost_usd": 21.397280699999996
+    }
+}

@@ -45,6 +45,7 @@ from sqlalchemy.exc import DBAPIError
 
 from ge_api.db.tables import (
     Agent,
+    CostAttribution,
     Dataset,
     EnvironmentImage,
     Job,
@@ -68,7 +69,11 @@ from ge_api.services.ingest import (
 )
 from ge_api.testing import write_bundle
 from ge_core.models.catalog import ComponentKind, ImageDigestSource
-from ge_core.models.market import LicenseKind
+from ge_core.models.market import (
+    DELIVERY_ELIGIBLE_CREDENTIAL_SOURCES,
+    CredentialSource,
+    LicenseKind,
+)
 from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import Principal, Role
 
@@ -792,7 +797,14 @@ async def test_a_corrupt_result_json_does_not_crash_the_run(
     session, users, bundle_storage, tmp_path: Path
 ) -> None:
     """Half-written JSON is expected, not exceptional -- a running job writes
-    these files while we read them. It counts as absent; the next run gets it."""
+    these files while we read them. It mints nothing; the next run gets it.
+
+    Reported as `unreadable` rather than `incomplete` since 013. Both mint no
+    row, so the database state is identical and the news is not: a trial that
+    has not finished resolves itself on the next run, and one whose document is
+    damaged never will. The corpus had 16 of the second kind being reported as
+    the first.
+    """
     digest = "sha256:" + "b" * 64
     job_dir = write_job(tmp_path / "job")
     good = write_trial(
@@ -807,7 +819,9 @@ async def test_a_corrupt_result_json_does_not_crash_the_run(
     report = await ingest_job(session, bundle_storage, ADMIN, job_dir)
 
     assert report.ingested == 1
-    assert report.incomplete == 1
+    assert report.unreadable == 1
+    assert report.incomplete == 0
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Trial)) == 1
 
 
 async def test_a_job_directory_without_a_result_is_rejected_clearly(
@@ -1471,3 +1485,358 @@ async def test_re_running_reuses_the_package_components(
         .where(RegistryComponent.kind == ComponentKind.ENVIRONMENT_IMAGE)
     )
     assert total == 3
+
+
+# ---------------------------------------------------------------------------
+# category A properties, over real captured Harbor output (ticket 013)
+# ---------------------------------------------------------------------------
+#
+# The fixtures under `tests/data/harbor_job_*` are the JSON documents from two
+# real `harbor run` jobs, copied verbatim: the job's `result.json`, `lock.json`
+# and `config.json`, and per trial its `lock.json`, `result.json`,
+# `config.json`, and `verifier/reward.json` where one exists. Only the
+# documents -- the jobs themselves are 3.9 GB of agent transcripts and world
+# trees, and none of that is what ingest reads.
+#
+# Real rather than synthetic on purpose. Every synthetic fixture in this file
+# was written by someone who already knew what ingest expects, so it can only
+# confirm agreement between two halves of one belief. These two directories
+# were produced by Harbor and have already falsified one of those beliefs: five
+# of `harbor_job_partial`'s eight trials carry a `result.json` that is not
+# valid JSON (see `test_a_damaged_result_document_...`).
+#
+#   harbor_job_complete  <- 2026-08-17__16-58-54, 8 trials, all 8 readable
+#   harbor_job_partial   <- 2026-08-17__16-21-14, 8 trial dirs, 3 with no
+#                           result document and 5 with a damaged one
+
+FIXTURES = Path(__file__).parent / "data"
+COMPLETE_JOB = FIXTURES / "harbor_job_complete"
+PARTIAL_JOB = FIXTURES / "harbor_job_partial"
+
+
+def readable_trials(job_dir: Path) -> dict[str, dict]:
+    """The trial documents on disk, parsed independently of the ingest code.
+
+    Deliberately not `read_trial_results`: a test that asks the module under
+    test what the file says can only prove the module agrees with itself.
+    """
+    trials = {}
+    for result_path in sorted(job_dir.glob("*/result.json")):
+        try:
+            payload = json.loads(result_path.read_text())
+        except json.JSONDecodeError:
+            continue
+        lock = json.loads((result_path.parent / "lock.json").read_text())
+        payload["_lock_task_digest"] = (lock.get("task") or {})["digest"]
+        trials[result_path.parent.name] = payload
+    return trials
+
+
+async def index_tasks_for(session, job_dir: Path) -> dict[str, UUID]:
+    """A `tasks` row per digest the job's trial locks name.
+
+    The join D11 exists for needs both sides present, and this half normally
+    arrives from a corpus ingest of ~11 GB of bundles. Inserting the digests
+    directly keeps these tests about the join rather than about the packer.
+    """
+    task_ids = {}
+    for name, payload in readable_trials(job_dir).items():
+        digest = payload["_lock_task_digest"]
+        if digest in task_ids:
+            continue
+        task_name = payload.get("task_name") or name
+        org, _, short = task_name.rpartition("/")
+        task = Task(
+            org=org or "apex-agents",
+            name=short,
+            digest=digest,
+            archive_digest=digest,
+            provenance=TaskProvenance.BENCHMARK_REFERENCE,
+            contributor_id=ADMIN.user_id,
+            title=short,
+            domain="fixture",
+        )
+        session.add(task)
+        await session.flush()
+        task_ids[digest] = task.task_id
+    return task_ids
+
+
+async def test_harbor_payload_round_trips_the_document_verbatim(
+    session, users, bundle_storage
+) -> None:
+    """Nothing is dropped on the way into jsonb, at either level.
+
+    Compared as parsed values rather than as raw text: `harbor_payload` is
+    `jsonb`, which does not preserve key order or insignificant whitespace, so
+    a string comparison would fail for a reason that has nothing to do with
+    ingest. Value equality is what "verbatim" can mean in this column and is
+    the property that matters -- a field we never promoted is still answerable
+    later.
+    """
+    report = await ingest_job(session, bundle_storage, ADMIN, COMPLETE_JOB)
+    assert report.ingested == 8
+
+    on_disk = readable_trials(COMPLETE_JOB)
+    for trial in (await session.scalars(sa.select(Trial))).all():
+        assert trial.harbor_payload == on_disk[trial.trial_name]
+
+    job_document = json.loads((COMPLETE_JOB / "result.json").read_text())
+    job = await session.scalar(sa.select(Job))
+    # `trial_results` is the one documented omission: those became rows, and
+    # duplicating them here would make the column enormous for no query.
+    assert job.harbor_payload == {
+        k: v for k, v in job_document.items() if k != "trial_results"
+    }
+
+
+async def test_promoted_columns_match_their_payload_source(
+    session, users, bundle_storage
+) -> None:
+    """A column and the document it was read from never disagree.
+
+    The promoted columns exist so common questions are a `WHERE` rather than a
+    jsonb traversal. That is only true while the two agree; a promotion that
+    drifts is worse than no promotion, because it answers confidently.
+
+    Token totals are recomputed here from `agent_result` rather than read back
+    from the same helper ingest used, so this asserts Harbor's semantics --
+    `n_input_tokens` is total input *including* cache -- and not merely that
+    one function is deterministic.
+    """
+    await ingest_job(session, bundle_storage, ADMIN, COMPLETE_JOB)
+    on_disk = readable_trials(COMPLETE_JOB)
+
+    for trial in (await session.scalars(sa.select(Trial))).all():
+        payload = on_disk[trial.trial_name]
+        agent = payload["agent_info"]
+        context = payload["agent_result"]
+
+        assert str(trial.trial_id) == payload["id"]
+        assert trial.task_digest == payload["_lock_task_digest"]
+        assert trial.task_checksum == payload["task_checksum"]
+        assert trial.task_name == payload["task_name"]
+        assert trial.agent_name == agent["name"]
+        assert trial.model_name == agent["model_info"]["name"]
+        assert trial.model_provider == agent["model_info"]["provider"]
+        assert trial.verifier_environment_mode == payload["verifier_environment_mode"]
+        assert trial.n_input_tokens == context["n_input_tokens"]
+        assert trial.n_cache_tokens == context["n_cache_tokens"]
+        assert trial.n_output_tokens == context["n_output_tokens"]
+        assert trial.cost_usd == pytest.approx(context["cost_usd"])
+
+
+async def test_trial_rewards_have_one_row_per_dimension_with_the_same_values(
+    session, users, bundle_storage
+) -> None:
+    """The map becomes rows, and the rows say what the map said.
+
+    This job scores two dimensions per trial (`mean_score` and `reward`), so
+    eight trials must produce sixteen rows -- a count that is only correct if
+    no dimension was collapsed and none was invented.
+    """
+    report = await ingest_job(session, bundle_storage, ADMIN, COMPLETE_JOB)
+    on_disk = readable_trials(COMPLETE_JOB)
+
+    expected = {
+        (payload["id"], dimension): value
+        for payload in on_disk.values()
+        for dimension, value in payload["verifier_result"]["rewards"].items()
+    }
+    assert len(expected) == 16
+    assert report.rewards_written == 16
+
+    rows = (await session.scalars(sa.select(TrialReward))).all()
+    assert len(rows) == 16
+    assert {
+        (str(row.trial_id), row.dimension): row.value for row in rows
+    } == pytest.approx(expected)
+
+
+async def test_trials_resolve_to_the_tasks_they_ran(
+    session, users, bundle_storage
+) -> None:
+    """D11's whole point, measured on real locks rather than a written digest."""
+    task_ids = await index_tasks_for(session, COMPLETE_JOB)
+    assert len(task_ids) == 8
+
+    report = await ingest_job(session, bundle_storage, ADMIN, COMPLETE_JOB)
+
+    assert report.tasks_resolved == 8
+    for trial in (await session.scalars(sa.select(Trial))).all():
+        assert trial.task_id == task_ids[trial.task_digest]
+
+
+async def test_re_ingesting_the_same_job_adds_no_rows(
+    session, users, bundle_storage
+) -> None:
+    """The acceptance's second half: the loop is safe to run twice."""
+    await index_tasks_for(session, COMPLETE_JOB)
+    await ingest_job(session, bundle_storage, ADMIN, COMPLETE_JOB)
+
+    async def counts() -> tuple[int, int, int, int]:
+        return tuple(
+            [
+                await session.scalar(sa.select(sa.func.count()).select_from(table))
+                for table in (Job, Trial, TrialReward, CostAttribution)
+            ]
+        )
+
+    before = await counts()
+    second = await ingest_job(session, bundle_storage, ADMIN, COMPLETE_JOB)
+
+    assert second.ingested == 0
+    assert second.already_indexed == 8
+    assert await counts() == before
+
+
+# --- the tolerant paths ----------------------------------------------------
+
+
+async def test_a_trial_with_only_a_lock_file_is_incomplete_and_mints_nothing(
+    session, users, bundle_storage
+) -> None:
+    """Three real trials in this job never wrote a result document.
+
+    Reported rather than dropped, and never invented into a row: `trial_id` is
+    Harbor's own `TrialResult.id`, which a trial with no result document does
+    not have. Minting one would create a row the real result can never
+    reconcile with, turning a re-run from a repair into a duplication.
+    """
+    report = await ingest_job(session, bundle_storage, ADMIN, PARTIAL_JOB)
+
+    incomplete = [o for o in report.outcomes if o.status == "incomplete"]
+    assert len(incomplete) == 3
+    assert {o.detail for o in incomplete} == {"no result.json (trial did not finish)"}
+    assert {o.trial_name for o in incomplete} == {
+        "world226-rm-07__TFJzSLH",
+        "world425-jcf-01__GU2yrtD",
+        "world425-tas-02__pRpxmNx",
+    }
+    assert all(o.trial_id is None for o in incomplete)
+    # Eight trial directories, zero usable documents, zero rows.
+    assert report.trial_dirs == 8
+    assert report.ingested == 0
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Trial)) == 0
+
+
+async def test_a_graded_trial_with_no_result_is_incomplete_and_says_so(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Grading finishing after the job snapshot is the confusing case.
+
+    A `verifier/reward.json` beside no `result.json` looks like a finished
+    trial to anyone reading the directory, and is not one: the reward exists,
+    the document that carries Harbor's trial id does not. The distinct message
+    is the whole point -- "no result.json (trial did not finish)" would send an
+    operator looking for a crash that never happened.
+
+    Built from a real trial by removing its result document rather than
+    captured, because Harbor produced no instance of this ordering in any of
+    the 22 job directories on disk. The inputs are still real; only their
+    combination is arranged.
+    """
+    job_dir = tmp_path / "graded"
+    shutil.copytree(COMPLETE_JOB, job_dir)
+    graded = job_dir / "world131-ib-05__TQwQvUh"
+    assert (graded / "verifier" / "reward.json").is_file()
+    (graded / "result.json").unlink()
+
+    report = await ingest_job(session, bundle_storage, ADMIN, job_dir)
+
+    outcome = next(o for o in report.outcomes if o.trial_name == graded.name)
+    assert outcome.status == "incomplete"
+    assert outcome.detail == "graded but no result.json yet"
+    assert outcome.trial_id is None
+    # The other seven still land: one trial's partial state is not the job's.
+    assert report.ingested == 7
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Trial)) == 7
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(Trial)
+            .where(Trial.trial_name == graded.name)
+        )
+        == 0
+    )
+
+
+async def test_a_damaged_result_document_is_reported_as_unreadable_not_pending(
+    session, users, bundle_storage
+) -> None:
+    """A file we cannot read is not a trial that has not finished.
+
+    Found for real: 16 of the 46 trial `result.json` documents in the corpus
+    were damaged by an upstream redaction pass that replaced numeric literals
+    with a marker, leaving invalid JSON. `read_trial_results` skips them with a
+    log line -- correct, one corrupt trial must not cost us the others -- but
+    the operator's report used to call them "no result.json (trial did not
+    finish)", which points at the wrong response entirely: an incomplete trial
+    resolves itself on the next run and a damaged one never will.
+    """
+    report = await ingest_job(session, bundle_storage, ADMIN, PARTIAL_JOB)
+
+    unreadable = [o for o in report.outcomes if o.status == "unreadable"]
+    assert len(unreadable) == 5
+    assert {o.detail for o in unreadable} == {"result.json present but unparseable"}
+    assert report.incomplete == 3
+    # Still no row, for the same reason as an incomplete trial: no readable
+    # document means no Harbor trial id to key one on.
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Trial)) == 0
+
+
+# --- cost attribution and credential source (SPEC 5.3c, D14) ---------------
+
+
+async def test_every_costed_trial_records_who_paid(
+    session, users, bundle_storage
+) -> None:
+    """A cost row per costed trial, and each one names a credential tier.
+
+    `credential_source` is NOT NULL, so "recorded" is guaranteed by the schema
+    rather than by this test. What the test pins is which value a backfill
+    produces, and that it is the honest one: Harbor's `result.json` does not
+    say which credential paid, so `unknown` is what we know.
+    """
+    await ingest_job(session, bundle_storage, ADMIN, COMPLETE_JOB)
+
+    trials = (await session.scalars(sa.select(Trial))).all()
+    costed = [t for t in trials if t.cost_usd is not None]
+    assert len(costed) == 8
+
+    rows = (await session.scalars(sa.select(CostAttribution))).all()
+    assert {r.trial_id for r in rows} == {t.trial_id for t in costed}
+    for row in rows:
+        assert row.credential_source is CredentialSource.UNKNOWN
+        assert row.cost_usd == pytest.approx(
+            next(t.cost_usd for t in costed if t.trial_id == row.trial_id)
+        )
+
+
+async def test_backfilled_trials_are_not_eligible_for_delivery(
+    session, users, bundle_storage
+) -> None:
+    """D14, read off the row rather than remembered.
+
+    An RFQ delivery, a catalog sample, or a benchmark number is a claim about
+    spend we metered. A corpus trial whose credential we cannot name does not
+    support that claim, so it is ineligible -- and `unknown` being the default
+    is what makes ineligibility the state a writer falls into rather than one
+    it has to choose.
+    """
+    await ingest_job(session, bundle_storage, ADMIN, COMPLETE_JOB)
+
+    rows = (await session.scalars(sa.select(CostAttribution))).all()
+    assert rows
+    assert not any(row.delivery_eligible for row in rows)
+
+    ineligible = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(CostAttribution)
+        .where(
+            CostAttribution.credential_source.not_in(
+                DELIVERY_ELIGIBLE_CREDENTIAL_SOURCES
+            )
+        )
+    )
+    assert ineligible == len(rows)

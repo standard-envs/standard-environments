@@ -41,7 +41,7 @@ Order is dependency order. `003` is closed by the manifest refresh above.
 | 010 | server-side validity gate | DONE (a **ladder** — nop free first, oracle queued only behind a clean nop; `ge/gate-probe` climbs to 0.0/1.0, `ge/nop-positive` stops on the free rung; 19 gate tests, 687 python) |
 | 011 | CLI against real Harbor | TODO (R30 rename `ng`→`ge` landed; loop-vs-Harbor work outstanding) |
 | 012 | base image contract check | DONE (`ge-minimal` certifies; apex fails on a silent `collect`) |
-| 013 | job/trial ingest backfill | TODO |
+| 013 | job/trial ingest backfill | DONE (30 corpus trials over 21 job dirs -> 37 trials / 61 rewards / 20 cost rows; join 18/37 with an exact cut at the re-pack; `credential_source` enum, default `unknown`; **16 of 46 trial `result.json` on disk are damaged upstream** — every literal `1` rewritten as `[REDACTED]`, reversible, verified two ways, repair command in the ticket, not run — and are now reported `unreadable` rather than pending; 705 python) |
 | 014 | one task through our queue | TODO |
 | 015 | **P0 exit** — apex task end to end | TODO |
 | 016 | judge failure hardening | TODO |
@@ -66,9 +66,12 @@ between rounds.
   `down_revision = e7a2c8b41f36` and be rebased at merge. With one shared tree
   there is no merge step: each new migration file adds a head immediately and
   `test_exactly_one_alembic_head` goes red for every agent at once. Current
-  chain is `e7a2c8b41f36 -> 009 -> 007 -> 012`, rebased in place as each
-  landed. Whoever adds the next migration chains onto the current head rather
-  than the pre-wave one.
+  chain is `e7a2c8b41f36 -> 009 -> 007 -> 012 -> 017 -> 010a -> 010b -> 013`,
+  rebased in place as each landed. Whoever adds the next migration chains onto
+  the current head rather than the pre-wave one. It bit again in 013: 013 and
+  018 both declared `010b1c2d3e4f`, two heads, and every database-backed test
+  errored at fixture setup rather than failing with anything that named the
+  cause. 018 was rebased onto 013.
 
 - **Harbor conformance does not run on CI (found in 006, owner: 002).**
   `pytest.importorskip("harbor")` cannot detect the real Harbor's absence:

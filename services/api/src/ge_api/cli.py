@@ -568,12 +568,15 @@ def _print_job_report(report: JobIngestReport) -> None:
     print(f"trials ingested    {report.ingested}")
     print(f"already indexed    {report.already_indexed}")
     print(f"incomplete         {report.incomplete}")
+    print(f"unreadable         {report.unreadable}")
     print(f"failed             {report.failed}")
     print(f"reward rows        {report.rewards_written}")
     print(f"tasks resolved     {report.tasks_resolved}/{len(report.outcomes)}")
     print(f"elapsed            {report.elapsed_seconds:.1f}s")
 
-    noteworthy = [o for o in report.outcomes if o.status in {"incomplete", "failed"}]
+    noteworthy = [
+        o for o in report.outcomes if o.status in {"incomplete", "unreadable", "failed"}
+    ]
     if noteworthy:
         print(f"\nnot indexed ({len(noteworthy)}):")
         for outcome in noteworthy:

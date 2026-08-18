@@ -1,0 +1,43 @@
+{
+    "schema_version": 2,
+    "task": {
+        "name": "world4[REDACTED]6-bb-0[REDACTED]",
+        "version": "[REDACTED].0.0",
+        "type": "local",
+        "digest": "sha256:dbbaa22dce43adda07f32c4[REDACTED][REDACTED]23262ff[REDACTED]243edeed8ae5[REDACTED]eb7[REDACTED]ebc7d6253b2c[REDACTED]9",
+        "source": "tasks",
+        "path": "data/harbor/apex-agents/tasks/world4[REDACTED]6-bb-0[REDACTED]"
+    },
+    "install_only": false,
+    "timeout_multiplier": [REDACTED].0,
+    "agent": {
+        "name": "claude-code",
+        "model_name": "anthropic/claude-sonnet-5",
+        "skills": [],
+        "resume_trajectory": false,
+        "extra_allowed_hosts": [],
+        "kwargs": {
+            "disallowed_tools": "WebSearch,WebFetch"
+        },
+        "env": {
+            "CLAUDE_CODE_OAUTH_TOKEN": "${CLAUDE_CODE_OAUTH_TOKEN}",
+            "CLAUDE_FORCE_OAUTH": "****"
+        },
+        "mcp_servers": []
+    },
+    "skills": [],
+    "environment": {
+        "type": "docker",
+        "force_build": false,
+        "delete": true,
+        "cpu_enforcement_policy": "auto",
+        "memory_enforcement_policy": "auto",
+        "extra_docker_compose": [],
+        "kwargs": {},
+        "extra_allowed_hosts": []
+    },
+    "verifier": {
+        "disable": false,
+        "environment_mode": "separate"
+    }
+}

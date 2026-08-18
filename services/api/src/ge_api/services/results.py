@@ -64,8 +64,32 @@ from ge_api.db.tables import (
     Trial,
     TrialReward,
 )
+from ge_core.models.market import CredentialSource
 
 logger = logging.getLogger(__name__)
+
+
+def _credential_source(
+    declared: CredentialSource | None, litellm_key: str | None
+) -> CredentialSource:
+    """Whose credential paid, from what the caller said or what the row shows.
+
+    A caller that knows says so and is believed. A caller that does not gets
+    the one inference available from data already on the row: a trial
+    attributed through one of our virtual LiteLLM keys was paid for by that
+    key, which is what `platform` means (D10, SPEC 5.3c). No key means we
+    cannot tell -- a BYO run has no key either -- and "cannot tell" is
+    `unknown`, which is ineligible.
+
+    The inference only ever runs *toward* ineligibility when it is uncertain,
+    which is the property that makes it safe to leave implicit. Reversing it --
+    defaulting to `platform` and requiring BYO callers to opt out -- would make
+    every un-taught writer produce a row that reads as metered.
+    """
+    if declared is not None:
+        return declared
+    return CredentialSource.PLATFORM if litellm_key else CredentialSource.UNKNOWN
+
 
 #: Fields of `JobStats` promoted to columns on `jobs`. Listed rather than
 #: reflected so that a Harbor release adding a counter does not silently start
@@ -143,6 +167,7 @@ async def ingest_job_result(
     *,
     submitted_by: str | None = None,
     litellm_key: str | None = None,
+    credential_source: CredentialSource | None = None,
     output_dir: Path | str | None = None,
 ) -> IngestSummary:
     """Write a Harbor `JobResult` into the category A tables.
@@ -196,6 +221,7 @@ async def ingest_job_result(
             job_id=job_id,
             submitted_by=submitted_by,
             litellm_key=litellm_key,
+            credential_source=credential_source,
         )
         n_rewards += rewards
         n_costs += int(costed)
@@ -216,8 +242,14 @@ async def ingest_trial_result(
     job_id: UUID | None = None,
     submitted_by: str | None = None,
     litellm_key: str | None = None,
+    credential_source: CredentialSource | None = None,
 ) -> tuple[int, bool]:
-    """Write one `TrialResult`. Returns (rewards written, cost recorded)."""
+    """Write one `TrialResult`. Returns (rewards written, cost recorded).
+
+    *credential_source* is whose credential paid for the model spend (SPEC
+    5.3c, D14). Left `None`, it is inferred from `litellm_key` -- see
+    `_credential_source`, which only ever infers toward ineligibility.
+    """
     trial_id = _uuid(trial_result.get("id"))
     if trial_id is None:
         raise ValueError("TrialResult has no id; refusing to invent one")
@@ -296,6 +328,7 @@ async def ingest_trial_result(
             "n_output_tokens": n_output,
             "cost_usd": cost,
             "litellm_key": litellm_key,
+            "credential_source": _credential_source(credential_source, litellm_key),
         }
         # Primary-keyed on trial_id, so `CostMeter.record`'s idempotency
         # requirement is enforced by the database rather than remembered.

@@ -1,0 +1,19 @@
+{
+    "task": {
+        "path": "data/harbor/apex-agents/tasks/world131-ib-05",
+        "source": "tasks"
+    },
+    "trial_name": "world131-ib-05__TQwQvUh",
+    "trials_dir": "jobs/2026-08-17__16-58-54",
+    "agent": {
+        "name": "claude-code",
+        "model_name": "anthropic/claude-sonnet-5",
+        "kwargs": {
+            "disallowed_tools": "WebSearch,WebFetch"
+        },
+        "env": {
+            "CLAUDE_CODE_OAUTH_TOKEN": "${CLAUDE_CODE_OAUTH_TOKEN}"
+        }
+    },
+    "job_id": "821301c5-b46a-4b59-9868-66db900b67a9"
+}

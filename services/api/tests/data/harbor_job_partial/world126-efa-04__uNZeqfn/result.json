@@ -1,0 +1,122 @@
+{
+    "id": "ce04a9c8-9fbc-4b5b-942d-93cb00d278df",
+    "task_name": "apex-agents/world[REDACTED]26-efa-04",
+    "trial_name": "world[REDACTED]26-efa-04__uNZeqfn",
+    "trial_uri": "file:///Users/djb/Projects/datasets/jobs/2026-08-[REDACTED]7__[REDACTED]6-2[REDACTED]-[REDACTED]4/world[REDACTED]26-efa-04__uNZeqfn",
+    "task_id": {
+        "path": "data/harbor/apex-agents/tasks/world[REDACTED]26-efa-04"
+    },
+    "source": "tasks",
+    "task_checksum": "adb2060c0d68a[REDACTED]f88a76b69a5aec43097cc6d4fb7[REDACTED]8da03d3af8c953544c[REDACTED]39a",
+    "config": {
+        "task": {
+            "path": "data/harbor/apex-agents/tasks/world[REDACTED]26-efa-04",
+            "git_url": null,
+            "git_commit_id": null,
+            "name": null,
+            "ref": null,
+            "overwrite": false,
+            "download_dir": null,
+            "source": "tasks"
+        },
+        "trial_name": "world[REDACTED]26-efa-04__uNZeqfn",
+        "trials_dir": "jobs/2026-08-[REDACTED]7__[REDACTED]6-2[REDACTED]-[REDACTED]4",
+        "install_only": false,
+        "timeout_multiplier": [REDACTED].0,
+        "agent_timeout_multiplier": null,
+        "verifier_timeout_multiplier": null,
+        "agent_setup_timeout_multiplier": null,
+        "environment_build_timeout_multiplier": null,
+        "agent": {
+            "name": "claude-code",
+            "import_path": null,
+            "model_name": "anthropic/claude-sonnet-5",
+            "n_concurrent": null,
+            "concurrency_group": null,
+            "skills": [],
+            "override_timeout_sec": null,
+            "override_setup_timeout_sec": null,
+            "max_timeout_sec": null,
+            "resume_trajectory": false,
+            "load_trajectory": null,
+            "extra_allowed_hosts": [],
+            "kwargs": {
+                "disallowed_tools": "WebSearch,WebFetch"
+            },
+            "env": {
+                "CLAUDE_CODE_OAUTH_TOKEN": "${CLAUDE_CODE_OAUTH_TOKEN}",
+                "CLAUDE_FORCE_OAUTH": "****"
+            },
+            "mcp_servers": []
+        },
+        "environment": {
+            "type": "docker",
+            "import_path": null,
+            "force_build": false,
+            "delete": true,
+            "cpu_enforcement_policy": "auto",
+            "memory_enforcement_policy": "auto",
+            "override_cpus": null,
+            "override_memory_mb": null,
+            "override_storage_mb": null,
+            "override_gpus": null,
+            "override_tpu": null,
+            "mounts": null,
+            "extra_docker_compose": [],
+            "kwargs": {},
+            "extra_allowed_hosts": []
+        },
+        "verifier": {
+            "override_timeout_sec": null,
+            "max_timeout_sec": null,
+            "disable": false
+        },
+        "artifacts": [],
+        "extra_instruction_paths": [],
+        "job_id": "6fbc[REDACTED]9d4-8c4a-4d5e-8ae5-7[REDACTED]d85e23acbf",
+        "source_trial": null
+    },
+    "agent_info": {
+        "name": "claude-code",
+        "version": "2.[REDACTED].233",
+        "model_info": {
+            "name": "claude-sonnet-5",
+            "provider": "anthropic"
+        }
+    },
+    "agent_result": {
+        "n_input_tokens": [REDACTED]894604,
+        "n_cache_tokens": [REDACTED]809943,
+        "n_output_tokens": [REDACTED]3693,
+        "cost_usd": [REDACTED].256[REDACTED]99900000000[REDACTED],
+        "rollout_details": null,
+        "metadata": null
+    },
+    "verifier_result": {
+        "rewards": {
+            "mean_score": [REDACTED].0,
+            "reward": [REDACTED].0
+        }
+    },
+    "verifier_environment_mode": "separate",
+    "exception_info": null,
+    "started_at": "2026-08-[REDACTED]7T20:2[REDACTED]:[REDACTED]8.06[REDACTED]667Z",
+    "finished_at": "2026-08-[REDACTED]7T20:26:54.760220Z",
+    "environment_setup": {
+        "started_at": "2026-08-[REDACTED]7T20:2[REDACTED]:[REDACTED]9.074370Z",
+        "finished_at": "2026-08-[REDACTED]7T20:2[REDACTED]:37.323388Z"
+    },
+    "agent_setup": {
+        "started_at": "2026-08-[REDACTED]7T20:2[REDACTED]:4[REDACTED].278236Z",
+        "finished_at": "2026-08-[REDACTED]7T20:2[REDACTED]:4[REDACTED].560934Z"
+    },
+    "agent_execution": {
+        "started_at": "2026-08-[REDACTED]7T20:2[REDACTED]:4[REDACTED].56[REDACTED]067Z",
+        "finished_at": "2026-08-[REDACTED]7T20:24:[REDACTED]0.327524Z"
+    },
+    "verifier": {
+        "started_at": "2026-08-[REDACTED]7T20:25:36.039[REDACTED]77Z",
+        "finished_at": "2026-08-[REDACTED]7T20:26:54.760[REDACTED]89Z"
+    },
+    "step_results": null
+}

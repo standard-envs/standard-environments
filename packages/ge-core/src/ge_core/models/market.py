@@ -198,3 +198,72 @@ class LedgerEntry(BaseModel):
     memo: str | None = None
     occurred_at: datetime | None = None
     reverses_entry_id: UUID | None = None
+
+
+class CredentialSource(StrEnum):
+    """Whose credential paid for a trial's model spend (SPEC 5.3c, D14).
+
+    The question this answers is not accounting, it is **eligibility**. §5.3c
+    lets a contributor authenticate with a subscription they already pay for so
+    the barrier to trying the platform is near zero; D14 then says the runs
+    that come back that way are for self-testing only. An RFQ delivery, a
+    catalog sample, or a benchmark number has to be platform-metered, because
+    it is a claim we make to someone else about spend we did not observe
+    otherwise.
+
+    **The tiers are OAuth-first, per R24.** OAuth is the primary credential
+    path for both `codex` and `claude-code` -- it is materially cheaper than
+    API keys for Gemini, Claude, and Codex -- and R27 has users supplying both
+    an OAuth credential and provider keys for LiteLLM. So the BYO half splits
+    on *which of the two the run used*, not on some other axis; naming the
+    subscription tier `byo_oauth` rather than `byo_subscription` keeps the
+    label pointing at the credential the run actually presented, which is the
+    only thing a recorded value can honestly claim.
+
+    **`unknown` is a value, not a NULL.** Every trial this platform backfilled
+    from Harbor's corpus output predates the concept, and Harbor's
+    `result.json` does not record which credential paid -- so the honest answer
+    is "we do not know", and it is ineligible. A NULL would say the same thing
+    while letting every `WHERE credential_source <> 'platform'` filter silently
+    miss it, which is the direction of error that ships an unmetered trial as a
+    delivery. The default is therefore the safe answer rather than the common
+    one.
+    """
+
+    #: Our LiteLLM key. We metered both spend and compute, so we can stand
+    #: behind the number. The only tier eligible for delivery.
+    PLATFORM = "platform"
+    #: The contributor's OAuth token -- a subscription they already pay for.
+    #: The primary BYO path (R24). We meter compute only.
+    BYO_OAUTH = "byo_oauth"
+    #: The contributor's own provider API key (R27), for contributors who
+    #: prefer per-token billing. We meter compute only.
+    BYO_API_KEY = "byo_api_key"
+    #: Provenance not recorded. Backfilled corpus trials, and any writer that
+    #: has not been taught to say. Ineligible, deliberately.
+    UNKNOWN = "unknown"
+
+
+#: The credential tiers a delivered trial may have run under (D14).
+#:
+#: A frozenset of one rather than a `== PLATFORM` comparison scattered across
+#: call sites: the set is the place the rule is written down, and a fifth tier
+#: arriving later is one edit here instead of a search for every inequality
+#: that happened to encode the same rule.
+DELIVERY_ELIGIBLE_CREDENTIAL_SOURCES = frozenset({CredentialSource.PLATFORM})
+
+
+def is_delivery_eligible(source: CredentialSource | str | None) -> bool:
+    """Whether a trial run under *source* may be delivered, sampled, or benchmarked.
+
+    Total on purpose -- `None` and an unrecognised string are both ineligible
+    rather than an error. This predicate's job is to be safe to call from a
+    place that has not finished thinking, and raising there would tempt the
+    caller into a `try` whose `except` says yes.
+    """
+    if source is None:
+        return False
+    try:
+        return CredentialSource(source) in DELIVERY_ELIGIBLE_CREDENTIAL_SOURCES
+    except ValueError:
+        return False
