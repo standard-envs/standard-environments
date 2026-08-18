@@ -308,12 +308,12 @@ def test_applying_a_credential_removes_an_inherited_api_key() -> None:
     assert composed["PATH"] == "/usr/bin"  # untouched
 
 
-def test_codex_oauth_travels_in_every_encoding_its_consumers_read() -> None:
+def test_codex_oauth_travels_in_the_encodings_its_consumers_read() -> None:
     """The agent wants a file, the apex verifier wants it inline.
 
     `CODEX_AUTH_JSON_B64` is declared in the corpus's own `[verifier.env]`, so
-    matching that name is a contract with tasks that already exist rather than
-    a naming preference.
+    matching that name is a contract with 480 bundles rather than a naming
+    preference.
     """
     material = env_for(
         CredentialProvider.OPENAI,
@@ -325,8 +325,43 @@ def test_codex_oauth_travels_in_every_encoding_its_consumers_read() -> None:
     decoded = base64.b64decode(material.env["CODEX_AUTH_JSON_B64"]).decode()
     assert decoded == FAKE_CODEX_AUTH_JSON
     assert material.env["CODEX_FORCE_AUTH_JSON"] == "1"
-    assert material.env["CODEX_ACCESS_TOKEN"].startswith("eyJ")
     assert "OPENAI_API_KEY" in material.unset
+
+
+def test_the_codex_access_token_is_never_set_because_it_breaks_the_judge() -> None:
+    """The regression for a defect this mapping shipped with.
+
+    rewardkit branches on `CODEX_ACCESS_TOKEN`'s presence
+    (`rewardkit/agents.py:218-225`) into `codex login --with-access-token`,
+    which a ChatGPT Plus/Pro subscription rejects. Unset, it returns early and
+    uses the login cache the task harness seeds from `CODEX_AUTH_JSON` -- the
+    documented subscription path, and the one that scored oracle 1.0.
+
+    **The two halves of this mapping made the failure certain rather than
+    merely possible**: because it also unsets `OPENAI_API_KEY`, the branch
+    `access_token and (not api_key or ...)` could only ever take the first arm.
+    So the assertion is on both facts together, not on the token alone.
+
+    The earlier version of this test asserted the token *was* set, with a
+    docstring reasoning that "supplying it when we can read it costs nothing".
+    It cost the entire judge. Verified three ways sharing no code: a run
+    without it scored 1.0 across 8 criteria, a run with it died on `codex
+    login` exit 1, and rewardkit's branch says why.
+    """
+    material = env_for(
+        CredentialProvider.OPENAI,
+        CredentialKind.OAUTH_SUBSCRIPTION,
+        FAKE_CODEX_AUTH_JSON,
+    )
+
+    assert "CODEX_ACCESS_TOKEN" not in material.env
+    assert "OPENAI_API_KEY" in material.unset
+    # And it is actively removed, not merely omitted: an inherited value from
+    # the operator's shell would take the same broken branch.
+    assert "CODEX_ACCESS_TOKEN" in material.unset
+
+    composed = material.apply({"CODEX_ACCESS_TOKEN": "inherited-from-the-shell"})
+    assert "CODEX_ACCESS_TOKEN" not in composed
 
 
 def test_an_unparseable_codex_blob_is_still_usable() -> None:

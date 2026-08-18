@@ -18,6 +18,7 @@ below cites the source for every variable it sets:
     harbor/agents/installed/claude_code.py:1588  CLAUDE_FORCE_OAUTH
     harbor/agents/installed/codex.py:1301        CODEX_AUTH_JSON_PATH / _FORCE_
     apex-agents/<task>/task.toml [verifier.env]  CODEX_AUTH_JSON_B64, ...
+    rewardkit/agents.py:218-225                  the codex judge's login branch
 
 **Materialisation also says what to *unset*.** Setting `CLAUDE_CODE_OAUTH_TOKEN`
 is not sufficient: Harbor's `claude_code` keeps `ANTHROPIC_API_KEY` by default
@@ -39,7 +40,6 @@ way to tell why.
 from __future__ import annotations
 
 import base64
-import json
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 
@@ -322,27 +322,6 @@ PROVIDER_ENV_SURFACE: frozenset[str] = frozenset(
 )
 
 
-def _codex_access_token(auth_json: str) -> str | None:
-    """`tokens.access_token` out of a Codex `auth.json`, if it is one.
-
-    Best-effort by design: the apex tasks accept `CODEX_ACCESS_TOKEN` as an
-    alternative to the full blob, so supplying it when we can read it costs
-    nothing, and a blob we cannot parse is still perfectly usable as
-    `CODEX_AUTH_JSON`. Raising here would refuse a credential that works.
-    """
-    try:
-        parsed = json.loads(auth_json)
-    except (ValueError, TypeError):
-        return None
-    if not isinstance(parsed, dict):
-        return None
-    tokens = parsed.get("tokens")
-    if not isinstance(tokens, dict):
-        return None
-    token = tokens.get("access_token")
-    return token if isinstance(token, str) and token else None
-
-
 def env_for(
     provider: CredentialProvider, kind: CredentialKind, secret: str
 ) -> CredentialMaterial:
@@ -390,21 +369,50 @@ def env_for(
             #   * the verifier side wants it inline -- apex `[verifier.env]`
             #     declares CODEX_AUTH_JSON, CODEX_AUTH_JSON_B64, and
             #     CODEX_ACCESS_TOKEN, and rewardkit's codex judge reads them.
+            #: **`CODEX_ACCESS_TOKEN` is deliberately NOT set, and setting it
+            #: breaks the judge.** rewardkit branches on its presence
+            #: (`rewardkit/agents.py:218-225`):
+            #:
+            #:     if access_token and (not api_key or force_oauth()):
+            #:         flag = "--with-access-token"
+            #:     elif api_key: ...
+            #:     else: return          # uses the seeded auth.json cache
+            #:
+            #: `codex login --with-access-token` is Business/Enterprise only;
+            #: a ChatGPT Plus/Pro subscription rejects it. And because this
+            #: same mapping unsets `OPENAI_API_KEY`, setting the access token
+            #: *guarantees* the first branch -- the two halves combine to make
+            #: the failure certain rather than merely possible.
+            #:
+            #: Unset, rewardkit returns early and uses the login cache the task
+            #: harness seeds from `CODEX_AUTH_JSON`, which is the documented
+            #: subscription path and the one that works. Verified three ways
+            #: sharing no code: a run without it scored oracle 1.0 across 8
+            #: criteria, a run with it died on `codex login` exit 1, and the
+            #: branch above says why. All 480 apex tasks declare
+            #: `CODEX_AUTH_JSON` alongside it, so nothing needs it alone.
+            #:
+            #: It stays on `PROVIDER_ENV_SURFACE` and in the `unset` list
+            #: below: the hazard is the variable being *set*, including by
+            #: inheritance from the operator's shell.
             env = {
                 "CODEX_AUTH_JSON": secret,
                 "CODEX_AUTH_JSON_B64": base64.b64encode(secret.encode()).decode(),
                 "CODEX_FORCE_AUTH_JSON": "1",
             }
-            access_token = _codex_access_token(secret)
-            if access_token is not None:
-                env["CODEX_ACCESS_TOKEN"] = access_token
             return CredentialMaterial(
                 env=env,
                 # `CODEX_AUTH_JSON_PATH` is removed even though we are about to
                 # set it: the runner writes the file and sets the path, and an
                 # inherited value would otherwise win and silently run this job
                 # on the operator's own subscription.
-                unset=frozenset({"OPENAI_API_KEY", "CODEX_AUTH_JSON_PATH"}),
+                unset=frozenset(
+                    {
+                        "OPENAI_API_KEY",
+                        "CODEX_AUTH_JSON_PATH",
+                        "CODEX_ACCESS_TOKEN",
+                    }
+                ),
                 source=source,
             )
 

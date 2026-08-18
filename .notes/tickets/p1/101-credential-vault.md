@@ -221,6 +221,55 @@ put a token there. The jsonb version could only have promised that.
 judge model and we do not parse rubrics; guessing "their other credential"
 would bill a subscription the submitter never pointed at this run.
 
+### The mapping that broke the judge it was built to feed
+
+Found by 015 and worth recording as the sharpest instance of the pattern that
+produced most of this ticket's defects: **OAuth wiring that is subtly wrong in
+a way that still returns something.**
+
+`_codex_access_token` set `CODEX_ACCESS_TOKEN` from the blob's
+`tokens.access_token`, reasoning in its own docstring that "supplying it when
+we can read it costs nothing". It cost the entire judge. rewardkit branches on
+its presence (`rewardkit/agents.py:218-225`, read directly rather than taken on
+report):
+
+```python
+if access_token and (not api_key or force_oauth()):
+    flag = "--with-access-token"
+elif api_key:
+    flag = "--with-api-key"
+else:
+    return                    # uses the auth.json login cache
+```
+
+`codex login --with-access-token` is Business/Enterprise only; a ChatGPT
+Plus/Pro subscription rejects it. Unset, rewardkit returns early and uses the
+cache the task harness seeds from `CODEX_AUTH_JSON` — the documented
+subscription path.
+
+**And the two halves of the mapping combined to make the failure certain rather
+than merely possible.** The same branch that set the access token also unset
+`OPENAI_API_KEY`, so `access_token and (not api_key or ...)` could only ever
+take the first arm. Neither half is wrong alone; together they guaranteed a
+`codex login` that this account tier cannot perform.
+
+Three lines of evidence sharing no code: a run with the variable absent scored
+oracle 1.0 across 8 criteria, a run with it present died on `codex login` exit
+1, and rewardkit's branch explains why. Independently checked: **all 480 apex
+tasks declare `CODEX_AUTH_JSON` alongside `CODEX_ACCESS_TOKEN`**, so nothing in
+the corpus needs the token alone.
+
+The variable is now never set and stays on the unset list — the hazard is it
+being *set*, including by inheritance. The test that asserted it was emitted
+has been replaced by one asserting the opposite, quoting the branch.
+
+**What makes this the sharpest instance:** it failed into a void rather than a
+zero. 009's taxonomy recorded `reward_file_missing` with `oracle_exceptions =
+1`, never a 0.0, so the gate stayed honest about a credential defect it knew
+nothing about. On a more forgiving harness the same defect returns a zero that
+reads like the model failed — a credential bug wearing a capability bug's
+clothing.
+
 ### Breaking change to every existing runbook
 
 `PROVIDER_ENV_SURFACE` is now stripped from the inherited environment

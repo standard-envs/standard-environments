@@ -77,6 +77,7 @@ from ge_api.services.credentials import (
     assert_usable_for_run,
     select_credentials_for_job,
 )
+from ge_api.services.job_env import JobEnvRefused, write_job_env
 from ge_core.harbor.scoring import NoMainScore, main_score
 from ge_core.models.credential import CredentialRole
 from ge_core.models.task import GateError, GateRung
@@ -269,6 +270,7 @@ async def enqueue_gate_run(
     rung: GateRung = GateRung.NOP,
     credential_id: UUID | None = None,
     judge_credential_id: UUID | None = None,
+    env: dict[str, str] | None = None,
 ) -> JobSubmission:
     """Queue one rung of the gate ladder for one task version.
 
@@ -304,6 +306,13 @@ async def enqueue_gate_run(
     broken in the direction that costs us money. No agent name can identify
     whose credential that should be, which is why selection falls back to the
     submitter's single unambiguous one.
+
+    `env` matters more here than anywhere else. The oracle rung is the one
+    that actually invokes the judge, so `REWARDKIT_JUDGE=codex` -- the selector
+    that says *which* judge to run with the credential -- is a gate concern
+    first and a plain-run concern second. Omitting it from this verb while
+    `job-submit` had it would have made the gate the one path that could
+    authenticate a judge nobody asked for.
 
     Selection needs no secret store: it reads rows and derives health, and the
     plaintext is not touched until the worker launches. A user with no stored
@@ -351,9 +360,13 @@ async def enqueue_gate_run(
     session.add(job)
     await session.flush()
 
+    try:
+        write_job_env(session, job, env)
+    except JobEnvRefused as exc:
+        raise GateRunRefused(str(exc)) from exc
     for role, bound in bindings.items():
         session.add(JobCredential(job_id=job.job_id, role=role, credential_id=bound))
-    if bindings:
+    if bindings or env:
         # Refresh so `job.credentials` is populated on the object we return.
         # Without it the caller triggers a lazy load outside the async context
         # and gets `MissingGreenlet` -- which reads like a driver bug and is
@@ -597,6 +610,9 @@ async def _enqueue_oracle_rung(
         # different provenance.
         credential_id=nop_job.credential_for(CredentialRole.AGENT),
         judge_credential_id=nop_job.credential_for(CredentialRole.JUDGE),
+        # Carried too: a ladder whose oracle rung selects a different judge
+        # from the one the contributor chose is not the same gate.
+        env={row.name: row.value for row in nop_job.env},
     )
 
 

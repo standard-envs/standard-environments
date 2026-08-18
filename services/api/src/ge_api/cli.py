@@ -890,6 +890,7 @@ async def _run_gate(args: argparse.Namespace) -> int:
                 judge_credential_id=(
                     UUID(args.judge_credential_id) if args.judge_credential_id else None
                 ),
+                env=_parse_env(args.env),
             )
         except (GateRunRefused, SpendRefused, *CREDENTIAL_ERRORS) as exc:
             print(f"error: {exc}", file=sys.stderr)
@@ -922,6 +923,10 @@ async def _run_job_submit(args: argparse.Namespace) -> int:
                 bundle_root=settings.bundle_root,
                 agents=agents,
                 credential_id=UUID(args.credential_id) if args.credential_id else None,
+                judge_credential_id=(
+                    UUID(args.judge_credential_id) if args.judge_credential_id else None
+                ),
+                env=_parse_env(args.env),
                 models=args.models,
                 n_attempts=args.n_attempts,
                 submitted_by=principal.user_id,

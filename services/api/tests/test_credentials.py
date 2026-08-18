@@ -1292,3 +1292,60 @@ async def test_the_database_refuses_a_credential_variable_directly(
     )
     with pytest.raises(sqlalchemy.exc.IntegrityError):
         await session.flush()
+
+
+async def test_the_gate_carries_the_judge_selector_too(
+    session: AsyncSession, users: dict[str, str], secret_store
+) -> None:
+    """Parity with `job-submit`, and the gate is where it matters most.
+
+    The oracle rung is the one that actually invokes the judge, so
+    `REWARDKIT_JUDGE=codex` — which says *which* judge to run with the
+    credential — is a gate concern first. Having it on the plain-run verb and
+    not this one would have made the gate the single path that could
+    authenticate a judge nobody asked for.
+    """
+    from ge_api.services.gate import enqueue_gate_run
+    from ge_core.adapters.noop_meter import NoopCostMeter
+    from ge_core.config import MeterSettings
+
+    task = await _stored_task(session, users)
+
+    job = await enqueue_gate_run(
+        session,
+        task,
+        meter=NoopCostMeter(MeterSettings()),
+        bundle_root=Path("/tmp/bundles"),
+        submitted_by=users["contributor"],
+        env={"REWARDKIT_JUDGE": "codex"},
+    )
+
+    assert {row.name: row.value for row in job.env} == {"REWARDKIT_JUDGE": "codex"}
+
+
+async def test_the_gate_refuses_a_credential_in_its_env_too(
+    session: AsyncSession, users: dict[str, str], secret_store
+) -> None:
+    """One rule, one module, both verbs — `services/job_env.py`.
+
+    Two copies of a safety check is one copy that eventually stops matching
+    the other, so the gate wraps the same refusal in its own error type rather
+    than reimplementing the check.
+    """
+    from ge_api.services.gate import GateRunRefused, enqueue_gate_run
+    from ge_core.adapters.noop_meter import NoopCostMeter
+    from ge_core.config import MeterSettings
+
+    task = await _stored_task(session, users)
+
+    with pytest.raises(GateRunRefused) as excinfo:
+        await enqueue_gate_run(
+            session,
+            task,
+            meter=NoopCostMeter(MeterSettings()),
+            bundle_root=Path("/tmp/bundles"),
+            submitted_by=users["contributor"],
+            env={"CODEX_AUTH_JSON": "smuggled"},
+        )
+
+    assert "register it in the vault" in str(excinfo.value)

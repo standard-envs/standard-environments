@@ -41,7 +41,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import JobCredential, JobEnv, JobSubmission, Task
+from ge_api.db.tables import JobCredential, JobSubmission, Task
 from ge_api.services.credentials import (
     assert_usable_for_run,
     select_credentials_for_job,
@@ -51,7 +51,8 @@ from ge_api.services.gate import (
     digest_from_bundle_path,
     materialise_bundle,
 )
-from ge_core.models.credential import PROVIDER_ENV_SURFACE, CredentialRole
+from ge_api.services.job_env import JobEnvRefused, write_job_env
+from ge_core.models.credential import CredentialRole
 from ge_core.ports.meter import CostMeter, enforce_ceiling
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
@@ -207,15 +208,10 @@ async def submit_task_job(
 
     for role, bound in bindings.items():
         session.add(JobCredential(job_id=job.job_id, role=role, credential_id=bound))
-    for name, value in (env or {}).items():
-        # The database refuses a credential name here; this is the friendlier
-        # half of the same rule, raised where the caller can still fix it.
-        if name in PROVIDER_ENV_SURFACE:
-            raise JobSubmissionRefused(
-                f"{name} is a credential variable and cannot be set through the "
-                "job environment; register it in the vault instead"
-            )
-        session.add(JobEnv(job_id=job.job_id, name=name, value=value))
+    try:
+        write_job_env(session, job, env)
+    except JobEnvRefused as exc:
+        raise JobSubmissionRefused(str(exc)) from exc
     if bindings or env:
         await session.flush()
         await session.refresh(job)
