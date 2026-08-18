@@ -26,10 +26,14 @@ import json
 import os
 import signal
 import subprocess
+import time
 from pathlib import Path
 from typing import Any
 
 import yaml
+
+_PROCESS_GROUP_GRACE_SECONDS = 5.0
+_PROCESS_WAIT_POLL_SECONDS = 0.1
 
 
 def _load_channel(path: Path | None) -> dict[str, str]:
@@ -79,7 +83,36 @@ def _write_exit_code(path: Path, code: int) -> None:
 def _signal_process_group(process: subprocess.Popen[bytes], signum: int) -> None:
     """Signal Harbor and every child it started, never the supervisor itself."""
     with contextlib.suppress(ProcessLookupError, PermissionError):
-        os.killpg(os.getpgid(process.pid), signum)
+        # Harbor is started as a session leader, so its pid remains the process
+        # group id even if the leader exits before one of its descendants.
+        os.killpg(process.pid, signum)
+
+
+def _process_group_exists(process: subprocess.Popen[bytes]) -> bool:
+    try:
+        os.killpg(process.pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _terminate_process_group(process: subprocess.Popen[bytes]) -> None:
+    """Give the complete Harbor group a bounded graceful shutdown, then kill."""
+    _signal_process_group(process, signal.SIGTERM)
+    deadline = time.monotonic() + _PROCESS_GROUP_GRACE_SECONDS
+    while _process_group_exists(process) and time.monotonic() < deadline:
+        remaining = deadline - time.monotonic()
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            process.wait(timeout=min(_PROCESS_WAIT_POLL_SECONDS, remaining))
+        if process.poll() is not None:
+            time.sleep(min(_PROCESS_WAIT_POLL_SECONDS, max(remaining, 0)))
+
+    if _process_group_exists(process):
+        _signal_process_group(process, signal.SIGKILL)
+    if process.poll() is None:
+        process.wait()
 
 
 def main() -> int:
@@ -97,10 +130,14 @@ def main() -> int:
     read_fd = -1
     write_fd = -1
 
+    received_signal: int | None = None
+
     def forward_signal(signum: int, _frame: object) -> None:
+        nonlocal received_signal
+        if received_signal is None:
+            received_signal = signum
         if process is not None:
             _signal_process_group(process, signum)
-        raise SystemExit(128 + signum)
 
     for forwarded in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
         signal.signal(forwarded, forward_signal)
@@ -117,47 +154,61 @@ def main() -> int:
         read_fd, write_fd = os.pipe()
         args.runtime_config.unlink(missing_ok=True)
         args.runtime_config.symlink_to(f"/dev/fd/{read_fd}")
-        with args.log.open("ab") as log:
-            process = subprocess.Popen(
-                [
-                    str(args.harbor_bin),
-                    "run",
-                    "-c",
-                    str(args.runtime_config),
-                    "--yes",
-                ],
-                stdin=subprocess.DEVNULL,
-                stdout=log,
-                stderr=subprocess.STDOUT,
-                pass_fds=(read_fd,),
-                # Give Harbor its own group so launch failures can terminate
-                # its complete child tree without signalling this supervisor.
-                start_new_session=True,
-            )
-            os.close(read_fd)
-            read_fd = -1
-            with os.fdopen(write_fd, "wb") as stream:
-                write_fd = -1
-                stream.write(payload)
-            # Keep the symlink until Harbor exits. A small payload fits in the
-            # pipe before Harbor is scheduled and does not prove it has opened
-            # the path; unlinking here raced its delayed config read.
-            code = process.wait()
+        if received_signal is not None:
+            code = 128 + received_signal
+        else:
+            log = args.log.open("ab")
+            with log:
+                process = subprocess.Popen(
+                    [
+                        str(args.harbor_bin),
+                        "run",
+                        "-c",
+                        str(args.runtime_config),
+                        "--yes",
+                    ],
+                    stdin=subprocess.DEVNULL,
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                    pass_fds=(read_fd,),
+                    # Give Harbor its own group so launch failures can terminate
+                    # its complete child tree without signalling this supervisor.
+                    start_new_session=True,
+                )
+                if received_signal is not None:
+                    _signal_process_group(process, received_signal)
+                os.close(read_fd)
+                read_fd = -1
+                with os.fdopen(write_fd, "wb") as stream:
+                    write_fd = -1
+                    stream.write(payload)
+                # Keep the symlink until Harbor exits. A small payload fits in the
+                # pipe before Harbor is scheduled and does not prove it has opened
+                # the path; unlinking here raced its delayed config read.
+                while received_signal is None:
+                    try:
+                        code = process.wait(timeout=_PROCESS_WAIT_POLL_SECONDS)
+                        break
+                    except subprocess.TimeoutExpired:
+                        pass
+                if received_signal is not None:
+                    _terminate_process_group(process)
+                    code = 128 + received_signal
     except Exception as exc:  # noqa: BLE001 -- this is the durable process boundary
         if process is not None:
-            _signal_process_group(process, signal.SIGTERM)
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                _signal_process_group(process, signal.SIGKILL)
-                process.wait()
-        # Never include exception text: parser and OS errors can echo the YAML
-        # payload or a credential-bearing value. The type is enough for the
-        # worker's durable "harbor exited" status and the focused tests.
-        with args.log.open("ab") as log:
-            message = f"credential-safe Harbor launch failed: {type(exc).__name__}\n"
-            log.write(message.encode())
-        code = 1
+            _terminate_process_group(process)
+        if received_signal is not None:
+            code = 128 + received_signal
+        else:
+            # Never include exception text: parser and OS errors can echo the YAML
+            # payload or a credential-bearing value. The type is enough for the
+            # worker's durable "harbor exited" status and the focused tests.
+            with args.log.open("ab") as log:
+                message = (
+                    f"credential-safe Harbor launch failed: {type(exc).__name__}\n"
+                )
+                log.write(message.encode())
+            code = 1
     finally:
         if read_fd >= 0:
             os.close(read_fd)

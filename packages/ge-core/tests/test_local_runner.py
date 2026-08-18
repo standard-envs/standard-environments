@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import signal
 import stat
 import subprocess
 import sys
@@ -58,6 +59,14 @@ async def _await_terminal(runner: LocalHarborRunner, handle, *, timeout: float =
             return handle
         await asyncio.sleep(0.05)
     raise AssertionError(f"job never finished; last status {handle.status}")
+
+
+def _pid_alive_for_test(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
 
 
 def _write_success_harbor(
@@ -310,27 +319,80 @@ async def test_collect_before_the_result_exists_raises(tmp_path: Path) -> None:
         await runner.collect(handle)
 
 
-async def test_cancel_marks_the_job_cancelled(tmp_path: Path) -> None:
+async def test_cancel_kills_a_harbor_descendant_that_ignores_term(
+    tmp_path: Path,
+) -> None:
+    child_pid_path = tmp_path / "ignoring-child.pid"
     slow = tmp_path / "slow-harbor"
+    ignoring_child = textwrap.dedent(
+        f"""\
+        import os
+        import pathlib
+        import signal
+        import time
+
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        pathlib.Path({str(child_pid_path)!r}).write_text(str(os.getpid()))
+        while True:
+            time.sleep(1)
+        """
+    )
     slow.write_text(
         f"""#!{sys.executable}
 import pathlib
+import subprocess
 import sys
 import time
 
 args = sys.argv[1:]
 pathlib.Path(args[args.index("-c") + 1]).read_bytes()
+subprocess.Popen([{sys.executable!r}, "-c", {ignoring_child!r}], close_fds=True)
+while not pathlib.Path({str(child_pid_path)!r}).exists():
+    time.sleep(0.01)
 time.sleep(30)
 """
     )
     slow.chmod(0o755)
     runner = LocalHarborRunner(tmp_path / "work", harbor_bin=str(slow))
-    handle = await runner.submit(_spec())
+    secret = "sk-ant-oat01-" + "cancel-secret-A9x_Kd3" * 4
+    spec = _spec(
+        judge_credential=env_for(
+            CredentialProvider.ANTHROPIC,
+            CredentialKind.OAUTH_SUBSCRIPTION,
+            secret,
+        )
+    )
+    handle = await runner.submit(spec)
+    child_pid: int | None = None
 
-    cancelled = await runner.cancel(handle)
+    try:
+        deadline = asyncio.get_running_loop().time() + 5
+        while not child_pid_path.exists():
+            if asyncio.get_running_loop().time() >= deadline:
+                raise AssertionError("Harbor descendant did not start")
+            await asyncio.sleep(0.02)
+        child_pid = int(child_pid_path.read_text())
 
-    assert cancelled.status is RunStatus.CANCELLED
-    assert runner.read_handle(handle.job_id).status is RunStatus.CANCELLED
+        cancelled = await runner.cancel(handle)
+        exit_code_path = runner.job_dir(spec.job_id) / "exit_code"
+        deadline = asyncio.get_running_loop().time() + 10
+        while not exit_code_path.exists() or _pid_alive_for_test(child_pid):
+            if asyncio.get_running_loop().time() >= deadline:
+                break
+            await asyncio.sleep(0.05)
+
+        assert not _pid_alive_for_test(child_pid)
+        assert exit_code_path.read_text() == str(128 + signal.SIGTERM)
+        assert cancelled.status is RunStatus.CANCELLED
+        assert (await runner.status(cancelled)).status is RunStatus.CANCELLED
+        assert runner.read_handle(handle.job_id).status is RunStatus.CANCELLED
+        job_dir = runner.job_dir(spec.job_id)
+        assert not (job_dir / ".runtime-job.yaml").exists()
+        assert not (job_dir / "secrets" / "verifier-channel.json").exists()
+        assert secret not in (job_dir / "harbor.log").read_text(errors="replace")
+    finally:
+        if child_pid is not None and _pid_alive_for_test(child_pid):
+            os.kill(child_pid, signal.SIGKILL)
 
 
 # ── credential injection (ticket 101, SPEC 5.3c) ───────────────────────────
