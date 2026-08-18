@@ -138,6 +138,20 @@ def test_rendered_verifier_pins_the_approved_judge_executables(
         "node:24.14.0-trixie-slim@sha256:"
         "8c8f12cedb96c3b59642cf30d713943c2b223990c9919b96a141681f62e6e292" in dockerfile
     )
+    assert "COPY --from=node-runtime /usr/local/ /usr/local/" not in dockerfile
+    assert (
+        "COPY --from=node-runtime /usr/local/bin/node /usr/local/bin/node" in dockerfile
+    )
+    assert (
+        "COPY --from=node-runtime /usr/local/lib/node_modules/npm "
+        "/usr/local/lib/node_modules/npm" in dockerfile
+    )
+    assert (
+        "ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm" in dockerfile
+    )
+    assert (
+        "ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx" in dockerfile
+    )
     assert 'test "$(node --version)" = "v24.14.0"' in dockerfile
     assert 'test "$(npm --version)" = "11.9.0"' in dockerfile
     assert "apt-get install" not in dockerfile
@@ -282,18 +296,21 @@ def test_rendered_verifier_transports_model_selector_to_pinned_rewardkit(
 
 
 @pytest.mark.parametrize("encoding", ["raw", "base64"])
-def test_rendered_verifier_seeds_subscription_auth_without_host_only_flags(
+def test_rendered_verifier_preserves_subscription_auth_bytes_across_transports(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, encoding: str
 ) -> None:
     """Producer -> Harbor resolver -> real verifier shell harness."""
     task_dir = _render_apex_task(tmp_path)
     task_config = tomllib.loads((task_dir / "task.toml").read_text())
     declared = task_config["verifier"]["env"]
-    blob = json.dumps(
-        {
-            "auth_mode": "chatgpt",
-            "tokens": {"access_token": "access", "refresh_token": "refresh"},
-        }
+    blob = (
+        json.dumps(
+            {
+                "auth_mode": "chatgpt",
+                "tokens": {"access_token": "access", "refresh_token": "refresh"},
+            }
+        )
+        + "\n\n"
     )
     values = {
         "REWARDKIT_JUDGE": "codex",

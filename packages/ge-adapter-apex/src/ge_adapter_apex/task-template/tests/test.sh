@@ -53,10 +53,17 @@ fi
 codex_auth_file="${codex_home}/auth.json"
 codex_auth="${CODEX_AUTH_JSON:-}"
 if [ -z "$codex_auth" ] && [ -n "${CODEX_AUTH_JSON_B64:-}" ]; then
-    if ! codex_auth="$(printf '%s' "$CODEX_AUTH_JSON_B64" | base64 --decode)"; then
+    # Command substitution strips trailing newlines. Append a sentinel inside
+    # the substitution, then remove only that sentinel after decode so raw and
+    # base64 transports publish byte-identical auth.json files.
+    if ! codex_auth="$(
+        printf '%s' "$CODEX_AUTH_JSON_B64" | base64 --decode || exit
+        printf x
+    )"; then
         echo "could not decode Codex subscription credential" >&2
         exit 1
     fi
+    codex_auth="${codex_auth%x}"
 fi
 if [ -n "$codex_auth" ]; then
     if [ -e "$codex_auth_file" ] || [ -L "$codex_auth_file" ]; then

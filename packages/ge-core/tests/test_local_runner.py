@@ -627,8 +627,9 @@ def test_a_byo_credential_beats_an_inherited_key(
     )
 
     assert child_env == {"PATH": os.environ.get("PATH", os.defpath)}
-    assert "ANTHROPIC_API_KEY" not in agent_env
-    assert "CLAUDE_FORCE_OAUTH" not in agent_env
+    assert agent_env["ANTHROPIC_API_KEY"] == ""
+    assert agent_env["ANTHROPIC_AUTH_TOKEN"] == ""
+    assert agent_env["CLAUDE_FORCE_OAUTH"] == ""
     assert agent_env["CLAUDE_CODE_OAUTH_TOKEN"].startswith("sk-ant-oat01-")
     assert verifier_env == {}
 
@@ -703,7 +704,9 @@ def test_a_codex_blob_lands_as_an_owner_only_file(tmp_path: Path) -> None:
     assert path.read_text() == blob
     assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
     assert stat.S_IMODE(os.stat(path.parent).st_mode) == 0o700
-    assert "OPENAI_API_KEY" not in agent_env
+    assert agent_env["OPENAI_API_KEY"] == ""
+    assert agent_env["CODEX_FORCE_AUTH_JSON"] == ""
+    assert agent_env["CODEX_ACCESS_TOKEN"] == ""
     assert "CODEX_AUTH_JSON" not in agent_env
     assert "CODEX_AUTH_JSON_B64" not in agent_env
     assert verifier_env == {}
@@ -747,7 +750,12 @@ def test_agent_and_judge_credentials_stay_in_their_harbor_channels(
     )
 
     assert not (set(PROVIDER_ENV_SURFACE) & set(child_env))
-    assert agent_env == {"CLAUDE_CODE_OAUTH_TOKEN": agent_secret}
+    assert agent_env == {
+        "ANTHROPIC_API_KEY": "",
+        "ANTHROPIC_AUTH_TOKEN": "",
+        "CLAUDE_CODE_OAUTH_TOKEN": agent_secret,
+        "CLAUDE_FORCE_OAUTH": "",
+    }
     assert verifier_env["CODEX_AUTH_JSON"] == judge_secret
     assert verifier_env["CODEX_AUTH_JSON_B64"]
     assert "CLAUDE_CODE_OAUTH_TOKEN" not in verifier_env
@@ -816,7 +824,12 @@ pathlib.Path({str(recorder)!r}).write_text(json.dumps({{
     harbor_argv = json.loads(argv_recorder.read_text())
 
     assert handle.status is RunStatus.SUCCEEDED
-    assert resolved["agent"] == {"CLAUDE_CODE_OAUTH_TOKEN": agent_secret}
+    assert resolved["agent"] == {
+        "ANTHROPIC_API_KEY": "",
+        "ANTHROPIC_AUTH_TOKEN": "",
+        "CLAUDE_CODE_OAUTH_TOKEN": agent_secret,
+        "CLAUDE_FORCE_OAUTH": "",
+    }
     assert resolved["verifier"]["CODEX_AUTH_JSON"] == judge_secret
     assert resolved["verifier"]["CODEX_AUTH_JSON_B64"]
     assert agent_secret not in resolved["verifier"].values()
@@ -905,6 +918,66 @@ def test_pinned_harbor_accepts_rendered_environment_and_role_env(
     persisted = parsed.model_dump_json(indent=2)
     assert agent_secret not in persisted
     assert judge_secret not in persisted
+
+
+def test_empty_role_channels_leave_the_job_config_byte_shape_unchanged() -> None:
+    from ge_core.harbor_process import _inject_channels
+
+    config: dict[str, Any] = {
+        "tasks": [{"path": "/task"}],
+        "agents": [{"name": "nop"}],
+        "verifier": {"mode": "separate"},
+    }
+    original = json.dumps(config, separators=(",", ":"))
+
+    _inject_channels(config, {}, {})
+
+    assert json.dumps(config, separators=(",", ":")) == original
+
+
+def test_verifier_only_channel_does_not_require_or_inject_agents() -> None:
+    from ge_core.harbor_process import _inject_channels
+
+    config: dict[str, Any] = {}
+
+    _inject_channels(config, {}, {"OPENAI_API_KEY": "judge-key"})
+
+    assert config == {"verifier": {"env": {"OPENAI_API_KEY": "judge-key"}}}
+
+
+def test_role_unsets_override_contributed_verifier_auth_literals(
+    tmp_path: Path,
+) -> None:
+    from ge_core.harbor_process import _inject_channels
+
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    selected = "sk-ant-oat01-" + "selected" * 8
+    spec = _spec(
+        judge_credential=env_for(
+            CredentialProvider.ANTHROPIC,
+            CredentialKind.OAUTH_SUBSCRIPTION,
+            selected,
+        )
+    )
+    _, verifier_env = runner._credential_channels(spec, runner.job_dir(spec.job_id))
+    config: dict[str, Any] = {
+        "verifier": {
+            "env": {
+                "ANTHROPIC_API_KEY": "contributor-api-key",
+                "ANTHROPIC_AUTH_TOKEN": "contributor-auth-token",
+                "CLAUDE_FORCE_OAUTH": "contributor-force-value",
+            }
+        }
+    }
+
+    _inject_channels(config, {}, verifier_env)
+
+    assert config["verifier"]["env"] == {
+        "ANTHROPIC_API_KEY": "",
+        "ANTHROPIC_AUTH_TOKEN": "",
+        "CLAUDE_CODE_OAUTH_TOKEN": selected,
+        "CLAUDE_FORCE_OAUTH": "",
+    }
 
 
 def test_a_platform_run_inherits_no_provider_credential(

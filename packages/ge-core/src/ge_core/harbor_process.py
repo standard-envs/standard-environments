@@ -54,24 +54,26 @@ def _load_channel(path: Path | None) -> dict[str, str]:
 def _inject_channels(
     config: dict[str, Any], agent_env: dict[str, str], verifier_env: dict[str, str]
 ) -> None:
-    agents = config.get("agents")
-    if not isinstance(agents, list) or not agents:
-        raise ValueError("job config has no agent entries")
-    for agent in agents:
-        if not isinstance(agent, dict):
-            raise ValueError("job config agent is not a mapping")
-        existing = agent.setdefault("env", {})
-        if not isinstance(existing, dict):
-            raise ValueError("job config agent env is not a mapping")
-        existing.update(agent_env)
+    if agent_env:
+        agents = config.get("agents")
+        if not isinstance(agents, list) or not agents:
+            raise ValueError("job config has no agent entries")
+        for agent in agents:
+            if not isinstance(agent, dict):
+                raise ValueError("job config agent is not a mapping")
+            existing = agent.setdefault("env", {})
+            if not isinstance(existing, dict):
+                raise ValueError("job config agent env is not a mapping")
+            existing.update(agent_env)
 
-    verifier = config.setdefault("verifier", {})
-    if not isinstance(verifier, dict):
-        raise ValueError("job config verifier is not a mapping")
-    existing_verifier_env = verifier.setdefault("env", {})
-    if not isinstance(existing_verifier_env, dict):
-        raise ValueError("job config verifier env is not a mapping")
-    existing_verifier_env.update(verifier_env)
+    if verifier_env:
+        verifier = config.setdefault("verifier", {})
+        if not isinstance(verifier, dict):
+            raise ValueError("job config verifier is not a mapping")
+        existing_verifier_env = verifier.setdefault("env", {})
+        if not isinstance(existing_verifier_env, dict):
+            raise ValueError("job config verifier env is not a mapping")
+        existing_verifier_env.update(verifier_env)
 
 
 def _write_exit_code(path: Path, code: int) -> None:

@@ -187,6 +187,9 @@ class LocalHarborRunner:
         A BYO role then applies only to its own phase, including its `unset`
         requirements, so an agent subscription never reaches the verifier and
         a judge credential never reaches the contributed agent container.
+        Unsets become explicit empty overrides because absence from this map
+        would leave a contributor's literal task-level value in place when
+        Harbor merges the job role environment onto the task configuration.
         """
         platform_env = (
             {
@@ -200,9 +203,13 @@ class LocalHarborRunner:
         verifier_env = dict(platform_env)
         if spec.credential is not None:
             agent_env = spec.credential.apply(agent_env)
+            for name in spec.credential.unset:
+                agent_env.setdefault(name, "")
             agent_env = self._materialise_agent_credential_files(agent_env, job_dir)
         if spec.judge_credential is not None:
             verifier_env = spec.judge_credential.apply(verifier_env)
+            for name in spec.judge_credential.unset:
+                verifier_env.setdefault(name, "")
         return agent_env, verifier_env
 
     def _materialise_agent_credential_files(
