@@ -18,6 +18,8 @@
 
 import {
   chmodSync,
+  constants,
+  copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -25,9 +27,9 @@ import {
   readFileSync,
   readdirSync,
   realpathSync,
-  renameSync,
   rmSync,
   statSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -298,7 +300,9 @@ function safeArchiveName(name) {
 function inspectRejectedTarBytes(bytes, exactSecrets) {
   const text = bytes.toString("latin1");
   return {
-    exactMatch: exactSecrets.some((secret) => bytes.includes(Buffer.from(secret))),
+    exactMatch:
+      exactSecrets.some((secret) => bytes.includes(Buffer.from(secret))) ||
+      containsExactSecret(text, exactSecrets),
     shapeOrKeyMatch: redactSecrets(text) !== text,
   };
 }
@@ -526,24 +530,36 @@ function safePath(path, exactSecrets) {
 export function publishRemediation(
   staging,
   destination,
-  { afterReservation = null } = {},
+  { beforeReservation = null, afterReservation = null } = {},
 ) {
-  const lock = join(dirname(destination), `.${basename(destination)}.ge-publish-lock`);
-  let locked = false;
-  try {
-    // The exclusive sibling lock serializes every remediation publisher for
-    // this destination. The final rename exposes the complete tree in one
-    // operation; no reader can observe progressively moved top-level entries.
-    mkdirSync(lock, { mode: 0o700 });
-    locked = true;
-    if (afterReservation !== null) afterReservation();
-    if (existsSync(destination)) {
-      throw new Error("--copy-to destination appeared during publication");
+  function copyTreeNoClobber(source, target) {
+    for (const entry of readdirSync(source, { withFileTypes: true })) {
+      const sourceEntry = join(source, entry.name);
+      const targetEntry = join(target, entry.name);
+      if (entry.isDirectory()) {
+        mkdirSync(targetEntry, { mode: statSync(sourceEntry).mode & 0o777 });
+        copyTreeNoClobber(sourceEntry, targetEntry);
+      } else if (entry.isFile()) {
+        copyFileSync(sourceEntry, targetEntry, constants.COPYFILE_EXCL);
+        chmodSync(targetEntry, statSync(sourceEntry).mode & 0o777);
+      } else {
+        throw new Error("unsupported staged remediation entry");
+      }
     }
-    renameSync(staging, destination);
-  } finally {
-    if (locked) rmSync(lock, { recursive: true, force: true });
   }
+
+  if (beforeReservation !== null) beforeReservation();
+  // The destination itself is the exclusive reservation. `mkdir` fails if an
+  // uncooperative writer wins after preflight, so publication never replaces
+  // another directory. The marker makes every partial/crashed tree unknown to
+  // inventory, and exclusive per-entry copies refuse races inside our claim.
+  mkdirSync(destination, { mode: 0o700 });
+  const marker = join(destination, INCOMPLETE_REMEDIATION_MARKER);
+  writeFileSync(marker, "publication incomplete\n", { flag: "wx", mode: 0o600 });
+  if (afterReservation !== null) afterReservation();
+  copyTreeNoClobber(staging, destination);
+  rmSync(staging, { recursive: true });
+  unlinkSync(marker);
 }
 
 export function auditArtifactPaths(

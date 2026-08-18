@@ -13,7 +13,21 @@ const SENSITIVE_KEYS = new Set(sensitiveKeyPolicy.exact);
 const SENSITIVE_KEY_SUFFIXES = sensitiveKeyPolicy.suffixes;
 
 function normalizedKey(key) {
-  return key.toLocaleLowerCase("en-US").replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+  let decoded = key;
+  // JSON keys may be captured before their Unicode escapes are decoded, and
+  // may themselves sit inside another JSON string. Each pass consumes at
+  // least one escape, so this input-derived bound always terminates.
+  for (let index = 0; index <= key.length; index += 1) {
+    const updated = decoded.replace(/\\u([0-9a-fA-F]{4})/g, (_match, hex) =>
+      String.fromCodePoint(Number.parseInt(hex, 16)),
+    );
+    if (updated === decoded) break;
+    decoded = updated;
+  }
+  return decoded
+    .toLocaleLowerCase("en-US")
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
 }
 
 function isRedactionMarker(value) {
@@ -28,38 +42,12 @@ export function isSensitiveKey(key) {
   );
 }
 
-function keyRegex(key) {
-  return key
-    .split("_")
-    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-    .join("[-_\\s]+");
-}
-
-const EXACT_KEY_PATTERNS = sensitiveKeyPolicy.exact.map(keyRegex);
-const SUFFIX_KEY_PATTERNS = sensitiveKeyPolicy.suffixes.map(
-  (suffix) =>
-    `[A-Za-z0-9]+(?:[-_\\s]+[A-Za-z0-9]+)*[-_\\s]+${keyRegex(suffix.slice(1))}`,
-);
-const SENSITIVE_KEY_PATTERN = `(?:${[...EXACT_KEY_PATTERNS, ...SUFFIX_KEY_PATTERNS].join("|")})`;
-
 export const CREDENTIAL_PATTERNS = [
-  { name: "anthropic", pattern: /\bsk-ant-[A-Za-z0-9_-]{16,}/g },
-  { name: "openai", pattern: /\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}/g },
-  { name: "github", pattern: /\bgh[pousr]_[A-Za-z0-9]{16,}/g },
-  { name: "aws-access-key", pattern: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g },
-  { name: "google", pattern: /\bAIza[0-9A-Za-z_-]{16,}/g },
-  { name: "slack", pattern: /\bxox[abprs]-[0-9A-Za-z-]{16,}/g },
-  {
-    name: "jwt",
-    pattern: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g,
-  },
+  ...sensitiveKeyPolicy.shapes.map(({ name, pattern }) => ({
+    name,
+    pattern: new RegExp(pattern, "g"),
+  })),
   // `Authorization: Bearer <opaque>` — the header form, whatever the vendor.
-  { name: "bearer", pattern: /\b[Bb]earer\s+[A-Za-z0-9._~+/-]{20,}={0,2}/g },
-  {
-    name: "private-key",
-    pattern:
-      /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
-  },
   // Keyed values: an opaque refresh token has no shape a pattern can catch —
   // `rt_live_…` is one vendor's convention, not a standard — but it arrives
   // under a key that names it. This is the half that matters: an access token
@@ -70,7 +58,7 @@ export const CREDENTIAL_PATTERNS = [
   {
     name: "keyed-secret",
     pattern: new RegExp(
-      String.raw`((?:\\*")(${SENSITIVE_KEY_PATTERN})(?:\\*")\s*:\s*(?:\\*"))(?!«redacted:)([^"\\]*)((?:\\*"))`,
+      String.raw`((?:\\*")((?:[^"\\]|\\+u[0-9a-fA-F]{4})+)(?:\\*")\s*:\s*(?:\\*"))(?!«redacted:)([^"\\]*)((?:\\*"))`,
       "gi",
     ),
   },

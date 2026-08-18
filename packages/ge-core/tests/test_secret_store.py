@@ -554,6 +554,23 @@ def test_credential_shape_in_passes_selectors_and_catches_tokens() -> None:
     assert credential_shape_in(FAKE_CODEX_AUTH_JSON) == "oauth-jwt"
 
 
+def test_shared_provider_shape_policy_covers_non_oauth_credentials() -> None:
+    private_key_body = "g" * 40
+    private_key = (
+        f"-----BEGIN PRIVATE KEY-----\n{private_key_body}\n-----END PRIVATE KEY-----"
+    )
+    cases = {
+        "github-token": "ghp_" + "c" * 36,
+        "aws-access-key": "AKIAIOSFODNN7EXAMPLE",
+        "bearer": "Bearer " + "f" * 40,
+        "private-key": private_key,
+    }
+    for expected, value in cases.items():
+        assert credential_shape_in(value) == expected
+        assert value not in scrub(value)
+        assert f"[redacted:{expected}]" in scrub(value)
+
+
 # --- key-shaped redaction (ticket 020) ------------------------------------
 #
 # The shape pass masks what *looks* like a credential. An opaque refresh token
@@ -618,6 +635,24 @@ def test_key_redaction_survives_shell_and_double_json_escaping() -> None:
         assert _REFRESH not in masked
         assert "acct_not_real_884412" not in masked
         assert "[redacted:keyed-refresh-token]" in masked
+
+
+def test_key_policy_decodes_unicode_escapes_and_covers_provider_aliases() -> None:
+    opaque = "opaque-renewable-material-4f72c9a8"
+    aliases = (
+        "github_pat",
+        "GITHUB_TOKEN",
+        "oauth_token",
+        "ssh_private_key",
+        "vendor_private_key",
+        "vendor_token",
+    )
+    for key in aliases:
+        escaped = "".join(f"\\u{ord(char):04x}" for char in key)
+        artifact = f'{{"{escaped}": "{opaque}"}}'
+        masked = scrub(artifact)
+        assert opaque not in masked, key
+        assert "[redacted:keyed-" in masked
 
 
 def test_key_redaction_does_not_eat_ordinary_prose() -> None:

@@ -27,7 +27,7 @@
 
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
@@ -67,6 +67,37 @@ function trialId(result, entryName, jobName) {
   return `trial-${stableDigest(jobName, harborId ?? null, result?.trial_name ?? null, entryName)}`;
 }
 
+function normalizeSourceIdentity(value, replacements) {
+  if (typeof value === "string") {
+    for (const { source, replacement } of replacements) {
+      if (value === source) return replacement;
+    }
+    let normalized = value;
+    for (const { source, replacement } of replacements) {
+      // Short names are common prose fragments. They are still normalized
+      // when they occupy a complete leaf/key, but only credential-safe,
+      // distinctive identifiers may be rewritten inside larger strings.
+      if (isSafeExactSecret(source)) normalized = normalized.replaceAll(source, replacement);
+    }
+    return normalized;
+  }
+  if (Array.isArray(value)) {
+    return value.map((child) => normalizeSourceIdentity(child, replacements));
+  }
+  if (value !== null && typeof value === "object") {
+    const normalized = [];
+    const keys = new Set();
+    for (const [key, child] of Object.entries(value)) {
+      let safeKey = normalizeSourceIdentity(key, replacements);
+      if (keys.has(safeKey)) safeKey = `field-${stableDigest(key, safeKey)}`;
+      keys.add(safeKey);
+      normalized.push([safeKey, normalizeSourceIdentity(child, replacements)]);
+    }
+    return Object.fromEntries(normalized);
+  }
+  return value;
+}
+
 function collect(jobDir) {
   const records = [];
   for (const entry of readdirSync(jobDir, { withFileTypes: true })) {
@@ -84,30 +115,45 @@ function collect(jobDir) {
 
     const sourceJobIdentity = resolve(jobDir);
     const id = trialId(result, entry.name, sourceJobIdentity);
+    const safeJobIdentity = `job-${stableDigest(sourceJobIdentity)}`;
+    const sourceTrialIdentity = resolve(dir);
+    const replacements = [
+      { source: sourceTrialIdentity, replacement: `${safeJobIdentity}/${id}` },
+      { source: sourceJobIdentity, replacement: safeJobIdentity },
+      { source: result?.trial_name, replacement: id },
+      { source: result?.id, replacement: id },
+      { source: entry.name, replacement: id },
+      { source: basename(sourceJobIdentity), replacement: safeJobIdentity },
+    ]
+      .filter(({ source }) => typeof source === "string" && source.length > 0)
+      .sort((left, right) => right.source.length - left.source.length);
     const exactIdentifiers = [result?.id, result?.trial_name, entry.name].filter(
       (candidate) =>
         typeof candidate === "string" &&
         candidate !== id &&
         isSafeExactSecret(candidate),
     );
+    const record = {
+      id,
+      // Harbor's trial_name and directory name are untrusted identifiers.
+      // The stable published id is the only representation allowed into
+      // stored or served output.
+      trialName: id,
+      taskName: result?.task_name ?? null,
+      taskChecksum: result?.task_checksum ?? null,
+      jobName: safeJobIdentity,
+      startedAt: result?.started_at ?? trajectory.steps?.[0]?.timestamp ?? null,
+      finishedAt: result?.finished_at ?? null,
+      exceptionType: result?.exception_info?.exception_type ?? null,
+      trajectory,
+      reward,
+      rewardDetails,
+    };
     records.push({
       exactIdentifiers,
-      record: {
-        id,
-        // Harbor's trial_name and directory name are untrusted identifiers.
-        // The stable published id is the only representation allowed into
-        // stored or served output.
-        trialName: id,
-        taskName: result?.task_name ?? null,
-        taskChecksum: result?.task_checksum ?? null,
-        jobName: `job-${stableDigest(sourceJobIdentity)}`,
-        startedAt: result?.started_at ?? trajectory.steps?.[0]?.timestamp ?? null,
-        finishedAt: result?.finished_at ?? null,
-        exceptionType: result?.exception_info?.exception_type ?? null,
-        trajectory,
-        reward,
-        rewardDetails,
-      },
+      // Normalize source identities before the credential pass and before any
+      // trial/manifest/verdict/stdout surface is derived from the record.
+      record: normalizeSourceIdentity(record, replacements),
     });
   }
   return records;

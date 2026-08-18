@@ -18,7 +18,10 @@
     "gcp_service_account_key",
     "google_application_credentials",
     "google_credentials",
+    "github_pat",
+    "github_token",
     "id_token",
+    "oauth_token",
     "password",
     "private_key",
     "refresh_token",
@@ -26,11 +29,57 @@
     "secret",
     "service_account_json",
     "service_account_key",
-    "set_cookie"
+    "set_cookie",
+    "ssh_private_key"
   ],
   "suffixes": [
     "_api_key",
+    "_pat",
     "_password",
-    "_secret"
+    "_private_key",
+    "_secret",
+    "_token"
+  ],
+  "shapes": [
+    {
+      "name": "anthropic-oauth",
+      "pattern": "\\bsk-ant-o(?:at|rt)\\d{2}-[A-Za-z0-9_-]{16,}"
+    },
+    {
+      "name": "anthropic-api-key",
+      "pattern": "\\bsk-ant-[A-Za-z0-9_-]{16,}"
+    },
+    {
+      "name": "openai-api-key",
+      "pattern": "\\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,}"
+    },
+    {
+      "name": "github-token",
+      "pattern": "\\bgh[pousr]_[A-Za-z0-9]{16,}"
+    },
+    {
+      "name": "aws-access-key",
+      "pattern": "\\b(?:AKIA|ASIA)[0-9A-Z]{16}\\b"
+    },
+    {
+      "name": "google-api-key",
+      "pattern": "\\bAIza[A-Za-z0-9_-]{30,}"
+    },
+    {
+      "name": "slack-token",
+      "pattern": "\\bxox[abprs]-[0-9A-Za-z-]{16,}"
+    },
+    {
+      "name": "oauth-jwt",
+      "pattern": "\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}"
+    },
+    {
+      "name": "bearer",
+      "pattern": "\\b[Bb]earer\\s+[A-Za-z0-9._~+/-]{20,}={0,2}"
+    },
+    {
+      "name": "private-key",
+      "pattern": "-----BEGIN [A-Z ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z ]*PRIVATE KEY-----"
+    }
   ]
 }

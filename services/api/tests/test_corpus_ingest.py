@@ -67,6 +67,7 @@ from ge_api.services.ingest import (
     ingest_job,
     read_dataset_manifest,
 )
+from ge_api.services.results import _scrubbed
 from ge_api.testing import write_bundle
 from ge_core.models.catalog import ComponentKind, ImageDigestSource
 from ge_core.models.market import (
@@ -76,6 +77,7 @@ from ge_core.models.market import (
 )
 from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import Principal, Role
+from ge_core.scrubber import scrub as shape_scrub
 
 ADMIN = Principal(user_id="dev-admin", role=Role.ADMIN)
 
@@ -1562,32 +1564,33 @@ async def index_tasks_for(session, job_dir: Path) -> dict[str, UUID]:
     return task_ids
 
 
-async def test_harbor_payload_round_trips_the_document_verbatim(
+async def test_harbor_payload_round_trips_the_document_after_security_scrubbing(
     session, users, bundle_storage
 ) -> None:
-    """Nothing is dropped on the way into jsonb, at either level.
+    """Nothing except credential material is changed on the way into jsonb.
 
     Compared as parsed values rather than as raw text: `harbor_payload` is
     `jsonb`, which does not preserve key order or insignificant whitespace, so
     a string comparison would fail for a reason that has nothing to do with
     ingest. Value equality is what "verbatim" can mean in this column and is
     the property that matters -- a field we never promoted is still answerable
-    later.
+    later. Credential-bearing keys are the intentional exception: their raw
+    values must never be persisted merely because they came from Harbor config.
     """
     report = await ingest_job(session, bundle_storage, ADMIN, COMPLETE_JOB)
     assert report.ingested == 8
 
     on_disk = readable_trials(COMPLETE_JOB)
     for trial in (await session.scalars(sa.select(Trial))).all():
-        assert trial.harbor_payload == on_disk[trial.trial_name]
+        assert trial.harbor_payload == _scrubbed(on_disk[trial.trial_name], shape_scrub)
 
     job_document = json.loads((COMPLETE_JOB / "result.json").read_text())
     job = await session.scalar(sa.select(Job))
     # `trial_results` is the one documented omission: those became rows, and
     # duplicating them here would make the column enormous for no query.
-    assert job.harbor_payload == {
-        k: v for k, v in job_document.items() if k != "trial_results"
-    }
+    assert job.harbor_payload == _scrubbed(
+        {k: v for k, v in job_document.items() if k != "trial_results"}, shape_scrub
+    )
 
 
 async def test_promoted_columns_match_their_payload_source(

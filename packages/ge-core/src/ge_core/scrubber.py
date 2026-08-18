@@ -68,27 +68,6 @@ MIN_CREDENTIAL_LENGTH = 8
 #: real token and well above anything that occurs by accident.
 MIN_DISTINCT_CHARACTERS = 5
 
-#: Token shapes we recognise without being told, newest-specific first.
-#:
-#: Order is load-bearing: `sk-ant-...` also matches the generic `sk-...`
-#: pattern, and the first match wins, so the more specific label survives into
-#: the mask. Patterns are deliberately loose on the tail (`{16,}`) -- vendors
-#: lengthen tokens without announcing it, and a pattern that stops matching
-#: after a rotation is worse than one that matches slightly too much.
-SHAPES: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("anthropic-oauth", re.compile(r"sk-ant-o(?:at|rt)\d{2}-[A-Za-z0-9_\-]{16,}")),
-    ("anthropic-api-key", re.compile(r"sk-ant-[A-Za-z0-9_\-]{16,}")),
-    ("openai-api-key", re.compile(r"sk-(?:proj-|svcacct-)?[A-Za-z0-9_\-]{20,}")),
-    ("google-api-key", re.compile(r"AIza[A-Za-z0-9_\-]{30,}")),
-    # Three base64url segments: an OAuth id_token or access_token. Codex's
-    # `auth.json` holds two of these and they are what leaks if the file is
-    # ever echoed.
-    (
-        "oauth-jwt",
-        re.compile(r"eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}"),
-    ),
-)
-
 #: Keys whose JSON *value* is a secret regardless of what it looks like.
 #:
 #: The shape table above asks "does this look like a credential". That question
@@ -112,11 +91,20 @@ _KEY_POLICY = json.loads(
 _SECRET_KEYS = frozenset(_KEY_POLICY["exact"])
 _SECRET_KEY_SUFFIXES = tuple(_KEY_POLICY["suffixes"])
 
+#: Token shapes we recognise without being told, newest-specific first.
+#:
+#: This table is loaded from the same policy as the browser/extraction path.
+#: Order is load-bearing: `sk-ant-...` also matches the generic `sk-...`
+#: pattern, and the first match wins, so the more specific label survives.
+SHAPES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
+    (shape["name"], re.compile(shape["pattern"])) for shape in _KEY_POLICY["shapes"]
+)
+
 # Match a JSON-shaped string value broadly, then consult the shared policy in
 # the replacement callback. This keeps Python and JavaScript on one key list
 # without turning ordinary prose that mentions `password` into a redaction.
 KEY_SHAPE = re.compile(
-    r'((?:\\*")([^"\\]+)(?:\\*")\s*:\s*(?:\\*"))'
+    r'((?:\\*")((?:[^"\\]|\\+u[0-9a-fA-F]{4})+)(?:\\*")\s*:\s*(?:\\*"))'
     r'(?!\[redacted:)([^"\\]*)((?:\\*"))',
     re.IGNORECASE,
 )
@@ -256,9 +244,23 @@ def scrub_keyed_value(key: str, value: str) -> str:
     return value
 
 
+_UNICODE_ESCAPE = re.compile(r"\\u([0-9a-fA-F]{4})")
+
+
 def _normalized_key(key: str) -> str:
-    """Normalize common environment/header separators for policy matching."""
-    return re.sub(r"[^a-z0-9]+", "_", key.casefold()).strip("_")
+    """Decode JSON Unicode escapes, then normalize separators for matching."""
+    decoded = key
+    # A key can itself be embedded in repeatedly encoded JSON. Every pass must
+    # consume an escape, so this deterministic bound terminates without a
+    # recursion/expansion hazard.
+    for _ in range(len(key) + 1):
+        updated = _UNICODE_ESCAPE.sub(
+            lambda match: chr(int(match.group(1), 16)), decoded
+        )
+        if updated == decoded:
+            break
+        decoded = updated
+    return re.sub(r"[^a-z0-9]+", "_", decoded.casefold()).strip("_")
 
 
 def is_sensitive_key(key: str) -> bool:

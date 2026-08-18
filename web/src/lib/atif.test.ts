@@ -541,14 +541,18 @@ describe("gapBeforeMs vs durationMs", () => {
 describe("credential redaction (SPEC §8.4j)", () => {
   it("redacts by shape across the vendor formats", () => {
     const cases: readonly [string, string][] = [
-      [`sk-ant-api03-${"A".repeat(40)}`, "anthropic"],
-      [`sk-${"B".repeat(40)}`, "openai"],
-      [`ghp_${"c".repeat(36)}`, "github"],
+      [`sk-ant-api03-${"A".repeat(40)}`, "anthropic-api-key"],
+      [`sk-${"B".repeat(40)}`, "openai-api-key"],
+      [`ghp_${"c".repeat(36)}`, "github-token"],
       ["AKIAIOSFODNN7EXAMPLE", "aws-access-key"],
-      [`AIza${"D".repeat(35)}`, "google"],
-      [`xoxb-${"1".repeat(24)}`, "slack"],
-      [`eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.${"e".repeat(30)}`, "jwt"],
+      [`AIza${"D".repeat(35)}`, "google-api-key"],
+      [`xoxb-${"1".repeat(24)}`, "slack-token"],
+      [`eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.${"e".repeat(30)}`, "oauth-jwt"],
       [`Bearer ${"f".repeat(40)}`, "bearer"],
+      [
+        `-----BEGIN PRIVATE KEY-----\n${"g".repeat(40)}\n-----END PRIVATE KEY-----`,
+        "private-key",
+      ],
     ];
     for (const [secret, kind] of cases) {
       const out = redactSecrets(`token=${secret} rest`);
@@ -589,8 +593,8 @@ describe("credential redaction (SPEC §8.4j)", () => {
 
     const serialised = JSON.stringify(run.steps[0]);
     expect(serialised).not.toContain(secret);
-    expect(run.steps[0].message).toContain("«redacted:anthropic»");
-    expect(run.steps[0].toolCalls[0].result).toContain("«redacted:anthropic»");
+    expect(run.steps[0].message).toContain("«redacted:anthropic-api-key»");
+    expect(run.steps[0].toolCalls[0].result).toContain("«redacted:anthropic-api-key»");
     expect(run.steps[0].redacted).toBe(true);
     expect(run.steps[0].toolCalls[0].redacted).toBe(true);
   });

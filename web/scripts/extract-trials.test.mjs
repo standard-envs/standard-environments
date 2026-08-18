@@ -189,7 +189,7 @@ describe("trial extraction credential boundary", () => {
     ]) {
       expect(bytes).not.toContain(sensitiveValue);
     }
-    expect(bytes).toContain("redacted:jwt");
+    expect(bytes).toContain("redacted:oauth-jwt");
     expect(bytes).toContain("redacted:keyed-secret");
 
     const stored = JSON.parse(bytes);
@@ -217,6 +217,13 @@ describe("trial extraction credential boundary", () => {
     const trajectoryPath = join(jobDir, rawId, "agent", "trajectory.json");
     const trajectory = JSON.parse(readFileSync(trajectoryPath, "utf8"));
     trajectory.raw_trial_id = rawId;
+    trajectory.source_identity = {
+      job_path: jobDir,
+      trial_path: join(jobDir, rawId),
+      job_component: "job",
+      nested: [{ value: `opened ${join(jobDir, rawId, "agent", "trajectory.json")}` }],
+    };
+    trajectory[jobDir] = { [rawId]: "job" };
     writeFileSync(trajectoryPath, JSON.stringify(trajectory));
     const brokenDir = join(jobDir, `${rawId}-broken`, "agent");
     mkdirSync(brokenDir, { recursive: true });
@@ -240,6 +247,8 @@ describe("trial extraction credential boundary", () => {
     const verdictText = readFileSync(join(outDir, "verdicts.json"), "utf8");
     const manifest = JSON.parse(manifestText);
     const filenames = readdirSync(join(outDir, "trials"));
+    const storedText = readFileSync(join(outDir, "trials", filenames[0]), "utf8");
+    const stored = JSON.parse(storedText);
     expect(manifest[0].id).toMatch(/^trial-[0-9a-f]{32}$/);
     expect(manifest[0].trialName).toBe(manifest[0].id);
     expect(filenames).toEqual([`${manifest[0].id}.json`]);
@@ -248,10 +257,18 @@ describe("trial extraction credential boundary", () => {
       verdictText,
       output.join("\n"),
       filenames.join("\n"),
-      readFileSync(join(outDir, "trials", filenames[0]), "utf8"),
+      storedText,
     ]) {
       expect(surface).not.toContain(rawId);
+      expect(surface).not.toContain(jobDir);
     }
+    expect(stored.trajectory.source_identity.job_path).toBe(stored.jobName);
+    expect(stored.trajectory.source_identity.trial_path).toBe(
+      `${stored.jobName}/${stored.id}`,
+    );
+    expect(stored.trajectory.source_identity.job_component).toBe(stored.jobName);
+    expect(Object.keys(stored.trajectory)).not.toContain(jobDir);
+    expect(JSON.stringify(stored.trajectory.source_identity.nested)).toContain(stored.id);
   });
 
   it("runs exact composite values before token-shape replacement", () => {
@@ -309,12 +326,21 @@ describe("trial extraction credential boundary", () => {
       "aws_session_token",
       "azure_client_secret",
       "google_application_credentials",
+      "github_pat",
+      "GITHUB_TOKEN",
+      "oauth_token",
+      "ssh_private_key",
+      "vendor_private_key",
+      "vendor_token",
+      String.raw`github\u005ftoken`,
     ]) {
       expect(isSensitiveKey(key), key).toBe(true);
     }
     for (const key of ["password_policy", "secretary", "api_keyboard", "token_count"]) {
       expect(isSensitiveKey(key), key).toBe(false);
     }
+    const unicodeKey = String.raw`{\"github\u005ftoken\":\"opaque-renewable-material-4f72c9a8\"}`;
+    expect(redactSecrets(unicodeKey)).not.toContain("opaque-renewable-material-4f72c9a8");
   });
 
   it("finds exact composites beyond four JSON encoding layers without a depth cap", () => {
@@ -681,24 +707,36 @@ describe("trial extraction credential boundary", () => {
 
   it("scans credential material in otherwise ignored tar header fields", () => {
     const root = mkdtempSync(join(tmpdir(), "ge-audit-archive-header-"));
-    const source = join(root, "header.tar.gz");
-    const opaque = "opaque_tar_header_secret_4f72c9a8";
-    const archive = tarArchive([{ name: "value.txt", content: "safe" }]);
-    archive.write(opaque, 157, 100, "utf8");
-    archive.fill(0x20, 148, 156);
-    const checksum = archive.subarray(0, 512).reduce((sum, byte) => sum + byte, 0);
-    archive.write(`${checksum.toString(8).padStart(6, "0")}\0 `, 148, 8, "ascii");
-    writeFileSync(source, gzipSync(archive));
-
-    const report = auditArtifactPaths([source], { exactSecrets: [opaque] });
-
-    expect(report).toMatchObject({ affectedFiles: 1, unknownFiles: 0 });
-    expect(report.files[0]).toMatchObject({
-      kind: "tar-gzip",
-      status: "affected",
-      exactMatch: true,
-      inspectionComplete: true,
+    const opaque = JSON.stringify({
+      refresh_token: String.raw`opaque\quoted_material_4f72c9a8`,
     });
+    const quoted = JSON.stringify(opaque);
+    const sources = [quoted, quoted.slice(1, -1)].map(
+      (encoded, index) => {
+        const source = join(root, `header-${index}.tar.gz`);
+        const archive = tarArchive([{ name: "value.txt", content: "safe" }]);
+        // linkname is ignored for a regular member, but every header byte must
+        // still receive the same encoded exact-secret inspection as a body.
+        archive.write(encoded, 157, 100, "utf8");
+        archive.fill(0x20, 148, 156);
+        const checksum = archive.subarray(0, 512).reduce((sum, byte) => sum + byte, 0);
+        archive.write(`${checksum.toString(8).padStart(6, "0")}\0 `, 148, 8, "ascii");
+        writeFileSync(source, gzipSync(archive));
+        return source;
+      },
+    );
+
+    const report = auditArtifactPaths(sources, { exactSecrets: [opaque] });
+
+    expect(report).toMatchObject({ affectedFiles: 2, unknownFiles: 0 });
+    for (const file of report.files) {
+      expect(file).toMatchObject({
+        kind: "tar-gzip",
+        status: "affected",
+        exactMatch: true,
+        inspectionComplete: true,
+      });
+    }
   });
 
   it("refuses to overwrite a prior remediation copy", () => {
@@ -913,7 +951,7 @@ describe("trial extraction credential boundary", () => {
     );
   });
 
-  it("publishes atomically and refuses a post-reservation destination collision", () => {
+  it("atomically refuses an uncooperative destination created after preflight", () => {
     const root = mkdtempSync(join(tmpdir(), "ge-audit-post-reservation-race-"));
     const staging = join(root, ".ge-remediation-stage");
     const destination = join(root, "copy");
@@ -922,28 +960,29 @@ describe("trial extraction credential boundary", () => {
 
     expect(() =>
       publishRemediation(staging, destination, {
-        afterReservation() {
+        beforeReservation() {
           expect(existsSync(destination)).toBe(false);
           mkdirSync(destination);
+          writeFileSync(join(destination, "uncooperative.txt"), "do not replace");
         },
       }),
-    ).toThrow(/appeared during publication/);
+    ).toThrow();
 
-    expect(readdirSync(destination)).toEqual([]);
+    expect(readdirSync(destination)).toEqual(["uncooperative.txt"]);
+    expect(readFileSync(join(destination, "uncooperative.txt"), "utf8")).toBe(
+      "do not replace",
+    );
     expect(readFileSync(join(staging, "one.json"), "utf8")).toBe(
       JSON.stringify({ score: 1.0 }),
     );
-    expect(
-      readdirSync(root).some((name) => name.endsWith(".ge-publish-lock")),
-    ).toBe(false);
-
     const secondStaging = join(root, ".ge-remediation-stage-2");
     const complete = join(root, "complete-copy");
     mkdirSync(secondStaging);
     writeFileSync(join(secondStaging, "two.json"), JSON.stringify({ score: 2.0 }));
     publishRemediation(secondStaging, complete, {
       afterReservation() {
-        expect(existsSync(complete)).toBe(false);
+        expect(existsSync(complete)).toBe(true);
+        expect(existsSync(join(complete, ".ge-remediation-incomplete"))).toBe(true);
       },
     });
     expect(readFileSync(join(complete, "two.json"), "utf8")).toBe(
@@ -952,7 +991,7 @@ describe("trial extraction credential boundary", () => {
     expect(existsSync(secondStaging)).toBe(false);
   });
 
-  it("serializes concurrent publishers before the atomic rename", () => {
+  it("serializes concurrent publishers through the no-clobber destination reservation", () => {
     const root = mkdtempSync(join(tmpdir(), "ge-audit-concurrent-publishers-"));
     const firstStaging = join(root, ".ge-remediation-first");
     const secondStaging = join(root, ".ge-remediation-second");
@@ -965,7 +1004,8 @@ describe("trial extraction credential boundary", () => {
     publishRemediation(firstStaging, destination, {
       afterReservation() {
         expect(() => publishRemediation(secondStaging, destination)).toThrow();
-        expect(existsSync(destination)).toBe(false);
+        expect(existsSync(destination)).toBe(true);
+        expect(existsSync(join(destination, ".ge-remediation-incomplete"))).toBe(true);
       },
     });
 
@@ -973,6 +1013,32 @@ describe("trial extraction credential boundary", () => {
     expect(readFileSync(join(secondStaging, "loser.json"), "utf8")).toBe(
       JSON.stringify({ score: 2.0 }),
     );
+  });
+
+  it("never overwrites a file created inside a reserved publication", () => {
+    const root = mkdtempSync(join(tmpdir(), "ge-audit-entry-race-"));
+    const staging = join(root, ".ge-remediation-stage");
+    const destination = join(root, "copy");
+    mkdirSync(staging);
+    writeFileSync(join(staging, "trial.json"), JSON.stringify({ score: 1.0 }));
+
+    expect(() =>
+      publishRemediation(staging, destination, {
+        afterReservation() {
+          writeFileSync(join(destination, "trial.json"), "uncooperative writer", {
+            flag: "wx",
+          });
+        },
+      }),
+    ).toThrow();
+
+    expect(readFileSync(join(destination, "trial.json"), "utf8")).toBe(
+      "uncooperative writer",
+    );
+    expect(existsSync(join(destination, ".ge-remediation-incomplete"))).toBe(true);
+    expect(existsSync(join(staging, "trial.json"))).toBe(true);
+    const report = auditArtifactPaths([destination]);
+    expect(report.unknownFiles).toBe(1);
   });
 
   it("never certifies an incomplete remediation publication as clean", () => {
