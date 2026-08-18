@@ -367,3 +367,28 @@ evidence above, run by hand from the runbook.
   `~/Projects/datasets/jobs/`), a 013 backfill artifact. It is invisible to
   `adopt_running` (which requires a non-NULL `external_ref`) so it interferes
   with nothing, but it will sit in `running` forever. 013's to clear.
+
+## Defect found downstream (015), recorded here
+
+`task_job_config` as committed in `0c68cb6` put models in a **top-level
+`models` key**, mirroring the `agents` list. That is wrong. Harbor's
+`JobConfig` has `agents`, `datasets` and `tasks` and no `models`
+(`harbor/models/job/config.py`); the model is `AgentConfig.model_name`. Pydantic
+drops unknown fields rather than rejecting them, so a top-level `models` key is
+**silently ignored** — asking for a model that way is a no-op that reports
+success.
+
+015 found it by running it: a job submitted with `--model claude-sonnet-5` came
+back with `agent_info.model_info = null`, having used whatever the agent's CLI
+defaults to. The fix is to expand agents × models into one agent entry per pair,
+which is exactly what Harbor's own CLI does with `-a` and `-m`
+(`harbor/cli/jobs.py`); the fan-out is still Harbor's, we hand it the matrix.
+Fixed by 015 in `services/api/src/ge_api/services/jobs.py`.
+
+**None of 014's evidence is affected** — every run above used `nop`, which
+drives no model, so no submission in this ticket set `models` at all. But
+`test_models_are_omitted_rather_than_sent_empty` asserted the wrong shape and
+passed, which is the more useful lesson: it tested that our dict matched *our*
+idea of a `JobConfig`, with nothing anywhere checking that idea against Harbor's
+model. A config we hand to Harbor verbatim needs a test that validates it
+against Harbor's own type, not against our expectation of it.
