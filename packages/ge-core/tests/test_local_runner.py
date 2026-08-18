@@ -101,6 +101,73 @@ if argv_recorder:
     return path
 
 
+def _write_pipe_closing_harbor(
+    path: Path,
+    *,
+    ready: Path,
+    block_failure_log_until: Path | None = None,
+) -> Path:
+    """Write a Harbor double that exits without opening its config pipe."""
+    fifo_setup = ""
+    ready_write = f"pathlib.Path({str(ready)!r}).write_text(str(os.getpid()))"
+    if block_failure_log_until is not None:
+        fifo_holder = textwrap.dedent(
+            f"""\
+            import os
+            import pathlib
+            import time
+
+            fifo = pathlib.Path("harbor.log")
+            fd = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
+            try:
+                while True:
+                    try:
+                        os.write(fd, b"x" * 4096)
+                    except BlockingIOError:
+                        break
+                pathlib.Path({str(ready)!r}).write_text(str(os.getpid()))
+                while not pathlib.Path({str(block_failure_log_until)!r}).exists():
+                    time.sleep(0.01)
+                while True:
+                    try:
+                        if not os.read(fd, 65536):
+                            break
+                    except BlockingIOError:
+                        break
+                time.sleep(30)
+            finally:
+                os.close(fd)
+            """
+        )
+        fifo_setup = textwrap.dedent(
+            f"""\
+            log_path = pathlib.Path("harbor.log")
+            log_path.unlink()
+            os.mkfifo(log_path)
+            subprocess.Popen(
+                [{sys.executable!r}, "-c", {fifo_holder!r}],
+                start_new_session=True,
+            )
+            while not pathlib.Path({str(ready)!r}).exists():
+                time.sleep(0.01)
+            """
+        )
+        ready_write = ""
+    path.write_text(
+        f"""#!{sys.executable}
+import os
+import pathlib
+import subprocess
+import time
+
+{fifo_setup}
+{ready_write}
+"""
+    )
+    path.chmod(0o755)
+    return path
+
+
 def test_satisfies_the_port(tmp_path: Path) -> None:
     assert isinstance(LocalHarborRunner(tmp_path), JobRunner)
 
@@ -355,15 +422,15 @@ async def test_failed_handle_handoff_waits_for_supervisor_descendant_cleanup(
                 os.killpg(child_pid, signal.SIGKILL)
 
 
-async def test_sigkilled_supervisor_channels_are_replaced_on_the_first_retry(
+async def test_sigkilled_prelaunch_supervisor_channels_fail_closed_without_identity(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """An orphaned fixed-name channel must not consume a launch attempt.
+    """No runtime record means a hard-killed launch cannot be retried safely.
 
-    The queue serializes submissions for a job, but a hard-killed supervisor
-    can leave its owner-only channels behind before consuming them. A live
-    supervisor must retain those files; once that exact process is dead, the
-    first retry must remove the orphan without reading or reporting its secret.
+    This stand-in supervisor never executes the write-before-exec runtime
+    wrapper. Once it is SIGKILLed, absence of a record cannot distinguish
+    "never launched" from "Harbor started but publication was interrupted".
+    Keep the credential and refuse a duplicate rather than guessing.
     """
     harbor = _write_success_harbor(tmp_path / "harbor")
     runner = LocalHarborRunner(tmp_path / "work", harbor_bin=str(harbor))
@@ -408,19 +475,11 @@ async def test_sigkilled_supervisor_channels_are_replaced_on_the_first_retry(
     os.killpg(os.getpgid(process.pid), signal.SIGKILL)
     process.wait(timeout=5)
 
-    retried = await _await_terminal(runner, await runner.submit(spec))
-
     assert first.external_ref == str(process.pid)
-    assert retried.status is RunStatus.SUCCEEDED
-    assert len(launch_commands) == 2
-    assert not channel.exists()
-    persisted = "\n".join(
-        path.read_text(errors="replace")
-        for path in runner.job_dir(spec.job_id).rglob("*")
-        if path.is_file()
-    )
-    assert secret not in persisted
-    assert "FileExistsError" not in persisted
+    with pytest.raises(RuntimeError, match="runtime identity is unknown"):
+        await runner.submit(spec)
+    assert len(launch_commands) == 1
+    assert channel.exists()
 
 
 async def test_the_run_is_non_interactive(tmp_path: Path) -> None:
@@ -595,6 +654,121 @@ time.sleep(30)
     finally:
         if child_pid is not None and _pid_alive_for_test(child_pid):
             os.kill(child_pid, signal.SIGKILL)
+
+
+async def test_sigkilled_supervisor_does_not_orphan_or_duplicate_harbor(
+    tmp_path: Path,
+) -> None:
+    child_pids = tmp_path / "harbor-runtime-pids"
+    stubborn = tmp_path / "stubborn-harbor"
+    stubborn.write_text(
+        f"""#!{sys.executable}
+import os
+import pathlib
+import signal
+import time
+
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+with pathlib.Path({str(child_pids)!r}).open("a") as stream:
+    stream.write(f"{{os.getpid()}}\\n")
+while True:
+    time.sleep(1)
+"""
+    )
+    stubborn.chmod(0o755)
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin=str(stubborn))
+    secret = json.dumps(
+        {
+            "auth_mode": "chatgpt",
+            "tokens": {"refresh_token": "runtime-orphan-refresh-token"},
+        }
+    )
+    spec = _spec(
+        credential=env_for(
+            CredentialProvider.OPENAI,
+            CredentialKind.OAUTH_SUBSCRIPTION,
+            secret,
+        )
+    )
+    handle = await runner.submit(spec)
+    assert handle.external_ref is not None
+    supervisor_pid = int(handle.external_ref)
+    harbor_pid: int | None = None
+
+    try:
+        deadline = asyncio.get_running_loop().time() + 5
+        while not child_pids.exists():
+            if asyncio.get_running_loop().time() >= deadline:
+                raise AssertionError("stubborn Harbor runtime did not start")
+            await asyncio.sleep(0.01)
+        harbor_pid = int(child_pids.read_text().splitlines()[0])
+        secret_file = runner.job_dir(spec.job_id) / "secrets" / "codex-auth.json"
+        runtime_record = runner.job_dir(spec.job_id) / "runtime.json"
+        assert secret_file.exists()
+
+        os.killpg(os.getpgid(supervisor_pid), signal.SIGKILL)
+        os.waitpid(supervisor_pid, 0)
+
+        orphaned = await runner.status(handle)
+
+        assert orphaned.status is RunStatus.RUNNING
+        assert runtime_record.exists()
+        assert stat.S_IMODE(runtime_record.stat().st_mode) == 0o600
+        runtime = json.loads(runtime_record.read_text())
+        assert runtime["pid"] == harbor_pid
+        assert runtime["pgid"] == harbor_pid
+        assert runtime["run_id"]
+        assert runtime["start_identity"]
+        with pytest.raises(RuntimeError, match="runtime.*active"):
+            runner.discard_secrets(spec.job_id)
+        with pytest.raises(RuntimeError, match="runtime.*active"):
+            await runner.submit(spec)
+        assert secret_file.exists()
+        assert child_pids.read_text().splitlines() == [str(harbor_pid)]
+
+        os.killpg(harbor_pid, signal.SIGKILL)
+        deadline = asyncio.get_running_loop().time() + 5
+        while _pid_alive_for_test(harbor_pid):
+            if asyncio.get_running_loop().time() >= deadline:
+                raise AssertionError("orphaned Harbor runtime did not exit")
+            await asyncio.sleep(0.02)
+        stopped = await runner.status(handle)
+        assert stopped.status is RunStatus.FAILED
+
+        runner.discard_secrets(spec.job_id)
+        assert not secret_file.exists()
+    finally:
+        if _pid_alive_for_test(supervisor_pid):
+            with contextlib.suppress(ProcessLookupError, ChildProcessError):
+                os.killpg(os.getpgid(supervisor_pid), signal.SIGKILL)
+                os.waitpid(supervisor_pid, 0)
+        for pid in child_pids.read_text().splitlines() if child_pids.exists() else []:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(int(pid), signal.SIGKILL)
+
+
+async def test_malformed_runtime_identity_blocks_cleanup_and_retry(
+    tmp_path: Path,
+) -> None:
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    spec = _spec()
+    job_dir = runner.job_dir(spec.job_id)
+    secrets_dir = job_dir / "secrets"
+    secrets_dir.mkdir(parents=True)
+    secret_file = secrets_dir / "codex-auth.json"
+    secret_file.write_text("owner-only credential")
+    runtime_record = job_dir / "runtime.json"
+    runtime_record.write_text('{"pid": "not trustworthy"}')
+    runtime_record.chmod(0o600)
+
+    state = await runner.runtime_state(spec.job_id)
+
+    assert state.value == "unknown"
+    with pytest.raises(RuntimeError, match="runtime identity is unknown"):
+        runner.discard_secrets(spec.job_id)
+    with pytest.raises(RuntimeError, match="runtime identity is unknown"):
+        await runner.submit(spec)
+    assert secret_file.read_text() == "owner-only credential"
 
 
 # ── credential injection (ticket 101, SPEC 5.3c) ───────────────────────────
@@ -857,6 +1031,131 @@ pathlib.Path({str(recorder)!r}).write_text(json.dumps({{
     assert not (job_dir / ".runtime-job.yaml").exists()
     assert not (job_dir / "secrets" / "agent-channel.json").exists()
     assert not (job_dir / "secrets" / "verifier-channel.json").exists()
+
+
+async def test_unsignalled_large_config_broken_pipe_fails_closed(
+    tmp_path: Path,
+) -> None:
+    ready = tmp_path / "pipe-closing-harbor.ready"
+    harbor = _write_pipe_closing_harbor(tmp_path / "harbor", ready=ready)
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin=str(harbor))
+    spec = _spec(
+        harbor_job_config={
+            "agents": [{"name": "nop"}],
+            "large_config_value": "x" * 1_000_000,
+        }
+    )
+
+    handle = await _await_terminal(runner, await runner.submit(spec))
+    job_dir = runner.job_dir(spec.job_id)
+
+    assert ready.exists()
+    assert handle.status is RunStatus.FAILED
+    assert (job_dir / "exit_code").read_text() == "1"
+    assert "BrokenPipeError" in (job_dir / "harbor.log").read_text()
+    assert not (job_dir / ".runtime-job.yaml").exists()
+
+
+def test_signal_after_observed_child_exit_does_not_rewrite_success() -> None:
+    """A real signal pending after wait succeeds is not retroactive cancellation."""
+    from ge_core.harbor_process import _final_exit_code, _poll_process
+
+    received_signal: int | None = None
+
+    def record_signal(signum: int, _frame: object) -> None:
+        nonlocal received_signal
+        received_signal = signum
+
+    class ExitedProcess:
+        def wait(self, *, timeout: float) -> int:
+            assert timeout > 0
+            return 0
+
+    previous_handler = signal.signal(signal.SIGTERM, record_signal)
+    try:
+        code, child_exit_observed = _poll_process(ExitedProcess())  # type: ignore[arg-type]
+        os.kill(os.getpid(), signal.SIGTERM)
+    finally:
+        signal.signal(signal.SIGTERM, previous_handler)
+
+    assert received_signal == signal.SIGTERM
+    assert child_exit_observed is True
+    assert code == 0
+    assert (
+        _final_exit_code(
+            code,
+            received_signal=received_signal,
+            child_exit_observed=child_exit_observed,
+        )
+        == 0
+    )
+    assert (
+        _final_exit_code(
+            1,
+            received_signal=signal.SIGTERM,
+            child_exit_observed=False,
+        )
+        == 128 + signal.SIGTERM
+    )
+
+
+async def test_signal_racing_large_config_broken_pipe_is_authoritative(
+    tmp_path: Path,
+) -> None:
+    """Cancellation wins even after the write error path starts handling."""
+    ready = tmp_path / "pipe-closing-harbor.ready"
+    drain_failure_log = tmp_path / "drain-failure-log"
+    harbor = _write_pipe_closing_harbor(
+        tmp_path / "harbor",
+        ready=ready,
+        block_failure_log_until=drain_failure_log,
+    )
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin=str(harbor))
+    spec = _spec(
+        harbor_job_config={
+            "agents": [{"name": "nop"}],
+            "large_config_value": "x" * 1_000_000,
+        }
+    )
+    handle = await runner.submit(spec)
+    assert handle.external_ref is not None
+    supervisor_pid = int(handle.external_ref)
+    job_dir = runner.job_dir(spec.job_id)
+    exit_code = job_dir / "exit_code"
+    fifo_log = job_dir / "harbor.log"
+    fifo_holder_pid: int | None = None
+
+    try:
+        deadline = asyncio.get_running_loop().time() + 5
+        while not ready.exists():
+            if asyncio.get_running_loop().time() >= deadline:
+                raise AssertionError("pipe-closing Harbor did not start")
+            await asyncio.sleep(0.01)
+        fifo_holder_pid = int(ready.read_text())
+
+        # The helper has filled the replacement log FIFO before Harbor closes
+        # the unread config pipe.  The large payload then raises BrokenPipeError
+        # and the full FIFO blocks failure logging after the exception branch
+        # has selected exit 1.  Cancellation can therefore race durable
+        # publication deterministically instead of relying on scheduler timing.
+        await asyncio.sleep(1.0)
+        assert stat.S_ISFIFO(fifo_log.stat().st_mode)
+        assert not exit_code.exists()
+        os.killpg(os.getpgid(supervisor_pid), signal.SIGTERM)
+        drain_failure_log.write_text("drain")
+
+        terminal = await _await_terminal(runner, handle)
+
+        assert terminal.status is RunStatus.FAILED
+        assert exit_code.read_text() == str(128 + signal.SIGTERM)
+        assert not (job_dir / ".runtime-job.yaml").exists()
+    finally:
+        if fifo_holder_pid is not None and _pid_alive_for_test(fifo_holder_pid):
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(fifo_holder_pid, signal.SIGKILL)
+        if _pid_alive_for_test(supervisor_pid):
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(os.getpgid(supervisor_pid), signal.SIGKILL)
 
 
 async def test_small_config_remains_openable_when_harbor_delays_its_read(

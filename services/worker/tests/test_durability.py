@@ -513,6 +513,33 @@ async def test_an_expired_lease_returns_the_job_to_the_queue(
     assert job.lease_token is None
 
 
+@pytest.mark.parametrize("runtime_state", ["active", "unknown"])
+async def test_expired_lease_does_not_relaunch_a_residual_runtime(
+    session, users, worker_settings, runtime_state
+) -> None:
+    """A stale worker lease is not proof that Harbor stopped spending."""
+
+    class ResidualRuntimeRunner(FakeRunner):
+        async def runtime_state(self, job_id: UUID) -> str:
+            return runtime_state
+
+    runner = ResidualRuntimeRunner()
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+    attempts = job.attempts
+    job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    await session.flush()
+
+    await service.tick()
+
+    await session.refresh(job)
+    assert job.status is RunStatus.RUNNING
+    assert job.attempts == attempts
+    assert len(runner.submissions) == 1
+    assert job.lease_expires_at > datetime.now(UTC)
+
+
 async def test_an_exhausted_job_fails_instead_of_looping(
     session, users, runner, worker_settings
 ) -> None:

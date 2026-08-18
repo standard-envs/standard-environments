@@ -26,6 +26,7 @@ import json
 import os
 import signal
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -34,6 +35,7 @@ import yaml
 
 _PROCESS_GROUP_GRACE_SECONDS = 5.0
 _PROCESS_WAIT_POLL_SECONDS = 0.1
+_FORWARDED_SIGNALS = (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)
 
 
 def _load_channel(path: Path | None) -> dict[str, str]:
@@ -82,6 +84,29 @@ def _write_exit_code(path: Path, code: int) -> None:
     os.replace(staged, path)
 
 
+def _final_exit_code(
+    code: int, *, received_signal: int | None, child_exit_observed: bool
+) -> int:
+    """Make cancellation authoritative only until a real child exit is known."""
+    if received_signal is not None and not child_exit_observed:
+        return 128 + received_signal
+    return code
+
+
+def _poll_process(process: subprocess.Popen[bytes]) -> tuple[int | None, bool]:
+    """Poll once while making the signal-vs-exit ordering unambiguous."""
+    previous_mask = signal.pthread_sigmask(signal.SIG_BLOCK, _FORWARDED_SIGNALS)
+    try:
+        try:
+            code = process.wait(timeout=_PROCESS_WAIT_POLL_SECONDS)
+            signal_was_pending = not signal.sigpending().isdisjoint(_FORWARDED_SIGNALS)
+            return code, not signal_was_pending
+        except subprocess.TimeoutExpired:
+            return None, False
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
+
+
 def _signal_process_group(process: subprocess.Popen[bytes], signum: int) -> None:
     """Signal Harbor and every child it started, never the supervisor itself."""
     with contextlib.suppress(ProcessLookupError, PermissionError):
@@ -124,6 +149,8 @@ def main() -> int:
     parser.add_argument("--agent-channel", type=Path)
     parser.add_argument("--verifier-channel", type=Path)
     parser.add_argument("--runtime-config", type=Path, required=True)
+    parser.add_argument("--runtime-state", type=Path, required=True)
+    parser.add_argument("--runtime-id", required=True)
     parser.add_argument("--log", type=Path, required=True)
     parser.add_argument("--exit-code", type=Path, required=True)
     args = parser.parse_args()
@@ -133,6 +160,7 @@ def main() -> int:
     write_fd = -1
 
     received_signal: int | None = None
+    child_exit_observed = False
 
     def forward_signal(signum: int, _frame: object) -> None:
         nonlocal received_signal
@@ -141,7 +169,7 @@ def main() -> int:
         if process is not None:
             _signal_process_group(process, signum)
 
-    for forwarded in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+    for forwarded in _FORWARDED_SIGNALS:
         signal.signal(forwarded, forward_signal)
 
     try:
@@ -163,7 +191,16 @@ def main() -> int:
             with log:
                 process = subprocess.Popen(
                     [
+                        sys.executable,
+                        "-m",
+                        "ge_core.harbor_runtime",
+                        "--runtime-state",
+                        str(args.runtime_state),
+                        "--run-id",
+                        args.runtime_id,
+                        "--harbor-bin",
                         str(args.harbor_bin),
+                        "--",
                         "run",
                         "-c",
                         str(args.runtime_config),
@@ -188,12 +225,16 @@ def main() -> int:
                 # pipe before Harbor is scheduled and does not prove it has opened
                 # the path; unlinking here raced its delayed config read.
                 while received_signal is None:
-                    try:
-                        code = process.wait(timeout=_PROCESS_WAIT_POLL_SECONDS)
+                    # Establish an unambiguous boundary: a signal pending while
+                    # `wait` observes a real exit is delivered only after
+                    # `child_exit_observed` is set. A timeout unblocks first,
+                    # letting the handler record and forward cancellation.
+                    waited_code, child_exit_observed = _poll_process(process)
+                    if child_exit_observed:
+                        assert waited_code is not None
+                        code = waited_code
                         break
-                    except subprocess.TimeoutExpired:
-                        pass
-                if received_signal is not None:
+                if received_signal is not None and not child_exit_observed:
                     _terminate_process_group(process)
                     code = 128 + received_signal
     except Exception as exc:  # noqa: BLE001 -- this is the durable process boundary
@@ -222,6 +263,15 @@ def main() -> int:
         if args.verifier_channel is not None:
             args.verifier_channel.unlink(missing_ok=True)
 
+    # A signal can arrive while an exception path is logging a launch failure,
+    # after that path already selected exit 1. Cancellation intent remains
+    # authoritative until a genuine child exit has been observed; a later
+    # signal must not rewrite that completed result.
+    code = _final_exit_code(
+        code,
+        received_signal=received_signal,
+        child_exit_observed=child_exit_observed,
+    )
     _write_exit_code(args.exit_code, code)
     return 0
 

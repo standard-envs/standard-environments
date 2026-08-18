@@ -42,8 +42,10 @@ from uuid import UUID, uuid4
 
 import yaml
 
+from ge_core.harbor_runtime import runtime_state as probe_runtime_state
+from ge_core.harbor_runtime import signal_runtime
 from ge_core.models.job_env import refused_job_env_selector_names
-from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
+from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
 
 _HANDLE_FILE = "handle.json"
 _CONFIG_FILE = "job.yaml"
@@ -54,10 +56,15 @@ _SECRETS_SUBDIR = "secrets"
 _AGENT_CHANNEL_FILE = "agent-channel.json"
 _VERIFIER_CHANNEL_FILE = "verifier-channel.json"
 _RUNTIME_CONFIG_FILE = ".runtime-job.yaml"
+_RUNTIME_STATE_FILE = "runtime.json"
 
 
 class UnsafeJobEnvironment(ValueError):
     """An explicit per-job entry outside the reviewed selector surface."""
+
+
+class UnsafeRuntimeState(RuntimeError):
+    """The previous Harbor runtime is active or cannot be disproved."""
 
 
 class LocalHarborRunner:
@@ -122,6 +129,65 @@ class LocalHarborRunner:
     def _harbor_output_dir(self, job_id: UUID) -> Path:
         """Where Harbor writes `result.json`: `<jobs_dir>/<job_name>`."""
         return self.job_dir(job_id) / _JOBS_SUBDIR / str(job_id)
+
+    def _runtime_state_sync(self, job_id: UUID) -> RuntimeState:
+        job_dir = self.job_dir(job_id)
+        runtime_path = job_dir / _RUNTIME_STATE_FILE
+        record_exists = runtime_path.exists() or runtime_path.is_symlink()
+        if record_exists:
+            # The runtime group is the spend/credential boundary. Once its
+            # valid record proves that group gone, a still-unreaped supervisor
+            # must not hold the job RUNNING; `_status_sync` separately waits
+            # for its durable exit marker or live pid below.
+            return probe_runtime_state(runtime_path)
+        elif any(job_dir.glob(f".{_RUNTIME_STATE_FILE}.*.tmp")):
+            # A killed write-before-exec wrapper may leave only its staged
+            # record. It never reached Harbor if publication did not complete,
+            # but that fact is not recoverable from an untrusted partial file.
+            return RuntimeState.UNKNOWN
+
+        handle_path = self._handle_path(job_id)
+        if handle_path.exists():
+            try:
+                handle = self.read_handle(job_id)
+            except Exception:  # noqa: BLE001 -- malformed state fails closed
+                return RuntimeState.UNKNOWN
+            if (
+                handle is not None
+                and handle.status is RunStatus.RUNNING
+                and handle.external_ref is not None
+            ):
+                try:
+                    supervisor_pid = int(handle.external_ref)
+                except ValueError:
+                    return RuntimeState.UNKNOWN
+                if _pid_alive(supervisor_pid):
+                    return RuntimeState.ACTIVE
+                # A pre-runtime-record version may have launched a separate
+                # Harbor group. A dead supervisor alone cannot disprove it.
+                if not record_exists:
+                    return RuntimeState.UNKNOWN
+
+        return RuntimeState.INACTIVE
+
+    async def runtime_state(self, job_id: UUID) -> RuntimeState:
+        """Return durable runtime liveness without trusting the supervisor pid."""
+        return await asyncio.to_thread(self._runtime_state_sync, job_id)
+
+    def _prepare_runtime_for_submit(self, job_id: UUID) -> Path:
+        state = self._runtime_state_sync(job_id)
+        if state is RuntimeState.ACTIVE:
+            runtime_path = self.job_dir(job_id) / _RUNTIME_STATE_FILE
+            if not runtime_path.exists() and not runtime_path.is_symlink():
+                raise UnsafeRuntimeState(
+                    f"job {job_id} already has a live Harbor supervisor"
+                )
+            raise UnsafeRuntimeState(f"job {job_id} runtime is active")
+        if state is RuntimeState.UNKNOWN:
+            raise UnsafeRuntimeState(f"job {job_id} runtime identity is unknown")
+        path = self.job_dir(job_id) / _RUNTIME_STATE_FILE
+        path.unlink(missing_ok=True)
+        return path.resolve()
 
     # -- submit ----------------------------------------------------------
 
@@ -289,9 +355,10 @@ class LocalHarborRunner:
     def discard_secrets(self, job_id: UUID) -> None:
         """Destroy any credential material materialised for *job_id*.
 
-        Called by the worker when a job reaches a terminal state. Idempotent
-        and never raises: this runs on the finish path, and a job whose results
-        are in hand must not be marked failed because a file was already gone.
+        Called by the worker when a job reaches a terminal state. Idempotent,
+        but deliberately refuses while Harbor is active or its identity is
+        unknown: deleting a credential is not cleanup if an orphan still needs
+        it, and a terminal transition would permit a duplicate retry.
 
         The failure this exists to prevent is quiet accumulation. Nothing else
         removes `LocalHarborRunner`'s job directories -- `grep -rn rmtree` finds
@@ -300,6 +367,11 @@ class LocalHarborRunner:
         and the docstring above would be asserting a lifetime nobody
         implemented.
         """
+        state = self._runtime_state_sync(job_id)
+        if state is RuntimeState.ACTIVE:
+            raise UnsafeRuntimeState(f"job {job_id} runtime is active")
+        if state is RuntimeState.UNKNOWN:
+            raise UnsafeRuntimeState(f"job {job_id} runtime identity is unknown")
         secrets_dir = self.job_dir(job_id) / _SECRETS_SUBDIR
         if not secrets_dir.exists():
             return
@@ -361,6 +433,7 @@ class LocalHarborRunner:
         # from `spec`, and later ambient PATH changes cannot alter this runner.
         harbor_bin, _ = self._runtime()
         job_dir = self.job_dir(spec.job_id)
+        runtime_state_path = self._prepare_runtime_for_submit(spec.job_id)
         self._discard_orphaned_secrets_before_submit(spec.job_id)
         job_dir.mkdir(parents=True, exist_ok=True)
         (job_dir / _CONFIG_FILE).write_text(
@@ -421,6 +494,10 @@ class LocalHarborRunner:
                 _CONFIG_FILE,
                 "--runtime-config",
                 _RUNTIME_CONFIG_FILE,
+                "--runtime-state",
+                str(runtime_state_path),
+                "--runtime-id",
+                str(uuid4()),
                 "--log",
                 _LOG_FILE,
                 "--exit-code",
@@ -489,6 +566,11 @@ class LocalHarborRunner:
 
     def _status_sync(self, handle: RunHandle) -> RunHandle:
         persisted = self.read_handle(handle.job_id) or handle
+        runtime_state = self._runtime_state_sync(handle.job_id)
+        if runtime_state in (RuntimeState.ACTIVE, RuntimeState.UNKNOWN):
+            return persisted.model_copy(
+                update={"status": RunStatus.RUNNING, "finished_at": None, "error": None}
+            )
         if persisted.status in (
             RunStatus.SUCCEEDED,
             RunStatus.FAILED,
@@ -533,6 +615,13 @@ class LocalHarborRunner:
             # be idempotent.
             with contextlib.suppress(ProcessLookupError, PermissionError, ValueError):
                 os.killpg(os.getpgid(int(persisted.external_ref)), signal.SIGTERM)
+        # The supervisor may already be gone while its separately-sessioned
+        # Harbor runtime remains. The durable record is safe to signal only
+        # after its kernel start identity matches; a stale/reused pgid is left
+        # untouched and status remains nonterminal/fail-closed.
+        signal_runtime(
+            self.job_dir(handle.job_id) / _RUNTIME_STATE_FILE, signal.SIGTERM
+        )
         persisted.status = RunStatus.CANCELLED
         persisted.finished_at = datetime.now(UTC)
         self._write_handle(persisted)

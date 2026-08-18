@@ -39,6 +39,14 @@ class RunStatus(StrEnum):
     CANCELLED = "cancelled"
 
 
+class RuntimeState(StrEnum):
+    """Whether a durable runner can prove its external runtime is stopped."""
+
+    ACTIVE = "active"
+    INACTIVE = "inactive"
+    UNKNOWN = "unknown"
+
+
 class RunHandle(BaseModel):
     """Reference to an in-flight or finished Harbor job.
 

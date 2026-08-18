@@ -61,7 +61,7 @@ from ge_core.models.credential import (
 )
 from ge_core.models.market import CredentialSource
 from ge_core.ports.meter import enforce_ceiling
-from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
+from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
 from ge_core.scrubber import Scrubber
 from ge_core.scrubber import scrub as shape_scrub
 from ge_worker import store
@@ -300,16 +300,20 @@ class JobService:
         still has a launch left.
         """
         terminal = job.attempts + 1 >= job.max_attempts
+        if terminal and not self._discard_run_secrets(job):
+            job.last_error = "runtime cleanup deferred; shutdown is not proven"
+            await store.heartbeat(
+                session, job, lease_seconds=self._settings.lease_seconds
+            )
+            return
         await store.nack(
             session,
             job,
             error=error,
             retry_in_seconds=self._settings.retry_backoff_seconds,
         )
-        if terminal:
-            self._discard_run_secrets(job)
 
-    def _discard_run_secrets(self, job: JobSubmission) -> None:
+    def _discard_run_secrets(self, job: JobSubmission) -> bool:
         """Destroy credential material this job's runner wrote to disk.
 
         Guarded by `hasattr` rather than by an isinstance check: `discard_secrets`
@@ -321,11 +325,29 @@ class JobService:
         """
         discard = getattr(self._services.runner, "discard_secrets", None)
         if discard is None:
-            return
+            return True
         try:
             discard(job.job_id)
         except Exception:  # noqa: BLE001 -- cleanup must not fail a finished job
             logger.warning("could not discard run secrets for %s", job.job_id)
+            return False
+        return True
+
+    async def _runtime_may_be_live(self, job: JobSubmission) -> bool:
+        """Fail closed when a durable local runtime is active or unprovable."""
+        probe = getattr(self._services.runner, "runtime_state", None)
+        if probe is None:
+            return False
+        try:
+            state = await probe(job.job_id)
+        except Exception:  # noqa: BLE001 -- inability to prove stopped is live
+            logger.warning("could not prove runtime shutdown for %s", job.job_id)
+            return True
+        if state == RuntimeState.INACTIVE:
+            return False
+        if state not in (RuntimeState.ACTIVE, RuntimeState.UNKNOWN):
+            logger.warning("runner returned unknown runtime state for %s", job.job_id)
+        return True
 
     async def _credential_provenance(
         self, session: AsyncSession, job: JobSubmission
@@ -424,7 +446,15 @@ class JobService:
         # `_materialise_agent_credential_files`' claimed lifetime real -- nothing else
         # removes a runner job directory, so without this every codex run would
         # leave a live OAuth bundle on disk forever.
-        self._discard_run_secrets(job)
+        if not self._discard_run_secrets(job):
+            await store.heartbeat(
+                session, job, lease_seconds=self._settings.lease_seconds
+            )
+            return PollOutcome(
+                job_id=job.job_id,
+                status=RunStatus.RUNNING,
+                error="runtime cleanup deferred; shutdown is not proven",
+            )
 
         if current.status is RunStatus.CANCELLED:
             await store.ack(session, job, status=RunStatus.CANCELLED)
@@ -556,8 +586,19 @@ class JobService:
             # bundle on disk permanently -- the same accumulation `poll` closes
             # on the ordinary path.
             for job in await store.expiring_leases(session):
-                if job.attempts >= job.max_attempts:
-                    self._discard_run_secrets(job)
+                if await self._runtime_may_be_live(job):
+                    await store.heartbeat(
+                        session, job, lease_seconds=self._settings.lease_seconds
+                    )
+                    touched += 1
+                    continue
+                if job.attempts >= job.max_attempts and not self._discard_run_secrets(
+                    job
+                ):
+                    await store.heartbeat(
+                        session, job, lease_seconds=self._settings.lease_seconds
+                    )
+                    touched += 1
             touched += await store.reclaim_expired(session)
 
             for _ in range(self._settings.max_launches_per_tick):
