@@ -15,7 +15,9 @@ Backlog and state: `.notes/tickets/`, with `PROGRESS.md` as the source of truth.
    `uv.lock` pins transitively and is the second layer, not a substitute — the declared
    spec is what a fresh resolve reads. Upgrades are a deliberate edit plus a green `make check`.
 
-2. **`make check` is the gate.** Lint plus the full suite. A red gate does not land — fix it
+2. **`make check` is the gate.** Lint plus the full suite. It runs `ruff format --check`, so
+   **run `uv run ruff format .` before committing** — an unformatted file makes the gate red
+   for every agent, and it happened three times in one evening. A red gate does not land — fix it
    or revert. Docker-dependent suites are marked `docker` and run via `make test-docker`;
    they are deselected in CI *loudly*, never silently skipped.
 
@@ -87,8 +89,20 @@ Backlog and state: `.notes/tickets/`, with `PROGRESS.md` as the source of truth.
     worse than a slow test run — it generates confident, specific, wrong bug reports. It has
     already happened twice (SPEC §11 R31, amended).
 
-    Corollary: **before attributing a red test to a specific change, re-run it in isolation.**
+    Corollary 1: **before attributing a red test to a specific change, re-run it in isolation.**
     A single failure in a shared checkout is not evidence about any particular file.
+
+    Corollary 2: **your isolated database goes stale when someone else adds a migration.**
+    It reads exactly like their bug and it is very convincing — an agent saw 82 failures all
+    pointing at another ticket's migration with `UndefinedColumnError: column "credential_id"
+    of relation "job_submissions" does not exist`. That migration was correct and complete;
+    the database was simply behind it. `dropdb && createdb` and re-run before you report
+    anything. The tell is that the failures accuse a migration rather than a code path.
+
+    Corollary 3: **"the build is red" is only attributable to a committed state.** An
+    uncommitted tree is a snapshot of someone mid-keystroke. Two agents each reported a
+    genuine-looking break tonight that was a peer partway between adding a field and
+    populating it. Check whether the work you are blaming is committed.
 
 ## The principal's standing intuitions
 
