@@ -37,7 +37,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from ge_api.db.base import Base, Timestamp, created_at, pg_enum
-from ge_core.models.credential import PROVIDER_ENV_SURFACE, CredentialRole
+from ge_core.models.credential import CredentialRole
 from ge_core.ports.runner import RunStatus
 
 
@@ -49,20 +49,18 @@ class JobEnv(Base):
     `extra_env` existed and nothing populated it from the queue, so a job could
     carry a judge credential and still not say what to use it for.
 
-    The database CHECK is defense in depth for known LLM-provider names at
-    rest. Application validation allows only the shared registry's exact
-    selector name/value pairs, and the runner repeats that rule before process
-    launch. A raw insert can therefore create a bad queue row but cannot turn
-    it into an environment visible to Harbor.
+    The database CHECK admits only the shared registry's exact selector
+    name/value pairs.  A deferred database trigger separately validates the
+    complete mapping (``REWARDKIT_MODEL`` requires the Codex judge), while the
+    application and runner repeat both rules before process launch.
     """
 
     __tablename__ = "job_env"
     __table_args__ = (
         sa.CheckConstraint(
-            "name NOT IN ("
-            + ", ".join(f"'{name}'" for name in sorted(PROVIDER_ENV_SURFACE))
-            + ")",
-            name="not_a_credential",
+            "(name = 'REWARDKIT_JUDGE' AND value IN ('claude-code', 'codex')) "
+            "OR (name = 'REWARDKIT_MODEL' AND value = 'gpt-5.2')",
+            name="exact_selector",
         ),
     )
 

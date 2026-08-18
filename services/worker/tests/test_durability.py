@@ -353,20 +353,29 @@ async def test_runner_unavailable_warning_is_rate_limited_without_delaying_recov
     assert job.attempts == 1
 
 
-async def test_legacy_invalid_selector_is_failed_before_claim_without_blocking_queue(
-    session, users, runner, worker_settings
+async def test_defensively_refused_selector_is_failed_without_blocking_queue(
+    session, users, runner, worker_settings, monkeypatch
 ) -> None:
-    """A pre-allowlist row is terminally refused without spending an attempt."""
+    """The claim guard remains fail-closed behind the database invariant."""
     service = make_service(session, runner, worker_settings)
     legacy = await service.submit(
         session, {"jobs": [{"name": "acme/legacy"}]}, submitted_by="dev-contributor"
     )
-    opaque = "legacy-value-that-must-never-reach-a-runner-or-diagnostic"
-    session.add(JobEnv(job_id=legacy.job_id, name="LEGACY_SELECTOR", value=opaque))
+    legacy.available_at -= timedelta(seconds=1)
+    legacy.submitted_at -= timedelta(seconds=1)
+    session.add(JobEnv(job_id=legacy.job_id, name="REWARDKIT_JUDGE", value="codex"))
     await session.flush()
     current = await service.submit(
         session, {"jobs": [{"name": "acme/current"}]}, submitted_by="dev-contributor"
     )
+    original_refusal = store.refused_job_env_selector_names
+
+    def refuse_one_mapping(env):
+        if env == {"REWARDKIT_JUDGE": "codex"}:
+            return frozenset({"REWARDKIT_JUDGE"})
+        return original_refusal(env)
+
+    monkeypatch.setattr(store, "refused_job_env_selector_names", refuse_one_mapping)
 
     launched = await service.claim_and_launch(session)
 
@@ -377,8 +386,8 @@ async def test_legacy_invalid_selector_is_failed_before_claim_without_blocking_q
     assert legacy.started_at is None
     assert legacy.finished_at is not None
     assert legacy.lease_token is None
-    assert "LEGACY_SELECTOR" in legacy.last_error
-    assert opaque not in legacy.last_error
+    assert "REWARDKIT_JUDGE" in legacy.last_error
+    assert "codex" not in legacy.last_error
     assert [spec.job_id for spec in runner.submissions] == [current.job_id]
 
 

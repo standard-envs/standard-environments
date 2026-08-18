@@ -1675,30 +1675,32 @@ async def test_a_legitimate_selector_still_passes_the_value_check(
     }
 
 
-async def test_the_database_check_covers_every_live_provider_variable(
+async def test_the_database_check_covers_every_live_selector_pair(
     session: AsyncSession,
 ) -> None:
-    """The migration froze a copy of `PROVIDER_ENV_SURFACE`; the model renders
-    the live one, and `alembic check` does not diff CHECK expressions.
+    """The migration freezes the registry, and Alembic does not diff CHECK SQL.
 
-    So adding a provider variable would silently leave the newest one
-    unprotected at the database while every docstring still claimed "a raw
-    INSERT cannot put a credential here". This is the assertion that fails
-    instead.
+    Adding a selector pair must therefore fail here until a reviewed migration
+    expands the database boundary too.
     """
-    from ge_core.models.credential import PROVIDER_ENV_SURFACE
+    from ge_core.models.job_env import JOB_ENV_SELECTOR_VALUES
 
     expression = await session.scalar(
         sa.text(
             "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
-            "WHERE conname = 'ck_job_env_not_a_credential'"
+            "WHERE conname = 'ck_job_env_exact_selector'"
         )
     )
 
     assert expression is not None, "the CHECK is missing entirely"
-    missing = [name for name in PROVIDER_ENV_SURFACE if f"'{name}'" not in expression]
+    missing = [
+        f"{name}={value}"
+        for name, values in JOB_ENV_SELECTOR_VALUES.items()
+        for value in values
+        if f"'{name}'" not in expression or f"'{value}'" not in expression
+    ]
     assert missing == [], (
-        f"the frozen CHECK does not cover {missing}; add them in a new migration"
+        f"the frozen CHECK does not cover {missing}; add an explicit migration"
     )
 
 

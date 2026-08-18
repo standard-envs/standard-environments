@@ -148,6 +148,7 @@ async def test_claude_selector_is_accepted_and_returned(
 async def test_legacy_unapproved_environment_is_never_echoed_on_read(
     client, api_app, session, users, task, tmp_path
 ) -> None:
+    """Rolling deploy reads remain safe until the data sweep has completed."""
     from ge_api.db.tables import JobEnv
 
     _with_meter(api_app, tmp_path, max_job_usd=None)
@@ -159,6 +160,13 @@ async def test_legacy_unapproved_environment_is_never_echoed_on_read(
     assert response.status_code == 202, response.text
     job_id = response.json()["job_id"]
     opaque = "legacy-opaque-value-that-must-not-be-served"
+
+    # Recreate a pre-remediation row inside the fixture's rolled-back outer
+    # transaction.  Production head rejects it; this preserves coverage for a
+    # new API process briefly reading an old database during migration rollout.
+    await session.execute(
+        sa.text("ALTER TABLE job_env DROP CONSTRAINT ck_job_env_exact_selector")
+    )
     session.add(JobEnv(job_id=job_id, name="LEGACY_SELECTOR", value=opaque))
     await session.flush()
 
