@@ -512,3 +512,126 @@ weak to fail.
     $ uv run ge-ingest fork 9bf36fbb-... --name x --org "a/b"
     error: fork org 'a/b' is not a valid identifier: letters, digits, dot, dash and underscore, ...
     ```
+
+## Re-verified against the credential vault (101), and what it changed
+
+101 landed the vault (`f94fff4`) after 015's run, and it changes the run path in
+a way that would have quietly broken it. Re-ran the ladder on current HEAD to
+find out rather than assuming, on a second fork
+(`apex-agents/cw134-aditi-01-t015b`, task_id `8d4a550d-9739-490f-b827-47c54dd5a75a`),
+with a worker started from a shell carrying **no credential environment at all** —
+so anything that authenticates did so through the vault.
+
+**The recipe in the section above is now dead, and that is the point.**
+`_child_env` subtracts `PROVIDER_ENV_SURFACE` — 12 provider variable names,
+including every one 015 exported — from `os.environ` unconditionally, before
+anything is layered back. Exporting `CODEX_AUTH_JSON_B64` and
+`CLAUDE_CODE_OAUTH_TOKEN` in the worker's shell no longer reaches the child.
+That is the correct design (it is what makes "the vault is the only path"
+true), and it means the four exports 015 documented are now a *historical*
+record of how the first run worked, not instructions. Anyone reproducing this
+uses the vault.
+
+### Two defects found by re-running it
+
+**1. `ge-ingest gate` could not be used by anyone the vault is for.**
+`enqueue_gate_run` auto-selects a credential when the submitter has exactly one
+and raises `CredentialSelectionAmbiguous` when they have more. R24 puts OAuth
+first and R27 has users holding both an Anthropic subscription for the agent and
+a Codex one for the judge — two credentials, by construction, for the ordinary
+setup. `job-submit` has `--credential-id`; `gate` did not, so that user could
+not gate anything:
+
+```
+$ uv run ge-ingest gate 8d4a550d-… --as-user dev-contributor
+CredentialSelectionAmbiguous: more than one stored credential could run this job
+  ('claude-code (max) subscription', 'codex auth.json (chatgpt)')
+```
+
+**2. …and it reached the operator as a traceback.** Both queueing verbs caught
+`SpendRefused` and their own refusal type, and neither caught any credential
+failure. Fixed both: `gate` takes `--credential-id`, both verbs catch the four
+credential failure classes as one `CREDENTIAL_ERRORS` tuple, and the gate
+summary now prints which credential it queued — a gate that ran platform-metered
+while the operator believed it was on their subscription is the failure that
+line prevents. Five tests in `services/api/tests/test_cli_credentials.py`,
+parser-level because what broke was the interface.
+
+```
+$ uv run ge-ingest gate 8d4a550d-… --as-user dev-contributor
+error: more than one stored credential could run this job (…); name one explicitly with credential_id
+
+$ uv run ge-ingest gate 8d4a550d-… --as-user dev-contributor --credential-id c09a79d6-…
+queued gate run   5f22d70d-3998-4361-b7b5-ff52c03c9f70
+credential        c09a79d6-8431-454c-8565-72ecdad52c3c
+```
+
+### The structural gap: one credential per job, two providers per task
+
+`job_submissions.credential_id` is singular, and the worker resolves exactly one
+credential per job. An apex trial needs **two**: the agent authenticates to
+Anthropic and the judge authenticates to OpenAI. There is no `extra_env` path
+from the queue, so the second one cannot travel. This is not a criticism of the
+vault's design — it is the case its schema has not met yet, and 015 is the first
+run shaped like it.
+
+### The subtle one: the vault's Codex mapping breaks the judge it is meant to feed
+
+The second vault attempt fixed the selector (`REWARDKIT_JUDGE=codex`, exported
+in the worker — a selector, not a secret, and deliberately not in
+`PROVIDER_ENV_SURFACE`) and still came back **void**, with a different and much
+more interesting cause:
+
+```
+[verifier] seeded codex login cache from CODEX_AUTH_JSON     <- the vault's material arrived
+[verifier] grading
+subprocess.CalledProcessError: Command '['codex', 'login', '--with-access-token']'
+    returned non-zero exit status 1
+RuntimeError: Reward 'mean_score' failed: ...
+```
+
+rewardkit's codex judge (`rewardkit/agents.py`, `ensure_installed`) branches on
+one variable:
+
+```python
+access_token = os.environ.get("CODEX_ACCESS_TOKEN")
+api_key = os.environ.get("OPENAI_API_KEY")
+if access_token and (not api_key or force_oauth()):
+    flag, credential = "--with-access-token", access_token
+elif api_key:
+    flag, credential = "--with-api-key", api_key
+else:
+    return                      # <- uses the seeded auth.json cache
+```
+
+**`CODEX_ACCESS_TOKEN` being set is what breaks it.** Absent, rewardkit returns
+early and uses the `auth.json` login cache the task harness seeded — which is
+the documented path for a ChatGPT subscription and the one 015's original run
+took. Present, rewardkit runs `codex login --with-access-token`, which
+subscription accounts reject: access-token login is Business/Enterprise only,
+as the corpus harness's own comment records. The vault sets it, reasoning in
+`_codex_access_token`'s docstring that "supplying it when we can read it costs
+nothing". On a `chatgpt`-mode credential it costs the entire judge.
+
+Three independent lines of evidence, sharing no code: the original run (no
+`CODEX_ACCESS_TOKEN`, oracle 1.0, 8 criteria graded), the vault run (variable
+set, `codex login` exit 1, reward file absent), and rewardkit's branch read out
+of the grader image itself.
+
+**Not fixed here** — `models/credential.py` is 101's file and the fix is theirs
+to make (omit `CODEX_ACCESS_TOKEN` for subscription-mode Codex credentials, or
+gate it on `auth_mode`). Reported with the reproduction. The failure is honest
+in both directions — a void rung, recorded as `reward_file_missing` with
+`oracle_exceptions = 1`, never as a 0.0 — which is 009's taxonomy doing exactly
+its job on a credential defect it knew nothing about.
+
+### Where that leaves the exit criterion
+
+**Met, on the path that existed when it ran, and reproducible today only by
+that path.** The scores in this ticket are real and unchanged: nop 0.0, oracle
+1.0 on a codex OAuth judge, one claude-code Sonnet 5 trial at 0.667. What
+changed underneath is *how a credential reaches the container*, and on current
+HEAD the vault path cannot yet complete an apex ladder for two reasons that are
+someone else's to close: one credential per job when an apex trial needs two,
+and the Codex mapping above. Both are recorded, neither is worked around, and
+nothing in this ticket claims a rung that did not run.
