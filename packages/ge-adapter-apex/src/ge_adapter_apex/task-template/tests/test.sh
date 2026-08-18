@@ -13,10 +13,20 @@ reward_file="${verifier_log_dir}/reward.json"
 # These switches are deliberately created inside the verifier container, not
 # declared in [verifier.env]. Harbor scrubs every captured artifact using the
 # values of sensitive-looking declared env keys; publishing AUTH=1 there would
-# corrupt every digit 1 in reward.json. The script-local values never enter
-# Harbor's scrub set.
-export REWARDKIT_FORCE_OAUTH=1
-export CLAUDE_FORCE_OAUTH=1
+# corrupt every digit 1 in reward.json. Set them only when the corresponding
+# subscription material exists, so an API-key judge is never silently forced
+# onto an absent OAuth path.
+if [ -n "${CODEX_AUTH_JSON:-}" ] || [ -n "${CODEX_AUTH_JSON_B64:-}" ] || \
+   [ -n "${CODEX_ACCESS_TOKEN:-}" ]; then
+    export REWARDKIT_FORCE_OAUTH=1
+else
+    unset REWARDKIT_FORCE_OAUTH
+fi
+if [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
+    export CLAUDE_FORCE_OAUTH=1
+else
+    unset CLAUDE_FORCE_OAUTH
+fi
 
 # RewardKit's Codex judge uses the CLI's ordinary ChatGPT login cache. Seed it
 # from the vault material only when no cache exists: Codex refreshes tokens in

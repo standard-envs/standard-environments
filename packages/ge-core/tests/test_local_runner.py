@@ -539,7 +539,41 @@ pathlib.Path({str(recorder)!r}).write_text(json.dumps({{
     assert not (job_dir / "secrets" / "verifier-channel.json").exists()
 
 
-def test_pinned_harbor_accepts_role_env_and_redacts_persisted_config() -> None:
+async def test_small_config_remains_openable_when_harbor_delays_its_read(
+    tmp_path: Path,
+) -> None:
+    """A completed pipe write does not mean Harbor has opened the symlink."""
+    recorder = tmp_path / "delayed-config.json"
+    stub = tmp_path / "delayed-harbor"
+    stub.write_text(
+        f"""#!{sys.executable}
+import json
+import pathlib
+import sys
+import time
+import yaml
+
+time.sleep(0.25)
+args = sys.argv[1:]
+config_path = pathlib.Path(args[args.index("-c") + 1])
+config = yaml.safe_load(config_path.read_text())
+pathlib.Path({str(recorder)!r}).write_text(json.dumps(config))
+"""
+    )
+    stub.chmod(0o755)
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin=str(stub))
+    spec = _spec()
+
+    handle = await _await_terminal(runner, await runner.submit(spec))
+
+    assert handle.status is RunStatus.SUCCEEDED
+    assert json.loads(recorder.read_text())["job_name"] == str(spec.job_id)
+    assert not (runner.job_dir(spec.job_id) / ".runtime-job.yaml").exists()
+
+
+def test_pinned_harbor_accepts_rendered_environment_and_role_env(
+    tmp_path: Path,
+) -> None:
     """Exercise the exact Harbor 0.21 model that writes ``config.json``."""
     from harbor.models.job.config import JobConfig
 
@@ -547,7 +581,8 @@ def test_pinned_harbor_accepts_role_env_and_redacts_persisted_config() -> None:
 
     agent_secret = "sk-ant-oat01-" + "A9x_Kd3" * 8
     judge_secret = '{"auth_mode":"chatgpt","tokens":{"refresh_token":"judge"}}'
-    config: dict[str, Any] = {"agents": [{"name": "claude-code"}]}
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true", environment="docker")
+    config: dict[str, Any] = runner._render_config(_spec())
 
     _inject_channels(
         config,
@@ -558,6 +593,8 @@ def test_pinned_harbor_accepts_role_env_and_redacts_persisted_config() -> None:
 
     assert parsed.agents[0].env == {"CLAUDE_CODE_OAUTH_TOKEN": agent_secret}
     assert parsed.verifier.env == {"CODEX_AUTH_JSON": judge_secret}
+    assert parsed.environment.type is not None
+    assert parsed.environment.type.value == "docker"
     persisted = parsed.model_dump_json(indent=2)
     assert agent_secret not in persisted
     assert judge_secret not in persisted

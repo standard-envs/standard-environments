@@ -78,6 +78,12 @@ def _verifier_harness_env(
 if [ -n "${GE_TEST_REWARDKIT_CALLED:-}" ]; then
     printf '%s' "$(umask)" > "$GE_TEST_REWARDKIT_CALLED"
 fi
+if [ -n "${GE_TEST_REWARDKIT_ENV:-}" ]; then
+    printf '%s\n%s\n' \
+        "${REWARDKIT_FORCE_OAUTH-unset}" \
+        "${CLAUDE_FORCE_OAUTH-unset}" \
+        > "$GE_TEST_REWARDKIT_ENV"
+fi
 while [ "$#" -gt 0 ]; do
     if [ "$1" = "--output" ]; then
         shift
@@ -110,6 +116,13 @@ def test_rendered_verifier_pins_the_codex_executable_rewardkit_invokes(
     task_dir = _render_apex_task(tmp_path)
     dockerfile = (task_dir / "tests" / "Dockerfile").read_text()
 
+    assert (
+        "node:24.14.0-trixie-slim@sha256:"
+        "8c8f12cedb96c3b59642cf30d713943c2b223990c9919b96a141681f62e6e292" in dockerfile
+    )
+    assert 'test "$(node --version)" = "v24.14.0"' in dockerfile
+    assert 'test "$(npm --version)" = "11.9.0"' in dockerfile
+    assert "apt-get install" not in dockerfile
     assert "ARG CODEX_CLI_VERSION=0.147.0" in dockerfile
     assert '"@openai/codex@${CODEX_CLI_VERSION}"' in dockerfile
     assert 'test "$(codex --version)" = "codex-cli ${CODEX_CLI_VERSION}"' in dockerfile
@@ -236,6 +249,40 @@ def test_rendered_verifier_seeds_subscription_auth_without_host_only_flags(
     assert auth_file.read_text() == blob
     assert stat.S_IMODE(auth_file.stat().st_mode) == 0o600
     assert stat.S_IMODE(auth_file.parent.stat().st_mode) == 0o700
+
+
+@pytest.mark.parametrize(
+    ("credential_env", "expected"),
+    [
+        ({"OPENAI_API_KEY": "sk-test-api-key"}, ["unset", "unset"]),
+        (
+            {"CODEX_AUTH_JSON": '{"tokens":{"refresh_token":"oauth"}}'},
+            ["1", "unset"],
+        ),
+        (
+            {"CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat01-" + "x" * 48},
+            ["unset", "1"],
+        ),
+    ],
+)
+def test_verifier_harness_forces_only_the_present_oauth_path(
+    tmp_path: Path, credential_env: dict[str, str], expected: list[str]
+) -> None:
+    task_dir = _render_apex_task(tmp_path)
+    env, _ = _verifier_harness_env(tmp_path, task_dir, credential_env)
+    marker = tmp_path / "rewardkit-force-env"
+    env["GE_TEST_REWARDKIT_ENV"] = str(marker)
+
+    result = subprocess.run(
+        [str(task_dir / "tests" / "test.sh")],
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert marker.read_text().splitlines() == expected
 
 
 def test_rendered_verifier_receives_only_the_selected_judge_credential(

@@ -24,6 +24,7 @@ import argparse
 import contextlib
 import json
 import os
+import signal
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -75,6 +76,12 @@ def _write_exit_code(path: Path, code: int) -> None:
     os.replace(staged, path)
 
 
+def _signal_process_group(process: subprocess.Popen[bytes], signum: int) -> None:
+    """Signal Harbor and every child it started, never the supervisor itself."""
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(os.getpgid(process.pid), signum)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--harbor-bin", type=Path, required=True)
@@ -89,6 +96,15 @@ def main() -> int:
     process: subprocess.Popen[bytes] | None = None
     read_fd = -1
     write_fd = -1
+
+    def forward_signal(signum: int, _frame: object) -> None:
+        if process is not None:
+            _signal_process_group(process, signum)
+        raise SystemExit(128 + signum)
+
+    for forwarded in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+        signal.signal(forwarded, forward_signal)
+
     try:
         config = yaml.safe_load(args.config.read_text())
         if not isinstance(config, dict):
@@ -114,22 +130,26 @@ def main() -> int:
                 stdout=log,
                 stderr=subprocess.STDOUT,
                 pass_fds=(read_fd,),
+                # Give Harbor its own group so launch failures can terminate
+                # its complete child tree without signalling this supervisor.
+                start_new_session=True,
             )
             os.close(read_fd)
             read_fd = -1
             with os.fdopen(write_fd, "wb") as stream:
                 write_fd = -1
                 stream.write(payload)
-            args.runtime_config.unlink(missing_ok=True)
+            # Keep the symlink until Harbor exits. A small payload fits in the
+            # pipe before Harbor is scheduled and does not prove it has opened
+            # the path; unlinking here raced its delayed config read.
             code = process.wait()
     except Exception as exc:  # noqa: BLE001 -- this is the durable process boundary
         if process is not None:
-            with contextlib.suppress(ProcessLookupError):
-                process.terminate()
+            _signal_process_group(process, signal.SIGTERM)
             try:
                 process.wait(timeout=5)
             except subprocess.TimeoutExpired:
-                process.kill()
+                _signal_process_group(process, signal.SIGKILL)
                 process.wait()
         # Never include exception text: parser and OS errors can echo the YAML
         # payload or a credential-bearing value. The type is enough for the
