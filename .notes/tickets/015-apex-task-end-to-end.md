@@ -359,3 +359,142 @@ same way 014 carried the `task_job_config` fix 015 found:
   in `services/api/src/ge_api/cli.py`, which 101 is actively rewriting for the
   credential vault. The service module it calls is committed here; the command
   lands with 101's cli.py.
+
+## Review — the xhigh pass on 015's own diff (rule 6)
+
+Fifteen findings on `20ce19f`. Nine fixed with a test each, four deferred with
+a reason, two already resolved by later commits. Nothing was made green by
+weakening an assertion; two of the fixes exist *because* an assertion was too
+weak to fail.
+
+### Fixed, each with the case that catches it
+
+1. **`ingest_bundle`'s early return discarded the fork's lineage.** A digest
+   already in the index returns before the INSERT that applies
+   `forked_from_digest`, `provenance` and the privatising trigger — and fork
+   bytes are a pure function of (parent bytes, qualified name), so a repeat by
+   *anyone* reproduces the digest and would have received the first forker's
+   row, logged as a successful fork. `fork_task` now refuses when
+   `result.created` is False.
+   `test_forking_the_same_task_twice_is_refused_not_silently_reused`.
+
+2. **Forking into an occupied `(org, name)` superseded the incumbent.** The
+   only name guard compared against the *parent's* name, so a fork into an
+   unrelated task's identity became its version N+1 and stamped
+   `superseded_by_task_id` on it — and because the catalog filters on that
+   column, the incumbent would vanish for everyone, including admins, while the
+   private fork that replaced it was visible only to the forker. Now refused
+   with the occupying task_id in the message.
+   `test_a_fork_never_supersedes_a_task_that_already_holds_the_name`.
+
+3. **The rewrite could edit a `name` inside a multi-line string and report
+   success.** A line scanner has no TOML string state. Rather than grow a
+   parser, the result is now parsed back with `tomllib` and the rewrite is
+   refused — with the file restored byte for byte — unless `[task] name` reads
+   as what was asked for.
+   `test_rewrite_refuses_when_the_name_it_edited_was_not_the_task_name`.
+
+4. **`org` was never validated while `name` was**, which is not half a check:
+   `parse_bundle` splits on the first slash, so `--org a/b` landed the fork
+   under an org and a name nobody asked for. Whitespace-only names, empty
+   names, and `..` also passed. Both halves now match one conservative charset.
+   `test_a_fork_identity_is_validated_on_both_halves`, six cases.
+
+5. **A newline in `name` closed the TOML string and injected tables** — a
+   `[ge]` block setting `app_slugs`, or a `[verifier.environment]` block naming
+   a different judge image. Same charset fix, at the guard rather than the
+   writer, which is where it stays fixed if a fork route ever accepts a name
+   from a request body. Covered by the same parametrised test.
+
+6. **A trailing comment on a table header defeated the section tracker.**
+   `_SECTION` required end-of-line after `]`, so `[task]  # the task table` was
+   not a header — leaving the tracker stale and, in the worst ordering,
+   renaming the *next* table's key. This corpus comments nearly every table.
+   `test_rewrite_recognises_a_header_with_a_trailing_comment`.
+
+7. **CRLF bundles were silently normalised to LF**, changing every line — the
+   exact outcome the regex-instead-of-round-trip design exists to prevent, and
+   invisible to the guard test because `splitlines` decodes the difference
+   away. Now read and written as bytes.
+   `test_rewrite_preserves_crlf_bytes`.
+
+8. **The section-awareness tests passed with section-awareness deleted.** The
+   fixture puts `[task]` before the MCP servers, so the `not replaced` latch
+   alone produced the right answer and the assertion message described an
+   outcome the fixture could not produce. Added a bundle that orders an MCP
+   server first.
+   `test_rewrite_renames_the_task_even_when_another_name_comes_first`.
+
+9. **`test_a_fork_of_a_public_task_is_private` never made the parent public.**
+   The setup UPDATE set `benchmark` over a row that was already `benchmark` by
+   Python-side default, so the trigger short-circuited on
+   `IS NOT DISTINCT FROM` and the assertion passed off the default rather than
+   the promotion. The parent is now made public the way public tasks are really
+   made — `provenance = benchmark_reference`, derived at INSERT — which keeps
+   the test meaningful after the P4 flip to `oidc`.
+
+### Deferred, with reasons
+
+10. **`--yes` removes the only gate on which *present* host environment
+    variables a contributor bundle may resolve into its container.** Correct and
+    important: Harbor's `missing` check only errors on variables *absent* from
+    the host, so the prompt was the only thing standing between a
+    contributor-authored `[verifier.env]` key and any variable exported in the
+    worker's environment. But the fix is an allowlist in `_child_env`, not a
+    prompt nobody can answer — and `_child_env` is now 101's credential-layering
+    code. Raised with 101 directly, since the vault is where an allowlist
+    belongs. Restoring the prompt is not an option: it fails closed by hanging
+    every apex task, which is where 015 started.
+
+11. **The corpus importer still sets `provenance` as a post-insert UPDATE**, so
+    the trigger's INSERT-branch derivation of public visibility never fires for
+    imported tasks — masked today only because the pre-auth default is already
+    `benchmark`, and a real bug the day `identity.backend` becomes `oidc`, when
+    the entire teaching corpus would land private. The kwarg this ticket added
+    to `ingest_bundle` is exactly the fix, one call site away in `ingest.py` —
+    but that is 006's file and its blast radius is a 480-task re-import.
+    Flagged for whoever owns the P4 flip.
+
+12. **`fork_task` reads a parent's full bundle with no `visible_to` check.**
+    True, and latent: there is no fork route, and the CLI is an operator tool
+    where an admin is not a principal boundary. It becomes live the moment
+    `POST /tasks/{id}/fork` exists — and the repo's leak canary iterates
+    `app.routes`, so it structurally cannot catch a service-layer path. Noted
+    for 109 (fork-to-learn), which is where the route lands.
+
+13. **`harbor_content_digest` follows symlinks while both storage writers drop
+    them**, so a bundle containing a symlink gets a digest accounting for a file
+    its stored manifest lacks. Pre-existing, reachable from the public upload
+    endpoint, and outside this diff — the fork path is immune, since its source
+    is a materialised tree that contains no symlinks. Recorded rather than
+    fixed under a ticket that did not plan it.
+
+### Resolved by later commits
+
+14. **`20ce19f` does not run on its own.** Hunk-staging split a two-part change:
+    the commit carries the call site `self._child_env(spec, job_dir)` without
+    101's matching signature change, so at that SHA every job submission raises
+    `TypeError`. Real and total — the `--yes` fix the commit is built around is
+    unreachable there. Fixed on main by `f94fff4` when 101's half landed, and
+    the tree has been green since. The lesson is the ticket's, not the
+    reviewer's: hunk-level staging keeps a commit *clean* at the cost of making
+    it *incomplete*, and in a shared tree those pull against each other.
+
+15. **The `fork` CLI was unreachable at `20ce19f`** — subparser registered, no
+    dispatch, no import, so `ge-ingest fork` fell through to `_run_job` and
+    raised `AttributeError` on a missing `args.path`. Deliberate at the time
+    (the ticket's own note says the wiring lands with 101's cli.py) and now
+    landed; verified working against the real corpus task after the hardening
+    above:
+
+    ```
+    $ uv run ge-ingest fork 9bf36fbb-... --name cw134-aditi-01-t015b
+    fork              apex-agents/cw134-aditi-01-t015b v1 (8d4a550d-9739-490f-b827-47c54dd5a75a)
+    visibility        private        provenance        benchmark_reference
+
+    $ uv run ge-ingest fork 9bf36fbb-... --name cw134-aditi-01-t015b
+    error: apex-agents/cw134-aditi-01-t015b already exists (8d4a550d-...); pick a name nothing holds
+
+    $ uv run ge-ingest fork 9bf36fbb-... --name x --org "a/b"
+    error: fork org 'a/b' is not a valid identifier: letters, digits, dot, dash and underscore, ...
+    ```

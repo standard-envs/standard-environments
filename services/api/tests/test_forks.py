@@ -9,6 +9,7 @@ commercially eligible than its parent.
 
 from __future__ import annotations
 
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -94,8 +95,16 @@ async def test_a_fork_of_a_public_task_is_private(
 ) -> None:
     """R25/SPEC 8.4g: forking a public task must not republish it.
 
-    `benchmark` is the value that matters here: it is public regardless of
-    review state, and the imported corpus every fork will come from carries it.
+    The parent is made public by the route that actually produces public tasks
+    -- `provenance = benchmark_reference`, which the INSERT trigger derives
+    `benchmark` from -- rather than by an UPDATE to whatever
+    `default_visibility_for_new_tasks` happens to return today. Written that way
+    on purpose: today's default is already `benchmark`, so an UPDATE to
+    `benchmark` is value-identical, the trigger short-circuits on
+    `IS NOT DISTINCT FROM`, and the test would prove the fork is private while
+    proving nothing about the parent. Deriving it from provenance keeps this
+    testing the invariant after the P4 flip to `oidc`, when the default becomes
+    private.
     """
     parent = (
         await ingest_bundle(
@@ -104,14 +113,11 @@ async def test_a_fork_of_a_public_task_is_private(
             CONTRIBUTOR,
             write_bundle(tmp_path / "parent"),
             layered=True,
+            provenance=TaskProvenance.BENCHMARK_REFERENCE,
         )
     ).task
-    await session.execute(
-        sa.update(Task)
-        .where(Task.task_id == parent.task_id)
-        .values(visibility=TaskVisibility.BENCHMARK)
-    )
     await session.refresh(parent)
+    assert parent.visibility is TaskVisibility.BENCHMARK
     assert parent.visibility.is_public
 
     result = await fork_task(
@@ -261,6 +267,212 @@ async def test_a_task_with_no_bytes_cannot_be_forked(
     ).task
     parent.archive_digest = None
     await session.flush()
+
+    with pytest.raises(ForkRefused):
+        await fork_task(
+            session,
+            bundle_storage,
+            CONTRIBUTOR,
+            parent,
+            bundle_root=tmp_path / "bundles",
+            name="widget-fork",
+        )
+
+
+# --- what the xhigh review found, each with the case that catches it ---------
+
+
+def test_rewrite_recognises_a_header_with_a_trailing_comment(tmp_path: Path) -> None:
+    """This corpus comments nearly every table; a header the tracker misses is
+    worse than no tracker, because the stale section renames the next table's
+    `name` instead."""
+    root = write_bundle(tmp_path / "bundle")
+    task_toml = root / "task.toml"
+    task_toml.write_text(
+        task_toml.read_text()
+        .replace("[task]", "[task]  # the task table")
+        .replace(
+            "[[environment.mcp_servers]]",
+            "[[environment.mcp_servers]]  # the sheets one",
+        )
+    )
+
+    rewrite_task_name(task_toml, "acme/widget-fork")
+
+    text = task_toml.read_text()
+    assert 'name = "acme/widget-fork"' in text
+    assert 'name = "sheets"' in text
+
+
+def test_rewrite_renames_the_task_even_when_another_name_comes_first(
+    tmp_path: Path,
+) -> None:
+    """The fixture happens to put `[task]` first, so the `not replaced` latch
+    alone gives the right answer and section-awareness goes untested. This
+    orders an MCP server ahead of `[task]`, which is the case that fails
+    without it."""
+    root = write_bundle(tmp_path / "bundle")
+    task_toml = root / "task.toml"
+    task_toml.write_text(
+        '[[environment.mcp_servers]]\nname = "sheets"\ntransport = "stdio"\n'
+        'command = "sheets-mcp"\n\n[task]\nname = "acme/widget"\n'
+    )
+
+    rewrite_task_name(task_toml, "acme/widget-fork")
+
+    parsed = tomllib.loads(task_toml.read_text())
+    assert parsed["task"]["name"] == "acme/widget-fork"
+    assert parsed["environment"]["mcp_servers"][0]["name"] == "sheets"
+
+
+def test_rewrite_refuses_when_the_name_it_edited_was_not_the_task_name(
+    tmp_path: Path,
+) -> None:
+    """A line scanner cannot see TOML string state: a `name = "..."` line inside
+    a multi-line string absorbs the rewrite and leaves the real `[task] name`
+    alone. Parsing the result back is what turns that from a silent
+    parent-identity collision into a refusal."""
+    task_toml = tmp_path / "task.toml"
+    task_toml.write_text(
+        '[task]\nnotes = """\nname = "example/placeholder"\n"""\nname = "acme/widget"\n'
+    )
+    before = task_toml.read_bytes()
+
+    with pytest.raises(ForkRefused):
+        rewrite_task_name(task_toml, "acme/widget-fork")
+
+    assert task_toml.read_bytes() == before, "a refused rewrite must not edit the file"
+
+
+def test_rewrite_preserves_crlf_bytes(tmp_path: Path) -> None:
+    """`read_text`/`write_text` translate line endings, so a CRLF bundle would
+    come back LF -- every line changed, which is exactly what the regex instead
+    of a TOML round-trip exists to avoid. Bytes in, bytes out."""
+    task_toml = tmp_path / "task.toml"
+    task_toml.write_bytes(
+        b'# a comment\r\n[task]\r\nname = "acme/widget"\r\ndescription = "x"\r\n'
+    )
+
+    rewrite_task_name(task_toml, "acme/widget-fork")
+
+    after = task_toml.read_bytes()
+    assert after.count(b"\r\n") == 4
+    assert after.replace(b"\r\n", b"").count(b"\n") == 0, "a lone LF was introduced"
+    assert b'name = "acme/widget-fork"\r\n' in after
+
+
+@pytest.mark.parametrize(
+    "org,name",
+    [
+        ("acme", 'x"\ntitle = "PWNED'),  # closes the string, injects a key
+        ("acme", ""),  # empty name indexes a row with no name
+        ("acme", "   "),  # whitespace-only
+        ("acme", ".."),  # path-traversal shape
+        ("a/b", "widget-fork"),  # a slash in org re-splits the identity
+        ("   ", "widget-fork"),  # whitespace-only org
+    ],
+)
+async def test_a_fork_identity_is_validated_on_both_halves(
+    session, users, bundle_storage, tmp_path: Path, org: str, name: str
+) -> None:
+    """`name` was checked and `org` was not, which is no check at all:
+    `parse_bundle` splits on the first slash, so a slash in `org` lands the fork
+    under an org and a name nobody asked for."""
+    parent = (
+        await ingest_bundle(
+            session,
+            bundle_storage,
+            CONTRIBUTOR,
+            write_bundle(tmp_path / "parent"),
+            layered=True,
+        )
+    ).task
+
+    with pytest.raises(ForkRefused):
+        await fork_task(
+            session,
+            bundle_storage,
+            CONTRIBUTOR,
+            parent,
+            bundle_root=tmp_path / "bundles",
+            name=name,
+            org=org,
+        )
+
+
+async def test_a_fork_never_supersedes_a_task_that_already_holds_the_name(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Without this, the fork becomes version N+1 of the incumbent and stamps
+    `superseded_by_task_id` on it -- and since the catalog filters on that
+    column, the incumbent disappears for everyone while the private fork that
+    replaced it is visible only to the forker."""
+    parent = (
+        await ingest_bundle(
+            session,
+            bundle_storage,
+            CONTRIBUTOR,
+            write_bundle(tmp_path / "parent"),
+            layered=True,
+        )
+    ).task
+    incumbent = (
+        await ingest_bundle(
+            session,
+            bundle_storage,
+            CONTRIBUTOR,
+            write_bundle(tmp_path / "victim", name="victim-org/victim-task"),
+            layered=True,
+        )
+    ).task
+
+    with pytest.raises(ForkRefused):
+        await fork_task(
+            session,
+            bundle_storage,
+            CONTRIBUTOR,
+            parent,
+            bundle_root=tmp_path / "bundles",
+            name=incumbent.name,
+            org=incumbent.org,
+        )
+
+    await session.refresh(incumbent)
+    assert incumbent.superseded_by_task_id is None
+
+
+async def test_forking_the_same_task_twice_is_refused_not_silently_reused(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Fork bytes are a pure function of (parent bytes, qualified name), so a
+    repeat reproduces the digest. `ingest_bundle` then returns the existing row
+    *before* the INSERT that applies lineage, provenance and the privatising
+    trigger — so without this guard the second caller receives the first
+    caller's row and it is logged as a successful fork."""
+    parent = (
+        await ingest_bundle(
+            session,
+            bundle_storage,
+            CONTRIBUTOR,
+            write_bundle(tmp_path / "parent"),
+            layered=True,
+        )
+    ).task
+    first = await fork_task(
+        session,
+        bundle_storage,
+        CONTRIBUTOR,
+        parent,
+        bundle_root=tmp_path / "bundles",
+        name="widget-fork",
+    )
+    # Free the name so the occupied-name guard is not what refuses the retry --
+    # this test is about the digest collision underneath it.
+    await session.execute(
+        sa.update(Task)
+        .where(Task.task_id == first.task.task_id)
+        .values(name="widget-fork-renamed")
+    )
 
     with pytest.raises(ForkRefused):
         await fork_task(

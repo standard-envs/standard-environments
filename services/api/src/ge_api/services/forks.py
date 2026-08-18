@@ -35,8 +35,10 @@ import logging
 import re
 import shutil
 import tempfile
+import tomllib
 from pathlib import Path
 
+import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import Task
@@ -47,11 +49,22 @@ from ge_core.ports.storage import ObjectStorage
 
 logger = logging.getLogger(__name__)
 
-#: A TOML table header, e.g. `[task]` or `[[environment.mcp_servers]]`.
-_SECTION = re.compile(r"^\s*\[\[?([^]]+)\]\]?\s*$")
+#: A TOML table header, e.g. `[task]` or `[[environment.mcp_servers]]`. The
+#: trailing comment is allowed for the same reason `_NAME` allows one: this
+#: corpus comments nearly every table, and a header this pattern fails to
+#: recognise leaves the section tracker stale, which is worse than not tracking
+#: at all -- it renames a key under the *next* table.
+_SECTION = re.compile(r"^\s*\[\[?([^]]+)\]\]?\s*(?:#.*)?$")
 #: `name = "..."`, single or double quoted, at the top level of whatever
 #: section is currently open.
 _NAME = re.compile(r'^(\s*name\s*=\s*)(["\']).*?\2(\s*(?:#.*)?)$')
+#: What may appear in the org or name half of a fork's identity. Deliberately
+#: narrower than TOML allows: the value is interpolated into a TOML basic
+#: string, and it becomes a path component in `org/name`. A newline would close
+#: the string and inject tables; `..` would be a traversal shape; a slash would
+#: re-split the identity in `parse_bundle`. None of those are things a caller
+#: needs, so the charset says no rather than the writer escaping after the fact.
+_IDENTIFIER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
 
 class ForkRefused(RuntimeError):
@@ -78,26 +91,58 @@ def rewrite_task_name(task_toml: Path, qualified_name: str) -> None:
     Section-aware because `name` is not unique in the file: every
     `[[environment.mcp_servers]]` entry has one, and a blind substitution would
     rename the agent's MCP servers instead of the task.
+
+    **Read and written as bytes.** `read_text`/`write_text` translate line
+    endings, so a CRLF task.toml would come back LF -- every line changed,
+    which is the outcome this function exists to avoid, and the
+    one-line-differs test would still pass because `splitlines` decodes the
+    difference away.
+
+    **The result is parsed back and checked.** A line scanner does not model
+    TOML string state, so a `name = "..."` line inside a multi-line string
+    could absorb the rewrite and leave the real `[task] name` untouched, with
+    nothing raised. Rather than grow a TOML parser here, the postcondition is
+    verified with the one already in the standard library: if the file that
+    lands does not read as the name we asked for, this raises instead of
+    returning a fork that is quietly a second copy of its parent's identity.
     """
+    original = task_toml.read_bytes()
     section: str | None = None
-    out: list[str] = []
+    out: list[bytes] = []
     replaced = False
-    for line in task_toml.read_text(encoding="utf-8").splitlines(keepends=True):
-        header = _SECTION.match(line)
+    for raw in original.splitlines(keepends=True):
+        line = raw.decode("utf-8")
+        stripped = line.rstrip("\r\n")
+        header = _SECTION.match(stripped)
         if header:
             section = header.group(1).strip()
         elif section == "task" and not replaced:
-            match = _NAME.match(line.rstrip("\n"))
+            match = _NAME.match(stripped)
             if match:
-                newline = "\n" if line.endswith("\n") else ""
+                ending = line[len(stripped) :]
                 prefix, quote, suffix = match.group(1), match.group(2), match.group(3)
-                line = f"{prefix}{quote}{qualified_name}{quote}{suffix}{newline}"
+                line = f"{prefix}{quote}{qualified_name}{quote}{suffix}{ending}"
                 replaced = True
-        out.append(line)
+        out.append(line.encode("utf-8"))
 
     if not replaced:
         raise ForkRefused(f"{task_toml} has no [task] name to rewrite")
-    task_toml.write_text("".join(out), encoding="utf-8")
+    task_toml.write_bytes(b"".join(out))
+
+    try:
+        parsed = tomllib.loads(task_toml.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError as exc:
+        task_toml.write_bytes(original)
+        raise ForkRefused(
+            f"rewriting [task] name produced invalid TOML: {exc}"
+        ) from exc
+    landed = parsed.get("task") or {}
+    if landed.get("name") != qualified_name:
+        task_toml.write_bytes(original)
+        raise ForkRefused(
+            f"[task] name reads {landed.get('name')!r} after the rewrite, not "
+            f"{qualified_name!r}; refusing to fork a task.toml this cannot edit"
+        )
 
 
 async def fork_task(
@@ -124,13 +169,40 @@ async def fork_task(
         raise ForkRefused(
             f"task {parent.task_id} has no archive_digest; there are no bytes to fork"
         )
-    if "/" in name:
-        raise ForkRefused(f"fork name {name!r} must not contain '/'; pass --org")
+    # Both halves, against the same conservative charset. Checking only `name`
+    # is not half a check, it is none: `org` is joined with a slash and
+    # `parse_bundle` splits on the *first* one, so a slash in `org` re-splits
+    # the identity and the fork lands under an org and a name nobody asked for.
+    resolved_org = org or parent.org
+    for label, value in (("org", resolved_org), ("name", name)):
+        if not _IDENTIFIER.match(value):
+            raise ForkRefused(
+                f"fork {label} {value!r} is not a valid identifier: letters, "
+                "digits, dot, dash and underscore, starting with a letter or digit"
+            )
 
-    qualified = f"{org or parent.org}/{name}"
+    qualified = f"{resolved_org}/{name}"
     if qualified == parent.qualified_name:
         raise ForkRefused(
             f"fork would reuse the parent's name {qualified}; a fork needs its own"
+        )
+
+    # **A fork never lands as version N+1 of somebody else's task.** Without
+    # this, `ingest_bundle` derives the next version under (org, name) and
+    # supersedes whatever held it -- and because the default catalog read
+    # filters on `superseded_by_task_id IS NULL`, forking into an occupied name
+    # would make the incumbent disappear for everyone while the replacement is
+    # private and visible only to the forker. Refused rather than versioned:
+    # a fork is a new thing, and new versions of an existing task arrive by
+    # re-ingesting it.
+    occupied = await session.scalar(
+        sa.select(Task.task_id)
+        .where(Task.org == resolved_org, Task.name == name)
+        .limit(1)
+    )
+    if occupied is not None:
+        raise ForkRefused(
+            f"{qualified} already exists ({occupied}); pick a name nothing holds"
         )
 
     source = await materialise_bundle(storage, parent.archive_digest, bundle_root)
@@ -146,6 +218,20 @@ async def fork_task(
             layered=layered,
             forked_from_digest=parent.digest,
             provenance=parent.provenance,
+        )
+
+    # **A fork that resolved to an existing row is not a fork.**
+    # `ingest_bundle` returns early on a digest it already holds, before the
+    # INSERT that would have applied `forked_from_digest`, `provenance` and the
+    # privatising trigger. Fork bytes are a pure function of (parent bytes,
+    # qualified name), so a repeat of the same fork -- by anyone -- reproduces
+    # the digest and would otherwise hand the caller somebody else's row, with
+    # whatever visibility and owner it carries, logged as a successful fork.
+    if not result.created:
+        raise ForkRefused(
+            f"{qualified} already resolves to task {result.task.task_id} "
+            f"({result.digest}); its lineage and visibility are that row's, not "
+            "this fork's"
         )
 
     # Read the row back before handing it out. `Task.visibility` has a
