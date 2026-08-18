@@ -33,6 +33,7 @@ import os
 import shutil
 import signal
 import subprocess
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -69,21 +70,36 @@ class LocalHarborRunner:
     ) -> None:
         self._work_dir = Path(work_dir)
         self._work_dir.mkdir(parents=True, exist_ok=True)
-        # Resolve a command name once, from the platform-owned bootstrap PATH,
-        # before any job exists. The absolute target and frozen PATH prevent a
-        # later uploaded bundle or per-job value from selecting a different
-        # host executable. Harbor still needs PATH for trusted helpers such as
-        # docker, but that PATH is never contributor-controlled.
-        bootstrap_path = os.environ.get("PATH", os.defpath)
-        resolved_harbor = shutil.which(harbor_bin, path=bootstrap_path)
-        if resolved_harbor is None:
-            raise FileNotFoundError(
-                f"configured Harbor executable not found: {harbor_bin}"
-            )
-        self._harbor_bin = str(Path(resolved_harbor).resolve(strict=True))
-        self._bootstrap_env = {"PATH": bootstrap_path}
+        # Harbor is optional in the API/control-plane process. Resolve it on
+        # the first submission, then freeze both its real path and the
+        # platform-owned bootstrap PATH for every later job. The lock makes
+        # "once" true even when a worker submits concurrently on two threads.
+        self._configured_harbor_bin = harbor_bin
+        self._harbor_bin: str | None = None
+        self._bootstrap_env: dict[str, str] | None = None
+        self._runtime_lock = threading.Lock()
         self._environment = environment
         self._n_concurrent_trials = n_concurrent_trials
+
+    def _runtime(self) -> tuple[str, dict[str, str]]:
+        """Resolve and freeze the trusted Harbor bootstrap exactly once."""
+        if self._harbor_bin is None or self._bootstrap_env is None:
+            with self._runtime_lock:
+                if self._harbor_bin is None or self._bootstrap_env is None:
+                    bootstrap_path = os.environ.get("PATH", os.defpath)
+                    resolved = shutil.which(
+                        self._configured_harbor_bin, path=bootstrap_path
+                    )
+                    if resolved is None:
+                        raise FileNotFoundError(
+                            "configured Harbor executable not found: "
+                            f"{self._configured_harbor_bin}"
+                        )
+                    # Assign only after both values are complete. A failed
+                    # resolution leaves no half-initialized runtime to reuse.
+                    self._harbor_bin = str(Path(resolved).resolve(strict=True))
+                    self._bootstrap_env = {"PATH": bootstrap_path}
+        return self._harbor_bin, dict(self._bootstrap_env)
 
     # -- paths -----------------------------------------------------------
 
@@ -132,7 +148,7 @@ class LocalHarborRunner:
         goes last and its `unset` list runs after that, so a subscription run
         cannot carry an API key that some earlier layer set.
         """
-        env = dict(self._bootstrap_env)
+        _, env = self._runtime()
         refused = sorted(
             name
             for name, value in spec.extra_env.items()
@@ -224,6 +240,10 @@ class LocalHarborRunner:
             shutil.rmtree(secrets_dir)
 
     def _submit_sync(self, spec: JobSpec) -> RunHandle:
+        # Freeze the executable and bootstrap environment before reading any
+        # contributor-controlled job fields. Neither resolution input comes
+        # from `spec`, and later ambient PATH changes cannot alter this runner.
+        harbor_bin, _ = self._runtime()
         job_dir = self.job_dir(spec.job_id)
         job_dir.mkdir(parents=True, exist_ok=True)
         (job_dir / _CONFIG_FILE).write_text(
@@ -261,7 +281,7 @@ class LocalHarborRunner:
         # why the prompt, not the error, was the only gate here, and why
         # finding 10 in ticket 015 asks for an allowlist rather than a prompt.
         command = (
-            f"{_shell_quote(self._harbor_bin)} run "
+            f"{_shell_quote(harbor_bin)} run "
             f"-c {_shell_quote(_CONFIG_FILE)} "
             f"--env {_shell_quote(spec.environment or self._environment)} "
             f"--yes "

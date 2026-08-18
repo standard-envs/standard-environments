@@ -56,6 +56,20 @@ def test_satisfies_the_port(tmp_path: Path) -> None:
     assert isinstance(LocalHarborRunner(tmp_path), JobRunner)
 
 
+async def test_harbor_resolution_is_deferred_until_first_submit(
+    tmp_path: Path,
+) -> None:
+    harbor = tmp_path / "installed-after-api-startup" / "harbor"
+    runner = LocalHarborRunner(tmp_path / "runs", harbor_bin=str(harbor))
+    harbor.parent.mkdir()
+    harbor.write_text("#!/bin/sh\nexit 0\n")
+    harbor.chmod(0o755)
+
+    handle = await _await_terminal(runner, await runner.submit(_spec()))
+
+    assert handle.status is RunStatus.SUCCEEDED
+
+
 async def test_submit_writes_a_config_harbor_can_read(tmp_path: Path) -> None:
     runner = LocalHarborRunner(tmp_path, harbor_bin="true")
     spec = _spec()
@@ -372,7 +386,7 @@ def test_extra_env_refuses_every_non_selector_name(tmp_path: Path, name: str) ->
     assert value not in str(excinfo.value)
 
 
-async def test_harbor_binary_and_bootstrap_path_are_pinned_before_submit(
+async def test_harbor_binary_and_bootstrap_path_are_pinned_after_first_submit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     trusted_dir = tmp_path / "trusted-bin"
@@ -383,21 +397,49 @@ async def test_harbor_binary_and_bootstrap_path_are_pinned_before_submit(
     hostile_marker = tmp_path / "hostile-ran"
     trusted = trusted_dir / "harbor"
     hostile = hostile_dir / "harbor"
-    trusted.write_text(f"#!/bin/sh\ntouch {trusted_marker}\n")
-    hostile.write_text(f"#!/bin/sh\ntouch {hostile_marker}\n")
+    trusted.write_text(f"#!/bin/sh\nprintf x >> {trusted_marker}\n")
+    hostile.write_text(f"#!/bin/sh\nprintf x >> {hostile_marker}\n")
     trusted.chmod(0o755)
     hostile.chmod(0o755)
 
     monkeypatch.setenv("PATH", f"{trusted_dir}:/usr/bin:/bin")
     runner = LocalHarborRunner(tmp_path / "runs", harbor_bin="harbor")
-    # Model a contributor-controlled bundle becoming predictable only after
-    # the long-lived worker has already resolved its trusted runtime.
+
+    first = await _await_terminal(runner, await runner.submit(_spec()))
+    # Model a contributor-controlled bundle becoming predictable after the
+    # first worker submission froze its trusted runtime.
     monkeypatch.setenv("PATH", str(hostile_dir))
+    second = await _await_terminal(runner, await runner.submit(_spec()))
 
-    handle = await _await_terminal(runner, await runner.submit(_spec()))
+    assert first.status is RunStatus.SUCCEEDED
+    assert second.status is RunStatus.SUCCEEDED
+    assert trusted_marker.read_text() == "xx"
+    assert not hostile_marker.exists()
 
-    assert handle.status is RunStatus.SUCCEEDED
-    assert trusted_marker.exists()
+
+async def test_first_submit_pins_the_real_target_not_a_retargetable_symlink(
+    tmp_path: Path,
+) -> None:
+    trusted_marker = tmp_path / "trusted-ran"
+    hostile_marker = tmp_path / "hostile-ran"
+    trusted = tmp_path / "trusted-harbor"
+    hostile = tmp_path / "hostile-harbor"
+    configured = tmp_path / "configured-harbor"
+    trusted.write_text(f"#!/bin/sh\nprintf x >> {trusted_marker}\n")
+    hostile.write_text(f"#!/bin/sh\nprintf x >> {hostile_marker}\n")
+    trusted.chmod(0o755)
+    hostile.chmod(0o755)
+    configured.symlink_to(trusted)
+    runner = LocalHarborRunner(tmp_path / "runs", harbor_bin=str(configured))
+
+    first = await _await_terminal(runner, await runner.submit(_spec()))
+    configured.unlink()
+    configured.symlink_to(hostile)
+    second = await _await_terminal(runner, await runner.submit(_spec()))
+
+    assert first.status is RunStatus.SUCCEEDED
+    assert second.status is RunStatus.SUCCEEDED
+    assert trusted_marker.read_text() == "xx"
     assert not hostile_marker.exists()
 
 
