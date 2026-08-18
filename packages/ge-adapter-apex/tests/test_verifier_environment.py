@@ -13,7 +13,7 @@ import pytest
 from harbor.utils.env import resolve_env_vars
 
 from ge_adapter_apex.adapter import AdapterConfig, ApexAdapter, WorldSource
-from ge_core.adapters.local_runner import LocalHarborRunner
+from ge_core.adapters.local_runner import LocalHarborRunner, UnsafeJobEnvironment
 from ge_core.models.job_env import JOB_ENV_SELECTOR_VALUES
 from ge_core.ports.runner import JobSpec
 
@@ -119,3 +119,41 @@ def test_rendered_verifier_transports_model_selector_to_pinned_rewardkit(
     assert os.environ["REWARDKIT_MODEL"] == selectors["REWARDKIT_MODEL"]
     assert os.environ["ANTHROPIC_API_KEY"] == ""
     assert os.environ["OPENAI_API_KEY"] == ""
+
+
+@pytest.mark.parametrize(
+    "selectors",
+    [
+        {"REWARDKIT_MODEL": "gpt-5.2"},
+        {
+            "REWARDKIT_JUDGE": "claude-code",
+            "REWARDKIT_MODEL": "gpt-5.2",
+        },
+    ],
+)
+def test_rendered_verifier_rejects_model_without_reviewed_codex_pairing(
+    tmp_path: Path, selectors: dict[str, str]
+) -> None:
+    task_dir = _render_apex_task(tmp_path)
+    task_config = tomllib.loads((task_dir / "task.toml").read_text())
+    verifier_env = task_config["verifier"]["env"]
+    assert {
+        name: verifier_env[name] for name in ("REWARDKIT_JUDGE", "REWARDKIT_MODEL")
+    } == {
+        "REWARDKIT_JUDGE": "${REWARDKIT_JUDGE:-}",
+        "REWARDKIT_MODEL": "${REWARDKIT_MODEL:-}",
+    }
+
+    runner = LocalHarborRunner(tmp_path / "runs", harbor_bin="true")
+    with pytest.raises(UnsafeJobEnvironment) as excinfo:
+        runner._child_env(
+            JobSpec(
+                job_id=uuid4(),
+                harbor_job_config={"agents": [{"name": "claude-code"}]},
+                extra_env=selectors,
+            )
+        )
+
+    error = str(excinfo.value)
+    assert "REWARDKIT_MODEL" in error
+    assert all(value not in error for value in selectors.values())

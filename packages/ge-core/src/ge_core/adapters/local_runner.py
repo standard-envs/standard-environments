@@ -41,7 +41,7 @@ from uuid import UUID
 
 import yaml
 
-from ge_core.models.job_env import is_approved_job_env_selector
+from ge_core.models.job_env import refused_job_env_selector_names
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
 
 _HANDLE_FILE = "handle.json"
@@ -149,11 +149,7 @@ class LocalHarborRunner:
         cannot carry an API key that some earlier layer set.
         """
         _, env = self._runtime()
-        refused = sorted(
-            name
-            for name, value in spec.extra_env.items()
-            if not is_approved_job_env_selector(name, value)
-        )
+        refused = sorted(refused_job_env_selector_names(spec.extra_env))
         if refused:
             names = ", ".join(refused)
             raise UnsafeJobEnvironment(

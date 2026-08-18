@@ -19,6 +19,7 @@ __all__ = [
     "JOB_ENV_SELECTOR_NAMES",
     "JOB_ENV_SELECTOR_VALUES",
     "is_approved_job_env_selector",
+    "refused_job_env_selector_names",
 ]
 
 
@@ -44,3 +45,26 @@ JOB_ENV_SELECTOR_NAMES: frozenset[str] = frozenset(JOB_ENV_SELECTOR_VALUES)
 def is_approved_job_env_selector(name: str, value: str) -> bool:
     """Whether ``name=value`` is an exact reviewed selector pair."""
     return value in JOB_ENV_SELECTOR_VALUES.get(name, ())
+
+
+def refused_job_env_selector_names(env: Mapping[str, str]) -> frozenset[str]:
+    """Return selector names that make the complete mapping unsafe.
+
+    Entry validation alone is insufficient: ``gpt-5.2`` is reviewed only for
+    RewardKit's Codex backend. A model override without that backend, or paired
+    with ``claude-code``, would reach a different command-line consumer than
+    the one exercised by the pinned transport test.
+
+    Only names are returned so callers can explain a refusal without echoing a
+    potentially secret value from the untrusted mapping.
+    """
+    refused = {
+        name
+        for name, value in env.items()
+        if not is_approved_job_env_selector(name, value)
+    }
+    if "REWARDKIT_MODEL" in env and env.get("REWARDKIT_JUDGE") != "codex":
+        refused.add("REWARDKIT_MODEL")
+        if "REWARDKIT_JUDGE" in env:
+            refused.add("REWARDKIT_JUDGE")
+    return frozenset(refused)

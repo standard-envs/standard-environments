@@ -35,6 +35,7 @@ from ge_core.models.job_env import (
     JOB_ENV_SELECTOR_NAMES,
     JOB_ENV_SELECTOR_VALUES,
     is_approved_job_env_selector,
+    refused_job_env_selector_names,
 )
 
 __all__ = ["JobEnvRefused", "build_job_env"]
@@ -60,8 +61,20 @@ def build_job_env(env: Mapping[str, str] | None) -> list[JobEnv]:
     asyncio -- so "validate, then construct" is the shape that is both correct
     and one round trip instead of three.
     """
+    selector_env = env or {}
+    refused = refused_job_env_selector_names(selector_env)
+    if refused and all(
+        is_approved_job_env_selector(name, value)
+        for name, value in selector_env.items()
+    ):
+        names = ", ".join(sorted(refused))
+        raise JobEnvRefused(
+            "job environment contains an unsupported selector combination: "
+            f"{names}; REWARDKIT_MODEL requires REWARDKIT_JUDGE=codex"
+        )
+
     rows: list[JobEnv] = []
-    for name, value in (env or {}).items():
+    for name, value in selector_env.items():
         if name not in JOB_ENV_SELECTOR_NAMES:
             raise JobEnvRefused(
                 f"{name} is not a supported non-secret job selector; allowed "

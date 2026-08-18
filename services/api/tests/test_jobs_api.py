@@ -125,6 +125,41 @@ async def test_explicit_non_secret_environment_is_preserved(
 
 
 @pytest.mark.parametrize(
+    "env",
+    [
+        {"REWARDKIT_MODEL": "gpt-5.2"},
+        {
+            "REWARDKIT_JUDGE": "claude-code",
+            "REWARDKIT_MODEL": "gpt-5.2",
+        },
+    ],
+)
+async def test_model_selector_requires_codex_before_any_environment_is_persisted(
+    client, api_app, session, users, task, tmp_path, env
+) -> None:
+    from ge_api.db.tables import JobEnv
+
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    count = sa.select(sa.func.count()).select_from(JobEnv)
+    before = await session.scalar(count)
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["nop"],
+            "env": env,
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert "REWARDKIT_MODEL" in response.json()["detail"]
+    assert all(value not in response.text for value in env.values())
+    assert await session.scalar(count) == before
+
+
+@pytest.mark.parametrize(
     ("name", "value"),
     [
         ("REWARDKIT_MODEL", "ghp_" + "c" * 36),

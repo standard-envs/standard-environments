@@ -405,6 +405,29 @@ def test_explicit_safe_job_env_still_reaches_harbor(tmp_path: Path) -> None:
     assert env["REWARDKIT_MODEL"] == "gpt-5.2"
 
 
+@pytest.mark.parametrize(
+    "extra_env",
+    [
+        {"REWARDKIT_MODEL": "gpt-5.2"},
+        {
+            "REWARDKIT_JUDGE": "claude-code",
+            "REWARDKIT_MODEL": "gpt-5.2",
+        },
+    ],
+)
+def test_model_selector_requires_the_reviewed_codex_pairing(
+    tmp_path: Path, extra_env: dict[str, str]
+) -> None:
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+
+    with pytest.raises(UnsafeJobEnvironment) as excinfo:
+        runner._child_env(_spec(extra_env=extra_env))
+
+    error = str(excinfo.value)
+    assert "REWARDKIT_MODEL" in error
+    assert all(value not in error for value in extra_env.values())
+
+
 def test_allowed_model_selector_is_consumed_by_pinned_rewardkit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
