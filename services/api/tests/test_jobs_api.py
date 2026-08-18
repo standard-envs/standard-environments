@@ -166,6 +166,8 @@ async def test_legacy_unapproved_environment_is_never_echoed_on_read(
 
     assert read_back.status_code == 200
     assert read_back.json()["env"] == {}
+    assert read_back.json()["refused_env_names"] == ["LEGACY_SELECTOR"]
+    assert read_back.json()["refused_env_count"] == 1
     assert opaque not in read_back.text
 
 
@@ -240,6 +242,10 @@ def test_openapi_selector_input_lists_only_complete_safe_variants(api_app) -> No
     }
     for name in variants:
         assert schemas[name]["additionalProperties"] is False
+
+    read_schema = schemas["JobSubmissionRead"]
+    assert read_schema["properties"]["refused_env_names"]["items"] == {"type": "string"}
+    assert read_schema["properties"]["refused_env_count"]["minimum"] == 0
 
 
 @pytest.mark.parametrize(

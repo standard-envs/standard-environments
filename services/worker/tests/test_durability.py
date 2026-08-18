@@ -32,7 +32,7 @@ import pytest
 import sqlalchemy as sa
 from harbor_fixtures import job_result, trial_result
 
-from ge_api.db.tables import Job, JobSubmission, Trial
+from ge_api.db.tables import Job, JobEnv, JobSubmission, Trial
 from ge_core.config import Settings
 from ge_core.models.credential import (
     CredentialKind,
@@ -303,6 +303,83 @@ async def test_missing_harbor_does_not_claim_and_recovers_after_install(
     assert job.status is RunStatus.RUNNING
     assert job.attempts == 1
     assert job.lease_token is not None
+
+
+async def test_runner_unavailable_warning_is_rate_limited_without_delaying_recovery(
+    session, users, runner, worker_settings, monkeypatch
+) -> None:
+    """Readiness is probed every poll, while an outage emits one bounded warning."""
+
+    class TemporarilyUnavailableRunner(FakeRunner):
+        def __init__(self) -> None:
+            super().__init__()
+            self.ready = False
+            self.readiness_checks = 0
+
+        async def ensure_ready(self) -> None:
+            self.readiness_checks += 1
+            if not self.ready:
+                raise FileNotFoundError("harbor is not installed")
+
+    unavailable = TemporarilyUnavailableRunner()
+    service = make_service(session, unavailable, worker_settings)
+    job = await service.submit(
+        session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
+    )
+
+    warnings: list[tuple[str, object]] = []
+    monkeypatch.setattr(
+        "ge_worker.service.logger.warning",
+        lambda message, value: warnings.append((message, value)),
+    )
+    assert await service.claim_and_launch(session) is None
+    assert await service.claim_and_launch(session) is None
+    assert await service.claim_and_launch(session) is None
+
+    assert unavailable.readiness_checks == 3
+    assert len(warnings) == 1
+    assert warnings[0][0] == "runner unavailable; leaving queue untouched: %s"
+    assert str(warnings[0][1]) == "harbor is not installed"
+    await session.refresh(job)
+    assert job.status is RunStatus.PENDING
+    assert job.attempts == 0
+
+    unavailable.ready = True
+    launched = await service.claim_and_launch(session)
+
+    assert launched is job
+    assert unavailable.readiness_checks == 4
+    assert job.status is RunStatus.RUNNING
+    assert job.attempts == 1
+
+
+async def test_legacy_invalid_selector_is_failed_before_claim_without_blocking_queue(
+    session, users, runner, worker_settings
+) -> None:
+    """A pre-allowlist row is terminally refused without spending an attempt."""
+    service = make_service(session, runner, worker_settings)
+    legacy = await service.submit(
+        session, {"jobs": [{"name": "acme/legacy"}]}, submitted_by="dev-contributor"
+    )
+    opaque = "legacy-value-that-must-never-reach-a-runner-or-diagnostic"
+    session.add(JobEnv(job_id=legacy.job_id, name="LEGACY_SELECTOR", value=opaque))
+    await session.flush()
+    current = await service.submit(
+        session, {"jobs": [{"name": "acme/current"}]}, submitted_by="dev-contributor"
+    )
+
+    launched = await service.claim_and_launch(session)
+
+    assert launched is current
+    await session.refresh(legacy)
+    assert legacy.status is RunStatus.FAILED
+    assert legacy.attempts == 0
+    assert legacy.started_at is None
+    assert legacy.finished_at is not None
+    assert legacy.lease_token is None
+    assert "LEGACY_SELECTOR" in legacy.last_error
+    assert opaque not in legacy.last_error
+    assert [spec.job_id for spec in runner.submissions] == [current.job_id]
 
 
 async def test_a_launch_that_keeps_failing_eventually_gives_up(

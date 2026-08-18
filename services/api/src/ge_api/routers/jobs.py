@@ -36,14 +36,19 @@ from ge_api.services.credentials import (
 )
 from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
 from ge_api.services.visibility import visible_to
-from ge_core.models.job_env import safe_job_env_selectors
+from ge_core.models.job_env import (
+    refused_job_env_selector_names,
+    safe_job_env_selectors,
+)
 from ge_core.ports.meter import SpendRefused
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
 
 def _read(job: JobSubmission) -> JobSubmissionRead:
-    selector_env = safe_job_env_selectors({row.name: row.value for row in job.env})
+    raw_env = {row.name: row.value for row in job.env}
+    selector_env = safe_job_env_selectors(raw_env)
+    refused_env_names = sorted(refused_job_env_selector_names(raw_env))
     return JobSubmissionRead(
         job_id=job.job_id,
         kind=job.kind,
@@ -51,6 +56,8 @@ def _read(job: JobSubmission) -> JobSubmissionRead:
         estimated_usd=job.estimated_usd,
         submitted_by=job.submitted_by,
         env=JobEnvSelectors.from_mapping(selector_env),
+        refused_env_names=refused_env_names,
+        refused_env_count=len(refused_env_names),
         external_ref=job.external_ref,
         attempts=job.attempts,
         last_error=job.last_error,

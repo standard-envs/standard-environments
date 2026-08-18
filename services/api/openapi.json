@@ -1052,6 +1052,19 @@
             ],
             "title": "Last Error"
           },
+          "refused_env_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Refused Env Count",
+            "type": "integer"
+          },
+          "refused_env_names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Refused Env Names",
+            "type": "array"
+          },
           "started_at": {
             "anyOf": [
               {

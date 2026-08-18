@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -65,6 +66,8 @@ from ge_worker.settings import WorkerSettings
 
 logger = logging.getLogger(__name__)
 
+_RUNNER_UNAVAILABLE_WARNING_INTERVAL_SECONDS = 60.0
+
 
 @dataclass(slots=True)
 class PollOutcome:
@@ -88,6 +91,7 @@ class JobService:
         self._sessionmaker = sessionmaker
         self._services = services
         self._settings = settings
+        self._last_runner_unavailable_warning_at: float | None = None
 
     # -- submit ----------------------------------------------------------
 
@@ -141,8 +145,22 @@ class JobService:
                 # Runtime availability is a worker property, not a job failure.
                 # Claiming before this check would consume attempts across the
                 # entire durable queue during an installation or rollout gap.
-                logger.warning("runner unavailable; leaving queue untouched: %s", exc)
+                now = time.monotonic()
+                last_warning = self._last_runner_unavailable_warning_at
+                if (
+                    last_warning is None
+                    or now - last_warning
+                    >= _RUNNER_UNAVAILABLE_WARNING_INTERVAL_SECONDS
+                ):
+                    logger.warning(
+                        "runner unavailable; leaving queue untouched: %s", exc
+                    )
+                    self._last_runner_unavailable_warning_at = now
                 return None
+            else:
+                # A later outage deserves an immediate first warning rather
+                # than inheriting the previous outage's suppression window.
+                self._last_runner_unavailable_warning_at = None
 
         job = await store.claim(
             session,

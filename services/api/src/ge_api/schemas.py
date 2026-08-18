@@ -301,6 +301,11 @@ class JobSubmissionRead(BaseModel):
     estimated_usd: float | None = None
     submitted_by: str | None = None
     env: JobEnvSelectors = Field(default_factory=JobEnvSelectors)
+    #: Historical/raw-insert rows may predate the exact selector registry.
+    #: Values remain hidden because this channel may have been abused to store
+    #: credentials; names and count are enough to repair or re-submit the job.
+    refused_env_names: list[str] = Field(default_factory=list)
+    refused_env_count: int = Field(default=0, ge=0)
     #: Populated once the worker has launched Harbor: a pid locally, a GKE job
     #: name in cloud. Its presence is what distinguishes "queued" from
     #: "running somewhere we can find again".
