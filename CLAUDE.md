@@ -60,3 +60,41 @@ Backlog and state: `.notes/tickets/`, with `PROGRESS.md` as the source of truth.
 
     Corollary: **before attributing a red test to a specific change, re-run it in isolation.**
     A single failure in a shared checkout is not evidence about any particular file.
+
+## The principal's standing intuitions
+
+Not rulings (those are SPEC §11 R1-R32) — the reasoning behind them, recorded because agents
+inherit files rather than conversations. When a decision is not covered by a ruling, decide the
+way these decide.
+
+1. **Duplication is a defect, not a cost of doing business.** 11 GB became 116 GB and the
+   response was not "buy disk", it was "find the concept we removed". Removing worlds took away
+   what expressed the sharing; layers put it back at the storage tier. When a number looks
+   absurd, the design is usually wrong, not the number.
+
+2. **Measure before believing, and prefer two methods that share no code.** Three independent
+   measurements agreeing (inode analysis, a live store run, and the predicted floor) is worth
+   more than one precise one. A 30-task extrapolation was wrong by 2.4x; the full run was not.
+
+3. **Pin everything exactly.** A range is a standing invitation to a hijacked patch release and
+   a silent behaviour change. `==` or nothing.
+
+4. **Default to the backwards-compatible, narrowest, safest value.** New controls ship hidden.
+   Components stay private until published AND reviewed — both, never either. A raw INSERT that
+   bypasses the app can only ever under-share.
+
+5. **Build the switch, not the migration.** Anything that must change later should change by
+   flipping one thing that something else already has to flip. Deriving private-by-default from
+   `identity.backend` beat a parallel flag, because the flag can be forgotten and the backend
+   cannot.
+
+6. **Logical order, no rush.** Merge when the last agent is standing. Ingest once against the
+   final schema rather than twice against a moving one.
+
+7. **Never fake a result.** If a step needs a paid credential and there is none, mark it, skip
+   it, and say so. A green run that quietly stubbed the expensive half is worse than a gap,
+   because it certifies something nobody checked.
+
+8. **An acceptance number is a design decision wearing a number's clothing.** 005's "under 5 GB"
+   was below the physical floor and silently mandated the design its own prose argued against.
+   If a target cannot be met by a perfect implementation, the target is the bug.
