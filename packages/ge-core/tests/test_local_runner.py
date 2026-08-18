@@ -221,6 +221,74 @@ async def test_failed_supervisor_spawn_removes_role_channel_material(
     assert secret not in (job_dir / "job.yaml").read_text()
 
 
+async def test_sigkilled_supervisor_channels_are_replaced_on_the_first_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An orphaned fixed-name channel must not consume a launch attempt.
+
+    The queue serializes submissions for a job, but a hard-killed supervisor
+    can leave its owner-only channels behind before consuming them. A live
+    supervisor must retain those files; once that exact process is dead, the
+    first retry must remove the orphan without reading or reporting its secret.
+    """
+    harbor = _write_success_harbor(tmp_path / "harbor")
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin=str(harbor))
+    secret = '{"auth_mode":"chatgpt","tokens":{"refresh_token":"orphan-secret"}}'
+    spec = _spec(
+        judge_credential=env_for(
+            CredentialProvider.OPENAI,
+            CredentialKind.OAUTH_SUBSCRIPTION,
+            secret,
+        )
+    )
+    real_popen = subprocess.Popen
+    supervisors: list[subprocess.Popen[bytes]] = []
+    launch_commands: list[list[str]] = []
+
+    def hold_first_supervisor(
+        command: list[str], *args: object, **kwargs: object
+    ) -> subprocess.Popen[bytes]:
+        launch_commands.append(command)
+        if len(launch_commands) == 1:
+            process = real_popen(
+                [sys.executable, "-c", "import time; time.sleep(30)"],
+                *args,
+                **kwargs,
+            )
+            supervisors.append(process)
+            return process
+        return real_popen(command, *args, **kwargs)
+
+    monkeypatch.setattr(
+        "ge_core.adapters.local_runner.subprocess.Popen", hold_first_supervisor
+    )
+    first = await runner.submit(spec)
+    channel = runner.job_dir(spec.job_id) / "secrets" / "verifier-channel.json"
+    assert channel.exists()
+
+    with pytest.raises(RuntimeError, match="already has a live Harbor supervisor"):
+        await runner.submit(spec)
+    assert channel.exists()
+
+    process = supervisors[0]
+    os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+    process.wait(timeout=5)
+
+    retried = await _await_terminal(runner, await runner.submit(spec))
+
+    assert first.external_ref == str(process.pid)
+    assert retried.status is RunStatus.SUCCEEDED
+    assert len(launch_commands) == 2
+    assert not channel.exists()
+    persisted = "\n".join(
+        path.read_text(errors="replace")
+        for path in runner.job_dir(spec.job_id).rglob("*")
+        if path.is_file()
+    )
+    assert secret not in persisted
+    assert "FileExistsError" not in persisted
+
+
 async def test_the_run_is_non_interactive(tmp_path: Path) -> None:
     """A queued job has nobody to answer Harbor's env-access prompt.
 

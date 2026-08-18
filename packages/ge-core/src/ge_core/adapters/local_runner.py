@@ -38,7 +38,7 @@ import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import yaml
 
@@ -298,12 +298,62 @@ class LocalHarborRunner:
         with contextlib.suppress(OSError):
             shutil.rmtree(secrets_dir)
 
+    def _discard_orphaned_secrets_before_submit(self, job_id: UUID) -> None:
+        """Detach stale launch material without racing a live supervisor.
+
+        The durable queue serializes claims for one job, so a second submit is
+        a retry after the previous lease was reclaimed, never a concurrent
+        launch. A hard kill can nevertheless leave the fixed-name role channel
+        files behind before the supervisor consumes them. Their ``O_EXCL``
+        creation would then turn the first real retry into another failed
+        attempt.
+
+        Refuse if the persisted supervisor is still alive. Otherwise atomically
+        rename the exact job-local secrets directory before deleting it, so new
+        channels never overlap cleanup. Stale bytes are neither opened nor
+        included in an error.
+        """
+        secrets_dir = self.job_dir(job_id) / _SECRETS_SUBDIR
+        if not secrets_dir.exists() and not secrets_dir.is_symlink():
+            return
+
+        handle = self.read_handle(job_id)
+        if (
+            handle is not None
+            and handle.status is RunStatus.RUNNING
+            and handle.external_ref is not None
+        ):
+            try:
+                supervisor_pid = int(handle.external_ref)
+            except ValueError as exc:
+                raise RuntimeError(
+                    f"job {job_id} has an unreadable live supervisor reference"
+                ) from exc
+            if _pid_alive(supervisor_pid):
+                raise RuntimeError(f"job {job_id} already has a live Harbor supervisor")
+
+        orphan = secrets_dir.with_name(f".{_SECRETS_SUBDIR}.orphan-{uuid4().hex}")
+        os.replace(secrets_dir, orphan)
+        try:
+            if orphan.is_symlink() or not orphan.is_dir():
+                orphan.unlink()
+            else:
+                shutil.rmtree(orphan)
+        except BaseException:
+            # Preserve the original name when cleanup itself fails. The next
+            # retry can make the same safe decision instead of accumulating an
+            # untracked credential directory under a quarantine name.
+            with contextlib.suppress(OSError):
+                os.replace(orphan, secrets_dir)
+            raise
+
     def _submit_sync(self, spec: JobSpec) -> RunHandle:
         # Freeze the executable and bootstrap environment before reading any
         # contributor-controlled job fields. Neither resolution input comes
         # from `spec`, and later ambient PATH changes cannot alter this runner.
         harbor_bin, _ = self._runtime()
         job_dir = self.job_dir(spec.job_id)
+        self._discard_orphaned_secrets_before_submit(spec.job_id)
         job_dir.mkdir(parents=True, exist_ok=True)
         (job_dir / _CONFIG_FILE).write_text(
             yaml.safe_dump(self._render_config(spec), sort_keys=True)
