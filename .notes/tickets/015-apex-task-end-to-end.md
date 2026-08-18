@@ -341,6 +341,14 @@ did not cover this, because the isolated database is the thing that went stale.
 Now it does — the principal amended rules 2 and 10 after this was reported
 (`886603d`).
 
+It then bit twice more in the same session, because `20260818_0800_101_user_credentials`
+was edited **in place** after being applied: alembic never re-runs a revision it
+has stamped, so each edit left every already-migrated database silently missing
+whatever the edit added, and the symptom each time was a confident
+`UndefinedColumnError` naming a migration that is correct. `dropdb && createdb`
+is the fix; a follow-up revision rather than an in-place edit is the prevention.
+t014 hit the identical thing independently.
+
 After the rebuild, on the hardened tree: `make check` exits 0 —
 `All checks passed!`, **854 python passed / 8 deselected, 411 web passed**. The
 python suite was also run twice on its own, in random order and under
@@ -591,9 +599,11 @@ RuntimeError: Reward 'mean_score' failed: ...
 ```
 
 rewardkit's codex judge (`rewardkit/agents.py`, `ensure_installed`) branches on
-one variable:
+one variable. Quoted verbatim from the grader image, and fenced as `text` rather
+than `python` on purpose -- `ruff format` reflows python blocks in markdown, and
+a reformatted quote is no longer a quote:
 
-```python
+```text
 access_token = os.environ.get("CODEX_ACCESS_TOKEN")
 api_key = os.environ.get("OPENAI_API_KEY")
 if access_token and (not api_key or force_oauth()):
