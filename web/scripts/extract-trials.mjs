@@ -29,6 +29,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { redactSecrets } from "../src/lib/credential-patterns.mjs";
+
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const OUT_TRIALS = join(ROOT, "public", "trials");
 const OUT_MANIFEST = join(ROOT, "src", "data", "real", "manifest.json");
@@ -106,7 +108,20 @@ function main() {
   for (const jobDir of jobDirs) {
     console.log(`job ${basename(jobDir)}`);
     for (const record of collect(jobDir)) {
-      const json = JSON.stringify(record);
+      // Redact BEFORE measuring and writing, not at render time.
+      //
+      // The viewer masks credentials when it draws them, which is why its
+      // badge reads "credential in artifact" rather than "credential
+      // redacted" — an honest label for a view-only mask. But the file on
+      // disk was the raw trajectory, so `/trials/<id>.json` served the token
+      // verbatim to anyone who fetched it, and the reassuring badge sat above
+      // a leak. Masking here is what makes the stored artifact clean.
+      //
+      // Applied to the serialized JSON rather than walking the object: a
+      // token can appear in a tool argument, a result, an error message, or
+      // free text in a step, and a walker that misses one field is worse than
+      // a pass that cannot.
+      const json = redactSecrets(JSON.stringify(record));
       if (json.length > maxBytes) {
         console.log(
           `  - ${record.id} skipped: ${(json.length / 1024) | 0} KB > MAX_KB=${maxBytes / 1024}`,

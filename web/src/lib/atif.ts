@@ -152,37 +152,16 @@ export function isFailureContent(content: string): boolean {
  * short value: SPEC's own floor is ~8 characters and the shortest tail below
  * is 16.
  */
-export const CREDENTIAL_PATTERNS: readonly { name: string; pattern: RegExp }[] = [
-  { name: "anthropic", pattern: /\bsk-ant-[A-Za-z0-9_-]{16,}/g },
-  { name: "openai", pattern: /\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}/g },
-  { name: "github", pattern: /\bgh[pousr]_[A-Za-z0-9]{16,}/g },
-  { name: "aws-access-key", pattern: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g },
-  { name: "google", pattern: /\bAIza[0-9A-Za-z_-]{16,}/g },
-  { name: "slack", pattern: /\bxox[abprs]-[0-9A-Za-z-]{16,}/g },
-  { name: "jwt", pattern: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g },
-  // `Authorization: Bearer <opaque>` — the header form, whatever the vendor.
-  { name: "bearer", pattern: /\b[Bb]earer\s+[A-Za-z0-9._~+/-]{20,}={0,2}/g },
-  { name: "private-key", pattern: /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g },
-];
+export { CREDENTIAL_PATTERNS, redactSecrets } from "./credential-patterns.mjs";
 
-/**
- * Replace anything credential-shaped with a labelled marker.
- *
- * The marker names the kind rather than blanking the text, so a reader can
- * still tell *what* the agent used — which is exactly the diagnostic value —
- * without the value itself being on screen or in a screenshot.
- */
-export function redactSecrets(text: string): string {
-  let out = text;
-  for (const { name, pattern } of CREDENTIAL_PATTERNS) {
-    out = out.replace(pattern, `«redacted:${name}»`);
-  }
-  return out;
-}
+import {
+  CREDENTIAL_PATTERNS as PATTERNS,
+  redactSecrets,
+} from "./credential-patterns.mjs";
 
 /** True when redaction would change the text. For the "contains a credential" badge. */
 export function containsSecret(text: string): boolean {
-  return CREDENTIAL_PATTERNS.some(({ pattern }) => {
+  return PATTERNS.some(({ pattern }: { pattern: RegExp }) => {
     pattern.lastIndex = 0;
     return pattern.test(text);
   });
