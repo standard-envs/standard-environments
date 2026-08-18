@@ -29,7 +29,13 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import Base, Timestamp, created_at, digest_check, pg_enum
 from ge_core.models.review import ReviewState
-from ge_core.models.task import TaskProvenance
+from ge_core.models.task import (
+    GateError,
+    GateOutcome,
+    TaskProvenance,
+    TaskVisibility,
+    gate_outcome,
+)
 
 
 class Task(Base):
@@ -57,7 +63,21 @@ class Task(Base):
         digest_check("digest"),
         digest_check("archive_digest"),
         sa.CheckConstraint("version >= 1", name="version_positive"),
+        digest_check("forked_from_digest"),
         sa.Index("ix_tasks_domain_state", "domain", "state"),
+        # Every read path filters on visibility, and most of them filter on it
+        # together with the owner -- "mine, or public, or shared with me". A
+        # composite in that order serves both halves of the predicate from one
+        # index.
+        sa.Index("ix_tasks_visibility_contributor_id", "visibility", "contributor_id"),
+        # Partial: lineage is queried as "show me the forks of X", and forks
+        # will be a small minority of rows for a long time. Indexing 480
+        # mostly-NULL values is paying for rows the query can never match.
+        sa.Index(
+            "ix_tasks_forked_from_digest",
+            "forked_from_digest",
+            postgresql_where=sa.text("forked_from_digest IS NOT NULL"),
+        ),
         # GIN indexes: tag and app filters are the catalog's main query shape,
         # and array containment without one degrades to a sequential scan.
         sa.Index("ix_tasks_tags", "tags", postgresql_using="gin"),
@@ -104,12 +124,47 @@ class Task(Base):
         server_default=TaskProvenance.CONTRIBUTED.value,
         index=True,
     )
+    #: Who may read this version (D17, R1) -- a third axis, orthogonal to both
+    #: `state` and `provenance`.
+    #:
+    #: Server-defaulted to `private`, which is the whole ruling in one word: an
+    #: INSERT that forgets the column produces a task nobody but its author can
+    #: see. The rule it replaces derived visibility from `state`, so publishing
+    #: was a side effect of being reviewed and a contributor never chose it.
+    #:
+    #: Reads are filtered by `ge_api.services.visibility.visible_to`, in the
+    #: query rather than in a route, so a new read path that forgets the filter
+    #: returns nothing rather than everything. Writes into the three
+    #: curation-only values are refused by `TASK_VISIBILITY_TRIGGER`.
+    visibility: Mapped[TaskVisibility] = mapped_column(
+        pg_enum(TaskVisibility, "task_visibility"),
+        nullable=False,
+        default=TaskVisibility.PRIVATE,
+        server_default=TaskVisibility.PRIVATE.value,
+        index=True,
+    )
     contributor_id: Mapped[str] = mapped_column(
         sa.Text,
         sa.ForeignKey("users.user_id", ondelete="RESTRICT"),
         nullable=False,
         index=True,
     )
+    #: The `digest` of the version this one was forked from (SPEC 8.4g).
+    #:
+    #: A digest and not a `task_id` FK, for two reasons the spec is explicit
+    #: about. Diagnostics join parent to fork by digest, so storing the id
+    #: would mean a join through this table to get back to the value every
+    #: consumer actually wants. And a fork must never be confusable with the
+    #: parent version it came from -- an FK invites `ON DELETE` semantics that
+    #: would either cascade a fork away with its parent or make the parent
+    #: undeletable, and neither is a rule anyone asked for.
+    #:
+    #: Nullable, and null is the overwhelming majority: only forks carry it.
+    #: The invariant that a fork *starts* `private` regardless of what its
+    #: parent was is enforced at INSERT by `TASK_VISIBILITY_TRIGGER` rather
+    #: than by a CHECK, because a CHECK would constrain the row forever and a
+    #: fork must remain shareable later.
+    forked_from_digest: Mapped[str | None] = mapped_column(sa.Text)
 
     # --- promoted search metadata (queried, not merely displayed) ---------
     title: Mapped[str] = mapped_column(sa.Text, nullable=False)
@@ -185,6 +240,90 @@ class Task(Base):
 #: assert the behaviour (an INSERT raises) rather than the text.
 LISTING_PROVENANCE_TRIGGER = "trg_listings_sellable_provenance"
 
+#: Name of the trigger that makes D17's ladder a guarantee rather than a habit.
+#:
+#: It does two jobs, both of them about what may *exist* in the table rather
+#: than what a route may do -- the same argument that put
+#: `LISTING_PROVENANCE_TRIGGER` and the ledger's append-only rule in the
+#: database.
+#:
+#: On INSERT it derives the initial value, so no write path has to remember it:
+#: a `benchmark_reference` row lands `benchmark` (R25 -- the imported corpus is
+#: public and clonable, which is what makes it a teaching surface), and a row
+#: carrying `forked_from_digest` lands `private` whatever its parent was
+#: (SPEC 8.4g). The fork clause runs second and therefore wins, which is the
+#: right precedence: forking a public benchmark task must not publish the fork.
+#:
+#: On UPDATE it refuses to *move* a task into `benchmark`, `listed`, or
+#: `rfq_submitted` unless the thing those values record actually happened --
+#: curation, an accepted review, or a real `rfq_submissions` row. That is the
+#: half a route-level check cannot deliver: the moment a second write path
+#: appears -- a CLI, a fixture, a bulk importer, an admin backfill -- a
+#: route-level check is enforcing the rule for one caller out of five.
+#:
+#: DDL lives in the migration, for the reason given on
+#: `LEDGER_APPEND_ONLY_TRIGGER`: a migration is a historical record, and the
+#: tests assert the behaviour (an UPDATE raises) rather than the text.
+TASK_VISIBILITY_TRIGGER = "trg_tasks_visibility"
+
+
+class TaskShare(Base):
+    """One user's access to one task version (D17, category B).
+
+    Normalized with real foreign keys, because it is exactly the kind of table
+    that a `shared_with` jsonb array on `tasks` would have replaced -- and then
+    the first "which tasks am I shared on" query would have been a sequential
+    scan with a containment operator, and the first revoked user would have
+    been a read-modify-write race.
+
+    **Editability is `can_edit` on this row, not a second enum value.**
+    `TaskVisibility.COLLABORATIVE` says the task has collaborators; this column
+    says which of them may write. Modelling "may edit" twice -- once as a
+    visibility value, once per share -- guarantees the two disagree the first
+    time someone is downgraded from editor to reader.
+
+    **Shares key on `task_id`, and `task_id` is a version.** `tasks` is one row
+    per version and editing writes a new row, so a share granted on version 3
+    does not carry to version 4: the new version is a different `task_id` and
+    inherits no rows here. That is a real consequence and it is asserted
+    explicitly by `test_share_does_not_survive_a_new_version` rather than left
+    to be discovered by the first contributor whose collaborator silently lost
+    access on save. The alternative -- keying on `(org, name)` -- buys share
+    durability at the price of having no foreign key at all, and an
+    unreferential share row pointing at a task that no longer exists is a
+    worse failure than a share that has to be re-granted. If the durability is
+    judged more important later, it is a change to the share *service*
+    (follow `superseded_by_task_id` forward on grant), not to this schema.
+    """
+
+    __tablename__ = "task_shares"
+
+    task_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("tasks.task_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    user_id: Mapped[str] = mapped_column(
+        sa.Text,
+        sa.ForeignKey("users.user_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    #: `true` is the `collaborative` rung of the ladder, `false` the `shared`
+    #: one. Defaulted false at the server: a grant that forgets the column
+    #: hands out read access, never write.
+    can_edit: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.false()
+    )
+    #: RESTRICT rather than CASCADE: deleting the granting user must not
+    #: silently revoke access their collaborators are still relying on. Who
+    #: granted what is also the only audit trail this table has.
+    granted_by: Mapped[str] = mapped_column(
+        sa.Text,
+        sa.ForeignKey("users.user_id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    granted_at: Mapped[datetime] = created_at()
+
 
 class ValidityGateResult(Base):
     """The SPEC 3.4 gate, recorded per task version.
@@ -201,10 +340,30 @@ class ValidityGateResult(Base):
     The nop/oracle pair is the load-bearing half: a task where a do-nothing
     agent scores above zero measures nothing, and one where the oracle scores
     below one cannot be solved. rl-studio had no equivalent check at all.
+
+    A reward alone cannot express the third thing that pair can do, which is
+    fail to produce an answer. An exception means no reward file was written, so
+    the trial is **void, not failed** (SPEC 5.3a, R9) -- and once a number lands
+    in `nop_reward`, "scored 0.0" and "voided" are the same row forever. The
+    exception counts and `gate_error` are what keep them apart; `outcome` names
+    the result for callers so the API, the CLI, and the web client do not each
+    re-derive it.
     """
 
     __tablename__ = "validity_gate_results"
-    __table_args__ = (digest_check("digest"),)
+    __table_args__ = (
+        digest_check("digest"),
+        sa.CheckConstraint("nop_exceptions >= 0", name="nop_exceptions_non_negative"),
+        sa.CheckConstraint(
+            "oracle_exceptions >= 0", name="oracle_exceptions_non_negative"
+        ),
+        # Detail without a code would be free text wearing a taxonomy's clothes:
+        # unqueryable, and invisible to anything counting voids by cause.
+        sa.CheckConstraint(
+            "gate_error IS NOT NULL OR gate_error_detail IS NULL",
+            name="gate_error_detail_requires_code",
+        ),
+    )
 
     task_id: Mapped[UUID] = mapped_column(
         sa.Uuid,
@@ -225,6 +384,29 @@ class ValidityGateResult(Base):
         sa.Boolean, nullable=False, server_default=sa.false()
     )
     quality_check_notes: Mapped[str | None] = mapped_column(sa.Text)
+
+    #: Exceptions Harbor reported on each rung. The spike measured "Exceptions
+    #: 0" beside oracle 1.000 and nop 0.000 (SPEC 5.3a), and that third number
+    #: is the one without which a void is indistinguishable from a zero: a
+    #: trial that threw wrote no reward file at all, so it is void, not failed
+    #: (R9). NULL means the runner has not said; 0 means it ran and threw
+    #: nothing. `_write_gate` writes NULL deliberately.
+    nop_exceptions: Mapped[int | None] = mapped_column(sa.Integer)
+    oracle_exceptions: Mapped[int | None] = mapped_column(sa.Integer)
+    #: A harness-level failure that produced no trial at all, as a code rather
+    #: than a message. An enum because "how many tasks voided, and on what" has
+    #: to be a query -- a `LIKE '%image%'` over free text stops being true the
+    #: first time someone rewords an exception, and SPEC 8.4d requires voids to
+    #: be excluded from metrics, which means counted. NULL means the harness did
+    #: not fail; it must never come to mean "we do not know".
+    gate_error: Mapped[GateError | None] = mapped_column(
+        pg_enum(GateError, "gate_error")
+    )
+    #: The message behind the code, for a human reading one row. Text, not
+    #: jsonb: `validity_gate_results` is a category-B table and
+    #: `test_category_b_tables_have_no_jsonb` is what keeps it that way.
+    gate_error_detail: Mapped[str | None] = mapped_column(sa.Text)
+
     #: NULL until the gate has actually been run against the bundle. A gate that
     #: has never run and a gate that failed are different things, and the review
     #: queue needs to tell them apart.
@@ -236,13 +418,50 @@ class ValidityGateResult(Base):
     #: `None == 0.0` is False, and the two must agree -- a task the database
     #: calls "unknown" and `ge_core` calls "failed" is a task that gets reviewed
     #: by whichever one the caller happened to ask.
+    #:
+    #: The same reasoning extends to the two exception counts, which is why they
+    #: are `COALESCE(..., 0) = 0` and not a bare `= 0`: NULL there means "the
+    #: runner has not said", and a gate that has not run already fails on
+    #: `nop_reward`. The COALESCE is a safety net, not the mechanism -- the
+    #: runner writes `0` explicitly when a rung ran and threw nothing.
+    #:
+    #: `gate_error IS NULL` is the third addition and it is redundant in every
+    #: row a correct runner can produce, because a harness failure leaves both
+    #: rewards NULL. It is stated anyway so that "void implies not passed" is an
+    #: invariant of the table rather than a property of the writer: a row can
+    #: never simultaneously claim it passed and that the gate could not answer.
     passed: Mapped[bool] = mapped_column(
         sa.Boolean,
         sa.Computed(
-            "COALESCE(nop_reward = 0.0, false) "
+            "gate_error IS NULL "
+            "AND COALESCE(nop_exceptions, 0) = 0 "
+            "AND COALESCE(oracle_exceptions, 0) = 0 "
+            "AND COALESCE(nop_reward = 0.0, false) "
             "AND COALESCE(oracle_reward = 1.0, false) "
             "AND canary_present AND schema_valid AND quality_check_passed",
             persisted=True,
         ),
         nullable=False,
     )
+
+    @property
+    def outcome(self) -> GateOutcome:
+        """This row's SPEC 8.4b meaning, from the shared vocabulary.
+
+        A thin delegation to `ge_core.models.task.gate_outcome` rather than a
+        second implementation. The CLI cannot import `ge_api`, so the function
+        has to live in `ge_core` regardless -- and once it does, deriving the
+        outcome a second time here is how the API and the CLI start disagreeing
+        about whether a void trial is a zero.
+        """
+        return gate_outcome(
+            checked_at=self.checked_at,
+            nop_reward=self.nop_reward,
+            oracle_reward=self.oracle_reward,
+            nop_exceptions=self.nop_exceptions,
+            oracle_exceptions=self.oracle_exceptions,
+            gate_error=self.gate_error,
+            canary_present=self.canary_present,
+            schema_valid=self.schema_valid,
+            quality_check_passed=self.quality_check_passed,
+        )

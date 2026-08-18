@@ -48,7 +48,14 @@ from ge_core.models.review import (
     Submission,
     can_transition,
 )
-from ge_core.models.task import TaskRecord, ValidityGateResult
+from ge_core.models.task import (
+    GateError,
+    GateOutcome,
+    TaskRecord,
+    ValidityGateResult,
+    gate_outcome,
+    gate_passed,
+)
 from ge_core.models.trial import TrialRecord, TrialReward
 from ge_core.models.user import (
     Capability,
@@ -72,6 +79,8 @@ __all__ = [
     "ContributorStatus",
     "CredentialRequirement",
     "Digest",
+    "GateError",
+    "GateOutcome",
     "GtGrade",
     "Identity",
     "LedgerEntry",
@@ -101,4 +110,6 @@ __all__ = [
     "ValidityGateResult",
     "VerificationStandard",
     "can_transition",
+    "gate_outcome",
+    "gate_passed",
 ]

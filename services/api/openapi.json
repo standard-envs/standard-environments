@@ -487,12 +487,13 @@
         "type": "object"
       },
       "ComponentKind": {
-        "description": "The four contributable component types (SPEC 8.4).",
+        "description": "The contributable component types (SPEC 8.4).",
         "enum": [
           "catalog_app",
           "reward_function",
           "harness",
-          "ui_module"
+          "ui_module",
+          "environment_image"
         ],
         "title": "ComponentKind",
         "type": "string"
@@ -692,6 +693,35 @@
         ],
         "title": "DecisionCreate",
         "type": "object"
+      },
+      "GateError": {
+        "description": "Why the validity gate produced no trial result at all.\n\nA taxonomy rather than free text because \"how many tasks voided, and on\nwhat\" is a question the authoring loop has to answer continuously (SPEC\n8.4b-i layer 2, 8.4d harness attribution). Free text answers it with a\n`LIKE '%image%'` that is wrong the first time someone rewords a message,\nand a void that cannot be counted cannot be excluded from metrics -- which\nis exactly what SPEC 8.4d requires of a harness-attributable failure.\n\nEvery member below is a failure mode the spec already observed or named;\nnone is invented. The catch-all exists so an unrecognised failure is\nrecorded honestly rather than forced into the nearest wrong bucket, and\n`gate_error_detail` carries the message the code cannot.",
+        "enum": [
+          "reward_file_missing",
+          "image_unresolvable",
+          "verifier_failed",
+          "artifact_missing",
+          "judge_unavailable",
+          "timeout",
+          "container_crashed",
+          "credentials_failed",
+          "harness_error"
+        ],
+        "title": "GateError",
+        "type": "string"
+      },
+      "GateOutcome": {
+        "description": "What a recorded gate row *means*, named once for every caller.\n\nSPEC 8.4b gives four meanings and R9 insists they stay distinct; a fifth,\n`NOT_RUN`, is the state every row is in before the gate has ever executed,\nand a sixth, `CHECKS_FAILED`, is the remainder (see `gate_outcome`).\n\nThe API, the CLI, and the web client all need this vocabulary. Deriving it\nthree times is how three surfaces end up disagreeing about whether a void\ntrial is a zero -- which is the confusion this whole ticket exists to end.",
+        "enum": [
+          "void",
+          "not_run",
+          "nop_positive",
+          "oracle_below_one",
+          "checks_failed",
+          "passing"
+        ],
+        "title": "GateOutcome",
+        "type": "string"
       },
       "HTTPValidationError": {
         "properties": {
@@ -2315,7 +2345,7 @@
         "type": "object"
       },
       "ValidityGateRead": {
-        "description": "The SPEC 3.4 gate as recorded.\n\n`nop_reward` and `oracle_reward` are nullable and that nullability is\nmeaningful: NULL means the check has not run, which is different from\nhaving run and failed. A client that renders them as 0 is wrong.",
+        "description": "The SPEC 3.4 gate as recorded.\n\n`nop_reward` and `oracle_reward` are nullable and that nullability is\nmeaningful: NULL means the check has not run, which is different from\nhaving run and failed. A client that renders them as 0 is wrong.\n\n`outcome` exists so no client has to work that out for itself. It is the\nserver's reading of the row in SPEC 8.4b's vocabulary, and it is the field a\nUI should branch on -- a void trial produced no reward file and must not be\ndrawn as a zero (R9). The raw columns stay on the wire because a diagnostic\nview legitimately wants them; `outcome` is what a badge renders.",
         "properties": {
           "canary_present": {
             "title": "Canary Present",
@@ -2337,6 +2367,38 @@
             "title": "Digest",
             "type": "string"
           },
+          "gate_error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GateError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gate_error_detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gate Error Detail"
+          },
+          "nop_exceptions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nop Exceptions"
+          },
           "nop_reward": {
             "anyOf": [
               {
@@ -2348,6 +2410,17 @@
             ],
             "title": "Nop Reward"
           },
+          "oracle_exceptions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oracle Exceptions"
+          },
           "oracle_reward": {
             "anyOf": [
               {
@@ -2358,6 +2431,9 @@
               }
             ],
             "title": "Oracle Reward"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/GateOutcome"
           },
           "passed": {
             "title": "Passed",
@@ -2393,12 +2469,17 @@
           "digest",
           "nop_reward",
           "oracle_reward",
+          "nop_exceptions",
+          "oracle_exceptions",
+          "gate_error",
+          "gate_error_detail",
           "canary_present",
           "schema_valid",
           "quality_check_passed",
           "quality_check_notes",
           "checked_at",
-          "passed"
+          "passed",
+          "outcome"
         ],
         "title": "ValidityGateRead",
         "type": "object"

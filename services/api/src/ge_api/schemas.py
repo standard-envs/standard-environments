@@ -26,7 +26,12 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ge_core.models.catalog import ComponentKind, McpTransport, SecurityReviewState
 from ge_core.models.review import ReviewDecision, ReviewState
-from ge_core.models.task import TaskProvenance
+from ge_core.models.task import (
+    GateError,
+    GateOutcome,
+    TaskProvenance,
+    TaskVisibility,
+)
 from ge_core.ports.identity import Capability, Role
 
 
@@ -88,7 +93,15 @@ class TaskRead(ORMModel):
     #: must not -- one field answers both, and hiding it would leave the
     #: frontend guessing from the contributor id.
     provenance: TaskProvenance
+    #: Who may read this version (D17, R1). Exposed because the author's own
+    #: task list has to show which of their drafts are still private, and
+    #: because a client that cannot see the value would have to infer it from
+    #: whether a request 404s.
+    visibility: TaskVisibility
     contributor_id: str
+    #: The digest this version was forked from (SPEC 8.4g), or null. A digest
+    #: rather than a task id: diagnostics join parent to fork by digest.
+    forked_from_digest: str | None
     title: str
     summary: str | None
     domain: str
@@ -113,18 +126,29 @@ class ValidityGateRead(ORMModel):
     `nop_reward` and `oracle_reward` are nullable and that nullability is
     meaningful: NULL means the check has not run, which is different from
     having run and failed. A client that renders them as 0 is wrong.
+
+    `outcome` exists so no client has to work that out for itself. It is the
+    server's reading of the row in SPEC 8.4b's vocabulary, and it is the field a
+    UI should branch on -- a void trial produced no reward file and must not be
+    drawn as a zero (R9). The raw columns stay on the wire because a diagnostic
+    view legitimately wants them; `outcome` is what a badge renders.
     """
 
     task_id: UUID
     digest: str
     nop_reward: float | None
     oracle_reward: float | None
+    nop_exceptions: int | None
+    oracle_exceptions: int | None
+    gate_error: GateError | None
+    gate_error_detail: str | None
     canary_present: bool
     schema_valid: bool
     quality_check_passed: bool
     quality_check_notes: str | None
     checked_at: datetime | None
     passed: bool
+    outcome: GateOutcome
 
 
 class TaskDetail(TaskRead):
@@ -135,6 +159,36 @@ class TaskDetail(TaskRead):
     #: through the storage port, never assembled from a bucket name, so the
     #: bucket can stop being public without touching this response.
     bundle_url: str | None = None
+
+
+class VisibilityUpdate(BaseModel):
+    """Move a task along D17's ladder.
+
+    Typed as the full `TaskVisibility` rather than a restricted subset so the
+    three curation-only values produce a *reasoned* 403 -- "that value records
+    an accepted review, not a preference" -- instead of an enum validation
+    error listing three values with no explanation of why they are missing.
+    """
+
+    visibility: TaskVisibility
+
+
+class ShareCreate(BaseModel):
+    """Grant one user access to one task version."""
+
+    user_id: str = Field(min_length=1)
+    #: `false` is the `shared` rung, `true` the `collaborative` one. Defaulted
+    #: to read-only: a grant that omits the field hands out reading, never
+    #: writing.
+    can_edit: bool = False
+
+
+class ShareRead(ORMModel):
+    task_id: UUID
+    user_id: str
+    can_edit: bool
+    granted_by: str
+    granted_at: datetime
 
 
 class BundleIngestResponse(BaseModel):

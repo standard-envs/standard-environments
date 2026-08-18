@@ -37,7 +37,7 @@ Order is dependency order. `003` is closed by the manifest refresh above.
 | 006 | full corpus ingest (480 rows) | TODO |
 | 007 | task visibility | TODO |
 | 008 | fork lineage | TODO |
-| 009 | void is not zero | TODO |
+| 009 | void is not zero | DONE (exceptions + `gate_error` taxonomy, 6-value read model; 591 tests) |
 | 010 | server-side validity gate | TODO |
 | 011 | CLI against real Harbor | TODO |
 | 012 | base image contract check | TODO |
