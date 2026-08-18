@@ -45,6 +45,11 @@ class CostRecord(BaseModel):
     cost_usd: float | None = None
     compute_seconds: float | None = None  # billed alongside model spend, SPEC 5.5
     litellm_key: str | None = None  # the virtual key this was attributed through
+    #: The vault credential that paid, when a BYO tier did (ticket 101). NULL
+    #: for platform-metered spend, which has no user credential. Present on the
+    #: port as well as the table because a port and a table that disagree about
+    #: a column produce a meter that silently drops the field on the way in.
+    credential_id: UUID | None = None
     recorded_at: datetime | None = None
 
 

@@ -1,0 +1,346 @@
+"""The secret store, the scrubber, and credential materialisation (ticket 101).
+
+Three units, one file, because they are one claim: a credential can be stored
+without ever being persisted in plaintext by us, masked out of artifacts
+without corrupting them, and turned into exactly the environment Harbor reads.
+Splitting them would hide that the middle one is what makes the first two safe.
+
+Nothing here asserts on a real credential. The values are synthetic strings
+shaped like the real ones, which is all the code under test can distinguish.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import stat
+from pathlib import Path
+
+import pytest
+
+from ge_core.adapters.local_secrets import LocalFileSecretStore
+from ge_core.models.credential import (
+    PROVIDER_ENV_SURFACE,
+    CredentialKind,
+    CredentialNotMaterialisable,
+    CredentialProvider,
+    credential_source_for,
+    env_for,
+)
+from ge_core.models.market import CredentialSource, is_delivery_eligible
+from ge_core.ports.secrets import SecretNotFound, SecretStore
+from ge_core.scrubber import (
+    MIN_CREDENTIAL_LENGTH,
+    CredentialTooShort,
+    Scrubber,
+    fingerprint,
+    hint,
+    scrub,
+)
+
+#: Shaped like `claude setup-token` output; not one.
+FAKE_ANTHROPIC_OAUTH = "sk-ant-oat01-" + "A9x_Kd3" * 8
+FAKE_ANTHROPIC_KEY = "sk-ant-api03-" + "Zq7Wm2p" * 8
+FAKE_OPENAI_KEY = "sk-proj-" + "Lb4Rt8v" * 7
+
+#: Shaped like `~/.codex/auth.json` with `auth_mode = "chatgpt"` -- the exact
+#: file this platform imports, with invented token values.
+FAKE_CODEX_AUTH_JSON = json.dumps(
+    {
+        "OPENAI_API_KEY": None,
+        "tokens": {
+            "id_token": "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJmYWtlIn0.c2lnbmF0dXJlXw",
+            "access_token": (
+                "eyJhbGciOiJSUzI1NiJ9.eyJzY29wZSI6ImZha2UifQ.c2lnbmF0dXJlLXR3bw"
+            ),
+            "refresh_token": "rt_" + "Qw8Ex2m" * 6,
+            "account_id": "00000000-0000-4000-8000-000000000000",
+        },
+        "auth_mode": "chatgpt",
+        "last_refresh": "2026-08-17T00:00:00Z",
+    }
+)
+
+
+# ── the store ──────────────────────────────────────────────────────────────
+
+
+def test_satisfies_the_port(tmp_path: Path) -> None:
+    assert isinstance(LocalFileSecretStore(tmp_path / "secrets"), SecretStore)
+
+
+async def test_put_then_get_round_trips(tmp_path: Path) -> None:
+    store = LocalFileSecretStore(tmp_path / "secrets")
+    ref = await store.put(FAKE_ANTHROPIC_KEY)
+    assert await store.get(ref) == FAKE_ANTHROPIC_KEY
+
+
+async def test_the_reference_leaks_nothing_about_the_secret(tmp_path: Path) -> None:
+    """A `secret_ref` is stored in Postgres and printed in errors.
+
+    Both of those are places the secret must not be, so the reference has to
+    be independent of it -- not a prefix, not a truncation, not a hash the
+    secret could be confirmed against by anyone holding a guess.
+    """
+    store = LocalFileSecretStore(tmp_path / "secrets")
+    ref = await store.put(FAKE_ANTHROPIC_KEY)
+
+    assert FAKE_ANTHROPIC_KEY not in ref
+    for window in range(6, 16):
+        assert FAKE_ANTHROPIC_KEY[:window] not in ref
+    # Two puts of the same secret produce different references: the reference
+    # is not derived from the content at all.
+    assert ref != await store.put(FAKE_ANTHROPIC_KEY)
+
+
+async def test_material_is_owner_only_on_disk(tmp_path: Path) -> None:
+    """0600 on the file and 0700 on the directory, whatever the umask.
+
+    `mkdir(mode=)` is masked by the umask, so this is the test that catches a
+    refactor to the obvious-looking one-liner.
+    """
+    root = tmp_path / "secrets"
+    store = LocalFileSecretStore(root)
+    ref = await store.put(FAKE_ANTHROPIC_KEY)
+
+    assert stat.S_IMODE(os.stat(root).st_mode) == 0o700
+    path = root / ref.removeprefix("file:")
+    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+
+
+async def test_delete_destroys_the_material_and_is_idempotent(tmp_path: Path) -> None:
+    """Revocation destroys the token; the row survives it.
+
+    A revoked credential that still resolves is a revocation nobody performed,
+    and the second delete has to succeed because revocation is retried.
+    """
+    store = LocalFileSecretStore(tmp_path / "secrets")
+    ref = await store.put(FAKE_ANTHROPIC_KEY)
+
+    await store.delete(ref)
+    with pytest.raises(SecretNotFound):
+        await store.get(ref)
+    await store.delete(ref)  # no raise
+
+
+async def test_a_traversal_reference_is_refused_not_sanitised(tmp_path: Path) -> None:
+    """`get("../../etc/passwd")` is an arbitrary-file-read if it reaches a join."""
+    store = LocalFileSecretStore(tmp_path / "secrets")
+    for bad in ("../../etc/passwd", "file:../nope", "", "file:not-hex", "/etc/passwd"):
+        with pytest.raises(SecretNotFound):
+            await store.get(bad)
+
+
+# ── the scrubber ───────────────────────────────────────────────────────────
+
+
+def test_a_short_value_cannot_be_registered() -> None:
+    """The SPEC 8.4j floor, at the only point where refusing is cheap."""
+    scrubber = Scrubber()
+    with pytest.raises(CredentialTooShort) as excinfo:
+        scrubber.register("1")
+    assert str(MIN_CREDENTIAL_LENGTH) in str(excinfo.value)
+
+
+def test_a_long_but_uniform_value_cannot_be_registered() -> None:
+    """`11111111` clears the length floor and would still wreck artifacts."""
+    with pytest.raises(CredentialTooShort):
+        Scrubber().register("11111111")
+
+
+def test_scrubbing_keys_on_shape_not_substring() -> None:
+    """The regression for the exact failure SPEC 8.4j documents.
+
+    Harbor's scrubber string-replaces sensitive values everywhere, so a
+    credential of `"1"` rewrites every digit in every artifact. Ours refuses
+    that credential and masks by shape, so an artifact carrying both a real
+    token and an innocent digit comes back with one masked and the other
+    intact.
+    """
+    artifact = (
+        '{"reward": 1.0, "n_attempts": 1, '
+        f'"env": {{"ANTHROPIC_API_KEY": "{FAKE_ANTHROPIC_KEY}"}}}}'
+    )
+    masked = scrub(artifact, [FAKE_ANTHROPIC_KEY])
+
+    assert FAKE_ANTHROPIC_KEY not in masked
+    assert "[redacted:anthropic-api-key]" in masked
+    # The digit survives, and so does everything it is part of.
+    assert '"reward": 1.0' in masked
+    assert '"n_attempts": 1' in masked
+
+
+def test_an_unregistered_token_is_still_masked() -> None:
+    """An agent that prints its own environment leaks a token we never stored."""
+    masked = scrub(f"env dump: OPENAI_API_KEY={FAKE_OPENAI_KEY}")
+    assert FAKE_OPENAI_KEY not in masked
+    assert "[redacted:openai-api-key]" in masked
+
+
+def test_oauth_jwts_inside_an_auth_blob_are_masked() -> None:
+    """The Codex blob's real payload is two JWTs; those are what leak."""
+    masked = scrub(FAKE_CODEX_AUTH_JSON, [FAKE_CODEX_AUTH_JSON])
+    assert "eyJhbGciOiJSUzI1NiJ9" not in masked
+    assert "[redacted:oauth-jwt]" in masked
+
+
+def test_the_most_specific_shape_wins() -> None:
+    """`sk-ant-oat01-...` is an OAuth token, not a generic Anthropic key."""
+    assert "[redacted:anthropic-oauth]" in scrub(FAKE_ANTHROPIC_OAUTH)
+
+
+def test_a_scrubber_masks_every_registered_secret() -> None:
+    scrubber = Scrubber([FAKE_ANTHROPIC_KEY, FAKE_OPENAI_KEY])
+    masked = scrubber(f"{FAKE_ANTHROPIC_KEY} and {FAKE_OPENAI_KEY}")
+    assert FAKE_ANTHROPIC_KEY not in masked
+    assert FAKE_OPENAI_KEY not in masked
+    assert len(scrubber) == 2
+
+
+def test_fingerprints_are_salted_stable_and_not_reversible() -> None:
+    salt = "test-salt"
+    printed = fingerprint(FAKE_ANTHROPIC_KEY, salt=salt)
+
+    assert printed == fingerprint(FAKE_ANTHROPIC_KEY, salt=salt)
+    assert printed != fingerprint(FAKE_ANTHROPIC_KEY, salt="other-salt")
+    assert printed != fingerprint(FAKE_OPENAI_KEY, salt=salt)
+    # Nothing of the secret survives into the fingerprint.
+    for window in range(4, 20):
+        assert FAKE_ANTHROPIC_KEY[:window] not in printed
+        assert FAKE_ANTHROPIC_KEY[-window:] not in printed
+
+
+def test_the_hint_is_recognisable_without_being_usable() -> None:
+    """OpenRouter-style: enough to pick a key out of three, not enough to use."""
+    shown = hint(FAKE_ANTHROPIC_KEY)
+    assert shown.startswith("sk-ant-")
+    assert shown.endswith(FAKE_ANTHROPIC_KEY[-4:])
+    assert len(shown) < 16
+    # A whole auth.json has no useful prefix to show, so it is named instead.
+    assert hint(FAKE_CODEX_AUTH_JSON) == "auth.json"
+
+
+# ── materialisation ────────────────────────────────────────────────────────
+
+
+def test_anthropic_oauth_forces_oauth_and_drops_the_api_key() -> None:
+    """R24's primary path, and the acceptance criterion in the ticket.
+
+    `CLAUDE_FORCE_OAUTH` is what makes Harbor's claude_code drop the API key
+    (claude_code.py:1588). Setting the token without it produces a run billed
+    to whatever key the shell happened to export.
+    """
+    material = env_for(
+        CredentialProvider.ANTHROPIC,
+        CredentialKind.OAUTH_SUBSCRIPTION,
+        FAKE_ANTHROPIC_OAUTH,
+    )
+
+    assert material.env["CLAUDE_CODE_OAUTH_TOKEN"] == FAKE_ANTHROPIC_OAUTH
+    assert material.env["CLAUDE_FORCE_OAUTH"] == "1"
+    assert "ANTHROPIC_API_KEY" in material.unset
+    assert material.source is CredentialSource.BYO_OAUTH
+
+
+def test_applying_a_credential_removes_an_inherited_api_key() -> None:
+    """The hazard is layer 1, not the caller: an exported key in the shell."""
+    inherited = {"PATH": "/usr/bin", "ANTHROPIC_API_KEY": "sk-ant-inherited-from-shell"}
+    material = env_for(
+        CredentialProvider.ANTHROPIC,
+        CredentialKind.OAUTH_SUBSCRIPTION,
+        FAKE_ANTHROPIC_OAUTH,
+    )
+
+    composed = material.apply(inherited)
+
+    assert "ANTHROPIC_API_KEY" not in composed
+    assert composed["CLAUDE_CODE_OAUTH_TOKEN"] == FAKE_ANTHROPIC_OAUTH
+    assert composed["PATH"] == "/usr/bin"  # untouched
+
+
+def test_codex_oauth_travels_in_every_encoding_its_consumers_read() -> None:
+    """The agent wants a file, the apex verifier wants it inline.
+
+    `CODEX_AUTH_JSON_B64` is declared in the corpus's own `[verifier.env]`, so
+    matching that name is a contract with tasks that already exist rather than
+    a naming preference.
+    """
+    material = env_for(
+        CredentialProvider.OPENAI,
+        CredentialKind.OAUTH_SUBSCRIPTION,
+        FAKE_CODEX_AUTH_JSON,
+    )
+
+    assert material.env["CODEX_AUTH_JSON"] == FAKE_CODEX_AUTH_JSON
+    decoded = base64.b64decode(material.env["CODEX_AUTH_JSON_B64"]).decode()
+    assert decoded == FAKE_CODEX_AUTH_JSON
+    assert material.env["CODEX_FORCE_AUTH_JSON"] == "1"
+    assert material.env["CODEX_ACCESS_TOKEN"].startswith("eyJ")
+    assert "OPENAI_API_KEY" in material.unset
+
+
+def test_an_unparseable_codex_blob_is_still_usable() -> None:
+    """Best-effort on the access token; refusing would reject a working file."""
+    material = env_for(
+        CredentialProvider.OPENAI, CredentialKind.OAUTH_SUBSCRIPTION, "x" * 40
+    )
+    assert "CODEX_ACCESS_TOKEN" not in material.env
+    assert material.env["CODEX_AUTH_JSON"] == "x" * 40
+
+
+def test_api_keys_map_to_their_provider_variables() -> None:
+    anthropic = env_for(
+        CredentialProvider.ANTHROPIC, CredentialKind.API_KEY, FAKE_ANTHROPIC_KEY
+    )
+    assert anthropic.env == {"ANTHROPIC_API_KEY": FAKE_ANTHROPIC_KEY}
+    assert anthropic.source is CredentialSource.BYO_API_KEY
+
+    openai = env_for(CredentialProvider.OPENAI, CredentialKind.API_KEY, FAKE_OPENAI_KEY)
+    assert openai.env == {"OPENAI_API_KEY": FAKE_OPENAI_KEY}
+
+    google = env_for(
+        CredentialProvider.GOOGLE, CredentialKind.API_KEY, "AIza" + "b" * 35
+    )
+    # Both names: the SDK generations split them and the apex verifier env
+    # declares both, so setting one is a coin flip.
+    assert set(google.env) == {"GOOGLE_API_KEY", "GEMINI_API_KEY"}
+
+
+def test_an_unresearched_pair_refuses_by_name() -> None:
+    """Gemini's subscription terms are unresearched (SPEC 5.3c).
+
+    Storing the assertion is fine; running on a guess about someone else's
+    licence is not. The refusal names the pair so 102 can render it as
+    `unknown` rather than as a mystery failure inside a container.
+    """
+    with pytest.raises(CredentialNotMaterialisable) as excinfo:
+        env_for(CredentialProvider.GOOGLE, CredentialKind.OAUTH_SUBSCRIPTION, "x" * 40)
+    assert "google/oauth_subscription" in str(excinfo.value)
+
+
+def test_every_variable_a_mapping_touches_is_declared() -> None:
+    """`PROVIDER_ENV_SURFACE` is what makes "no API key in the child env" checkable.
+
+    A mapping that reaches a variable outside the declared surface is a
+    variable no test asserts the absence of, which is how a credential leaks
+    into a run nobody expected it in.
+    """
+    for provider in CredentialProvider:
+        for kind in CredentialKind:
+            try:
+                material = env_for(provider, kind, "x" * 40)
+            except CredentialNotMaterialisable:
+                continue
+            assert set(material.env) <= PROVIDER_ENV_SURFACE
+            assert material.unset <= PROVIDER_ENV_SURFACE
+
+
+def test_every_byo_tier_is_ineligible_for_delivery() -> None:
+    """D14, stated as a test rather than as prose in two files.
+
+    If this ever goes green with a BYO tier eligible, the platform is selling
+    work produced on someone's personal subscription quota.
+    """
+    for kind in CredentialKind:
+        assert not is_delivery_eligible(credential_source_for(kind))

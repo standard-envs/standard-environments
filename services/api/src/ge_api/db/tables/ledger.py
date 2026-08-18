@@ -117,6 +117,25 @@ class CostAttribution(Base):
     #: The virtual key this was attributed through, which is what makes
     #: attribution accurate rather than estimated (D10).
     litellm_key: Mapped[str | None] = mapped_column(sa.Text)
+    #: Which vault credential paid, when a BYO tier did (ticket 101).
+    #:
+    #: NULL for a platform-metered run, which has no user credential -- so this
+    #: is not a substitute for `credential_source` and must not be read as one.
+    #: It exists because revocation is a timestamp rather than a delete
+    #: (`user_credentials`), and that decision is only worth anything if a past
+    #: trial can still be joined to the credential that produced it. Without
+    #: this column "how was this delivered trajectory produced?" has no query,
+    #: and the surviving row is just a row nobody deleted.
+    #:
+    #: `ON DELETE SET NULL` rather than RESTRICT: credentials cascade from
+    #: `users`, and a user erasure request must not be blocked by a cost row.
+    #: Losing the link degrades to `credential_source` alone, which still says
+    #: BYO and therefore still refuses delivery.
+    credential_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("user_credentials.credential_id", ondelete="SET NULL"),
+        index=True,
+    )
     #: Whose credential paid for the model spend (SPEC 5.3c, D14). NOT NULL
     #: with `unknown` as the default, because the default has to be the answer
     #: that refuses delivery: a writer that has not been taught to say must not

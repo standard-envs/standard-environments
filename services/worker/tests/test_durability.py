@@ -113,7 +113,9 @@ def runner() -> FakeRunner:
     return FakeRunner()
 
 
-def make_service(session, runner, worker_settings, *, meter=None) -> JobService:
+def make_service(
+    session, runner, worker_settings, *, meter=None, secrets=None
+) -> JobService:
     """A `JobService` bound to the test session.
 
     The sessionmaker is a stub returning the *same* session, so everything the
@@ -125,7 +127,12 @@ def make_service(session, runner, worker_settings, *, meter=None) -> JobService:
     # `replace` rather than a field-by-field `Services(...)`: the container gains
     # ports over time, and a literal constructor here goes red the day someone
     # adds one, for reasons that have nothing to do with durability.
-    services = replace(real, runner=runner, meter=meter or real.meter)
+    services = replace(
+        real,
+        runner=runner,
+        meter=meter or real.meter,
+        secrets=secrets or real.secrets,
+    )
 
     class _Sessionmaker:
         def __call__(self):
@@ -520,3 +527,111 @@ async def test_tick_drives_the_whole_loop(
     job = await session.scalar(sa.select(JobSubmission))
     assert job.status is RunStatus.SUCCEEDED
     assert await session.scalar(sa.select(sa.func.count()).select_from(Trial)) == 1
+
+
+# --------------------------------------------------------------------------
+# credential injection (ticket 101, SPEC 5.3c)
+# --------------------------------------------------------------------------
+
+
+async def test_agent_env_is_composed_from_the_users_credential(
+    session, users, runner, worker_settings, tmp_path, monkeypatch
+) -> None:
+    """A `claude-code` run on an OAuth credential carries no API key.
+
+    This is the whole vault, end to end, in one assertion: a row in
+    `user_credentials`, a `credential_id` on the queued job, resolution one
+    step before the subprocess, and an environment that matches what Harbor's
+    `claude_code` agent actually reads (`CLAUDE_FORCE_OAUTH` +
+    `CLAUDE_CODE_OAUTH_TOKEN`, api key dropped -- claude_code.py:1588).
+
+    The inherited `ANTHROPIC_API_KEY` is deliberate. A developer with one
+    exported is the realistic case, and before the credential got its own layer
+    in `_child_env` it would have won on dictionary order -- producing a run
+    billed to an API key while `credential_source` recorded `byo_oauth`.
+    """
+    from ge_api.services.credentials import register_credential
+    from ge_core.adapters.local_runner import LocalHarborRunner
+    from ge_core.adapters.local_secrets import LocalFileSecretStore
+    from ge_core.models.credential import CredentialKind, CredentialProvider
+    from ge_core.models.market import CredentialSource
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-api03-inherited-from-the-shell")
+    token = "sk-ant-oat01-" + "A9x_Kd3" * 8
+    store_ = LocalFileSecretStore(tmp_path / "secrets")
+    credential = await register_credential(
+        session,
+        store_,
+        user_id="dev-contributor",
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label="claude-code subscription",
+        secret=token,
+        salt="test-salt",
+    )
+
+    service = make_service(session, runner, worker_settings, secrets=store_)
+    job = await service.submit(
+        session,
+        {"jobs": [{"name": "acme/widget"}], "agents": [{"name": "claude-code"}]},
+        submitted_by="dev-contributor",
+    )
+    job.credential_id = credential.credential_id
+    await session.flush()
+
+    await service.claim_and_launch(session)
+
+    assert len(runner.submissions) == 1
+    spec = runner.submissions[0]
+    assert spec.credential_source is CredentialSource.BYO_OAUTH
+
+    env = LocalHarborRunner(tmp_path / "work", harbor_bin="true")._child_env(spec)
+    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == token
+    assert env["CLAUDE_FORCE_OAUTH"] == "1"
+    assert "ANTHROPIC_API_KEY" not in env
+
+
+async def test_an_unusable_credential_nacks_the_job_with_the_reason(
+    session, users, runner, worker_settings, tmp_path
+) -> None:
+    """A revoked credential fails the launch by name, not inside a container.
+
+    "credential unusable: ... was revoked at ..." is a sentence a contributor
+    can act on. An authentication error from a vendor CLI, buried in
+    `harbor.log`, is not.
+    """
+    from ge_api.services.credentials import register_credential, revoke_credential
+    from ge_core.adapters.local_secrets import LocalFileSecretStore
+    from ge_core.models.credential import CredentialKind, CredentialProvider
+
+    store_ = LocalFileSecretStore(tmp_path / "secrets")
+    credential = await register_credential(
+        session,
+        store_,
+        user_id="dev-contributor",
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label="claude-code subscription",
+        secret="sk-ant-oat01-" + "A9x_Kd3" * 8,
+        salt="test-salt",
+    )
+    await revoke_credential(
+        session,
+        store_,
+        credential_id=credential.credential_id,
+        user_id="dev-contributor",
+    )
+
+    service = make_service(session, runner, worker_settings, secrets=store_)
+    job = await service.submit(
+        session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
+    )
+    job.credential_id = credential.credential_id
+    await session.flush()
+
+    await service.claim_and_launch(session)
+
+    assert runner.submissions == []
+    await session.refresh(job)
+    assert "credential unusable" in (job.last_error or "")
+    assert "revoked" in (job.last_error or "")

@@ -17,6 +17,7 @@ from dataclasses import dataclass
 
 from ge_core.adapters.dev_identity import DevHeaderIdentity
 from ge_core.adapters.local_runner import LocalHarborRunner
+from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.adapters.memory_queue import InMemoryQueue
 from ge_core.adapters.noop_meter import NoopCostMeter
@@ -24,6 +25,7 @@ from ge_core.config import (
     IdentityBackend,
     MeterBackend,
     QueueBackend,
+    SecretsBackend,
     Settings,
     StorageBackend,
     get_settings,
@@ -32,6 +34,7 @@ from ge_core.ports.identity import IdentityProvider
 from ge_core.ports.meter import CostMeter
 from ge_core.ports.queue import JobQueue
 from ge_core.ports.runner import JobRunner
+from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage
 
 
@@ -85,6 +88,22 @@ def build_job_queue(settings: Settings) -> JobQueue:
             raise _not_built("queue", "GE_QUEUE__BACKEND", settings.queue.backend)
 
 
+def build_secret_store(settings: Settings) -> SecretStore:
+    """Where credential plaintext lives (SPEC 8.4j, R14).
+
+    The `kms` branch raises rather than falling back to files, for the reason
+    stated at the top of this module and with extra force here: a deployment
+    that asked for KMS and silently got a container's filesystem would write
+    every contributor's OAuth token to a disk that vanishes on the next deploy
+    -- and would look like it was working right up until it did.
+    """
+    match settings.secrets.backend:
+        case SecretsBackend.FILE:
+            return LocalFileSecretStore(settings.secrets_root)
+        case SecretsBackend.KMS:
+            raise _not_built("secrets", "GE_SECRETS__BACKEND", settings.secrets.backend)
+
+
 def build_cost_meter(settings: Settings) -> CostMeter:
     match settings.meter.backend:
         case MeterBackend.NOOP:
@@ -108,6 +127,7 @@ class Services:
     runner: JobRunner
     queue: JobQueue
     meter: CostMeter
+    secrets: SecretStore
 
 
 def build_services(settings: Settings | None = None) -> Services:
@@ -119,6 +139,7 @@ def build_services(settings: Settings | None = None) -> Services:
         runner=build_job_runner(resolved),
         queue=build_job_queue(resolved),
         meter=build_cost_meter(resolved),
+        secrets=build_secret_store(resolved),
     )
 
 
@@ -129,5 +150,6 @@ __all__ = [
     "build_job_queue",
     "build_job_runner",
     "build_object_storage",
+    "build_secret_store",
     "build_services",
 ]

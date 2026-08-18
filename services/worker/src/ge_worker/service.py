@@ -37,6 +37,12 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import JobSubmission
+from ge_api.services.credentials import (
+    CredentialForbidden,
+    CredentialNotFound,
+    CredentialUnusable,
+    resolve_for_run,
+)
 from ge_api.services.gate import (
     GATE_KIND,
     prepare_gate_run,
@@ -154,12 +160,40 @@ class JobService:
             )
             return job
 
+        # The credential is resolved *here*, one step before the subprocess --
+        # not at enqueue, where the plaintext would sit in a queue row for as
+        # long as the job waited. The vault is the only path to it: reading
+        # `~/.codex/auth.json` from the runner would ignore whose job this is
+        # and record provenance that is a guess (SPEC 5.3c, ticket 101).
+        credential = None
+        if job.credential_id is not None and job.submitted_by is not None:
+            try:
+                credential = await resolve_for_run(
+                    session,
+                    self._services.secrets,
+                    credential_id=job.credential_id,
+                    user_id=job.submitted_by,
+                )
+            except (CredentialUnusable, CredentialForbidden, CredentialNotFound) as exc:
+                # A nack rather than a crash, and the message is the reason:
+                # "expired", "revoked", "no verified mapping" are three
+                # different things a contributor fixes three different ways.
+                logger.warning("credential unusable for job %s: %s", job.job_id, exc)
+                await store.nack(
+                    session,
+                    job,
+                    error=f"credential unusable: {exc}",
+                    retry_in_seconds=self._settings.retry_backoff_seconds,
+                )
+                return job
+
         spec = JobSpec(
             job_id=job.job_id,
             harbor_job_config=job.harbor_job_config,
             environment=job.environment,
             submitted_by=job.submitted_by,
             litellm_key=job.litellm_key,
+            credential=credential,
         )
         try:
             handle = await self._services.runner.submit(spec)

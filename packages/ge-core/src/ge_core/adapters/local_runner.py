@@ -46,6 +46,7 @@ _CONFIG_FILE = "job.yaml"
 _EXIT_CODE_FILE = "exit_code"
 _LOG_FILE = "harbor.log"
 _JOBS_SUBDIR = "jobs"
+_SECRETS_SUBDIR = "secrets"
 
 
 class LocalHarborRunner:
@@ -84,7 +85,25 @@ class LocalHarborRunner:
             config.setdefault("n_concurrent_trials", self._n_concurrent_trials)
         return config
 
-    def _child_env(self, spec: JobSpec) -> dict[str, str]:
+    def _child_env(self, spec: JobSpec, job_dir: Path | None = None) -> dict[str, str]:
+        """The environment `harbor run` inherits, in four ordered layers.
+
+            1. our own environment  -- PATH, DOCKER_HOST, everything Harbor needs
+            2. spec.extra_env       -- per-job overrides the caller chose
+            3. spec.litellm_key     -- the platform virtual key (D10)
+            4. spec.credential      -- the submitter's BYO credential (5.3c)
+
+        **The order is the rule, not an accident of dict merging.** A BYO run
+        and a platform run can both reach this function with `OPENAI_API_KEY`
+        set from three different places, and whichever wins is the credential
+        the run is actually billed to -- while `credential_source` records what
+        we *intended*. So the credential goes last and its `unset` list runs
+        after that, which is what makes "a subscription run carries no API key"
+        a property of this function rather than a hope about the caller's
+        shell. Layer 1 in particular is a live hazard: a developer with
+        `ANTHROPIC_API_KEY` exported is one inherited variable away from
+        billing an API key while the run records `byo_oauth`.
+        """
         env = dict(os.environ)
         env.update(spec.extra_env)
         if spec.litellm_key:
@@ -93,7 +112,46 @@ class LocalHarborRunner:
             # estimated (SPEC 5.5).
             env["OPENAI_API_KEY"] = spec.litellm_key
             env["LITELLM_KEY"] = spec.litellm_key
+        if spec.credential is not None:
+            env = spec.credential.apply(env)
+            if job_dir is not None:
+                env = self._materialise_credential_files(env, job_dir)
         return env
+
+    def _materialise_credential_files(
+        self, env: dict[str, str], job_dir: Path
+    ) -> dict[str, str]:
+        """Write the credential files Harbor reads from disk rather than env.
+
+        Exactly one exists today and it is not optional: Harbor's `codex` agent
+        takes its OAuth credential as a *file*, resolved from
+        `CODEX_AUTH_JSON_PATH` or from `CODEX_FORCE_AUTH_JSON` falling back to
+        `~/.codex/auth.json` (codex.py:1301-1322). Leaving it to the fallback
+        would mean the runner reading the operator's home directory -- the
+        backdoor this vault exists to close, and worse than a backdoor because
+        it silently ignores which user submitted the job.
+
+        So the blob travels as `CODEX_AUTH_JSON` and lands here as a 0600 file
+        inside the job directory, which already holds `job.yaml` and Harbor's
+        output. This is the one place the platform writes credential material
+        to disk, and it is a deliberate exception to "never persisted in
+        plaintext": Harbor's interface requires a path, and the alternative is
+        an unusable agent. It is scoped to one job, owner-readable only, and
+        goes away with the job directory.
+        """
+        blob = env.get("CODEX_AUTH_JSON")
+        if not blob or env.get("CODEX_AUTH_JSON_PATH"):
+            return env
+        secrets_dir = job_dir / _SECRETS_SUBDIR
+        secrets_dir.mkdir(parents=True, exist_ok=True)
+        os.chmod(secrets_dir, 0o700)  # mkdir's mode is masked by the umask
+        path = secrets_dir / "codex-auth.json"
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(blob)
+        composed = dict(env)
+        composed["CODEX_AUTH_JSON_PATH"] = str(path)
+        return composed
 
     def _submit_sync(self, spec: JobSpec) -> RunHandle:
         job_dir = self.job_dir(spec.job_id)

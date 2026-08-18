@@ -27,6 +27,9 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from ge_core.models.credential import CredentialMaterial
+from ge_core.models.market import CredentialSource
+
 
 class RunStatus(StrEnum):
     PENDING = "pending"
@@ -67,6 +70,35 @@ class JobSpec(BaseModel):
     submitted_by: str | None = None
     litellm_key: str | None = None  # per-run virtual key for attribution (D10)
     extra_env: dict[str, str] = Field(default_factory=dict)
+    #: The submitter's BYO credential, resolved to environment (SPEC 5.3c,
+    #: R14/R24). `None` means the run is platform-metered and `litellm_key`
+    #: is what pays.
+    #:
+    #: **This is where the precedence rule is written down.** `extra_env` and
+    #: `litellm_key` were the only inputs before, and `_child_env` overwrote
+    #: `OPENAI_API_KEY` from the virtual key unconditionally -- so composing a
+    #: BYO credential into `extra_env` would have produced a run that
+    #: authenticates with one credential and is billed to another, depending on
+    #: dictionary order. A separate field makes the order explicit: platform
+    #: key first, credential last, credential's `unset` list last of all.
+    credential: CredentialMaterial | None = None
+
+    @property
+    def credential_source(self) -> CredentialSource:
+        """Which tier this run is metered under (013's column, D14).
+
+        Derived rather than stored so the recorded provenance cannot disagree
+        with what was actually injected -- ingest writes what this says, and a
+        second field somebody sets by hand is a second thing to get wrong.
+        `unknown` when there is no credential *and* no virtual key: an
+        unattributable run is ineligible for delivery, which is the safe
+        direction to be wrong in.
+        """
+        if self.credential is not None:
+            return self.credential.source
+        return (
+            CredentialSource.PLATFORM if self.litellm_key else CredentialSource.UNKNOWN
+        )
 
 
 @runtime_checkable

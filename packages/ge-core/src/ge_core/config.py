@@ -71,6 +71,19 @@ class MeterBackend(StrEnum):
     LITELLM = "litellm"
 
 
+class SecretsBackend(StrEnum):
+    """Where credential material lives (SPEC 8.4j, ticket 101).
+
+    `file` is the laptop answer -- mode-0600 files under `data_dir`. `kms` is
+    the deployed one, where `secret_ref` becomes a Secret Manager resource
+    name. Nothing else changes: the column stores a reference either way, which
+    is what makes this a wiring switch rather than a migration.
+    """
+
+    FILE = "file"
+    KMS = "kms"
+
+
 class StorageSettings(BaseModel):
     backend: StorageBackend = StorageBackend.LOCAL
     #: Unset means "under `data_dir`" -- read it through `Settings.storage_root`
@@ -146,6 +159,30 @@ class MeterSettings(BaseModel):
     litellm_master_key: str | None = None
 
 
+class SecretsSettings(BaseModel):
+    backend: SecretsBackend = SecretsBackend.FILE
+    #: Unset means "under `data_dir`" -- read it through `Settings.secrets_root`
+    #: so moving `data_dir` moves the secret tree with it.
+    root: Path | None = None
+    #: Salt for `ge_core.scrubber.fingerprint`. Stored fingerprints are how a
+    #: duplicate registration is detected and how a past trial names its
+    #: credential, so **changing this invalidates every stored fingerprint** --
+    #: existing credentials keep working, but their fingerprints stop matching
+    #: newly computed ones and duplicate detection silently stops detecting.
+    #:
+    #: The default is a fixed dev value rather than a random one per process,
+    #: because a random salt would make fingerprints differ across restarts and
+    #: turn "is this the same key?" into a coin flip on a laptop. Set it in any
+    #: deployment; it is not a secret in the credential sense (a fingerprint is
+    #: not reversible with it) but it is not public either.
+    fingerprint_salt: str = "ge-local-dev-fingerprint-salt"
+    #: The vault's owner before there is auth (D2). One main user, per the
+    #: pulled-forward scope of ticket 101 -- the `dev_default_user_id` above is
+    #: the request-path equivalent, and these agree by default so the CLI
+    #: import and the web settings page address the same person.
+    default_user_id: str = "dev-contributor"
+
+
 class Settings(BaseSettings):
     """The whole configuration surface.
 
@@ -169,6 +206,19 @@ class Settings(BaseSettings):
     runner: RunnerSettings = Field(default_factory=RunnerSettings)
     queue: QueueSettings = Field(default_factory=QueueSettings)
     meter: MeterSettings = Field(default_factory=MeterSettings)
+    secrets: SecretsSettings = Field(default_factory=SecretsSettings)
+
+    @property
+    def secrets_root(self) -> Path:
+        """Where credential material lives. Never inside `storage_root`.
+
+        Kept out of the blob store on purpose: `storage_root` is
+        content-addressed, servable, and safe to hand to a bundle
+        materialiser. Secrets are none of those things, and a single
+        misconfigured static route over a shared root is the whole distance
+        between the two.
+        """
+        return self.secrets.root or self.data_dir / "secrets"
 
     @property
     def storage_root(self) -> Path:
@@ -206,6 +256,7 @@ class Settings(BaseSettings):
             and self.runner.environment is RunnerEnvironment.DOCKER
             and self.queue.backend is QueueBackend.MEMORY
             and self.meter.backend is MeterBackend.NOOP
+            and self.secrets.backend is SecretsBackend.FILE
         )
 
 

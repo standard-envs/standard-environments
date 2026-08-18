@@ -168,6 +168,7 @@ async def ingest_job_result(
     submitted_by: str | None = None,
     litellm_key: str | None = None,
     credential_source: CredentialSource | None = None,
+    credential_id: UUID | None = None,
     output_dir: Path | str | None = None,
 ) -> IngestSummary:
     """Write a Harbor `JobResult` into the category A tables.
@@ -221,6 +222,7 @@ async def ingest_job_result(
             job_id=job_id,
             submitted_by=submitted_by,
             litellm_key=litellm_key,
+            credential_id=credential_id,
             credential_source=credential_source,
         )
         n_rewards += rewards
@@ -242,6 +244,7 @@ async def ingest_trial_result(
     job_id: UUID | None = None,
     submitted_by: str | None = None,
     litellm_key: str | None = None,
+    credential_id: UUID | None = None,
     credential_source: CredentialSource | None = None,
 ) -> tuple[int, bool]:
     """Write one `TrialResult`. Returns (rewards written, cost recorded).
@@ -328,6 +331,7 @@ async def ingest_trial_result(
             "n_output_tokens": n_output,
             "cost_usd": cost,
             "litellm_key": litellm_key,
+            "credential_id": credential_id,
             "credential_source": _credential_source(credential_source, litellm_key),
         }
         # Primary-keyed on trial_id, so `CostMeter.record`'s idempotency

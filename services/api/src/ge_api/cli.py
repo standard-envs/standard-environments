@@ -43,6 +43,10 @@ import sqlalchemy as sa
 
 from ge_api.db.session import dispose_engine, session_scope
 from ge_api.db.tables import Task, User
+from ge_api.services.bundles import BundleError
+from ge_api.services.credential_import import import_credentials
+from ge_api.services.credentials import list_credentials
+from ge_api.services.forks import ForkRefused, fork_task
 from ge_api.services.gate import NOP_AGENT, GateRunRefused, enqueue_gate_run
 from ge_api.services.image_compose import (
     DEFAULT_BUILD_TIMEOUT_SECONDS,
@@ -69,7 +73,11 @@ from ge_api.services.ingest import (
     ingest_job,
 )
 from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
-from ge_core.adapters.factory import build_cost_meter, build_object_storage
+from ge_core.adapters.factory import (
+    build_cost_meter,
+    build_object_storage,
+    build_secret_store,
+)
 from ge_core.config import get_settings
 from ge_core.models.catalog import ImageOrigin
 from ge_core.models.task import TaskProvenance
@@ -320,6 +328,66 @@ def build_parser() -> argparse.ArgumentParser:
         "--as-user",
         default=DEFAULT_OWNER,
         help=f"user_id that owns the fork (default: {DEFAULT_OWNER}).",
+    )
+
+    # `credentials` is a group for the same reason `image` is: 101 ships
+    # `import` and 102 will want `list`, and two sibling top-level verbs would
+    # have to be renamed the moment the second arrived.
+    credentials = sub.add_parser(
+        "credentials",
+        help="The per-user credential vault (SPEC 5.3c, 8.4j).",
+    )
+    credentials_sub = credentials.add_subparsers(
+        dest="credentials_command", required=True
+    )
+    cred_import = credentials_sub.add_parser(
+        "import",
+        help="Import credentials already on this machine into the vault.",
+        description=(
+            "One-time migration, not a runtime fallback. Reads Claude Code's "
+            "OAuth bundle (login keychain, or ~/.claude/.credentials.json) and "
+            "~/.codex/auth.json, and registers them against a user. Idempotent "
+            "by fingerprint, so running it twice reports already-present "
+            "rather than duplicating. After this, the vault is the only path a "
+            "run reads a credential through."
+        ),
+    )
+    # Defaults to `GE_SECRETS__DEFAULT_USER_ID`, not to `DEFAULT_OWNER`. The
+    # other commands import *platform* data and are owned by the platform
+    # account; a credential belongs to the person whose subscription it is, and
+    # pre-auth that person is the same principal the dev-header provider
+    # returns for an unheadered request. One setting, so the CLI import and the
+    # web settings page cannot address different people.
+    cred_import.add_argument(
+        "--as-user",
+        default=None,
+        help=(
+            "user_id that owns the credentials (default: GE_SECRETS__DEFAULT_USER_ID)."
+        ),
+    )
+    cred_import.add_argument(
+        "--include-env",
+        action="store_true",
+        help=(
+            "Also import ANTHROPIC_API_KEY / OPENAI_API_KEY / GOOGLE_API_KEY / "
+            "GEMINI_API_KEY from this shell. Off by default: what an operator "
+            "has exported is not obviously theirs to register."
+        ),
+    )
+    cred_import.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Report what would be imported without writing anything.",
+    )
+    cred_list = credentials_sub.add_parser(
+        "list", help="List a user's stored credentials (metadata only)."
+    )
+    cred_list.add_argument(
+        "--as-user",
+        default=None,
+        help=(
+            "user_id whose credentials to list (default: GE_SECRETS__DEFAULT_USER_ID)."
+        ),
     )
 
     # `image` is a group rather than a flat verb because ticket 018 adds
@@ -761,6 +829,114 @@ async def _run_job_submit(args: argparse.Namespace) -> int:
     return 0
 
 
+async def _run_fork(args: argparse.Namespace) -> int:
+    settings = get_settings()
+    async with session_scope() as session:
+        principal = await _ensure_user(session, args.as_user)
+        parent = await session.get(Task, UUID(args.task_id))
+        if parent is None:
+            print(f"error: no task {args.task_id}", file=sys.stderr)
+            return 2
+        try:
+            result = await fork_task(
+                session,
+                build_object_storage(settings),
+                principal,
+                parent,
+                bundle_root=settings.bundle_root,
+                name=args.name,
+                org=args.org,
+            )
+        except (ForkRefused, BundleError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        fork = result.task
+
+    print(f"forked            {parent.qualified_name} v{parent.version}")
+    print(f"parent digest     {parent.digest}")
+    print(f"fork              {fork.qualified_name} v{fork.version} ({fork.task_id})")
+    print(f"fork digest       {result.digest}")
+    print(f"archive digest    {result.archive_digest}")
+    print(f"visibility        {fork.visibility.value}")
+    print(f"provenance        {fork.provenance.value}")
+    print(f"created           {result.created}")
+    return 0
+
+
+async def _run_credentials_import(args: argparse.Namespace) -> int:
+    """Seed the vault from what is already on this machine.
+
+    Prints one line per credential and **never a secret value** -- provider,
+    kind, label, status, and the same non-reversible hint the settings page
+    shows. That is what makes the output safe to paste into a ticket, which is
+    the whole reason an operator runs this with `--dry-run` first.
+    """
+    settings = get_settings()
+    args.as_user = args.as_user or settings.secrets.default_user_id
+    store = build_secret_store(settings)
+    async with session_scope() as session:
+        # The vault hangs off a real `users` row (a foreign key, per SPEC 7.1
+        # category B), and on a fresh checkout the dev principal exists only as
+        # a fixture in `ge_core`. Creating it here is what makes the import work
+        # on first run rather than failing on an integrity error nobody expects
+        # from a command that reads files.
+        await _ensure_user(session, args.as_user)
+        report = await import_credentials(
+            session,
+            store,
+            user_id=args.as_user,
+            salt=settings.secrets.fingerprint_salt,
+            include_env=args.include_env,
+            dry_run=args.dry_run,
+        )
+
+    if not report.outcomes:
+        print("no importable credentials found on this machine")
+        print(
+            "looked in: the login keychain, ~/.claude/.credentials.json, "
+            "~/.codex/auth.json"
+        )
+        return 1
+
+    print(f"user               {args.as_user}")
+    print(f"discovered         {len(report.outcomes)}")
+    print(f"imported           {report.imported}")
+    print(f"refused            {report.refused}\n")
+    for outcome in report.outcomes:
+        line = (
+            f"  [{outcome.status}] {outcome.provider}/{outcome.kind} "
+            f"{outcome.label!r} from {outcome.source}"
+        )
+        if outcome.hint:
+            line += f" ({outcome.hint})"
+        print(line)
+        if outcome.detail and outcome.status in {"refused", "already-present"}:
+            print(f"      {outcome.detail}")
+    # A refusal is a non-zero exit: the scrubber refusing a credential means a
+    # run that would have used it will now fail, and a green exit would hide
+    # that behind a wall of successful lines.
+    return 2 if report.refused else 0
+
+
+async def _run_credentials_list(args: argparse.Namespace) -> int:
+    args.as_user = args.as_user or get_settings().secrets.default_user_id
+    async with session_scope() as session:
+        credentials = await list_credentials(
+            session, user_id=args.as_user, include_revoked=True
+        )
+    if not credentials:
+        print(f"{args.as_user} has no stored credentials")
+        return 0
+    for credential in credentials:
+        state = "revoked" if credential.revoked_at else "live"
+        print(
+            f"  [{state}] {credential.provider.value}/{credential.kind.value} "
+            f"{credential.label!r} {credential.hint} "
+            f"added {credential.created_at:%Y-%m-%d}"
+        )
+    return 0
+
+
 def _print_dataset_report(report: DatasetIngestReport) -> None:
     rate = report.digest_match_rate
     print()
@@ -902,6 +1078,12 @@ async def _main(argv: list[str] | None = None) -> int:
             return await _run_gate(args)
         if args.command == "job-submit":
             return await _run_job_submit(args)
+        if args.command == "fork":
+            return await _run_fork(args)
+        if args.command == "credentials":
+            if args.credentials_command == "list":
+                return await _run_credentials_list(args)
+            return await _run_credentials_import(args)
         return await _run_job(args)
     except IngestError as exc:
         print(f"error: {exc}", file=sys.stderr)

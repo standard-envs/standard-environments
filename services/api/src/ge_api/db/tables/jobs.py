@@ -112,6 +112,19 @@ class JobSubmission(Base):
     estimated_usd: Mapped[float | None] = mapped_column(sa.Float)
     #: The per-run virtual key model traffic was routed through (D10).
     litellm_key: Mapped[str | None] = mapped_column(sa.Text)
+    #: Which vault credential this run should authenticate with (ticket 101).
+    #: NULL means platform-metered, and `litellm_key` is what pays.
+    #:
+    #: **A reference, resolved at launch rather than at enqueue.** Storing the
+    #: materialised environment on the queue row would put an OAuth token in a
+    #: `jsonb` column that survives in `pg_dump`, in a replica, and in whatever
+    #: read the queue for debugging -- for as long as the job sat waiting. The
+    #: id costs one lookup in the worker and keeps the plaintext's lifetime the
+    #: length of a subprocess launch.
+    credential_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("user_credentials.credential_id", ondelete="SET NULL"),
+    )
 
     last_error: Mapped[str | None] = mapped_column(sa.Text)
     submitted_at: Mapped[datetime] = created_at()

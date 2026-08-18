@@ -8,6 +8,7 @@ Local only, for now. Nothing outside this package may import from here except
     LocalHarborRunner   JobRunner        `harbor run --env docker`, resumable
     InMemoryQueue       JobQueue         leases, but not durable -- see caveat
     NoopCostMeter       CostMeter        real ceilings, no LiteLLM proxy
+    LocalFileSecretStore SecretStore     mode-0600 files, one per secret
 """
 
 from ge_core.adapters.dev_identity import DEFAULT_FIXTURES, DevHeaderIdentity
@@ -18,9 +19,11 @@ from ge_core.adapters.factory import (
     build_job_queue,
     build_job_runner,
     build_object_storage,
+    build_secret_store,
     build_services,
 )
 from ge_core.adapters.local_runner import LocalHarborRunner
+from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.adapters.memory_queue import InMemoryQueue, StaleLease
 from ge_core.adapters.noop_meter import NoopCostMeter
@@ -29,6 +32,7 @@ __all__ = [
     "DEFAULT_FIXTURES",
     "DevHeaderIdentity",
     "InMemoryQueue",
+    "LocalFileSecretStore",
     "LocalFileStorage",
     "LocalHarborRunner",
     "NoopCostMeter",
@@ -39,5 +43,6 @@ __all__ = [
     "build_job_queue",
     "build_job_runner",
     "build_object_storage",
+    "build_secret_store",
     "build_services",
 ]

@@ -7,9 +7,19 @@ tasks     search, detail, version history (the index, read side)
 trials    Harbor's results, read side (category A)
 review    the fixed pipeline
 catalog   app catalog + component registry
+settings  the per-user credential vault (SPEC 5.3c, 8.4j)
 """
 
-from ge_api.routers import bundles, catalog, health, jobs, review, tasks, trials
+from ge_api.routers import (
+    bundles,
+    catalog,
+    health,
+    jobs,
+    review,
+    settings,
+    tasks,
+    trials,
+)
 
 __all__ = [
     "bundles",
@@ -17,6 +27,7 @@ __all__ = [
     "health",
     "jobs",
     "review",
+    "settings",
     "tasks",
     "trials",
 ]

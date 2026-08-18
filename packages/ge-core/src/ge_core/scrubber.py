@@ -1,0 +1,221 @@
+"""Shape-based credential scrubbing for captured artifacts (SPEC 8.4j).
+
+**The failure this exists to prevent is documented, not hypothetical.** Harbor's
+own scrubber string-replaces sensitive values everywhere they appear, so a
+credential whose value is `"1"` rewrites every digit `1` in every trial log,
+trajectory, and verifier output the run produced. The artifacts still parse.
+They are simply wrong, in a way nobody notices until someone reads a reward
+value that used to be `0.15` and is now `0.<redacted>5`.
+
+There are two halves to the fix and both are necessary:
+
+1. **Refuse the credential.** A value under `MIN_CREDENTIAL_LENGTH` characters,
+   or one with too few distinct characters to be a token, is rejected at
+   *registration* -- the only point at which refusing costs the user a retype
+   rather than costing us a corpus. `register_secret` raises; the API turns
+   that into a 422 that names the scrubber.
+2. **Key on shape, not on substring.** Known provider prefixes and JWT
+   structure are matched as *patterns*, so a token appearing in an artifact is
+   masked whether or not anyone registered it -- an agent that prints its own
+   environment leaks a credential the vault has never seen. Registered secrets
+   are additionally masked by exact value, which is safe precisely because
+   step 1 guarantees they have credential shape.
+
+The mask is a marker rather than a blank so a reader can tell the difference
+between "this field was empty" and "this field held a credential", and so the
+kind survives for debugging: `[redacted:anthropic-api-key]` is diagnosable,
+`****` is not.
+
+Nothing here logs, echoes, or returns a secret. `fingerprint` and `hint` are
+the only functions that take one and produce something safe to store, and both
+are one-way.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from collections.abc import Iterable
+
+__all__ = [
+    "MIN_CREDENTIAL_LENGTH",
+    "MIN_DISTINCT_CHARACTERS",
+    "SHAPES",
+    "CredentialTooShort",
+    "Scrubber",
+    "fingerprint",
+    "has_credential_shape",
+    "hint",
+    "scrub",
+]
+
+#: The floor SPEC 8.4j asks for ("must refuse to register a credential value
+#: under ~8 characters"). Stated as a constant because the API's 422 message
+#: quotes it and a second copy of the number would drift out of the message
+#: before it drifted out of the check.
+MIN_CREDENTIAL_LENGTH = 8
+
+#: A second floor, on variety rather than length. `11111111` clears the length
+#: check and is still a value whose substring appears in half the artifacts a
+#: run produces. Eight characters of five distinct symbols is well below any
+#: real token and well above anything that occurs by accident.
+MIN_DISTINCT_CHARACTERS = 5
+
+#: Token shapes we recognise without being told, newest-specific first.
+#:
+#: Order is load-bearing: `sk-ant-...` also matches the generic `sk-...`
+#: pattern, and the first match wins, so the more specific label survives into
+#: the mask. Patterns are deliberately loose on the tail (`{16,}`) -- vendors
+#: lengthen tokens without announcing it, and a pattern that stops matching
+#: after a rotation is worse than one that matches slightly too much.
+SHAPES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("anthropic-oauth", re.compile(r"sk-ant-o(?:at|rt)\d{2}-[A-Za-z0-9_\-]{16,}")),
+    ("anthropic-api-key", re.compile(r"sk-ant-[A-Za-z0-9_\-]{16,}")),
+    ("openai-api-key", re.compile(r"sk-(?:proj-|svcacct-)?[A-Za-z0-9_\-]{20,}")),
+    ("google-api-key", re.compile(r"AIza[A-Za-z0-9_\-]{30,}")),
+    # Three base64url segments: an OAuth id_token or access_token. Codex's
+    # `auth.json` holds two of these and they are what leaks if the file is
+    # ever echoed.
+    (
+        "oauth-jwt",
+        re.compile(r"eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}"),
+    ),
+)
+
+
+class CredentialTooShort(ValueError):
+    """A value too short or too uniform to be scrubbed safely.
+
+    Carries the reason as prose because it reaches a contributor who has just
+    pasted something and needs to know why we would rather refuse than accept.
+    """
+
+    def __init__(self, reason: str) -> None:
+        self.reason = reason
+        super().__init__(reason)
+
+
+def has_credential_shape(value: str) -> bool:
+    """Whether *value* is safe to mask by exact substring replacement.
+
+    The question is not "is this a real credential" -- we cannot know that --
+    but "would replacing every occurrence of this string in an artifact damage
+    the artifact". A long, varied string occurs where it was put; a short or
+    uniform one occurs everywhere.
+    """
+    return (
+        len(value) >= MIN_CREDENTIAL_LENGTH
+        and len(set(value)) >= MIN_DISTINCT_CHARACTERS
+    )
+
+
+def require_credential_shape(value: str) -> None:
+    """Raise `CredentialTooShort` unless *value* is safe to scrub.
+
+    Called at registration. This is the enforcement point SPEC 8.4j names, and
+    it lives here rather than in the API layer so the CLI import path cannot
+    take a different view of the same question.
+    """
+    if len(value) < MIN_CREDENTIAL_LENGTH:
+        raise CredentialTooShort(
+            f"a credential shorter than {MIN_CREDENTIAL_LENGTH} characters is "
+            "refused: the artifact scrubber would replace every occurrence of "
+            "it in trial logs, trajectories, and verifier output, corrupting "
+            "them (SPEC 8.4j)"
+        )
+    if len(set(value)) < MIN_DISTINCT_CHARACTERS:
+        raise CredentialTooShort(
+            f"a credential with fewer than {MIN_DISTINCT_CHARACTERS} distinct "
+            "characters is refused for the same reason a short one is: the "
+            "artifact scrubber cannot mask it without corrupting output "
+            "that legitimately contains it (SPEC 8.4j)"
+        )
+
+
+def fingerprint(secret: str, *, salt: str) -> str:
+    """A salted, truncated digest -- the only durable trace of a secret.
+
+    Salted so the stored value is not a rainbow-table lookup of a short API
+    key, and truncated because its two jobs -- "is this the same credential the
+    user already registered" and "which credential produced this run" -- both
+    need equality, not preimage resistance at full width.
+
+    Never reversible, never logged alongside the secret, and deliberately not
+    derived from `hint`: a fingerprint that contained the visible characters
+    would leak them into every place a fingerprint is safe to store.
+    """
+    digest = hashlib.sha256(f"{salt}\x00{secret}".encode())
+    return digest.hexdigest()[:32]
+
+
+def hint(secret: str) -> str:
+    """The bit of a credential a human can safely see, OpenRouter-style.
+
+    `sk-ant-…4f2a` is enough to answer "which of my three keys is this?"
+    without being enough to use. A Codex `auth.json` has no meaningful prefix
+    to show -- its first characters are JSON punctuation -- so it is named
+    rather than excerpted, which is more useful anyway.
+    """
+    if secret.lstrip().startswith("{"):
+        return "auth.json"
+    for _label, pattern in SHAPES:
+        match = pattern.search(secret)
+        if match:
+            token = match.group(0)
+            return f"{token[:7]}…{token[-4:]}"
+    if len(secret) <= 8:
+        return "…"
+    return f"{secret[:3]}…{secret[-4:]}"
+
+
+def scrub(text: str, secrets: Iterable[str] = ()) -> str:
+    """Mask credentials in *text* by shape, then by registered value.
+
+    Shapes run first so that a token nobody registered is still masked, and so
+    a registered token is labelled with what it is rather than with the generic
+    marker. Registered values that are *not* of a known shape -- a raw OAuth
+    blob, a vendor format we have not seen -- are then replaced exactly, which
+    is safe because `require_credential_shape` gated their registration.
+
+    A secret that fails `has_credential_shape` is skipped rather than raising:
+    this function runs over artifacts, in the ingest path, and a store that has
+    somehow acquired a bad value must degrade to "not masked" rather than to
+    "artifact lost".
+    """
+    masked = text
+    for label, pattern in SHAPES:
+        masked = pattern.sub(f"[redacted:{label}]", masked)
+    for secret in secrets:
+        if not has_credential_shape(secret):
+            continue
+        masked = masked.replace(secret, "[redacted:credential]")
+    return masked
+
+
+class Scrubber:
+    """A reusable scrubber over a fixed set of registered secrets.
+
+    Held for the lifetime of an ingest pass rather than rebuilt per artifact:
+    a run produces a trajectory, a log, and one verifier output per criterion,
+    and they all have to be masked against the same credentials or the leak
+    moves to whichever one was missed.
+    """
+
+    __slots__ = ("_secrets",)
+
+    def __init__(self, secrets: Iterable[str] = ()) -> None:
+        self._secrets: list[str] = []
+        for secret in secrets:
+            self.register(secret)
+
+    def register(self, secret: str) -> None:
+        """Add a secret, refusing anything unsafe to mask."""
+        require_credential_shape(secret)
+        if secret not in self._secrets:
+            self._secrets.append(secret)
+
+    def __call__(self, text: str) -> str:
+        return scrub(text, self._secrets)
+
+    def __len__(self) -> int:
+        return len(self._secrets)

@@ -25,6 +25,8 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 from ge_core.models.catalog import ComponentKind, McpTransport, SecurityReviewState
+from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.market import CredentialSource
 from ge_core.models.review import ReviewDecision, ReviewState
 from ge_core.models.task import (
     GateError,
@@ -496,6 +498,70 @@ class ComponentRead(ORMModel):
     review_state: SecurityReviewState
     superseded_by_component_id: UUID | None
     created_at: datetime
+
+
+# --------------------------------------------------------------------------
+# credential vault (SPEC 5.3c, 8.4j -- ticket 101)
+# --------------------------------------------------------------------------
+
+
+class UserCredentialCreate(BaseModel):
+    """Register one provider credential.
+
+    Named `UserCredential*` rather than `Credential*` because `CredentialIn`
+    above is a catalog app's *declaration* that it needs an env var -- a
+    different thing entirely, and the one collision worth spelling out.
+
+    `secret` is write-only and appears in no response model in this file. That
+    is checkable rather than promised: nothing named `secret` exists on
+    `UserCredentialRead`, and a test asserts the registered value does not
+    appear as a substring of any response body.
+    """
+
+    provider: CredentialProvider
+    kind: CredentialKind
+    #: The user's own name for it. Their words, because two keys from the same
+    #: provider are otherwise indistinguishable in a list.
+    label: str = Field(min_length=1, max_length=120)
+    #: The token, key, or `auth.json` blob. Refused under 8 characters -- see
+    #: `ge_core.scrubber` for why that is an artifact-integrity rule rather
+    #: than a password-strength one.
+    secret: str = Field(min_length=1)
+    #: When the provider says it stops working, if known. Stored, surfaced, and
+    #: enforced at run time; refresh is unspecified and not built.
+    expires_at: datetime | None = None
+
+
+class UserCredentialRead(ORMModel):
+    """A credential, as the API is willing to describe it.
+
+    Metadata only, by construction. `hint` is the few characters safe to show
+    (`sk-ant-...4f2a`, or `auth.json` for a blob with no useful prefix) and
+    `fingerprint` is a salted digest -- enough to tell two keys apart, not
+    enough to use one. There is deliberately no field carrying the secret and
+    no endpoint that would populate one.
+    """
+
+    credential_id: UUID
+    provider: CredentialProvider
+    kind: CredentialKind
+    label: str
+    #: Salted digest. Identity, not material.
+    fingerprint: str
+    #: `sk-ant-...4f2a`. Recognisable, unusable.
+    hint: str
+    #: Which tier a run under this credential records (D14). Derived from
+    #: `kind` so the UI can say "self-testing only" without restating the rule.
+    credential_source: CredentialSource
+    #: False when the credential is revoked, expired, or of a provider/kind
+    #: pair we have no verified mapping for. The UI renders the reason rather
+    #: than hiding the row -- "why can I not run Codex?" has to be answerable.
+    usable: bool
+    unusable_reason: str | None
+    created_at: datetime
+    last_used_at: datetime | None
+    expires_at: datetime | None
+    revoked_at: datetime | None
 
 
 # --------------------------------------------------------------------------

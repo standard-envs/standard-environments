@@ -59,6 +59,7 @@ async def enqueue(
     kind: str = DEFAULT_KIND,
     estimated_usd: float | None = None,
     litellm_key: str | None = None,
+    credential_id: UUID | None = None,
     max_attempts: int = 3,
 ) -> JobSubmission:
     """Accept a job. It is durable the moment this commits."""
@@ -70,6 +71,7 @@ async def enqueue(
         harbor_job_config=harbor_job_config,
         estimated_usd=estimated_usd,
         litellm_key=litellm_key,
+        credential_id=credential_id,
         max_attempts=max_attempts,
     )
     session.add(job)

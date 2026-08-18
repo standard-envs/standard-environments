@@ -25,6 +25,7 @@ from ge_api.db.tables.catalog import (
     RegistryComponent,
     TaskEnvironmentImage,
 )
+from ge_api.db.tables.credentials import UserCredential
 from ge_api.db.tables.grading import (
     CalibrationPoint,
     CalibrationSummary,
@@ -120,6 +121,7 @@ __all__ = [
     "Trial",
     "TrialReward",
     "User",
+    "UserCredential",
     "UserCapability",
     "ValidityGateResult",
     "ValidityGateRun",
