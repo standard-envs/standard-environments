@@ -10,15 +10,8 @@ rewardkit_tests_dir="/tests"
 rewardkit_workspace="/app"
 codex_home="/root/.codex"
 if [ "$#" -ne 0 ]; then
-    if [ "$#" -ne 5 ] || [ "$1" != "--ge-test-paths" ]; then
-        echo "invalid verifier invocation" >&2
-        exit 1
-    fi
-    verifier_log_dir="$2"
-    rewardkit_tests_dir="$3"
-    rewardkit_workspace="$4"
-    codex_home="$5"
-    shift 5
+    echo "invalid verifier invocation" >&2
+    exit 1
 fi
 reward_file="${verifier_log_dir}/reward.json"
 
@@ -160,6 +153,7 @@ PY
             echo "could not remove Codex subscription cache staging file" >&2
         fi
         umask "$previous_umask"
+        trap - EXIT HUP INT TERM
     fi
 fi
 

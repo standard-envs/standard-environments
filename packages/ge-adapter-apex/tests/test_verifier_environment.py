@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
+import signal
 import stat
 import subprocess
 import tomllib
@@ -84,6 +86,11 @@ if [ -n "${GE_TEST_REWARDKIT_ENV:-}" ]; then
         "${CLAUDE_FORCE_OAUTH-unset}" \
         > "$GE_TEST_REWARDKIT_ENV"
 fi
+if [ -n "${GE_TEST_REWARDKIT_SIGNAL_PARENT:-}" ]; then
+    kill -TERM "$PPID"
+    sleep 1
+    exit 97
+fi
 while [ "$#" -gt 0 ]; do
     if [ "$1" = "--output" ]; then
         shift
@@ -116,15 +123,29 @@ exit 2
 
 
 def _verifier_harness_command(task_dir: Path, env: dict[str, str]) -> list[str]:
-    """Use the shell's explicit argv-only pytest mode; production gets no args."""
-    return [
-        str(task_dir / "tests" / "test.sh"),
-        "--ge-test-paths",
-        env["GE_TEST_VERIFIER_LOG_DIR"],
-        env["GE_TEST_REWARDKIT_TESTS_DIR"],
-        env["GE_TEST_REWARDKIT_WORKSPACE"],
-        env["GE_TEST_CODEX_HOME"],
-    ]
+    """Run a test-only path transform of the otherwise exact production script."""
+    source = (task_dir / "tests" / "test.sh").read_text()
+    replacements = {
+        'verifier_log_dir="/logs/verifier"': (
+            f"verifier_log_dir={shlex.quote(env['GE_TEST_VERIFIER_LOG_DIR'])}"
+        ),
+        'rewardkit_tests_dir="/tests"': (
+            f"rewardkit_tests_dir={shlex.quote(env['GE_TEST_REWARDKIT_TESTS_DIR'])}"
+        ),
+        'rewardkit_workspace="/app"': (
+            f"rewardkit_workspace={shlex.quote(env['GE_TEST_REWARDKIT_WORKSPACE'])}"
+        ),
+        'codex_home="/root/.codex"': (
+            f"codex_home={shlex.quote(env['GE_TEST_CODEX_HOME'])}"
+        ),
+    }
+    for fixed, transformed in replacements.items():
+        assert source.count(fixed) == 1
+        source = source.replace(fixed, transformed)
+    harness = Path(env["GE_TEST_VERIFIER_LOG_DIR"]).parent / "verifier-harness.sh"
+    harness.write_text(source)
+    harness.chmod(0o755)
+    return [str(harness)]
 
 
 def test_rendered_verifier_pins_the_approved_judge_executables(
@@ -166,7 +187,7 @@ def test_rendered_verifier_pins_the_approved_judge_executables(
     )
 
 
-def test_rendered_verifier_uses_fixed_production_paths_and_argv_only_test_mode(
+def test_rendered_verifier_uses_fixed_production_paths_without_an_argv_test_mode(
     tmp_path: Path,
 ) -> None:
     task_dir = _render_apex_task(tmp_path)
@@ -176,7 +197,7 @@ def test_rendered_verifier_uses_fixed_production_paths_and_argv_only_test_mode(
     assert 'rewardkit_tests_dir="/tests"' in script
     assert 'rewardkit_workspace="/app"' in script
     assert 'codex_home="/root/.codex"' in script
-    assert "--ge-test-paths" in script
+    assert "--ge-test-paths" not in script
     for name in (
         "GE_VERIFIER_LOG_DIR",
         "GE_REWARDKIT_TESTS_DIR",
@@ -184,6 +205,32 @@ def test_rendered_verifier_uses_fixed_production_paths_and_argv_only_test_mode(
         "CODEX_HOME",
     ):
         assert f"${{{name}" not in script
+
+
+def test_production_verifier_rejects_the_former_test_path_arguments(
+    tmp_path: Path,
+) -> None:
+    task_dir = _render_apex_task(tmp_path)
+    env, _ = _verifier_harness_env(tmp_path, task_dir, {})
+
+    result = subprocess.run(
+        [
+            str(task_dir / "tests" / "test.sh"),
+            "--ge-test-paths",
+            env["GE_TEST_VERIFIER_LOG_DIR"],
+            env["GE_TEST_REWARDKIT_TESTS_DIR"],
+            env["GE_TEST_REWARDKIT_WORKSPACE"],
+            env["GE_TEST_CODEX_HOME"],
+        ],
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+    assert result.returncode != 0
+    assert "invalid verifier invocation" in result.stderr
+    assert not Path(env["GE_TEST_VERIFIER_LOG_DIR"]).exists()
 
 
 def test_verifier_harness_ignores_production_path_environment_overrides(
@@ -534,6 +581,31 @@ def test_verifier_harness_restores_the_callers_umask_after_cache_seeding(
     assert result.returncode == 0, result.stderr
     assert auth_file.exists()
     assert marker.read_text() in {"0027", "027"}
+
+
+def test_cache_seeding_traps_do_not_change_rewardkit_signal_semantics(
+    tmp_path: Path,
+) -> None:
+    task_dir = _render_apex_task(tmp_path)
+    env, auth_file = _verifier_harness_env(
+        tmp_path,
+        task_dir,
+        {"CODEX_AUTH_JSON": '{"tokens":{"access_token":"complete"}}'},
+    )
+    env["GE_TEST_REWARDKIT_SIGNAL_PARENT"] = "1"
+
+    result = subprocess.run(
+        _verifier_harness_command(task_dir, env),
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+    assert auth_file.exists()
+    assert result.returncode == -signal.SIGTERM
+    script = (task_dir / "tests" / "test.sh").read_text()
+    assert "trap - EXIT HUP INT TERM" in script
 
 
 @pytest.mark.parametrize(
