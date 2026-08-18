@@ -103,17 +103,32 @@ class LocalHarborRunner:
         )
         (job_dir / _EXIT_CODE_FILE).unlink(missing_ok=True)
 
+        # `--yes` because there is nobody at this terminal. A task declaring
+        # `[verifier.env]` -- which is every apex task, since that is how the
+        # judge credentials reach the grader -- makes `harbor run` print the
+        # variable list and ask "Proceed? (Y/n)". We start the child with stdin
+        # on /dev/null, so the read returns EOF, harbor aborts, and the job
+        # fails with `harbor exited 1` and a log nobody would connect to a
+        # prompt (found running ticket 015's first gate rung).
+        #
+        # Auto-confirming is not skipping the check. The prompt asks whether
+        # this run may read the host environment, and that consent was given at
+        # submit time by the operator who queued the job into a worker they
+        # configured with those credentials. Harbor still *errors* on variables
+        # a task requires and the environment does not have (`missing`, above
+        # the confirm branch in its own CLI), and `--yes` does not touch that.
         command = (
             f"{_shell_quote(self._harbor_bin)} run "
             f"-c {_shell_quote(_CONFIG_FILE)} "
             f"--env {_shell_quote(spec.environment or self._environment)} "
+            f"--yes "
             f">> {_shell_quote(_LOG_FILE)} 2>&1; "
             f"echo $? > {_shell_quote(_EXIT_CODE_FILE)}"
         )
         process = subprocess.Popen(  # noqa: S602 -- command is built from quoted parts
             ["/bin/sh", "-c", command],
             cwd=job_dir,
-            env=self._child_env(spec),
+            env=self._child_env(spec, job_dir),
             # Own session: the job outlives the API process that started it.
             start_new_session=True,
             stdin=subprocess.DEVNULL,

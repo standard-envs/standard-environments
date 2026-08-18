@@ -59,6 +59,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import Task, ValidityGateResult
 from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 
@@ -362,6 +363,8 @@ async def ingest_bundle(
     source_dir: Path,
     *,
     layered: bool = False,
+    forked_from_digest: str | None = None,
+    provenance: TaskProvenance | None = None,
 ) -> IngestResult:
     """Store a bundle and index one row per version.
 
@@ -379,6 +382,15 @@ async def ingest_bundle(
     documented as an address rather than an identity, but a store holding a mix
     can only be read by something that knows which is which -- so the choice
     belongs to the caller that also owns the store.
+
+    `forked_from_digest` and `provenance` are what `services.forks` needs and
+    nothing else sets (SPEC 8.4g). Both are arguments rather than post-insert
+    updates because the visibility trigger reads the row as it is inserted: a
+    fork written without its parent digest lands with the parent's visibility
+    and would have to be re-privatised by a second statement, which is exactly
+    the window R25 exists to close. `provenance` defaults to the column's own
+    default; a fork passes the parent's so forking a benchmark task can never
+    quietly upgrade it into something listable (SPEC 8.6).
     """
     metadata = parse_bundle(source_dir)
     digest = harbor_content_digest(source_dir)
@@ -432,6 +444,8 @@ async def ingest_bundle(
         has_structured_prompt=metadata.has_structured_prompt,
         has_golden_trajectory=metadata.has_golden_trajectory,
         app_slugs=metadata.app_slugs,
+        forked_from_digest=forked_from_digest,
+        **({} if provenance is None else {"provenance": provenance}),
     )
     session.add(task)
     await session.flush()

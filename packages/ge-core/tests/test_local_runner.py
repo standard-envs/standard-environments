@@ -60,6 +60,29 @@ async def test_submit_writes_a_config_harbor_can_read(tmp_path: Path) -> None:
     assert handle.status is RunStatus.RUNNING
 
 
+async def test_the_run_is_non_interactive(tmp_path: Path) -> None:
+    """A queued job has nobody to answer Harbor's env-access prompt.
+
+    Any task declaring `[verifier.env]` -- every apex task, since that is how
+    the judge's credentials reach the grader -- makes `harbor run` list the
+    variables and ask "Proceed? (Y/n)". The child's stdin is /dev/null, so
+    without `--yes` the read hits EOF and the job dies as `harbor exited 1`
+    with nothing in our log naming a prompt. Cost ticket 015 its first gate
+    rung; this is what stops it costing the next one.
+    """
+    recorder = tmp_path / "argv"
+    stub = tmp_path / "harbor-stub"
+    stub.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > {recorder}\n')
+    stub.chmod(0o755)
+    runner = LocalHarborRunner(tmp_path, harbor_bin=str(stub))
+    spec = _spec()
+
+    handle = await _await_terminal(runner, await runner.submit(spec))
+
+    assert handle.status is RunStatus.SUCCEEDED
+    assert "--yes" in recorder.read_text().splitlines()
+
+
 async def test_a_successful_run_reaches_succeeded(tmp_path: Path) -> None:
     runner = LocalHarborRunner(tmp_path, harbor_bin="true")
 
