@@ -89,8 +89,30 @@ Check constraints:
 
 All 294 existing rows still read `passed = false`, with `nop_exceptions` and `gate_error`
 NULL on every one — the migration changes what the column *means*, not what any row says.
-Full suite: `591 passed` (`554` before this ticket; `+34` here, the rest from 007 landing in
-the same tree).
+
+```
+$ make check
+uv run ruff check .
+All checks passed!
+uv run ruff format --check .
+217 files already formatted
+uv run pytest packages services cli -q -m "not docker"
+624 passed, 1 warning in 19.55s
+```
+
+`554` before this ticket; `+34` here, the remainder from 005, 007, and 012 landing in the
+same working tree. The one warning is alembic's "Computed default on
+validity_gate_results.passed cannot be modified", which is the reason
+`test_generated_passed_matches_ge_core` exists.
+
+**Shared-worktree note.** Every agent in this wave worked in one working tree on `main`
+rather than separate worktrees, so `db/tables/tasks.py`, `schemas.py`,
+`ge_core/models/task.py`, and `openapi.json` carry more than one ticket's changes and the
+`009:` commit necessarily includes 007's model columns without 007's migration file. The
+tip of `main` is green; that single commit in isolation would fail `test_schema_matches_models`
+on drift. Two transient red runs during the wave were also tree effects, not 009: a second
+alembic head while 012's migration was written against the pre-wave parent, and a rotating
+single-test error consistent with R31 (two suites against the shared database at once).
 
 ### Decisions taken, and why
 
