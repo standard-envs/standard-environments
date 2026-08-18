@@ -945,7 +945,12 @@ async def test_a_json_escaped_composite_secret_is_masked_at_ingest(
     )
 
     trial = trial_result(reward=1.0)
-    trial["exception_info"] = {"exception_message": f"env: CODEX_AUTH_JSON={blob}"}
+    trial["exception_info"] = {
+        "exception_message": f"env: CODEX_AUTH_JSON={blob}",
+        # Numbers must not be string-replaced by an artifact scrubber. This is
+        # the exact corruption Harbor produced for a sensitive flag set to 1.
+        "attempt": 101,
+    }
     runner = FakeRunner(result=job_result([trial]))
     service = make_service(session, runner, worker_settings, secrets=store_)
     job = await service.submit(
@@ -963,6 +968,11 @@ async def test_a_json_escaped_composite_secret_is_masked_at_ingest(
     assert "rt_9f3Kd0aQ81Zx" not in stored
     assert "acct_884412" not in stored
     assert "eyJhbGciOiJSUzI1NiJ9" not in stored
+    # The whole registered composite matched before its JWT was shape-masked.
+    assert row.harbor_payload["exception_info"]["exception_message"] == (
+        "env: CODEX_AUTH_JSON=[redacted:credential]"
+    )
+    assert row.harbor_payload["exception_info"]["attempt"] == 101
 
 
 async def test_revoking_mid_run_does_not_unmask_the_artifacts(

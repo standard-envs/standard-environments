@@ -156,6 +156,7 @@ export { CREDENTIAL_PATTERNS, redactSecrets } from "./credential-patterns.mjs";
 
 import {
   CREDENTIAL_PATTERNS as PATTERNS,
+  redactArtifact,
   redactSecrets,
 } from "./credential-patterns.mjs";
 
@@ -229,23 +230,11 @@ export interface DerivedToolCall {
 
 /** Deep-redact every string in a tool call's arguments. */
 function redactValue(value: unknown): unknown {
-  if (typeof value === "string") return redactSecrets(value);
-  if (Array.isArray(value)) return value.map(redactValue);
-  if (value && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, redactValue(v)]),
-    );
-  }
-  return value;
+  return redactArtifact(value);
 }
 
 function anySecret(value: unknown): boolean {
-  if (typeof value === "string") return containsSecret(value);
-  if (Array.isArray(value)) return value.some(anySecret);
-  if (value && typeof value === "object") {
-    return Object.values(value as Record<string, unknown>).some(anySecret);
-  }
-  return false;
+  return JSON.stringify(redactArtifact(value)) !== JSON.stringify(value);
 }
 
 export interface DerivedStep {
@@ -464,7 +453,9 @@ export function deriveRun(trajectory: AtifTrajectory): DerivedRun {
       message: redactSecrets(rawMessage),
       modelName: step.model_name ?? null,
       toolCalls,
-      looseResults: loose.map(redactSecrets),
+      // Do not pass `redactSecrets` directly: Array.map's index would become
+      // its optional exact-secret collection.
+      looseResults: loose.map((item) => redactSecrets(item)),
       elapsedMs: time !== null && firstTime !== null ? time - firstTime : null,
       durationMs: time !== null && next !== null ? next - time : null,
       gapBeforeMs: gap,

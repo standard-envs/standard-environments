@@ -67,11 +67,14 @@ from ge_api.db.tables import (
 )
 from ge_core.models.market import CredentialSource
 from ge_core.scrubber import scrub as shape_scrub
+from ge_core.scrubber import scrub_keyed_value
 
 logger = logging.getLogger(__name__)
 
 
-def _scrubbed(value: Any, scrub: Callable[[str], str]) -> Any:
+def _scrubbed(
+    value: Any, scrub: Callable[[str], str], *, containing_key: str | None = None
+) -> Any:
     """Mask credentials in every string leaf of a Harbor payload.
 
     **Walks the structure rather than scrubbing the serialised document, and
@@ -95,9 +98,15 @@ def _scrubbed(value: Any, scrub: Callable[[str], str]) -> Any:
     gladly.
     """
     if isinstance(value, str):
-        return scrub(value)
+        masked = scrub(value)
+        if masked != value or containing_key is None:
+            return masked
+        # A structured payload separates the key from its value, while the
+        # keyed regex intentionally matches JSON syntax. Apply the same rule
+        # directly to this leaf without rewriting the actual object key.
+        return scrub_keyed_value(containing_key, value)
     if isinstance(value, dict):
-        return {k: _scrubbed(v, scrub) for k, v in value.items()}
+        return {k: _scrubbed(v, scrub, containing_key=k) for k, v in value.items()}
     if isinstance(value, list):
         return [_scrubbed(v, scrub) for v in value]
     return value

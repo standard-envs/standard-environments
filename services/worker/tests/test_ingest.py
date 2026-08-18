@@ -103,6 +103,36 @@ async def test_the_whole_document_is_kept(session, users) -> None:
     assert trial.harbor_payload["config"]["trial_name"] == payload["trial_name"]
 
 
+async def test_structured_auth_material_is_scrubbed_before_the_jsonb_write(
+    session, users
+) -> None:
+    """Opaque auth fields cannot rely on token shape once JSON is structured."""
+    jwt = (
+        "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0."
+        "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
+    )
+    payload = trial_result()
+    payload["debug"] = {
+        "tokens": {
+            "access_token": jwt,
+            "refresh_token": "rt_live_9f8e7d6c5b4a32100987654321abcdef",
+            "account_id": "acct_884412_not_a_real_one",
+        },
+        "attempt": 101,
+        "score": 1.01,
+    }
+
+    await ingest_trial_result(session, payload)
+
+    trial = await session.get(Trial, payload["id"])
+    stored = json.dumps(trial.harbor_payload)
+    assert "SflKxwRJSMeK" not in stored
+    assert "rt_live_9f8e" not in stored
+    assert "acct_884412" not in stored
+    assert trial.harbor_payload["debug"]["attempt"] == 101
+    assert trial.harbor_payload["debug"]["score"] == pytest.approx(1.01)
+
+
 async def test_rewards_are_flattened_into_queryable_rows(session, users) -> None:
     """A reward map inside jsonb is not queryable across trials.
 

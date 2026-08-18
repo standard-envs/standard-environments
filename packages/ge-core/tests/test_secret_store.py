@@ -537,3 +537,16 @@ def test_key_redaction_does_not_eat_ordinary_prose() -> None:
 
     prose = "The API returns a refresh_token which you exchange for an access token."
     assert scrub(prose) == prose
+
+
+def test_structured_key_redaction_replaces_strings_but_not_numbers() -> None:
+    """The structured ingest path keeps JSON keys and numeric values intact."""
+    from ge_core.scrubber import scrub_keyed_value
+
+    assert scrub_keyed_value("refresh_token", _REFRESH) == (
+        "[redacted:keyed-refresh-token]"
+    )
+    assert scrub_keyed_value("account_id", "acct_884412_not_a_real_one") == (
+        "[redacted:keyed-account-id]"
+    )
+    assert scrub_keyed_value("score", "1.01") == "1.01"

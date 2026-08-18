@@ -46,6 +46,7 @@ __all__ = [
     "fingerprint",
     "has_credential_shape",
     "hint",
+    "scrub_keyed_value",
     "scrub",
     "shape_label",
     "credential_shape_in",
@@ -101,7 +102,16 @@ SHAPES: tuple[tuple[str, re.Pattern[str]], ...] = (
 #: rubric describing an auth flow -- survives intact. Redacting a trajectory
 #: because it discusses authentication would make the artifact useless for the
 #: diagnostics that are the product.
-_SECRET_KEYS = ("refresh_token", "access_token", "id_token", "client_secret")
+_SECRET_KEYS = (
+    "refresh_token",
+    "access_token",
+    "id_token",
+    "client_secret",
+    # Credential-adjacent identity from Codex auth.json. It cannot authenticate
+    # alone, but retaining it while masking the tokens leaves a needless link
+    # between a stored trajectory and a contributor's subscription account.
+    "account_id",
+)
 
 KEY_SHAPES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
     (
@@ -236,6 +246,19 @@ def credential_shape_in(value: str) -> str | None:
         if pattern.search(value):
             return label
     return None
+
+
+def scrub_keyed_value(key: str, value: str) -> str:
+    """Mask an opaque string selected by a credential-bearing object key.
+
+    Structured JSON ingestion sees the key and value separately, so the regex
+    used for free text cannot see their relationship. This helper performs no
+    substring replacement: it replaces the whole leaf, which is why it is safe
+    for a value that would be dangerous as a global search term.
+    """
+    if key in _SECRET_KEYS and len(value) >= MIN_CREDENTIAL_LENGTH:
+        return f"[redacted:keyed-{key.replace('_', '-')}]"
+    return value
 
 
 def scrub(text: str, secrets: Iterable[str] = ()) -> str:

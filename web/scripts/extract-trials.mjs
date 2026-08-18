@@ -16,8 +16,9 @@
  * runtime, never bundled) and rewrites `src/data/real/manifest.json` (small,
  * bundled, the index the UI lists from).
  *
- * Records are written verbatim. Nothing is truncated, summarised, or
- * synthesised — if a field is absent here it was absent in the artifact.
+ * Records preserve the source shape. Nothing is truncated, summarised, or
+ * synthesised — the only transformation is credential redaction before the
+ * record becomes stored bytes.
  *
  * `MAX_KB` (default 800) skips whole trials that exceed it rather than
  * truncating them, because a half-written observation would be a lie about
@@ -27,9 +28,9 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { redactSecrets } from "../src/lib/credential-patterns.mjs";
+import { redactArtifact } from "../src/lib/credential-patterns.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const OUT_TRIALS = join(ROOT, "public", "trials");
@@ -83,16 +84,30 @@ function collect(jobDir) {
   return records;
 }
 
-function main() {
-  const jobDirs = process.argv.slice(2).map((p) => resolve(p));
+function parseArguments(argv) {
+  const paths = [];
+  let outputRoot = null;
+  for (let i = 0; i < argv.length; i += 1) {
+    if (argv[i] === "--output-root") {
+      outputRoot = resolve(argv[++i] ?? "");
+    } else {
+      paths.push(resolve(argv[i]));
+    }
+  }
+  return { jobDirs: paths, outputRoot };
+}
+
+export function extract(jobDirs, { outputRoot = null } = {}) {
   if (jobDirs.length === 0) {
-    console.error("usage: node scripts/extract-trials.mjs <job-dir> [<job-dir> …]");
-    process.exit(2);
+    throw new TypeError("at least one Harbor job directory is required");
   }
 
+  const outTrials = outputRoot ? join(outputRoot, "trials") : OUT_TRIALS;
+  const outManifest = outputRoot ? join(outputRoot, "manifest.json") : OUT_MANIFEST;
+  const outVerdicts = outputRoot ? join(outputRoot, "verdicts.json") : OUT_VERDICTS;
   const maxBytes = Number(process.env.MAX_KB ?? 800) * 1024;
-  mkdirSync(OUT_TRIALS, { recursive: true });
-  mkdirSync(dirname(OUT_MANIFEST), { recursive: true });
+  mkdirSync(outTrials, { recursive: true });
+  mkdirSync(dirname(outManifest), { recursive: true });
 
   const index = [];
   /**
@@ -117,49 +132,53 @@ function main() {
       // verbatim to anyone who fetched it, and the reassuring badge sat above
       // a leak. Masking here is what makes the stored artifact clean.
       //
-      // Applied to the serialized JSON rather than walking the object: a
-      // token can appear in a tool argument, a result, an error message, or
-      // free text in a step, and a walker that misses one field is worse than
-      // a pass that cannot.
-      const json = redactSecrets(JSON.stringify(record));
+      // Walk the record BEFORE serializing it. Scrubbing JSON.stringify(record)
+      // sees `\"refresh_token\"` when an agent embeds auth.json in a string,
+      // so a JSON-key pattern never matches and the renewable token survives.
+      // The structured pass sees raw string leaves, preserves keys/numbers,
+      // and still scans every free-text value.
+      const redactedRecord = redactArtifact(record);
+      const json = JSON.stringify(redactedRecord);
       if (json.length > maxBytes) {
         console.log(
           `  - ${record.id} skipped: ${(json.length / 1024) | 0} KB > MAX_KB=${maxBytes / 1024}`,
         );
         continue;
       }
-      writeFileSync(join(OUT_TRIALS, `${record.id}.json`), json);
+      writeFileSync(join(outTrials, `${record.id}.json`), json);
 
       verdicts[record.id] = {
         trialId: record.id,
-        taskName: record.taskName,
-        agent: record.trajectory.agent?.name ?? "unknown",
-        model: record.trajectory.agent?.model_name ?? null,
-        reward: record.reward,
-        rewardDetails: record.rewardDetails,
-        exceptionType: record.exceptionType,
+        taskName: redactedRecord.taskName,
+        agent: redactedRecord.trajectory.agent?.name ?? "unknown",
+        model: redactedRecord.trajectory.agent?.model_name ?? null,
+        reward: redactedRecord.reward,
+        rewardDetails: redactedRecord.rewardDetails,
+        exceptionType: redactedRecord.exceptionType,
       };
 
-      const steps = record.trajectory.steps ?? [];
+      const steps = redactedRecord.trajectory.steps ?? [];
       index.push({
         id: record.id,
-        trialName: record.trialName,
-        taskName: record.taskName,
-        jobName: record.jobName,
-        agent: record.trajectory.agent?.name ?? "unknown",
-        agentVersion: record.trajectory.agent?.version ?? null,
-        model: record.trajectory.agent?.model_name ?? null,
-        schemaVersion: record.trajectory.schema_version ?? null,
+        trialName: redactedRecord.trialName,
+        taskName: redactedRecord.taskName,
+        jobName: redactedRecord.jobName,
+        agent: redactedRecord.trajectory.agent?.name ?? "unknown",
+        agentVersion: redactedRecord.trajectory.agent?.version ?? null,
+        model: redactedRecord.trajectory.agent?.model_name ?? null,
+        schemaVersion: redactedRecord.trajectory.schema_version ?? null,
         stepCount: steps.length,
         toolCallCount: steps.reduce((n, s) => n + (s.tool_calls?.length ?? 0), 0),
-        startedAt: record.startedAt,
-        finishedAt: record.finishedAt,
-        exceptionType: record.exceptionType,
-        reward: record.reward?.reward ?? null,
-        dimensions: record.reward
-          ? Object.fromEntries(Object.entries(record.reward).filter(([k]) => k !== "reward"))
+        startedAt: redactedRecord.startedAt,
+        finishedAt: redactedRecord.finishedAt,
+        exceptionType: redactedRecord.exceptionType,
+        reward: redactedRecord.reward?.reward ?? null,
+        dimensions: redactedRecord.reward
+          ? Object.fromEntries(
+              Object.entries(redactedRecord.reward).filter(([k]) => k !== "reward"),
+            )
           : {},
-        costUsd: record.trajectory.final_metrics?.total_cost_usd ?? null,
+        costUsd: redactedRecord.trajectory.final_metrics?.total_cost_usd ?? null,
         bytes: json.length,
         sha256: createHash("sha256").update(json).digest("hex").slice(0, 16),
       });
@@ -170,10 +189,19 @@ function main() {
   }
 
   index.sort((a, b) => (a.taskName ?? "").localeCompare(b.taskName ?? "") || a.agent.localeCompare(b.agent));
-  writeFileSync(OUT_MANIFEST, `${JSON.stringify(index, null, 2)}\n`);
-  writeFileSync(OUT_VERDICTS, `${JSON.stringify(verdicts, null, 2)}\n`);
-  console.log(`\n${index.length} trials → ${OUT_MANIFEST}`);
-  console.log(`${Object.keys(verdicts).length} verdicts → ${OUT_VERDICTS}`);
+  writeFileSync(outManifest, `${JSON.stringify(index, null, 2)}\n`);
+  writeFileSync(outVerdicts, `${JSON.stringify(verdicts, null, 2)}\n`);
+  console.log(`\n${index.length} trials → ${outManifest}`);
+  console.log(`${Object.keys(verdicts).length} verdicts → ${outVerdicts}`);
 }
 
-main();
+if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const { jobDirs, outputRoot } = parseArguments(process.argv.slice(2));
+  if (jobDirs.length === 0) {
+    console.error(
+      "usage: node scripts/extract-trials.mjs [--output-root DIR] <job-dir> [<job-dir> …]",
+    );
+    process.exit(2);
+  }
+  extract(jobDirs, { outputRoot });
+}
