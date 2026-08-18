@@ -43,6 +43,18 @@ Backlog and state: `.notes/tickets/`, with `PROGRESS.md` as the source of truth.
    a check that will eventually stop running: confirm it reported on a real diff, and treat an
    empty finding list as suspicious until you have seen the file count it examined.
 
+   **Every agent runs it before claiming done, and self-corrects.** Sequence, not negotiable:
+   implement -> `make check` green -> acceptance commands with real output -> **independent
+   review at xhigh on your own diff** -> fix what it finds -> `make check` green again ->
+   commit. A ticket reported complete without a review having run on its diff is not complete,
+   however good the self-review note reads.
+
+   Fix what is inside your own diff, understood, and covered by a test. Defer — recording it in
+   `## Review` with a reason — anything needing a schema change the ticket did not plan, or
+   touching files the ticket does not own. Record findings you judged wrong with a one-line
+   rebuttal rather than dropping them silently. Never weaken an assertion to go green: a test
+   relaxed to match broken behaviour certifies the bug.
+
 7. **Harbor is the first-class citizen.** Harbor owns execution, grading, adapters, metrics,
    pass@k, and container providers. We own the marketplace, calibration, catalog, and
    authoring. Test for whether the boundary holds: delete our domain tables and a plain
