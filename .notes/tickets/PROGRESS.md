@@ -56,6 +56,27 @@ with extreme precision. Where something is genuinely unknown, do everything that
 depend on it, state the assumption in the ticket, and keep going. Approval is not required
 between rounds.
 
+## Pulled forward — the demo wave
+
+Not P0. Pulled ahead of the P1 wave because the principal is judging the product by looking at
+it, and these are what make there be something to look at. Tracked here rather than in `p1/`
+so the frontier check sees them.
+
+| id | title | status |
+|----|-------|--------|
+| 101 | credential vault + the user section (main user, no auth; consumed as env vars) | IN PROGRESS |
+| 015 | real run: clone a task, nop + oracle, one claude-code Sonnet 5 trial, codex judge, all on OAuth | IN PROGRESS |
+| ui  | trajectory viewer, verifier/gate ladder, failure modes, hinting rungs | IN PROGRESS |
+
+The ordering logic, so it is not re-litigated: the vault is what turns "we read a token off
+disk" into "a user has credentials", 015 is what produces a real trajectory rather than a
+fixture, and the UI is what makes it legible. Each is useless without the other two.
+
+Downstream once these land: 102 (which models a user may run, derived from what they stored),
+103 (`credential_source` eligibility now that a run can record something better than
+`unknown`), 104 (launch a run from the platform), 105 (live trajectory stream), 106 (verifier
+phase and criterion results).
+
 ## Known risks accepted by ruling
 
 - **R31, shared database.** No per-worktree databases. The suite drops and
