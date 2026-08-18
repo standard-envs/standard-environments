@@ -450,13 +450,20 @@ allowlist kept.
 
 ## Known gap: the launch path is the last mile for per-job env and credentials
 
-Raised by 015 as structural, and by the time it was checked, 101 had already
-landed the schema for both halves. What has *not* landed is the consumer, and
-the consumer is `JobService.claim_and_launch` — 014's file. Recorded here
-because that is where the next person will look, and because a column with no
-reader is the failure its own docstring complains about, moved up one layer.
+Raised by 015 as structural. By the time it was checked, 101 had *written* the
+schema for both halves — in the working tree, not in a commit. 015 caught the
+overstatement in the first version of this note, and it is worth correcting
+precisely rather than quietly: `git log -- services/api/src/ge_api/db/tables/jobs.py`
+stops at `f94fff4`, and the only commit in this repository containing the string
+`job_env` was **this note** claiming it had landed. That is the exact failure
+mode this ticket has spent all day avoiding, arriving by the back door.
 
-**What exists (101):**
+What has not been written at all is the consumer, and the consumer is
+`JobService.claim_and_launch` — 014's file. Recorded here because that is where
+the next person will look, and because a column with no reader is the failure
+its own docstring complains about, moved up one layer.
+
+**What exists, uncommitted, in 101's working tree:**
 
 * `job_env` rows via `JobSubmission.env`, with a database `CHECK` refusing every
   name in `PROVIDER_ENV_SURFACE`. Rows rather than a jsonb blob, and the
@@ -482,5 +489,8 @@ port first; doing the launch path first just moves the shape mismatch.
 editor twice inside fifteen minutes — a jsonb `extra_env` column became
 `job_env` rows — and `services/credentials.py` and `db/tables/jobs.py` both had
 uncommitted edits at the time of writing. Building a consumer against that is
-the stale-read mistake this ticket already made once today against `cli.py`.
-The schema owner should close the loop, or reopen this once it settles.
+the stale-read mistake this ticket already made once today against `cli.py`,
+and it would have been worse here: there is no commit to build against at all,
+so a consumer written now would pin a shape that has never been reviewed.
+The schema owner should commit and close the loop, or reopen this once it
+settles.
