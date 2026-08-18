@@ -449,12 +449,15 @@ class LocalHarborRunner:
             if process is not None:
                 with contextlib.suppress(ProcessLookupError, PermissionError):
                     os.killpg(os.getpgid(process.pid), signal.SIGTERM)
-                with contextlib.suppress(subprocess.TimeoutExpired):
-                    process.wait(timeout=5)
-                if process.poll() is None:
-                    with contextlib.suppress(ProcessLookupError, PermissionError):
-                        os.killpg(os.getpgid(process.pid), signal.SIGKILL)
-                    process.wait()
+                # The trusted supervisor owns Harbor's separate process group.
+                # Its TERM path is the acknowledgement protocol: it gives the
+                # whole Harbor tree a bounded grace period, SIGKILLs survivors,
+                # reaps the leader, removes transient credential material, and
+                # durably publishes the signal exit code before exiting.  Do
+                # not put the same timeout around this wait and kill the
+                # supervisor at its deadline; that can orphan Harbor's group
+                # immediately before the supervisor performs its final KILL.
+                process.wait()
             self.discard_secrets(spec.job_id)
             raise
 

@@ -9,6 +9,7 @@ happens inside a real run is Harbor's business (D11).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import signal
@@ -17,6 +18,7 @@ import subprocess
 import sys
 import textwrap
 import threading
+import time
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -219,6 +221,138 @@ async def test_failed_supervisor_spawn_removes_role_channel_material(
     job_dir = runner.job_dir(spec.job_id)
     assert not (job_dir / "secrets").exists()
     assert secret not in (job_dir / "job.yaml").read_text()
+
+
+async def test_failed_handle_handoff_waits_for_supervisor_descendant_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed durable handoff cannot race the supervisor's kill grace.
+
+    The launch supervisor and Harbor own separate process groups.  This stand-in
+    supervisor takes slightly longer than the runner's historical five-second
+    wait to TERM, KILL, and reap a Harbor descendant that ignores TERM.  A
+    retry is safe only after that cleanup is durably acknowledged.
+    """
+    child_pid_path = tmp_path / "handoff-child.pid"
+    supervisor_ready = tmp_path / "handoff-supervisor.ready"
+    cleanup_ack = tmp_path / "handoff-cleanup.complete"
+    marker = tmp_path / "successful-runs"
+    harbor = _write_success_harbor(tmp_path / "harbor", marker=marker)
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin=str(harbor))
+    secret = "sk-ant-oat01-" + "handoff-secret-A9x_Kd3" * 4
+    spec = _spec(
+        judge_credential=env_for(
+            CredentialProvider.ANTHROPIC,
+            CredentialKind.OAUTH_SUBSCRIPTION,
+            secret,
+        )
+    )
+    stubborn_child = textwrap.dedent(
+        f"""\
+        import os
+        import pathlib
+        import signal
+        import time
+
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        pathlib.Path({str(child_pid_path)!r}).write_text(str(os.getpid()))
+        while True:
+            time.sleep(1)
+        """
+    )
+    slow_supervisor = textwrap.dedent(
+        f"""\
+        import os
+        import pathlib
+        import signal
+        import subprocess
+        import sys
+        import time
+
+        interrupted = False
+
+        def remember_signal(signum, frame):
+            global interrupted
+            interrupted = True
+
+        signal.signal(signal.SIGTERM, remember_signal)
+        child = subprocess.Popen(
+            [{sys.executable!r}, "-c", {stubborn_child!r}],
+            start_new_session=True,
+        )
+        while not pathlib.Path({str(child_pid_path)!r}).exists():
+            time.sleep(0.01)
+        pathlib.Path({str(supervisor_ready)!r}).write_text("ready")
+        while not interrupted:
+            time.sleep(0.01)
+        os.killpg(child.pid, signal.SIGTERM)
+        time.sleep(5.25)
+        try:
+            os.killpg(child.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        child.wait()
+        pathlib.Path({str(cleanup_ack)!r}).write_text("clean")
+        """
+    )
+    real_popen = subprocess.Popen
+    launches = 0
+
+    def slow_first_supervisor(
+        command: list[str], *args: object, **kwargs: object
+    ) -> subprocess.Popen[bytes]:
+        nonlocal launches
+        launches += 1
+        if launches != 1:
+            return real_popen(command, *args, **kwargs)
+        process = real_popen([sys.executable, "-c", slow_supervisor], *args, **kwargs)
+        deadline = time.monotonic() + 5
+        while not supervisor_ready.exists():
+            if process.poll() is not None:
+                raise AssertionError("stand-in supervisor exited before readiness")
+            if time.monotonic() >= deadline:
+                process.kill()
+                process.wait()
+                raise AssertionError("stand-in supervisor did not become ready")
+            time.sleep(0.01)
+        return process
+
+    real_write_handle = runner._write_handle
+    handoffs = 0
+
+    def fail_first_handoff(handle: Any) -> None:
+        nonlocal handoffs
+        handoffs += 1
+        if handoffs == 1:
+            raise OSError("forced durable handoff failure")
+        real_write_handle(handle)
+
+    monkeypatch.setattr(
+        "ge_core.adapters.local_runner.subprocess.Popen", slow_first_supervisor
+    )
+    monkeypatch.setattr(runner, "_write_handle", fail_first_handoff)
+    child_pid: int | None = None
+
+    try:
+        with pytest.raises(OSError, match="forced durable handoff failure"):
+            await runner.submit(spec)
+        child_pid = int(child_pid_path.read_text())
+
+        assert cleanup_ack.read_text() == "clean"
+        assert not _pid_alive_for_test(child_pid)
+        assert not (runner.job_dir(spec.job_id) / "secrets").exists()
+
+        retried = await _await_terminal(runner, await runner.submit(spec))
+
+        assert retried.status is RunStatus.SUCCEEDED
+        assert marker.read_text() == "x"
+        assert launches == 2
+    finally:
+        if child_pid is None and child_pid_path.exists():
+            child_pid = int(child_pid_path.read_text())
+        if child_pid is not None and _pid_alive_for_test(child_pid):
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(child_pid, signal.SIGKILL)
 
 
 async def test_sigkilled_supervisor_channels_are_replaced_on_the_first_retry(
