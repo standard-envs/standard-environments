@@ -1,0 +1,215 @@
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+
+import type { Transcript, TranscriptStep } from "@/contracts";
+import * as fixtures from "@/data/fixtures";
+
+import type { ModuleCapabilities } from "../types";
+import TranscriptViewer from "./module";
+import { transcriptViewerConfigSchema } from "./manifest";
+import type { TranscriptViewerConfig } from "./manifest";
+
+/**
+ * The transcript viewer's own state.
+ *
+ * Worth saying plainly, because the ticket asked for "the trajectory viewer's
+ * streaming state": there is no streaming here. The module takes a whole
+ * `Transcript` as a prop and derives everything from it; its only local state
+ * is per-step payload expansion. What is testable, and what these tests cover,
+ * is the derived state -- which steps survive the config filter, what the
+ * status indicator does across the four `TrialStatus` values, and the expand
+ * toggle. See the ticket's Review section.
+ */
+
+const CAPS: ModuleCapabilities = { canWrite: true, canReview: true, isAdmin: true };
+
+function config(overrides: Partial<TranscriptViewerConfig> = {}): TranscriptViewerConfig {
+  return transcriptViewerConfigSchema.parse(overrides);
+}
+
+function renderViewer(
+  transcript: Transcript,
+  overrides: Partial<TranscriptViewerConfig> = {},
+) {
+  return render(
+    <TranscriptViewer
+      instanceId="tv"
+      config={config(overrides)}
+      data={{ transcript }}
+      actions={{}}
+      capabilities={CAPS}
+    />,
+  );
+}
+
+const step = (over: Partial<TranscriptStep> & Pick<TranscriptStep, "id" | "kind">) => ({
+  name: `${over.kind} step`,
+  detail: "detail",
+  durationMs: 100,
+  ...over,
+});
+
+function transcriptWith(
+  steps: readonly TranscriptStep[],
+  over: Partial<Transcript> = {},
+): Transcript {
+  return { ...fixtures.transcript, steps, ...over };
+}
+
+describe("header", () => {
+  it("shows status, model, agent and cost", () => {
+    renderViewer(fixtures.transcript);
+    expect(screen.getByText(fixtures.transcript.status)).toBeInTheDocument();
+    expect(screen.getByText(fixtures.transcript.model)).toBeInTheDocument();
+    expect(screen.getByText(fixtures.transcript.agent)).toBeInTheDocument();
+    expect(screen.getByText("$0.18")).toBeInTheDocument();
+  });
+
+  it("hides the run duration when timings are off", () => {
+    const { unmount } = renderViewer(fixtures.transcript, { showTimings: true });
+    expect(screen.getByText("6.5s")).toBeInTheDocument();
+    unmount();
+
+    renderViewer(fixtures.transcript, { showTimings: false });
+    expect(screen.queryByText("6.5s")).not.toBeInTheDocument();
+  });
+});
+
+/**
+ * The status dot is the closest thing to "running" state the component has:
+ * it is derived from `transcript.status`, not from a stream. A rerender with
+ * a new status is exactly what a polling or streaming host would produce, so
+ * that is how it is tested.
+ */
+describe("derived run state", () => {
+  it("pulses while running and settles when the status changes", () => {
+    const running = transcriptWith(fixtures.transcript.steps, { status: "running" });
+    const { container, rerender } = renderViewer(running);
+
+    expect(screen.getByText("running")).toBeInTheDocument();
+    expect(container.querySelector(".pulse-dot")).not.toBeNull();
+
+    rerender(
+      <TranscriptViewer
+        instanceId="tv"
+        config={config()}
+        data={{ transcript: transcriptWith(fixtures.transcript.steps, { status: "complete" }) }}
+        actions={{}}
+        capabilities={CAPS}
+      />,
+    );
+
+    expect(screen.getByText("complete")).toBeInTheDocument();
+    expect(container.querySelector(".pulse-dot")).toBeNull();
+  });
+
+  it("marks an errored run distinctly from a completed one", () => {
+    const { container, unmount } = renderViewer(
+      transcriptWith(fixtures.transcript.steps, { status: "error" }),
+    );
+    expect(container.querySelector(".bg-err")).not.toBeNull();
+    unmount();
+
+    const complete = renderViewer(
+      transcriptWith(fixtures.transcript.steps, { status: "complete" }),
+    );
+    expect(complete.container.querySelector(".bg-err")).toBeNull();
+    expect(complete.container.querySelector(".bg-ok")).not.toBeNull();
+  });
+
+  it("renders a queued run with no steps as an empty state, not a blank panel", () => {
+    renderViewer(transcriptWith([], { status: "queued" }));
+    expect(screen.getByText("No steps recorded for this trial.")).toBeInTheDocument();
+  });
+});
+
+describe("step filtering", () => {
+  const steps: readonly TranscriptStep[] = [
+    step({ id: "a", kind: "setup", name: "container up" }),
+    step({ id: "b", kind: "think", name: "plan the reconciliation" }),
+    step({ id: "c", kind: "tool", name: "sheets.read" }),
+    step({ id: "d", kind: "final", name: "final answer" }),
+  ];
+
+  it("shows thinking steps by default", () => {
+    renderViewer(transcriptWith(steps));
+    expect(screen.getByText("plan the reconciliation")).toBeInTheDocument();
+  });
+
+  it("drops only thinking steps when showThinking is off", () => {
+    renderViewer(transcriptWith(steps), { showThinking: false });
+    expect(screen.queryByText("plan the reconciliation")).not.toBeInTheDocument();
+    expect(screen.getByText("container up")).toBeInTheDocument();
+    expect(screen.getByText("sheets.read")).toBeInTheDocument();
+    expect(screen.getByText("final answer")).toBeInTheDocument();
+  });
+
+  it("falls back to the empty state when the filter removes everything", () => {
+    renderViewer(transcriptWith([step({ id: "b", kind: "think" })]), {
+      showThinking: false,
+    });
+    expect(screen.getByText("No steps recorded for this trial.")).toBeInTheDocument();
+  });
+});
+
+describe("payload expansion", () => {
+  const withPayload = transcriptWith([
+    step({ id: "p", kind: "tool", name: "sheets.read", payload: "A1: 48213.66" }),
+    step({ id: "q", kind: "final", name: "final answer" }),
+  ]);
+
+  it("starts collapsed and expands on click", async () => {
+    renderViewer(withPayload);
+    expect(screen.queryByText("A1: 48213.66")).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByText("sheets.read"));
+    expect(screen.getByText("A1: 48213.66")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByText("sheets.read"));
+    expect(screen.queryByText("A1: 48213.66")).not.toBeInTheDocument();
+  });
+
+  it("starts expanded when the layout says so", () => {
+    renderViewer(withPayload, { expandPayloads: true });
+    expect(screen.getByText("A1: 48213.66")).toBeInTheDocument();
+  });
+
+  it("scopes the payload element id to the instance, so two viewers can coexist", () => {
+    const { container } = renderViewer(withPayload, { expandPayloads: true });
+    expect(container.querySelector("#tv-p-payload")).not.toBeNull();
+  });
+
+  it("does not make a payload-less step look clickable", () => {
+    const { container } = renderViewer(withPayload, { expandPayloads: true });
+    const rows = container.querySelectorAll(".cursor-pointer");
+    expect(rows).toHaveLength(1);
+  });
+});
+
+describe("per-step metadata", () => {
+  const steps = [
+    step({ id: "a", kind: "tool", name: "sheets.read", durationMs: 2400, tokens: { input: 900, output: 620 } }),
+  ];
+
+  it("hides token counts by default and shows them when configured", () => {
+    const { unmount } = renderViewer(transcriptWith(steps));
+    expect(screen.queryByText("900↓ 620↑")).not.toBeInTheDocument();
+    unmount();
+
+    renderViewer(transcriptWith(steps), { showTokens: true });
+    expect(screen.getByText("900↓ 620↑")).toBeInTheDocument();
+  });
+
+  it("formats step durations through formatDuration", () => {
+    renderViewer(transcriptWith(steps));
+    expect(screen.getByText("2.4s")).toBeInTheDocument();
+  });
+
+  it("omits token counts for a step that carries none, even when configured", () => {
+    renderViewer(transcriptWith([step({ id: "n", kind: "think" })]), {
+      showTokens: true,
+    });
+    expect(screen.queryByText(/↓/)).not.toBeInTheDocument();
+  });
+});
