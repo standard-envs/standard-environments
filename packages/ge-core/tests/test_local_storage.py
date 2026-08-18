@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 from pathlib import Path
 
 import pytest
@@ -145,3 +146,73 @@ async def test_iter_digests_lists_what_was_stored(storage: LocalFileStorage) -> 
 async def test_url_for_is_a_file_url(storage: LocalFileStorage) -> None:
     stored = await storage.put_bytes(b"payload")
     assert storage.url_for(stored.digest).startswith("file://")
+
+
+# --- layers round-trip (ticket 005, SPEC 12 D23) ---------------------------
+
+
+def _bundle(root: Path) -> Path:
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "task.toml").write_text('version = "1.0"\n')
+    (root / "world").mkdir()
+    (root / "world" / "shared.bin").write_bytes(b"world payload" * 500)
+    (root / "world" / "nested").mkdir()
+    (root / "world" / "nested" / "deep.txt").write_text("deep\n")
+    (root / "instruction.md").write_text("do the thing\n")
+    return root
+
+
+async def test_layered_store_round_trips_to_an_identical_archive(
+    tmp_path: Path,
+) -> None:
+    """Materialising from per-file storage reproduces the archive byte for byte.
+
+    This is the property that makes layers safe: what a buyer receives must not
+    depend on whether we stored the bundle as a tarball or as blobs. Without it,
+    001's determinism guarantee stops covering the thing we actually hand over.
+    """
+    store = LocalFileStorage(tmp_path / "blobs")
+    source = _bundle(tmp_path / "bundle")
+    before = LocalFileStorage.archive_dir(source)
+
+    stored = await store.put_dir_layered(source)
+    target = tmp_path / "materialised"
+    await store.materialise_dir(stored.digest, target)
+
+    assert LocalFileStorage.archive_dir(target) == before
+
+
+async def test_archive_is_blind_to_hardlink_aliasing(tmp_path: Path) -> None:
+    """Two trees with identical content pack identically, aliased or not.
+
+    Before archive format v2 this was false: `gettarinfo` emits LNKTYPE for a
+    repeat inode, so the bytes depended on the tree's aliasing structure rather
+    than its content -- and a CAS materialiser, which creates no aliases, could
+    never round-trip such a tree.
+    """
+    plain = _bundle(tmp_path / "plain")
+    (plain / "world" / "copy.bin").write_bytes(b"world payload" * 500)
+
+    linked = _bundle(tmp_path / "linked")
+    os.link(linked / "world" / "shared.bin", linked / "world" / "copy.bin")
+
+    assert LocalFileStorage.archive_dir(plain) == LocalFileStorage.archive_dir(linked)
+
+
+async def test_shared_bytes_are_stored_once_across_bundles(tmp_path: Path) -> None:
+    """The point of the whole ticket, asserted rather than believed.
+
+    Ten bundles sharing one payload must not store it ten times. Measured on
+    the real corpus this is 169.5 GB of logical content in 11.32 GB of store.
+    """
+    store = LocalFileStorage(tmp_path / "blobs")
+    first = await store.put_dir_layered(_bundle(tmp_path / "b0"))
+    later = [
+        await store.put_dir_layered(_bundle(tmp_path / f"b{i}")) for i in range(1, 10)
+    ]
+
+    assert first.size_bytes > 0
+    # Identical content, so every later bundle stores nothing new -- and gets
+    # the same manifest digest, because the manifest is over content too.
+    assert all(obj.size_bytes == 0 for obj in later)
+    assert all(obj.digest == first.digest for obj in later)

@@ -97,7 +97,6 @@ class _HashingWriter:
         self._handle.close()
 
 
-
 _LAYER_MANIFEST_VERSION = 2
 
 
@@ -202,6 +201,26 @@ class LocalFileStorage:
                 info.uid = info.gid = 0
                 info.uname = info.gname = ""
                 info.mode = 0o755 if path.is_dir() else 0o644
+                if info.islnk():
+                    # Archive format v2 (D3, SPEC 12): hardlink-blind.
+                    #
+                    # `gettarinfo` tracks inodes and emits LNKTYPE for the second
+                    # path pointing at one it has already seen, so archive bytes
+                    # depended on the tree's *aliasing structure* rather than on
+                    # its content -- two trees with identical files packed to
+                    # different bytes if one happened to share an inode. That
+                    # makes materialising from per-file storage impossible to
+                    # round-trip byte-for-byte, because a CAS materialiser
+                    # writes each file independently and creates no aliases.
+                    #
+                    # Writing the content every time costs archive size and buys
+                    # a digest that is a pure function of content. The dedup
+                    # those hardlinks bought is not lost -- it moved to the
+                    # layer store, where it belongs and works across tasks
+                    # rather than only within one.
+                    info.type = tarfile.REGTYPE
+                    info.linkname = ""
+                    info.size = path.stat().st_size
                 if path.is_dir():
                     tar.addfile(info)
                 else:
@@ -312,9 +331,7 @@ class LocalFileStorage:
                     # store's location a correctness question.
                     shutil.copyfile(path, target)
                 stored_bytes += path.stat().st_size
-            entries.append(
-                {"path": rel, "digest": digest, "size": path.stat().st_size}
-            )
+            entries.append({"path": rel, "digest": digest, "size": path.stat().st_size})
 
         manifest = json.dumps(
             {"version": _LAYER_MANIFEST_VERSION, "entries": entries},
