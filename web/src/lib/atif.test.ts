@@ -489,6 +489,64 @@ describe("parseObservation never loses content", () => {
   });
 });
 
+describe("credential evidence is derived from the single scrub pass", () => {
+  it("does not pass Array.some indexes as exact-secret collections", () => {
+    const run = deriveRun(
+      trajectoryOf([
+        step({
+          step_id: 1,
+          observation: {
+            results: [
+              { source_call_id: "", content: "ordinary output" },
+              { source_call_id: "", content: "still ordinary" },
+            ],
+          },
+        }),
+      ]),
+    );
+    expect(run.steps[0].redacted).toBe(false);
+    expect(run.steps[0].looseResults).toEqual(["ordinary output", "still ordinary"]);
+  });
+
+  it("does not badge empty credential fields or model token-count configuration", () => {
+    const run = deriveRun(
+      trajectoryOf([
+        step({
+          step_id: 1,
+          tool_calls: [
+            {
+              tool_call_id: "call-safe",
+              function_name: "configure",
+              arguments: { refreshToken: "", eos_token: "</s>", token_count: 101 },
+            },
+          ],
+        }),
+      ]),
+    );
+    expect(run.steps[0].toolCalls[0].redacted).toBe(false);
+    expect(run.steps[0].redacted).toBe(false);
+  });
+
+  it("handles a large trajectory without rescanning raw arguments and observations", () => {
+    const large = "ordinary diagnostic output ".repeat(1_000);
+    const steps = Array.from({ length: 100 }, (_, index) =>
+      step({
+        step_id: index + 1,
+        message: large,
+        tool_calls: [
+          { tool_call_id: `call-${index}`, function_name: "read", arguments: { text: large } },
+        ],
+        observation: {
+          results: [{ source_call_id: `call-${index}`, content: large }],
+        },
+      }),
+    );
+    const run = deriveRun(trajectoryOf(steps));
+    expect(run.steps).toHaveLength(100);
+    expect(run.steps.every((item) => !item.redacted)).toBe(true);
+  });
+});
+
 describe("gapBeforeMs vs durationMs", () => {
   const at = (seconds: number) => new Date(Date.UTC(2026, 7, 17, 12, 0, seconds)).toISOString();
 
@@ -541,14 +599,18 @@ describe("gapBeforeMs vs durationMs", () => {
 describe("credential redaction (SPEC §8.4j)", () => {
   it("redacts by shape across the vendor formats", () => {
     const cases: readonly [string, string][] = [
-      [`sk-ant-api03-${"A".repeat(40)}`, "anthropic"],
-      [`sk-${"B".repeat(40)}`, "openai"],
-      [`ghp_${"c".repeat(36)}`, "github"],
+      [`sk-ant-api03-${"A".repeat(40)}`, "anthropic-api-key"],
+      [`sk-${"B".repeat(40)}`, "openai-api-key"],
+      [`ghp_${"c".repeat(36)}`, "github-token"],
       ["AKIAIOSFODNN7EXAMPLE", "aws-access-key"],
-      [`AIza${"D".repeat(35)}`, "google"],
-      [`xoxb-${"1".repeat(24)}`, "slack"],
-      [`eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.${"e".repeat(30)}`, "jwt"],
+      [`AIza${"D".repeat(35)}`, "google-api-key"],
+      [`xoxb-${"1".repeat(24)}`, "slack-token"],
+      [`eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.${"e".repeat(30)}`, "oauth-jwt"],
       [`Bearer ${"f".repeat(40)}`, "bearer"],
+      [
+        `-----BEGIN PRIVATE KEY-----\n${"g".repeat(40)}\n-----END PRIVATE KEY-----`,
+        "private-key",
+      ],
     ];
     for (const [secret, kind] of cases) {
       const out = redactSecrets(`token=${secret} rest`);
@@ -589,8 +651,8 @@ describe("credential redaction (SPEC §8.4j)", () => {
 
     const serialised = JSON.stringify(run.steps[0]);
     expect(serialised).not.toContain(secret);
-    expect(run.steps[0].message).toContain("«redacted:anthropic»");
-    expect(run.steps[0].toolCalls[0].result).toContain("«redacted:anthropic»");
+    expect(run.steps[0].message).toContain("«redacted:anthropic-api-key»");
+    expect(run.steps[0].toolCalls[0].result).toContain("«redacted:anthropic-api-key»");
     expect(run.steps[0].redacted).toBe(true);
     expect(run.steps[0].toolCalls[0].redacted).toBe(true);
   });

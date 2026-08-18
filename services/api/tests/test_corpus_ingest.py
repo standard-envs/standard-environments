@@ -67,6 +67,7 @@ from ge_api.services.ingest import (
     ingest_job,
     read_dataset_manifest,
 )
+from ge_api.services.results import _scrubbed
 from ge_api.testing import write_bundle
 from ge_core.models.catalog import ComponentKind, ImageDigestSource
 from ge_core.models.market import (
@@ -76,6 +77,7 @@ from ge_core.models.market import (
 )
 from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import Principal, Role
+from ge_core.scrubber import scrub as shape_scrub
 
 ADMIN = Principal(user_id="dev-admin", role=Role.ADMIN)
 
@@ -663,6 +665,75 @@ async def test_rewards_are_flattened_into_queryable_rows(
         "structure": 0.5,
         "quality": 0.25,
     }
+
+
+async def test_equal_top_level_and_step_dimension_is_idempotent(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    job_dir = write_job(tmp_path / "job")
+    trial_dir = write_trial(
+        job_dir,
+        trial_name="alpha__aaa",
+        task_name="alpha",
+        task_digest="sha256:" + "b" * 64,
+        rewards={"reward": 1.0, "review/quality": 0.8},
+    )
+    result_path = trial_dir / "result.json"
+    result = json.loads(result_path.read_text())
+    result["step_results"] = [
+        {"step_name": "review", "verifier_result": {"rewards": {"quality": 0.8}}}
+    ]
+    result_path.write_text(json.dumps(result))
+
+    await ingest_job(session, bundle_storage, ADMIN, job_dir)
+
+    rows = dict(
+        (await session.execute(sa.select(TrialReward.dimension, TrialReward.value)))
+        .tuples()
+        .all()
+    )
+    assert rows == {"reward": 1.0, "review/quality": 0.8}
+
+
+async def test_conflicting_top_level_and_step_dimension_is_rejected(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    job_dir = write_job(tmp_path / "job")
+    trial_dir = write_trial(
+        job_dir,
+        trial_name="alpha__aaa",
+        task_name="alpha",
+        task_digest="sha256:" + "b" * 64,
+        rewards={"review/quality": 0.2},
+    )
+    result_path = trial_dir / "result.json"
+    result = json.loads(result_path.read_text())
+    result["step_results"] = [
+        {"step_name": "review", "verifier_result": {"rewards": {"quality": 0.8}}}
+    ]
+    result_path.write_text(json.dumps(result))
+
+    with pytest.raises(ValueError, match="conflicting values"):
+        await ingest_job(session, bundle_storage, ADMIN, job_dir)
+
+
+async def test_distinct_reward_dimensions_that_redact_identically_are_rejected(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    job_dir = write_job(tmp_path / "job")
+    write_trial(
+        job_dir,
+        trial_name="alpha__aaa",
+        task_name="alpha",
+        task_digest="sha256:" + "b" * 64,
+        rewards={
+            "sk-proj-" + "FirstCredential9" * 2: 0.2,
+            "sk-proj-" + "SecondCredential8" * 2: 0.8,
+        },
+    )
+
+    with pytest.raises(ValueError, match="dimensions collide"):
+        await ingest_job(session, bundle_storage, ADMIN, job_dir)
 
 
 async def test_job_re_ingest_is_idempotent_and_refreshes_stats(
@@ -1562,32 +1633,33 @@ async def index_tasks_for(session, job_dir: Path) -> dict[str, UUID]:
     return task_ids
 
 
-async def test_harbor_payload_round_trips_the_document_verbatim(
+async def test_harbor_payload_round_trips_the_document_after_security_scrubbing(
     session, users, bundle_storage
 ) -> None:
-    """Nothing is dropped on the way into jsonb, at either level.
+    """Nothing except credential material is changed on the way into jsonb.
 
     Compared as parsed values rather than as raw text: `harbor_payload` is
     `jsonb`, which does not preserve key order or insignificant whitespace, so
     a string comparison would fail for a reason that has nothing to do with
     ingest. Value equality is what "verbatim" can mean in this column and is
     the property that matters -- a field we never promoted is still answerable
-    later.
+    later. Credential-bearing keys are the intentional exception: their raw
+    values must never be persisted merely because they came from Harbor config.
     """
     report = await ingest_job(session, bundle_storage, ADMIN, COMPLETE_JOB)
     assert report.ingested == 8
 
     on_disk = readable_trials(COMPLETE_JOB)
     for trial in (await session.scalars(sa.select(Trial))).all():
-        assert trial.harbor_payload == on_disk[trial.trial_name]
+        assert trial.harbor_payload == _scrubbed(on_disk[trial.trial_name], shape_scrub)
 
     job_document = json.loads((COMPLETE_JOB / "result.json").read_text())
     job = await session.scalar(sa.select(Job))
     # `trial_results` is the one documented omission: those became rows, and
     # duplicating them here would make the column enormous for no query.
-    assert job.harbor_payload == {
-        k: v for k, v in job_document.items() if k != "trial_results"
-    }
+    assert job.harbor_payload == _scrubbed(
+        {k: v for k, v in job_document.items() if k != "trial_results"}, shape_scrub
+    )
 
 
 async def test_promoted_columns_match_their_payload_source(

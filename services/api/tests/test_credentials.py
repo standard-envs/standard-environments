@@ -42,6 +42,13 @@ from ge_core.models.credential import (
 from ge_core.models.market import CredentialSource, is_delivery_eligible
 from ge_core.ports.secrets import SecretNotFound
 
+
+def test_live_secrets_is_part_of_the_explicit_service_api() -> None:
+    from ge_api.services import credentials
+
+    assert "live_secrets" in credentials.__all__
+
+
 SALT = "test-fingerprint-salt"
 
 FAKE_ANTHROPIC_OAUTH = "sk-ant-oat01-" + "A9x_Kd3" * 8

@@ -1,0 +1,96 @@
+{
+  "key_normalization": "decode-json-unicode-escapes;ascii-acronym-boundaries;ascii-camel-boundaries;ascii-lower;non-ascii-delimiters",
+  "exact": [
+    "access_token",
+    "account_id",
+    "api_key",
+    "authorization",
+    "aws_access_key_id",
+    "aws_secret_access_key",
+    "aws_session_token",
+    "azure_client_secret",
+    "azure_storage_connection_string",
+    "client_key",
+    "client_secret",
+    "cloudflare_api_token",
+    "connection_string",
+    "cookie",
+    "gcp_credentials",
+    "gcp_service_account_key",
+    "google_application_credentials",
+    "google_credentials",
+    "github_pat",
+    "github_token",
+    "id_token",
+    "oauth_token",
+    "open_ai_key",
+    "password",
+    "private_key",
+    "refresh_token",
+    "sas_token",
+    "secret",
+    "service_account_json",
+    "service_account_key",
+    "set_cookie",
+    "ssh_private_key"
+  ],
+  "suffixes": [
+    "_api_key",
+    "_pat",
+    "_password",
+    "_private_key",
+    "_secret",
+    "_token"
+  ],
+  "safe_exact": [
+    "bos_token",
+    "eos_token",
+    "mask_token",
+    "pad_token",
+    "start_token",
+    "stop_token",
+    "unk_token"
+  ],
+  "shapes": [
+    {
+      "name": "anthropic-oauth",
+      "pattern": "\\bsk-ant-o(?:at|rt)\\d{2}-[A-Za-z0-9_-]{16,}"
+    },
+    {
+      "name": "anthropic-api-key",
+      "pattern": "\\bsk-ant-[A-Za-z0-9_-]{16,}"
+    },
+    {
+      "name": "openai-api-key",
+      "pattern": "\\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,}"
+    },
+    {
+      "name": "github-token",
+      "pattern": "\\bgh[pousr]_[A-Za-z0-9]{16,}"
+    },
+    {
+      "name": "aws-access-key",
+      "pattern": "\\b(?:AKIA|ASIA)[0-9A-Z]{16}\\b"
+    },
+    {
+      "name": "google-api-key",
+      "pattern": "\\bAIza[A-Za-z0-9_-]{30,}"
+    },
+    {
+      "name": "slack-token",
+      "pattern": "\\bxox[abprs]-[0-9A-Za-z-]{16,}"
+    },
+    {
+      "name": "oauth-jwt",
+      "pattern": "\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}"
+    },
+    {
+      "name": "bearer",
+      "pattern": "\\b[Bb][Ee][Aa][Rr][Ee][Rr]\\s+[A-Za-z0-9._~+/-]{20,}={0,2}"
+    },
+    {
+      "name": "private-key",
+      "pattern": "-----BEGIN [A-Z ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z ]*PRIVATE KEY-----"
+    }
+  ]
+}

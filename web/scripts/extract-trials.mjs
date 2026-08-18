@@ -16,8 +16,9 @@
  * runtime, never bundled) and rewrites `src/data/real/manifest.json` (small,
  * bundled, the index the UI lists from).
  *
- * Records are written verbatim. Nothing is truncated, summarised, or
- * synthesised — if a field is absent here it was absent in the artifact.
+ * Records preserve the source shape. Nothing is truncated, summarised, or
+ * synthesised — the only transformation is credential redaction before the
+ * record becomes stored bytes.
  *
  * `MAX_KB` (default 800) skips whole trials that exceed it rather than
  * truncating them, because a half-written observation would be a lie about
@@ -25,32 +26,122 @@
  */
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { redactSecrets } from "../src/lib/credential-patterns.mjs";
+import {
+  isSafeExactSecret,
+  redactArtifact,
+} from "../src/lib/credential-patterns.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const OUT_TRIALS = join(ROOT, "public", "trials");
 const OUT_MANIFEST = join(ROOT, "src", "data", "real", "manifest.json");
 const OUT_VERDICTS = join(ROOT, "src", "data", "real", "verdicts.json");
 
-function readJson(path) {
+function readJson(path, artifactKind) {
   if (!existsSync(path)) return null;
   try {
     return JSON.parse(readFileSync(path, "utf8"));
-  } catch (error) {
+  } catch {
     // A trial still being written has a truncated trajectory.json. That is a
     // real state (§8.4i tails a *running* trial), not a reason to abort the run.
-    console.warn(`  ! unparseable, skipped: ${path} (${error.message})`);
+    // The path includes Harbor's untrusted trial identifier, so it must never
+    // be echoed while reporting the skip.
+    console.warn(`  ! unparseable ${artifactKind}; content ignored`);
     return null;
   }
 }
 
-/** Stable id from the Harbor trial name, so re-extraction is idempotent. */
-function trialId(trialName) {
-  return `${trialName.replace(/[^a-zA-Z0-9_-]/g, "-")}`.toLowerCase();
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function stableDigest(...parts) {
+  return createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 32);
+}
+
+function validUuid(value) {
+  return typeof value === "string" && UUID.test(value) ? value.toLowerCase() : null;
+}
+
+/** Publish only a validated UUID or a one-way, move-stable identifier. */
+function trialId(result, entryName) {
+  const harborId = result?.id;
+  if (validUuid(harborId) !== null) return validUuid(harborId);
+  return `trial-${stableDigest(
+    validUuid(result?.config?.job_id),
+    result?.trial_name ?? null,
+    result?.task_name ?? null,
+    result?.task_checksum ?? null,
+    result?.started_at ?? null,
+    result?.finished_at ?? null,
+    entryName,
+  )}`;
+}
+
+function stableJobIdentity(result) {
+  return `job-${stableDigest(
+    validUuid(result?.config?.job_id),
+    result?.started_at ?? null,
+    result?.finished_at ?? null,
+    result?.task_checksum ?? null,
+  )}`;
+}
+
+const IDENTITY_FIELDS = new Set([
+  "id",
+  "job_id",
+  "job_name",
+  "jobName",
+  "trial_id",
+  "trial_name",
+  "trialId",
+  "trialName",
+]);
+
+function normalizeSourceIdentity(value, replacements, field = null) {
+  if (typeof value === "string") {
+    for (const { source, replacement } of replacements) {
+      if (value === source && (isSafeExactSecret(source) || IDENTITY_FIELDS.has(field))) {
+        return replacement;
+      }
+    }
+    let normalized = value;
+    for (const { source, replacement } of replacements) {
+      // Short names are common prose fragments. They are still normalized
+      // when they occupy a complete leaf/key, but only credential-safe,
+      // distinctive identifiers may be rewritten inside larger strings.
+      if (isSafeExactSecret(source)) normalized = normalized.replaceAll(source, replacement);
+    }
+    return normalized;
+  }
+  if (Array.isArray(value)) {
+    return value.map((child) => normalizeSourceIdentity(child, replacements, field));
+  }
+  if (value !== null && typeof value === "object") {
+    const normalized = [];
+    const keys = new Set();
+    for (const [key, child] of Object.entries(value)) {
+      // Object keys are schema. Only a distinctive source identity may be
+      // replaced globally; a job named `agent` must not erase ATIF's `agent`.
+      let safeKey = normalizeSourceIdentity(
+        key,
+        replacements.filter(({ source }) => isSafeExactSecret(source)),
+      );
+      if (keys.has(safeKey)) safeKey = `field-${stableDigest(key, safeKey)}`;
+      keys.add(safeKey);
+      normalized.push([safeKey, normalizeSourceIdentity(child, replacements, key)]);
+    }
+    return Object.fromEntries(normalized);
+  }
+  return value;
 }
 
 function collect(jobDir) {
@@ -58,41 +149,91 @@ function collect(jobDir) {
   for (const entry of readdirSync(jobDir, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
     const dir = join(jobDir, entry.name);
-    const trajectory = readJson(join(dir, "agent", "trajectory.json"));
+    const trajectory = readJson(join(dir, "agent", "trajectory.json"), "trajectory");
     if (!trajectory) continue;
 
-    const result = readJson(join(dir, "result.json"));
-    const reward = readJson(join(dir, "verifier", "reward.json"));
-    const rewardDetails = readJson(join(dir, "verifier", "reward-details.json"));
+    const result = readJson(join(dir, "result.json"), "result");
+    const reward = readJson(join(dir, "verifier", "reward.json"), "reward");
+    const rewardDetails = readJson(
+      join(dir, "verifier", "reward-details.json"),
+      "reward details",
+    );
 
-    const name = result?.trial_name ?? entry.name;
-    records.push({
-      id: trialId(name),
-      trialName: name,
+    const sourceJobIdentity = resolve(jobDir);
+    const canonicalJobIdentity = realpathSync(sourceJobIdentity);
+    const id = trialId(result, entry.name);
+    const safeJobIdentity = stableJobIdentity(result);
+    const sourceTrialIdentity = resolve(dir);
+    const canonicalTrialIdentity = realpathSync(sourceTrialIdentity);
+    const replacements = [
+      { source: canonicalTrialIdentity, replacement: `${safeJobIdentity}/${id}` },
+      { source: sourceTrialIdentity, replacement: `${safeJobIdentity}/${id}` },
+      { source: canonicalJobIdentity, replacement: safeJobIdentity },
+      { source: sourceJobIdentity, replacement: safeJobIdentity },
+      { source: result?.trial_name, replacement: id },
+      { source: result?.id, replacement: id },
+      { source: entry.name, replacement: id },
+      { source: basename(canonicalJobIdentity), replacement: safeJobIdentity },
+      { source: basename(sourceJobIdentity), replacement: safeJobIdentity },
+    ]
+      .filter(({ source }) => typeof source === "string" && source.length > 0)
+      .sort((left, right) => right.source.length - left.source.length);
+    const exactIdentifiers = [result?.id, result?.trial_name, entry.name].filter(
+      (candidate) =>
+        typeof candidate === "string" &&
+        candidate !== id &&
+        isSafeExactSecret(candidate),
+    );
+    const record = {
+      id,
+      // Harbor's trial_name and directory name are untrusted identifiers.
+      // The stable published id is the only representation allowed into
+      // stored or served output.
+      trialName: id,
       taskName: result?.task_name ?? null,
       taskChecksum: result?.task_checksum ?? null,
-      jobName: basename(jobDir),
+      jobName: safeJobIdentity,
       startedAt: result?.started_at ?? trajectory.steps?.[0]?.timestamp ?? null,
       finishedAt: result?.finished_at ?? null,
       exceptionType: result?.exception_info?.exception_type ?? null,
       trajectory,
       reward,
       rewardDetails,
+    };
+    records.push({
+      exactIdentifiers,
+      // Normalize source identities before the credential pass and before any
+      // trial/manifest/verdict/stdout surface is derived from the record.
+      record: normalizeSourceIdentity(record, replacements),
     });
   }
   return records;
 }
 
-function main() {
-  const jobDirs = process.argv.slice(2).map((p) => resolve(p));
+function parseArguments(argv) {
+  const paths = [];
+  let outputRoot = null;
+  for (let i = 0; i < argv.length; i += 1) {
+    if (argv[i] === "--output-root") {
+      outputRoot = resolve(argv[++i] ?? "");
+    } else {
+      paths.push(resolve(argv[i]));
+    }
+  }
+  return { jobDirs: paths, outputRoot };
+}
+
+export function extract(jobDirs, { outputRoot = null } = {}) {
   if (jobDirs.length === 0) {
-    console.error("usage: node scripts/extract-trials.mjs <job-dir> [<job-dir> …]");
-    process.exit(2);
+    throw new TypeError("at least one Harbor job directory is required");
   }
 
+  const outTrials = outputRoot ? join(outputRoot, "trials") : OUT_TRIALS;
+  const outManifest = outputRoot ? join(outputRoot, "manifest.json") : OUT_MANIFEST;
+  const outVerdicts = outputRoot ? join(outputRoot, "verdicts.json") : OUT_VERDICTS;
   const maxBytes = Number(process.env.MAX_KB ?? 800) * 1024;
-  mkdirSync(OUT_TRIALS, { recursive: true });
-  mkdirSync(dirname(OUT_MANIFEST), { recursive: true });
+  mkdirSync(outTrials, { recursive: true });
+  mkdirSync(dirname(outManifest), { recursive: true });
 
   const index = [];
   /**
@@ -104,10 +245,11 @@ function main() {
    * fetching a single trajectory.
    */
   const verdicts = {};
+  const published = new Map();
 
-  for (const jobDir of jobDirs) {
-    console.log(`job ${basename(jobDir)}`);
-    for (const record of collect(jobDir)) {
+  for (const [jobIndex, jobDir] of jobDirs.entries()) {
+    console.log(`job ${jobIndex + 1}`);
+    for (const { exactIdentifiers, record } of collect(jobDir)) {
       // Redact BEFORE measuring and writing, not at render time.
       //
       // The viewer masks credentials when it draws them, which is why its
@@ -117,49 +259,62 @@ function main() {
       // verbatim to anyone who fetched it, and the reassuring badge sat above
       // a leak. Masking here is what makes the stored artifact clean.
       //
-      // Applied to the serialized JSON rather than walking the object: a
-      // token can appear in a tool argument, a result, an error message, or
-      // free text in a step, and a walker that misses one field is worse than
-      // a pass that cannot.
-      const json = redactSecrets(JSON.stringify(record));
+      // Walk the record BEFORE serializing it. Scrubbing JSON.stringify(record)
+      // sees `\"refresh_token\"` when an agent embeds auth.json in a string,
+      // so a JSON-key pattern never matches and the renewable token survives.
+      // The structured pass sees raw string leaves, preserves keys/numbers,
+      // and still scans every free-text value.
+      const redactedRecord = redactArtifact(record, exactIdentifiers);
+      const json = JSON.stringify(redactedRecord);
       if (json.length > maxBytes) {
         console.log(
           `  - ${record.id} skipped: ${(json.length / 1024) | 0} KB > MAX_KB=${maxBytes / 1024}`,
         );
         continue;
       }
-      writeFileSync(join(OUT_TRIALS, `${record.id}.json`), json);
+      const previous = published.get(record.id);
+      if (previous !== undefined) {
+        if (previous === json) {
+          console.log(`  = ${record.id} duplicate input ignored`);
+          continue;
+        }
+        throw new Error(`trial identifier collision for ${record.id}`);
+      }
+      published.set(record.id, json);
+      writeFileSync(join(outTrials, `${record.id}.json`), json);
 
       verdicts[record.id] = {
         trialId: record.id,
-        taskName: record.taskName,
-        agent: record.trajectory.agent?.name ?? "unknown",
-        model: record.trajectory.agent?.model_name ?? null,
-        reward: record.reward,
-        rewardDetails: record.rewardDetails,
-        exceptionType: record.exceptionType,
+        taskName: redactedRecord.taskName,
+        agent: redactedRecord.trajectory.agent?.name ?? "unknown",
+        model: redactedRecord.trajectory.agent?.model_name ?? null,
+        reward: redactedRecord.reward,
+        rewardDetails: redactedRecord.rewardDetails,
+        exceptionType: redactedRecord.exceptionType,
       };
 
-      const steps = record.trajectory.steps ?? [];
+      const steps = redactedRecord.trajectory.steps ?? [];
       index.push({
         id: record.id,
-        trialName: record.trialName,
-        taskName: record.taskName,
-        jobName: record.jobName,
-        agent: record.trajectory.agent?.name ?? "unknown",
-        agentVersion: record.trajectory.agent?.version ?? null,
-        model: record.trajectory.agent?.model_name ?? null,
-        schemaVersion: record.trajectory.schema_version ?? null,
+        trialName: redactedRecord.trialName,
+        taskName: redactedRecord.taskName,
+        jobName: redactedRecord.jobName,
+        agent: redactedRecord.trajectory.agent?.name ?? "unknown",
+        agentVersion: redactedRecord.trajectory.agent?.version ?? null,
+        model: redactedRecord.trajectory.agent?.model_name ?? null,
+        schemaVersion: redactedRecord.trajectory.schema_version ?? null,
         stepCount: steps.length,
         toolCallCount: steps.reduce((n, s) => n + (s.tool_calls?.length ?? 0), 0),
-        startedAt: record.startedAt,
-        finishedAt: record.finishedAt,
-        exceptionType: record.exceptionType,
-        reward: record.reward?.reward ?? null,
-        dimensions: record.reward
-          ? Object.fromEntries(Object.entries(record.reward).filter(([k]) => k !== "reward"))
+        startedAt: redactedRecord.startedAt,
+        finishedAt: redactedRecord.finishedAt,
+        exceptionType: redactedRecord.exceptionType,
+        reward: redactedRecord.reward?.reward ?? null,
+        dimensions: redactedRecord.reward
+          ? Object.fromEntries(
+              Object.entries(redactedRecord.reward).filter(([k]) => k !== "reward"),
+            )
           : {},
-        costUsd: record.trajectory.final_metrics?.total_cost_usd ?? null,
+        costUsd: redactedRecord.trajectory.final_metrics?.total_cost_usd ?? null,
         bytes: json.length,
         sha256: createHash("sha256").update(json).digest("hex").slice(0, 16),
       });
@@ -170,10 +325,19 @@ function main() {
   }
 
   index.sort((a, b) => (a.taskName ?? "").localeCompare(b.taskName ?? "") || a.agent.localeCompare(b.agent));
-  writeFileSync(OUT_MANIFEST, `${JSON.stringify(index, null, 2)}\n`);
-  writeFileSync(OUT_VERDICTS, `${JSON.stringify(verdicts, null, 2)}\n`);
-  console.log(`\n${index.length} trials → ${OUT_MANIFEST}`);
-  console.log(`${Object.keys(verdicts).length} verdicts → ${OUT_VERDICTS}`);
+  writeFileSync(outManifest, `${JSON.stringify(index, null, 2)}\n`);
+  writeFileSync(outVerdicts, `${JSON.stringify(verdicts, null, 2)}\n`);
+  console.log(`\n${index.length} trials → ${outManifest}`);
+  console.log(`${Object.keys(verdicts).length} verdicts → ${outVerdicts}`);
 }
 
-main();
+if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const { jobDirs, outputRoot } = parseArguments(process.argv.slice(2));
+  if (jobDirs.length === 0) {
+    console.error(
+      "usage: node scripts/extract-trials.mjs [--output-root DIR] <job-dir> [<job-dir> …]",
+    );
+    process.exit(2);
+  }
+  extract(jobDirs, { outputRoot });
+}

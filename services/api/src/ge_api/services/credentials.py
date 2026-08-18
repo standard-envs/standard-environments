@@ -68,6 +68,7 @@ __all__ = [
     "CredentialNotFound",
     "CredentialUnusable",
     "list_credentials",
+    "live_secrets",
     "read_credential",
     "register_credential",
     "resolve_for_run",

@@ -40,6 +40,7 @@ from ge_api.db.tables import (
 )
 from ge_core.models.market import CredentialSource, is_delivery_eligible
 from ge_core.ports.runner import RunStatus
+from ge_core.scrubber import Scrubber
 from ge_worker.ingest import ingest_job_result, ingest_trial_result
 
 
@@ -101,6 +102,191 @@ async def test_the_whole_document_is_kept(session, users) -> None:
     trial = await session.get(Trial, payload["id"])
     assert trial.harbor_payload["environment_setup"]["started_at"].startswith("2026")
     assert trial.harbor_payload["config"]["trial_name"] == payload["trial_name"]
+
+
+async def test_structured_auth_material_is_scrubbed_before_the_jsonb_write(
+    session, users
+) -> None:
+    """Opaque auth fields cannot rely on token shape once JSON is structured."""
+    jwt = (
+        "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0."
+        "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
+    )
+    auth_blob = json.dumps(
+        {
+            "tokens": {
+                "access_token": jwt,
+                "refresh_token": "rt_live_9f8e7d6c5b4a32100987654321abcdef",
+                "account_id": "acct_884412_not_a_real_one",
+            }
+        }
+    )
+    shell_escaped = auth_blob.replace('"', r"\"")
+    payload = trial_result()
+    payload["debug"] = {
+        "tokens": {
+            "access_token": jwt,
+            "refresh_token": "rt_live_9f8e7d6c5b4a32100987654321abcdef",
+            "account_id": "acct_884412_not_a_real_one",
+        },
+        "attempt": 101,
+        "score": 1.01,
+        "double_encoded": json.dumps(json.dumps(auth_blob)),
+        "shell_escaped": f"shell --auth '{shell_escaped}'",
+        "partial_shape": {"refresh_token": f"renewable-prefix::{jwt}"},
+        "container": {
+            "account_id": [
+                "opaque-array-account",
+                {"value": "opaque-nested-account", "attempt": 101},
+            ]
+        },
+        "credential_fields": {
+            "api_key": "k7",
+            "vendor_api_key": "opaque-vendor-api-key",
+            "password": "opaque-password",
+            "database_password": "opaque-database-password",
+            "secret": "opaque-secret",
+            "signing_secret": "opaque-signing-secret",
+            "authorization": "opaque-authorization",
+            "cookie": "opaque-cookie",
+            "AWS_SECRET_ACCESS_KEY": "opaque-aws-secret",
+            "aws_session_token": "opaque-aws-session",
+            "azure_client_secret": "opaque-azure-secret",
+            "google_application_credentials": "opaque-google-credentials",
+        },
+    }
+
+    await ingest_trial_result(session, payload)
+
+    trial = await session.get(Trial, payload["id"])
+    stored = json.dumps(trial.harbor_payload)
+    assert "SflKxwRJSMeK" not in stored
+    assert "rt_live_9f8e" not in stored
+    assert "acct_884412" not in stored
+    assert "renewable-prefix" not in stored
+    assert "opaque-array-account" not in stored
+    assert "opaque-nested-account" not in stored
+    for sensitive_value in (
+        "opaque-vendor-api-key",
+        "opaque-password",
+        "opaque-database-password",
+        "opaque-secret",
+        "opaque-signing-secret",
+        "opaque-authorization",
+        "opaque-cookie",
+        "opaque-aws-secret",
+        "opaque-aws-session",
+        "opaque-azure-secret",
+        "opaque-google-credentials",
+    ):
+        assert sensitive_value not in stored
+    assert trial.harbor_payload["debug"]["attempt"] == 101
+    assert trial.harbor_payload["debug"]["score"] == pytest.approx(1.01)
+    assert trial.harbor_payload["debug"]["credential_fields"]["api_key"] == (
+        "[redacted:keyed-secret]"
+    )
+    assert trial.harbor_payload["debug"]["partial_shape"]["refresh_token"] == (
+        "[redacted:keyed-secret]"
+    )
+    assert trial.harbor_payload["debug"]["container"]["account_id"] == [
+        "[redacted:keyed-secret]",
+        {"value": "[redacted:keyed-secret]", "attempt": 101},
+    ]
+
+
+async def test_every_served_trial_string_comes_from_the_scrubbed_mapping(
+    session, users, client
+) -> None:
+    token = "opaque_promoted_secret_4f72c9a8"
+    payload = trial_result(
+        trial_name=f"trial-{token}",
+        trial_uri=f"file:///trials/{token}",
+        task_name=f"acme/{token}",
+        source=f"suite-{token}",
+        agent_info={
+            "name": f"agent-{token}",
+            "version": f"version-{token}",
+            "model_info": {
+                "name": f"model-{token}",
+                "provider": f"provider-{token}",
+            },
+        },
+        verifier_result={"rewards": {f"dimension-{token}": 1.0}},
+        verifier_environment_mode=f"mode-{token}",
+        exception_info={
+            "exception_type": f"Failure-{token}",
+            "exception_message": f"message-{token}",
+        },
+    )
+
+    await ingest_trial_result(
+        session,
+        payload,
+        submitted_by=users["contributor"],
+        scrub=Scrubber([token]),
+    )
+
+    trial = await session.get(Trial, payload["id"])
+    agent = await session.get(Agent, trial.agent_id)
+    model = await session.get(Model, trial.model_id)
+    cost = await session.get(CostAttribution, trial.trial_id)
+    reward = await session.scalar(
+        sa.select(TrialReward).where(TrialReward.trial_id == trial.trial_id)
+    )
+    stored = json.dumps(
+        {
+            "trial": {
+                column: getattr(trial, column)
+                for column in (
+                    "trial_name",
+                    "trial_uri",
+                    "task_name",
+                    "dataset_source",
+                    "agent_name",
+                    "agent_version",
+                    "model_name",
+                    "model_provider",
+                    "verifier_environment_mode",
+                    "exception_type",
+                )
+            },
+            "agent": {"name": agent.name, "version": agent.version},
+            "model": {"name": model.name, "provider": model.provider},
+            "cost_model": cost.model_name,
+            "reward_dimension": reward.dimension,
+            "payload": trial.harbor_payload,
+        },
+        default=str,
+    )
+    assert token not in stored
+    assert trial.task_digest == DIGEST
+    assert trial.exception_type is not None
+
+    headers = {"X-Dev-User": users["contributor"]}
+    listing = await client.get("/trials?failed_only=true", headers=headers)
+    detail = await client.get(f"/trials/{trial.trial_id}", headers=headers)
+    assert listing.status_code == 200
+    assert detail.status_code == 200
+    assert token not in listing.text
+    assert token not in detail.text
+
+
+@pytest.mark.parametrize(
+    ("identity", "error"),
+    [("trial_id", "id contains credential material"), ("task_digest", "task digest")],
+)
+async def test_structural_trial_identity_is_refused_instead_of_redacted(
+    session, users, identity: str, error: str
+) -> None:
+    payload = trial_result()
+    secret = str(payload["id"]) if identity == "trial_id" else DIGEST
+
+    with pytest.raises(ValueError, match=error):
+        await ingest_trial_result(session, payload, scrub=Scrubber([secret]))
+
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Trial)) == 0
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Agent)) == 0
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Model)) == 0
 
 
 async def test_rewards_are_flattened_into_queryable_rows(session, users) -> None:

@@ -148,23 +148,23 @@ export function isFailureContent(content: string): boolean {
  * stopping it — and a task authored to `curl` an API with an inline key is an
  * ordinary way for one to land in `tool_calls.arguments`.
  *
- * Every pattern requires a long, high-entropy tail. Nothing here can match a
- * short value: SPEC's own floor is ~8 characters and the shortest tail below
- * is 16.
+ * Free-standing token patterns require a long vendor-specific tail. JSON
+ * string leaves under a shared sensitive-key policy are masked whole even
+ * when short; the structural key supplies the evidence that entropy cannot.
  */
 export { CREDENTIAL_PATTERNS, redactSecrets } from "./credential-patterns.mjs";
 
 import {
-  CREDENTIAL_PATTERNS as PATTERNS,
+  redactArtifact,
   redactSecrets,
 } from "./credential-patterns.mjs";
 
 /** True when redaction would change the text. For the "contains a credential" badge. */
 export function containsSecret(text: string): boolean {
-  return PATTERNS.some(({ pattern }: { pattern: RegExp }) => {
-    pattern.lastIndex = 0;
-    return pattern.test(text);
-  });
+  // Keyed patterns consult the shared key policy in their replacement
+  // callback, so testing the broad JSON-shaped regex directly would badge
+  // every ordinary object field as a credential.
+  return redactSecrets(text) !== text;
 }
 
 /* ─────────────────────────────────────────────────────────────────────────
@@ -229,23 +229,24 @@ export interface DerivedToolCall {
 
 /** Deep-redact every string in a tool call's arguments. */
 function redactValue(value: unknown): unknown {
-  if (typeof value === "string") return redactSecrets(value);
-  if (Array.isArray(value)) return value.map(redactValue);
-  if (value && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, redactValue(v)]),
-    );
-  }
-  return value;
+  return redactArtifact(value);
 }
 
-function anySecret(value: unknown): boolean {
-  if (typeof value === "string") return containsSecret(value);
-  if (Array.isArray(value)) return value.some(anySecret);
-  if (value && typeof value === "object") {
-    return Object.values(value as Record<string, unknown>).some(anySecret);
+function redactionChanged(raw: unknown, safe: unknown): boolean {
+  if (raw === null || safe === null || typeof raw !== "object" || typeof safe !== "object") {
+    return !Object.is(raw, safe);
   }
-  return false;
+  if (Array.isArray(raw) || Array.isArray(safe)) {
+    if (!Array.isArray(raw) || !Array.isArray(safe) || raw.length !== safe.length) return true;
+    return raw.some((item, index) => redactionChanged(item, safe[index]));
+  }
+  const rawEntries = Object.entries(raw as Record<string, unknown>);
+  const safeEntries = Object.entries(safe as Record<string, unknown>);
+  if (rawEntries.length !== safeEntries.length) return true;
+  return rawEntries.some(
+    ([key, value], index) =>
+      safeEntries[index]?.[0] !== key || redactionChanged(value, safeEntries[index]?.[1]),
+  );
 }
 
 export interface DerivedStep {
@@ -422,6 +423,7 @@ export function deriveRun(trajectory: AtifTrajectory): DerivedRun {
 
       const rawArgs = call.arguments ?? {};
       const rawResult = byCall.get(call.tool_call_id) ?? null;
+      const args = redactValue(rawArgs) as Readonly<Record<string, unknown>>;
       const result = rawResult === null ? null : redactSecrets(rawResult);
       // Failure detection reads the redacted text: the markers are ordinary
       // error strings and no redaction can introduce or erase one.
@@ -435,12 +437,14 @@ export function deriveRun(trajectory: AtifTrajectory): DerivedRun {
       return {
         id: call.tool_call_id,
         name: call.function_name,
-        args: redactValue(rawArgs) as Readonly<Record<string, unknown>>,
+        args,
         result,
         failed,
         signature,
         occurrence,
-        redacted: anySecret(rawArgs) || (rawResult !== null && containsSecret(rawResult)),
+        redacted:
+          redactionChanged(rawArgs, args) ||
+          (rawResult !== null && result !== rawResult),
       };
     });
 
@@ -456,15 +460,19 @@ export function deriveRun(trajectory: AtifTrajectory): DerivedRun {
     const gap = previous !== null && time !== null ? time - previous : null;
 
     const rawMessage = step.message ?? "";
+    const message = redactSecrets(rawMessage);
+    const looseResults = loose.map((item) => redactSecrets(item));
 
     return {
       stepId: step.step_id,
       source: step.source,
       timestamp: step.timestamp ?? null,
-      message: redactSecrets(rawMessage),
+      message,
       modelName: step.model_name ?? null,
       toolCalls,
-      looseResults: loose.map(redactSecrets),
+      // Do not pass `redactSecrets` directly: Array.map's index would become
+      // its optional exact-secret collection.
+      looseResults,
       elapsedMs: time !== null && firstTime !== null ? time - firstTime : null,
       durationMs: time !== null && next !== null ? next - time : null,
       gapBeforeMs: gap,
@@ -475,9 +483,9 @@ export function deriveRun(trajectory: AtifTrajectory): DerivedRun {
       cumulativeCostUsd: anyStepCost ? running : null,
       hasFailure: toolCalls.some((c) => c.failed),
       redacted:
-        containsSecret(rawMessage) ||
+        message !== rawMessage ||
         toolCalls.some((c) => c.redacted) ||
-        loose.some(containsSecret),
+        looseResults.some((item, itemIndex) => item !== loose[itemIndex]),
       // A step with no tool calls cannot be a repeat: `every` over an empty
       // list is vacuously true, which would flag every prose-only step.
       isRepeat: toolCalls.length > 0 && toolCalls.every((c) => c.occurrence > 1),

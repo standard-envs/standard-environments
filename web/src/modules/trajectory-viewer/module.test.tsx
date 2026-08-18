@@ -327,7 +327,7 @@ describe("credentials never reach the screen", () => {
       ],
     });
     expect(container.textContent).not.toContain(SECRET);
-    expect(screen.getAllByText(/«redacted:anthropic»/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/«redacted:anthropic-api-key»/).length).toBeGreaterThan(0);
   });
 
   it("badges the step so the leak is visible, not silent", () => {

@@ -37,7 +37,9 @@ from ge_core.scrubber import (
     credential_shape_in,
     fingerprint,
     hint,
+    is_sensitive_key,
     scrub,
+    scrub_keyed_value,
 )
 
 #: Shaped like `claude setup-token` output; not one.
@@ -201,6 +203,209 @@ def test_a_registered_composite_secret_is_masked_whole() -> None:
     # the fix nothing masked it at all.
     assert "Qw8Ex2m" not in masked
     assert parsed["tokens"]["account_id"] not in masked
+
+
+def test_a_parsed_registered_composite_is_masked_before_recursion() -> None:
+    """JSONB may hold auth.json as an object rather than an encoded string."""
+    parsed = json.loads(FAKE_CODEX_AUTH_JSON)
+    assert Scrubber([FAKE_CODEX_AUTH_JSON]).scrub_composite(parsed) == (
+        "[redacted:credential]"
+    )
+
+
+def test_composite_matching_uses_json_types_not_python_numeric_equality() -> None:
+    access_token = json.loads(FAKE_CODEX_AUTH_JSON)["tokens"]["access_token"]
+    for registered, numeric in ((True, 1), (False, 0)):
+        secret = json.dumps(
+            {
+                "enabled": registered,
+                "tokens": {"access_token": access_token},
+            }
+        )
+        scrubber = Scrubber([secret])
+
+        assert scrubber.scrub_composite(json.loads(secret)) == "[redacted:credential]"
+        assert (
+            scrubber.scrub_composite(
+                {"tokens": {"access_token": access_token}, "enabled": numeric}
+            )
+            is None
+        )
+
+
+def test_registering_a_noncanonicalisable_composite_still_masks_by_text() -> None:
+    """`json.loads` accepts `NaN`; canonical JSON has no form for it.
+
+    Registration must not raise a bare `ValueError` past the
+    `CredentialTooShort`/422 path the vault is designed around, and the secret
+    must still be masked by its exact text.
+    """
+    secret = '{"expires": NaN, "refresh_token": "rt_' + "Qw8Ex2m" * 6 + '"}'
+    scrubber = Scrubber([secret])
+
+    assert scrubber(f"leaked: {secret}") == "leaked: [redacted:credential]"
+    assert scrubber.scrub_composite({"expires": None}) is None
+
+
+def test_composite_matching_is_skipped_when_no_composite_is_registered() -> None:
+    """Ingest walks every node; an unregistered composite must cost nothing."""
+    scrubber = Scrubber([FAKE_ANTHROPIC_KEY])
+    unserialisable = {"value": object()}
+
+    # A node canonical JSON cannot represent would raise if it were serialised.
+    assert scrubber.scrub_composite(unserialisable) is None
+
+
+def test_sensitive_key_policy_covers_common_and_cloud_credentials() -> None:
+    for key in (
+        "api_key",
+        "vendor_api_key",
+        "password",
+        "database-password",
+        "secret",
+        "signing_secret",
+        "Authorization",
+        "Cookie",
+        "Set-Cookie",
+        "AWS_SECRET_ACCESS_KEY",
+        "aws_session_token",
+        "azure_client_secret",
+        "google_application_credentials",
+        "refreshToken",
+        "accessToken",
+        "clientSecret",
+        "githubToken",
+        "APIKey",
+        "openAIKey",
+        r"refresh\u0054oken",
+    ):
+        assert is_sensitive_key(key), key
+        value = f"opaque-value-for-{key}"
+        assert value not in scrub(json.dumps({key: value}))
+
+    for ordinary in (
+        "password_policy",
+        "secretary",
+        "api_keyboard",
+        "token_count",
+        "bos_token",
+        "eos_token",
+        "mask_token",
+        "pad_token",
+        "start_token",
+        "stop_token",
+        "unk_token",
+    ):
+        assert not is_sensitive_key(ordinary), ordinary
+
+
+def test_keyed_markers_do_not_leak_key_material_or_mark_empty_values() -> None:
+    hostile_key = f"sk-ant-{'A9x_Kd3' * 8}_token"
+
+    assert scrub_keyed_value(hostile_key, "opaque-renewable-value") == (
+        "[redacted:keyed-secret]"
+    )
+    assert scrub_keyed_value("refreshToken", "") == ""
+    assert scrub_keyed_value("refreshToken", "   ") == "   "
+
+
+def test_keyed_json_with_a_terminal_backslash_stays_valid() -> None:
+    artifact = json.dumps({"refreshToken": "opaque\\", "score": 1.01})
+    for depth in range(4):
+        masked = scrub(artifact)
+        decoded = masked
+        for _ in range(depth):
+            decoded = json.loads(decoded)
+        assert json.loads(decoded) == {
+            "refreshToken": "[redacted:keyed-secret]",
+            "score": 1.01,
+        }
+        artifact = json.dumps(artifact)
+
+
+def test_noncanonical_escape_prefix_does_not_hide_later_keyed_json() -> None:
+    text = r'\\"prefix {"refresh_token":"opaque-renewable-material"}'
+
+    scrubbed = scrub(text)
+
+    assert "opaque-renewable-material" not in scrubbed
+    assert "[redacted:keyed-secret]" in scrubbed
+
+
+def test_a_json_document_under_an_innocuous_key_is_still_scanned() -> None:
+    """Adapters routinely stuff a whole JSON blob into a `data`/`output` field.
+
+    The outer key says nothing, so the scan has to descend into the value
+    rather than skipping past it, or the inner keyed credential ships whole.
+    """
+    artifact = json.dumps({"data": json.dumps({"refresh_token": _REFRESH})})
+
+    masked = scrub(artifact)
+
+    assert _REFRESH not in masked
+    assert json.loads(json.loads(masked)["data"]) == {
+        "refresh_token": "[redacted:keyed-secret]"
+    }
+
+
+def test_scanning_descends_through_every_encoding_layer_of_a_value() -> None:
+    inner = json.dumps({"api_key": _REFRESH})
+    artifact = json.dumps({"note": json.dumps({"output": inner})})
+
+    masked = scrub(artifact)
+
+    assert _REFRESH not in masked
+    assert json.loads(json.loads(json.loads(masked)["note"])["output"]) == {
+        "api_key": "[redacted:keyed-secret]"
+    }
+
+
+def test_registered_composites_are_masked_through_repeated_encoding() -> None:
+    """Adapters and shell quoting can each add an escaping layer."""
+    double_encoded = json.dumps(json.dumps(FAKE_CODEX_AUTH_JSON))
+    shell_escaped = FAKE_CODEX_AUTH_JSON.replace('"', r"\"")
+    for artifact in (double_encoded, f"shell --auth '{shell_escaped}'"):
+        masked = scrub(artifact, [FAKE_CODEX_AUTH_JSON])
+        assert "Qw8Ex2m" not in masked
+        assert "00000000-0000" not in masked
+        assert "eyJhbGci" not in masked
+        assert "[redacted:credential]" in masked
+
+
+def test_registered_composites_are_masked_beyond_four_encoding_layers() -> None:
+    """The search bound comes from the artifact, not an arbitrary depth cap."""
+    encoded = FAKE_CODEX_AUTH_JSON
+    for _ in range(7):
+        encoded = json.dumps(encoded)
+
+        assert scrub(encoded, [FAKE_CODEX_AUTH_JSON]) == "[redacted:credential]"
+
+
+def test_reusable_scrubber_caches_encoded_forms_for_smaller_artifacts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import ge_core.scrubber as scrubber_module
+
+    calls = 0
+    original = scrubber_module._encoded_secret_forms
+
+    def counted(secret: str, *, max_length: int) -> tuple[str, ...]:
+        nonlocal calls
+        calls += 1
+        return original(secret, max_length=max_length)
+
+    monkeypatch.setattr(scrubber_module, "_encoded_secret_forms", counted)
+    reusable = Scrubber([FAKE_CODEX_AUTH_JSON])
+    reusable(f"prefix {FAKE_CODEX_AUTH_JSON} suffix")
+    reusable(FAKE_CODEX_AUTH_JSON)
+
+    assert calls == 1
+
+
+def test_encoded_form_search_stops_when_the_next_form_cannot_fit() -> None:
+    """A large ordinary artifact must not cause unbounded form generation."""
+    artifact = "ordinary diagnostic output\n" * 10_000
+    assert scrub(artifact, [FAKE_CODEX_AUTH_JSON]) == artifact
 
 
 def test_an_unregistered_blob_still_has_its_jwts_masked() -> None:
@@ -474,6 +679,31 @@ def test_credential_shape_in_passes_selectors_and_catches_tokens() -> None:
     assert credential_shape_in(FAKE_CODEX_AUTH_JSON) == "oauth-jwt"
 
 
+def test_shared_provider_shape_policy_covers_non_oauth_credentials() -> None:
+    private_key_body = "g" * 40
+    private_key = (
+        f"-----BEGIN PRIVATE KEY-----\n{private_key_body}\n-----END PRIVATE KEY-----"
+    )
+    cases = {
+        "github-token": "ghp_" + "c" * 36,
+        "aws-access-key": "AKIAIOSFODNN7EXAMPLE",
+        "bearer": "Bearer " + "f" * 40,
+        "private-key": private_key,
+    }
+    for expected, value in cases.items():
+        assert credential_shape_in(value) == expected
+        assert value not in scrub(value)
+        assert f"[redacted:{expected}]" in scrub(value)
+
+
+def test_bearer_scheme_is_ascii_case_insensitive() -> None:
+    token = "m" * 40
+    for scheme in ("Bearer", "bearer", "bEaReR", "BEARER"):
+        artifact = f"Authorization: {scheme} {token}"
+        assert token not in scrub(artifact)
+        assert "[redacted:bearer]" in scrub(artifact)
+
+
 # --- key-shaped redaction (ticket 020) ------------------------------------
 #
 # The shape pass masks what *looks* like a credential. An opaque refresh token
@@ -526,6 +756,51 @@ def test_key_redaction_survives_whitespace_and_nesting() -> None:
     assert _REFRESH not in scrub(nested)
 
 
+def test_key_redaction_survives_shell_and_double_json_escaping() -> None:
+    """Unregistered opaque values still have their credential-bearing key."""
+    blob = json.dumps(
+        {"tokens": {"refresh_token": _REFRESH, "account_id": "acct_not_real_884412"}}
+    )
+    shell_escaped = blob.replace('"', r"\"")
+    double_encoded = json.dumps(json.dumps(blob))
+    for artifact in (f"command --auth '{shell_escaped}'", double_encoded):
+        masked = scrub(artifact)
+        assert _REFRESH not in masked
+        assert "acct_not_real_884412" not in masked
+        assert "[redacted:keyed-secret]" in masked
+
+
+def test_key_policy_decodes_unicode_escapes_and_covers_provider_aliases() -> None:
+    opaque = "opaque-renewable-material-4f72c9a8"
+    aliases = (
+        "github_pat",
+        "GITHUB_TOKEN",
+        "oauth_token",
+        "ssh_private_key",
+        "vendor_private_key",
+        "vendor_token",
+    )
+    for key in aliases:
+        escaped = "".join(f"\\u{ord(char):04x}" for char in key)
+        artifact = f'{{"{escaped}": "{opaque}"}}'
+        masked = scrub(artifact)
+        assert opaque not in masked, key
+        assert "[redacted:keyed-" in masked
+
+
+def test_key_normalization_is_ascii_only_for_literal_and_escaped_unicode() -> None:
+    from ge_core.scrubber import is_sensitive_key
+
+    # This is the same explicit contract asserted in the JavaScript suite:
+    # JSON escapes decode, ASCII A-Z folds, and non-ASCII characters delimit.
+    for literal, escaped in (
+        ("paßword", r"pa\u00dfword"),
+        ("ſecret", r"\u017fecret"),
+    ):
+        assert not is_sensitive_key(literal)
+        assert not is_sensitive_key(escaped)
+
+
 def test_key_redaction_does_not_eat_ordinary_prose() -> None:
     """The failure mode to avoid: redacting text that merely mentions a key.
 
@@ -537,3 +812,15 @@ def test_key_redaction_does_not_eat_ordinary_prose() -> None:
 
     prose = "The API returns a refresh_token which you exchange for an access token."
     assert scrub(prose) == prose
+
+
+def test_structured_key_redaction_replaces_strings_but_not_numbers() -> None:
+    """The structured ingest path keeps JSON keys and numeric values intact."""
+    from ge_core.scrubber import scrub_keyed_value
+
+    assert scrub_keyed_value("refresh_token", _REFRESH) == "[redacted:keyed-secret]"
+    assert scrub_keyed_value("account_id", "acct_884412_not_a_real_one") == (
+        "[redacted:keyed-secret]"
+    )
+    assert scrub_keyed_value("refresh_token", "short") == "[redacted:keyed-secret]"
+    assert scrub_keyed_value("score", "1.01") == "1.01"

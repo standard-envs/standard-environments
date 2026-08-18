@@ -34,8 +34,11 @@ are one-way.
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from collections.abc import Iterable
+from importlib.resources import files
+from typing import Any
 
 __all__ = [
     "MIN_CREDENTIAL_LENGTH",
@@ -46,6 +49,8 @@ __all__ = [
     "fingerprint",
     "has_credential_shape",
     "hint",
+    "is_sensitive_key",
+    "scrub_keyed_value",
     "scrub",
     "shape_label",
     "credential_shape_in",
@@ -62,27 +67,6 @@ MIN_CREDENTIAL_LENGTH = 8
 #: run produces. Eight characters of five distinct symbols is well below any
 #: real token and well above anything that occurs by accident.
 MIN_DISTINCT_CHARACTERS = 5
-
-#: Token shapes we recognise without being told, newest-specific first.
-#:
-#: Order is load-bearing: `sk-ant-...` also matches the generic `sk-...`
-#: pattern, and the first match wins, so the more specific label survives into
-#: the mask. Patterns are deliberately loose on the tail (`{16,}`) -- vendors
-#: lengthen tokens without announcing it, and a pattern that stops matching
-#: after a rotation is worse than one that matches slightly too much.
-SHAPES: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("anthropic-oauth", re.compile(r"sk-ant-o(?:at|rt)\d{2}-[A-Za-z0-9_\-]{16,}")),
-    ("anthropic-api-key", re.compile(r"sk-ant-[A-Za-z0-9_\-]{16,}")),
-    ("openai-api-key", re.compile(r"sk-(?:proj-|svcacct-)?[A-Za-z0-9_\-]{20,}")),
-    ("google-api-key", re.compile(r"AIza[A-Za-z0-9_\-]{30,}")),
-    # Three base64url segments: an OAuth id_token or access_token. Codex's
-    # `auth.json` holds two of these and they are what leaks if the file is
-    # ever echoed.
-    (
-        "oauth-jwt",
-        re.compile(r"eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}"),
-    ),
-)
 
 #: Keys whose JSON *value* is a secret regardless of what it looks like.
 #:
@@ -101,20 +85,26 @@ SHAPES: tuple[tuple[str, re.Pattern[str]], ...] = (
 #: rubric describing an auth flow -- survives intact. Redacting a trajectory
 #: because it discusses authentication would make the artifact useless for the
 #: diagnostics that are the product.
-_SECRET_KEYS = ("refresh_token", "access_token", "id_token", "client_secret")
+_KEY_POLICY = json.loads(
+    files("ge_core").joinpath("sensitive-key-policy.json").read_text(encoding="utf-8")
+)
+_SECRET_KEYS = frozenset(_KEY_POLICY["exact"])
+_SECRET_KEY_SUFFIXES = tuple(_KEY_POLICY["suffixes"])
+_SAFE_KEYS = frozenset(_KEY_POLICY["safe_exact"])
+_KEY_NORMALIZATION_CONTRACT = (
+    "decode-json-unicode-escapes;ascii-acronym-boundaries;"
+    "ascii-camel-boundaries;ascii-lower;non-ascii-delimiters"
+)
+if _KEY_POLICY.get("key_normalization") != _KEY_NORMALIZATION_CONTRACT:
+    raise RuntimeError("unsupported sensitive-key normalization contract")
 
-KEY_SHAPES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
-    (
-        f"keyed-{key.replace('_', '-')}",
-        # `(?!\[redacted:)` keeps this pass off a value the shape pass has
-        # already masked. Without it, `"access_token": "[redacted:oauth-jwt]"`
-        # gets rewritten to `keyed-access-token` -- replacing the specific
-        # label with the generic one, which is exactly backwards. An existing
-        # test caught this, which is the second time tonight a suite has
-        # refused a change that made a message worse.
-        re.compile(rf'("{key}"\s*:\s*")(?!\[redacted:)([^"\\]{{8,}})(")'),
-    )
-    for key in _SECRET_KEYS
+#: Token shapes we recognise without being told, newest-specific first.
+#:
+#: This table is loaded from the same policy as the browser/extraction path.
+#: Order is load-bearing: `sk-ant-...` also matches the generic `sk-...`
+#: pattern, and the first match wins, so the more specific label survives.
+SHAPES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
+    (shape["name"], re.compile(shape["pattern"])) for shape in _KEY_POLICY["shapes"]
 )
 
 
@@ -238,6 +228,204 @@ def credential_shape_in(value: str) -> str | None:
     return None
 
 
+def scrub_keyed_value(key: str, value: str) -> str:
+    """Mask an opaque string selected by a credential-bearing object key.
+
+    Structured JSON ingestion sees the key and value separately, so the regex
+    used for free text cannot see their relationship. This helper performs no
+    substring replacement: it replaces the whole leaf, which is why it is safe
+    for a value that would be dangerous as a global search term.
+    """
+    if (
+        value.strip()
+        and is_sensitive_key(key)
+        and not re.fullmatch(r"\[redacted:[^\]]+\]", value)
+    ):
+        return "[redacted:keyed-secret]"
+    return value
+
+
+_UNICODE_ESCAPE = re.compile(r"\\u([0-9a-fA-F]{4})")
+
+
+def _normalized_key(key: str) -> str:
+    """Apply the shared, runtime-independent ASCII key contract."""
+    decoded = key
+    # A key can itself be embedded in repeatedly encoded JSON. Every pass must
+    # consume an escape, so this deterministic bound terminates without a
+    # recursion/expansion hazard.
+    for _ in range(len(key) + 1):
+        updated = _UNICODE_ESCAPE.sub(
+            lambda match: chr(int(match.group(1), 16)), decoded
+        )
+        if updated == decoded:
+            break
+        decoded = updated
+    acronym_split = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", decoded)
+    camel_split = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", acronym_split)
+    ascii_lowered = re.sub(
+        r"[A-Z]", lambda match: chr(ord(match.group(0)) + 32), camel_split
+    )
+    return re.sub(r"[^a-z0-9]+", "_", ascii_lowered).strip("_")
+
+
+def is_sensitive_key(key: str) -> bool:
+    """Whether a structured value is credential material by field name."""
+    normalized = _normalized_key(key)
+    return normalized not in _SAFE_KEYS and (
+        normalized in _SECRET_KEYS or normalized.endswith(_SECRET_KEY_SUFFIXES)
+    )
+
+
+def _preceding_backslashes(text: str, index: int) -> int:
+    count = 0
+    cursor = index - 1
+    while cursor >= 0 and text[cursor] == "\\":
+        count += 1
+        cursor -= 1
+    return count
+
+
+def _closing_quote(text: str, start: int, depth: int) -> int | None:
+    span = depth + 1
+    if span & (span - 1):
+        return None
+    cursor = start
+    while True:
+        cursor = text.find('"', cursor)
+        if cursor < 0:
+            return None
+        backslashes = _preceding_backslashes(text, cursor)
+        if backslashes >= depth and (backslashes - depth) % (2 * span) == 0:
+            return cursor
+        cursor += 1
+
+
+def _scrub_keyed_json_strings(text: str) -> str:
+    """Mask JSON string values in one bounded scan, including encoded JSON.
+
+    Delimiters at each JSON encoding depth have the same number of immediately
+    preceding backslashes. Pairing on that depth avoids the ambiguous nested
+    regex that became quadratic on backslash-heavy logs.
+    """
+    out: list[str] = []
+    copied = 0
+    cursor = 0
+    while True:
+        key_open = text.find('"', cursor)
+        if key_open < 0:
+            break
+        depth = _preceding_backslashes(text, key_open)
+        key_close = _closing_quote(text, key_open + 1, depth)
+        if key_close is None:
+            # A quote after a noncanonical escape run is not a JSON opener at
+            # a supported encoding depth. Skip it without abandoning later,
+            # independently valid keyed JSON in the same log line.
+            cursor = key_open + 1
+            continue
+        separator = key_close + 1
+        while separator < len(text) and text[separator].isspace():
+            separator += 1
+        if separator >= len(text) or text[separator] != ":":
+            cursor = key_open + 1
+            continue
+        value_open = separator + 1
+        while value_open < len(text) and text[value_open].isspace():
+            value_open += 1
+        value_open += depth
+        if value_open >= len(text) or text[value_open] != '"':
+            cursor = key_open + 1
+            continue
+        value_close = _closing_quote(text, value_open + 1, depth)
+        if value_close is None:
+            cursor = key_open + 1
+            continue
+        value_end = value_close - depth
+        key = text[key_open + 1 : key_close - depth]
+        value = text[value_open + 1 : value_end]
+        if (
+            value.strip()
+            and is_sensitive_key(key)
+            and not re.fullmatch(r"\[redacted:[^\]]+\]", value)
+        ):
+            out.extend((text[copied : value_open + 1], "[redacted:keyed-secret]"))
+            copied = value_end
+            cursor = value_close + 1
+        elif '\\"' in value:
+            # An innocuous key can carry a JSON document as its string value,
+            # and that document has its own keys. Resume inside the value so
+            # the deeper encoding level is paired rather than skipped.
+            cursor = value_open + 1
+        else:
+            cursor = value_close + 1
+    out.append(text[copied:])
+    return "".join(out)
+
+
+def _encoded_secret_forms(secret: str, *, max_length: int) -> tuple[str, ...]:
+    """Raw and repeatedly JSON-encoded representations, longest first.
+
+    Agent/shell adapters commonly add one encoding layer and Harbor adds
+    another. Matching only the raw credential leaves a composite auth.json
+    invisible behind backslashes; generating bounded representations retains
+    exact-before-shape semantics without attempting to interpret arbitrary
+    artifact prose.
+    """
+    forms = {secret} if len(secret) <= max_length else set()
+    encoded = secret
+    while True:
+        encoded = json.dumps(encoded, ensure_ascii=False)
+        # Shell-escaped JSON usually carries the encoded contents without the
+        # outer JSON string quotes.
+        shell_encoded = (
+            encoded[1:-1]
+            if encoded.startswith('"') and encoded.endswith('"')
+            else encoded
+        )
+        if len(shell_encoded) > max_length:
+            break
+        forms.add(shell_encoded)
+        if len(encoded) <= max_length:
+            forms.add(encoded)
+    return tuple(sorted(forms, key=len, reverse=True))
+
+
+def _canonical_json(value: Any) -> str:
+    """Canonical JSON with booleans kept distinct from numeric 0/1.
+
+    Python's container equality treats ``True == 1`` and ``False == 0``.
+    Credential matching must use JSON's type system instead, while retaining
+    object-order independence and JavaScript's single numeric type.
+    """
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        if value.is_integer():
+            return str(int(value))
+        return json.dumps(value, ensure_ascii=False, allow_nan=False)
+    if isinstance(value, str):
+        return json.dumps(value, ensure_ascii=False)
+    if isinstance(value, list):
+        return f"[{','.join(_canonical_json(child) for child in value)}]"
+    if isinstance(value, dict):
+        if not all(isinstance(key, str) for key in value):
+            raise TypeError("JSON object keys must be strings")
+        fields = sorted(value.items())
+        return (
+            "{"
+            + ",".join(
+                f"{json.dumps(key, ensure_ascii=False)}:{_canonical_json(child)}"
+                for key, child in fields
+            )
+            + "}"
+        )
+    raise TypeError(f"unsupported JSON value: {type(value).__name__}")
+
+
 def scrub(text: str, secrets: Iterable[str] = ()) -> str:
     """Mask credentials in *text*: registered values first, then shapes.
 
@@ -262,18 +450,24 @@ def scrub(text: str, secrets: Iterable[str] = ()) -> str:
     document rather than being shredded into fragments around it.
     """
     masked = text
-    for secret in sorted(set(secrets), key=len, reverse=True):
+    exact_forms: list[tuple[str, str]] = []
+    for secret in set(secrets):
         if not has_credential_shape(secret):
             continue
-        masked = masked.replace(secret, f"[redacted:{shape_label(secret)}]")
+        exact_forms.extend(
+            (form, f"[redacted:{shape_label(secret)}]")
+            for form in _encoded_secret_forms(secret, max_length=len(text))
+        )
+    ordered_forms = sorted(exact_forms, key=lambda item: len(item[0]), reverse=True)
+    for form, marker in ordered_forms:
+        masked = masked.replace(form, marker)
     for label, pattern in SHAPES:
         masked = pattern.sub(f"[redacted:{label}]", masked)
     # Keyed values last: they are the fallback for what neither an exact value
     # nor a shape could catch. Running after the shape pass is deliberate -- a
     # JWT under `"access_token"` is better labelled `oauth-jwt` than
     # `keyed-access-token`, and by the time we get here it already is.
-    for label, pattern in KEY_SHAPES:
-        masked = pattern.sub(rf"\1[redacted:{label}]\3", masked)
+    masked = _scrub_keyed_json_strings(masked)
     return masked
 
 
@@ -286,10 +480,13 @@ class Scrubber:
     moves to whichever one was missed.
     """
 
-    __slots__ = ("_secrets",)
+    __slots__ = ("_composites", "_form_limits", "_forms", "_secrets")
 
     def __init__(self, secrets: Iterable[str] = ()) -> None:
         self._secrets: list[str] = []
+        self._composites: list[tuple[str, str]] = []
+        self._forms: dict[str, tuple[str, ...]] = {}
+        self._form_limits: dict[str, int] = {}
         for secret in secrets:
             self.register(secret)
 
@@ -298,9 +495,63 @@ class Scrubber:
         require_credential_shape(secret)
         if secret not in self._secrets:
             self._secrets.append(secret)
+            self._forms.pop(secret, None)
+            self._form_limits.pop(secret, None)
+            try:
+                parsed = json.loads(secret)
+            except json.JSONDecodeError:
+                return
+            if not isinstance(parsed, (dict, list)):
+                return
+            try:
+                canonical = _canonical_json(parsed)
+            except (TypeError, ValueError):
+                # `json.loads` accepts `NaN`/`Infinity`, which have no
+                # canonical form. Registration still masks the secret by its
+                # exact text; only the parsed-object match is unavailable.
+                return
+            self._composites.append((canonical, f"[redacted:{shape_label(secret)}]"))
 
     def __call__(self, text: str) -> str:
-        return scrub(text, self._secrets)
+        masked = text
+        exact_forms: list[tuple[str, str]] = []
+        for secret in self._secrets:
+            if self._form_limits.get(secret, -1) < len(text):
+                self._forms[secret] = _encoded_secret_forms(
+                    secret, max_length=len(text)
+                )
+                self._form_limits[secret] = len(text)
+            marker = f"[redacted:{shape_label(secret)}]"
+            exact_forms.extend(
+                (form, marker) for form in self._forms[secret] if len(form) <= len(text)
+            )
+        for form, marker in sorted(
+            exact_forms, key=lambda item: len(item[0]), reverse=True
+        ):
+            masked = masked.replace(form, marker)
+        for label, pattern in SHAPES:
+            masked = pattern.sub(f"[redacted:{label}]", masked)
+        return _scrub_keyed_json_strings(masked)
+
+    def scrub_composite(self, value: Any) -> str | None:
+        """Mask a parsed object/list equal to a registered JSON credential.
+
+        Ingest walks JSON before storage, so an auth.json may already be a
+        dictionary rather than a string. Exact matching must happen before
+        recursing into its JWT fields for the same reason it does in `scrub`.
+        """
+        if not self._composites or not isinstance(value, (dict, list)):
+            # Ingest walks every node of a payload, so canonicalising before
+            # knowing there is anything to compare against is the common case.
+            return None
+        try:
+            canonical = _canonical_json(value)
+        except (TypeError, ValueError):
+            return None
+        for registered, marker in self._composites:
+            if registered == canonical:
+                return marker
+        return None
 
     def __len__(self) -> int:
         return len(self._secrets)
