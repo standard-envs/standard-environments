@@ -239,7 +239,7 @@ if access_token and (not api_key or force_oauth()):
 elif api_key:
     flag = "--with-api-key"
 else:
-    return                    # uses the auth.json login cache
+    return  # uses the auth.json login cache
 ```
 
 `codex login --with-access-token` is Business/Enterprise only; a ChatGPT
