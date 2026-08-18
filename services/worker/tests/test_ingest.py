@@ -183,14 +183,14 @@ async def test_structured_auth_material_is_scrubbed_before_the_jsonb_write(
     assert trial.harbor_payload["debug"]["attempt"] == 101
     assert trial.harbor_payload["debug"]["score"] == pytest.approx(1.01)
     assert trial.harbor_payload["debug"]["credential_fields"]["api_key"] == (
-        "[redacted:keyed-api-key]"
+        "[redacted:keyed-secret]"
     )
     assert trial.harbor_payload["debug"]["partial_shape"]["refresh_token"] == (
-        "[redacted:keyed-refresh-token]"
+        "[redacted:keyed-secret]"
     )
     assert trial.harbor_payload["debug"]["container"]["account_id"] == [
-        "[redacted:keyed-account-id]",
-        {"value": "[redacted:keyed-account-id]", "attempt": 101},
+        "[redacted:keyed-secret]",
+        {"value": "[redacted:keyed-secret]", "attempt": 101},
     ]
 
 

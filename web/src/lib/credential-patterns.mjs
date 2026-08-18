@@ -11,8 +11,9 @@ import sensitiveKeyPolicy from "../../../packages/ge-core/src/ge_core/sensitive-
 
 const SENSITIVE_KEYS = new Set(sensitiveKeyPolicy.exact);
 const SENSITIVE_KEY_SUFFIXES = sensitiveKeyPolicy.suffixes;
+const SAFE_KEYS = new Set(sensitiveKeyPolicy.safe_exact);
 const KEY_NORMALIZATION_CONTRACT =
-  "decode-json-unicode-escapes;ascii-lower;non-ascii-delimiters";
+  "decode-json-unicode-escapes;ascii-acronym-boundaries;ascii-camel-boundaries;ascii-lower;non-ascii-delimiters";
 if (sensitiveKeyPolicy.key_normalization !== KEY_NORMALIZATION_CONTRACT) {
   throw new Error("unsupported sensitive-key normalization contract");
 }
@@ -30,6 +31,8 @@ function normalizedKey(key) {
     decoded = updated;
   }
   return decoded
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2")
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
     .replace(/[A-Z]/g, (character) => character.toLowerCase())
     .replace(/[^a-z0-9]+/g, "_")
     .replace(/^_+|_+$/g, "");
@@ -42,32 +45,16 @@ function isRedactionMarker(value) {
 export function isSensitiveKey(key) {
   const normalized = normalizedKey(key);
   return (
-    SENSITIVE_KEYS.has(normalized) ||
-    SENSITIVE_KEY_SUFFIXES.some((suffix) => normalized.endsWith(suffix))
+    !SAFE_KEYS.has(normalized) &&
+    (SENSITIVE_KEYS.has(normalized) ||
+      SENSITIVE_KEY_SUFFIXES.some((suffix) => normalized.endsWith(suffix)))
   );
 }
 
-export const CREDENTIAL_PATTERNS = [
-  ...sensitiveKeyPolicy.shapes.map(({ name, pattern }) => ({
+export const CREDENTIAL_PATTERNS = sensitiveKeyPolicy.shapes.map(({ name, pattern }) => ({
     name,
     pattern: new RegExp(pattern, "g"),
-  })),
-  // `Authorization: Bearer <opaque>` — the header form, whatever the vendor.
-  // Keyed values: an opaque refresh token has no shape a pattern can catch —
-  // `rt_live_…` is one vendor's convention, not a standard — but it arrives
-  // under a key that names it. This is the half that matters: an access token
-  // expires within the hour, a refresh token mints new ones until revoked.
-  // Bound to JSON syntax so prose *discussing* refresh_token survives, and the
-  // lookahead keeps this off a value an earlier pattern already masked so a JWT
-  // keeps the specific `jwt` label.
-  {
-    name: "keyed-secret",
-    pattern: new RegExp(
-      String.raw`((?:\\*")((?:[^"\\]|\\+u[0-9a-fA-F]{4})+)(?:\\*")\s*:\s*(?:\\*"))(?!«redacted:)([^"\\]*)((?:\\*"))`,
-      "gi",
-    ),
-  },
-];
+  }));
 
 const MIN_EXACT_SECRET_LENGTH = 8;
 const MIN_EXACT_SECRET_VARIETY = 5;
@@ -96,63 +83,147 @@ function exactSecretForms(secret, maxLength) {
   return [...forms].sort((a, b) => b.length - a.length);
 }
 
+function buildPreparedSecrets(secrets) {
+  const composites = new Set();
+  for (const secret of secrets) {
+    try {
+      const parsed = JSON.parse(secret);
+      if (parsed !== null && typeof parsed === "object") composites.add(canonicalJson(parsed));
+    } catch {
+      // A scalar token is still eligible for exact text matching.
+    }
+  }
+  return { secrets, composites, maxLength: -1, forms: [] };
+}
+
+function prepareExactSecrets(exactSecrets) {
+  const secrets = [...new Set(exactSecrets)];
+  for (const secret of secrets) {
+    if (!isSafeExactSecret(secret)) {
+      throw new TypeError(
+        `refusing an exact secret below the ${MIN_EXACT_SECRET_LENGTH}-character/five-symbol scrubber floor`,
+      );
+    }
+  }
+  return buildPreparedSecrets(secrets);
+}
+
+function preparedForms(prepared, maxLength) {
+  if (maxLength > prepared.maxLength) {
+    prepared.onPrepare?.("forms");
+    prepared.forms = [
+      ...new Set(prepared.secrets.flatMap((secret) => exactSecretForms(secret, maxLength))),
+    ].sort((left, right) => right.length - left.length);
+    prepared.maxLength = maxLength;
+  }
+  return prepared.forms.filter((form) => form.length <= maxLength);
+}
+
 function canonicalJson(value) {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
   if (value !== null && typeof value === "object") {
     return `{${Object.entries(value)
-      .sort(([left], [right]) => left.localeCompare(right))
+      .sort(([left], [right]) => compareCodePoints(left, right))
       .map(([key, child]) => `${JSON.stringify(key)}:${canonicalJson(child)}`)
       .join(",")}}`;
   }
   return JSON.stringify(value);
 }
 
-function parsedExactSecret(value, exactSecrets) {
+function compareCodePoints(left, right) {
+  const leftPoints = Array.from(left, (character) => character.codePointAt(0));
+  const rightPoints = Array.from(right, (character) => character.codePointAt(0));
+  const length = Math.min(leftPoints.length, rightPoints.length);
+  for (let index = 0; index < length; index += 1) {
+    if (leftPoints[index] !== rightPoints[index]) return leftPoints[index] - rightPoints[index];
+  }
+  return leftPoints.length - rightPoints.length;
+}
+
+function precedingBackslashes(text, index) {
+  let count = 0;
+  for (let cursor = index - 1; cursor >= 0 && text[cursor] === "\\"; cursor -= 1) count += 1;
+  return count;
+}
+
+function closingQuote(text, start, depth) {
+  const span = depth + 1;
+  if ((span & (span - 1)) !== 0) return -1;
+  for (let cursor = text.indexOf('"', start); cursor >= 0; cursor = text.indexOf('"', cursor + 1)) {
+    const backslashes = precedingBackslashes(text, cursor);
+    if (backslashes >= depth && (backslashes - depth) % (2 * span) === 0) return cursor;
+  }
+  return -1;
+}
+
+function redactKeyedJsonStrings(text) {
+  const parts = [];
+  let copied = 0;
+  let cursor = 0;
+  while (true) {
+    const keyOpen = text.indexOf('"', cursor);
+    if (keyOpen < 0) break;
+    const depth = precedingBackslashes(text, keyOpen);
+    const keyClose = closingQuote(text, keyOpen + 1, depth);
+    if (keyClose < 0) {
+      // This quote is not an opener at a supported JSON encoding depth. It
+      // must not prevent a later independent JSON object from being scrubbed.
+      cursor = keyOpen + 1;
+      continue;
+    }
+    let separator = keyClose + 1;
+    while (/\s/u.test(text[separator] ?? "")) separator += 1;
+    if (text[separator] !== ":") {
+      cursor = keyOpen + 1;
+      continue;
+    }
+    let valueOpen = separator + 1;
+    while (/\s/u.test(text[valueOpen] ?? "")) valueOpen += 1;
+    valueOpen += depth;
+    if (text[valueOpen] !== '"') {
+      cursor = keyOpen + 1;
+      continue;
+    }
+    const valueClose = closingQuote(text, valueOpen + 1, depth);
+    if (valueClose < 0) {
+      cursor = keyOpen + 1;
+      continue;
+    }
+    const valueEnd = valueClose - depth;
+    const key = text.slice(keyOpen + 1, keyClose - depth);
+    const value = text.slice(valueOpen + 1, valueEnd);
+    if (value.trim() !== "" && isSensitiveKey(key) && !isRedactionMarker(value)) {
+      parts.push(text.slice(copied, valueOpen + 1), "«redacted:keyed-secret»");
+      copied = valueEnd;
+    }
+    cursor = valueClose + 1;
+  }
+  parts.push(text.slice(copied));
+  return parts.join("");
+}
+
+function parsedExactSecret(value, prepared) {
   if (value === null || typeof value !== "object") return false;
-  const canonical = canonicalJson(value);
-  return exactSecrets.some((secret) => {
-    if (!isSafeExactSecret(secret)) {
-      throw new TypeError("refusing an exact secret below the scrubber safety floor");
-    }
-    try {
-      const parsed = JSON.parse(secret);
-      return parsed !== null && typeof parsed === "object" && canonicalJson(parsed) === canonical;
-    } catch {
-      return false;
-    }
-  });
+  return prepared.composites.has(canonicalJson(value));
 }
 
 /** Replace registered values first, then anything credential-shaped. */
-export function redactSecrets(text, exactSecrets = []) {
+function redactPrepared(text, prepared) {
   let out = text;
   // Exact values have to go first. A composite Codex auth.json stops matching
   // itself as soon as the JWT shape pass changes the document inside it,
   // leaving its opaque refresh token and account id behind.
-  const forms = [];
-  for (const secret of new Set(exactSecrets)) {
-    if (!isSafeExactSecret(secret)) {
-      throw new TypeError(
-        `refusing an exact secret below the ${MIN_EXACT_SECRET_LENGTH}-character/five-symbol scrubber floor`,
-      );
-    }
-    forms.push(...exactSecretForms(secret, text.length));
-  }
-  for (const form of [...new Set(forms)].sort((a, b) => b.length - a.length)) {
+  for (const form of preparedForms(prepared, text.length)) {
     out = out.split(form).join("«redacted:exact-secret»");
   }
   for (const { name, pattern } of CREDENTIAL_PATTERNS) {
-    // Keyed patterns capture the surrounding `"key": "` and the closing quote,
-    // so the replacement puts them back; shape patterns match the bare value.
-    if (name === "keyed-secret") {
-      out = out.replace(pattern, (match, prefix, key, _value, suffix) =>
-        isSensitiveKey(key) ? `${prefix}«redacted:${name}»${suffix}` : match,
-      );
-    } else {
-      out = out.replace(pattern, `\u00abredacted:${name}\u00bb`);
-    }
+    out = out.replace(pattern, `\u00abredacted:${name}\u00bb`);
   }
-  return out;
+  return redactKeyedJsonStrings(out);
+}
+
+export function redactSecrets(text, exactSecrets = []) {
+  return redactPrepared(text, prepareExactSecrets(exactSecrets));
 }
 
 /** Scrub JSON source without discarding its original non-secret byte layout. */
@@ -185,28 +256,32 @@ export function redactJsonText(text, exactSecrets = []) {
  * itself contains credential material.
  */
 export function redactArtifact(value, exactSecrets = [], key = null) {
+  return redactArtifactPrepared(value, prepareExactSecrets(exactSecrets), key);
+}
+
+function redactArtifactPrepared(value, prepared, key = null) {
   const keyedContext = key !== null && isSensitiveKey(key);
   if (typeof value === "string") {
     // The key is stronger evidence than any substring pattern. Returning a
     // partial shape-redacted string here could retain the opaque renewable
     // portion of the same credential.
-    if (keyedContext) {
+    if (keyedContext && value.trim() !== "") {
       return isRedactionMarker(value) ? value : "«redacted:keyed-secret»";
     }
-    return redactSecrets(value, exactSecrets);
+    return redactPrepared(value, prepared);
   }
   if (Array.isArray(value)) {
-    if (parsedExactSecret(value, exactSecrets)) return "«redacted:exact-secret»";
-    return value.map((item) => redactArtifact(item, exactSecrets, key));
+    if (parsedExactSecret(value, prepared)) return "«redacted:exact-secret»";
+    return value.map((item) => redactArtifactPrepared(item, prepared, key));
   }
   if (value !== null && typeof value === "object") {
-    if (parsedExactSecret(value, exactSecrets)) return "«redacted:exact-secret»";
+    if (parsedExactSecret(value, prepared)) return "«redacted:exact-secret»";
     const scrubbed = [];
     const safeKeys = new Set();
     let index = 0;
     for (const [childKey, child] of Object.entries(value)) {
       index += 1;
-      let safeKey = redactSecrets(childKey, exactSecrets);
+      let safeKey = redactPrepared(childKey, prepared);
       let collision = index;
       while (safeKeys.has(safeKey)) {
         safeKey = `«redacted:credential-key-${collision}»`;
@@ -215,7 +290,7 @@ export function redactArtifact(value, exactSecrets = [], key = null) {
       safeKeys.add(safeKey);
       scrubbed.push([
         safeKey,
-        redactArtifact(child, exactSecrets, keyedContext ? key : childKey),
+        redactArtifactPrepared(child, prepared, keyedContext ? key : childKey),
       ]);
     }
     return Object.fromEntries(scrubbed);
@@ -224,22 +299,31 @@ export function redactArtifact(value, exactSecrets = [], key = null) {
 }
 
 /** Exact-match inventory without ever returning or logging the matched value. */
-export function containsExactSecret(value, exactSecrets) {
-  const safe = exactSecrets.filter(isSafeExactSecret);
+export function containsExactSecret(value, exactSecrets, { onPrepare = null } = {}) {
+  const prepared = buildPreparedSecrets([
+    ...new Set(exactSecrets.filter(isSafeExactSecret)),
+  ]);
+  prepared.onPrepare = onPrepare;
+  onPrepare?.("context");
+  return containsExactSecretPrepared(value, prepared);
+}
+
+function containsExactSecretPrepared(value, prepared) {
   if (typeof value === "string") {
-    return safe.some((secret) =>
-      exactSecretForms(secret, value.length).some((form) => value.includes(form)),
-    );
+    return preparedForms(prepared, value.length).some((form) => value.includes(form));
   }
   if (Array.isArray(value)) {
     return (
-      parsedExactSecret(value, safe) || value.some((item) => containsExactSecret(item, safe))
+      parsedExactSecret(value, prepared) ||
+      value.some((item) => containsExactSecretPrepared(item, prepared))
     );
   }
   if (value !== null && typeof value === "object") {
-    if (parsedExactSecret(value, safe)) return true;
+    if (parsedExactSecret(value, prepared)) return true;
     return Object.entries(value).some(
-      ([key, item]) => containsExactSecret(key, safe) || containsExactSecret(item, safe),
+      ([key, item]) =>
+        containsExactSecretPrepared(key, prepared) ||
+        containsExactSecretPrepared(item, prepared),
     );
   }
   return false;

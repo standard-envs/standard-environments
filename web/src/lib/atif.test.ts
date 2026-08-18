@@ -489,6 +489,64 @@ describe("parseObservation never loses content", () => {
   });
 });
 
+describe("credential evidence is derived from the single scrub pass", () => {
+  it("does not pass Array.some indexes as exact-secret collections", () => {
+    const run = deriveRun(
+      trajectoryOf([
+        step({
+          step_id: 1,
+          observation: {
+            results: [
+              { source_call_id: "", content: "ordinary output" },
+              { source_call_id: "", content: "still ordinary" },
+            ],
+          },
+        }),
+      ]),
+    );
+    expect(run.steps[0].redacted).toBe(false);
+    expect(run.steps[0].looseResults).toEqual(["ordinary output", "still ordinary"]);
+  });
+
+  it("does not badge empty credential fields or model token-count configuration", () => {
+    const run = deriveRun(
+      trajectoryOf([
+        step({
+          step_id: 1,
+          tool_calls: [
+            {
+              tool_call_id: "call-safe",
+              function_name: "configure",
+              arguments: { refreshToken: "", eos_token: "</s>", token_count: 101 },
+            },
+          ],
+        }),
+      ]),
+    );
+    expect(run.steps[0].toolCalls[0].redacted).toBe(false);
+    expect(run.steps[0].redacted).toBe(false);
+  });
+
+  it("handles a large trajectory without rescanning raw arguments and observations", () => {
+    const large = "ordinary diagnostic output ".repeat(1_000);
+    const steps = Array.from({ length: 100 }, (_, index) =>
+      step({
+        step_id: index + 1,
+        message: large,
+        tool_calls: [
+          { tool_call_id: `call-${index}`, function_name: "read", arguments: { text: large } },
+        ],
+        observation: {
+          results: [{ source_call_id: `call-${index}`, content: large }],
+        },
+      }),
+    );
+    const run = deriveRun(trajectoryOf(steps));
+    expect(run.steps).toHaveLength(100);
+    expect(run.steps.every((item) => !item.redacted)).toBe(true);
+  });
+});
+
 describe("gapBeforeMs vs durationMs", () => {
   const at = (seconds: number) => new Date(Date.UTC(2026, 7, 17, 12, 0, seconds)).toISOString();
 

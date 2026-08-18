@@ -420,7 +420,12 @@ async def ingest_trial_result(
         .on_conflict_do_update(index_elements=[Trial.trial_id], set_=values)
     )
 
-    n_rewards = await _ingest_rewards(session, trial_id, scrubbed_trial, scrub=scrub)
+    # Reward dimensions need their raw identity until collision detection has
+    # compared it with the scrubbed key. Passing the already-walked document
+    # would replace a second colliding key with a synthetic field name and
+    # silently defeat that guard. `_ingest_rewards` scrubs every dimension
+    # before persistence and stores no other trial content.
+    n_rewards = await _ingest_rewards(session, trial_id, trial_result, scrub=scrub)
 
     costed = False
     if any(v is not None for v in (n_input, n_cache, n_output, cost)):
@@ -465,12 +470,19 @@ async def _ingest_rewards(
     into one row and silently lose a score.
     """
     rewards: dict[str, float] = {}
+    raw_dimensions: dict[str, str] = {}
 
     def add(dimension: object, value: Any) -> None:
-        safe_dimension = scrub(str(dimension))
-        if safe_dimension in rewards:
+        raw_dimension = str(dimension)
+        safe_dimension = scrub(raw_dimension)
+        numeric_value = float(value)
+        previous_raw = raw_dimensions.get(safe_dimension)
+        if previous_raw is not None and previous_raw != raw_dimension:
             raise ValueError("reward dimensions collide after credential redaction")
-        rewards[safe_dimension] = float(value)
+        if safe_dimension in rewards and rewards[safe_dimension] != numeric_value:
+            raise ValueError("duplicate reward dimension has conflicting values")
+        raw_dimensions[safe_dimension] = raw_dimension
+        rewards[safe_dimension] = numeric_value
 
     verifier_result = trial_result.get("verifier_result") or {}
     if not isinstance(verifier_result, dict):

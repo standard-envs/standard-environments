@@ -67,17 +67,51 @@ function stableDigest(...parts) {
   return createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 32);
 }
 
-/** Publish only a validated UUID or a one-way stable identifier. */
-function trialId(result, entryName, jobName) {
-  const harborId = result?.id;
-  if (typeof harborId === "string" && UUID.test(harborId)) return harborId.toLowerCase();
-  return `trial-${stableDigest(jobName, harborId ?? null, result?.trial_name ?? null, entryName)}`;
+function validUuid(value) {
+  return typeof value === "string" && UUID.test(value) ? value.toLowerCase() : null;
 }
 
-function normalizeSourceIdentity(value, replacements) {
+/** Publish only a validated UUID or a one-way, move-stable identifier. */
+function trialId(result, entryName) {
+  const harborId = result?.id;
+  if (validUuid(harborId) !== null) return validUuid(harborId);
+  return `trial-${stableDigest(
+    validUuid(result?.config?.job_id),
+    result?.trial_name ?? null,
+    result?.task_name ?? null,
+    result?.task_checksum ?? null,
+    result?.started_at ?? null,
+    result?.finished_at ?? null,
+    entryName,
+  )}`;
+}
+
+function stableJobIdentity(result) {
+  return `job-${stableDigest(
+    validUuid(result?.config?.job_id),
+    result?.started_at ?? null,
+    result?.finished_at ?? null,
+    result?.task_checksum ?? null,
+  )}`;
+}
+
+const IDENTITY_FIELDS = new Set([
+  "id",
+  "job_id",
+  "job_name",
+  "jobName",
+  "trial_id",
+  "trial_name",
+  "trialId",
+  "trialName",
+]);
+
+function normalizeSourceIdentity(value, replacements, field = null) {
   if (typeof value === "string") {
     for (const { source, replacement } of replacements) {
-      if (value === source) return replacement;
+      if (value === source && (isSafeExactSecret(source) || IDENTITY_FIELDS.has(field))) {
+        return replacement;
+      }
     }
     let normalized = value;
     for (const { source, replacement } of replacements) {
@@ -89,16 +123,21 @@ function normalizeSourceIdentity(value, replacements) {
     return normalized;
   }
   if (Array.isArray(value)) {
-    return value.map((child) => normalizeSourceIdentity(child, replacements));
+    return value.map((child) => normalizeSourceIdentity(child, replacements, field));
   }
   if (value !== null && typeof value === "object") {
     const normalized = [];
     const keys = new Set();
     for (const [key, child] of Object.entries(value)) {
-      let safeKey = normalizeSourceIdentity(key, replacements);
+      // Object keys are schema. Only a distinctive source identity may be
+      // replaced globally; a job named `agent` must not erase ATIF's `agent`.
+      let safeKey = normalizeSourceIdentity(
+        key,
+        replacements.filter(({ source }) => isSafeExactSecret(source)),
+      );
       if (keys.has(safeKey)) safeKey = `field-${stableDigest(key, safeKey)}`;
       keys.add(safeKey);
-      normalized.push([safeKey, normalizeSourceIdentity(child, replacements)]);
+      normalized.push([safeKey, normalizeSourceIdentity(child, replacements, key)]);
     }
     return Object.fromEntries(normalized);
   }
@@ -122,8 +161,8 @@ function collect(jobDir) {
 
     const sourceJobIdentity = resolve(jobDir);
     const canonicalJobIdentity = realpathSync(sourceJobIdentity);
-    const id = trialId(result, entry.name, canonicalJobIdentity);
-    const safeJobIdentity = `job-${stableDigest(canonicalJobIdentity)}`;
+    const id = trialId(result, entry.name);
+    const safeJobIdentity = stableJobIdentity(result);
     const sourceTrialIdentity = resolve(dir);
     const canonicalTrialIdentity = realpathSync(sourceTrialIdentity);
     const replacements = [
@@ -206,6 +245,7 @@ export function extract(jobDirs, { outputRoot = null } = {}) {
    * fetching a single trajectory.
    */
   const verdicts = {};
+  const published = new Map();
 
   for (const [jobIndex, jobDir] of jobDirs.entries()) {
     console.log(`job ${jobIndex + 1}`);
@@ -232,6 +272,15 @@ export function extract(jobDirs, { outputRoot = null } = {}) {
         );
         continue;
       }
+      const previous = published.get(record.id);
+      if (previous !== undefined) {
+        if (previous === json) {
+          console.log(`  = ${record.id} duplicate input ignored`);
+          continue;
+        }
+        throw new Error(`trial identifier collision for ${record.id}`);
+      }
+      published.set(record.id, json);
       writeFileSync(join(outTrials, `${record.id}.json`), json);
 
       verdicts[record.id] = {

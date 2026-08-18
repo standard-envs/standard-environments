@@ -39,6 +39,7 @@ from ge_core.scrubber import (
     hint,
     is_sensitive_key,
     scrub,
+    scrub_keyed_value,
 )
 
 #: Shaped like `claude setup-token` output; not one.
@@ -247,13 +248,65 @@ def test_sensitive_key_policy_covers_common_and_cloud_credentials() -> None:
         "aws_session_token",
         "azure_client_secret",
         "google_application_credentials",
+        "refreshToken",
+        "accessToken",
+        "clientSecret",
+        "githubToken",
+        "APIKey",
+        "openAIKey",
+        r"refresh\u0054oken",
     ):
         assert is_sensitive_key(key), key
         value = f"opaque-value-for-{key}"
         assert value not in scrub(json.dumps({key: value}))
 
-    for ordinary in ("password_policy", "secretary", "api_keyboard", "token_count"):
+    for ordinary in (
+        "password_policy",
+        "secretary",
+        "api_keyboard",
+        "token_count",
+        "bos_token",
+        "eos_token",
+        "mask_token",
+        "pad_token",
+        "start_token",
+        "stop_token",
+        "unk_token",
+    ):
         assert not is_sensitive_key(ordinary), ordinary
+
+
+def test_keyed_markers_do_not_leak_key_material_or_mark_empty_values() -> None:
+    hostile_key = f"sk-ant-{'A9x_Kd3' * 8}_token"
+
+    assert scrub_keyed_value(hostile_key, "opaque-renewable-value") == (
+        "[redacted:keyed-secret]"
+    )
+    assert scrub_keyed_value("refreshToken", "") == ""
+    assert scrub_keyed_value("refreshToken", "   ") == "   "
+
+
+def test_keyed_json_with_a_terminal_backslash_stays_valid() -> None:
+    artifact = json.dumps({"refreshToken": "opaque\\", "score": 1.01})
+    for depth in range(4):
+        masked = scrub(artifact)
+        decoded = masked
+        for _ in range(depth):
+            decoded = json.loads(decoded)
+        assert json.loads(decoded) == {
+            "refreshToken": "[redacted:keyed-secret]",
+            "score": 1.01,
+        }
+        artifact = json.dumps(artifact)
+
+
+def test_noncanonical_escape_prefix_does_not_hide_later_keyed_json() -> None:
+    text = r'\\"prefix {"refresh_token":"opaque-renewable-material"}'
+
+    scrubbed = scrub(text)
+
+    assert "opaque-renewable-material" not in scrubbed
+    assert "[redacted:keyed-secret]" in scrubbed
 
 
 def test_registered_composites_are_masked_through_repeated_encoding() -> None:
@@ -274,7 +327,28 @@ def test_registered_composites_are_masked_beyond_four_encoding_layers() -> None:
     for _ in range(7):
         encoded = json.dumps(encoded)
 
-    assert scrub(encoded, [FAKE_CODEX_AUTH_JSON]) == "[redacted:credential]"
+        assert scrub(encoded, [FAKE_CODEX_AUTH_JSON]) == "[redacted:credential]"
+
+
+def test_reusable_scrubber_caches_encoded_forms_for_smaller_artifacts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import ge_core.scrubber as scrubber_module
+
+    calls = 0
+    original = scrubber_module._encoded_secret_forms
+
+    def counted(secret: str, *, max_length: int) -> tuple[str, ...]:
+        nonlocal calls
+        calls += 1
+        return original(secret, max_length=max_length)
+
+    monkeypatch.setattr(scrubber_module, "_encoded_secret_forms", counted)
+    reusable = Scrubber([FAKE_CODEX_AUTH_JSON])
+    reusable(f"prefix {FAKE_CODEX_AUTH_JSON} suffix")
+    reusable(FAKE_CODEX_AUTH_JSON)
+
+    assert calls == 1
 
 
 def test_encoded_form_search_stops_when_the_next_form_cannot_fit() -> None:
@@ -642,7 +716,7 @@ def test_key_redaction_survives_shell_and_double_json_escaping() -> None:
         masked = scrub(artifact)
         assert _REFRESH not in masked
         assert "acct_not_real_884412" not in masked
-        assert "[redacted:keyed-refresh-token]" in masked
+        assert "[redacted:keyed-secret]" in masked
 
 
 def test_key_policy_decodes_unicode_escapes_and_covers_provider_aliases() -> None:
@@ -693,13 +767,9 @@ def test_structured_key_redaction_replaces_strings_but_not_numbers() -> None:
     """The structured ingest path keeps JSON keys and numeric values intact."""
     from ge_core.scrubber import scrub_keyed_value
 
-    assert scrub_keyed_value("refresh_token", _REFRESH) == (
-        "[redacted:keyed-refresh-token]"
-    )
+    assert scrub_keyed_value("refresh_token", _REFRESH) == "[redacted:keyed-secret]"
     assert scrub_keyed_value("account_id", "acct_884412_not_a_real_one") == (
-        "[redacted:keyed-account-id]"
+        "[redacted:keyed-secret]"
     )
-    assert scrub_keyed_value("refresh_token", "short") == (
-        "[redacted:keyed-refresh-token]"
-    )
+    assert scrub_keyed_value("refresh_token", "short") == "[redacted:keyed-secret]"
     assert scrub_keyed_value("score", "1.01") == "1.01"

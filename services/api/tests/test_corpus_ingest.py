@@ -667,6 +667,75 @@ async def test_rewards_are_flattened_into_queryable_rows(
     }
 
 
+async def test_equal_top_level_and_step_dimension_is_idempotent(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    job_dir = write_job(tmp_path / "job")
+    trial_dir = write_trial(
+        job_dir,
+        trial_name="alpha__aaa",
+        task_name="alpha",
+        task_digest="sha256:" + "b" * 64,
+        rewards={"reward": 1.0, "review/quality": 0.8},
+    )
+    result_path = trial_dir / "result.json"
+    result = json.loads(result_path.read_text())
+    result["step_results"] = [
+        {"step_name": "review", "verifier_result": {"rewards": {"quality": 0.8}}}
+    ]
+    result_path.write_text(json.dumps(result))
+
+    await ingest_job(session, bundle_storage, ADMIN, job_dir)
+
+    rows = dict(
+        (await session.execute(sa.select(TrialReward.dimension, TrialReward.value)))
+        .tuples()
+        .all()
+    )
+    assert rows == {"reward": 1.0, "review/quality": 0.8}
+
+
+async def test_conflicting_top_level_and_step_dimension_is_rejected(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    job_dir = write_job(tmp_path / "job")
+    trial_dir = write_trial(
+        job_dir,
+        trial_name="alpha__aaa",
+        task_name="alpha",
+        task_digest="sha256:" + "b" * 64,
+        rewards={"review/quality": 0.2},
+    )
+    result_path = trial_dir / "result.json"
+    result = json.loads(result_path.read_text())
+    result["step_results"] = [
+        {"step_name": "review", "verifier_result": {"rewards": {"quality": 0.8}}}
+    ]
+    result_path.write_text(json.dumps(result))
+
+    with pytest.raises(ValueError, match="conflicting values"):
+        await ingest_job(session, bundle_storage, ADMIN, job_dir)
+
+
+async def test_distinct_reward_dimensions_that_redact_identically_are_rejected(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    job_dir = write_job(tmp_path / "job")
+    write_trial(
+        job_dir,
+        trial_name="alpha__aaa",
+        task_name="alpha",
+        task_digest="sha256:" + "b" * 64,
+        rewards={
+            "sk-proj-" + "FirstCredential9" * 2: 0.2,
+            "sk-proj-" + "SecondCredential8" * 2: 0.8,
+        },
+    )
+
+    with pytest.raises(ValueError, match="dimensions collide"):
+        await ingest_job(session, bundle_storage, ADMIN, job_dir)
+
+
 async def test_job_re_ingest_is_idempotent_and_refreshes_stats(
     session, users, bundle_storage, tmp_path: Path
 ) -> None:

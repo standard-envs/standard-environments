@@ -90,8 +90,10 @@ _KEY_POLICY = json.loads(
 )
 _SECRET_KEYS = frozenset(_KEY_POLICY["exact"])
 _SECRET_KEY_SUFFIXES = tuple(_KEY_POLICY["suffixes"])
+_SAFE_KEYS = frozenset(_KEY_POLICY["safe_exact"])
 _KEY_NORMALIZATION_CONTRACT = (
-    "decode-json-unicode-escapes;ascii-lower;non-ascii-delimiters"
+    "decode-json-unicode-escapes;ascii-acronym-boundaries;"
+    "ascii-camel-boundaries;ascii-lower;non-ascii-delimiters"
 )
 if _KEY_POLICY.get("key_normalization") != _KEY_NORMALIZATION_CONTRACT:
     raise RuntimeError("unsupported sensitive-key normalization contract")
@@ -103,15 +105,6 @@ if _KEY_POLICY.get("key_normalization") != _KEY_NORMALIZATION_CONTRACT:
 #: pattern, and the first match wins, so the more specific label survives.
 SHAPES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
     (shape["name"], re.compile(shape["pattern"])) for shape in _KEY_POLICY["shapes"]
-)
-
-# Match a JSON-shaped string value broadly, then consult the shared policy in
-# the replacement callback. This keeps Python and JavaScript on one key list
-# without turning ordinary prose that mentions `password` into a redaction.
-KEY_SHAPE = re.compile(
-    r'((?:\\*")((?:[^"\\]|\\+u[0-9a-fA-F]{4})+)(?:\\*")\s*:\s*(?:\\*"))'
-    r'(?!\[redacted:)([^"\\]*)((?:\\*"))',
-    re.IGNORECASE,
 )
 
 
@@ -243,9 +236,12 @@ def scrub_keyed_value(key: str, value: str) -> str:
     substring replacement: it replaces the whole leaf, which is why it is safe
     for a value that would be dangerous as a global search term.
     """
-    if is_sensitive_key(key) and not re.fullmatch(r"\[redacted:[^\]]+\]", value):
-        label = _normalized_key(key).replace("_", "-")
-        return f"[redacted:keyed-{label}]"
+    if (
+        value.strip()
+        and is_sensitive_key(key)
+        and not re.fullmatch(r"\[redacted:[^\]]+\]", value)
+    ):
+        return "[redacted:keyed-secret]"
     return value
 
 
@@ -265,8 +261,10 @@ def _normalized_key(key: str) -> str:
         if updated == decoded:
             break
         decoded = updated
+    acronym_split = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", decoded)
+    camel_split = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", acronym_split)
     ascii_lowered = re.sub(
-        r"[A-Z]", lambda match: chr(ord(match.group(0)) + 32), decoded
+        r"[A-Z]", lambda match: chr(ord(match.group(0)) + 32), camel_split
     )
     return re.sub(r"[^a-z0-9]+", "_", ascii_lowered).strip("_")
 
@@ -274,15 +272,87 @@ def _normalized_key(key: str) -> str:
 def is_sensitive_key(key: str) -> bool:
     """Whether a structured value is credential material by field name."""
     normalized = _normalized_key(key)
-    return normalized in _SECRET_KEYS or normalized.endswith(_SECRET_KEY_SUFFIXES)
+    return normalized not in _SAFE_KEYS and (
+        normalized in _SECRET_KEYS or normalized.endswith(_SECRET_KEY_SUFFIXES)
+    )
 
 
-def _scrub_keyed_match(match: re.Match[str]) -> str:
-    key = match.group(2)
-    if not is_sensitive_key(key):
-        return match.group(0)
-    label = _normalized_key(key).replace("_", "-")
-    return f"{match.group(1)}[redacted:keyed-{label}]{match.group(4)}"
+def _preceding_backslashes(text: str, index: int) -> int:
+    count = 0
+    cursor = index - 1
+    while cursor >= 0 and text[cursor] == "\\":
+        count += 1
+        cursor -= 1
+    return count
+
+
+def _closing_quote(text: str, start: int, depth: int) -> int | None:
+    span = depth + 1
+    if span & (span - 1):
+        return None
+    cursor = start
+    while True:
+        cursor = text.find('"', cursor)
+        if cursor < 0:
+            return None
+        backslashes = _preceding_backslashes(text, cursor)
+        if backslashes >= depth and (backslashes - depth) % (2 * span) == 0:
+            return cursor
+        cursor += 1
+
+
+def _scrub_keyed_json_strings(text: str) -> str:
+    """Mask JSON string values in one bounded scan, including encoded JSON.
+
+    Delimiters at each JSON encoding depth have the same number of immediately
+    preceding backslashes. Pairing on that depth avoids the ambiguous nested
+    regex that became quadratic on backslash-heavy logs.
+    """
+    out: list[str] = []
+    copied = 0
+    cursor = 0
+    while True:
+        key_open = text.find('"', cursor)
+        if key_open < 0:
+            break
+        depth = _preceding_backslashes(text, key_open)
+        key_close = _closing_quote(text, key_open + 1, depth)
+        if key_close is None:
+            # A quote after a noncanonical escape run is not a JSON opener at
+            # a supported encoding depth. Skip it without abandoning later,
+            # independently valid keyed JSON in the same log line.
+            cursor = key_open + 1
+            continue
+        separator = key_close + 1
+        while separator < len(text) and text[separator].isspace():
+            separator += 1
+        if separator >= len(text) or text[separator] != ":":
+            cursor = key_open + 1
+            continue
+        value_open = separator + 1
+        while value_open < len(text) and text[value_open].isspace():
+            value_open += 1
+        value_open += depth
+        if value_open >= len(text) or text[value_open] != '"':
+            cursor = key_open + 1
+            continue
+        value_close = _closing_quote(text, value_open + 1, depth)
+        if value_close is None:
+            cursor = key_open + 1
+            continue
+        value_end = value_close - depth
+        key = text[key_open + 1 : key_close - depth]
+        value = text[value_open + 1 : value_end]
+        if (
+            value.strip()
+            and is_sensitive_key(key)
+            and not re.fullmatch(r"\[redacted:[^\]]+\]", value)
+        ):
+            out.extend((text[copied : value_open + 1], "[redacted:keyed-secret]"))
+            copied = value_end
+        cursor = value_close + 1
+    out.append(text[copied:])
+    return "".join(out)
 
 
 def _encoded_secret_forms(secret: str, *, max_length: int) -> tuple[str, ...]:
@@ -390,7 +460,7 @@ def scrub(text: str, secrets: Iterable[str] = ()) -> str:
     # nor a shape could catch. Running after the shape pass is deliberate -- a
     # JWT under `"access_token"` is better labelled `oauth-jwt` than
     # `keyed-access-token`, and by the time we get here it already is.
-    masked = KEY_SHAPE.sub(_scrub_keyed_match, masked)
+    masked = _scrub_keyed_json_strings(masked)
     return masked
 
 
@@ -403,11 +473,13 @@ class Scrubber:
     moves to whichever one was missed.
     """
 
-    __slots__ = ("_composites", "_secrets")
+    __slots__ = ("_composites", "_form_limits", "_forms", "_secrets")
 
     def __init__(self, secrets: Iterable[str] = ()) -> None:
         self._secrets: list[str] = []
         self._composites: list[tuple[str, str]] = []
+        self._forms: dict[str, tuple[str, ...]] = {}
+        self._form_limits: dict[str, int] = {}
         for secret in secrets:
             self.register(secret)
 
@@ -416,6 +488,8 @@ class Scrubber:
         require_credential_shape(secret)
         if secret not in self._secrets:
             self._secrets.append(secret)
+            self._forms.pop(secret, None)
+            self._form_limits.pop(secret, None)
             try:
                 parsed = json.loads(secret)
             except json.JSONDecodeError:
@@ -426,7 +500,25 @@ class Scrubber:
                 )
 
     def __call__(self, text: str) -> str:
-        return scrub(text, self._secrets)
+        masked = text
+        exact_forms: list[tuple[str, str]] = []
+        for secret in self._secrets:
+            if self._form_limits.get(secret, -1) < len(text):
+                self._forms[secret] = _encoded_secret_forms(
+                    secret, max_length=len(text)
+                )
+                self._form_limits[secret] = len(text)
+            marker = f"[redacted:{shape_label(secret)}]"
+            exact_forms.extend(
+                (form, marker) for form in self._forms[secret] if len(form) <= len(text)
+            )
+        for form, marker in sorted(
+            exact_forms, key=lambda item: len(item[0]), reverse=True
+        ):
+            masked = masked.replace(form, marker)
+        for label, pattern in SHAPES:
+            masked = pattern.sub(f"[redacted:{label}]", masked)
+        return _scrub_keyed_json_strings(masked)
 
     def scrub_composite(self, value: Any) -> str | None:
         """Mask a parsed object/list equal to a registered JSON credential.

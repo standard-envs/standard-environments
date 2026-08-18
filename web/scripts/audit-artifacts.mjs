@@ -47,6 +47,7 @@ import {
 } from "../src/lib/credential-patterns.mjs";
 
 const MAX_COMPRESSED_ARCHIVE_BYTES = 64 * 1024 * 1024;
+const MAX_NONARCHIVE_BYTES = 16 * 1024 * 1024;
 const MAX_ARCHIVE_OUTPUT_BYTES = 16 * 1024 * 1024;
 const MAX_ARCHIVE_MEMBER_BYTES = 8 * 1024 * 1024;
 const MAX_ARCHIVE_ENTRIES = 10_000;
@@ -217,7 +218,6 @@ function inspectBytes(bytes, exactSecrets) {
   const rawShapeOnly = redactSecrets(text);
   const rawRemediated = redactJsonText(text, exactSecrets);
   const shapeOnly = redactArtifact(value);
-  const structuredRemediated = redactArtifact(value, exactSecrets);
   const canonical = JSON.stringify(value);
   let remediated = rawRemediated;
   try {
@@ -243,8 +243,6 @@ function inspectBytes(bytes, exactSecrets) {
     complete: !duplicateKeys,
     duplicateKeys,
     remediated: duplicateKeys ? null : remediated,
-    structuredRemediationRequired:
-      JSON.stringify(structuredRemediated) !== canonical && remediated === null,
   });
 }
 
@@ -487,6 +485,17 @@ function inspect(path, exactSecrets) {
       remediated: null,
     });
   }
+  if (!archive && info.size > MAX_NONARCHIVE_BYTES) {
+    return result({
+      path,
+      binary: true,
+      kind: "oversized",
+      exactMatch: false,
+      shapeOrKeyMatch: false,
+      complete: false,
+      remediated: null,
+    });
+  }
   const bytes = readFileSync(path);
   return {
     path,
@@ -529,21 +538,36 @@ function safePath(path, exactSecrets) {
   return { path: redacted ? null : path, pathRedacted: redacted };
 }
 
+function directoryIdentity(
+  path,
+  { requirePrivate = false, requireTrustedParent = false } = {},
+) {
+  const info = lstatSync(path);
+  if (info.isSymbolicLink() || !info.isDirectory()) {
+    throw new Error("remediation reservation is no longer a real directory");
+  }
+  const mode = info.mode & 0o777;
+  if (requirePrivate && mode !== 0o700) {
+    throw new Error("remediation reservation must remain owner-private (mode 0700)");
+  }
+  if (requireTrustedParent) {
+    if ((mode & 0o022) !== 0) {
+      throw new Error("remediation parent must not be writable by group or other users");
+    }
+    if (typeof process.getuid === "function" && info.uid !== process.getuid()) {
+      throw new Error("remediation parent must be owned by the current user");
+    }
+  }
+  return { dev: info.dev, ino: info.ino, canonical: realpathSync(path) };
+}
+
 export function publishRemediation(
   staging,
   destination,
   { beforeReservation = null, afterReservation = null } = {},
 ) {
-  function directoryIdentity(path) {
-    const info = lstatSync(path);
-    if (info.isSymbolicLink() || !info.isDirectory()) {
-      throw new Error("remediation reservation is no longer a real directory");
-    }
-    return { dev: info.dev, ino: info.ino, canonical: realpathSync(path) };
-  }
-
-  function assertDirectoryIdentity(path, expected) {
-    const actual = directoryIdentity(path);
+  function assertDirectoryIdentity(path, expected, options = {}) {
+    const actual = directoryIdentity(path, options);
     if (
       actual.dev !== expected.dev ||
       actual.ino !== expected.ino ||
@@ -560,7 +584,9 @@ export function publishRemediation(
       const sourceEntry = join(source, entry.name);
       const targetEntry = join(target, entry.name);
       if (entry.isDirectory()) {
-        mkdirSync(targetEntry, { mode: statSync(sourceEntry).mode & 0o777 });
+        const mode = statSync(sourceEntry).mode & 0o777;
+        mkdirSync(targetEntry, { mode });
+        chmodSync(targetEntry, mode);
         const childIdentity = directoryIdentity(targetEntry);
         copyTreeNoClobber(sourceEntry, targetEntry, childIdentity);
         assertDirectoryIdentity(target, targetIdentity);
@@ -587,26 +613,35 @@ export function publishRemediation(
     }
   }
 
+  const parent = dirname(destination);
+  const parentIdentity = directoryIdentity(parent, { requireTrustedParent: true });
   if (beforeReservation !== null) beforeReservation();
+  assertDirectoryIdentity(parent, parentIdentity, { requireTrustedParent: true });
   // The destination itself is the exclusive reservation. `mkdir` fails if an
   // uncooperative writer wins after preflight, so publication never replaces
   // another directory. The marker makes every partial/crashed tree unknown to
   // inventory, and exclusive per-entry copies refuse races inside our claim.
   mkdirSync(destination, { mode: 0o700 });
-  const destinationIdentity = directoryIdentity(destination);
+  assertDirectoryIdentity(parent, parentIdentity, { requireTrustedParent: true });
+  const destinationIdentity = directoryIdentity(destination, { requirePrivate: true });
+  if (!isWithin(parentIdentity.canonical, destinationIdentity.canonical)) {
+    throw new Error("remediation reservation escaped its verified parent");
+  }
   const marker = join(destination, INCOMPLETE_REMEDIATION_MARKER);
-  assertDirectoryIdentity(destination, destinationIdentity);
+  assertDirectoryIdentity(destination, destinationIdentity, { requirePrivate: true });
   writeFileSync(marker, "publication incomplete\n", { flag: "wx", mode: 0o600 });
-  assertDirectoryIdentity(destination, destinationIdentity);
+  assertDirectoryIdentity(destination, destinationIdentity, { requirePrivate: true });
   if (afterReservation !== null) afterReservation();
-  // Every fallible write is bracketed by a lexical, canonical, and inode
-  // identity check. Node has no portable openat/dirfd-relative creation API;
-  // this repeated no-symlink boundary is therefore the fail-closed contract.
-  assertDirectoryIdentity(destination, destinationIdentity);
+  // Every fallible write is bracketed by a lexical, canonical, inode, and
+  // owner-private-mode check. Node has no portable openat/dirfd-relative
+  // creation API, so same-principal path replacement remains an operational
+  // TOCTOU residual: untrusted job processes must not run concurrently as this
+  // host principal while remediation is published.
+  assertDirectoryIdentity(destination, destinationIdentity, { requirePrivate: true });
   copyTreeNoClobber(staging, destination, destinationIdentity);
-  assertDirectoryIdentity(destination, destinationIdentity);
+  assertDirectoryIdentity(destination, destinationIdentity, { requirePrivate: true });
   unlinkSync(marker);
-  assertDirectoryIdentity(destination, destinationIdentity);
+  assertDirectoryIdentity(destination, destinationIdentity, { requirePrivate: true });
   rmSync(staging, { recursive: true });
 }
 
@@ -637,6 +672,10 @@ export function auditArtifactPaths(
     if (!existsSync(destinationParent) || !lstatSync(destinationParent).isDirectory()) {
       throw new Error("--copy-to parent must already exist; no files were created");
     }
+    // A shared writable parent lets another principal replace the reservation
+    // entry without entering its 0700 directory. Reject it before even making
+    // the private staging tree; operators can create an owned private parent.
+    directoryIdentity(destinationParent, { requireTrustedParent: true });
     const rootNames = roots.map((root) => basename(root));
     if (new Set(rootNames).size !== rootNames.length) {
       throw new Error("multiple source roots share a basename; refusing an ambiguous copy");
@@ -677,12 +716,7 @@ export function auditArtifactPaths(
     }));
     const destinations = new Set(planned.map(({ target }) => target));
     if (destinations.size !== planned.length) {
-      const duplicate = planned.find(
-        ({ target }, index) => planned.findIndex((item) => item.target === target) !== index,
-      );
-      if (duplicate !== undefined) {
-        throw new Error("two source roots map to the same remediation destination");
-      }
+      throw new Error("two source roots map to the same remediation destination");
     }
     let staging = null;
     try {

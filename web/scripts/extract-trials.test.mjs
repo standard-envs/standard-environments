@@ -8,14 +8,16 @@ import {
   readdirSync,
   realpathSync,
   renameSync,
+  rmSync,
   symlinkSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   containsExactSecret,
@@ -34,6 +36,17 @@ const REFRESH = "rt_live_9f8e7d6c5b4a32100987654321abcdef";
 const ACCOUNT = "acct_884412_not_a_real_one";
 const TRIAL_UUID = "8f5ab23e-70c1-4b2a-a419-e53c475f6b31";
 const AUDIT_SCRIPT = join(process.cwd(), "scripts", "audit-artifacts.mjs");
+const TEMP_ROOTS = [];
+
+function temporaryRoot(prefix) {
+  const root = mkdtempSync(prefix);
+  TEMP_ROOTS.push(root);
+  return root;
+}
+
+afterEach(() => {
+  for (const root of TEMP_ROOTS.splice(0)) rmSync(root, { recursive: true, force: true });
+});
 
 function encodeJson(value, depth) {
   let encoded = value;
@@ -74,6 +87,8 @@ function writeTrial(
     trialDirectory = "widget__ABC123",
     trialName = "widget__ABC123",
     trialId = TRIAL_UUID,
+    startedAt = "2026-08-18T12:00:00Z",
+    finishedAt = "2026-08-18T12:01:00Z",
   } = {},
 ) {
   const trialDir = join(jobDir, trialDirectory);
@@ -150,8 +165,8 @@ function writeTrial(
       trial_name: trialName,
       task_name: "acme/widget",
       task_checksum: "abc123",
-      started_at: "2026-08-18T12:00:00Z",
-      finished_at: "2026-08-18T12:01:00Z",
+      started_at: startedAt,
+      finished_at: finishedAt,
       exception_info: null,
     }),
   );
@@ -161,7 +176,7 @@ function writeTrial(
 
 describe("trial extraction credential boundary", () => {
   it("scrubs escaped and structured auth material before stored bytes are written", () => {
-    const root = mkdtempSync(join(tmpdir(), "ge-extract-"));
+    const root = temporaryRoot(join(tmpdir(), "ge-extract-"));
     const jobDir = join(root, "job");
     const outDir = join(root, "out");
     const authJson = writeTrial(jobDir);
@@ -207,7 +222,7 @@ describe("trial extraction credential boundary", () => {
   });
 
   it("never publishes or prints a raw trial-derived identifier", () => {
-    const root = mkdtempSync(join(tmpdir(), "ge-extract-unsafe-id-"));
+    const root = temporaryRoot(join(tmpdir(), "ge-extract-unsafe-id-"));
     const jobDir = join(root, "job");
     const outDir = join(root, "out");
     const rawId = "opaque_trial_identifier_4f72c9a8";
@@ -268,13 +283,13 @@ describe("trial extraction credential boundary", () => {
     expect(stored.trajectory.source_identity.trial_path).toBe(
       `${stored.jobName}/${stored.id}`,
     );
-    expect(stored.trajectory.source_identity.job_component).toBe(stored.jobName);
+    expect(stored.trajectory.source_identity.job_component).toBe("job");
     expect(Object.keys(stored.trajectory)).not.toContain(jobDir);
     expect(JSON.stringify(stored.trajectory.source_identity.nested)).toContain(stored.id);
   });
 
   it("normalizes lexical and canonical identities when a job root is a symlink", () => {
-    const root = mkdtempSync(join(tmpdir(), "ge-extract-source-symlink-"));
+    const root = temporaryRoot(join(tmpdir(), "ge-extract-source-symlink-"));
     const physicalJob = join(root, "physical-job-sensitive-name");
     const jobAlias = join(root, "job-alias-sensitive-name");
     const outDir = join(root, "out");
@@ -334,6 +349,99 @@ describe("trial extraction credential boundary", () => {
     }
   });
 
+  it("keeps semantic keys intact when a job basename is an ATIF field name", () => {
+    const root = temporaryRoot(join(tmpdir(), "ge-extract-semantic-key-"));
+    const jobDir = join(root, "agent");
+    const outDir = join(root, "out");
+    writeTrial(jobDir);
+
+    extract([jobDir], { outputRoot: outDir });
+
+    const stored = JSON.parse(
+      readFileSync(join(outDir, "trials", `${TRIAL_UUID}.json`), "utf8"),
+    );
+    expect(stored.trajectory.agent.name).toBe("codex");
+    expect(Object.hasOwn(stored.trajectory, "agent")).toBe(true);
+  });
+
+  it("derives the same fallback trial id after relocating identical input", () => {
+    const root = temporaryRoot(join(tmpdir(), "ge-extract-relocation-"));
+    const first = join(root, "first", "job");
+    const second = join(root, "second", "job");
+    const firstOut = join(root, "first-out");
+    const secondOut = join(root, "second-out");
+    writeTrial(first, { trialId: "not-a-uuid" });
+    writeTrial(second, { trialId: "not-a-uuid" });
+
+    extract([first], { outputRoot: firstOut });
+    extract([second], { outputRoot: secondOut });
+
+    expect(JSON.parse(readFileSync(join(firstOut, "manifest.json"), "utf8"))[0].id).toBe(
+      JSON.parse(readFileSync(join(secondOut, "manifest.json"), "utf8"))[0].id,
+    );
+  });
+
+  it("deduplicates relocated copies with identical stable fallback metadata", () => {
+    const root = temporaryRoot(join(tmpdir(), "ge-extract-fallback-jobs-"));
+    const first = join(root, "first", "job");
+    const second = join(root, "second", "job");
+    const out = join(root, "out");
+    writeTrial(first, { trialId: "not-a-uuid" });
+    writeTrial(second, { trialId: "not-a-uuid" });
+
+    extract([first, second], { outputRoot: out });
+
+    const manifest = JSON.parse(readFileSync(join(out, "manifest.json"), "utf8"));
+    expect(manifest).toHaveLength(1);
+    expect(readdirSync(join(out, "trials"))).toHaveLength(1);
+  });
+
+  it("distinguishes fallback trials from separate runs without using input order", () => {
+    const root = temporaryRoot(join(tmpdir(), "ge-extract-fallback-runs-"));
+    const first = join(root, "first", "job");
+    const second = join(root, "second", "job");
+    const forwardOut = join(root, "forward-out");
+    const reverseOut = join(root, "reverse-out");
+    writeTrial(first, { trialId: "not-a-uuid" });
+    writeTrial(second, {
+      trialId: "not-a-uuid",
+      startedAt: "2026-08-18T13:00:00Z",
+      finishedAt: "2026-08-18T13:01:00Z",
+    });
+
+    extract([first, second], { outputRoot: forwardOut });
+    extract([second, first], { outputRoot: reverseOut });
+
+    const ids = (output) =>
+      JSON.parse(readFileSync(join(output, "manifest.json"), "utf8"))
+        .map(({ id }) => id)
+        .sort();
+    expect(new Set(ids(forwardOut)).size).toBe(2);
+    expect(ids(reverseOut)).toEqual(ids(forwardOut));
+  });
+
+  it("refuses conflicting fallback content with the same stable run metadata", () => {
+    const root = temporaryRoot(join(tmpdir(), "ge-extract-fallback-collision-"));
+    const first = join(root, "first", "job");
+    const second = join(root, "second", "job");
+    const out = join(root, "out");
+    writeTrial(first, { trialId: "not-a-uuid" });
+    writeTrial(second, { trialId: "not-a-uuid" });
+    const secondTrajectory = join(
+      second,
+      "widget__ABC123",
+      "agent",
+      "trajectory.json",
+    );
+    const changed = JSON.parse(readFileSync(secondTrajectory, "utf8"));
+    changed.steps[0].message = "different run content";
+    writeFileSync(secondTrajectory, JSON.stringify(changed));
+
+    expect(() => extract([first, second], { outputRoot: out })).toThrow(
+      /trial identifier collision/,
+    );
+  });
+
   it("runs exact composite values before token-shape replacement", () => {
     const authJson = JSON.stringify({
       tokens: { access_token: JWT, refresh_token: REFRESH, account_id: ACCOUNT },
@@ -356,6 +464,12 @@ describe("trial extraction credential boundary", () => {
       expect(redactSecrets(encoded, [authJson])).not.toContain(REFRESH);
       expect(containsExactSecret(encoded, [authJson])).toBe(true);
     }
+  });
+
+  it("orders composite object keys by Unicode code point like Python", () => {
+    const secret = JSON.stringify({ "\ue000": "private", "😀": "credential" });
+    const reordered = { "😀": "credential", "\ue000": "private" };
+    expect(redactArtifact(reordered, [secret])).toBe("«redacted:exact-secret»");
   });
 
   it("uses JSON types for exact composites and the shared sensitive-key policy", () => {
@@ -396,10 +510,29 @@ describe("trial extraction credential boundary", () => {
       "vendor_private_key",
       "vendor_token",
       String.raw`github\u005ftoken`,
+      "refreshToken",
+      "accessToken",
+      "clientSecret",
+      "githubToken",
+      "APIKey",
+      "openAIKey",
+      String.raw`refresh\u0054oken`,
     ]) {
       expect(isSensitiveKey(key), key).toBe(true);
     }
-    for (const key of ["password_policy", "secretary", "api_keyboard", "token_count"]) {
+    for (const key of [
+      "password_policy",
+      "secretary",
+      "api_keyboard",
+      "token_count",
+      "bos_token",
+      "eos_token",
+      "mask_token",
+      "pad_token",
+      "start_token",
+      "stop_token",
+      "unk_token",
+    ]) {
       expect(isSensitiveKey(key), key).toBe(false);
     }
     const unicodeKey = String.raw`{\"github\u005ftoken\":\"opaque-renewable-material-4f72c9a8\"}`;
@@ -438,6 +571,21 @@ describe("trial extraction credential boundary", () => {
     expect(redactSecrets(ordinary, [authJson])).toBe(ordinary);
   });
 
+  it("reuses prepared exact forms across large structured inventories", () => {
+    const authJson = JSON.stringify({ opaque: "refresh_material_4f72c9a8" });
+    const inventory = Array.from({ length: 10_000 }, (_, index) => `ordinary-${index}`);
+    inventory.unshift("ordinary".repeat(100));
+    inventory.push(JSON.stringify(authJson));
+    const preparations = [];
+    expect(
+      containsExactSecret(inventory, [authJson], {
+        onPrepare: (kind) => preparations.push(kind),
+      }),
+    ).toBe(true);
+    expect(preparations.filter((kind) => kind === "context")).toHaveLength(1);
+    expect(preparations.filter((kind) => kind === "forms")).toHaveLength(1);
+  });
+
   it("preserves numeric values and only rewrites credential-bearing keys", () => {
     expect(
       redactArtifact({ account_id: 101, refresh_token: 1, nested: { score: 1.01 } }),
@@ -474,8 +622,49 @@ describe("trial extraction credential boundary", () => {
     });
   });
 
+  it("does not mark empty credential fields or leak credential-shaped object keys", () => {
+    const hostileKey = `sk-ant-${"A9x_Kd3".repeat(8)}_token`;
+    expect(redactArtifact({ refreshToken: "", clientSecret: "   " })).toEqual({
+      refreshToken: "",
+      clientSecret: "   ",
+    });
+    expect(JSON.stringify(redactArtifact({ [hostileKey]: "opaque-renewable-value" }))).not.toContain(
+      hostileKey,
+    );
+  });
+
+  it("keeps following fields intact when a keyed value ends in a backslash", () => {
+    let artifact = JSON.stringify({ refreshToken: "opaque\\", score: 1.01 });
+    for (let depth = 0; depth < 4; depth += 1) {
+      let decoded = redactSecrets(artifact);
+      for (let layer = 0; layer < depth; layer += 1) decoded = JSON.parse(decoded);
+      expect(JSON.parse(decoded)).toEqual({
+        refreshToken: "«redacted:keyed-secret»",
+        score: 1.01,
+      });
+      artifact = JSON.stringify(artifact);
+    }
+  });
+
+  it("does not let a noncanonical escape prefix hide later keyed JSON", () => {
+    const scrubbed = redactSecrets(
+      String.raw`\\"prefix {"refresh_token":"opaque-renewable-material"}`,
+    );
+
+    expect(scrubbed).not.toContain("opaque-renewable-material");
+    expect(scrubbed).toContain("«redacted:keyed-secret»");
+  });
+
+  it("handles backslash-heavy text in bounded time without missing keyed JSON", () => {
+    const start = performance.now();
+    expect(redactSecrets(`{"refreshToken":"opaque-renewable-value"}${"\\".repeat(50_000)}`)).not.toContain(
+      "opaque-renewable-value",
+    );
+    expect(performance.now() - start).toBeLessThan(500);
+  });
+
   it("inventories exact and shape matches and remediates only into a new tree", () => {
-    const root = mkdtempSync(join(tmpdir(), "ge-audit-"));
+    const root = temporaryRoot(join(tmpdir(), "ge-audit-"));
     const source = join(root, "job");
     const copy = join(root, "scrubbed-copy");
     const opaque = "opaque_live_secret_4f72c9a8";
@@ -509,8 +698,24 @@ describe("trial extraction credential boundary", () => {
     expect(JSON.parse(scrubbed).score).toBe(1.01);
   });
 
+  it("classifies oversized non-archive files as unknown without reading them", () => {
+    const root = temporaryRoot(join(tmpdir(), "ge-audit-oversized-text-"));
+    const source = join(root, "huge.log");
+    writeFileSync(source, Buffer.alloc(16 * 1024 * 1024 + 1, 0x61));
+
+    const report = auditArtifactPaths([source]);
+
+    expect(report).toMatchObject({ unknownFiles: 1, affectedFiles: 0, cleanFiles: 0 });
+    expect(report.files[0]).toMatchObject({
+      kind: "oversized",
+      status: "unknown",
+      affected: null,
+      inspectionComplete: false,
+    });
+  });
+
   it("scans raw JSON keys and fails closed on duplicate shadowed keys", () => {
-    const root = mkdtempSync(join(tmpdir(), "ge-audit-json-keys-"));
+    const root = temporaryRoot(join(tmpdir(), "ge-audit-json-keys-"));
     const source = join(root, "job");
     const copy = join(root, "copy");
     const opaque = "opaque_key_secret_4f72c9a8";
@@ -551,7 +756,7 @@ describe("trial extraction credential boundary", () => {
   });
 
   it("refuses JSON remediation that would collapse distinct keys", () => {
-    const root = mkdtempSync(join(tmpdir(), "ge-audit-key-collision-"));
+    const root = temporaryRoot(join(tmpdir(), "ge-audit-key-collision-"));
     const source = join(root, "trial.json");
     const copy = join(root, "copy");
     const first = "opaque_first_key_4f72c9a8";
@@ -571,7 +776,7 @@ describe("trial extraction credential boundary", () => {
   });
 
   it("detects exact-secret JSON keys hidden behind Unicode escapes", () => {
-    const root = mkdtempSync(join(tmpdir(), "ge-audit-escaped-key-"));
+    const root = temporaryRoot(join(tmpdir(), "ge-audit-escaped-key-"));
     const source = join(root, "trial.json");
     const opaque = "opaque_escaped_key_4f72c9a8";
     const escapedKey = [...opaque]
@@ -587,7 +792,7 @@ describe("trial extraction credential boundary", () => {
   });
 
   it("preserves JSON numeric lexemes and unrelated bytes during remediation", () => {
-    const root = mkdtempSync(join(tmpdir(), "ge-audit-json-lexemes-"));
+    const root = temporaryRoot(join(tmpdir(), "ge-audit-json-lexemes-"));
     const source = join(root, "trial.json");
     const copy = join(root, "copy");
     const opaque = "opaque_numeric_secret_4f72c9a8";
@@ -603,7 +808,7 @@ describe("trial extraction credential boundary", () => {
   });
 
   it("detects depth-seven exact secrets inside bounded tar-gzip archives", () => {
-    const root = mkdtempSync(join(tmpdir(), "ge-audit-archive-secret-"));
+    const root = temporaryRoot(join(tmpdir(), "ge-audit-archive-secret-"));
     const source = join(root, "apex_final.tar.gz");
     const destination = join(root, "scrubbed-copy");
     const authJson = JSON.stringify({ opaque: "refresh_material_4f72c9a8" });
@@ -639,7 +844,7 @@ describe("trial extraction credential boundary", () => {
   });
 
   it("classifies fully inspected clean tar-gzip and gzip artifacts as clean", () => {
-    const root = mkdtempSync(join(tmpdir(), "ge-audit-archive-clean-"));
+    const root = temporaryRoot(join(tmpdir(), "ge-audit-archive-clean-"));
     const source = join(root, "apex_final.tar.gz");
     const plainGzip = join(root, "result.json.gz");
     writeFileSync(
@@ -664,7 +869,7 @@ describe("trial extraction credential boundary", () => {
   });
 
   it("fails closed on unsafe, oversized, and malformed archives", () => {
-    const root = mkdtempSync(join(tmpdir(), "ge-audit-archive-unknown-"));
+    const root = temporaryRoot(join(tmpdir(), "ge-audit-archive-unknown-"));
     const traversal = join(root, "traversal.tar.gz");
     const oversized = join(root, "oversized.tar.gz");
     const bomb = join(root, "bomb.gz");
@@ -711,7 +916,7 @@ describe("trial extraction credential boundary", () => {
   });
 
   it("preserves an early exact match when a later tar member forces unknown", () => {
-    const root = mkdtempSync(join(tmpdir(), "ge-audit-archive-partial-"));
+    const root = temporaryRoot(join(tmpdir(), "ge-audit-archive-partial-"));
     const source = join(root, "apex_final.tar.gz");
     const opaque = "opaque_archive_secret_4f72c9a8";
     writeFileSync(
@@ -736,7 +941,7 @@ describe("trial extraction credential boundary", () => {
   });
 
   it("keeps exact-matching standalone and archived binary data unknown", () => {
-    const root = mkdtempSync(join(tmpdir(), "ge-audit-binary-exact-"));
+    const root = temporaryRoot(join(tmpdir(), "ge-audit-binary-exact-"));
     const standalone = join(root, "attachment.bin");
     const archived = join(root, "attachment.tar.gz");
     const opaque = "opaque_binary_secret_4f72c9a8";
@@ -763,7 +968,7 @@ describe("trial extraction credential boundary", () => {
   });
 
   it("fails closed and retains matches in directory bodies and tar padding", () => {
-    const root = mkdtempSync(join(tmpdir(), "ge-audit-archive-padding-"));
+    const root = temporaryRoot(join(tmpdir(), "ge-audit-archive-padding-"));
     const opaque = "opaque_tar_padding_secret_4f72c9a8";
     const directoryBody = join(root, "directory-body.tar.gz");
     const padded = join(root, "padding.tar.gz");
@@ -789,7 +994,7 @@ describe("trial extraction credential boundary", () => {
   });
 
   it("scans credential material in otherwise ignored tar header fields", () => {
-    const root = mkdtempSync(join(tmpdir(), "ge-audit-archive-header-"));
+    const root = temporaryRoot(join(tmpdir(), "ge-audit-archive-header-"));
     const opaque = JSON.stringify({
       refresh_token: String.raw`opaque\quoted_material_4f72c9a8`,
     });
@@ -823,7 +1028,7 @@ describe("trial extraction credential boundary", () => {
   });
 
   it("refuses to overwrite a prior remediation copy", () => {
-    const root = mkdtempSync(join(tmpdir(), "ge-audit-existing-"));
+    const root = temporaryRoot(join(tmpdir(), "ge-audit-existing-"));
     const source = join(root, "trial.json");
     const destination = join(root, "already-there");
     writeFileSync(source, JSON.stringify({ score: 1 }));
@@ -834,7 +1039,7 @@ describe("trial extraction credential boundary", () => {
   });
 
   it("refuses a partial remediation tree when the job has binary artifacts", () => {
-    const root = mkdtempSync(join(tmpdir(), "ge-audit-binary-"));
+    const root = temporaryRoot(join(tmpdir(), "ge-audit-binary-"));
     const source = join(root, "job");
     const destination = join(root, "scrubbed-copy");
     mkdirSync(source);
@@ -848,7 +1053,7 @@ describe("trial extraction credential boundary", () => {
   });
 
   it("reports symlinks instead of silently following or omitting them", () => {
-    const root = mkdtempSync(join(tmpdir(), "ge-audit-link-"));
+    const root = temporaryRoot(join(tmpdir(), "ge-audit-link-"));
     const source = join(root, "job");
     mkdirSync(source);
     symlinkSync("/outside-the-audit-root", join(source, "external"));
@@ -860,7 +1065,7 @@ describe("trial extraction credential boundary", () => {
   });
 
   it("never prints or copies a credential-bearing source filename", () => {
-    const root = mkdtempSync(join(tmpdir(), "ge-audit-secret-path-"));
+    const root = temporaryRoot(join(tmpdir(), "ge-audit-secret-path-"));
     const source = join(root, "job");
     const destination = join(root, "scrubbed-copy");
     const token = `sk-proj-${"PathSecret9".repeat(4)}`;
@@ -920,7 +1125,7 @@ describe("trial extraction credential boundary", () => {
   });
 
   it("refuses equal, nested, and symlink-aliased remediation destinations", () => {
-    const root = mkdtempSync(join(tmpdir(), "ge-audit-containment-"));
+    const root = temporaryRoot(join(tmpdir(), "ge-audit-containment-"));
     const source = join(root, "job");
     const original = join(source, "trial.json");
     const alias = join(root, "job-alias");
@@ -941,7 +1146,7 @@ describe("trial extraction credential boundary", () => {
   });
 
   it("rejects same-basename source roots before staging or merging them", () => {
-    const root = mkdtempSync(join(tmpdir(), "ge-audit-atomic-copy-"));
+    const root = temporaryRoot(join(tmpdir(), "ge-audit-atomic-copy-"));
     const firstParent = join(root, "first");
     const secondParent = join(root, "second");
     const firstRoot = join(firstParent, "collision");
@@ -975,7 +1180,7 @@ describe("trial extraction credential boundary", () => {
   });
 
   it("rolls back staging after a mid-write remediation failure", () => {
-    const root = mkdtempSync(join(tmpdir(), "ge-audit-write-failure-"));
+    const root = temporaryRoot(join(tmpdir(), "ge-audit-write-failure-"));
     const firstRoot = join(root, "first");
     const secondRoot = join(root, "second");
     const firstFile = join(firstRoot, "one.json");
@@ -1007,7 +1212,7 @@ describe("trial extraction credential boundary", () => {
   });
 
   it("refuses a missing copy parent before creating any path segment", () => {
-    const root = mkdtempSync(join(tmpdir(), "ge-audit-missing-parent-"));
+    const root = temporaryRoot(join(tmpdir(), "ge-audit-missing-parent-"));
     const source = join(root, "trial.json");
     const missingParent = join(root, "missing", "nested");
     const destination = join(missingParent, "copy");
@@ -1019,8 +1224,24 @@ describe("trial extraction credential boundary", () => {
     expect(existsSync(join(root, "missing"))).toBe(false);
   });
 
+  it("refuses a shared writable copy parent before creating staging or reservation", () => {
+    const root = temporaryRoot(join(tmpdir(), "ge-audit-shared-parent-"));
+    const source = join(root, "trial.json");
+    const sharedParent = join(root, "shared");
+    const destination = join(sharedParent, "copy");
+    writeFileSync(source, JSON.stringify({ score: 1.0 }));
+    mkdirSync(sharedParent);
+    chmodSync(sharedParent, 0o777);
+
+    expect(() => auditArtifactPaths([source], { copyTo: destination })).toThrow(
+      /must not be writable by group or other users/,
+    );
+    expect(readdirSync(sharedParent)).toEqual([]);
+    expect(existsSync(destination)).toBe(false);
+  });
+
   it("uses a no-clobber reservation when the destination appears at publication", () => {
-    const root = mkdtempSync(join(tmpdir(), "ge-audit-publish-race-"));
+    const root = temporaryRoot(join(tmpdir(), "ge-audit-publish-race-"));
     const staging = join(root, ".ge-remediation-stage");
     const destination = join(root, "copy");
     mkdirSync(staging);
@@ -1035,7 +1256,7 @@ describe("trial extraction credential boundary", () => {
   });
 
   it("atomically refuses an uncooperative destination created after preflight", () => {
-    const root = mkdtempSync(join(tmpdir(), "ge-audit-post-reservation-race-"));
+    const root = temporaryRoot(join(tmpdir(), "ge-audit-post-reservation-race-"));
     const staging = join(root, ".ge-remediation-stage");
     const destination = join(root, "copy");
     mkdirSync(staging);
@@ -1074,8 +1295,70 @@ describe("trial extraction credential boundary", () => {
     expect(existsSync(secondStaging)).toBe(false);
   });
 
+  it("refuses a destination-parent swap before reserving the destination", () => {
+    const root = temporaryRoot(join(tmpdir(), "ge-audit-parent-swap-"));
+    const staging = join(root, "stage");
+    const parent = join(root, "parent");
+    const displaced = join(root, "displaced-parent");
+    const victim = join(root, "victim");
+    const destination = join(parent, "copy");
+    mkdirSync(staging);
+    mkdirSync(parent);
+    mkdirSync(victim);
+    writeFileSync(join(staging, "trial.json"), "{}\n");
+
+    expect(() =>
+      publishRemediation(staging, destination, {
+        beforeReservation() {
+          renameSync(parent, displaced);
+          symlinkSync(victim, parent);
+        },
+      }),
+    ).toThrow(/no longer a real directory|identity changed/);
+
+    expect(readdirSync(victim)).toEqual([]);
+    expect(existsSync(join(staging, "trial.json"))).toBe(true);
+  });
+
+  it("preserves staged directory modes even under a restrictive umask", () => {
+    const root = temporaryRoot(join(tmpdir(), "ge-audit-directory-mode-"));
+    const staging = join(root, "stage");
+    const nested = join(staging, "nested");
+    const destination = join(root, "copy");
+    mkdirSync(nested, { recursive: true });
+    chmodSync(nested, 0o751);
+    writeFileSync(join(nested, "trial.json"), "{}\n");
+    const previous = process.umask(0o077);
+    try {
+      publishRemediation(staging, destination);
+    } finally {
+      process.umask(previous);
+    }
+    expect(statSync(join(destination, "nested")).mode & 0o777).toBe(0o751);
+    expect(statSync(destination).mode & 0o777).toBe(0o700);
+  });
+
+  it("fails closed if the reservation root stops being owner-private", () => {
+    const root = temporaryRoot(join(tmpdir(), "ge-audit-reservation-mode-"));
+    const staging = join(root, "stage");
+    const destination = join(root, "copy");
+    mkdirSync(staging);
+    writeFileSync(join(staging, "trial.json"), "{}\n");
+
+    expect(() =>
+      publishRemediation(staging, destination, {
+        afterReservation() {
+          chmodSync(destination, 0o755);
+        },
+      }),
+    ).toThrow(/owner-private/);
+
+    expect(existsSync(join(destination, "trial.json"))).toBe(false);
+    expect(existsSync(join(staging, "trial.json"))).toBe(true);
+  });
+
   it("serializes concurrent publishers through the no-clobber destination reservation", () => {
-    const root = mkdtempSync(join(tmpdir(), "ge-audit-concurrent-publishers-"));
+    const root = temporaryRoot(join(tmpdir(), "ge-audit-concurrent-publishers-"));
     const firstStaging = join(root, ".ge-remediation-first");
     const secondStaging = join(root, ".ge-remediation-second");
     const destination = join(root, "copy");
@@ -1099,7 +1382,7 @@ describe("trial extraction credential boundary", () => {
   });
 
   it("never overwrites a file created inside a reserved publication", () => {
-    const root = mkdtempSync(join(tmpdir(), "ge-audit-entry-race-"));
+    const root = temporaryRoot(join(tmpdir(), "ge-audit-entry-race-"));
     const staging = join(root, ".ge-remediation-stage");
     const destination = join(root, "copy");
     mkdirSync(staging);
@@ -1125,7 +1408,7 @@ describe("trial extraction credential boundary", () => {
   });
 
   it("never follows a destination swapped to a victim symlink after reservation", () => {
-    const root = mkdtempSync(join(tmpdir(), "ge-audit-reservation-symlink-swap-"));
+    const root = temporaryRoot(join(tmpdir(), "ge-audit-reservation-symlink-swap-"));
     const staging = join(root, ".ge-remediation-stage");
     const destination = join(root, "copy");
     const displaced = join(root, "displaced-reservation");
@@ -1152,7 +1435,7 @@ describe("trial extraction credential boundary", () => {
   });
 
   it("never certifies an incomplete remediation publication as clean", () => {
-    const root = mkdtempSync(join(tmpdir(), "ge-audit-incomplete-copy-"));
+    const root = temporaryRoot(join(tmpdir(), "ge-audit-incomplete-copy-"));
     writeFileSync(join(root, "trial.json"), JSON.stringify({ score: 1.0 }));
     writeFileSync(
       join(root, ".ge-remediation-incomplete"),
