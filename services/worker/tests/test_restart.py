@@ -80,7 +80,9 @@ _TICK = 0.05
 _STUB_HARBOR = """\
 import json, os, pathlib, sys, time, yaml
 
-config = yaml.safe_load(pathlib.Path("job.yaml").read_text())
+args = sys.argv[1:]
+config_path = pathlib.Path(args[args.index("-c") + 1])
+config = yaml.safe_load(config_path.read_text())
 out = pathlib.Path(config["jobs_dir"]) / config["job_name"]
 out.mkdir(parents=True, exist_ok=True)
 (out / "launched").write_text(str(os.getpid()))

@@ -60,6 +60,36 @@ async def _await_terminal(runner: LocalHarborRunner, handle, *, timeout: float =
     raise AssertionError(f"job never finished; last status {handle.status}")
 
 
+def _write_success_harbor(
+    path: Path,
+    *,
+    marker: Path | None = None,
+    argv_recorder: Path | None = None,
+) -> Path:
+    """Write a successful Harbor double that consumes its ``-c`` config."""
+    marker_value = "" if marker is None else str(marker)
+    recorder_value = "" if argv_recorder is None else str(argv_recorder)
+    path.write_text(
+        f"""#!{sys.executable}
+import pathlib
+import sys
+
+args = sys.argv[1:]
+config_path = pathlib.Path(args[args.index("-c") + 1])
+config_path.read_bytes()
+marker = {marker_value!r}
+if marker:
+    with pathlib.Path(marker).open("a") as stream:
+        stream.write("x")
+argv_recorder = {recorder_value!r}
+if argv_recorder:
+    pathlib.Path(argv_recorder).write_text("\\n".join(args) + "\\n")
+"""
+    )
+    path.chmod(0o755)
+    return path
+
+
 def test_satisfies_the_port(tmp_path: Path) -> None:
     assert isinstance(LocalHarborRunner(tmp_path), JobRunner)
 
@@ -70,8 +100,7 @@ async def test_harbor_resolution_is_deferred_until_first_submit(
     harbor = tmp_path / "installed-after-api-startup" / "harbor"
     runner = LocalHarborRunner(tmp_path / "runs", harbor_bin=str(harbor))
     harbor.parent.mkdir()
-    harbor.write_text("#!/bin/sh\nexit 0\n")
-    harbor.chmod(0o755)
+    _write_success_harbor(harbor)
 
     handle = await _await_terminal(runner, await runner.submit(_spec()))
 
@@ -88,8 +117,7 @@ async def test_failed_readiness_recovers_after_harbor_is_installed(
         await runner.ensure_ready()
 
     harbor.parent.mkdir()
-    harbor.write_text("#!/bin/sh\nexit 0\n")
-    harbor.chmod(0o755)
+    _write_success_harbor(harbor)
     await runner.ensure_ready()
     handle = await _await_terminal(runner, await runner.submit(_spec()))
 
@@ -99,9 +127,7 @@ async def test_failed_readiness_recovers_after_harbor_is_installed(
 async def test_concurrent_first_submits_resolve_and_freeze_harbor_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    harbor = tmp_path / "trusted-harbor"
-    harbor.write_text("#!/bin/sh\nexit 0\n")
-    harbor.chmod(0o755)
+    harbor = _write_success_harbor(tmp_path / "trusted-harbor")
     runner = LocalHarborRunner(tmp_path / "runs", harbor_bin="harbor")
     first_spec = _spec()
     second_spec = _spec()
@@ -144,7 +170,9 @@ async def test_concurrent_first_submits_resolve_and_freeze_harbor_once(
 
 
 async def test_submit_writes_a_config_harbor_can_read(tmp_path: Path) -> None:
-    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+    runner = LocalHarborRunner(
+        tmp_path, harbor_bin=str(_write_success_harbor(tmp_path / "harbor"))
+    )
     spec = _spec()
 
     handle = await runner.submit(spec)
@@ -202,9 +230,7 @@ async def test_the_run_is_non_interactive(tmp_path: Path) -> None:
     decides to ask.
     """
     recorder = tmp_path / "argv"
-    stub = tmp_path / "harbor-stub"
-    stub.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > {recorder}\n')
-    stub.chmod(0o755)
+    stub = _write_success_harbor(tmp_path / "harbor-stub", argv_recorder=recorder)
     runner = LocalHarborRunner(tmp_path, harbor_bin=str(stub))
     spec = _spec()
 
@@ -215,7 +241,9 @@ async def test_the_run_is_non_interactive(tmp_path: Path) -> None:
 
 
 async def test_a_successful_run_reaches_succeeded(tmp_path: Path) -> None:
-    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+    runner = LocalHarborRunner(
+        tmp_path, harbor_bin=str(_write_success_harbor(tmp_path / "harbor"))
+    )
 
     handle = await _await_terminal(runner, await runner.submit(_spec()))
 
@@ -238,12 +266,13 @@ async def test_status_survives_a_restart(tmp_path: Path) -> None:
     A second runner instance -- standing in for the process that comes back
     after a deploy -- must be able to report on a job it never launched.
     """
-    original = LocalHarborRunner(tmp_path, harbor_bin="true")
+    harbor = _write_success_harbor(tmp_path / "harbor")
+    original = LocalHarborRunner(tmp_path, harbor_bin=str(harbor))
     spec = _spec()
     handle = await original.submit(spec)
     await _await_terminal(original, handle)
 
-    restarted = LocalHarborRunner(tmp_path, harbor_bin="true")
+    restarted = LocalHarborRunner(tmp_path, harbor_bin=str(harbor))
     recovered = restarted.read_handle(spec.job_id)
 
     assert recovered is not None
@@ -252,7 +281,9 @@ async def test_status_survives_a_restart(tmp_path: Path) -> None:
 
 async def test_collect_returns_harbors_result_verbatim(tmp_path: Path) -> None:
     """Category A: the payload is stored whole, not shredded (SPEC 7.1)."""
-    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+    runner = LocalHarborRunner(
+        tmp_path, harbor_bin=str(_write_success_harbor(tmp_path / "harbor"))
+    )
     spec = _spec()
     handle = await _await_terminal(runner, await runner.submit(spec))
 
@@ -270,7 +301,9 @@ async def test_collect_returns_harbors_result_verbatim(tmp_path: Path) -> None:
 
 
 async def test_collect_before_the_result_exists_raises(tmp_path: Path) -> None:
-    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+    runner = LocalHarborRunner(
+        tmp_path, harbor_bin=str(_write_success_harbor(tmp_path / "harbor"))
+    )
     handle = await runner.submit(_spec())
 
     with pytest.raises(FileNotFoundError):
@@ -279,7 +312,17 @@ async def test_collect_before_the_result_exists_raises(tmp_path: Path) -> None:
 
 async def test_cancel_marks_the_job_cancelled(tmp_path: Path) -> None:
     slow = tmp_path / "slow-harbor"
-    slow.write_text("#!/bin/sh\nsleep 30\n")
+    slow.write_text(
+        f"""#!{sys.executable}
+import pathlib
+import sys
+import time
+
+args = sys.argv[1:]
+pathlib.Path(args[args.index("-c") + 1]).read_bytes()
+time.sleep(30)
+"""
+    )
     slow.chmod(0o755)
     runner = LocalHarborRunner(tmp_path / "work", harbor_bin=str(slow))
     handle = await runner.submit(_spec())
@@ -766,12 +809,8 @@ async def test_harbor_binary_and_bootstrap_path_are_pinned_after_first_submit(
     hostile_dir.mkdir(parents=True)
     trusted_marker = tmp_path / "trusted-ran"
     hostile_marker = tmp_path / "hostile-ran"
-    trusted = trusted_dir / "harbor"
-    hostile = hostile_dir / "harbor"
-    trusted.write_text(f"#!/bin/sh\nprintf x >> {trusted_marker}\n")
-    hostile.write_text(f"#!/bin/sh\nprintf x >> {hostile_marker}\n")
-    trusted.chmod(0o755)
-    hostile.chmod(0o755)
+    _write_success_harbor(trusted_dir / "harbor", marker=trusted_marker)
+    _write_success_harbor(hostile_dir / "harbor", marker=hostile_marker)
 
     monkeypatch.setenv("PATH", f"{trusted_dir}:/usr/bin:/bin")
     runner = LocalHarborRunner(tmp_path / "runs", harbor_bin="harbor")
@@ -793,13 +832,9 @@ async def test_first_submit_pins_the_real_target_not_a_retargetable_symlink(
 ) -> None:
     trusted_marker = tmp_path / "trusted-ran"
     hostile_marker = tmp_path / "hostile-ran"
-    trusted = tmp_path / "trusted-harbor"
-    hostile = tmp_path / "hostile-harbor"
+    trusted = _write_success_harbor(tmp_path / "trusted-harbor", marker=trusted_marker)
+    hostile = _write_success_harbor(tmp_path / "hostile-harbor", marker=hostile_marker)
     configured = tmp_path / "configured-harbor"
-    trusted.write_text(f"#!/bin/sh\nprintf x >> {trusted_marker}\n")
-    hostile.write_text(f"#!/bin/sh\nprintf x >> {hostile_marker}\n")
-    trusted.chmod(0o755)
-    hostile.chmod(0o755)
     configured.symlink_to(trusted)
     runner = LocalHarborRunner(tmp_path / "runs", harbor_bin=str(configured))
 
@@ -865,7 +900,9 @@ def _write_interpolation_probe(tmp_path: Path) -> tuple[Path, Path]:
             import tomllib
             import yaml
 
-            config = yaml.safe_load(pathlib.Path("job.yaml").read_text())
+            args = sys.argv[1:]
+            config_path = pathlib.Path(args[args.index("-c") + 1])
+            config = yaml.safe_load(config_path.read_text())
             task_root = pathlib.Path(config["tasks"][0]["path"])
             task = tomllib.loads((task_root / "task.toml").read_text())
             values = [

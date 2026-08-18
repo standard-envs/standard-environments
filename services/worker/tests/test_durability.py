@@ -295,7 +295,7 @@ async def test_missing_harbor_does_not_claim_and_recovers_after_install(
     assert job.lease_token is None
 
     harbor.parent.mkdir()
-    harbor.write_text("#!/bin/sh\nexit 0\n")
+    harbor.write_text('#!/bin/sh\ncat "$3" >/dev/null\n')
     harbor.chmod(0o755)
     launched = await service.claim_and_launch(session)
 
