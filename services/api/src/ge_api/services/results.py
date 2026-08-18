@@ -110,6 +110,7 @@ def _scrubbed(
         # a partial shape hit: masking only a JWT substring could leave the
         # opaque, renewable prefix of the same credential behind.
         if keyed_context:
+            assert containing_key is not None
             return scrub_keyed_value(containing_key, value)
         return scrub(value)
     if isinstance(value, dict):
@@ -465,7 +466,7 @@ async def _ingest_rewards(
     """
     rewards: dict[str, float] = {}
 
-    def add(dimension: object, value: object) -> None:
+    def add(dimension: object, value: Any) -> None:
         safe_dimension = scrub(str(dimension))
         if safe_dimension in rewards:
             raise ValueError("reward dimensions collide after credential redaction")
