@@ -32,6 +32,17 @@ Backlog and state: `.notes/tickets/`, with `PROGRESS.md` as the source of truth.
 
 6. **Reviews run at `xhigh` on Opus only.** Never Haiku, never Sonnet, at any step.
 
+   **An agent's own `## Review` section is self-review, not this.** Self-review is worth
+   keeping — it caught the ticket defect in 001, the impossible target in 005, and apex failing
+   its own contract check in 012 — but the author is the worst reader of their own diff. The
+   independent pass is a separate step and does not get satisfied by writing a thorough note.
+
+   **Verify the review actually ran.** The first invocation in this repo was pointed at a
+   directory with no git repo, returned "no reviewable diff" instead of erroring, and the step
+   quietly stopped happening for twenty commits. A check that can no-op without complaining is
+   a check that will eventually stop running: confirm it reported on a real diff, and treat an
+   empty finding list as suspicious until you have seen the file count it examined.
+
 7. **Harbor is the first-class citizen.** Harbor owns execution, grading, adapters, metrics,
    pass@k, and container providers. We own the marketplace, calibration, catalog, and
    authoring. Test for whether the boundary holds: delete our domain tables and a plain
