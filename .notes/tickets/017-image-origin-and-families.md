@@ -278,8 +278,30 @@ counted" guarantee that test exists to provide. Not fixed here — that file is 
 **3. R31 confirmed, twice — and since fixed.** `test_migration_round_trips` and
 `test_schema_matches_models` both failed on a first run and both passed in isolation seconds
 later, the second reporting a `validity_gate_runs` table that belonged to 010's in-flight model
-edit. Rule 10 (per-agent test databases, `02b7427`) landed while this ticket was finishing and
-should retire the class.
+edit. Rule 10 (per-agent test databases, `02b7427`) landed while this ticket was finishing.
+Adopted here: `GE_API_TEST_DATABASE_URL=postgresql+asyncpg://ge:ge@localhost:5432/ge_test_017`,
+re-verified **682 passed, 3 deselected** with no interference.
+
+**One snag worth passing to the other two agents:** the `ge` role **cannot create databases**
+(`ERROR: permission denied to create database`), so `export GE_API_TEST_DATABASE_URL=...` alone
+produces 273 fixture errors rather than a clean run. The database has to be created first by a
+superuser — `createdb -O ge ge_test_NNN` as the local login role works.
+
+### R32 and the `composed` origin
+
+R32 was clarified after this ticket started: a contributor's MCPs and components are private
+until they publish **and** the submission clears security review — both conditions, never
+either. **Nothing written here contradicted it** — neither the enum, the SPEC paragraph, nor
+`patchable_images()` made any claim about how a composed image becomes shareable. But 018 will
+read the `COMPOSED` docstring as its brief, so the destination is now stated there with both
+conditions, and repeated in the SPEC §5.3e bullet.
+
+Worth being precise about what that does and does not mean: **`image_origin` is the field a
+visibility rule will read, not the rule.** Nothing in this schema enforces R32 and nothing
+should yet — the security review is P3 and undesigned, and a half-built gate is worse than a
+recorded fact and no gate. `composed` is the only origin with a contributor behind it, which is
+why it is the only one for which "who may see this image" is a question at all: imported and
+platform images are the platform's, and their visibility is an operator matter.
 
 ### Deferred, with reasons
 

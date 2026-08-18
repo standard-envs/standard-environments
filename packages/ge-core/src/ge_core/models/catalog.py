@@ -215,6 +215,13 @@ class ImageOrigin(StrEnum):
     #: 018). Ephemeral in principle and cached by build-spec digest in
     #: practice, so it is rebuildable like `platform` but nobody curates it:
     #: the fix for a bad one is to rebuild from the spec, not to patch bytes.
+    #:
+    #: **Private to its contributor until they publish it AND the submission
+    #: clears security review — both, never either** (R32). Nothing in this
+    #: table enforces that today; origin is the field a visibility rule will
+    #: read, not the rule. Recorded here because `composed` is the only origin
+    #: with a contributor behind it, so it is the only one for which
+    #: "who may see this image" is a question at all.
     COMPOSED = "composed"
 
 
