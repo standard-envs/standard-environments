@@ -46,6 +46,10 @@ from ge_api.db.tables import Task, User
 from ge_api.services.bundles import BundleError
 from ge_api.services.credential_import import import_credentials
 from ge_api.services.credentials import (
+    CredentialForbidden,
+    CredentialNotFound,
+    CredentialSelectionAmbiguous,
+    CredentialUnusable,
     collect_orphaned_secrets,
     credential_health,
     list_credentials,
@@ -93,6 +97,20 @@ from ge_core.ports.meter import SpendRefused
 #: to sit there; attributing a benchmark corpus to a contributor would also make
 #: it look like work someone is owed money for.
 DEFAULT_OWNER = "dev-admin"
+
+#: Credential failures a *submission* can hit, as one tuple because both queueing
+#: verbs hit exactly the same four and they are all the same kind of event: the
+#: run cannot be credentialed as asked, and the person who asked is still here to
+#: be told. Uncaught, they reach the operator as a traceback -- which is how 015
+#: found `gate` unusable for the R24 setup, since a user holding both an
+#: Anthropic and a Codex subscription makes auto-selection ambiguous by
+#: construction and the fix is a flag, not a stack trace.
+CREDENTIAL_ERRORS = (
+    CredentialSelectionAmbiguous,
+    CredentialNotFound,
+    CredentialForbidden,
+    CredentialUnusable,
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -235,6 +253,24 @@ def build_parser() -> argparse.ArgumentParser:
             "Pre-flight spend estimate handed to CostMeter.check_ceiling "
             "(default: 0.25). Not zero: an estimate of zero always clears the "
             "ceiling, which would make the SPEC 5.5 refusal ceremonial."
+        ),
+    )
+    # The same flag `job-submit` carries, and for a sharper reason: the oracle
+    # rung calls a judge, so a gate without a credential is a gate that cannot
+    # complete on any task with a rubric. `enqueue_gate_run` auto-selects when
+    # the submitter has exactly one stored credential and raises
+    # `CredentialSelectionAmbiguous` when they have more -- which is the
+    # ordinary case for anyone running R24's OAuth path, since an Anthropic
+    # subscription for the agent and a Codex one for the judge is two. Without
+    # this flag that user could not gate anything (found running 015 against
+    # the vault).
+    gate.add_argument(
+        "--credential-id",
+        default=None,
+        help=(
+            "Run on this stored credential (SPEC 5.3c). Omit to let the server "
+            "pick the submitter's unambiguous one; required once they have "
+            "more than one that could run the job."
         ),
     )
     gate.add_argument(
@@ -808,14 +844,16 @@ async def _run_gate(args: argparse.Namespace) -> int:
                 submitted_by=principal.user_id,
                 estimated_usd=args.estimated_usd,
                 environment=settings.runner.environment.value,
+                credential_id=UUID(args.credential_id) if args.credential_id else None,
             )
-        except (GateRunRefused, SpendRefused) as exc:
+        except (GateRunRefused, SpendRefused, *CREDENTIAL_ERRORS) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 2
 
     print(f"queued gate run   {job.job_id}")
     print(f"task              {task.qualified_name} v{task.version} ({task.task_id})")
     print(f"digest            {task.digest}")
+    print(f"credential        {job.credential_id or 'none (platform-metered)'}")
     print(f"estimated         ${args.estimated_usd:.2f}")
     print("\nrun a worker to execute it: uv run python -m ge_worker.main")
     return 0
@@ -844,7 +882,7 @@ async def _run_job_submit(args: argparse.Namespace) -> int:
                 estimated_usd=args.estimated_usd,
                 environment=settings.runner.environment.value,
             )
-        except (JobSubmissionRefused, SpendRefused) as exc:
+        except (JobSubmissionRefused, SpendRefused, *CREDENTIAL_ERRORS) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 2
 
