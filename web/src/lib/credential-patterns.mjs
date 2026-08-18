@@ -62,15 +62,17 @@ export function isSafeExactSecret(secret) {
   );
 }
 
-function exactSecretForms(secret) {
-  const forms = new Set([secret]);
+function exactSecretForms(secret, maxLength) {
+  const forms = new Set(secret.length <= maxLength ? [secret] : []);
   let encoded = secret;
-  for (let depth = 0; depth < 3; depth += 1) {
+  while (true) {
     encoded = JSON.stringify(encoded);
-    forms.add(encoded);
     // Shell escaping commonly carries JSON-string contents without the two
     // outer quote characters.
-    forms.add(encoded.slice(1, -1));
+    const shellEncoded = encoded.slice(1, -1);
+    if (shellEncoded.length > maxLength) break;
+    forms.add(shellEncoded);
+    if (encoded.length <= maxLength) forms.add(encoded);
   }
   return [...forms].sort((a, b) => b.length - a.length);
 }
@@ -115,7 +117,7 @@ export function redactSecrets(text, exactSecrets = []) {
         `refusing an exact secret below the ${MIN_EXACT_SECRET_LENGTH}-character/five-symbol scrubber floor`,
       );
     }
-    forms.push(...exactSecretForms(secret));
+    forms.push(...exactSecretForms(secret, text.length));
   }
   for (const form of [...new Set(forms)].sort((a, b) => b.length - a.length)) {
     out = out.split(form).join("«redacted:exact-secret»");
@@ -163,7 +165,9 @@ export function redactArtifact(value, exactSecrets = [], key = null) {
 export function containsExactSecret(value, exactSecrets) {
   const safe = exactSecrets.filter(isSafeExactSecret);
   if (typeof value === "string") {
-    return safe.some((secret) => exactSecretForms(secret).some((form) => value.includes(form)));
+    return safe.some((secret) =>
+      exactSecretForms(secret, value.length).some((form) => value.includes(form)),
+    );
   }
   if (Array.isArray(value)) {
     return (

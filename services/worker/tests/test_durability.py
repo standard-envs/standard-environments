@@ -954,6 +954,10 @@ async def test_a_json_escaped_composite_secret_is_masked_at_ingest(
     }
     trial["debug_auth"] = json.loads(blob)
     trial["double_encoded_auth"] = json.dumps(json.dumps(blob))
+    deeply_encoded_blob = blob
+    for _ in range(6):
+        deeply_encoded_blob = json.dumps(deeply_encoded_blob)
+    trial["deeply_encoded_auth"] = deeply_encoded_blob
     trial["shell_escaped_auth"] = f"shell --auth '{shell_escaped_blob}'"
     runner = FakeRunner(result=job_result([trial]))
     service = make_service(session, runner, worker_settings, secrets=store_)
@@ -979,6 +983,7 @@ async def test_a_json_escaped_composite_secret_is_masked_at_ingest(
     assert row.harbor_payload["exception_info"]["attempt"] == 101
     assert row.harbor_payload["debug_auth"] == "[redacted:credential]"
     assert row.harbor_payload["double_encoded_auth"] == "[redacted:credential]"
+    assert row.harbor_payload["deeply_encoded_auth"] == "[redacted:credential]"
     assert row.harbor_payload["shell_escaped_auth"] == (
         "shell --auth '[redacted:credential]'"
     )

@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { gzipSync } from "node:zlib";
 
 import { describe, expect, it } from "vitest";
 
@@ -28,6 +29,39 @@ const JWT =
 const REFRESH = "rt_live_9f8e7d6c5b4a32100987654321abcdef";
 const ACCOUNT = "acct_884412_not_a_real_one";
 const AUDIT_SCRIPT = join(process.cwd(), "scripts", "audit-artifacts.mjs");
+
+function encodeJson(value, depth) {
+  let encoded = value;
+  for (let index = 0; index < depth; index += 1) encoded = JSON.stringify(encoded);
+  return encoded;
+}
+
+function writeTarOctal(header, offset, length, value) {
+  header.write(`${value.toString(8).padStart(length - 1, "0")}\0`, offset, length, "ascii");
+}
+
+function tarArchive(entries) {
+  const parts = [];
+  for (const { name, content = "", declaredSize = null } of entries) {
+    const body = Buffer.from(content);
+    const header = Buffer.alloc(512);
+    header.write(name, 0, 100, "utf8");
+    writeTarOctal(header, 100, 8, 0o600);
+    writeTarOctal(header, 108, 8, 0);
+    writeTarOctal(header, 116, 8, 0);
+    writeTarOctal(header, 124, 12, declaredSize ?? body.length);
+    writeTarOctal(header, 136, 12, 0);
+    header.fill(0x20, 148, 156);
+    header[156] = 0x30;
+    header.write("ustar\0", 257, 6, "ascii");
+    header.write("00", 263, 2, "ascii");
+    const checksum = header.reduce((sum, byte) => sum + byte, 0);
+    header.write(`${checksum.toString(8).padStart(6, "0")}\0 `, 148, 8, "ascii");
+    parts.push(header, body, Buffer.alloc((512 - (body.length % 512)) % 512));
+  }
+  parts.push(Buffer.alloc(1024));
+  return Buffer.concat(parts);
+}
 
 function writeTrial(jobDir) {
   const trialDir = join(jobDir, "widget__ABC123");
@@ -134,6 +168,18 @@ describe("trial extraction credential boundary", () => {
     }
   });
 
+  it("finds exact composites beyond four JSON encoding layers without a depth cap", () => {
+    const authJson = JSON.stringify({ opaque: "refresh_material_4f72c9a8" });
+    for (const depth of [4, 7]) {
+      const encoded = encodeJson(authJson, depth);
+      expect(redactSecrets(encoded, [authJson])).toBe("«redacted:exact-secret»");
+      expect(containsExactSecret(encoded, [authJson])).toBe(true);
+    }
+
+    const ordinary = "ordinary diagnostic output\n".repeat(10_000);
+    expect(redactSecrets(ordinary, [authJson])).toBe(ordinary);
+  });
+
   it("never rewrites object keys or numeric values", () => {
     expect(
       redactArtifact({ account_id: 101, refresh_token: 1, nested: { score: 1.01 } }),
@@ -173,6 +219,108 @@ describe("trial extraction credential boundary", () => {
     expect(scrubbed).not.toContain(opaque);
     expect(scrubbed).toContain("redacted:exact-secret");
     expect(JSON.parse(scrubbed).score).toBe(1.01);
+  });
+
+  it("detects depth-seven exact secrets inside bounded tar-gzip archives", () => {
+    const root = mkdtempSync(join(tmpdir(), "ge-audit-archive-secret-"));
+    const source = join(root, "apex_final.tar.gz");
+    const destination = join(root, "scrubbed-copy");
+    const authJson = JSON.stringify({ opaque: "refresh_material_4f72c9a8" });
+    const encoded = encodeJson(authJson, 7);
+    const pathToken = `sk-proj-${"ArchivePath9".repeat(3)}`;
+    const original = gzipSync(
+      tarArchive([{ name: `${pathToken}.json`, content: encoded }]),
+    );
+    writeFileSync(source, original);
+
+    const report = auditArtifactPaths([source], { exactSecrets: [authJson] });
+    const printed = JSON.stringify(report);
+
+    expect(report).toMatchObject({
+      cleanFiles: 0,
+      affectedFiles: 1,
+      unknownFiles: 0,
+      originalsModified: false,
+    });
+    expect(report.files[0]).toMatchObject({
+      kind: "tar-gzip",
+      status: "affected",
+      exactMatch: true,
+      shapeOrKeyMatch: true,
+      affected: true,
+    });
+    expect(printed).not.toContain(pathToken);
+    expect(() =>
+      auditArtifactPaths([source], { exactSecrets: [authJson], copyTo: destination }),
+    ).toThrow(/require whole-job quarantine/);
+    expect(readFileSync(source)).toEqual(original);
+    expect(existsSync(destination)).toBe(false);
+  });
+
+  it("classifies fully inspected clean tar-gzip and gzip artifacts as clean", () => {
+    const root = mkdtempSync(join(tmpdir(), "ge-audit-archive-clean-"));
+    const source = join(root, "apex_final.tar.gz");
+    const plainGzip = join(root, "result.json.gz");
+    writeFileSync(
+      source,
+      gzipSync(tarArchive([{ name: "results/trial.json", content: '{"score":1.01}' }])),
+    );
+    writeFileSync(plainGzip, gzipSync(Buffer.from('{"reward":1.0}')));
+
+    const report = auditArtifactPaths([source, plainGzip]);
+
+    expect(report).toMatchObject({ cleanFiles: 2, affectedFiles: 0, unknownFiles: 0 });
+    expect(report.files[0]).toMatchObject({
+      kind: "tar-gzip",
+      status: "clean",
+      affected: false,
+    });
+    expect(report.files[1]).toMatchObject({
+      kind: "gzip",
+      status: "clean",
+      affected: false,
+    });
+  });
+
+  it("fails closed on unsafe, oversized, and malformed archives", () => {
+    const root = mkdtempSync(join(tmpdir(), "ge-audit-archive-unknown-"));
+    const traversal = join(root, "traversal.tar.gz");
+    const oversized = join(root, "oversized.tar.gz");
+    const bomb = join(root, "bomb.gz");
+    const concatenated = join(root, "concatenated.gz");
+    const malformed = join(root, "malformed.gz");
+    writeFileSync(traversal, gzipSync(tarArchive([{ name: "../escape.json" }])));
+    writeFileSync(
+      oversized,
+      gzipSync(
+        tarArchive([
+          { name: "large.bin", declaredSize: 8 * 1024 * 1024 + 1 },
+        ]),
+      ),
+    );
+    writeFileSync(bomb, gzipSync(Buffer.alloc(16 * 1024 * 1024 + 1, 0x61)));
+    writeFileSync(
+      concatenated,
+      Buffer.concat([gzipSync(Buffer.from("one")), gzipSync(Buffer.from("two"))]),
+    );
+    writeFileSync(malformed, Buffer.from("not a gzip stream"));
+
+    const report = auditArtifactPaths([
+      traversal,
+      oversized,
+      bomb,
+      concatenated,
+      malformed,
+    ]);
+
+    expect(report).toMatchObject({ cleanFiles: 0, affectedFiles: 0, unknownFiles: 5 });
+    for (const file of report.files) {
+      expect(file).toMatchObject({
+        kind: "archive-unknown",
+        status: "unknown",
+        affected: null,
+      });
+    }
   });
 
   it("refuses to overwrite a prior remediation copy", () => {

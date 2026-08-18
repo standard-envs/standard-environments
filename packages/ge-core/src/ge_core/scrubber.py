@@ -269,7 +269,7 @@ def scrub_keyed_value(key: str, value: str) -> str:
     return value
 
 
-def _encoded_secret_forms(secret: str) -> tuple[str, ...]:
+def _encoded_secret_forms(secret: str, *, max_length: int) -> tuple[str, ...]:
     """Raw and repeatedly JSON-encoded representations, longest first.
 
     Agent/shell adapters commonly add one encoding layer and Harbor adds
@@ -278,15 +278,22 @@ def _encoded_secret_forms(secret: str) -> tuple[str, ...]:
     exact-before-shape semantics without attempting to interpret arbitrary
     artifact prose.
     """
-    forms = {secret}
+    forms = {secret} if len(secret) <= max_length else set()
     encoded = secret
-    for _ in range(3):
+    while True:
         encoded = json.dumps(encoded, ensure_ascii=False)
-        forms.add(encoded)
         # Shell-escaped JSON usually carries the encoded contents without the
         # outer JSON string quotes.
-        if encoded.startswith('"') and encoded.endswith('"'):
-            forms.add(encoded[1:-1])
+        shell_encoded = (
+            encoded[1:-1]
+            if encoded.startswith('"') and encoded.endswith('"')
+            else encoded
+        )
+        if len(shell_encoded) > max_length:
+            break
+        forms.add(shell_encoded)
+        if len(encoded) <= max_length:
+            forms.add(encoded)
     return tuple(sorted(forms, key=len, reverse=True))
 
 
@@ -320,7 +327,7 @@ def scrub(text: str, secrets: Iterable[str] = ()) -> str:
             continue
         exact_forms.extend(
             (form, f"[redacted:{shape_label(secret)}]")
-            for form in _encoded_secret_forms(secret)
+            for form in _encoded_secret_forms(secret, max_length=len(text))
         )
     ordered_forms = sorted(exact_forms, key=lambda item: len(item[0]), reverse=True)
     for form, marker in ordered_forms:

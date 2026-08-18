@@ -29,6 +29,7 @@ import {
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
+import { crc32, inflateRawSync } from "node:zlib";
 
 import {
   containsExactSecret,
@@ -36,6 +37,25 @@ import {
   redactArtifact,
   redactSecrets,
 } from "../src/lib/credential-patterns.mjs";
+
+const MAX_COMPRESSED_ARCHIVE_BYTES = 64 * 1024 * 1024;
+const MAX_ARCHIVE_OUTPUT_BYTES = 16 * 1024 * 1024;
+const MAX_ARCHIVE_MEMBER_BYTES = 8 * 1024 * 1024;
+const MAX_ARCHIVE_ENTRIES = 10_000;
+
+function result({ exactMatch, shapeOrKeyMatch, complete = true, ...rest }) {
+  const matched = exactMatch || shapeOrKeyMatch;
+  return {
+    ...rest,
+    exactMatch,
+    shapeOrKeyMatch,
+    status: complete ? (matched ? "affected" : "clean") : "unknown",
+    inspectionComplete: complete,
+    // `false` is reserved for a complete inspection. An unsupported or
+    // over-limit payload is unknown, never silently called unaffected.
+    affected: matched ? true : complete ? false : null,
+  };
+}
 
 function filesUnder(path) {
   const info = lstatSync(path);
@@ -68,35 +88,21 @@ function loadSecrets(path) {
   return parsed;
 }
 
-function inspect(path, exactSecrets) {
-  const info = lstatSync(path);
-  if (!info.isFile()) {
-    return {
-      path,
-      binary: true,
-      kind: info.isSymbolicLink() ? "symlink" : "unsupported",
-      exactMatch: false,
-      shapeOrKeyMatch: false,
-      affected: false,
-      remediated: null,
-    };
-  }
-  const bytes = readFileSync(path);
+function inspectBytes(bytes, exactSecrets) {
   let text;
   try {
     if (bytes.includes(0)) throw new TypeError("NUL byte");
     text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   } catch {
     const exactMatch = exactSecrets.some((secret) => bytes.includes(Buffer.from(secret)));
-    return {
-      path,
+    return result({
       binary: true,
       kind: "binary",
       exactMatch,
       shapeOrKeyMatch: false,
-      affected: exactMatch,
+      complete: exactMatch,
       remediated: null,
-    };
+    });
   }
 
   let value;
@@ -105,28 +111,206 @@ function inspect(path, exactSecrets) {
   } catch {
     const shapeOnly = redactSecrets(text);
     const remediated = redactSecrets(text, exactSecrets);
-    return {
-      path,
+    return result({
       binary: false,
       kind: "text",
       exactMatch: containsExactSecret(text, exactSecrets),
       shapeOrKeyMatch: shapeOnly !== text,
-      affected: remediated !== text,
       remediated,
-    };
+    });
   }
 
   const shapeOnly = redactArtifact(value);
   const remediated = redactArtifact(value, exactSecrets);
   const canonical = JSON.stringify(value);
-  return {
-    path,
+  return result({
     binary: false,
     kind: "json",
     exactMatch: containsExactSecret(value, exactSecrets),
     shapeOrKeyMatch: JSON.stringify(shapeOnly) !== canonical,
-    affected: JSON.stringify(remediated) !== canonical,
     remediated: `${JSON.stringify(remediated, null, 2)}\n`,
+  });
+}
+
+function nulTerminated(bytes, start, end) {
+  const nul = bytes.indexOf(0, start);
+  if (nul < 0 || nul >= end) throw new Error("unterminated archive header field");
+  return { value: bytes.subarray(start, nul).toString("latin1"), next: nul + 1 };
+}
+
+function gzipMetadata(bytes) {
+  if (bytes.length < 10 || bytes[0] !== 0x1f || bytes[1] !== 0x8b || bytes[2] !== 8) {
+    throw new Error("invalid gzip header");
+  }
+  const flags = bytes[3];
+  if ((flags & 0xe0) !== 0) throw new Error("reserved gzip flags");
+  if ((flags & 0x04) !== 0) throw new Error("unsupported gzip extra field");
+  let cursor = 10;
+  const metadata = [];
+  if ((flags & 0x08) !== 0) {
+    const field = nulTerminated(bytes, cursor, bytes.length);
+    metadata.push({ value: field.value, path: true });
+    cursor = field.next;
+  }
+  if ((flags & 0x10) !== 0) {
+    const field = nulTerminated(bytes, cursor, bytes.length);
+    metadata.push({ value: field.value, path: false });
+    cursor = field.next;
+  }
+  if ((flags & 0x02) !== 0) throw new Error("unsupported gzip header checksum");
+  return { metadata, payloadStart: cursor };
+}
+
+function tarString(block, start, length) {
+  const field = block.subarray(start, start + length);
+  const nul = field.indexOf(0);
+  return new TextDecoder("utf-8", { fatal: true }).decode(
+    nul === -1 ? field : field.subarray(0, nul),
+  );
+}
+
+function tarOctal(block, start, length) {
+  const raw = tarString(block, start, length).trim();
+  if (!/^[0-7]+$/.test(raw)) throw new Error("unsupported tar numeric field");
+  const value = Number.parseInt(raw, 8);
+  if (!Number.isSafeInteger(value)) throw new Error("unsafe tar numeric field");
+  return value;
+}
+
+function safeArchiveName(name) {
+  if (name === "" || name.startsWith("/") || name.split("/").includes("..")) {
+    throw new Error("unsafe archive member path");
+  }
+}
+
+function inspectTar(bytes, exactSecrets) {
+  let cursor = 0;
+  let entries = 0;
+  let exactMatch = false;
+  let shapeOrKeyMatch = false;
+  while (cursor + 512 <= bytes.length) {
+    const header = bytes.subarray(cursor, cursor + 512);
+    if (header.every((byte) => byte === 0)) {
+      if (bytes.subarray(cursor).some((byte) => byte !== 0)) {
+        throw new Error("non-zero bytes after tar terminator");
+      }
+      return { exactMatch, shapeOrKeyMatch };
+    }
+    entries += 1;
+    if (entries > MAX_ARCHIVE_ENTRIES) throw new Error("archive entry limit exceeded");
+
+    const recordedChecksum = tarOctal(header, 148, 8);
+    let computedChecksum = 0;
+    for (let index = 0; index < 512; index += 1) {
+      computedChecksum += index >= 148 && index < 156 ? 0x20 : header[index];
+    }
+    if (recordedChecksum !== computedChecksum) throw new Error("invalid tar checksum");
+
+    const name = tarString(header, 0, 100);
+    const prefix = tarString(header, 345, 155);
+    const memberName = prefix === "" ? name : `${prefix}/${name}`;
+    safeArchiveName(memberName);
+    exactMatch ||= containsExactSecret(memberName, exactSecrets);
+    shapeOrKeyMatch ||= redactSecrets(memberName) !== memberName;
+
+    const size = tarOctal(header, 124, 12);
+    if (size > MAX_ARCHIVE_MEMBER_BYTES) throw new Error("archive member limit exceeded");
+    const dataStart = cursor + 512;
+    const dataEnd = dataStart + size;
+    if (dataEnd > bytes.length) throw new Error("truncated tar member");
+    const type = header[156];
+    if (type === 0 || type === 0x30) {
+      const inspected = inspectBytes(bytes.subarray(dataStart, dataEnd), exactSecrets);
+      if (inspected.status === "unknown") throw new Error("unsupported binary tar member");
+      exactMatch ||= inspected.exactMatch;
+      shapeOrKeyMatch ||= inspected.shapeOrKeyMatch;
+    } else if (type !== 0x35) {
+      // Links and extension records can redirect or rename later members. A
+      // parser that does not fully implement them must fail closed.
+      throw new Error("unsupported tar member type");
+    }
+    cursor = dataStart + Math.ceil(size / 512) * 512;
+  }
+  throw new Error("tar archive has no complete terminator");
+}
+
+function inspectArchive(path, bytes, exactSecrets) {
+  let headerExact = false;
+  let headerShape = false;
+  try {
+    const { metadata, payloadStart } = gzipMetadata(bytes);
+    for (const { value, path: isPath } of metadata) {
+      if (isPath) safeArchiveName(value);
+      headerExact ||= containsExactSecret(value, exactSecrets);
+      headerShape ||= redactSecrets(value) !== value;
+    }
+    const inflated = inflateRawSync(bytes.subarray(payloadStart), {
+      info: true,
+      maxOutputLength: MAX_ARCHIVE_OUTPUT_BYTES,
+    });
+    const unpacked = inflated.buffer;
+    const trailerStart = payloadStart + inflated.engine.bytesWritten;
+    if (trailerStart + 8 !== bytes.length) {
+      throw new Error("trailing or concatenated gzip data");
+    }
+    if (bytes.readUInt32LE(trailerStart) !== crc32(unpacked)) {
+      throw new Error("invalid gzip payload checksum");
+    }
+    if (bytes.readUInt32LE(trailerStart + 4) !== (unpacked.length >>> 0)) {
+      throw new Error("invalid gzip payload size");
+    }
+    const tar = path.toLowerCase().endsWith(".tar.gz") || path.toLowerCase().endsWith(".tgz");
+    const inspected = tar ? inspectTar(unpacked, exactSecrets) : inspectBytes(unpacked, exactSecrets);
+    if (!tar && inspected.status === "unknown") throw new Error("unsupported gzip payload");
+    return result({
+      binary: true,
+      kind: tar ? "tar-gzip" : "gzip",
+      exactMatch: headerExact || inspected.exactMatch,
+      shapeOrKeyMatch: headerShape || inspected.shapeOrKeyMatch,
+      remediated: null,
+    });
+  } catch {
+    const rawExact = exactSecrets.some((secret) => bytes.includes(Buffer.from(secret)));
+    return result({
+      binary: true,
+      kind: "archive-unknown",
+      exactMatch: headerExact || rawExact,
+      shapeOrKeyMatch: headerShape,
+      complete: false,
+      remediated: null,
+    });
+  }
+}
+
+function inspect(path, exactSecrets) {
+  const info = lstatSync(path);
+  if (!info.isFile()) {
+    return result({
+      path,
+      binary: true,
+      kind: info.isSymbolicLink() ? "symlink" : "unsupported",
+      exactMatch: false,
+      shapeOrKeyMatch: false,
+      complete: false,
+      remediated: null,
+    });
+  }
+  const archive = /(?:\.tar\.gz|\.tgz|\.gz)$/i.test(path);
+  if (archive && info.size > MAX_COMPRESSED_ARCHIVE_BYTES) {
+    return result({
+      path,
+      binary: true,
+      kind: "archive-unknown",
+      exactMatch: false,
+      shapeOrKeyMatch: false,
+      complete: false,
+      remediated: null,
+    });
+  }
+  const bytes = readFileSync(path);
+  return {
+    path,
+    ...(archive ? inspectArchive(path, bytes, exactSecrets) : inspectBytes(bytes, exactSecrets)),
   };
 }
 
@@ -232,7 +416,7 @@ export function auditArtifactPaths(paths, { exactSecrets = [], copyTo = null } =
   }
 
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     originalsModified: false,
     roots: roots.map((root, index) => ({
       rootId: `root-${index + 1}`,
@@ -247,6 +431,8 @@ export function auditArtifactPaths(paths, { exactSecrets = [], copyTo = null } =
         kind,
         exactMatch,
         shapeOrKeyMatch,
+        status,
+        inspectionComplete,
         affected,
       }, index) => ({
         fileId: `file-${index + 1}`,
@@ -257,10 +443,14 @@ export function auditArtifactPaths(paths, { exactSecrets = [], copyTo = null } =
         kind,
         exactMatch,
         shapeOrKeyMatch,
+        status,
+        inspectionComplete,
         affected,
       }),
     ),
-    affectedFiles: inspected.filter((entry) => entry.affected).length,
+    cleanFiles: inspected.filter((entry) => entry.status === "clean").length,
+    affectedFiles: inspected.filter((entry) => entry.affected === true).length,
+    unknownFiles: inspected.filter((entry) => entry.status === "unknown").length,
     credentialBearingPaths: credentialRoots.length + credentialPaths.length,
     binaryFiles: binary.length,
     remediationCopy: destination,

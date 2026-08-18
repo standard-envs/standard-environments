@@ -223,6 +223,21 @@ def test_registered_composites_are_masked_through_repeated_encoding() -> None:
         assert "[redacted:credential]" in masked
 
 
+def test_registered_composites_are_masked_beyond_four_encoding_layers() -> None:
+    """The search bound comes from the artifact, not an arbitrary depth cap."""
+    encoded = FAKE_CODEX_AUTH_JSON
+    for _ in range(7):
+        encoded = json.dumps(encoded)
+
+    assert scrub(encoded, [FAKE_CODEX_AUTH_JSON]) == "[redacted:credential]"
+
+
+def test_encoded_form_search_stops_when_the_next_form_cannot_fit() -> None:
+    """A large ordinary artifact must not cause unbounded form generation."""
+    artifact = "ordinary diagnostic output\n" * 10_000
+    assert scrub(artifact, [FAKE_CODEX_AUTH_JSON]) == artifact
+
+
 def test_an_unregistered_blob_still_has_its_jwts_masked() -> None:
     """The shape pass is what catches a credential the vault never saw."""
     masked = scrub(FAKE_CODEX_AUTH_JSON)
