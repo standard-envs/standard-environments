@@ -40,7 +40,7 @@ from uuid import UUID
 
 import yaml
 
-from ge_core.models.credential import is_sensitive_environment_name
+from ge_core.models.job_env import JOB_ENV_SELECTOR_NAMES
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
 from ge_core.scrubber import credential_shape_in
 
@@ -51,19 +51,9 @@ _LOG_FILE = "harbor.log"
 _JOBS_SUBDIR = "jobs"
 _SECRETS_SUBDIR = "secrets"
 
-#: The complete ambient host environment Harbor may inherit.
-#:
-#: `PATH` is required twice: the shell resolves the configured `harbor` binary
-#: when it is a command name, and Harbor resolves `docker` plus its local helper
-#: processes. No other host value is required for the local Docker provider.
-#: In particular HOME/config/cache paths, Docker credential paths, cloud
-#: settings, database DSNs, SSH agents, CI tokens, and provider variables are
-#: absent unless an authorized later layer deliberately supplies them.
-INHERITED_ENV_ALLOWLIST: frozenset[str] = frozenset({"PATH"})
-
 
 class UnsafeJobEnvironment(ValueError):
-    """An explicit per-job entry that must travel through the vault instead."""
+    """An explicit per-job entry outside the reviewed selector surface."""
 
 
 class LocalHarborRunner:
@@ -79,7 +69,19 @@ class LocalHarborRunner:
     ) -> None:
         self._work_dir = Path(work_dir)
         self._work_dir.mkdir(parents=True, exist_ok=True)
-        self._harbor_bin = harbor_bin
+        # Resolve a command name once, from the platform-owned bootstrap PATH,
+        # before any job exists. The absolute target and frozen PATH prevent a
+        # later uploaded bundle or per-job value from selecting a different
+        # host executable. Harbor still needs PATH for trusted helpers such as
+        # docker, but that PATH is never contributor-controlled.
+        bootstrap_path = os.environ.get("PATH", os.defpath)
+        resolved_harbor = shutil.which(harbor_bin, path=bootstrap_path)
+        if resolved_harbor is None:
+            raise FileNotFoundError(
+                f"configured Harbor executable not found: {harbor_bin}"
+            )
+        self._harbor_bin = str(Path(resolved_harbor).resolve(strict=True))
+        self._bootstrap_env = {"PATH": bootstrap_path}
         self._environment = environment
         self._n_concurrent_trials = n_concurrent_trials
 
@@ -105,12 +107,12 @@ class LocalHarborRunner:
     def _child_env(self, spec: JobSpec, job_dir: Path | None = None) -> dict[str, str]:
         """The environment `harbor run` inherits, in four ordered layers.
 
-            1. the named runtime allowlist from our own environment
-            2. spec.extra_env       -- validated non-secret per-job values
+            1. the frozen platform bootstrap environment
+            2. spec.extra_env       -- the two reviewed selector values
             3. spec.litellm_key     -- the platform virtual key (D10)
             4. spec.credential      -- the submitter's BYO credential (5.3c)
 
-        **Layer 1 is an allowlist, not inherited-host-minus-a-denylist.** Harbor
+        **Layer 1 is fixed, not inherited-host-minus-a-denylist.** Harbor
         resolves `${VAR}` in contributor-controlled agent/MCP, verifier, and
         solution environment stanzas directly from this process environment.
         A denylist protects only names somebody remembered; an allowlist makes
@@ -118,32 +120,31 @@ class LocalHarborRunner:
         by default. Harbor then reports a missing interpolation by variable
         name and exits before task execution, without ever receiving its value.
 
-        `extra_env` is the intentional non-secret channel persisted as
-        `job_env`. The API validates names and values, and this last boundary
-        independently refuses credential-bearing names so direct `JobSpec`
-        construction cannot bypass the vault. Provider variables therefore
-        enter only through layers 3 and 4.
+        `extra_env` is the intentional selector channel persisted as `job_env`.
+        It is not merged arbitrarily: only `REWARDKIT_JUDGE` and `RK_MODEL`
+        have reviewed host-side consumers. The API checks that surface and this
+        last boundary repeats it so direct `JobSpec` construction or a raw
+        queue insert cannot turn PATH, loader, shell, Docker, proxy, TLS, home,
+        or credential-file variables into host process control. Provider
+        variables enter only through layers 3 and 4.
 
         The order of what follows is then the ordinary rule: the credential
         goes last and its `unset` list runs after that, so a subscription run
         cannot carry an API key that some earlier layer set.
         """
-        env = {
-            name: os.environ[name]
-            for name in INHERITED_ENV_ALLOWLIST
-            if name in os.environ
-        }
+        env = dict(self._bootstrap_env)
         refused = sorted(
             name
             for name, value in spec.extra_env.items()
-            if is_sensitive_environment_name(name)
+            if name not in JOB_ENV_SELECTOR_NAMES
             or credential_shape_in(value) is not None
         )
         if refused:
             names = ", ".join(refused)
             raise UnsafeJobEnvironment(
-                f"job environment contains credential-bearing entries: {names}; "
-                "register credentials in the vault instead"
+                f"job environment contains unsupported or credential-bearing "
+                f"entries: {names}; use a reviewed selector or register "
+                "credentials in the vault"
             )
         env.update(spec.extra_env)
         if spec.litellm_key:

@@ -61,7 +61,6 @@ from ge_api.db.tables import (
     Agent,
     CostAttribution,
     Job,
-    JobEnv,
     JobSubmission,
     Model,
     Trial,
@@ -86,12 +85,15 @@ out = pathlib.Path(config["jobs_dir"]) / config["job_name"]
 out.mkdir(parents=True, exist_ok=True)
 (out / "launched").write_text(str(os.getpid()))
 
-release = pathlib.Path(os.environ["GE_TEST_RELEASE"])
+# Test controls live beside this test-only stub. They are not production
+# per-job environment and never enter the host Harbor bootstrap process.
+controls = pathlib.Path(__file__).parent
+release = controls / "release"
 deadline = time.time() + 120
 while not release.exists() and time.time() < deadline:
     time.sleep(0.05)
 
-(out / "result.json").write_text(pathlib.Path(os.environ["GE_TEST_RESULT"]).read_text())
+(out / "result.json").write_text((controls / "result.json").read_text())
 """
 
 
@@ -244,7 +246,7 @@ async def _cleanup(factory, job_id: UUID) -> None:
         await session.commit()
 
 
-async def _enqueue(factory, job_id: UUID, *, env: dict[str, str] | None = None) -> None:
+async def _enqueue(factory, job_id: UUID) -> None:
     """A `harbor_run` job, committed, with no bundle to materialise.
 
     The config names no path under the bundle root, so `prepare_task_job`
@@ -258,10 +260,6 @@ async def _enqueue(factory, job_id: UUID, *, env: dict[str, str] | None = None) 
                 kind="harbor_run",
                 status=RunStatus.PENDING,
                 environment="docker",
-                env=[
-                    JobEnv(name=name, value=value)
-                    for name, value in (env or {}).items()
-                ],
                 harbor_job_config={"n_attempts": 1, "agents": [{"name": "nop"}]},
                 max_attempts=3,
             )
@@ -304,18 +302,11 @@ async def test_a_killed_worker_adopts_the_same_harbor_process(
 
     harbor_bin = _write_stub_harbor(tmp_path)
     env = _worker_env(tmp_path, database_url, harbor_bin)
-    job_env = {
-        "GE_TEST_RELEASE": str(release),
-        "GE_TEST_RESULT": str(result_file),
-    }
 
     first = _start_worker(tmp_path, env, "worker-1")
     second: subprocess.Popen | None = None
     try:
-        # The stub's two non-secret control paths are intentional job inputs.
-        # They travel through `job_env`; ambient worker exports no longer cross
-        # the Harbor process boundary after ticket 022.
-        await _enqueue(factory, job_id, env=job_env)
+        await _enqueue(factory, job_id)
 
         # 1. The first worker claims and launches. `external_ref` is the pid of
         #    the shell wrapping the stub, persisted before anything else can

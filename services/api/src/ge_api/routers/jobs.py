@@ -81,7 +81,8 @@ async def create_job(
     belong to the person who asked for them.
 
     The runner is the security boundary behind that rule (ticket 022). Harbor
-    receives a named runtime allowlist, then validated non-secret `job_env`,
+    receives a fixed bootstrap environment, then the two reviewed `job_env`
+    selectors (`REWARDKIT_JUDGE` and `RK_MODEL`),
     then only the platform/vault credential layers. A contributor-controlled
     `${VAR}` therefore cannot read AWS, GitHub, database, SSH-agent, or provider
     state exported by the worker host; a required absent name fails Harbor's

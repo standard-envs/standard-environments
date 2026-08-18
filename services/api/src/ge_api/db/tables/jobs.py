@@ -42,18 +42,18 @@ from ge_core.ports.runner import RunStatus
 
 
 class JobEnv(Base):
-    """One non-secret environment variable for one job (ticket 101).
+    """One reviewed environment selector for one job (tickets 101 and 022).
 
     `REWARDKIT_JUDGE=codex` selects *which* judge runs -- a selector, not a
     secret -- and there was no per-job channel for it at all: the runner's
     `extra_env` existed and nothing populated it from the queue, so a job could
     carry a judge credential and still not say what to use it for.
 
-    The CHECK refuses every known LLM-provider name at rest. Application
-    validation is intentionally broader (cloud/GitHub/DB/SSH credential names
-    too), and the runner repeats that broader rule before process launch. A
-    raw insert can therefore create a bad queue row but cannot turn it into an
-    environment visible to Harbor.
+    The database CHECK is defense in depth for known LLM-provider names at
+    rest. Application validation allows exactly `REWARDKIT_JUDGE` and
+    `RK_MODEL`, and the runner repeats that exact rule before process launch.
+    A raw insert can therefore create a bad queue row but cannot turn it into
+    an environment visible to Harbor.
     """
 
     __tablename__ = "job_env"
@@ -184,7 +184,7 @@ class JobSubmission(Base):
     estimated_usd: Mapped[float | None] = mapped_column(sa.Float)
     #: The per-run virtual key model traffic was routed through (D10).
     litellm_key: Mapped[str | None] = mapped_column(sa.Text)
-    #: Non-secret per-job environment (ticket 101).
+    #: Reviewed per-job environment selectors (tickets 101 and 022).
     #:
     #: Rows rather than a jsonb column, and the rule caught the first draft:
     #: `world_settings` was a jsonb god-object that arrived one convenient

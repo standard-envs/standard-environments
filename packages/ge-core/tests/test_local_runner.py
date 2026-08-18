@@ -20,7 +20,7 @@ from uuid import uuid4
 import pytest
 import yaml
 
-from ge_core.adapters.local_runner import LocalHarborRunner
+from ge_core.adapters.local_runner import LocalHarborRunner, UnsafeJobEnvironment
 from ge_core.models.credential import (
     PROVIDER_ENV_SURFACE,
     CredentialKind,
@@ -326,11 +326,79 @@ def test_explicit_safe_job_env_still_reaches_harbor(tmp_path: Path) -> None:
     runner = LocalHarborRunner(tmp_path, harbor_bin="true")
 
     env = runner._child_env(
-        _spec(extra_env={"REWARDKIT_JUDGE": "codex", "AUTHORS": "Ada"})
+        _spec(
+            extra_env={
+                "REWARDKIT_JUDGE": "codex",
+                "RK_MODEL": "openai/gpt-5-mini",
+            }
+        )
     )
 
     assert env["REWARDKIT_JUDGE"] == "codex"
-    assert env["AUTHORS"] == "Ada"  # `AUTH` must be an underscore-delimited token.
+    assert env["RK_MODEL"] == "openai/gpt-5-mini"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "PATH",
+        "LD_PRELOAD",
+        "LIBRARY_PATH",
+        "DYLD_INSERT_LIBRARIES",
+        "PYTHONPATH",
+        "HOME",
+        "DOCKER_HOST",
+        "DOCKER_CONFIG",
+        "HTTPS_PROXY",
+        "BASH_ENV",
+        "SSL_CERT_FILE",
+        "PGPASSWORD",
+        "PGPASSFILE",
+        "KUBECONFIG",
+        "AWS_SHARED_CREDENTIALS_FILE",
+        "GOOGLE_APPLICATION_CREDENTIALS",
+        "GITHUB_PAT",
+        "NETRC",
+        "HARMLESS_NAME",
+    ],
+)
+def test_extra_env_refuses_every_non_selector_name(tmp_path: Path, name: str) -> None:
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+    value = "opaque-value-that-does-not-look-like-a-token"
+
+    with pytest.raises(UnsafeJobEnvironment, match=name) as excinfo:
+        runner._child_env(_spec(extra_env={name: value}))
+
+    assert value not in str(excinfo.value)
+
+
+async def test_harbor_binary_and_bootstrap_path_are_pinned_before_submit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trusted_dir = tmp_path / "trusted-bin"
+    hostile_dir = tmp_path / "uploaded-bundle" / "bin"
+    trusted_dir.mkdir()
+    hostile_dir.mkdir(parents=True)
+    trusted_marker = tmp_path / "trusted-ran"
+    hostile_marker = tmp_path / "hostile-ran"
+    trusted = trusted_dir / "harbor"
+    hostile = hostile_dir / "harbor"
+    trusted.write_text(f"#!/bin/sh\ntouch {trusted_marker}\n")
+    hostile.write_text(f"#!/bin/sh\ntouch {hostile_marker}\n")
+    trusted.chmod(0o755)
+    hostile.chmod(0o755)
+
+    monkeypatch.setenv("PATH", f"{trusted_dir}:/usr/bin:/bin")
+    runner = LocalHarborRunner(tmp_path / "runs", harbor_bin="harbor")
+    # Model a contributor-controlled bundle becoming predictable only after
+    # the long-lived worker has already resolved its trusted runtime.
+    monkeypatch.setenv("PATH", str(hostile_dir))
+
+    handle = await _await_terminal(runner, await runner.submit(_spec()))
+
+    assert handle.status is RunStatus.SUCCEEDED
+    assert trusted_marker.exists()
+    assert not hostile_marker.exists()
 
 
 def test_extra_env_cannot_bypass_the_vault_with_a_provider_variable(
@@ -348,14 +416,14 @@ def test_extra_env_cannot_bypass_the_vault_with_a_provider_variable(
     assert "sk-ant-chosen-secret" not in str(excinfo.value)
 
 
-def test_extra_env_cannot_smuggle_a_credential_under_a_safe_name(
+def test_extra_env_cannot_smuggle_a_credential_under_an_allowed_selector(
     tmp_path: Path,
 ) -> None:
     runner = LocalHarborRunner(tmp_path, harbor_bin="true")
     value = "sk-ant-api03-" + "Zq7Wm2p" * 8
 
-    with pytest.raises(ValueError, match="HARMLESS_SELECTOR") as excinfo:
-        runner._child_env(_spec(extra_env={"HARMLESS_SELECTOR": value}))
+    with pytest.raises(ValueError, match="REWARDKIT_JUDGE") as excinfo:
+        runner._child_env(_spec(extra_env={"REWARDKIT_JUDGE": value}))
 
     assert value not in str(excinfo.value)
 

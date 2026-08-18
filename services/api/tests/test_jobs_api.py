@@ -141,6 +141,28 @@ async def test_secret_named_environment_is_refused_without_echoing_its_value(
     assert value not in response.text
 
 
+@pytest.mark.parametrize("name", ["PATH", "PGPASSWORD", "HARMLESS_NAME"])
+async def test_non_selector_environment_is_refused_at_submission(
+    client, api_app, session, users, task, tmp_path, name
+) -> None:
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    value = "opaque-value-that-does-not-look-like-a-token"
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["nop"],
+            "env": {name: value},
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert name in response.json()["detail"]
+    assert value not in response.text
+
+
 async def test_a_job_over_the_ceiling_is_refused_with_402(
     client, api_app, session, users, task, tmp_path
 ) -> None:

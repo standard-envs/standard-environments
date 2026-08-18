@@ -1224,7 +1224,7 @@ async def test_the_queue_refuses_a_credential_shaped_env_value(
             session,
             harbor_job_config={"jobs": []},
             submitted_by="dev-contributor",
-            env={"HARMLESS_NAME": "sk-ant-api03-" + "Zq7Wm2p" * 8},
+            env={"REWARDKIT_JUDGE": "sk-ant-api03-" + "Zq7Wm2p" * 8},
         )
 
 

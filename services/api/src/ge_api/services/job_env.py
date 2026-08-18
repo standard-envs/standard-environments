@@ -1,4 +1,4 @@
-"""Non-secret per-job environment (ticket 101).
+"""The two reviewed per-job environment selectors (tickets 101 and 022).
 
 Its own module for a boring but load-bearing reason: `jobs.py` already imports
 from `gate.py`, so the rule cannot live in either without a cycle -- and it has
@@ -11,27 +11,19 @@ channel for it at all: the runner's `extra_env` existed and nothing populated
 it from the queue, so a job could carry a judge credential and still not say
 what to use it for.
 
-**What it must never become.** A place to put a credential.
+**What it must never become.** A general task environment or a place to put a
+credential. A value inherited by the host-side Harbor process can control its
+executable search, dynamic loader, shell, Docker daemon, proxy, trust store, or
+credential-file lookup. That cannot be secured with a list of names somebody
+remembered. The shared allowlist therefore accepts exactly `REWARDKIT_JUDGE`
+and `RK_MODEL`; the runner repeats it at the final process boundary so a raw
+INSERT cannot become host process control.
 
-Two checks, because the first one alone was a hole with a lock on the door.
-The *name* check refuses credential-bearing names broadly: provider variables,
-cloud/GitHub tokens, database URLs, SSH auth sockets, and the same suffixes for
-providers we have not catalogued. The database independently refuses the known
-LLM provider surface, while the runner repeats this broader check at the final
-process boundary so a raw INSERT cannot turn into execution. But
-`{"HARMLESS_NAME": "<a whole auth.json>"}` passes a name check while
-storing plaintext in `job_env.value`, where it survives in `pg_dump`, in a
-replica, and in anything that read the queue for debugging -- which is verbatim
-the argument `JobSubmission.credentials` uses to justify storing an id.
-
-So the *value* is checked too, by shape: `ge_core.scrubber`'s provider patterns
-are precise enough to catch a real token or an OAuth blob's JWTs and loose
-enough to pass every selector anyone would legitimately set. `REWARDKIT_JUDGE`,
-`openai/gpt-5-mini`, and a log level all sail through; `sk-ant-...` and an
-`auth.json` do not. The value check cannot be a database CHECK -- Postgres has
-no access to our pattern set -- so it is the one half that lives only in the
-application, and it is the half that would otherwise be trivially bypassed by
-renaming a variable.
+The value is checked independently by shape. A token smuggled under either
+allowed selector would otherwise survive in `pg_dump`, replicas, and queue
+debugging. `ge_core.scrubber` catches those known shapes without ever echoing
+the value. A future general task/container environment requires a separate
+transport that is not inherited by the Harbor bootstrap process.
 """
 
 from __future__ import annotations
@@ -39,14 +31,14 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from ge_api.db.tables import JobEnv
-from ge_core.models.credential import is_sensitive_environment_name
+from ge_core.models.job_env import JOB_ENV_SELECTOR_NAMES
 from ge_core.scrubber import credential_shape_in
 
 __all__ = ["JobEnvRefused", "build_job_env"]
 
 
 class JobEnvRefused(ValueError):
-    """A job environment entry that is a credential in disguise.
+    """A job environment entry outside the reviewed selector surface.
 
     A `ValueError` rather than a submission-specific type so both queueing
     verbs can wrap it in their own refusal -- `JobSubmissionRefused` and
@@ -56,7 +48,7 @@ class JobEnvRefused(ValueError):
 
 
 def build_job_env(env: Mapping[str, str] | None) -> list[JobEnv]:
-    """Validate *env* and return the rows for it, refusing anything credential-shaped.
+    """Validate *env* and return rows for the two reviewed selectors.
 
     Returns rows rather than adding them, so a caller can hand them to
     `JobSubmission(env=...)` before the insert. That matters more than it
@@ -77,10 +69,11 @@ def build_job_env(env: Mapping[str, str] | None) -> list[JobEnv]:
                 "cannot be set through the job environment; register it in the "
                 "vault instead"
             )
-        if is_sensitive_environment_name(name):
+        if name not in JOB_ENV_SELECTOR_NAMES:
             raise JobEnvRefused(
-                f"{name} is credential-bearing and cannot be set through the "
-                "job environment; register it in the vault instead"
+                f"{name} is not a supported non-secret job selector; allowed "
+                f"selectors: {', '.join(sorted(JOB_ENV_SELECTOR_NAMES))}; "
+                "if it is a credential, register it in the vault instead"
             )
         rows.append(JobEnv(name=name, value=value))
     return rows

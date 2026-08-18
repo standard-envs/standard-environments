@@ -304,9 +304,8 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="NAME=VALUE",
         help=(
-            "Non-secret per-job environment, repeatable. For selectors like "
-            "REWARDKIT_JUDGE=codex. Credential variables are refused -- those "
-            "belong in the vault."
+            "Per-job selector, repeatable. Only REWARDKIT_JUDGE and RK_MODEL "
+            "are accepted; credentials belong in the vault."
         ),
     )
     gate.add_argument(
@@ -392,9 +391,8 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="NAME=VALUE",
         help=(
-            "Non-secret per-job environment, repeatable. For selectors like "
-            "REWARDKIT_JUDGE=codex. Credential variables are refused -- those "
-            "belong in the vault."
+            "Per-job selector, repeatable. Only REWARDKIT_JUDGE and RK_MODEL "
+            "are accepted; credentials belong in the vault."
         ),
     )
     submit.add_argument(
