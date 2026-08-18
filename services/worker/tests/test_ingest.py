@@ -111,6 +111,16 @@ async def test_structured_auth_material_is_scrubbed_before_the_jsonb_write(
         "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0."
         "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
     )
+    auth_blob = json.dumps(
+        {
+            "tokens": {
+                "access_token": jwt,
+                "refresh_token": "rt_live_9f8e7d6c5b4a32100987654321abcdef",
+                "account_id": "acct_884412_not_a_real_one",
+            }
+        }
+    )
+    shell_escaped = auth_blob.replace('"', r"\"")
     payload = trial_result()
     payload["debug"] = {
         "tokens": {
@@ -120,6 +130,8 @@ async def test_structured_auth_material_is_scrubbed_before_the_jsonb_write(
         },
         "attempt": 101,
         "score": 1.01,
+        "double_encoded": json.dumps(json.dumps(auth_blob)),
+        "shell_escaped": f"shell --auth '{shell_escaped}'",
     }
 
     await ingest_trial_result(session, payload)

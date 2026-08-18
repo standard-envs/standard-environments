@@ -12,10 +12,10 @@
  *   node scripts/audit-artifacts.mjs [--secrets-json FILE] [--copy-to DIR] PATH...
  *
  * FILE is a mode-0600 JSON array of current live secret strings. The report
- * records only booleans and paths; credential values never reach stdout.
+ * records only booleans and safe paths; a credential-bearing path becomes a
+ * synthetic file id, and credential values never reach stdout.
  */
 
-import { createHash } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -23,10 +23,11 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   statSync,
   writeFileSync,
 } from "node:fs";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import {
@@ -78,7 +79,6 @@ function inspect(path, exactSecrets) {
       shapeOrKeyMatch: false,
       affected: false,
       remediated: null,
-      sourceSha256: null,
     };
   }
   const bytes = readFileSync(path);
@@ -96,7 +96,6 @@ function inspect(path, exactSecrets) {
       shapeOrKeyMatch: false,
       affected: exactMatch,
       remediated: null,
-      sourceSha256: createHash("sha256").update(bytes).digest("hex"),
     };
   }
 
@@ -110,11 +109,10 @@ function inspect(path, exactSecrets) {
       path,
       binary: false,
       kind: "text",
-      exactMatch: exactSecrets.some((secret) => text.includes(secret)),
+      exactMatch: containsExactSecret(text, exactSecrets),
       shapeOrKeyMatch: shapeOnly !== text,
       affected: remediated !== text,
       remediated,
-      sourceSha256: createHash("sha256").update(bytes).digest("hex"),
     };
   }
 
@@ -129,7 +127,6 @@ function inspect(path, exactSecrets) {
     shapeOrKeyMatch: JSON.stringify(shapeOnly) !== canonical,
     affected: JSON.stringify(remediated) !== canonical,
     remediated: `${JSON.stringify(remediated, null, 2)}\n`,
-    sourceSha256: createHash("sha256").update(bytes).digest("hex"),
   };
 }
 
@@ -138,17 +135,73 @@ function destinationFor(copyTo, root, path, rootsAreUnique) {
   return join(copyTo, basename(root), relative(root, path));
 }
 
+function pathContainsSecret(path, exactSecrets) {
+  return redactSecrets(path, exactSecrets) !== path;
+}
+
+/** Resolve every existing symlinked ancestor while retaining a missing tail. */
+function canonicalFuturePath(path) {
+  const tail = [];
+  let cursor = resolve(path);
+  while (!existsSync(cursor)) {
+    const parent = dirname(cursor);
+    if (parent === cursor) throw new Error("copy destination has no existing ancestor");
+    tail.unshift(basename(cursor));
+    cursor = parent;
+  }
+  return resolve(realpathSync(cursor), ...tail);
+}
+
+function isWithin(root, candidate) {
+  const relation = relative(root, candidate);
+  return (
+    relation === "" ||
+    (relation !== ".." && !relation.startsWith(`..${sep}`) && !isAbsolute(relation))
+  );
+}
+
+function safePath(path, exactSecrets) {
+  const redacted = pathContainsSecret(path, exactSecrets);
+  return { path: redacted ? null : path, pathRedacted: redacted };
+}
+
 export function auditArtifactPaths(paths, { exactSecrets = [], copyTo = null } = {}) {
   const roots = paths.map((path) => resolve(path));
   if (roots.length === 0) throw new TypeError("at least one artifact path is required");
-  if (copyTo !== null && existsSync(copyTo)) {
-    throw new Error("--copy-to destination already exists; refusing to overwrite it");
+  const destination = copyTo === null ? null : resolve(copyTo);
+  if (destination !== null) {
+    if (pathContainsSecret(destination, exactSecrets)) {
+      throw new Error("refusing a credential-bearing remediation destination");
+    }
+    const canonicalDestination = canonicalFuturePath(destination);
+    const nested = roots.some(
+      (root) =>
+        isWithin(root, destination) ||
+        isWithin(realpathSync(root), canonicalDestination),
+    );
+    if (nested) {
+      throw new Error("--copy-to must be outside every source root");
+    }
+    if (existsSync(destination)) {
+      throw new Error("--copy-to destination already exists; refusing to overwrite it");
+    }
   }
 
   const inspected = roots.flatMap((root) =>
-    filesUnder(root).map((path) => ({ root, ...inspect(path, exactSecrets) })),
+    filesUnder(root).map((path) => ({
+      root,
+      pathContainsSecret: pathContainsSecret(path, exactSecrets),
+      ...inspect(path, exactSecrets),
+    })),
   );
   const binary = inspected.filter((entry) => entry.binary);
+  const credentialRoots = roots.filter((root) => pathContainsSecret(root, exactSecrets));
+  const credentialPaths = inspected.filter((entry) => entry.pathContainsSecret);
+  if (copyTo !== null && (credentialRoots.length > 0 || credentialPaths.length > 0)) {
+    throw new Error(
+      "refusing remediation with credential-bearing source paths; quarantine the whole job",
+    );
+  }
   if (copyTo !== null && binary.length > 0) {
     throw new Error(
       `refusing partial remediation: ${binary.length} binary artifact(s) require whole-job quarantine`,
@@ -156,7 +209,6 @@ export function auditArtifactPaths(paths, { exactSecrets = [], copyTo = null } =
   }
 
   if (copyTo !== null) {
-    const destination = resolve(copyTo);
     const oneFile = roots.length === 1 && lstatSync(roots[0]).isFile();
     const planned = inspected.map((entry) => ({
       entry,
@@ -168,7 +220,7 @@ export function auditArtifactPaths(paths, { exactSecrets = [], copyTo = null } =
         ({ target }, index) => planned.findIndex((item) => item.target === target) !== index,
       );
       if (duplicate !== undefined) {
-        throw new Error(`two source roots map to the same destination: ${duplicate.target}`);
+        throw new Error("two source roots map to the same remediation destination");
       }
     }
     mkdirSync(destination, { recursive: false });
@@ -182,21 +234,25 @@ export function auditArtifactPaths(paths, { exactSecrets = [], copyTo = null } =
   return {
     schemaVersion: 1,
     originalsModified: false,
-    roots,
+    roots: roots.map((root, index) => ({
+      rootId: `root-${index + 1}`,
+      ...safePath(root, exactSecrets),
+    })),
     files: inspected.map(
       ({
         root,
         path,
+        pathContainsSecret: unsafePath,
         binary: isBinary,
         kind,
         exactMatch,
         shapeOrKeyMatch,
         affected,
-        sourceSha256,
-      }) => ({
-        root,
-        path,
-        sourceSha256,
+      }, index) => ({
+        fileId: `file-${index + 1}`,
+        rootId: `root-${roots.indexOf(root) + 1}`,
+        path: unsafePath ? null : path,
+        pathRedacted: unsafePath,
         binary: isBinary,
         kind,
         exactMatch,
@@ -205,8 +261,9 @@ export function auditArtifactPaths(paths, { exactSecrets = [], copyTo = null } =
       }),
     ),
     affectedFiles: inspected.filter((entry) => entry.affected).length,
+    credentialBearingPaths: credentialRoots.length + credentialPaths.length,
     binaryFiles: binary.length,
-    remediationCopy: copyTo === null ? null : resolve(copyTo),
+    remediationCopy: destination,
   };
 }
 
@@ -236,8 +293,11 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
       copyTo,
     });
     console.log(JSON.stringify(report, null, 2));
-  } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error));
+  } catch {
+    // Filesystem errors include the source path, which may itself be the
+    // credential we are trying to inventory. The library API retains typed
+    // errors for tests; the CLI deliberately emits no user-controlled value.
+    console.error("artifact audit failed; no paths or credential values were printed");
     process.exit(2);
   }
 }

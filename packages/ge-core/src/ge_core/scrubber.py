@@ -34,8 +34,10 @@ are one-way.
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from collections.abc import Iterable
+from typing import Any
 
 __all__ = [
     "MIN_CREDENTIAL_LENGTH",
@@ -122,7 +124,13 @@ KEY_SHAPES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
         # label with the generic one, which is exactly backwards. An existing
         # test caught this, which is the second time tonight a suite has
         # refused a change that made a message worse.
-        re.compile(rf'("{key}"\s*:\s*")(?!\[redacted:)([^"\\]{{8,}})(")'),
+        # `\\*"` accepts a plain quote as well as the backslash-escaped
+        # quotes found in JSON encoded once or several times. The value itself
+        # remains restricted to an opaque, unescaped token-sized string.
+        re.compile(
+            rf'((?:\\*"){key}(?:\\*")\s*:\s*(?:\\*"))'
+            rf'(?!\[redacted:)([^"\\]{{8,}})((?:\\*"))'
+        ),
     )
     for key in _SECRET_KEYS
 )
@@ -261,6 +269,27 @@ def scrub_keyed_value(key: str, value: str) -> str:
     return value
 
 
+def _encoded_secret_forms(secret: str) -> tuple[str, ...]:
+    """Raw and repeatedly JSON-encoded representations, longest first.
+
+    Agent/shell adapters commonly add one encoding layer and Harbor adds
+    another. Matching only the raw credential leaves a composite auth.json
+    invisible behind backslashes; generating bounded representations retains
+    exact-before-shape semantics without attempting to interpret arbitrary
+    artifact prose.
+    """
+    forms = {secret}
+    encoded = secret
+    for _ in range(3):
+        encoded = json.dumps(encoded, ensure_ascii=False)
+        forms.add(encoded)
+        # Shell-escaped JSON usually carries the encoded contents without the
+        # outer JSON string quotes.
+        if encoded.startswith('"') and encoded.endswith('"'):
+            forms.add(encoded[1:-1])
+    return tuple(sorted(forms, key=len, reverse=True))
+
+
 def scrub(text: str, secrets: Iterable[str] = ()) -> str:
     """Mask credentials in *text*: registered values first, then shapes.
 
@@ -285,10 +314,17 @@ def scrub(text: str, secrets: Iterable[str] = ()) -> str:
     document rather than being shredded into fragments around it.
     """
     masked = text
-    for secret in sorted(set(secrets), key=len, reverse=True):
+    exact_forms: list[tuple[str, str]] = []
+    for secret in set(secrets):
         if not has_credential_shape(secret):
             continue
-        masked = masked.replace(secret, f"[redacted:{shape_label(secret)}]")
+        exact_forms.extend(
+            (form, f"[redacted:{shape_label(secret)}]")
+            for form in _encoded_secret_forms(secret)
+        )
+    ordered_forms = sorted(exact_forms, key=lambda item: len(item[0]), reverse=True)
+    for form, marker in ordered_forms:
+        masked = masked.replace(form, marker)
     for label, pattern in SHAPES:
         masked = pattern.sub(f"[redacted:{label}]", masked)
     # Keyed values last: they are the fallback for what neither an exact value
@@ -309,10 +345,11 @@ class Scrubber:
     moves to whichever one was missed.
     """
 
-    __slots__ = ("_secrets",)
+    __slots__ = ("_composites", "_secrets")
 
     def __init__(self, secrets: Iterable[str] = ()) -> None:
         self._secrets: list[str] = []
+        self._composites: list[tuple[dict[str, Any] | list[Any], str]] = []
         for secret in secrets:
             self.register(secret)
 
@@ -321,9 +358,29 @@ class Scrubber:
         require_credential_shape(secret)
         if secret not in self._secrets:
             self._secrets.append(secret)
+            try:
+                parsed = json.loads(secret)
+            except json.JSONDecodeError:
+                return
+            if isinstance(parsed, (dict, list)):
+                self._composites.append((parsed, f"[redacted:{shape_label(secret)}]"))
 
     def __call__(self, text: str) -> str:
         return scrub(text, self._secrets)
+
+    def scrub_composite(self, value: Any) -> str | None:
+        """Mask a parsed object/list equal to a registered JSON credential.
+
+        Ingest walks JSON before storage, so an auth.json may already be a
+        dictionary rather than a string. Exact matching must happen before
+        recursing into its JWT fields for the same reason it does in `scrub`.
+        """
+        if not isinstance(value, (dict, list)):
+            return None
+        for parsed, marker in self._composites:
+            if isinstance(parsed, (dict, list)) and parsed == value:
+                return marker
+        return None
 
     def __len__(self) -> int:
         return len(self._secrets)

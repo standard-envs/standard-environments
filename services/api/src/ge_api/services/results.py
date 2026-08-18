@@ -97,6 +97,12 @@ def _scrubbed(
     shape-only scrubber is one regex sweep and the platform path pays it
     gladly.
     """
+    if isinstance(value, (dict, list)):
+        scrub_composite = getattr(scrub, "scrub_composite", None)
+        if callable(scrub_composite):
+            marker = scrub_composite(value)
+            if marker is not None:
+                return marker
     if isinstance(value, str):
         masked = scrub(value)
         if masked != value or containing_key is None:

@@ -203,6 +203,26 @@ def test_a_registered_composite_secret_is_masked_whole() -> None:
     assert parsed["tokens"]["account_id"] not in masked
 
 
+def test_a_parsed_registered_composite_is_masked_before_recursion() -> None:
+    """JSONB may hold auth.json as an object rather than an encoded string."""
+    parsed = json.loads(FAKE_CODEX_AUTH_JSON)
+    assert Scrubber([FAKE_CODEX_AUTH_JSON]).scrub_composite(parsed) == (
+        "[redacted:credential]"
+    )
+
+
+def test_registered_composites_are_masked_through_repeated_encoding() -> None:
+    """Adapters and shell quoting can each add an escaping layer."""
+    double_encoded = json.dumps(json.dumps(FAKE_CODEX_AUTH_JSON))
+    shell_escaped = FAKE_CODEX_AUTH_JSON.replace('"', r"\"")
+    for artifact in (double_encoded, f"shell --auth '{shell_escaped}'"):
+        masked = scrub(artifact, [FAKE_CODEX_AUTH_JSON])
+        assert "Qw8Ex2m" not in masked
+        assert "00000000-0000" not in masked
+        assert "eyJhbGci" not in masked
+        assert "[redacted:credential]" in masked
+
+
 def test_an_unregistered_blob_still_has_its_jwts_masked() -> None:
     """The shape pass is what catches a credential the vault never saw."""
     masked = scrub(FAKE_CODEX_AUTH_JSON)
@@ -524,6 +544,20 @@ def test_key_redaction_survives_whitespace_and_nesting() -> None:
         {"result": {"stdout": {"tokens": {"refresh_token": _REFRESH}}}}, indent=2
     )
     assert _REFRESH not in scrub(nested)
+
+
+def test_key_redaction_survives_shell_and_double_json_escaping() -> None:
+    """Unregistered opaque values still have their credential-bearing key."""
+    blob = json.dumps(
+        {"tokens": {"refresh_token": _REFRESH, "account_id": "acct_not_real_884412"}}
+    )
+    shell_escaped = blob.replace('"', r"\"")
+    double_encoded = json.dumps(json.dumps(blob))
+    for artifact in (f"command --auth '{shell_escaped}'", double_encoded):
+        masked = scrub(artifact)
+        assert _REFRESH not in masked
+        assert "acct_not_real_884412" not in masked
+        assert "[redacted:keyed-refresh-token]" in masked
 
 
 def test_key_redaction_does_not_eat_ordinary_prose() -> None:

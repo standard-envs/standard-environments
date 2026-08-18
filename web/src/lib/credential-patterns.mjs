@@ -35,7 +35,7 @@ export const CREDENTIAL_PATTERNS = [
   {
     name: "keyed-secret",
     pattern:
-      /("(?:refresh_token|access_token|id_token|client_secret|account_id)"\s*:\s*")(?!«redacted:)([^"\\]{8,})(")/g,
+      /((?:\\*")(?:refresh_token|access_token|id_token|client_secret|account_id)(?:\\*")\s*:\s*(?:\\*"))(?!«redacted:)([^"\\]{8,})((?:\\*"))/g,
   },
 ];
 
@@ -62,19 +62,63 @@ export function isSafeExactSecret(secret) {
   );
 }
 
+function exactSecretForms(secret) {
+  const forms = new Set([secret]);
+  let encoded = secret;
+  for (let depth = 0; depth < 3; depth += 1) {
+    encoded = JSON.stringify(encoded);
+    forms.add(encoded);
+    // Shell escaping commonly carries JSON-string contents without the two
+    // outer quote characters.
+    forms.add(encoded.slice(1, -1));
+  }
+  return [...forms].sort((a, b) => b.length - a.length);
+}
+
+function canonicalJson(value) {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (value !== null && typeof value === "object") {
+    return `{${Object.entries(value)
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([key, child]) => `${JSON.stringify(key)}:${canonicalJson(child)}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+function parsedExactSecret(value, exactSecrets) {
+  if (value === null || typeof value !== "object") return false;
+  const canonical = canonicalJson(value);
+  return exactSecrets.some((secret) => {
+    if (!isSafeExactSecret(secret)) {
+      throw new TypeError("refusing an exact secret below the scrubber safety floor");
+    }
+    try {
+      const parsed = JSON.parse(secret);
+      return parsed !== null && typeof parsed === "object" && canonicalJson(parsed) === canonical;
+    } catch {
+      return false;
+    }
+  });
+}
+
 /** Replace registered values first, then anything credential-shaped. */
 export function redactSecrets(text, exactSecrets = []) {
   let out = text;
   // Exact values have to go first. A composite Codex auth.json stops matching
   // itself as soon as the JWT shape pass changes the document inside it,
   // leaving its opaque refresh token and account id behind.
-  for (const secret of [...new Set(exactSecrets)].sort((a, b) => b.length - a.length)) {
+  const forms = [];
+  for (const secret of new Set(exactSecrets)) {
     if (!isSafeExactSecret(secret)) {
       throw new TypeError(
         `refusing an exact secret below the ${MIN_EXACT_SECRET_LENGTH}-character/five-symbol scrubber floor`,
       );
     }
-    out = out.split(secret).join("«redacted:exact-secret»");
+    forms.push(...exactSecretForms(secret));
+  }
+  for (const form of [...new Set(forms)].sort((a, b) => b.length - a.length)) {
+    out = out.split(form).join("«redacted:exact-secret»");
   }
   for (const { name, pattern } of CREDENTIAL_PATTERNS) {
     // Keyed patterns capture the surrounding `"key": "` and the closing quote,
@@ -100,9 +144,11 @@ export function redactArtifact(value, exactSecrets = [], key = null) {
       : value;
   }
   if (Array.isArray(value)) {
+    if (parsedExactSecret(value, exactSecrets)) return "«redacted:exact-secret»";
     return value.map((item) => redactArtifact(item, exactSecrets));
   }
   if (value !== null && typeof value === "object") {
+    if (parsedExactSecret(value, exactSecrets)) return "«redacted:exact-secret»";
     return Object.fromEntries(
       Object.entries(value).map(([childKey, child]) => [
         childKey,
@@ -116,21 +162,16 @@ export function redactArtifact(value, exactSecrets = [], key = null) {
 /** Exact-match inventory without ever returning or logging the matched value. */
 export function containsExactSecret(value, exactSecrets) {
   const safe = exactSecrets.filter(isSafeExactSecret);
-  if (typeof value === "string") return safe.some((secret) => value.includes(secret));
-  if (Array.isArray(value)) return value.some((item) => containsExactSecret(item, safe));
+  if (typeof value === "string") {
+    return safe.some((secret) => exactSecretForms(secret).some((form) => value.includes(form)));
+  }
+  if (Array.isArray(value)) {
+    return (
+      parsedExactSecret(value, safe) || value.some((item) => containsExactSecret(item, safe))
+    );
+  }
   if (value !== null && typeof value === "object") {
-    const canonical = JSON.stringify(value);
-    if (
-      safe.some((secret) => {
-        try {
-          return JSON.stringify(JSON.parse(secret)) === canonical;
-        } catch {
-          return false;
-        }
-      })
-    ) {
-      return true;
-    }
+    if (parsedExactSecret(value, safe)) return true;
     return Object.values(value).some((item) => containsExactSecret(item, safe));
   }
   return false;
