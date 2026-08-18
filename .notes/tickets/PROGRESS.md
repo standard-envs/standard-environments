@@ -21,7 +21,7 @@ must be green and a review must have run before any row moves to DONE.
 | Alembic single-head assertion | DONE | `test_exactly_one_alembic_head` |
 | `make check` as one gate | DONE | lint + 540 tests, ~17s |
 | CI on push/PR, Postgres 18, docker suites deselected loudly | DONE | `.github/workflows/ci.yml` |
-| Reserved revision ids written into the schema tickets | TODO | |
+| Reserved revision ids written into the schema tickets | DONE | 007/008 use `007a1b2c3d4e` |
 
 ## P0 — the wave
 
@@ -35,8 +35,8 @@ Order is dependency order. `003` is closed by the manifest refresh above.
 | 004 | trust manifest, spot-check sample | DONE |
 | 005 | **layers** — per-file CAS, shared bytes once | IN PROGRESS (store built: 480 tasks -> 11.32 GB, 15.0x) |
 | 006 | full corpus ingest (480 rows) | TODO |
-| 007 | task visibility | TODO |
-| 008 | fork lineage | TODO |
+| 007 | task visibility | DONE (private by default; predicate + trigger; 33 tests) |
+| 008 | fork lineage | DONE (folded into 007's migration `007a1b2c3d4e`) |
 | 009 | void is not zero | DONE (exceptions + `gate_error` taxonomy, 6-value read model; 591 tests) |
 | 010 | server-side validity gate | TODO |
 | 011 | CLI against real Harbor | TODO |
@@ -61,5 +61,14 @@ between rounds.
 - **R31, shared database.** No per-worktree databases. The suite drops and
   recreates schema, so two worktrees testing at the same moment can interfere.
   Revisit only if it actually bites.
+- **R31's shared tree also broke the alembic convention.** The convention
+  assumed each ticket sits in its own worktree, so every migration could keep
+  `down_revision = e7a2c8b41f36` and be rebased at merge. With one shared tree
+  there is no merge step: each new migration file adds a head immediately and
+  `test_exactly_one_alembic_head` goes red for every agent at once. Current
+  chain is `e7a2c8b41f36 -> 009 -> 007 -> 012`, rebased in place as each
+  landed. Whoever adds the next migration chains onto the current head rather
+  than the pre-wave one.
+
 - **D3 resolved.** Archive format v2 adopted; existing `archive_digest` values
   are re-derivable. R26 deletes those rows anyway.

@@ -63,13 +63,16 @@ from ge_api.db.tables.market import (
 from ge_api.db.tables.review import Review, ReviewComment, Submission
 from ge_api.db.tables.tasks import (
     LISTING_PROVENANCE_TRIGGER,
+    TASK_VISIBILITY_TRIGGER,
     Task,
+    TaskShare,
     ValidityGateResult,
 )
 
 __all__ = [
     "LEDGER_APPEND_ONLY_TRIGGER",
     "LISTING_PROVENANCE_TRIGGER",
+    "TASK_VISIBILITY_TRIGGER",
     "UNKNOWN_PROVIDER",
     "AccessGrant",
     "Agent",
@@ -106,6 +109,7 @@ __all__ = [
     "Submission",
     "Task",
     "TaskEnvironmentImage",
+    "TaskShare",
     "Trial",
     "TrialReward",
     "User",

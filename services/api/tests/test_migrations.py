@@ -112,6 +112,7 @@ async def test_expected_tables_exist(session) -> None:
         "cost_attribution",
         "job_submissions",
         "validity_gate_results",
+        "task_shares",
     }
     category_c = {"tasks"}
 

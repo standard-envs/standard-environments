@@ -161,6 +161,19 @@ async def review_queue(
 async def get_submission(
     principal: CurrentUser, session: DbSession, submission_id: UUID
 ) -> SubmissionDetail:
+    """One submission, with the task it is about and every review on it.
+
+    **This route embeds a `TaskRead` and deliberately does not apply
+    `visible_to`.** Reviewing is not browsing: a reviewer reaches a task
+    *through* the submission, and gating the embedded task on D17 visibility
+    would empty the review queue the moment tasks became private by default --
+    which is every task, from this wave on. The authorization that matters here
+    is the submission's, checked immediately below.
+
+    It is enumerated by `test_every_task_read_route_applies_visibility` as a
+    covered exception rather than omitted from it, so the exemption is a
+    recorded decision that a future reader has to disagree with on purpose.
+    """
     submission = await _get_submission(session, submission_id)
     # The contributor who wrote it, or anyone who can review. Admins pass via
     # `Principal.has`, so that rule is not restated here.

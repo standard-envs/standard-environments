@@ -877,6 +877,37 @@
         "title": "Page[ComponentRead]",
         "type": "object"
       },
+      "Page_ShareRead_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ShareRead"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "Page[ShareRead]",
+        "type": "object"
+      },
       "Page_SubmissionRead_": {
         "properties": {
           "items": {
@@ -1180,6 +1211,61 @@
         "title": "SecurityReviewState",
         "type": "string"
       },
+      "ShareCreate": {
+        "description": "Grant one user access to one task version.",
+        "properties": {
+          "can_edit": {
+            "default": false,
+            "title": "Can Edit",
+            "type": "boolean"
+          },
+          "user_id": {
+            "minLength": 1,
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id"
+        ],
+        "title": "ShareCreate",
+        "type": "object"
+      },
+      "ShareRead": {
+        "properties": {
+          "can_edit": {
+            "title": "Can Edit",
+            "type": "boolean"
+          },
+          "granted_at": {
+            "format": "date-time",
+            "title": "Granted At",
+            "type": "string"
+          },
+          "granted_by": {
+            "title": "Granted By",
+            "type": "string"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "user_id",
+          "can_edit",
+          "granted_by",
+          "granted_at"
+        ],
+        "title": "ShareRead",
+        "type": "object"
+      },
       "SubmissionCreate": {
         "properties": {
           "rfq_id": {
@@ -1465,6 +1551,17 @@
             "title": "Domain",
             "type": "string"
           },
+          "forked_from_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Forked From Digest"
+          },
           "has_golden_trajectory": {
             "title": "Has Golden Trajectory",
             "type": "boolean"
@@ -1557,6 +1654,9 @@
                 "type": "null"
               }
             ]
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/TaskVisibility"
           }
         },
         "required": [
@@ -1567,7 +1667,9 @@
           "archive_digest",
           "state",
           "provenance",
+          "visibility",
           "contributor_id",
+          "forked_from_digest",
           "title",
           "summary",
           "domain",
@@ -1640,6 +1742,17 @@
           "domain": {
             "title": "Domain",
             "type": "string"
+          },
+          "forked_from_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Forked From Digest"
           },
           "has_golden_trajectory": {
             "title": "Has Golden Trajectory",
@@ -1723,6 +1836,9 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/TaskVisibility"
           }
         },
         "required": [
@@ -1733,7 +1849,9 @@
           "archive_digest",
           "state",
           "provenance",
+          "visibility",
           "contributor_id",
+          "forked_from_digest",
           "title",
           "summary",
           "domain",
@@ -1749,6 +1867,19 @@
         ],
         "title": "TaskRead",
         "type": "object"
+      },
+      "TaskVisibility": {
+        "description": "Who may see a task version -- D17's ladder, as one ordered enum.\n\n**Private by default** (R1). Nothing a contributor authors is visible to\nanother contributor until they choose it, which is the opposite of the rule\nthis replaces: visibility used to be derived from `ReviewState`, so\n\"reviewed\" and \"visible\" were the same fact and an accepted task was\nworld-readable whether or not its author wanted that.\n\nThe two axes now AND rather than substitute (R1). `state` says how far\nthrough review a task is; `visibility` says who the author opened it to.\nNeither implies the other, and the one place they still meet is `LISTED` --\na marketplace listing is a review outcome, so it additionally requires\n`state = accepted`.\n\nThree of the six values are **not a user's write** (see\n`NOT_USER_SETTABLE`). They are outcomes of something else happening --\ncuration, review, an RFQ submission -- and a route that let a contributor\ntype them would let anyone publish to the catalog by PATCH.\n\n`BENCHMARK` is the one value that is deliberately public regardless of\nstate (R25): the imported corpus is meant to be opened, read, and forked as\na teaching surface (SPEC 8.4a, 8.5), and it never passes through the\ncontributor review pipeline that would otherwise mark it accepted.",
+        "enum": [
+          "private",
+          "shared",
+          "collaborative",
+          "rfq_submitted",
+          "benchmark",
+          "listed"
+        ],
+        "title": "TaskVisibility",
+        "type": "string"
       },
       "TrialDetail": {
         "description": "A trial with its rewards and the full Harbor document.\n\n`harbor_payload` is exposed deliberately: it is the whole validated\n`TrialResult`, and a client that needs a field we did not promote should\nread it from here rather than wait for us to add a column.",
@@ -2483,6 +2614,19 @@
         ],
         "title": "ValidityGateRead",
         "type": "object"
+      },
+      "VisibilityUpdate": {
+        "description": "Move a task along D17's ladder.\n\nTyped as the full `TaskVisibility` rather than a restricted subset so the\nthree curation-only values produce a *reasoned* 403 -- \"that value records\nan accepted review, not a preference\" -- instead of an enum validation\nerror listing three values with no explanation of why they are missing.",
+        "properties": {
+          "visibility": {
+            "$ref": "#/components/schemas/TaskVisibility"
+          }
+        },
+        "required": [
+          "visibility"
+        ],
+        "title": "VisibilityUpdate",
+        "type": "object"
       }
     }
   },
@@ -2555,7 +2699,7 @@
     },
     "/bundles/{digest}": {
       "get": {
-        "description": "Resolve Harbor's content digest to the task version it indexes.\n\nThe reverse of ingest, and the reason the digest is the identity: given the\n`task.digest` from any trial's `lock.json`, anywhere, this says what was\nrun. Not `task_checksum` -- that is Harbor's deprecated dirhash and lives in\na different hash space (see `services.bundles`).",
+        "description": "Resolve Harbor's content digest to the task version it indexes.\n\nThe reverse of ingest, and the reason the digest is the identity: given the\n`task.digest` from any trial's `lock.json`, anywhere, this says what was\nrun. Not `task_checksum` -- that is Harbor's deprecated dirhash and lives in\na different hash space (see `services.bundles`).\n\n**Visibility-filtered, and it was not before D17.** This route returns a\nfull `TaskRead`, so without the predicate it handed anyone holding a digest\nthe metadata of any private draft in the system -- a read path outside\n`routers/tasks.py` that every route-level check in that file did nothing\nabout. It is the reason the leak canary enumerates response models across\nthe whole app rather than reading one router.\n\nA digest is not a capability. Knowing one is evidence you ran the task, not\npermission to read its index row, and the 404 does not distinguish \"no such\nbundle\" from \"not yours\" for the same reason `get_task` does not.",
         "operationId": "getBundle",
         "parameters": [
           {
@@ -3314,6 +3458,7 @@
     },
     "/review/submissions/{submission_id}": {
       "get": {
+        "description": "One submission, with the task it is about and every review on it.\n\n**This route embeds a `TaskRead` and deliberately does not apply\n`visible_to`.** Reviewing is not browsing: a reviewer reaches a task\n*through* the submission, and gating the embedded task on D17 visibility\nwould empty the review queue the moment tasks became private by default --\nwhich is every task, from this wave on. The authorization that matters here\nis the submission's, checked immediately below.\n\nIt is enumerated by `test_every_task_read_route_applies_visibility` as a\ncovered exception rather than omitted from it, so the exemption is a\nrecorded decision that a future reader has to disagree with on purpose.",
         "operationId": "getSubmission",
         "parameters": [
           {
@@ -3563,7 +3708,7 @@
     },
     "/tasks": {
       "get": {
-        "description": "List task versions, filtered.\n\nA contributor sees their own drafts; everyone else sees accepted work only.\nThat is a one-line rule here rather than a second endpoint, which is the\nwhole reason SPEC 6.2 collapses nine page trees into one route tree.",
+        "description": "List task versions, filtered.\n\nYou see your own work, the curated benchmark corpus, anything published to\nthe catalog, and anything explicitly shared with you. Nothing else -- being\nreviewed no longer means being visible (D17, R1).\n\nThat is a one-line rule here rather than a second endpoint, which is the\nwhole reason SPEC 6.2 collapses nine page trees into one route tree; and it\nis *the same* line in every read path, which is why it lives in\n`services.visibility` rather than being spelled out per route.",
         "operationId": "listTasks",
         "parameters": [
           {
@@ -3646,6 +3791,22 @@
                 }
               ],
               "title": "Provenance"
+            }
+          },
+          {
+            "in": "query",
+            "name": "visibility",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/TaskVisibility"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Visibility"
             }
           },
           {
@@ -3817,7 +3978,7 @@
     },
     "/tasks/{org}/{name}/versions": {
       "get": {
-        "description": "The version history, newest first.\n\nThis is what replaced SCD-2 versioning across ~65 tables: one row per\nversion, ordered by a counter, with the digest as the real identity.",
+        "description": "The version history, newest first.\n\nThis is what replaced SCD-2 versioning across ~65 tables: one row per\nversion, ordered by a counter, with the digest as the real identity.\n\nFiltered per version, not per name. Visibility is a property of a row and\n`tasks` is one row per version, so a contributor who shared version 3 and\nthen kept working shows exactly version 3 here -- the later drafts are not\nyet anyone else's business. Before D17 this route filtered on nothing at\nall and handed every version of every task to any caller who knew an\n`org/name`, which was the largest read leak in the service.",
         "operationId": "listVersions",
         "parameters": [
           {
@@ -3960,6 +4121,287 @@
           }
         },
         "summary": "Task detail",
+        "tags": [
+          "tasks"
+        ]
+      }
+    },
+    "/tasks/{task_id}/shares": {
+      "get": {
+        "description": "The grant list, author-only.\n\nAuthor-only rather than visible-to-collaborators: who else you shared your\ndraft with is not something a collaborator is entitled to enumerate.",
+        "operationId": "listShares",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_ShareRead_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Who this task is shared with",
+        "tags": [
+          "tasks"
+        ]
+      },
+      "post": {
+        "description": "Grant read (or, with `can_edit`, write) access to one named user.\n\nThe grant does not move the task's visibility for you. That stays an\nexplicit act, because a share row that silently published a private draft\nwould be precisely the accident D17 exists to prevent -- and because the\nladder rung is what the *predicate* reads, so a grant without it is\ninert and visibly so.",
+        "operationId": "createShare",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShareCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShareRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Share a task version with one user",
+        "tags": [
+          "tasks"
+        ]
+      }
+    },
+    "/tasks/{task_id}/shares/{user_id}": {
+      "delete": {
+        "operationId": "deleteShare",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revoke a share",
+        "tags": [
+          "tasks"
+        ]
+      }
+    },
+    "/tasks/{task_id}/visibility": {
+      "patch": {
+        "description": "Set `private`, `shared`, or `collaborative`. The author's call.\n\nThe other three values are refused with a 403 that says why: `benchmark`,\n`listed`, and `rfq_submitted` record that curation, a review, or an RFQ\nsubmission happened, so accepting one here would let any contributor\npublish to the catalog with a PATCH. The database refuses the same write\n(`TASK_VISIBILITY_TRIGGER`); this is the layer that turns it into a\nsentence a human can act on.",
+        "operationId": "updateVisibility",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VisibilityUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Move a task along the visibility ladder",
         "tags": [
           "tasks"
         ]

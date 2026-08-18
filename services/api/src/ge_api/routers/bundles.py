@@ -26,6 +26,7 @@ from ge_api.db.tables import Task, ValidityGateResult
 from ge_api.deps import Contributor, DbSession, Storage
 from ge_api.schemas import BundleIngestResponse, TaskRead, ValidityGateRead
 from ge_api.services.bundles import BundleError, extract_upload, ingest_bundle
+from ge_api.services.visibility import visible_to
 
 router = APIRouter(prefix="/bundles", tags=["bundles"])
 
@@ -104,9 +105,21 @@ async def get_bundle(
     `task.digest` from any trial's `lock.json`, anywhere, this says what was
     run. Not `task_checksum` -- that is Harbor's deprecated dirhash and lives in
     a different hash space (see `services.bundles`).
+
+    **Visibility-filtered, and it was not before D17.** This route returns a
+    full `TaskRead`, so without the predicate it handed anyone holding a digest
+    the metadata of any private draft in the system -- a read path outside
+    `routers/tasks.py` that every route-level check in that file did nothing
+    about. It is the reason the leak canary enumerates response models across
+    the whole app rather than reading one router.
+
+    A digest is not a capability. Knowing one is evidence you ran the task, not
+    permission to read its index row, and the 404 does not distinguish "no such
+    bundle" from "not yours" for the same reason `get_task` does not.
     """
-    del principal
-    task = await session.scalar(sa.select(Task).where(Task.digest == digest))
+    task = await session.scalar(
+        sa.select(Task).where(Task.digest == digest, visible_to(principal))
+    )
     if task is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no bundle {digest}"

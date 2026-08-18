@@ -48,3 +48,62 @@ shows the column, nullable, with its index.
   `tasks.digest` and `tasks.archive_digest` (`db/tables/tasks.py:53-58`).
 - Keep it in the same migration as 007 if they land together; a single schema migration for
   both visibility and lineage is fine and cheaper to review.
+
+## Review
+
+Implemented inside 007's migration (`007a1b2c3d4e`) as this ticket's own note
+directs. Tests live in `services/api/tests/test_task_visibility.py` under
+`class TestForkLineage` — 4 tests, all passing.
+
+### Ticket defects, both confirmed
+
+1. **The acceptance command is wrong as written.** `-k lineage` filters the
+   whole selection, so naming `test_migrations.py` alongside the directory adds
+   nothing. Both forms were run and both pass; the corrected form is
+   `uv run pytest services/api/tests/ -q -k lineage`.
+
+   The tests are wrapped in a `TestForkLineage` class purely so `-k lineage`
+   selects both while each keeps the exact name this ticket specifies —
+   pytest's `-k` matches the whole node id, and neither
+   `test_fork_starts_private_and_without_diagnostics` nor the module name
+   contains "lineage".
+
+2. **`digest_check()` tolerates NULL by construction**, so a passing NULL
+   insert proves nothing about whether the constraint exists. The test asserts
+   the NULL case and the malformed case separately, in that order.
+
+### Decisions
+
+- **No FK on `forked_from_digest`.** `tasks.digest` is unique so one is
+  possible, and it would either cascade a fork away with its parent or make the
+  parent undeletable. `test_fork_lineage_does_not_constrain_the_parent` asserts
+  a fork may name a digest that is not in the table.
+- **"A fork starts private" is an INSERT-time trigger clause, not a CHECK.** A
+  CHECK would constrain the row forever and the first contributor to
+  legitimately share their fork would hit an IntegrityError with no way
+  forward. The test asserts both halves: private at birth, shareable after.
+- **The fork clause runs after the benchmark clause and therefore wins**, which
+  is the precedence that matters: forking a public benchmark task must not
+  publish the fork. Tested directly — the fork is inserted *asking* for
+  `benchmark` and is refused it.
+- **"No inherited diagnostics" is asserted as the absence of a
+  `validity_gate_results` row**, the only diagnostics table that exists today.
+  Reviews and trials attach to submissions and trials, which a new task row has
+  neither of by construction. Weaker than §8.4g implies, but not incorrect.
+- **Partial index** (`WHERE forked_from_digest IS NOT NULL`): forks are a small
+  minority for a long time.
+
+### Verified
+
+```
+$ psql -U ge -d ge -c "\d tasks" | grep forked_from_digest
+ forked_from_digest    | text                     |           |          |
+    "ix_tasks_forked_from_digest" btree (forked_from_digest) WHERE forked_from_digest IS NOT NULL
+    "ck_tasks_forked_from_digest_format" CHECK (forked_from_digest IS NULL OR forked_from_digest ~ '^sha256:[a-f0-9]{64}$'::text)
+```
+
+### Not in scope, unchanged
+
+The fork route, the fork UI, and the parent-vs-fork diff remain P1+. There is
+no code path that creates a fork — the column and its invariants are ready for
+one.

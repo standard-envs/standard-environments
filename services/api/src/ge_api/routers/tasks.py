@@ -21,12 +21,30 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Query, status
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import Task, ValidityGateResult
+from ge_api.db.tables import Task, TaskShare, ValidityGateResult
 from ge_api.deps import ApiConfig, CurrentUser, DbSession, Storage
-from ge_api.schemas import Page, TaskDetail, TaskRead, ValidityGateRead
+from ge_api.schemas import (
+    Page,
+    ShareCreate,
+    ShareRead,
+    TaskDetail,
+    TaskRead,
+    ValidityGateRead,
+    VisibilityUpdate,
+)
+from ge_api.services.visibility import (
+    VisibilityForbidden,
+    grant_share,
+    revoke_share,
+    set_visibility,
+    visible_to,
+)
 from ge_core.models.review import ReviewState
-from ge_core.models.task import TaskProvenance
+from ge_core.models.task import TaskProvenance, TaskVisibility
+from ge_core.ports.identity import Principal
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
 
@@ -41,6 +59,7 @@ async def list_tasks(
     difficulty: Annotated[str | None, Query()] = None,
     state: Annotated[ReviewState | None, Query()] = None,
     provenance: Annotated[TaskProvenance | None, Query()] = None,
+    visibility: Annotated[TaskVisibility | None, Query()] = None,
     tag: Annotated[list[str] | None, Query(description="Repeatable; ANDed")] = None,
     app_slug: Annotated[
         list[str] | None, Query(description="Repeatable; ANDed")
@@ -54,18 +73,26 @@ async def list_tasks(
 ) -> Page[TaskRead]:
     """List task versions, filtered.
 
-    A contributor sees their own drafts; everyone else sees accepted work only.
+    You see your own work, the curated benchmark corpus, anything published to
+    the catalog, and anything explicitly shared with you. Nothing else -- being
+    reviewed no longer means being visible (D17, R1).
+
     That is a one-line rule here rather than a second endpoint, which is the
-    whole reason SPEC 6.2 collapses nine page trees into one route tree.
+    whole reason SPEC 6.2 collapses nine page trees into one route tree; and it
+    is *the same* line in every read path, which is why it lives in
+    `services.visibility` rather than being spelled out per route.
     """
     limit = min(limit, settings.max_page_size)
-    conditions: list[sa.ColumnElement[bool]] = []
+    # First condition, always, and applied to the count as well as the page --
+    # a predicate on the rows but not the total produces a "1-50 of 812" over
+    # 12 visible tasks, which leaks the size of everyone else's estate.
+    conditions: list[sa.ColumnElement[bool]] = [visible_to(principal)]
 
-    if not principal.is_admin:
-        visible = Task.state == ReviewState.ACCEPTED
-        if principal.role.value == "contributor":
-            visible = sa.or_(visible, Task.contributor_id == principal.user_id)
-        conditions.append(visible)
+    if visibility is not None:
+        # A filter, not a widening. It narrows what you may already see, in the
+        # same way `?provenance=` does -- "show me my private drafts" is the
+        # query a contributor actually types.
+        conditions.append(Task.visibility == visibility)
 
     if q:
         # Case-insensitive substring over the two things a human types. Good
@@ -131,19 +158,15 @@ async def get_task(
     task_id: UUID,
 ) -> TaskDetail:
     """One task version, with its gate result and a bundle download URL."""
-    task = await session.get(Task, task_id)
+    # The predicate goes in the WHERE rather than into an `if` after the fetch,
+    # which collapses "does not exist" and "you may not see it" into one code
+    # path. 404 for both, deliberately: telling a stranger that a task exists
+    # but is not theirs leaks the existence of unreleased work, and a task id
+    # is guessable enough to matter once tasks are commercial.
+    task = await session.scalar(
+        sa.select(Task).where(Task.task_id == task_id, visible_to(principal))
+    )
     if task is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail=f"no task {task_id}"
-        )
-    if (
-        task.state is not ReviewState.ACCEPTED
-        and task.contributor_id != principal.user_id
-        and not principal.is_admin
-    ):
-        # 404 rather than 403: telling a stranger that a draft exists leaks the
-        # existence of unreleased work, and the id is guessable enough to
-        # matter once tasks are commercial.
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no task {task_id}"
         )
@@ -180,10 +203,16 @@ async def list_versions(
 
     This is what replaced SCD-2 versioning across ~65 tables: one row per
     version, ordered by a counter, with the digest as the real identity.
+
+    Filtered per version, not per name. Visibility is a property of a row and
+    `tasks` is one row per version, so a contributor who shared version 3 and
+    then kept working shows exactly version 3 here -- the later drafts are not
+    yet anyone else's business. Before D17 this route filtered on nothing at
+    all and handed every version of every task to any caller who knew an
+    `org/name`, which was the largest read leak in the service.
     """
-    del principal
     limit = min(limit, settings.max_page_size)
-    where = sa.and_(Task.org == org, Task.name == name)
+    where = sa.and_(Task.org == org, Task.name == name, visible_to(principal))
     total = await session.scalar(
         sa.select(sa.func.count()).select_from(Task).where(where)
     )
@@ -200,3 +229,166 @@ async def list_versions(
         limit=limit,
         offset=offset,
     )
+
+
+# --------------------------------------------------------------------------
+# the write side of D17: choosing who sees your work
+# --------------------------------------------------------------------------
+#
+# Three routes, all author-only. They are what makes "private by default"
+# livable rather than merely safe: a default nobody can move is not a default,
+# it is a wall. The sharing *UI* is out of scope this wave (007 "Not in"); the
+# API is not, because without it the ladder has six values and no way to climb.
+
+
+async def _own_task(session: AsyncSession, principal: Principal, task_id: UUID) -> Task:
+    """Fetch a task the caller may at least see, or 404.
+
+    Authorization to *act* is then the service's business, so that "task does
+    not exist" and "task is not yours" cannot accidentally return different
+    status codes from different routes.
+    """
+    task = await session.scalar(
+        sa.select(Task).where(Task.task_id == task_id, visible_to(principal))
+    )
+    if task is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"no task {task_id}"
+        )
+    return task
+
+
+def _forbidden(exc: VisibilityForbidden) -> HTTPException:
+    return HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
+
+
+@router.patch(
+    "/{task_id}/visibility",
+    response_model=TaskRead,
+    summary="Move a task along the visibility ladder",
+)
+async def update_visibility(
+    principal: CurrentUser,
+    session: DbSession,
+    task_id: UUID,
+    body: VisibilityUpdate,
+) -> TaskRead:
+    """Set `private`, `shared`, or `collaborative`. The author's call.
+
+    The other three values are refused with a 403 that says why: `benchmark`,
+    `listed`, and `rfq_submitted` record that curation, a review, or an RFQ
+    submission happened, so accepting one here would let any contributor
+    publish to the catalog with a PATCH. The database refuses the same write
+    (`TASK_VISIBILITY_TRIGGER`); this is the layer that turns it into a
+    sentence a human can act on.
+    """
+    task = await _own_task(session, principal, task_id)
+    try:
+        await set_visibility(session, task, principal, body.visibility)
+    except VisibilityForbidden as exc:
+        raise _forbidden(exc) from exc
+    return TaskRead.model_validate(task)
+
+
+@router.get(
+    "/{task_id}/shares",
+    response_model=Page[ShareRead],
+    summary="Who this task is shared with",
+)
+async def list_shares(
+    principal: CurrentUser,
+    session: DbSession,
+    settings: ApiConfig,
+    task_id: UUID,
+    limit: Annotated[int, Query(ge=1)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> Page[ShareRead]:
+    """The grant list, author-only.
+
+    Author-only rather than visible-to-collaborators: who else you shared your
+    draft with is not something a collaborator is entitled to enumerate.
+    """
+    task = await _own_task(session, principal, task_id)
+    if task.contributor_id != principal.user_id and not principal.is_admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="only the author may see who a task version is shared with",
+        )
+
+    limit = min(limit, settings.max_page_size)
+    where = TaskShare.task_id == task_id
+    total = await session.scalar(
+        sa.select(sa.func.count()).select_from(TaskShare).where(where)
+    )
+    rows = await session.scalars(
+        sa.select(TaskShare)
+        .where(where)
+        .order_by(TaskShare.granted_at.desc(), TaskShare.user_id.asc())
+        .limit(limit)
+        .offset(offset)
+    )
+    return Page(
+        items=[ShareRead.model_validate(row) for row in rows],
+        total=total or 0,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.post(
+    "/{task_id}/shares",
+    response_model=ShareRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Share a task version with one user",
+)
+async def create_share(
+    principal: CurrentUser,
+    session: DbSession,
+    task_id: UUID,
+    body: ShareCreate,
+) -> ShareRead:
+    """Grant read (or, with `can_edit`, write) access to one named user.
+
+    The grant does not move the task's visibility for you. That stays an
+    explicit act, because a share row that silently published a private draft
+    would be precisely the accident D17 exists to prevent -- and because the
+    ladder rung is what the *predicate* reads, so a grant without it is
+    inert and visibly so.
+    """
+    task = await _own_task(session, principal, task_id)
+    try:
+        share = await grant_share(
+            session, task, principal, body.user_id, can_edit=body.can_edit
+        )
+    except VisibilityForbidden as exc:
+        raise _forbidden(exc) from exc
+    except IntegrityError as exc:
+        # The only integrity failure reachable here is an unknown user_id.
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"no user {body.user_id!r} to share with",
+        ) from exc
+    return ShareRead.model_validate(share)
+
+
+@router.delete(
+    "/{task_id}/shares/{user_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Revoke a share",
+)
+async def delete_share(
+    principal: CurrentUser,
+    session: DbSession,
+    task_id: UUID,
+    user_id: str,
+) -> None:
+    task = await _own_task(session, principal, task_id)
+    try:
+        removed = await revoke_share(session, task, principal, user_id)
+    except VisibilityForbidden as exc:
+        raise _forbidden(exc) from exc
+    if not removed:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"task {task_id} is not shared with {user_id!r}",
+        )
