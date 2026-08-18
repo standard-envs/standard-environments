@@ -42,6 +42,7 @@ from uuid import UUID, uuid4
 
 import yaml
 
+from ge_core.credential_channel import RoleCredentialChannel
 from ge_core.harbor_runtime import runtime_state as probe_runtime_state
 from ge_core.harbor_runtime import signal_runtime
 from ge_core.models.job_env import refused_job_env_selector_names
@@ -247,16 +248,17 @@ class LocalHarborRunner:
 
     def _credential_channels(
         self, spec: JobSpec, job_dir: Path
-    ) -> tuple[dict[str, str], dict[str, str]]:
+    ) -> tuple[RoleCredentialChannel, RoleCredentialChannel]:
         """Return Harbor agent/verifier overrides without an ambient secret.
 
         A platform virtual key is scoped to the run and may serve both phases.
         A BYO role then applies only to its own phase, including its `unset`
         requirements, so an agent subscription never reaches the verifier and
         a judge credential never reaches the contributed agent container.
-        Unsets become explicit empty overrides because absence from this map
-        would leave a contributor's literal task-level value in place when
-        Harbor merges the job role environment onto the task configuration.
+        Unsets travel beside values in the private channel. The supervisor
+        removes those contributed task-level keys before applying this role's
+        values, so absence is real and no empty credential-shaped value enters
+        Harbor's persisted config, scrubber, or downstream consumer.
         """
         platform_env = (
             {
@@ -268,16 +270,19 @@ class LocalHarborRunner:
         )
         agent_env = dict(platform_env)
         verifier_env = dict(platform_env)
+        agent_unset: frozenset[str] = frozenset()
+        verifier_unset: frozenset[str] = frozenset()
         if spec.credential is not None:
             agent_env = spec.credential.apply(agent_env)
-            for name in spec.credential.unset:
-                agent_env.setdefault(name, "")
+            agent_unset = spec.credential.unset
             agent_env = self._materialise_agent_credential_files(agent_env, job_dir)
         if spec.judge_credential is not None:
             verifier_env = spec.judge_credential.apply(verifier_env)
-            for name in spec.judge_credential.unset:
-                verifier_env.setdefault(name, "")
-        return agent_env, verifier_env
+            verifier_unset = spec.judge_credential.unset
+        return (
+            RoleCredentialChannel(env=agent_env, unset=agent_unset),
+            RoleCredentialChannel(env=verifier_env, unset=verifier_unset),
+        )
 
     def _materialise_agent_credential_files(
         self, env: dict[str, str], job_dir: Path
@@ -329,13 +334,14 @@ class LocalHarborRunner:
         return composed
 
     @staticmethod
-    def _write_channel(path: Path, values: dict[str, str]) -> Path | None:
-        """Stage one owner-only role mapping for the launch supervisor.
+    def _write_channel(path: Path, channel: RoleCredentialChannel) -> Path | None:
+        """Stage one owner-only role contract for the launch supervisor.
 
-        The supervisor reads and unlinks this before Harbor starts. Values do
-        not enter argv, ambient environment, ``job.yaml``, or the log.
+        The supervisor reads and unlinks this before Harbor starts. Values and
+        deletion names do not enter argv, ambient environment, ``job.yaml``,
+        or the log.
         """
-        if not values:
+        if not channel:
             return None
         path.parent.mkdir(parents=True, exist_ok=True)
         os.chmod(path.parent, 0o700)
@@ -344,7 +350,7 @@ class LocalHarborRunner:
         fd = os.open(path, flags, 0o600)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                json.dump(values, handle)
+                json.dump(channel.to_payload(), handle)
                 handle.flush()
                 os.fsync(handle.fileno())
         except BaseException:
@@ -435,7 +441,11 @@ class LocalHarborRunner:
         job_dir = self.job_dir(spec.job_id)
         runtime_state_path = self._prepare_runtime_for_submit(spec.job_id)
         self._discard_orphaned_secrets_before_submit(spec.job_id)
-        job_dir.mkdir(parents=True, exist_ok=True)
+        job_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        # An existing retry directory may have been created under a permissive
+        # umask by an older worker. Tighten it before job.yaml, runtime links,
+        # or role-channel material can appear beneath it.
+        os.chmod(job_dir, 0o700)
         (job_dir / _CONFIG_FILE).write_text(
             yaml.safe_dump(self._render_config(spec), sort_keys=True)
         )

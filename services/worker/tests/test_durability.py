@@ -774,8 +774,8 @@ async def test_agent_env_is_composed_from_the_users_credential(
         spec, local_runner.job_dir(spec.job_id)
     )
     assert agent_env["CLAUDE_CODE_OAUTH_TOKEN"] == token
-    assert agent_env["CLAUDE_FORCE_OAUTH"] == ""
-    assert agent_env["ANTHROPIC_API_KEY"] == ""
+    assert {"CLAUDE_FORCE_OAUTH", "ANTHROPIC_API_KEY"} <= agent_env.unset
+    assert all(agent_env.env.values())
     assert "CLAUDE_CODE_OAUTH_TOKEN" not in verifier_env
     assert token not in child_env.values()
 
@@ -1257,14 +1257,17 @@ async def test_the_launch_environment_carries_both_roles_and_the_selector(
     )
     # The agent half.
     assert agent_env["CLAUDE_CODE_OAUTH_TOKEN"] == token
-    assert agent_env["CLAUDE_FORCE_OAUTH"] == ""
-    assert agent_env["ANTHROPIC_API_KEY"] == ""
+    assert {"CLAUDE_FORCE_OAUTH", "ANTHROPIC_API_KEY"} <= agent_env.unset
+    assert all(agent_env.env.values())
     # The judge half — the part that was missing when rewardkit died on
     # `Missing credentials … OPENAI_API_KEY`.
     assert verifier_env["CODEX_AUTH_JSON"] == blob
     assert verifier_env["CODEX_AUTH_JSON_B64"]
-    assert verifier_env["CODEX_FORCE_AUTH_JSON"] == ""
-    assert verifier_env["CODEX_AUTH_JSON_PATH"] == ""
+    assert {
+        "CODEX_FORCE_AUTH_JSON",
+        "CODEX_AUTH_JSON_PATH",
+    } <= verifier_env.unset
+    assert all(verifier_env.env.values())
     assert "CLAUDE_CODE_OAUTH_TOKEN" not in verifier_env
     # And the selector that says which judge to run with it.
     assert child_env["REWARDKIT_JUDGE"] == "codex"

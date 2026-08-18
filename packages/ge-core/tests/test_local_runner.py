@@ -20,6 +20,7 @@ import textwrap
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
@@ -27,6 +28,7 @@ import pytest
 import yaml
 
 from ge_core.adapters.local_runner import LocalHarborRunner, UnsafeJobEnvironment
+from ge_core.credential_channel import RoleCredentialChannel
 from ge_core.models.credential import (
     PROVIDER_ENV_SURFACE,
     CredentialKind,
@@ -264,6 +266,19 @@ async def test_submit_writes_a_config_harbor_can_read(tmp_path: Path) -> None:
     assert handle.status is RunStatus.RUNNING
 
 
+async def test_submit_makes_the_platform_job_directory_owner_only(
+    tmp_path: Path,
+) -> None:
+    runner = LocalHarborRunner(
+        tmp_path, harbor_bin=str(_write_success_harbor(tmp_path / "harbor"))
+    )
+    spec = _spec()
+
+    await runner.submit(spec)
+
+    assert stat.S_IMODE(runner.job_dir(spec.job_id).stat().st_mode) == 0o700
+
+
 async def test_failed_supervisor_spawn_removes_role_channel_material(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -466,6 +481,11 @@ async def test_sigkilled_prelaunch_supervisor_channels_fail_closed_without_ident
     first = await runner.submit(spec)
     channel = runner.job_dir(spec.job_id) / "secrets" / "verifier-channel.json"
     assert channel.exists()
+    encoded_channel = json.loads(channel.read_text())
+    assert set(encoded_channel) == {"env", "unset"}
+    assert encoded_channel["env"]["CODEX_AUTH_JSON"] == secret
+    assert "OPENAI_API_KEY" in encoded_channel["unset"]
+    assert all(value for value in encoded_channel["env"].values())
 
     with pytest.raises(RuntimeError, match="already has a live Harbor supervisor"):
         await runner.submit(spec)
@@ -782,6 +802,20 @@ def _oauth_material():
     )
 
 
+def test_role_credential_channel_repr_never_includes_secret_values() -> None:
+    secret = "sk-ant-oat01-" + "repr-secret" * 8
+    channel = RoleCredentialChannel(
+        env={"CLAUDE_CODE_OAUTH_TOKEN": secret},
+        unset=frozenset({"ANTHROPIC_API_KEY"}),
+    )
+
+    rendered = repr(channel)
+
+    assert secret not in rendered
+    assert "CLAUDE_CODE_OAUTH_TOKEN" in rendered
+    assert "ANTHROPIC_API_KEY" in rendered
+
+
 def test_a_byo_credential_beats_an_inherited_key(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -801,11 +835,14 @@ def test_a_byo_credential_beats_an_inherited_key(
     )
 
     assert child_env == {"PATH": os.environ.get("PATH", os.defpath)}
-    assert agent_env["ANTHROPIC_API_KEY"] == ""
-    assert agent_env["ANTHROPIC_AUTH_TOKEN"] == ""
-    assert agent_env["CLAUDE_FORCE_OAUTH"] == ""
-    assert agent_env["CLAUDE_CODE_OAUTH_TOKEN"].startswith("sk-ant-oat01-")
-    assert verifier_env == {}
+    assert agent_env.env["CLAUDE_CODE_OAUTH_TOKEN"].startswith("sk-ant-oat01-")
+    assert agent_env.unset == {
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "CLAUDE_FORCE_OAUTH",
+    }
+    assert all(agent_env.env.values())
+    assert not verifier_env
 
 
 def test_a_byo_credential_beats_the_platform_virtual_key(tmp_path: Path) -> None:
@@ -832,10 +869,11 @@ def test_a_byo_credential_beats_the_platform_virtual_key(tmp_path: Path) -> None
     # The virtual key is still exported under its own name: attribution needs
     # it even when the model traffic does not route through the proxy.
     assert agent_env["LITELLM_KEY"] == "sk-litellm-virtual-key-for-this-run"
-    assert verifier_env == {
+    assert verifier_env.env == {
         "OPENAI_API_KEY": "sk-litellm-virtual-key-for-this-run",
         "LITELLM_KEY": "sk-litellm-virtual-key-for-this-run",
     }
+    assert not verifier_env.unset
 
 
 def test_a_platform_run_is_unchanged(tmp_path: Path) -> None:
@@ -878,13 +916,71 @@ def test_a_codex_blob_lands_as_an_owner_only_file(tmp_path: Path) -> None:
     assert path.read_text() == blob
     assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
     assert stat.S_IMODE(os.stat(path.parent).st_mode) == 0o700
-    assert agent_env["OPENAI_API_KEY"] == ""
-    assert agent_env["CODEX_FORCE_AUTH_JSON"] == ""
-    assert agent_env["CODEX_ACCESS_TOKEN"] == ""
+    assert {
+        "OPENAI_API_KEY",
+        "CODEX_FORCE_AUTH_JSON",
+        "CODEX_ACCESS_TOKEN",
+        "CODEX_AUTH_JSON_PATH",
+    } <= agent_env.unset
     assert "CODEX_AUTH_JSON" not in agent_env
     assert "CODEX_AUTH_JSON_B64" not in agent_env
-    assert verifier_env == {}
+    assert all(agent_env.env.values())
+    assert not verifier_env
     assert "CODEX_AUTH_JSON_PATH" not in child_env
+
+
+async def test_pinned_harbor_codex_uploads_the_host_auth_path_into_the_container(
+    tmp_path: Path,
+) -> None:
+    """The agent channel path is intentionally host-side, not a container path."""
+    from harbor.agents.installed.codex import Codex
+    from harbor.models.agent.context import AgentContext
+
+    from ge_core.harbor_process import _inject_channels
+
+    blob = '{"auth_mode":"chatgpt","tokens":{"access_token":"selected"}}'
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    spec = _spec(
+        credential=env_for(
+            CredentialProvider.OPENAI,
+            CredentialKind.OAUTH_SUBSCRIPTION,
+            blob,
+        )
+    )
+    agent_channel, _ = runner._credential_channels(spec, runner.job_dir(spec.job_id))
+    config: dict[str, Any] = {
+        "agents": [{"env": {"CODEX_AUTH_JSON_PATH": "/contributor/wrong-auth.json"}}]
+    }
+    _inject_channels(config, agent_channel, RoleCredentialChannel())
+    selected_path = Path(config["agents"][0]["env"]["CODEX_AUTH_JSON_PATH"])
+
+    assert selected_path.read_text() == blob
+    assert selected_path != Path("/contributor/wrong-auth.json")
+
+    class RecordingEnvironment:
+        default_user = "agent"
+
+        def __init__(self) -> None:
+            self.uploads: list[tuple[Path, str]] = []
+
+        async def upload_file(self, source: Path, target: str) -> None:
+            self.uploads.append((Path(source), target))
+
+        async def exec(self, **_kwargs: object) -> SimpleNamespace:
+            return SimpleNamespace(return_code=0, stdout="", stderr="")
+
+    environment = RecordingEnvironment()
+    agent = Codex(
+        logs_dir=tmp_path / "logs",
+        model_name="gpt-5.2",
+        extra_env=config["agents"][0]["env"],
+    )
+
+    await agent.run("Return the answer.", environment, AgentContext())
+
+    assert environment.uploads == [
+        (selected_path, "/tmp/codex-secrets/auth.json"),
+    ]
 
 
 def test_the_recorded_tier_follows_what_was_injected(tmp_path: Path) -> None:
@@ -924,14 +1020,17 @@ def test_agent_and_judge_credentials_stay_in_their_harbor_channels(
     )
 
     assert not (set(PROVIDER_ENV_SURFACE) & set(child_env))
-    assert agent_env == {
-        "ANTHROPIC_API_KEY": "",
-        "ANTHROPIC_AUTH_TOKEN": "",
-        "CLAUDE_CODE_OAUTH_TOKEN": agent_secret,
-        "CLAUDE_FORCE_OAUTH": "",
+    assert agent_env.env == {"CLAUDE_CODE_OAUTH_TOKEN": agent_secret}
+    assert agent_env.unset == {
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "CLAUDE_FORCE_OAUTH",
     }
     assert verifier_env["CODEX_AUTH_JSON"] == judge_secret
     assert verifier_env["CODEX_AUTH_JSON_B64"]
+    assert "OPENAI_API_KEY" in verifier_env.unset
+    assert all(agent_env.env.values())
+    assert all(verifier_env.env.values())
     assert "CLAUDE_CODE_OAUTH_TOKEN" not in verifier_env
     assert not (set(agent_env) & set(verifier_env))
 
@@ -998,14 +1097,11 @@ pathlib.Path({str(recorder)!r}).write_text(json.dumps({{
     harbor_argv = json.loads(argv_recorder.read_text())
 
     assert handle.status is RunStatus.SUCCEEDED
-    assert resolved["agent"] == {
-        "ANTHROPIC_API_KEY": "",
-        "ANTHROPIC_AUTH_TOKEN": "",
-        "CLAUDE_CODE_OAUTH_TOKEN": agent_secret,
-        "CLAUDE_FORCE_OAUTH": "",
-    }
+    assert resolved["agent"] == {"CLAUDE_CODE_OAUTH_TOKEN": agent_secret}
     assert resolved["verifier"]["CODEX_AUTH_JSON"] == judge_secret
     assert resolved["verifier"]["CODEX_AUTH_JSON_B64"]
+    assert all(resolved["agent"].values())
+    assert all(resolved["verifier"].values())
     assert agent_secret not in resolved["verifier"].values()
     assert judge_secret not in resolved["agent"].values()
     assert harbor_argv == ["run", "-c", ".runtime-job.yaml", "--yes"]
@@ -1205,8 +1301,8 @@ def test_pinned_harbor_accepts_rendered_environment_and_role_env(
 
     _inject_channels(
         config,
-        {"CLAUDE_CODE_OAUTH_TOKEN": agent_secret},
-        {"CODEX_AUTH_JSON": judge_secret},
+        RoleCredentialChannel(env={"CLAUDE_CODE_OAUTH_TOKEN": agent_secret}),
+        RoleCredentialChannel(env={"CODEX_AUTH_JSON": judge_secret}),
     )
     parsed = JobConfig.model_validate(config)
 
@@ -1294,7 +1390,7 @@ def test_empty_role_channels_leave_the_job_config_byte_shape_unchanged() -> None
     }
     original = json.dumps(config, separators=(",", ":"))
 
-    _inject_channels(config, {}, {})
+    _inject_channels(config, RoleCredentialChannel(), RoleCredentialChannel())
 
     assert json.dumps(config, separators=(",", ":")) == original
 
@@ -1304,7 +1400,11 @@ def test_verifier_only_channel_does_not_require_or_inject_agents() -> None:
 
     config: dict[str, Any] = {}
 
-    _inject_channels(config, {}, {"OPENAI_API_KEY": "judge-key"})
+    _inject_channels(
+        config,
+        RoleCredentialChannel(),
+        RoleCredentialChannel(env={"OPENAI_API_KEY": "judge-key"}),
+    )
 
     assert config == {"verifier": {"env": {"OPENAI_API_KEY": "judge-key"}}}
 
@@ -1334,14 +1434,10 @@ def test_role_unsets_override_contributed_verifier_auth_literals(
         }
     }
 
-    _inject_channels(config, {}, verifier_env)
+    _inject_channels(config, RoleCredentialChannel(), verifier_env)
 
-    assert config["verifier"]["env"] == {
-        "ANTHROPIC_API_KEY": "",
-        "ANTHROPIC_AUTH_TOKEN": "",
-        "CLAUDE_CODE_OAUTH_TOKEN": selected,
-        "CLAUDE_FORCE_OAUTH": "",
-    }
+    assert config["verifier"]["env"] == {"CLAUDE_CODE_OAUTH_TOKEN": selected}
+    assert all(config["verifier"]["env"].values())
 
 
 def test_a_platform_run_inherits_no_provider_credential(

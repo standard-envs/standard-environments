@@ -33,30 +33,29 @@ from typing import Any
 
 import yaml
 
+from ge_core.credential_channel import RoleCredentialChannel
+
 _PROCESS_GROUP_GRACE_SECONDS = 5.0
 _PROCESS_WAIT_POLL_SECONDS = 0.1
 _FORWARDED_SIGNALS = (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)
 
 
-def _load_channel(path: Path | None) -> dict[str, str]:
+def _load_channel(path: Path | None) -> RoleCredentialChannel:
     if path is None:
-        return {}
+        return RoleCredentialChannel()
     try:
         value = json.loads(path.read_text())
     finally:
         path.unlink(missing_ok=True)
-    if not isinstance(value, dict) or not all(
-        isinstance(name, str) and isinstance(secret, str)
-        for name, secret in value.items()
-    ):
-        raise ValueError("credential channel is not a string mapping")
-    return value
+    return RoleCredentialChannel.from_payload(value)
 
 
 def _inject_channels(
-    config: dict[str, Any], agent_env: dict[str, str], verifier_env: dict[str, str]
+    config: dict[str, Any],
+    agent_channel: RoleCredentialChannel,
+    verifier_channel: RoleCredentialChannel,
 ) -> None:
-    if agent_env:
+    if agent_channel:
         agents = config.get("agents")
         if not isinstance(agents, list) or not agents:
             raise ValueError("job config has no agent entries")
@@ -66,16 +65,20 @@ def _inject_channels(
             existing = agent.setdefault("env", {})
             if not isinstance(existing, dict):
                 raise ValueError("job config agent env is not a mapping")
-            existing.update(agent_env)
+            for name in agent_channel.unset:
+                existing.pop(name, None)
+            existing.update(agent_channel.env)
 
-    if verifier_env:
+    if verifier_channel:
         verifier = config.setdefault("verifier", {})
         if not isinstance(verifier, dict):
             raise ValueError("job config verifier is not a mapping")
         existing_verifier_env = verifier.setdefault("env", {})
         if not isinstance(existing_verifier_env, dict):
             raise ValueError("job config verifier env is not a mapping")
-        existing_verifier_env.update(verifier_env)
+        for name in verifier_channel.unset:
+            existing_verifier_env.pop(name, None)
+        existing_verifier_env.update(verifier_channel.env)
 
 
 def _write_exit_code(path: Path, code: int) -> None:

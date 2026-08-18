@@ -342,6 +342,23 @@ def test_rendered_verifier_transports_model_selector_to_pinned_rewardkit(
     assert os.environ["OPENAI_API_KEY"] == ""
 
 
+def test_pinned_rewardkit_empty_model_selector_preserves_the_rubric_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "true")
+    monkeypatch.setenv("REWARDKIT_JUDGE", "codex")
+    monkeypatch.setenv("REWARDKIT_MODEL", "")
+    from rewardkit.models import AgentJudge
+    from rewardkit.runner import _build_judge_from_toml
+
+    judge = _build_judge_from_toml(
+        {"judge": "codex", "model": "rubric-owned-model", "mode": "batched"}
+    )
+
+    assert isinstance(judge, AgentJudge)
+    assert judge.model == "rubric-owned-model"
+
+
 @pytest.mark.parametrize("encoding", ["raw", "base64"])
 def test_rendered_verifier_preserves_subscription_auth_bytes_across_transports(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, encoding: str
@@ -446,13 +463,23 @@ def test_rendered_verifier_receives_only_the_selected_judge_credential(
         spec, runner.job_dir(spec.job_id)
     )
 
-    # Model Harbor's task env followed by its job-level verifier override.
-    resolved = {name: "" for name in task_config["verifier"]["env"]} | verifier_override
+    # Exercise the same deletion-then-override contract as the Harbor launch
+    # supervisor after Harbor resolves the template's inert defaults.
+    from ge_core.credential_channel import RoleCredentialChannel
+    from ge_core.harbor_process import _inject_channels
+
+    task_config["verifier"]["env"] = {
+        name: "" for name in task_config["verifier"]["env"]
+    }
+    _inject_channels(task_config, RoleCredentialChannel(), verifier_override)
+    resolved = task_config["verifier"]["env"]
 
     assert child_env["REWARDKIT_JUDGE"] == "claude-code"
     assert resolved["CLAUDE_CODE_OAUTH_TOKEN"] == judge_secret
     assert resolved["CODEX_AUTH_JSON"] == ""
     assert resolved["CODEX_AUTH_JSON_B64"] == ""
+    assert "ANTHROPIC_API_KEY" not in resolved
+    assert "ANTHROPIC_AUTH_TOKEN" not in resolved
     assert agent_secret not in resolved.values()
     assert "CODEX_AUTH_JSON_PATH" in agent_env
 
