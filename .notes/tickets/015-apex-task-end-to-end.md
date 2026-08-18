@@ -349,7 +349,21 @@ whatever the edit added, and the symptom each time was a confident
 is the fix; a follow-up revision rather than an in-place edit is the prevention.
 t014 hit the identical thing independently.
 
-After the rebuild, on the hardened tree: `make check` exits 0 —
+**Committed `HEAD` is green; only the working tree goes red.** That distinction
+was missing from this section and it matters, because a shared checkout is red
+for reasons that have nothing to do with what is committed. Verified at 015's
+own HEAD (`a9d1740`) in a throwaway `git worktree --detach` on a freshly created
+database, so no other agent's in-flight edits were in scope: **863 passed, 5
+skipped, 8 deselected, 0 failed**. t014 measured the same thing independently at
+`68f614d` and got the same number. The red runs reported below and in the
+commit notes came from running the suite against a working tree while 101 was
+mid-rename (`select_credential_for_agents` → `select_credentials_for_job`,
+imported by `gate.py`, `jobs.py` and `cli.py`), which breaks collection for
+anything importing the CLI. Neither state is a defect in what landed; the
+lesson is that in a shared checkout, `make check` measures the tree, and only a
+worktree at a commit measures the commit.
+
+On the hardened tree at the time of writing: `make check` exits 0 —
 `All checks passed!`, **854 python passed / 8 deselected, 411 web passed**. The
 python suite was also run twice on its own, in random order and under
 `-p no:randomly`, with 848 passed and 0 failed both times (the tree gained tests
