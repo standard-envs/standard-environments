@@ -233,6 +233,11 @@ R26 holds: 480 tasks, 480 rows, 480 distinct digests, 480 distinct `(org, name)`
 trigger derived `visibility=benchmark` for all 480 at INSERT with no visibility code in this
 change, as predicted.
 
+The shared dev database `ge` is the one piece of state this ticket writes that everyone can
+see. **Before: 294 task rows** (all `benchmark_reference`, the stale half-corpus), 1 registry
+component, 1 dataset. **After: 480 apex rows**, 3 registry components, 1 dataset. The 294 were
+truncated rather than updated, per R26.
+
 Two further rows exist in `tasks` under org `ge` (`ge/gate-probe`) written by ticket 010's
 agent during this run. They are not apex tasks and are not this ticket's; `select count(*)
 from tasks` therefore reads 482 while the corpus reads 480. Worth stating rather than
@@ -298,7 +303,11 @@ runtime verbs=['apex-collect', 'apex-entrypoint', 'apex-import', 'apex-mcp', 'ap
   `harbor.leaderboard` to the same namespace package — `import harbor` succeeds, the skip
   never fires, and the four conformance tests fail on `from harbor.publisher...` instead.
   Harbor is an optional extra (`ge-core[harbor]`) and CI runs `uv sync --all-packages`, which
-  does not install it, so **these four tests fail on CI as written**. Guard changed to
+  does not install it, so **these four tests fail on CI as written**. Verified rather than
+  reasoned, on both halves: the local venv was already in exactly that state when the failure
+  appeared (`site-packages/harbor` held only `cli` and `leaderboard`, `harbor.__file__` was
+  `None`), and `uv sync --all-packages --dry-run` — the literal CI command — reports
+  `Would uninstall ... harbor==0.21.0`. Guard changed to
   `importorskip("harbor.publisher.packager")` so absence skips as designed, and
   `harbor==0.21.0` reinstalled locally so they actually run: 28 passed in `test_bundles.py`.
   Whether CI should install the extra belongs to ticket 002's owner — a conformance proof

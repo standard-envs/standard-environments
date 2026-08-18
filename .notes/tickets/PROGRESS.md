@@ -76,7 +76,8 @@ between rounds.
   same namespace package, so the import succeeds and the skip never fires. The
   four conformance tests then fail on `from harbor.publisher...`. Harbor is an
   optional extra (`ge-core[harbor]`) and CI runs `uv sync --all-packages`,
-  which does not install it. 006 changed the guard to
+  which does not install it — confirmed by `uv sync --all-packages --dry-run`
+  reporting `Would uninstall ... harbor==0.21.0`, not by inference. 006 changed the guard to
   `importorskip("harbor.publisher.packager")` so absence skips as designed, and
   reinstalled `harbor==0.21.0` locally so they run (28 passed). Skipping is the
   honest failure mode, not a fix -- whether CI installs the extra is 002's call.
