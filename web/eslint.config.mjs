@@ -46,6 +46,20 @@ const eslintConfig = defineConfig([
     },
   },
 
+  /**
+   * Module tests are the host's harness, not modules.
+   *
+   * The boundary rule above exists so shipped module code cannot grow a
+   * private data path. A test file ships nowhere: it needs the fixtures to
+   * build the props a host would inject, and forbidding that would only mean
+   * hand-copying `src/data/fixtures.ts` into `src/modules`, which is worse in
+   * every way. Runtime imports in module source stay banned.
+   */
+  {
+    files: ["src/modules/**/*.test.ts", "src/modules/**/*.test.tsx"],
+    rules: { "no-restricted-imports": "off" },
+  },
+
   globalIgnores([".next/**", "out/**", "build/**", "next-env.d.ts"]),
 ]);
 

@@ -1,0 +1,479 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+
+import { PRESETS } from "@/lib/identity-store";
+
+import * as fixtures from "./fixtures";
+
+/**
+ * The API seam (`data/client.ts`).
+ *
+ * Two things are being tested here and they are different jobs:
+ *
+ *   1. **Shape.** Every response is parsed by a zod schema that mirrors
+ *      `src/contracts`. Today that catches a fixture drifting from the type;
+ *      the day `client.ts` becomes generated `openapi-fetch` calls, the same
+ *      schemas become the conformance check on the real server -- which is
+ *      the only version of "the generated-type boundary" that can exist
+ *      before the generated types do. See the honest-state note in ticket 019.
+ *
+ *   2. **Store semantics.** The mutations mutate a module-level object, and
+ *      the TanStack invalidation paths in `hooks.ts` are only correct if a
+ *      write is visible to the next read. That is behaviour, not shape.
+ *
+ * Every test takes a fresh copy of the module: the store is module-level, so
+ * without `vi.resetModules()` a mutation in one test is a precondition of the
+ * next one in file order.
+ */
+type Client = typeof import("./client");
+
+async function freshClient(): Promise<Client> {
+  vi.resetModules();
+  return import("./client");
+}
+
+/* ── contract schemas (mirror of src/contracts) ───────────────────────── */
+
+const taskState = z.enum([
+  "draft",
+  "validated",
+  "submitted",
+  "in_review",
+  "changes_requested",
+  "accepted",
+  "rejected",
+]);
+
+const aggregation = z.enum([
+  "weighted_mean",
+  "all_pass",
+  "any_pass",
+  "threshold",
+  "required_pass",
+]);
+
+const trialStatus = z.enum(["queued", "running", "complete", "error"]);
+
+const iso = z.string().refine((s) => !Number.isNaN(Date.parse(s)), "not an ISO timestamp");
+
+const taskSchema = z.object({
+  id: z.string().min(1),
+  org: z.string().min(1),
+  name: z.string().min(1),
+  version: z.string().min(1),
+  digest: z.string().regex(/^sha256:[0-9a-f]{64}$/, "digest must be sha256:<64 hex>"),
+  title: z.string().min(1),
+  instruction: z.string().min(1),
+  domain: z.string().min(1),
+  state: taskState,
+  harborVersion: z.string().min(1),
+  contributorId: z.string().min(1),
+  updatedAt: iso,
+  apps: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      image: z.string(),
+      stateful: z.boolean(),
+    }),
+  ),
+  gate: z.array(
+    z.object({
+      id: z.string(),
+      label: z.string(),
+      status: z.enum(["pending", "running", "pass", "fail"]),
+      detail: z.string().optional(),
+    }),
+  ),
+});
+
+const taskSummarySchema = z.object({
+  id: z.string().min(1),
+  org: z.string().min(1),
+  name: z.string().min(1),
+  title: z.string().min(1),
+  domain: z.string().min(1),
+  state: taskState,
+  version: z.string().min(1),
+  updatedAt: iso,
+  criteriaCount: z.number().int().nonnegative(),
+  lastScore: z.number().min(0).max(1).nullable(),
+});
+
+const criteriaSetSchema = z.object({
+  aggregation,
+  criteria: z.array(
+    z.object({
+      id: z.string().min(1),
+      statement: z.string().min(1),
+      kind: z.enum(["programmatic", "judge"]),
+      weight: z.number().positive(),
+      path: z.string().startsWith("tests/"),
+      dimension: z.string(),
+      fn: z.string().min(1),
+      config: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])),
+      rubric: z
+        .object({
+          type: z.enum(["binary", "likert"]),
+          judge: z.string(),
+          prompt: z.string(),
+          negated: z.boolean().optional(),
+        })
+        .optional(),
+      shared: z.boolean().optional(),
+    }),
+  ),
+});
+
+const transcriptSchema = z.object({
+  trialId: z.string().min(1),
+  agent: z.string().min(1),
+  model: z.string().min(1),
+  status: trialStatus,
+  startedAt: iso,
+  durationMs: z.number().nonnegative(),
+  costUsd: z.number().nonnegative(),
+  steps: z.array(
+    z.object({
+      id: z.string().min(1),
+      kind: z.enum(["setup", "tool", "think", "final", "error"]),
+      name: z.string().min(1),
+      detail: z.string(),
+      durationMs: z.number().nonnegative(),
+      tokens: z
+        .object({ input: z.number().int(), output: z.number().int() })
+        .optional(),
+      payload: z.string().optional(),
+    }),
+  ),
+});
+
+const gradeReportSchema = z.object({
+  trialId: z.string().min(1),
+  aggregation,
+  total: z.number().min(0).max(1),
+  entries: z.array(
+    z.object({
+      criterionId: z.string().min(1),
+      score: z.number().min(0).max(1),
+      weight: z.number().positive(),
+      failureReason: z.string().optional(),
+      note: z.string().optional(),
+      groundTruth: z.number().min(0).max(1).optional(),
+    }),
+  ),
+});
+
+const trialSummarySchema = z.object({
+  id: z.string().min(1),
+  taskId: z.string().min(1),
+  agent: z.string().min(1),
+  model: z.string().min(1),
+  status: trialStatus,
+  score: z.number().min(0).max(1).nullable(),
+  costUsd: z.number().nonnegative(),
+  startedAt: iso,
+});
+
+/* ── reads ────────────────────────────────────────────────────────────── */
+
+let client: Client;
+
+beforeEach(async () => {
+  client = await freshClient();
+});
+
+describe("fetchTaskList", () => {
+  it("returns rows that satisfy the TaskSummary contract", async () => {
+    const list = await client.fetchTaskList();
+    expect(list.length).toBeGreaterThan(0);
+    for (const row of list) {
+      expect(() => taskSummarySchema.parse(row)).not.toThrow();
+    }
+  });
+
+  it("has unique ids, because the list is keyed by them", async () => {
+    const list = await client.fetchTaskList();
+    expect(new Set(list.map((t) => t.id)).size).toBe(list.length);
+  });
+});
+
+describe("fetchTask", () => {
+  it("returns the authored task for the authored id", async () => {
+    const task = await client.fetchTask(fixtures.TASK_ID);
+    expect(() => taskSchema.parse(task)).not.toThrow();
+    expect(task.id).toBe(fixtures.TASK_ID);
+    expect(task.instruction).toContain("Reconcile the Q3 general");
+  });
+
+  /**
+   * The other list rows are index-only. The client renders the one fully
+   * authored task's body under the summary's identity, so a workbench opened
+   * on any row has something to show.
+   */
+  it("borrows the summary's identity for index-only rows", async () => {
+    const summary = fixtures.taskList.find((t) => t.id === "tsk_emr_intake");
+    expect(summary).toBeDefined();
+
+    const task = await client.fetchTask("tsk_emr_intake");
+    expect(() => taskSchema.parse(task)).not.toThrow();
+    expect(task.id).toBe(summary?.id);
+    expect(task.org).toBe(summary?.org);
+    expect(task.name).toBe(summary?.name);
+    expect(task.title).toBe(summary?.title);
+    expect(task.state).toBe(summary?.state);
+    expect(task.version).toBe(summary?.version);
+  });
+
+  /**
+   * Characterization of a fixture-layer seam, not a design claim: `domain`
+   * is *not* projected from the summary, so an index-only task renders the
+   * authored task's domain. Harmless while everything is fixtures; it would
+   * be a bug the moment the row is real, so it is pinned rather than left to
+   * be discovered.
+   */
+  it("does not project domain, so an index-only row shows the authored domain", async () => {
+    const task = await client.fetchTask("tsk_emr_intake");
+    expect(task.domain).toBe(fixtures.task.domain);
+    expect(task.domain).not.toBe(
+      fixtures.taskList.find((t) => t.id === "tsk_emr_intake")?.domain,
+    );
+  });
+
+  it("rejects an unknown id rather than resolving an empty task", async () => {
+    await expect(client.fetchTask("tsk_does_not_exist")).rejects.toThrow(
+      "Task tsk_does_not_exist not found",
+    );
+  });
+});
+
+describe("fetchCriteria / fetchTrials", () => {
+  it("returns a criteria set that satisfies the contract", async () => {
+    const criteria = await client.fetchCriteria(fixtures.TASK_ID);
+    expect(() => criteriaSetSchema.parse(criteria)).not.toThrow();
+    expect(criteria.criteria.length).toBeGreaterThan(0);
+  });
+
+  it("ignores the task id -- the fixture layer has one criteria set", async () => {
+    const a = await client.fetchCriteria(fixtures.TASK_ID);
+    const b = await client.fetchCriteria("tsk_anything_at_all");
+    expect(b).toEqual(a);
+  });
+
+  it("returns trials that satisfy the contract, newest first", async () => {
+    const trials = await client.fetchTrials(fixtures.TASK_ID);
+    for (const trial of trials) {
+      expect(() => trialSummarySchema.parse(trial)).not.toThrow();
+    }
+    expect(trials[0]?.id).toBe(fixtures.TRIAL_ID);
+  });
+
+  /** The workbench's Run button binds to `trials[0]`, so ordering is load-bearing. */
+  it("orders trials newest-first", async () => {
+    const trials = await client.fetchTrials(fixtures.TASK_ID);
+    const times = trials.map((t) => Date.parse(t.startedAt));
+    expect([...times].sort((a, b) => b - a)).toEqual(times);
+  });
+});
+
+describe("fetchTranscript / fetchGrade", () => {
+  it("stamps the requested trial id onto the transcript", async () => {
+    const transcript = await client.fetchTranscript("trl_whatever");
+    expect(() => transcriptSchema.parse(transcript)).not.toThrow();
+    expect(transcript.trialId).toBe("trl_whatever");
+    expect(transcript.steps.length).toBeGreaterThan(0);
+  });
+
+  it("stamps the requested trial id onto the grade report", async () => {
+    const grade = await client.fetchGrade("trl_whatever");
+    expect(() => gradeReportSchema.parse(grade)).not.toThrow();
+    expect(grade.trialId).toBe("trl_whatever");
+  });
+
+  /**
+   * The grade panel looks every entry up in the criteria set and renders
+   * "graded against a different bundle version" when it misses. The fixtures
+   * must not trip that path, or the default screenshot of the product shows
+   * an error state.
+   */
+  it("grades only criteria that exist in the criteria set", async () => {
+    const [grade, criteria] = await Promise.all([
+      client.fetchGrade(fixtures.TRIAL_ID),
+      client.fetchCriteria(fixtures.TASK_ID),
+    ]);
+    const known = new Set(criteria.criteria.map((c) => c.id));
+    for (const entry of grade.entries) {
+      expect(known).toContain(entry.criterionId);
+    }
+  });
+});
+
+/* ── mutations ────────────────────────────────────────────────────────── */
+
+describe("task mutations", () => {
+  it("persists a new instruction to the next read", async () => {
+    const before = await client.fetchTask(fixtures.TASK_ID);
+    await client.setTaskInstruction(fixtures.TASK_ID, "Reconcile Q4 instead.");
+    const after = await client.fetchTask(fixtures.TASK_ID);
+
+    expect(after.instruction).toBe("Reconcile Q4 instead.");
+    expect(Date.parse(after.updatedAt)).toBeGreaterThanOrEqual(
+      Date.parse(before.updatedAt),
+    );
+    expect(() => taskSchema.parse(after)).not.toThrow();
+  });
+
+  it("touches updatedAt on an instruction edit but not on a title edit", async () => {
+    const before = await client.fetchTask(fixtures.TASK_ID);
+    await client.setTaskTitle(fixtures.TASK_ID, "Renamed");
+    const afterTitle = await client.fetchTask(fixtures.TASK_ID);
+
+    expect(afterTitle.title).toBe("Renamed");
+    expect(afterTitle.updatedAt).toBe(before.updatedAt);
+  });
+
+  it("leaves every other field alone", async () => {
+    const before = await client.fetchTask(fixtures.TASK_ID);
+    await client.setTaskInstruction(fixtures.TASK_ID, "changed");
+    const after = await client.fetchTask(fixtures.TASK_ID);
+
+    expect({ ...after, instruction: "", updatedAt: "" }).toEqual({
+      ...before,
+      instruction: "",
+      updatedAt: "",
+    });
+  });
+});
+
+describe("criteria mutations", () => {
+  it("re-weights exactly one criterion", async () => {
+    const before = await client.fetchCriteria(fixtures.TASK_ID);
+    const target = before.criteria[0];
+
+    await client.setCriterionWeight(fixtures.TASK_ID, target.id, 9);
+    const after = await client.fetchCriteria(fixtures.TASK_ID);
+
+    expect(after.criteria.find((c) => c.id === target.id)?.weight).toBe(9);
+    expect(after.criteria.filter((c) => c.id !== target.id)).toEqual(
+      before.criteria.filter((c) => c.id !== target.id),
+    );
+  });
+
+  it("rewrites exactly one statement", async () => {
+    const before = await client.fetchCriteria(fixtures.TASK_ID);
+    const target = before.criteria[1];
+
+    await client.setCriterionStatement(fixtures.TASK_ID, target.id, "New statement");
+    const after = await client.fetchCriteria(fixtures.TASK_ID);
+
+    expect(after.criteria.find((c) => c.id === target.id)?.statement).toBe(
+      "New statement",
+    );
+    expect(after.criteria).toHaveLength(before.criteria.length);
+  });
+
+  it("removes a criterion and keeps the rest in order", async () => {
+    const before = await client.fetchCriteria(fixtures.TASK_ID);
+    const removed = before.criteria[0].id;
+
+    await client.removeCriterion(fixtures.TASK_ID, removed);
+    const after = await client.fetchCriteria(fixtures.TASK_ID);
+
+    expect(after.criteria.map((c) => c.id)).toEqual(
+      before.criteria.map((c) => c.id).filter((id) => id !== removed),
+    );
+  });
+
+  /**
+   * Characterization: a write against an id that is not there is a silent
+   * no-op rather than an error. The real endpoint should 404; pinning it here
+   * means swapping in the generated client changes a test on purpose.
+   */
+  it("silently no-ops a write against an unknown criterion", async () => {
+    const before = await client.fetchCriteria(fixtures.TASK_ID);
+    await expect(
+      client.setCriterionWeight(fixtures.TASK_ID, "nope", 3),
+    ).resolves.toBeUndefined();
+    await expect(client.removeCriterion(fixtures.TASK_ID, "nope")).resolves.toBeUndefined();
+    expect(await client.fetchCriteria(fixtures.TASK_ID)).toEqual(before);
+  });
+});
+
+describe("ground truth", () => {
+  it("records a ground-truth score on one entry", async () => {
+    await client.setGroundTruth(fixtures.TRIAL_ID, "no_orphans", 0.5);
+    const grade = await client.fetchGrade(fixtures.TRIAL_ID);
+
+    expect(grade.entries.find((e) => e.criterionId === "no_orphans")?.groundTruth).toBe(
+      0.5,
+    );
+    expect(() => gradeReportSchema.parse(grade)).not.toThrow();
+  });
+
+  it("leaves the machine score untouched", async () => {
+    const before = await client.fetchGrade(fixtures.TRIAL_ID);
+    await client.setGroundTruth(fixtures.TRIAL_ID, "no_orphans", 1);
+    const after = await client.fetchGrade(fixtures.TRIAL_ID);
+
+    const b = before.entries.find((e) => e.criterionId === "no_orphans");
+    const a = after.entries.find((e) => e.criterionId === "no_orphans");
+    expect(a?.score).toBe(b?.score);
+    expect(after.total).toBe(before.total);
+  });
+
+  /**
+   * Characterization: the store holds one grade report, so the trial id is
+   * ignored on write and echoed on read. Two trials of the same task share
+   * ground truth today. Pinned so the real endpoint's per-trial storage
+   * arrives as a deliberate test change.
+   */
+  it("ignores the trial id when writing ground truth", async () => {
+    await client.setGroundTruth("trl_some_other_trial", "workbook_exists", 0);
+    const grade = await client.fetchGrade(fixtures.TRIAL_ID);
+    expect(
+      grade.entries.find((e) => e.criterionId === "workbook_exists")?.groundTruth,
+    ).toBe(0);
+  });
+});
+
+/* ── the seam's honest edges ──────────────────────────────────────────── */
+
+describe("the fixture seam", () => {
+  it("issues no HTTP -- there is no server behind this client yet", async () => {
+    const spy = vi.fn();
+    vi.stubGlobal("fetch", spy);
+
+    await client.fetchTaskList();
+    await client.fetchTask(fixtures.TASK_ID);
+    await client.fetchTranscript(fixtures.TRIAL_ID);
+    await client.setTaskTitle(fixtures.TASK_ID, "x");
+
+    expect(spy).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
+  it("resolves asynchronously so loading states are real", async () => {
+    let resolved = false;
+    const promise = client.fetchTaskList().then(() => {
+      resolved = true;
+    });
+    expect(resolved).toBe(false);
+    await promise;
+    expect(resolved).toBe(true);
+  });
+
+  /**
+   * Known gap, pinned deliberately. The web app carries its own dev identity
+   * (`lib/identity-store.ts`) whose ids are `usr_dev_contributor` /
+   * `usr_dev_lab` / `usr_dev_admin`, while the task fixture's owner is
+   * `usr_dev`. No identity the UI can adopt is ever the author of the task it
+   * is editing, so "is this mine?" cannot be tested at all today. When the
+   * real API lands and the ids line up, this test fails and the ownership
+   * test that replaces it is the point of the failure.
+   */
+  it("has no identity that matches the fixture task's contributor", async () => {
+    const task = await client.fetchTask(fixtures.TASK_ID);
+    const uiIdentities = Object.values(PRESETS).map((p) => p.userId);
+    expect(uiIdentities).not.toContain(task.contributorId);
+  });
+});

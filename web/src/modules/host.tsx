@@ -83,11 +83,15 @@ class ModuleBoundary extends Component<
 
 /* ── projection ───────────────────────────────────────────────────────── */
 
-type Projection =
+/* Exported for direct test: step 4 is the security property (a write a viewer
+   may not perform is replaced, not merely hidden), and asserting it through a
+   rendered module only ever proves the module hid its own button. */
+
+export type Projection =
   | { ok: true; data: Record<string, unknown> }
   | { ok: false; missing: readonly ResourceKey[] };
 
-function projectData(
+export function projectData(
   requires: readonly ResourceKey[],
   envelope: ResourceEnvelope,
 ): Projection {
@@ -105,7 +109,7 @@ function projectData(
 const NOOP_ASYNC = async () => {};
 const NOOP_SYNC = () => {};
 
-function projectActions(
+export function projectActions(
   writes: readonly ActionKey[],
   envelope: ActionEnvelope,
   capabilities: ModuleCapabilities,

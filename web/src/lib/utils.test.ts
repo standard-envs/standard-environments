@@ -1,0 +1,86 @@
+import { describe, expect, it } from "vitest";
+
+import { cn, formatDuration, formatRelative, formatUsd } from "./utils";
+
+/**
+ * These four are load-bearing: the transcript viewer renders every step's
+ * duration and the run's cost through them, so a formatting change shows up
+ * on every row of every trial.
+ */
+
+describe("cn", () => {
+  it("resolves conflicting tailwind utilities to the last one", () => {
+    expect(cn("px-2", "px-4")).toBe("px-4");
+  });
+
+  it("keeps non-conflicting utilities and drops falsy input", () => {
+    expect(cn("flex", false && "hidden", undefined, "gap-2")).toBe("flex gap-2");
+  });
+
+  it("applies conditional objects like clsx", () => {
+    expect(cn("base", { active: true, muted: false })).toBe("base active");
+  });
+});
+
+describe("formatDuration", () => {
+  it("renders sub-second durations in whole milliseconds", () => {
+    expect(formatDuration(0)).toBe("0ms");
+    expect(formatDuration(999)).toBe("999ms");
+  });
+
+  it("switches to seconds at exactly 1000ms", () => {
+    expect(formatDuration(1000)).toBe("1.0s");
+    expect(formatDuration(1460)).toBe("1.5s");
+  });
+
+  it("switches to minutes at exactly 60s", () => {
+    expect(formatDuration(60_000)).toBe("1m 0s");
+    expect(formatDuration(125_400)).toBe("2m 5s");
+  });
+
+  /**
+   * Characterization, not endorsement. `toFixed(1)` rounds up across the
+   * minute boundary and the seconds remainder rounds independently of the
+   * minutes, so both boundaries can render a value that reads as the next
+   * unit. Pinned so a fix is a deliberate change with a failing test, not a
+   * silent one.
+   */
+  it("rounds up across unit boundaries (known rough edge)", () => {
+    expect(formatDuration(59_999)).toBe("60.0s");
+    expect(formatDuration(119_600)).toBe("1m 60s");
+  });
+});
+
+describe("formatUsd", () => {
+  it("uses four decimals below a cent so sub-cent runs are not all $0.00", () => {
+    expect(formatUsd(0)).toBe("$0.0000");
+    expect(formatUsd(0.0042)).toBe("$0.0042");
+    expect(formatUsd(0.009_99)).toBe("$0.0100");
+  });
+
+  it("uses two decimals from a cent up", () => {
+    expect(formatUsd(0.01)).toBe("$0.01");
+    expect(formatUsd(0.1842)).toBe("$0.18");
+    expect(formatUsd(12.3456)).toBe("$12.35");
+  });
+});
+
+describe("formatRelative", () => {
+  const now = Date.parse("2026-08-17T12:00:00.000Z");
+  const ago = (ms: number) => new Date(now - ms).toISOString();
+
+  it("collapses anything under a minute", () => {
+    expect(formatRelative(ago(0), now)).toBe("just now");
+    expect(formatRelative(ago(29_000), now)).toBe("just now");
+  });
+
+  it("reports minutes, then hours, then days", () => {
+    expect(formatRelative(ago(42 * 60_000), now)).toBe("42m ago");
+    expect(formatRelative(ago(5 * 3_600_000), now)).toBe("5h ago");
+    expect(formatRelative(ago(3 * 86_400_000), now)).toBe("3d ago");
+  });
+
+  it("defaults `now` to the wall clock", () => {
+    expect(formatRelative(new Date().toISOString())).toBe("just now");
+  });
+});
