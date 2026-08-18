@@ -133,9 +133,34 @@ export function redactSecrets(text, exactSecrets = []) {
   return out;
 }
 
+/** Scrub JSON source without discarding its original non-secret byte layout. */
+export function redactJsonText(text, exactSecrets = []) {
+  let out = text;
+  const forms = [];
+  for (const secret of new Set(exactSecrets)) {
+    if (!isSafeExactSecret(secret)) {
+      throw new TypeError(
+        `refusing an exact secret below the ${MIN_EXACT_SECRET_LENGTH}-character/five-symbol scrubber floor`,
+      );
+    }
+    forms.push(...exactSecretForms(secret, text.length));
+  }
+  for (const form of [...new Set(forms)].sort((a, b) => b.length - a.length)) {
+    // When the matched form is itself a JSON string token (including an object
+    // key), retain that token's quotes. The generic text scrubber intentionally
+    // emits a bare marker, which is safe for logs but would invalidate JSON.
+    const marker = form.startsWith('"') && form.endsWith('"')
+      ? JSON.stringify("«redacted:exact-secret»")
+      : "«redacted:exact-secret»";
+    out = out.split(form).join(marker);
+  }
+  return redactSecrets(out);
+}
+
 /**
  * Scrub an artifact as data, before JSON escaping changes what the scrubber
- * can see. Object keys and numbers are deliberately never rewritten.
+ * can see. Numbers are never rewritten; object keys change only when the key
+ * itself contains credential material.
  */
 export function redactArtifact(value, exactSecrets = [], key = null) {
   const keyedContext = key !== null && SENSITIVE_KEYS.has(key);
@@ -152,12 +177,24 @@ export function redactArtifact(value, exactSecrets = [], key = null) {
   }
   if (value !== null && typeof value === "object") {
     if (parsedExactSecret(value, exactSecrets)) return "«redacted:exact-secret»";
-    return Object.fromEntries(
-      Object.entries(value).map(([childKey, child]) => [
-        childKey,
+    const scrubbed = [];
+    const safeKeys = new Set();
+    let index = 0;
+    for (const [childKey, child] of Object.entries(value)) {
+      index += 1;
+      let safeKey = redactSecrets(childKey, exactSecrets);
+      let collision = index;
+      while (safeKeys.has(safeKey)) {
+        safeKey = `«redacted:credential-key-${collision}»`;
+        collision += 1;
+      }
+      safeKeys.add(safeKey);
+      scrubbed.push([
+        safeKey,
         redactArtifact(child, exactSecrets, keyedContext ? key : childKey),
-      ]),
-    );
+      ]);
+    }
+    return Object.fromEntries(scrubbed);
   }
   return value;
 }
@@ -177,7 +214,9 @@ export function containsExactSecret(value, exactSecrets) {
   }
   if (value !== null && typeof value === "object") {
     if (parsedExactSecret(value, safe)) return true;
-    return Object.values(value).some((item) => containsExactSecret(item, safe));
+    return Object.entries(value).some(
+      ([key, item]) => containsExactSecret(key, safe) || containsExactSecret(item, safe),
+    );
   }
   return false;
 }

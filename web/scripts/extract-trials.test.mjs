@@ -20,7 +20,7 @@ import {
   redactArtifact,
   redactSecrets,
 } from "../src/lib/credential-patterns.mjs";
-import { auditArtifactPaths } from "./audit-artifacts.mjs";
+import { auditArtifactPaths, publishRemediation } from "./audit-artifacts.mjs";
 import { extract } from "./extract-trials.mjs";
 
 const JWT =
@@ -200,10 +200,24 @@ describe("trial extraction credential boundary", () => {
     expect(redactSecrets(ordinary, [authJson])).toBe(ordinary);
   });
 
-  it("never rewrites object keys or numeric values", () => {
+  it("preserves numeric values and only rewrites credential-bearing keys", () => {
     expect(
       redactArtifact({ account_id: 101, refresh_token: 1, nested: { score: 1.01 } }),
     ).toEqual({ account_id: 101, refresh_token: 1, nested: { score: 1.01 } });
+
+    const opaqueKey = "opaque_object_key_4f72c9a8";
+    const scrubbedKeys = redactArtifact({ [opaqueKey]: 101, [JWT]: 1.01 }, [opaqueKey]);
+    expect(JSON.stringify(scrubbedKeys)).not.toContain(opaqueKey);
+    expect(JSON.stringify(scrubbedKeys)).not.toContain(JWT);
+    expect(Object.values(scrubbedKeys)).toEqual([101, 1.01]);
+
+    const prototypeKey = redactArtifact(
+      JSON.parse('{"__proto__":{"refresh_token":"opaque-renewable-value"}}'),
+    );
+    expect(Object.hasOwn(prototypeKey, "__proto__")).toBe(true);
+    expect(prototypeKey.__proto__).toEqual({
+      refresh_token: "«redacted:keyed-secret»",
+    });
   });
 
   it("lets sensitive key context dominate partial hits and propagate through containers", () => {
@@ -255,6 +269,99 @@ describe("trial extraction credential boundary", () => {
     expect(scrubbed).not.toContain(opaque);
     expect(scrubbed).toContain("redacted:exact-secret");
     expect(JSON.parse(scrubbed).score).toBe(1.01);
+  });
+
+  it("scans raw JSON keys and fails closed on duplicate shadowed keys", () => {
+    const root = mkdtempSync(join(tmpdir(), "ge-audit-json-keys-"));
+    const source = join(root, "job");
+    const copy = join(root, "copy");
+    const opaque = "opaque_key_secret_4f72c9a8";
+    const shaped = `sk-proj-${"KeySecret9".repeat(3)}`;
+    mkdirSync(source);
+    writeFileSync(join(source, "key.json"), `{"${opaque}":1,"${shaped}":2}`);
+    writeFileSync(
+      join(source, "duplicate.json"),
+      `{"shadow":"${opaque}","shadow":"safe-value"}`,
+    );
+
+    const report = auditArtifactPaths([source], { exactSecrets: [opaque] });
+
+    expect(report).toMatchObject({ affectedFiles: 2, unknownFiles: 1 });
+    expect(report.files[0]).toMatchObject({
+      exactMatch: true,
+      status: "unknown",
+      inspectionComplete: false,
+      affected: true,
+    });
+    expect(report.files[1]).toMatchObject({
+      exactMatch: true,
+      shapeOrKeyMatch: true,
+      status: "affected",
+    });
+    expect(() =>
+      auditArtifactPaths([source], { exactSecrets: [opaque], copyTo: copy }),
+    ).toThrow(/cannot preserve non-secret JSON bytes|not completely inspected/);
+    expect(existsSync(copy)).toBe(false);
+
+    const keyOnly = join(root, "key-only.json");
+    const keyCopy = join(root, "key-copy");
+    writeFileSync(keyOnly, `{"${opaque}":1,"${shaped}":2}`);
+    auditArtifactPaths([keyOnly], { exactSecrets: [opaque], copyTo: keyCopy });
+    const copied = readFileSync(join(keyCopy, "key-only.json"), "utf8");
+    expect(copied).not.toContain(opaque);
+    expect(copied).not.toContain(shaped);
+  });
+
+  it("refuses JSON remediation that would collapse distinct keys", () => {
+    const root = mkdtempSync(join(tmpdir(), "ge-audit-key-collision-"));
+    const source = join(root, "trial.json");
+    const copy = join(root, "copy");
+    const first = "opaque_first_key_4f72c9a8";
+    const second = "opaque_second_key_5e83d0b9";
+    writeFileSync(source, `{"${first}":1,"${second}":2}`);
+
+    const report = auditArtifactPaths([source], { exactSecrets: [first, second] });
+
+    expect(report).toMatchObject({ affectedFiles: 1, unknownFiles: 0 });
+    expect(() =>
+      auditArtifactPaths([source], {
+        exactSecrets: [first, second],
+        copyTo: copy,
+      }),
+    ).toThrow(/cannot preserve non-secret JSON bytes/);
+    expect(existsSync(copy)).toBe(false);
+  });
+
+  it("detects exact-secret JSON keys hidden behind Unicode escapes", () => {
+    const root = mkdtempSync(join(tmpdir(), "ge-audit-escaped-key-"));
+    const source = join(root, "trial.json");
+    const opaque = "opaque_escaped_key_4f72c9a8";
+    const escapedKey = [...opaque]
+      .map((character) => `\\u${character.codePointAt(0).toString(16).padStart(4, "0")}`)
+      .join("");
+    writeFileSync(source, `{"${escapedKey}":1}`);
+
+    const report = auditArtifactPaths([source], { exactSecrets: [opaque] });
+
+    expect(JSON.stringify(report)).not.toContain(opaque);
+    expect(report).toMatchObject({ affectedFiles: 1, cleanFiles: 0 });
+    expect(report.files[0]).toMatchObject({ exactMatch: true, status: "affected" });
+  });
+
+  it("preserves JSON numeric lexemes and unrelated bytes during remediation", () => {
+    const root = mkdtempSync(join(tmpdir(), "ge-audit-json-lexemes-"));
+    const source = join(root, "trial.json");
+    const copy = join(root, "copy");
+    const opaque = "opaque_numeric_secret_4f72c9a8";
+    const original = ` {\n  "score": 1.0,\n  "large": 90071992547409931234567890,\n  "secret": "${opaque}"\n}\n`;
+    writeFileSync(source, original);
+
+    auditArtifactPaths([source], { exactSecrets: [opaque], copyTo: copy });
+
+    const remediated = readFileSync(join(copy, "trial.json"), "utf8");
+    expect(remediated).toBe(original.replace(opaque, "«redacted:exact-secret»"));
+    expect(remediated).toContain('"score": 1.0');
+    expect(remediated).toContain("90071992547409931234567890");
   });
 
   it("detects depth-seven exact secrets inside bounded tar-gzip archives", () => {
@@ -390,6 +497,54 @@ describe("trial extraction credential boundary", () => {
     });
   });
 
+  it("fails closed and retains matches in directory bodies and tar padding", () => {
+    const root = mkdtempSync(join(tmpdir(), "ge-audit-archive-padding-"));
+    const opaque = "opaque_tar_padding_secret_4f72c9a8";
+    const directoryBody = join(root, "directory-body.tar.gz");
+    const padded = join(root, "padding.tar.gz");
+    writeFileSync(
+      directoryBody,
+      gzipSync(tarArchive([{ name: "directory", content: opaque, type: 0x35 }])),
+    );
+    const paddedTar = tarArchive([{ name: "value.txt", content: "x" }]);
+    paddedTar.write(opaque, 513, "utf8");
+    writeFileSync(padded, gzipSync(paddedTar));
+
+    const report = auditArtifactPaths([directoryBody, padded], { exactSecrets: [opaque] });
+
+    expect(report).toMatchObject({ affectedFiles: 2, unknownFiles: 2 });
+    for (const file of report.files) {
+      expect(file).toMatchObject({
+        kind: "tar-gzip",
+        status: "unknown",
+        exactMatch: true,
+        affected: true,
+      });
+    }
+  });
+
+  it("scans credential material in otherwise ignored tar header fields", () => {
+    const root = mkdtempSync(join(tmpdir(), "ge-audit-archive-header-"));
+    const source = join(root, "header.tar.gz");
+    const opaque = "opaque_tar_header_secret_4f72c9a8";
+    const archive = tarArchive([{ name: "value.txt", content: "safe" }]);
+    archive.write(opaque, 157, 100, "utf8");
+    archive.fill(0x20, 148, 156);
+    const checksum = archive.subarray(0, 512).reduce((sum, byte) => sum + byte, 0);
+    archive.write(`${checksum.toString(8).padStart(6, "0")}\0 `, 148, 8, "ascii");
+    writeFileSync(source, gzipSync(archive));
+
+    const report = auditArtifactPaths([source], { exactSecrets: [opaque] });
+
+    expect(report).toMatchObject({ affectedFiles: 1, unknownFiles: 0 });
+    expect(report.files[0]).toMatchObject({
+      kind: "tar-gzip",
+      status: "affected",
+      exactMatch: true,
+      inspectionComplete: true,
+    });
+  });
+
   it("refuses to overwrite a prior remediation copy", () => {
     const root = mkdtempSync(join(tmpdir(), "ge-audit-existing-"));
     const source = join(root, "trial.json");
@@ -508,7 +663,7 @@ describe("trial extraction credential boundary", () => {
     expect(existsSync(join(alias, "copy"))).toBe(false);
   });
 
-  it("removes its staging tree when a remediation write fails mid-copy", () => {
+  it("rejects same-basename source roots before staging or merging them", () => {
     const root = mkdtempSync(join(tmpdir(), "ge-audit-atomic-copy-"));
     const firstParent = join(root, "first");
     const secondParent = join(root, "second");
@@ -523,10 +678,9 @@ describe("trial extraction credential boundary", () => {
     const firstBefore = readFileSync(firstRoot);
     const secondBefore = readFileSync(secondFile);
 
-    // The first root maps to <stage>/collision as a file. The second needs
-    // <stage>/collision as a directory, forcing a failure after the first
-    // write and exercising rollback rather than a preflight refusal.
-    expect(() => auditArtifactPaths([firstRoot, secondRoot], { copyTo: destination })).toThrow();
+    expect(() => auditArtifactPaths([firstRoot, secondRoot], { copyTo: destination })).toThrow(
+      /share a basename/,
+    );
 
     expect(existsSync(destination)).toBe(false);
     expect(readFileSync(firstRoot)).toEqual(firstBefore);
@@ -541,5 +695,87 @@ describe("trial extraction credential boundary", () => {
     expect(cli.status).toBe(2);
     expect(existsSync(destination)).toBe(false);
     expect(readdirSync(root).some((name) => name.startsWith(".ge-remediation-"))).toBe(false);
+  });
+
+  it("rolls back staging after a mid-write remediation failure", () => {
+    const root = mkdtempSync(join(tmpdir(), "ge-audit-write-failure-"));
+    const firstRoot = join(root, "first");
+    const secondRoot = join(root, "second");
+    const firstFile = join(firstRoot, "one.json");
+    const secondFile = join(secondRoot, "two.json");
+    const destination = join(root, "scrubbed-copy");
+    mkdirSync(firstRoot);
+    mkdirSync(secondRoot);
+    writeFileSync(firstFile, JSON.stringify({ score: 1.01 }));
+    writeFileSync(secondFile, JSON.stringify({ score: 0.99 }));
+    const firstBefore = readFileSync(firstFile);
+    const secondBefore = readFileSync(secondFile);
+    let writes = 0;
+
+    expect(() =>
+      auditArtifactPaths([firstRoot, secondRoot], {
+        copyTo: destination,
+        writeArtifact(path, contents) {
+          writes += 1;
+          if (writes === 2) throw new Error("injected write failure");
+          writeFileSync(path, contents);
+        },
+      }),
+    ).toThrow(/injected write failure/);
+
+    expect(existsSync(destination)).toBe(false);
+    expect(readFileSync(firstFile)).toEqual(firstBefore);
+    expect(readFileSync(secondFile)).toEqual(secondBefore);
+    expect(readdirSync(root).some((name) => name.startsWith(".ge-remediation-"))).toBe(false);
+  });
+
+  it("refuses a missing copy parent before creating any path segment", () => {
+    const root = mkdtempSync(join(tmpdir(), "ge-audit-missing-parent-"));
+    const source = join(root, "trial.json");
+    const missingParent = join(root, "missing", "nested");
+    const destination = join(missingParent, "copy");
+    writeFileSync(source, JSON.stringify({ score: 1.0 }));
+
+    expect(() => auditArtifactPaths([source], { copyTo: destination })).toThrow(
+      /parent must already exist/,
+    );
+    expect(existsSync(join(root, "missing"))).toBe(false);
+  });
+
+  it("uses a no-clobber reservation when the destination appears at publication", () => {
+    const root = mkdtempSync(join(tmpdir(), "ge-audit-publish-race-"));
+    const staging = join(root, ".ge-remediation-stage");
+    const destination = join(root, "copy");
+    mkdirSync(staging);
+    writeFileSync(join(staging, "trial.json"), JSON.stringify({ score: 1.0 }));
+    mkdirSync(destination);
+
+    expect(() => publishRemediation(staging, destination)).toThrow();
+    expect(readdirSync(destination)).toEqual([]);
+    expect(readFileSync(join(staging, "trial.json"), "utf8")).toBe(
+      JSON.stringify({ score: 1.0 }),
+    );
+  });
+
+  it("never certifies an incomplete remediation publication as clean", () => {
+    const root = mkdtempSync(join(tmpdir(), "ge-audit-incomplete-copy-"));
+    writeFileSync(join(root, "trial.json"), JSON.stringify({ score: 1.0 }));
+    writeFileSync(
+      join(root, ".ge-remediation-incomplete"),
+      "remediation publication is incomplete\n",
+    );
+
+    const report = auditArtifactPaths([root]);
+
+    expect(report).toMatchObject({ cleanFiles: 1, unknownFiles: 1 });
+    expect(report.files).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: "incomplete-remediation",
+          status: "unknown",
+          inspectionComplete: false,
+        }),
+      ]),
+    );
   });
 });

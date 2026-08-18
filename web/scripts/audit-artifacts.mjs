@@ -38,6 +38,7 @@ import {
   containsExactSecret,
   isSafeExactSecret,
   redactArtifact,
+  redactJsonText,
   redactSecrets,
 } from "../src/lib/credential-patterns.mjs";
 
@@ -45,6 +46,7 @@ const MAX_COMPRESSED_ARCHIVE_BYTES = 64 * 1024 * 1024;
 const MAX_ARCHIVE_OUTPUT_BYTES = 16 * 1024 * 1024;
 const MAX_ARCHIVE_MEMBER_BYTES = 8 * 1024 * 1024;
 const MAX_ARCHIVE_ENTRIES = 10_000;
+const INCOMPLETE_REMEDIATION_MARKER = ".ge-remediation-incomplete";
 
 function result({ exactMatch, shapeOrKeyMatch, complete = true, ...rest }) {
   const matched = exactMatch || shapeOrKeyMatch;
@@ -91,6 +93,87 @@ function loadSecrets(path) {
   return parsed;
 }
 
+function hasDuplicateJsonKeys(text) {
+  let cursor = 0;
+  let duplicate = false;
+  const whitespace = () => {
+    while (/\s/u.test(text[cursor] ?? "")) cursor += 1;
+  };
+  const string = () => {
+    const start = cursor;
+    cursor += 1;
+    while (cursor < text.length) {
+      if (text[cursor] === "\\") {
+        cursor += 2;
+      } else if (text[cursor] === '"') {
+        cursor += 1;
+        return JSON.parse(text.slice(start, cursor));
+      } else {
+        cursor += 1;
+      }
+    }
+    throw new Error("unterminated JSON string");
+  };
+  const value = () => {
+    whitespace();
+    if (text[cursor] === "{") {
+      cursor += 1;
+      whitespace();
+      const keys = new Set();
+      if (text[cursor] === "}") {
+        cursor += 1;
+        return;
+      }
+      while (true) {
+        whitespace();
+        const key = string();
+        if (keys.has(key)) duplicate = true;
+        keys.add(key);
+        whitespace();
+        if (text[cursor] !== ":") throw new Error("invalid JSON object");
+        cursor += 1;
+        value();
+        whitespace();
+        if (text[cursor] === "}") {
+          cursor += 1;
+          return;
+        }
+        if (text[cursor] !== ",") throw new Error("invalid JSON object");
+        cursor += 1;
+      }
+    }
+    if (text[cursor] === "[") {
+      cursor += 1;
+      whitespace();
+      if (text[cursor] === "]") {
+        cursor += 1;
+        return;
+      }
+      while (true) {
+        value();
+        whitespace();
+        if (text[cursor] === "]") {
+          cursor += 1;
+          return;
+        }
+        if (text[cursor] !== ",") throw new Error("invalid JSON array");
+        cursor += 1;
+      }
+    }
+    if (text[cursor] === '"') {
+      string();
+      return;
+    }
+    const primitive = text.slice(cursor).match(/^(?:true|false|null|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)/u);
+    if (primitive === null) throw new Error("invalid JSON primitive");
+    cursor += primitive[0].length;
+  };
+  value();
+  whitespace();
+  if (cursor !== text.length) throw new Error("trailing JSON data");
+  return duplicate;
+}
+
 function inspectBytes(bytes, exactSecrets) {
   let text;
   try {
@@ -123,15 +206,38 @@ function inspectBytes(bytes, exactSecrets) {
     });
   }
 
+  const duplicateKeys = hasDuplicateJsonKeys(text);
+  const rawShapeOnly = redactSecrets(text);
+  const rawRemediated = redactJsonText(text, exactSecrets);
   const shapeOnly = redactArtifact(value);
-  const remediated = redactArtifact(value, exactSecrets);
+  const structuredRemediated = redactArtifact(value, exactSecrets);
   const canonical = JSON.stringify(value);
+  let remediated = rawRemediated;
+  try {
+    if (hasDuplicateJsonKeys(rawRemediated)) {
+      throw new Error("credential redaction would create duplicate JSON keys");
+    }
+    const reparsed = JSON.parse(rawRemediated);
+    if (JSON.stringify(redactArtifact(reparsed, exactSecrets)) !== JSON.stringify(reparsed)) {
+      remediated = null;
+    }
+  } catch {
+    // Replacing a whole structured credential in raw text can make JSON invalid.
+    // Refuse copy remediation rather than reserializing and changing unrelated
+    // numeric lexemes, whitespace, ordering, or duplicate-key semantics.
+    remediated = null;
+  }
   return result({
     binary: false,
     kind: "json",
-    exactMatch: containsExactSecret(value, exactSecrets),
-    shapeOrKeyMatch: JSON.stringify(shapeOnly) !== canonical,
-    remediated: `${JSON.stringify(remediated, null, 2)}\n`,
+    exactMatch:
+      containsExactSecret(text, exactSecrets) || containsExactSecret(value, exactSecrets),
+    shapeOrKeyMatch: rawShapeOnly !== text || JSON.stringify(shapeOnly) !== canonical,
+    complete: !duplicateKeys,
+    duplicateKeys,
+    remediated: duplicateKeys ? null : remediated,
+    structuredRemediationRequired:
+      JSON.stringify(structuredRemediated) !== canonical && remediated === null,
   });
 }
 
@@ -186,6 +292,14 @@ function safeArchiveName(name) {
   }
 }
 
+function inspectRejectedTarBytes(bytes, exactSecrets) {
+  const text = bytes.toString("latin1");
+  return {
+    exactMatch: exactSecrets.some((secret) => bytes.includes(Buffer.from(secret))),
+    shapeOrKeyMatch: redactSecrets(text) !== text,
+  };
+}
+
 function inspectTar(bytes, exactSecrets) {
   let cursor = 0;
   let entries = 0;
@@ -202,6 +316,14 @@ function inspectTar(bytes, exactSecrets) {
       }
       entries += 1;
       if (entries > MAX_ARCHIVE_ENTRIES) throw new Error("archive entry limit exceeded");
+
+      // Every header byte is artifact content, including fields this strict
+      // reader does not semantically consume and bytes after a field's NUL.
+      // Scan the full block so a valid archive cannot hide a credential in
+      // linkname, owner/group names, or implementation-specific extensions.
+      const headerInspection = inspectRejectedTarBytes(header, exactSecrets);
+      exactMatch ||= headerInspection.exactMatch;
+      shapeOrKeyMatch ||= headerInspection.shapeOrKeyMatch;
 
       const recordedChecksum = tarOctal(header, 148, 8);
       let computedChecksum = 0;
@@ -228,18 +350,46 @@ function inspectTar(bytes, exactSecrets) {
         exactMatch ||= inspected.exactMatch;
         shapeOrKeyMatch ||= inspected.shapeOrKeyMatch;
         if (!inspected.inspectionComplete) throw new Error("unsupported binary tar member");
-      } else if (type !== 0x35) {
+      } else if (type === 0x35) {
+        if (size !== 0) {
+          const inspected = inspectRejectedTarBytes(
+            bytes.subarray(dataStart, dataEnd),
+            exactSecrets,
+          );
+          exactMatch ||= inspected.exactMatch;
+          shapeOrKeyMatch ||= inspected.shapeOrKeyMatch;
+          throw new Error("tar directory member has a body");
+        }
+      } else {
         // Links and extension records can redirect or rename later members. A
         // parser that does not fully implement them must fail closed.
+        const inspected = inspectRejectedTarBytes(
+          bytes.subarray(dataStart, dataEnd),
+          exactSecrets,
+        );
+        exactMatch ||= inspected.exactMatch;
+        shapeOrKeyMatch ||= inspected.shapeOrKeyMatch;
         throw new Error("unsupported tar member type");
       }
-      cursor = dataStart + Math.ceil(size / 512) * 512;
+      const paddedEnd = dataStart + Math.ceil(size / 512) * 512;
+      if (paddedEnd > bytes.length) throw new Error("truncated tar member padding");
+      const padding = bytes.subarray(dataEnd, paddedEnd);
+      if (padding.some((byte) => byte !== 0)) {
+        const inspected = inspectRejectedTarBytes(padding, exactSecrets);
+        exactMatch ||= inspected.exactMatch;
+        shapeOrKeyMatch ||= inspected.shapeOrKeyMatch;
+        throw new Error("non-zero tar member padding");
+      }
+      cursor = paddedEnd;
     }
     throw new Error("tar archive has no complete terminator");
   } catch {
     // An incomplete scan is still allowed to prove a positive. Preserve all
     // matches accumulated before the member that forced fail-closed unknown;
     // dropping them would suppress the credential-rotation trigger.
+    const rejected = inspectRejectedTarBytes(bytes, exactSecrets);
+    exactMatch ||= rejected.exactMatch;
+    shapeOrKeyMatch ||= rejected.shapeOrKeyMatch;
     return { exactMatch, shapeOrKeyMatch, inspectionComplete: false };
   }
 }
@@ -294,6 +444,17 @@ function inspectArchive(path, bytes, exactSecrets) {
 
 function inspect(path, exactSecrets) {
   const info = lstatSync(path);
+  if (basename(path) === INCOMPLETE_REMEDIATION_MARKER) {
+    return result({
+      path,
+      binary: false,
+      kind: "incomplete-remediation",
+      exactMatch: false,
+      shapeOrKeyMatch: false,
+      complete: false,
+      remediated: null,
+    });
+  }
   if (!info.isFile()) {
     return result({
       path,
@@ -359,7 +520,34 @@ function safePath(path, exactSecrets) {
   return { path: redacted ? null : path, pathRedacted: redacted };
 }
 
-export function auditArtifactPaths(paths, { exactSecrets = [], copyTo = null } = {}) {
+export function publishRemediation(staging, destination) {
+  let reserved = false;
+  try {
+    // mkdir is the no-clobber publication boundary: unlike rename(2), it never
+    // replaces an empty directory that appeared after preflight.
+    mkdirSync(destination, { mode: 0o700 });
+    reserved = true;
+    writeFileSync(
+      join(destination, INCOMPLETE_REMEDIATION_MARKER),
+      "remediation publication is incomplete\n",
+      { flag: "wx", mode: 0o600 },
+    );
+    for (const entry of readdirSync(staging)) {
+      renameSync(join(staging, entry), join(destination, entry));
+    }
+    rmSync(join(destination, INCOMPLETE_REMEDIATION_MARKER));
+    rmSync(staging, { recursive: true });
+    reserved = false;
+  } catch (error) {
+    if (reserved) rmSync(destination, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+export function auditArtifactPaths(
+  paths,
+  { exactSecrets = [], copyTo = null, writeArtifact = writeFileSync } = {},
+) {
   const roots = paths.map((path) => resolve(path));
   if (roots.length === 0) throw new TypeError("at least one artifact path is required");
   const destination = copyTo === null ? null : resolve(copyTo);
@@ -378,6 +566,14 @@ export function auditArtifactPaths(paths, { exactSecrets = [], copyTo = null } =
     }
     if (existsSync(destination)) {
       throw new Error("--copy-to destination already exists; refusing to overwrite it");
+    }
+    const destinationParent = dirname(destination);
+    if (!existsSync(destinationParent) || !lstatSync(destinationParent).isDirectory()) {
+      throw new Error("--copy-to parent must already exist; no files were created");
+    }
+    const rootNames = roots.map((root) => basename(root));
+    if (new Set(rootNames).size !== rootNames.length) {
+      throw new Error("multiple source roots share a basename; refusing an ambiguous copy");
     }
   }
 
@@ -401,6 +597,11 @@ export function auditArtifactPaths(paths, { exactSecrets = [], copyTo = null } =
       `refusing partial remediation: ${binary.length} binary artifact(s) require whole-job quarantine`,
     );
   }
+  if (copyTo !== null && inspected.some((entry) => entry.remediated === null)) {
+    throw new Error(
+      "refusing remediation that cannot preserve non-secret JSON bytes or was not completely inspected",
+    );
+  }
 
   if (copyTo !== null) {
     const oneFile = roots.length === 1 && lstatSync(roots[0]).isFile();
@@ -419,20 +620,16 @@ export function auditArtifactPaths(paths, { exactSecrets = [], copyTo = null } =
     }
     let staging = null;
     try {
-      // Build beside the destination and publish with one same-filesystem
-      // rename. A write/chmod failure can leave only this private staging tree,
-      // never a destination that looks like a complete remediation copy.
+      // Build beside the destination. A write/chmod failure can leave only this
+      // private staging tree, never a destination that looks complete.
       staging = mkdtempSync(join(dirname(destination), ".ge-remediation-"));
       for (const { entry, target } of planned) {
         const stagedTarget = join(staging, relative(destination, target));
         mkdirSync(dirname(stagedTarget), { recursive: true });
-        writeFileSync(stagedTarget, entry.remediated);
+        writeArtifact(stagedTarget, entry.remediated);
         chmodSync(stagedTarget, statSync(entry.path).mode & 0o777);
       }
-      if (existsSync(destination)) {
-        throw new Error("--copy-to destination appeared during remediation; refusing overwrite");
-      }
-      renameSync(staging, destination);
+      publishRemediation(staging, destination);
       staging = null;
     } finally {
       if (staging !== null) rmSync(staging, { recursive: true, force: true });

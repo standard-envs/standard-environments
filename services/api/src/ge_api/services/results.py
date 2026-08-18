@@ -87,9 +87,9 @@ def _scrubbed(
     verbatim. That is precisely the partial-composite leak the exact-value pass
     exists to close.
 
-    Walking also stops the scrubber rewriting object *keys* and numbers, which
-    round-tripping could do and which is the class of corruption SPEC 8.4j
-    warns about from the other direction.
+    Walking preserves numbers and rewrites an object key only when that key is
+    itself credential material. Raw keys are served strings too; retaining a
+    token there would bypass the same boundary as retaining it in a value.
 
     `scrub` is required, not optional. A run with no BYO credential still needs
     the shape pass -- an agent echoing its environment leaks whatever the host
@@ -113,12 +113,19 @@ def _scrubbed(
             return scrub_keyed_value(containing_key, value)
         return scrub(value)
     if isinstance(value, dict):
-        return {
-            k: _scrubbed(
-                v, scrub, containing_key=containing_key if keyed_context else k
+        scrubbed: dict[Any, Any] = {}
+        for index, (child_key, child) in enumerate(value.items(), start=1):
+            safe_key = scrub(child_key) if isinstance(child_key, str) else child_key
+            collision = index
+            while safe_key in scrubbed:
+                safe_key = f"[redacted:credential-key-{collision}]"
+                collision += 1
+            scrubbed[safe_key] = _scrubbed(
+                child,
+                scrub,
+                containing_key=containing_key if keyed_context else child_key,
             )
-            for k, v in value.items()
-        }
+        return scrubbed
     if isinstance(value, list):
         return [_scrubbed(v, scrub, containing_key=containing_key) for v in value]
     return value
@@ -313,26 +320,61 @@ async def ingest_trial_result(
     5.3c, D14). Left `None`, it is inferred from `litellm_key` -- see
     `_credential_source`, which only ever infers toward ineligibility.
     """
-    trial_id = _uuid(trial_result.get("id"))
+    raw_trial_id = trial_result.get("id")
+    trial_id = _uuid(raw_trial_id)
     if trial_id is None:
         raise ValueError("TrialResult has no id; refusing to invent one")
+    canonical_trial_id = str(trial_id)
+    raw_trial_text = (
+        raw_trial_id if isinstance(raw_trial_id, str) else canonical_trial_id
+    )
+    if (
+        scrub(raw_trial_text) != raw_trial_text
+        or scrub(canonical_trial_id) != canonical_trial_id
+    ):
+        raise ValueError(
+            "TrialResult id contains credential material; refusing structural rewrite"
+        )
 
-    agent_info = trial_result.get("agent_info") or {}
+    # The durable digest is the task join key, so it cannot be replaced by a
+    # redaction marker without silently disconnecting the trial from its task.
+    # Validate the structural identities first, then use one scrubbed mapping as
+    # the sole source for every display/filter string written below.
+    task_digest = _digest(trial_result.get("_lock_task_digest"))
+    if task_digest is not None and scrub(task_digest) != task_digest:
+        raise ValueError(
+            "TrialResult task digest contains credential material; "
+            "refusing structural rewrite"
+        )
+    scrubbed_trial = _scrubbed(trial_result, scrub)
+    if not isinstance(scrubbed_trial, dict):
+        raise ValueError(
+            "TrialResult equals registered credential material; refusing ingest"
+        )
+
+    agent_info = scrubbed_trial.get("agent_info") or {}
+    if not isinstance(agent_info, dict):
+        agent_info = {}
     model_info = agent_info.get("model_info") or {}
-    exception_info = trial_result.get("exception_info") or {}
+    if not isinstance(model_info, dict):
+        model_info = {}
+    exception_info = scrubbed_trial.get("exception_info") or {}
+    if not isinstance(exception_info, dict):
+        exception_info = {
+            "exception_type": "[redacted:credential]"
+            if trial_result.get("exception_info")
+            else None
+        }
 
     agent_id = await _intern_agent(session, agent_info)
     model_id = await _intern_model(session, model_info)
 
     # Stored verbatim: this is Harbor's deprecated bare-hex dirhash, not a
     # digest in our sense, and pretending otherwise is what broke the join.
-    task_checksum = trial_result.get("task_checksum")
+    task_checksum = scrubbed_trial.get("task_checksum")
     if not isinstance(task_checksum, str):
         task_checksum = None
 
-    # The durable digest, from the trial's lock file. This is the whole point of
-    # content addressing: the trial names the exact bytes it ran.
-    task_digest = _digest(trial_result.get("_lock_task_digest"))
     task_id = None
     if task_digest:
         task_id = await session.scalar(
@@ -341,34 +383,34 @@ async def ingest_trial_result(
             )
         )
 
-    n_input, n_cache, n_output, cost = _token_cost_totals(trial_result)
+    n_input, n_cache, n_output, cost = _token_cost_totals(scrubbed_trial)
 
     values: dict[str, Any] = {
         "trial_id": trial_id,
         "job_id": job_id,
-        "trial_name": trial_result.get("trial_name") or str(trial_id),
-        "trial_uri": trial_result.get("trial_uri"),
+        "trial_name": scrubbed_trial.get("trial_name") or str(trial_id),
+        "trial_uri": scrubbed_trial.get("trial_uri"),
         "task_id": task_id,
-        "task_name": trial_result.get("task_name") or "unknown",
+        "task_name": scrubbed_trial.get("task_name") or "unknown",
         "task_checksum": task_checksum,
         "task_digest": task_digest,
-        "dataset_source": trial_result.get("source"),
+        "dataset_source": scrubbed_trial.get("source"),
         "agent_id": agent_id,
         "agent_name": agent_info.get("name") or "unknown",
         "agent_version": agent_info.get("version"),
         "model_id": model_id,
         "model_name": model_info.get("name"),
         "model_provider": model_info.get("provider"),
-        "verifier_environment_mode": trial_result.get("verifier_environment_mode"),
+        "verifier_environment_mode": scrubbed_trial.get("verifier_environment_mode"),
         "exception_type": exception_info.get("exception_type"),
-        "started_at": _timestamp(trial_result.get("started_at")),
-        "finished_at": _timestamp(trial_result.get("finished_at")),
+        "started_at": _timestamp(scrubbed_trial.get("started_at")),
+        "finished_at": _timestamp(scrubbed_trial.get("finished_at")),
         "n_input_tokens": n_input,
         "n_cache_tokens": n_cache,
         "n_output_tokens": n_output,
         "cost_usd": cost,
         "submitted_by": submitted_by,
-        "harbor_payload": _scrubbed(trial_result, scrub),
+        "harbor_payload": scrubbed_trial,
     }
 
     await session.execute(
@@ -377,7 +419,7 @@ async def ingest_trial_result(
         .on_conflict_do_update(index_elements=[Trial.trial_id], set_=values)
     )
 
-    n_rewards = await _ingest_rewards(session, trial_id, trial_result)
+    n_rewards = await _ingest_rewards(session, trial_id, scrubbed_trial, scrub=scrub)
 
     costed = False
     if any(v is not None for v in (n_input, n_cache, n_output, cost)):
@@ -409,7 +451,11 @@ async def ingest_trial_result(
 
 
 async def _ingest_rewards(
-    session: AsyncSession, trial_id: UUID, trial_result: dict[str, Any]
+    session: AsyncSession,
+    trial_id: UUID,
+    trial_result: dict[str, Any],
+    *,
+    scrub: Callable[[str], str] = shape_scrub,
 ) -> int:
     """Flatten `VerifierResult.rewards` into rows.
 
@@ -419,15 +465,31 @@ async def _ingest_rewards(
     """
     rewards: dict[str, float] = {}
 
-    verifier_result = trial_result.get("verifier_result") or {}
-    for dimension, value in (verifier_result.get("rewards") or {}).items():
-        rewards[dimension] = float(value)
+    def add(dimension: object, value: object) -> None:
+        safe_dimension = scrub(str(dimension))
+        if safe_dimension in rewards:
+            raise ValueError("reward dimensions collide after credential redaction")
+        rewards[safe_dimension] = float(value)
 
-    for step in trial_result.get("step_results") or []:
+    verifier_result = trial_result.get("verifier_result") or {}
+    if not isinstance(verifier_result, dict):
+        verifier_result = {}
+    for dimension, value in (verifier_result.get("rewards") or {}).items():
+        add(dimension, value)
+
+    steps = trial_result.get("step_results") or []
+    if not isinstance(steps, list):
+        steps = []
+    for step in steps:
+        if not isinstance(step, dict):
+            continue
         step_name = step.get("step_name") or "step"
-        step_rewards = (step.get("verifier_result") or {}).get("rewards") or {}
+        step_verifier = step.get("verifier_result") or {}
+        if not isinstance(step_verifier, dict):
+            continue
+        step_rewards = step_verifier.get("rewards") or {}
         for dimension, value in step_rewards.items():
-            rewards[f"{step_name}/{dimension}"] = float(value)
+            add(f"{step_name}/{dimension}", value)
 
     if not rewards:
         return 0
@@ -504,10 +566,13 @@ def _token_cost_totals(
     if isinstance(agent_result, dict):
         contexts = [agent_result]
     else:
+        steps = trial_result.get("step_results") or []
+        if not isinstance(steps, list):
+            steps = []
         contexts = [
             step["agent_result"]
-            for step in trial_result.get("step_results") or []
-            if isinstance(step.get("agent_result"), dict)
+            for step in steps
+            if isinstance(step, dict) and isinstance(step.get("agent_result"), dict)
         ]
 
     totals: dict[str, float | None] = {

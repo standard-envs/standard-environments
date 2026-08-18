@@ -40,6 +40,7 @@ from ge_api.db.tables import (
 )
 from ge_core.models.market import CredentialSource, is_delivery_eligible
 from ge_core.ports.runner import RunStatus
+from ge_core.scrubber import Scrubber
 from ge_worker.ingest import ingest_job_result, ingest_trial_result
 
 
@@ -160,6 +161,101 @@ async def test_structured_auth_material_is_scrubbed_before_the_jsonb_write(
         "[redacted:keyed-account-id]",
         {"value": "[redacted:keyed-account-id]", "attempt": 101},
     ]
+
+
+async def test_every_served_trial_string_comes_from_the_scrubbed_mapping(
+    session, users, client
+) -> None:
+    token = "opaque_promoted_secret_4f72c9a8"
+    payload = trial_result(
+        trial_name=f"trial-{token}",
+        trial_uri=f"file:///trials/{token}",
+        task_name=f"acme/{token}",
+        source=f"suite-{token}",
+        agent_info={
+            "name": f"agent-{token}",
+            "version": f"version-{token}",
+            "model_info": {
+                "name": f"model-{token}",
+                "provider": f"provider-{token}",
+            },
+        },
+        verifier_result={"rewards": {f"dimension-{token}": 1.0}},
+        verifier_environment_mode=f"mode-{token}",
+        exception_info={
+            "exception_type": f"Failure-{token}",
+            "exception_message": f"message-{token}",
+        },
+    )
+
+    await ingest_trial_result(
+        session,
+        payload,
+        submitted_by=users["contributor"],
+        scrub=Scrubber([token]),
+    )
+
+    trial = await session.get(Trial, payload["id"])
+    agent = await session.get(Agent, trial.agent_id)
+    model = await session.get(Model, trial.model_id)
+    cost = await session.get(CostAttribution, trial.trial_id)
+    reward = await session.scalar(
+        sa.select(TrialReward).where(TrialReward.trial_id == trial.trial_id)
+    )
+    stored = json.dumps(
+        {
+            "trial": {
+                column: getattr(trial, column)
+                for column in (
+                    "trial_name",
+                    "trial_uri",
+                    "task_name",
+                    "dataset_source",
+                    "agent_name",
+                    "agent_version",
+                    "model_name",
+                    "model_provider",
+                    "verifier_environment_mode",
+                    "exception_type",
+                )
+            },
+            "agent": {"name": agent.name, "version": agent.version},
+            "model": {"name": model.name, "provider": model.provider},
+            "cost_model": cost.model_name,
+            "reward_dimension": reward.dimension,
+            "payload": trial.harbor_payload,
+        },
+        default=str,
+    )
+    assert token not in stored
+    assert trial.task_digest == DIGEST
+    assert trial.exception_type is not None
+
+    headers = {"X-Dev-User": users["contributor"]}
+    listing = await client.get("/trials?failed_only=true", headers=headers)
+    detail = await client.get(f"/trials/{trial.trial_id}", headers=headers)
+    assert listing.status_code == 200
+    assert detail.status_code == 200
+    assert token not in listing.text
+    assert token not in detail.text
+
+
+@pytest.mark.parametrize(
+    ("identity", "error"),
+    [("trial_id", "id contains credential material"), ("task_digest", "task digest")],
+)
+async def test_structural_trial_identity_is_refused_instead_of_redacted(
+    session, users, identity: str, error: str
+) -> None:
+    payload = trial_result()
+    secret = str(payload["id"]) if identity == "trial_id" else DIGEST
+
+    with pytest.raises(ValueError, match=error):
+        await ingest_trial_result(session, payload, scrub=Scrubber([secret]))
+
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Trial)) == 0
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Agent)) == 0
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Model)) == 0
 
 
 async def test_rewards_are_flattened_into_queryable_rows(session, users) -> None:
