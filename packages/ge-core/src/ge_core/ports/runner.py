@@ -70,7 +70,7 @@ class JobSpec(BaseModel):
     submitted_by: str | None = None
     litellm_key: str | None = None  # per-run virtual key for attribution (D10)
     #: The reviewed per-job selectors (persisted as `job_env`). The API and
-    #: runner accept exactly `REWARDKIT_JUDGE` and `RK_MODEL`, and still reject
+    #: runner accept exactly `REWARDKIT_JUDGE` and `REWARDKIT_MODEL`, and reject
     #: token-shaped values; credentials have dedicated platform/vault layers.
     extra_env: dict[str, str] = Field(default_factory=dict)
     #: The submitter's BYO credential, resolved to environment (SPEC 5.3c,

@@ -137,7 +137,8 @@ class LocalHarborRunner:
         name and exits before task execution, without ever receiving its value.
 
         `extra_env` is the intentional selector channel persisted as `job_env`.
-        It is not merged arbitrarily: only `REWARDKIT_JUDGE` and `RK_MODEL`
+        It is not merged arbitrarily: only `REWARDKIT_JUDGE` and
+        `REWARDKIT_MODEL`
         have reviewed host-side consumers. The API checks that surface and this
         last boundary repeats it so direct `JobSpec` construction or a raw
         queue insert cannot turn PATH, loader, shell, Docker, proxy, TLS, home,

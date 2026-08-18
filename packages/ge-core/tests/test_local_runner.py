@@ -14,6 +14,7 @@ import os
 import stat
 import sys
 import textwrap
+import threading
 from pathlib import Path
 from uuid import uuid4
 
@@ -68,6 +69,53 @@ async def test_harbor_resolution_is_deferred_until_first_submit(
     handle = await _await_terminal(runner, await runner.submit(_spec()))
 
     assert handle.status is RunStatus.SUCCEEDED
+
+
+async def test_concurrent_first_submits_resolve_and_freeze_harbor_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    harbor = tmp_path / "trusted-harbor"
+    harbor.write_text("#!/bin/sh\nexit 0\n")
+    harbor.chmod(0o755)
+    runner = LocalHarborRunner(tmp_path / "runs", harbor_bin="harbor")
+    first_spec = _spec()
+    second_spec = _spec()
+
+    resolver_entered = threading.Event()
+    release_resolver = threading.Event()
+    second_submit_started = threading.Event()
+    resolved_commands: list[tuple[str, str | None]] = []
+
+    def blocking_which(command: str, *, path: str | None = None) -> str:
+        resolved_commands.append((command, path))
+        resolver_entered.set()
+        if not release_resolver.wait(timeout=5):
+            raise AssertionError("test did not release Harbor resolution")
+        return str(harbor)
+
+    original_submit_sync = runner._submit_sync
+
+    def observed_submit(spec: JobSpec):
+        if spec.job_id == second_spec.job_id:
+            second_submit_started.set()
+        return original_submit_sync(spec)
+
+    monkeypatch.setattr("ge_core.adapters.local_runner.shutil.which", blocking_which)
+    monkeypatch.setattr(runner, "_submit_sync", observed_submit)
+
+    first_task = asyncio.create_task(runner.submit(first_spec))
+    assert await asyncio.to_thread(resolver_entered.wait, 5)
+    second_task = asyncio.create_task(runner.submit(second_spec))
+    assert await asyncio.to_thread(second_submit_started.wait, 5)
+    release_resolver.set()
+
+    first, second = await asyncio.gather(first_task, second_task)
+    first = await _await_terminal(runner, first)
+    second = await _await_terminal(runner, second)
+
+    assert first.status is RunStatus.SUCCEEDED
+    assert second.status is RunStatus.SUCCEEDED
+    assert resolved_commands == [("harbor", os.environ.get("PATH", os.defpath))]
 
 
 async def test_submit_writes_a_config_harbor_can_read(tmp_path: Path) -> None:
@@ -343,13 +391,40 @@ def test_explicit_safe_job_env_still_reaches_harbor(tmp_path: Path) -> None:
         _spec(
             extra_env={
                 "REWARDKIT_JUDGE": "codex",
-                "RK_MODEL": "openai/gpt-5-mini",
+                "REWARDKIT_MODEL": "openai/gpt-5-mini",
             }
         )
     )
 
     assert env["REWARDKIT_JUDGE"] == "codex"
-    assert env["RK_MODEL"] == "openai/gpt-5-mini"
+    assert env["REWARDKIT_MODEL"] == "openai/gpt-5-mini"
+
+
+def test_allowed_model_selector_is_consumed_by_pinned_rewardkit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Exercise RewardKit's real selector lookup, not our spelling alone."""
+    from rewardkit.models import AgentJudge
+    from rewardkit.runner import _build_judge_from_toml
+
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+    child_env = runner._child_env(
+        _spec(
+            extra_env={
+                "REWARDKIT_JUDGE": "codex",
+                "REWARDKIT_MODEL": "openai/gpt-5-mini",
+            }
+        )
+    )
+
+    monkeypatch.setenv("REWARDKIT_JUDGE", child_env["REWARDKIT_JUDGE"])
+    monkeypatch.setenv("REWARDKIT_MODEL", child_env["REWARDKIT_MODEL"])
+    judge = _build_judge_from_toml(
+        {"judge": "codex", "model": "rubric/model-that-must-be-overridden"}
+    )
+
+    assert isinstance(judge, AgentJudge)
+    assert judge.model == "openai/gpt-5-mini"
 
 
 @pytest.mark.parametrize(
@@ -374,6 +449,7 @@ def test_explicit_safe_job_env_still_reaches_harbor(tmp_path: Path) -> None:
         "GITHUB_PAT",
         "NETRC",
         "HARMLESS_NAME",
+        "RK_MODEL",
     ],
 )
 def test_extra_env_refuses_every_non_selector_name(tmp_path: Path, name: str) -> None:

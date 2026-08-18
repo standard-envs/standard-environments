@@ -304,7 +304,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="NAME=VALUE",
         help=(
-            "Per-job selector, repeatable. Only REWARDKIT_JUDGE and RK_MODEL "
+            "Per-job selector, repeatable. Only REWARDKIT_JUDGE and REWARDKIT_MODEL "
             "are accepted; credentials belong in the vault."
         ),
     )
@@ -391,7 +391,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="NAME=VALUE",
         help=(
-            "Per-job selector, repeatable. Only REWARDKIT_JUDGE and RK_MODEL "
+            "Per-job selector, repeatable. Only REWARDKIT_JUDGE and REWARDKIT_MODEL "
             "are accepted; credentials belong in the vault."
         ),
     )

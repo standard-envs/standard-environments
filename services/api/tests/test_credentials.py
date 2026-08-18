@@ -1693,7 +1693,10 @@ async def test_a_legitimate_selector_still_passes_the_value_check(
         json={
             "task_id": str(task.task_id),
             "agents": ["claude-code"],
-            "env": {"REWARDKIT_JUDGE": "codex", "RK_MODEL": "openai/gpt-5-mini"},
+            "env": {
+                "REWARDKIT_JUDGE": "codex",
+                "REWARDKIT_MODEL": "openai/gpt-5-mini",
+            },
         },
         headers=as_user(users["contributor"]),
     )
@@ -1701,7 +1704,10 @@ async def test_a_legitimate_selector_still_passes_the_value_check(
     assert response.status_code == 202, response.text
     job = await session.get(JobSubmission, UUID(response.json()["job_id"]))
     assert job is not None
-    assert {row.name for row in job.env} == {"REWARDKIT_JUDGE", "RK_MODEL"}
+    assert {row.name for row in job.env} == {
+        "REWARDKIT_JUDGE",
+        "REWARDKIT_MODEL",
+    }
 
 
 async def test_the_database_check_covers_every_live_provider_variable(

@@ -16,7 +16,7 @@ credential. A value inherited by the host-side Harbor process can control its
 executable search, dynamic loader, shell, Docker daemon, proxy, trust store, or
 credential-file lookup. That cannot be secured with a list of names somebody
 remembered. The shared allowlist therefore accepts exactly `REWARDKIT_JUDGE`
-and `RK_MODEL`; the runner repeats it at the final process boundary so a raw
+and `REWARDKIT_MODEL`; the runner repeats it at the final process boundary so a raw
 INSERT cannot become host process control.
 
 The value is checked independently by shape. A token smuggled under either

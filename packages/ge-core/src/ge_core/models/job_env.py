@@ -22,6 +22,6 @@ __all__ = ["JOB_ENV_SELECTOR_NAMES"]
 JOB_ENV_SELECTOR_NAMES: frozenset[str] = frozenset(
     {
         "REWARDKIT_JUDGE",
-        "RK_MODEL",
+        "REWARDKIT_MODEL",
     }
 )
