@@ -66,7 +66,7 @@ so the frontier check sees them.
 |----|-------|--------|
 | 101 | credential vault + the user section (main user, no auth; consumed as env vars) | IN PROGRESS |
 | 015 | real run: clone a task, nop + oracle, one claude-code Sonnet 5 trial, codex judge, all on OAuth | DONE (fork `cw134-aditi-01-t015`; nop **0.0** free, oracle **1.0** on a codex OAuth judge 8/8, claude-code on **claude-sonnet-5** reward **0.0** / mean_score **0.667** 5/8, 1m38s, 0 exceptions, no USD billed. Real trajectory (ATIF-v1.7) at `.ge-data/runs/e43bef36-…/…/agent/trajectory.json`; trial row `000b47d3-08d6-4288-9c28-232065a5758c`. Re-verified against 101's vault on HEAD: the vault cannot complete an apex ladder yet — one credential per job when a trial needs two, and the Codex mapping sets `CODEX_ACCESS_TOKEN`, which makes rewardkit attempt an access-token login a ChatGPT subscription rejects. Both raised with 101, neither worked around) |
-| ui  | trajectory viewer, verifier/gate ladder, failure modes, hinting rungs | IN PROGRESS |
+| ui  | trajectory viewer, verifier/gate ladder, failure modes, hinting rungs | DONE (411 web tests, build exit 0 under pipefail; all 7 review findings fixed — incl. the gate that read `passing` on an unmeasured nop rung; provenance strip names the missing **input**, not the missing feature; badge reads "credential in artifact" because masking is render-only — see 020) |
 
 The ordering logic, so it is not re-litigated: the vault is what turns "we read a token off
 disk" into "a user has credentials", 015 is what produces a real trajectory rather than a
