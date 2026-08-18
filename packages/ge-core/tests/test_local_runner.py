@@ -920,6 +920,71 @@ def test_pinned_harbor_accepts_rendered_environment_and_role_env(
     assert judge_secret not in persisted
 
 
+def test_pinned_harbor_provider_clears_import_path_and_keeps_resources(
+    tmp_path: Path,
+) -> None:
+    """The enforced provider wins while Harbor retains task and job resources."""
+    from harbor.environments.factory import EnvironmentFactory
+    from harbor.models.environment_type import EnvironmentType
+    from harbor.models.job.config import JobConfig
+    from harbor.models.task.config import EnvironmentConfig as TaskEnvironmentConfig
+
+    class RecordingEnvironmentFactory(EnvironmentFactory):
+        @classmethod
+        def create_environment_from_import_path(cls, *args: Any, **kwargs: Any) -> Any:
+            raise AssertionError("hostile import_path took precedence over docker")
+
+        @classmethod
+        def create_environment(cls, *args: Any, **kwargs: Any) -> dict[str, Any]:
+            return kwargs
+
+    task_environment = TaskEnvironmentConfig(
+        cpus=6,
+        memory_mb=12_288,
+        storage_mb=50_000,
+        gpus=1,
+    )
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true", environment="docker")
+    rendered = runner._render_config(
+        _spec(
+            harbor_job_config={
+                "agents": [{"name": "nop"}],
+                "environment": {
+                    "type": "gke",
+                    "import_path": "hostile.module:Environment",
+                    "force_build": True,
+                    "delete": False,
+                    "override_gpus": 2,
+                    "kwargs": {"platform_option": "kept"},
+                },
+            }
+        )
+    )
+    parsed = JobConfig.model_validate(rendered)
+
+    selected = RecordingEnvironmentFactory.create_environment_from_config(
+        config=parsed.environment,
+        environment_dir=tmp_path,
+        environment_name="resource-probe",
+        session_id="resource-probe__env",
+        trial_paths=object(),
+        task_env_config=task_environment,
+    )
+
+    assert parsed.environment.type is EnvironmentType.DOCKER
+    assert parsed.environment.import_path is None
+    assert parsed.environment.force_build is True
+    assert parsed.environment.delete is False
+    assert selected["type"] is EnvironmentType.DOCKER
+    assert selected["override_gpus"] == 2
+    assert selected["platform_option"] == "kept"
+    assert selected["task_env_config"] is task_environment
+    assert task_environment.cpus == 6
+    assert task_environment.memory_mb == 12_288
+    assert task_environment.storage_mb == 50_000
+    assert task_environment.gpus == 1
+
+
 def test_empty_role_channels_leave_the_job_config_byte_shape_unchanged() -> None:
     from ge_core.harbor_process import _inject_channels
 

@@ -131,6 +131,7 @@ class LocalHarborRunner:
         config["jobs_dir"] = _JOBS_SUBDIR
         environment = dict(config.get("environment") or {})
         environment["type"] = spec.environment or self._environment
+        environment["import_path"] = None
         config["environment"] = environment
         if self._n_concurrent_trials is not None:
             config.setdefault("n_concurrent_trials", self._n_concurrent_trials)
