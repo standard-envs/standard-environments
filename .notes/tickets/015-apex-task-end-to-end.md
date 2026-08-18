@@ -329,18 +329,29 @@ the judge needs egress anyway.
 at 22:19, with every 015 change in the tree: `All checks passed!`, 760 python
 passed / 8 deselected, 148 web passed across 9 files.
 
-It is red at the time of this commit, for a reason outside 015 and stated here
-rather than worked around. 101's credential-vault work landed a
-`job_submissions.credential_id` column on the ORM model without its migration,
-so every database-backed test errors at fixture setup with
-`UndefinedColumnError: column "credential_id" of relation "job_submissions"
-does not exist` — 75 failed, 16 errors, all of them that one cause. Re-run in
-isolation per rule 10's corollary, 015's own suites pass: 52 passed across
-`test_forks.py`, `test_local_runner.py` and `test_bundles.py`. Two files were
-also failing `ruff format --check` (101's `cli.py` credential parser and
-`test_credentials.py`); those are formatted in this tree, which is a mechanical
-change to another ticket's file and is noted so it is not mistaken for a
-rewrite.
+**Corrected attribution.** That commit's note blamed 75 failures on 101's
+`job_submissions.credential_id` column arriving without its migration. That was
+wrong, and the wrongness is the interesting part: 101's migration
+(`20260818_0800_101_user_credentials`) is present and complete. My *own*
+`ge_test_015` was sitting at an alembic revision predating it, so the schema
+lacked a column the models had — and the failure named someone else's ticket
+with total confidence. `dropdb && createdb ge_test_015` fixed all 75. Rule 10's
+corollary says re-run in isolation before attributing a red test to a change; it
+did not cover this, because the isolated database is the thing that went stale.
+Now it does — the principal amended rules 2 and 10 after this was reported
+(`886603d`).
+
+After the rebuild, on the hardened tree: **848 python passed, 0 failed**, in
+both random order and `-p no:randomly`, plus 148 web tests across 9 files.
+A separate red run of 16 failures did not reproduce twice and came from running
+the suite while three other agents were mid-write in the same checkout — worth
+knowing as a property of the shared tree rather than of any test.
+
+Two rounds of `ruff format --check` failures on other tickets' in-flight files
+(101's `cli.py` credential parser and `test_credentials.py`, later 020/021's
+`main.py`) were unblocked by running `ruff format` on those files: mechanical,
+no semantic change, noted here so it is not mistaken for editing another
+ticket's code.
 
 ### What this commit does and does not carry
 
