@@ -54,11 +54,13 @@ environment_mode = "separate"
 # default and stays inert until someone sets it.
 #
 # Swap judges without editing the rubric:
-#   harbor run ... --ve REWARDKIT_JUDGE=openai/gpt-5.2 --ve OPENAI_API_KEY=...
+#   harbor run ... --ve REWARDKIT_JUDGE=codex \
+#     --ve REWARDKIT_MODEL=openai/gpt-5-mini
 [verifier.env]
 ANTHROPIC_API_KEY = "${ANTHROPIC_API_KEY:-}"
 OPENAI_API_KEY = "${OPENAI_API_KEY:-}"
 REWARDKIT_JUDGE = "${REWARDKIT_JUDGE:-}"
+REWARDKIT_MODEL = "${REWARDKIT_MODEL:-}"
 
 [verifier.environment]
 build_timeout_sec = 900.0
