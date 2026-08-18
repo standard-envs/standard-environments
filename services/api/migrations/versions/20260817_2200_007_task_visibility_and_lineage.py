@@ -51,15 +51,17 @@ purpose. `forked_from_digest IS NULL OR visibility = 'private'` would constrain
 the row forever instead of the insert, and the first contributor to legitimately
 share their fork would hit an IntegrityError with no way forward.
 
-**The backfill, and the one place ticket 007's text is superseded.** The ticket
-says to set the imported corpus to `benchmark`. R1's recorded consequence says
-"the 294 pre-existing rows backfill to private", and R1 is authoritative over
-ticket text (CLAUDE.md). Those rows are set to `private` explicitly rather than
-left to the column default, so the value is a decision in the migration history
-rather than an accident of DDL ordering. Nothing is lost by it: R26 deletes
-these rows and ticket 006 re-ingests 480 clean ones, and every one of those will
-land `benchmark` through the trigger above -- so R25's browsable corpus arrives
-one ticket later, by construction rather than by backfill. The `WHERE
+**The backfill.** Imported corpus rows are set to `benchmark`, matching what the
+trigger derives for the same provenance on INSERT -- one rule at both entry
+points rather than two that disagree for a release.
+
+R1 originally read "the 294 pre-existing rows backfill to private", and an
+earlier version of this migration did that. The principal then scoped R1: it
+governs *user-authored* content and only once user identity exists, which is P4.
+Before accounts there is no owner to be private from, so everything now is
+public and R25 governs this population (SPEC 11 R1/R25, amended). Set explicitly
+rather than left to the column default, so the value is a decision in the
+migration history rather than an accident of DDL ordering. The `WHERE
 provenance = 'benchmark_reference'` guard costs nothing and makes the statement
 correct on a database that is not this one, where a contributor's genuine draft
 might be sitting in the same table.
@@ -190,7 +192,7 @@ def upgrade() -> None:
     # The backfill. Explicit rather than default-driven, and guarded on
     # provenance so it stays correct on a database holding real drafts.
     op.execute(
-        "UPDATE tasks SET visibility = 'private' "
+        "UPDATE tasks SET visibility = 'benchmark' "
         "WHERE provenance = 'benchmark_reference';"
     )
 

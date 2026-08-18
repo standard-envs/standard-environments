@@ -359,17 +359,35 @@ async def ingest_bundle(
     storage: ObjectStorage,
     principal: Principal,
     source_dir: Path,
+    *,
+    layered: bool = False,
 ) -> IngestResult:
     """Store a bundle and index one row per version.
 
     Identity is Harbor's content digest; the archive digest is only an address.
     See the module docstring for why conflating them breaks trial resolution.
+
+    `layered` selects per-file content-addressed storage (SPEC 12, D23) instead
+    of one tarball per task. On the apex corpus that is 169.5 GB of logical
+    content in 11.32 GB of store -- 15x -- because effectively every byte of a
+    task bundle is world content it shares with hundreds of other tasks.
+
+    It is a flag rather than the default because the two paths address different
+    things: `put_dir` returns the digest of a tarball, `put_dir_layered` the
+    digest of a manifest. Both are valid values for `archive_digest`, which is
+    documented as an address rather than an identity, but a store holding a mix
+    can only be read by something that knows which is which -- so the choice
+    belongs to the caller that also owns the store.
     """
     metadata = parse_bundle(source_dir)
     digest = harbor_content_digest(source_dir)
 
     # Deterministic re-pack, so identical content lands on one blob.
-    stored = await storage.put_dir(source_dir)
+    stored = (
+        await storage.put_dir_layered(source_dir)
+        if layered
+        else await storage.put_dir(source_dir)
+    )
 
     existing = await session.scalar(sa.select(Task).where(Task.digest == digest))
     if existing is not None:
