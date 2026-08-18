@@ -104,7 +104,87 @@ export const trialReviewLayout: LayoutConfig = {
   },
 };
 
+
+/**
+ * The diagnostics surface (SPEC §8.4a — benchmarks as the teaching surface).
+ *
+ * Trajectory on the left, the three diagnostic instruments tabbed on the
+ * right. They are tabbed rather than stacked because they answer escalating
+ * questions — what scored, why it failed, how hard the task is — and a reader
+ * arrives wanting the first.
+ *
+ * Note what this is not: a bespoke page. It is four modules and a JSON object,
+ * exactly like the workbench and trial review above it.
+ */
+export const diagnosticsLayout: LayoutConfig = {
+  id: "bench.diagnostics",
+  name: "Trajectory and diagnostics",
+  slots: {
+    trajectory: {
+      presentation: "stack",
+      instances: [
+        {
+          instanceId: "dx-trajectory",
+          moduleId: "trajectory-viewer",
+          config: {
+            showScene: false,
+            showMinimap: true,
+            expandResults: false,
+            showCost: true,
+            density: "comfortable",
+          },
+        },
+      ],
+    },
+    diagnostics: {
+      presentation: "tabs",
+      instances: [
+        {
+          instanceId: "dx-verifier",
+          moduleId: "verifier-panel",
+          config: { showGate: true, collapsePassing: true, showReasoning: true },
+        },
+        {
+          instanceId: "dx-failures",
+          moduleId: "failure-modes",
+          config: { showMatrix: true, showTaxonomy: true, showPending: true },
+        },
+        {
+          instanceId: "dx-hints",
+          moduleId: "hint-ladder",
+          config: { showScalars: true, showRuns: true, showProvenance: true },
+        },
+      ],
+    },
+  },
+};
+
+/**
+ * User settings (SPEC §8.4j). One slot, one module, and that is not a sign the
+ * layout is pointless -- it is what makes the settings page the same kind of
+ * thing as the workbench. A second section (notifications, defaults, spend
+ * ceilings) is an entry in this array rather than a rewrite of the page.
+ */
+export const settingsLayout: LayoutConfig = {
+  id: "settings.default",
+  name: "User settings",
+  slots: {
+    main: {
+      presentation: "stack",
+      instances: [
+        {
+          instanceId: "settings-credentials",
+          moduleId: "credential-vault",
+          config: { showTierNotice: true, allowAdd: true, allowRevoke: true },
+        },
+      ],
+    },
+  },
+};
+
 export const LAYOUTS: Readonly<Record<string, LayoutConfig>> = {
   [workbenchLayout.id]: workbenchLayout,
   [trialReviewLayout.id]: trialReviewLayout,
+  [diagnosticsLayout.id]: diagnosticsLayout,
+  [settingsLayout.id]: settingsLayout,
 };

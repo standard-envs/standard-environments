@@ -31,6 +31,15 @@ export const NAV: readonly NavItem[] = [
   },
   { href: "/bench", label: "Bench", visible: always },
   { href: "/registry", label: "Registry", visible: always },
+  {
+    href: "/settings",
+    label: "Settings",
+    // Visible to every identity, including `lab`. A credential belongs to the
+    // person who registered it and the server scopes every operation to the
+    // caller, so there is no role for whom this page is meaningless -- and a
+    // lab user who cannot store their own key is a bug, not a policy.
+    visible: always,
+  },
 ];
 
 export function visibleNav(

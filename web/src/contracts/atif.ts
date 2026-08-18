@@ -1,0 +1,272 @@
+/**
+ * ATIF-v1.7 — the Agent Trajectory Interchange Format (SPEC §8.4i, D21).
+ *
+ * Typed from real artifacts, not from the RFC prose, because the two agents
+ * we have real runs for disagree inside the format's latitude and a viewer
+ * that assumes either one breaks on the other:
+ *
+ *   • `observation` is a structured object from codex 0.147.0 and a JSON
+ *     *string* from claude-code 2.1.234. Both parse; only one is an object.
+ *   • per-step `metrics.cost_usd` is present on codex and absent on
+ *     claude-code, which reports cost only in `final_metrics`.
+ *   • `source: "system"` appears in codex trajectories and never in
+ *     claude-code's.
+ *   • `message` is a plain string in every real trajectory we hold — SPEC
+ *     §8.4i calls this "the common case", so it is typed as the required
+ *     shape and structured payloads arrive as an enrichment via `tool_calls`.
+ *
+ * Everything optional here is optional because some real agent omitted it.
+ * Nothing is optional defensively.
+ */
+
+/** Who produced a step. `system`/`user` set the scene; `agent` is the run. */
+export type AtifSource = "system" | "user" | "agent";
+
+export interface AtifToolCall {
+  readonly tool_call_id: string;
+  readonly function_name: string;
+  /** Already-parsed arguments. Shapes are per-tool and never uniform. */
+  readonly arguments?: Readonly<Record<string, unknown>>;
+  readonly extra?: Readonly<Record<string, unknown>> | null;
+}
+
+/** One tool result, keyed back to the call that produced it. */
+export interface AtifObservationResult {
+  readonly source_call_id: string;
+  readonly content: string;
+}
+
+/**
+ * Codex writes this object; claude-code writes the same object JSON-encoded
+ * into a string. `parseObservation` in `lib/atif.ts` normalises both.
+ */
+export type AtifObservation =
+  | { readonly results?: readonly AtifObservationResult[] }
+  | string
+  | null;
+
+export interface AtifStepMetrics {
+  readonly prompt_tokens?: number | null;
+  readonly completion_tokens?: number | null;
+  readonly cached_tokens?: number | null;
+  readonly cost_usd?: number | null;
+  readonly extra?: Readonly<Record<string, unknown>> | null;
+}
+
+export interface AtifStep {
+  /** Monotonic within a trajectory. The dedupe/resume key for live tailing. */
+  readonly step_id: number;
+  readonly source: AtifSource;
+  /** ISO-8601, UTC. Absent on some steps of a trajectory still being written. */
+  readonly timestamp?: string | null;
+  readonly message?: string | null;
+  readonly model_name?: string | null;
+  readonly llm_call_count?: number | null;
+  readonly tool_calls?: readonly AtifToolCall[] | null;
+  readonly observation?: AtifObservation;
+  readonly metrics?: AtifStepMetrics | null;
+  readonly extra?: Readonly<Record<string, unknown>> | null;
+}
+
+export interface AtifAgent {
+  readonly name: string;
+  readonly version?: string | null;
+  readonly model_name?: string | null;
+  readonly extra?: Readonly<Record<string, unknown>> | null;
+}
+
+export interface AtifFinalMetrics {
+  readonly total_prompt_tokens?: number | null;
+  readonly total_completion_tokens?: number | null;
+  readonly total_cached_tokens?: number | null;
+  readonly total_cost_usd?: number | null;
+  readonly total_steps?: number | null;
+  readonly extra?: Readonly<Record<string, unknown>> | null;
+}
+
+export interface AtifTrajectory {
+  readonly schema_version: string;
+  readonly session_id?: string | null;
+  readonly agent: AtifAgent;
+  readonly steps: readonly AtifStep[];
+  /** Absent while a trial is still running — its presence *is* completion. */
+  readonly final_metrics?: AtifFinalMetrics | null;
+}
+
+/* ── verifier artifacts (rewardkit) ───────────────────────────────────── */
+
+/**
+ * One criterion's outcome from `reward-details.json`.
+ *
+ * `value` is the numeric score, `raw` the judge's literal answer ("yes"/"no").
+ * Keeping both is not redundancy — a judge that answered "no" for a criterion
+ * scoring 1.0 is a calibration bug, and collapsing them hides it.
+ */
+export interface RewardCriterion {
+  readonly id: string;
+  readonly name: string;
+  readonly value: number;
+  readonly raw?: string | number | null;
+  readonly weight: number;
+  readonly description?: string | null;
+  readonly reasoning?: string | null;
+}
+
+export interface RewardJudge {
+  readonly agent?: string | null;
+  readonly model?: string | null;
+  readonly timeout?: number | null;
+  readonly mode?: string | null;
+  readonly isolated?: boolean | null;
+  readonly mcp_servers?: readonly unknown[] | null;
+}
+
+/** One named reward dimension — a `tests/` subdirectory, per SPEC §5.2. */
+export interface RewardDimension {
+  readonly score: number;
+  readonly criteria?: readonly RewardCriterion[] | null;
+  /** `agent` | `llm` | a programmatic kind. Drives how provenance renders. */
+  readonly kind?: string | null;
+  readonly judge?: RewardJudge | null;
+  readonly judge_output?: string | null;
+}
+
+/** `reward-details.json` — dimension name → its resolved detail. */
+export type RewardDetails = Readonly<Record<string, RewardDimension>>;
+
+/** `reward.json` — every dimension plus the aggregate under `reward`. */
+export type RewardSummary = Readonly<Record<string, number>>;
+
+/* ── the vendored record (see scripts/extract-trials.mjs) ─────────────── */
+
+export interface RealTrialRecord {
+  readonly id: string;
+  readonly trialName: string;
+  readonly taskName: string | null;
+  readonly taskChecksum: string | null;
+  readonly jobName: string;
+  readonly startedAt: string | null;
+  readonly finishedAt: string | null;
+  readonly exceptionType: string | null;
+  readonly trajectory: AtifTrajectory;
+  readonly reward: RewardSummary | null;
+  readonly rewardDetails: RewardDetails | null;
+}
+
+/** The bundled index. Small enough to ship; records are fetched on demand. */
+export interface RealTrialIndexEntry {
+  readonly id: string;
+  readonly trialName: string;
+  readonly taskName: string | null;
+  readonly jobName: string;
+  readonly agent: string;
+  readonly agentVersion: string | null;
+  readonly model: string | null;
+  readonly schemaVersion: string | null;
+  readonly stepCount: number;
+  readonly toolCallCount: number;
+  readonly startedAt: string | null;
+  readonly finishedAt: string | null;
+  readonly exceptionType: string | null;
+  readonly reward: number | null;
+  readonly dimensions: Readonly<Record<string, number>>;
+  readonly costUsd: number | null;
+  readonly bytes: number;
+  readonly sha256: string;
+}
+
+/* ── the validity gate (SPEC §3.4, services/api ValidityGateRead) ─────── */
+
+/**
+ * Mirrors the server enum verbatim. SPEC's own note on it is the reason this
+ * is not re-derived in the client: "deriving it three times is how three
+ * surfaces end up disagreeing about whether a void trial is a zero".
+ */
+export type GateOutcome =
+  | "void"
+  | "not_run"
+  | "nop_positive"
+  | "oracle_below_one"
+  | "checks_failed"
+  | "passing";
+
+/** Why the gate produced no trial at all. Harness-attributable, per §8.4d. */
+export type GateError =
+  | "reward_file_missing"
+  | "image_unresolvable"
+  | "verifier_failed"
+  | "artifact_missing"
+  | "judge_unavailable"
+  | "timeout"
+  | "container_crashed"
+  | "credentials_failed"
+  | "harness_error";
+
+/**
+ * `null` on a reward means the rung has not run, which is not the same as
+ * having run and scored zero. Rendering NULL as 0.0 is the specific bug the
+ * server's own docstring warns clients against.
+ */
+export interface GateResult {
+  readonly taskId: string;
+  readonly digest: string;
+  readonly nopReward: number | null;
+  readonly oracleReward: number | null;
+  readonly nopExceptions: number | null;
+  readonly oracleExceptions: number | null;
+  readonly canaryPresent: boolean;
+  readonly schemaValid: boolean;
+  readonly qualityCheckPassed: boolean;
+  readonly qualityCheckNotes: string | null;
+  readonly gateError: GateError | null;
+  readonly gateErrorDetail: string | null;
+  readonly checkedAt: string | null;
+  readonly outcome: GateOutcome;
+  readonly passed: boolean;
+}
+
+/* ── host-supplied envelopes (see src/modules/types.ts ResourceMap) ────── */
+
+/** One trial's verifier output, exactly as the two files carry it. */
+export interface VerifierArtifacts {
+  readonly trialId: string;
+  readonly reward: RewardSummary | null;
+  readonly rewardDetails: RewardDetails | null;
+  /** Harbor exception type when the trial raised. Void iff reward is null. */
+  readonly exceptionType: string | null;
+}
+
+/** One nop or oracle run of a task — the gate ladder's raw evidence. */
+export interface GateRun {
+  readonly rung: "nop" | "oracle";
+  readonly reward: number | null;
+  readonly exceptionType: string | null;
+  readonly startedAt: string;
+  readonly finishedAt: string | null;
+}
+
+export interface GateEvidence {
+  readonly taskName: string;
+  readonly runs: readonly GateRun[];
+}
+
+/**
+ * Every graded trial of one task, across agents.
+ *
+ * Failure-mode analysis and the hint ladder both need the *spread*, not a
+ * single run — SPEC §8.4d: "this is why failure-mode analysis runs over a
+ * job (many trials, ideally several models) rather than a single run".
+ */
+export interface GradedTrial {
+  readonly trialId: string;
+  readonly agent: string;
+  readonly model: string | null;
+  readonly reward: RewardSummary | null;
+  readonly rewardDetails: RewardDetails | null;
+  readonly exceptionType: string | null;
+}
+
+export interface TaskTrials {
+  readonly taskName: string;
+  readonly trials: readonly GradedTrial[];
+}

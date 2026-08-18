@@ -1,0 +1,173 @@
+{
+  "extractedAt": "2026-08-18T02:07:13.063Z",
+  "source": "trials + validity_gate_results",
+  "gateRowsTotal": 484,
+  "gateRowsNotRun": 481,
+  "tasks": [
+    {
+      "taskName": "apex-agents/world246-es-02",
+      "runs": [
+        {
+          "rung": "oracle",
+          "reward": null,
+          "exceptionType": "RewardFileNotFoundError",
+          "startedAt": "2026-08-17 20:24:34.714713-04",
+          "finishedAt": "2026-08-17 20:25:39.094813-04"
+        },
+        {
+          "rung": "oracle",
+          "reward": 1,
+          "exceptionType": null,
+          "startedAt": "2026-08-17 20:32:34.915632-04",
+          "finishedAt": "2026-08-17 20:34:11.375959-04"
+        }
+      ]
+    },
+    {
+      "taskName": "apex-agents/world425-jcf-01",
+      "runs": [
+        {
+          "rung": "oracle",
+          "reward": 1,
+          "exceptionType": null,
+          "startedAt": "2026-08-17 16:32:48.334013-04",
+          "finishedAt": "2026-08-17 16:34:08.139884-04"
+        }
+      ]
+    },
+    {
+      "taskName": "apex-agents/world425-jrf-01",
+      "runs": [
+        {
+          "rung": "nop",
+          "reward": 0,
+          "exceptionType": null,
+          "startedAt": "2026-08-17 14:57:36.135567-04",
+          "finishedAt": "2026-08-17 14:57:48.810824-04"
+        },
+        {
+          "rung": "nop",
+          "reward": 0,
+          "exceptionType": null,
+          "startedAt": "2026-08-17 15:19:11.936203-04",
+          "finishedAt": "2026-08-17 15:19:37.448204-04"
+        },
+        {
+          "rung": "oracle",
+          "reward": 1,
+          "exceptionType": null,
+          "startedAt": "2026-08-17 14:47:48.616166-04",
+          "finishedAt": "2026-08-17 14:48:35.207493-04"
+        },
+        {
+          "rung": "oracle",
+          "reward": 1,
+          "exceptionType": null,
+          "startedAt": "2026-08-17 14:52:27.927914-04",
+          "finishedAt": "2026-08-17 14:53:11.794557-04"
+        },
+        {
+          "rung": "oracle",
+          "reward": null,
+          "exceptionType": "RewardFileNotFoundError",
+          "startedAt": "2026-08-17 15:16:43.118003-04",
+          "finishedAt": "2026-08-17 15:17:08.77151-04"
+        },
+        {
+          "rung": "oracle",
+          "reward": 1,
+          "exceptionType": null,
+          "startedAt": "2026-08-17 15:17:58.832722-04",
+          "finishedAt": "2026-08-17 15:19:00.253572-04"
+        }
+      ]
+    },
+    {
+      "taskName": "ge/gate-probe",
+      "runs": [
+        {
+          "rung": "nop",
+          "reward": 0,
+          "exceptionType": null,
+          "startedAt": "2026-08-17 20:51:23.390064-04",
+          "finishedAt": "2026-08-17 20:51:42.543548-04"
+        },
+        {
+          "rung": "nop",
+          "reward": 0,
+          "exceptionType": null,
+          "startedAt": "2026-08-17 20:52:09.18326-04",
+          "finishedAt": "2026-08-17 20:52:21.828735-04"
+        },
+        {
+          "rung": "nop",
+          "reward": 0,
+          "exceptionType": null,
+          "startedAt": "2026-08-17 21:06:28.850839-04",
+          "finishedAt": "2026-08-17 21:06:47.058028-04"
+        },
+        {
+          "rung": "nop",
+          "reward": 0,
+          "exceptionType": null,
+          "startedAt": "2026-08-17 22:00:46.208682-04",
+          "finishedAt": "2026-08-17 22:00:58.617483-04"
+        },
+        {
+          "rung": "nop",
+          "reward": 0,
+          "exceptionType": null,
+          "startedAt": "2026-08-17 22:02:32.955348-04",
+          "finishedAt": "2026-08-17 22:02:45.419241-04"
+        },
+        {
+          "rung": "nop",
+          "reward": 0,
+          "exceptionType": null,
+          "startedAt": "2026-08-17 22:03:01.016219-04",
+          "finishedAt": "2026-08-17 22:03:13.4178-04"
+        },
+        {
+          "rung": "nop",
+          "reward": 0,
+          "exceptionType": null,
+          "startedAt": "2026-08-17 22:03:49.095453-04",
+          "finishedAt": "2026-08-17 22:04:01.557204-04"
+        },
+        {
+          "rung": "oracle",
+          "reward": 1,
+          "exceptionType": null,
+          "startedAt": "2026-08-17 20:51:23.453771-04",
+          "finishedAt": "2026-08-17 20:51:43.068309-04"
+        },
+        {
+          "rung": "oracle",
+          "reward": 1,
+          "exceptionType": null,
+          "startedAt": "2026-08-17 20:52:09.238203-04",
+          "finishedAt": "2026-08-17 20:52:22.352796-04"
+        },
+        {
+          "rung": "oracle",
+          "reward": 1,
+          "exceptionType": null,
+          "startedAt": "2026-08-17 21:06:50.921219-04",
+          "finishedAt": "2026-08-17 21:07:03.479438-04"
+        }
+      ]
+    },
+    {
+      "taskName": "ge/nop-positive",
+      "runs": [
+        {
+          "rung": "nop",
+          "reward": 1,
+          "exceptionType": null,
+          "startedAt": "2026-08-17 21:06:28.850829-04",
+          "finishedAt": "2026-08-17 21:06:47.243724-04"
+        }
+      ]
+    }
+  ]
+}

@@ -15,10 +15,15 @@
 
 import { lazy, type ComponentType } from "react";
 
+import { credentialVaultManifest } from "./credential-vault/manifest";
 import { criteriaListManifest } from "./criteria-list/manifest";
+import { failureModesManifest } from "./failure-modes/manifest";
 import { gradePanelManifest } from "./grade-panel/manifest";
+import { hintLadderManifest } from "./hint-ladder/manifest";
 import { instructionEditorManifest } from "./instruction-editor/manifest";
+import { trajectoryViewerManifest } from "./trajectory-viewer/manifest";
 import { transcriptViewerManifest } from "./transcript-viewer/manifest";
+import { verifierPanelManifest } from "./verifier-panel/manifest";
 import { erase, type AnyModuleManifest, type ErasedModuleProps } from "./types";
 
 const MODULES: readonly AnyModuleManifest[] = [
@@ -26,6 +31,18 @@ const MODULES: readonly AnyModuleManifest[] = [
   criteriaListManifest,
   transcriptViewerManifest,
   gradePanelManifest,
+  // The diagnostics modules (SPEC §8.4d, §8.4e, §8.4i). Added alongside the
+  // originals rather than replacing them: `transcript-viewer` renders the
+  // `Transcript` contract and `trajectory-viewer` renders raw ATIF, so every
+  // existing layout keeps working unchanged.
+  trajectoryViewerManifest,
+  verifierPanelManifest,
+  failureModesManifest,
+  hintLadderManifest,
+  // The credential vault (SPEC §5.3c, §8.4j). A settings surface built out of
+  // the same registry as the workbench, which is what stops "user settings"
+  // becoming the one page with its own bespoke rendering path.
+  credentialVaultManifest,
 ].map(erase);
 
 export const MODULE_REGISTRY: Readonly<Record<string, AnyModuleManifest>> =

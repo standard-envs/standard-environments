@@ -30,11 +30,17 @@
 import type { ComponentType } from "react";
 import type { z } from "zod";
 import type {
+  AtifTrajectory,
+  Credential,
+  CredentialDraft,
   CriteriaSet,
+  GateEvidence,
   GradeReport,
   Task,
+  TaskTrials,
   Transcript,
   TrialSummary,
+  VerifierArtifacts,
 } from "@/contracts";
 
 /* ─────────────────────────────────────────────────────────────────────────
@@ -55,6 +61,29 @@ export interface ResourceMap {
   transcript: Transcript;
   grade: GradeReport;
   trials: readonly TrialSummary[];
+
+  /* ── the diagnostics surfaces (SPEC §8.4d, §8.4e, §8.4i) ──────────────
+     Five keys rather than one `diagnostics` blob, because they have
+     genuinely different scopes and a module should declare which it needs.
+     `trajectory` and `verifier` are about ONE trial; `gateEvidence` and
+     `taskTrials` are about the task across trials, which is exactly the
+     input a per-trajectory grader does not get (§8.4d "Build note"). A
+     module asking for one must not silently receive the other. */
+
+  /** One trial's ATIF document, as written. Derivation lives in `lib/atif`. */
+  trajectory: AtifTrajectory;
+  /** One trial's `reward.json` + `reward-details.json`. */
+  verifier: VerifierArtifacts;
+  /** A task's nop/oracle runs — the validity gate's raw evidence. */
+  gateEvidence: GateEvidence;
+  /** Every graded trial of a task, across agents. The cross-model spread. */
+  taskTrials: TaskTrials;
+
+  /** The caller's own stored credentials (SPEC §5.3c, §8.4j — the vault).
+   *  Metadata only: `Credential` has no secret field and the server has no
+   *  endpoint that would populate one, so a module cannot render a token even
+   *  by mistake. */
+  credentials: readonly Credential[];
 }
 
 export type ResourceKey = keyof ResourceMap;
@@ -86,6 +115,8 @@ export interface ActionMap {
   "criteria.setStatement": (criterionId: string, statement: string) => Promise<void>;
   "criteria.remove": (criterionId: string) => Promise<void>;
   "grade.setGroundTruth": (criterionId: string, score: number) => Promise<void>;
+  "credentials.add": (draft: CredentialDraft) => Promise<void>;
+  "credentials.revoke": (credentialId: string) => Promise<void>;
   "ui.openTrial": (trialId: string) => void;
   "ui.openCriterion": (criterionId: string) => void;
 }
@@ -118,6 +149,21 @@ export const ACTION_CAPABILITY: Readonly<
   "criteria.setStatement": "canWrite",
   "criteria.remove": "canWrite",
   "grade.setGroundTruth": "canReview",
+  /**
+   * Credentials are ungated here **on purpose**, and the reason is worth
+   * stating because `null` otherwise reads as an oversight.
+   *
+   * `canWrite` answers "may this viewer edit the task in front of them",
+   * which is a question about the task's owner. A credential has no owner but
+   * the caller: the server scopes every credential operation to the
+   * authenticated principal and refuses even an admin reaching for someone
+   * else's, so role is not the boundary — identity is. Gating on `canWrite`
+   * would make a `lab` user unable to store their own key while changing
+   * nothing about what anyone can reach, which is a worse UI and the same
+   * security.
+   */
+  "credentials.add": null,
+  "credentials.revoke": null,
   "ui.openTrial": null,
   "ui.openCriterion": null,
 };

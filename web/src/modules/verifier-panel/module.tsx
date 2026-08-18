@@ -1,0 +1,279 @@
+"use client";
+
+/**
+ * The verifier panel (SPEC §5.2, §3.4, §8.4i phase 2).
+ *
+ * Two things stacked, in the order a reader needs them:
+ *
+ *   1. **The gate ladder.** Whether this task is gradeable at all. It comes
+ *      first because a score below an unproven oracle is not interpretable —
+ *      SPEC §8.4e is explicit that nothing above that rung can be read.
+ *   2. **The verdict.** Per-criterion outcomes with the judge's reasoning,
+ *      which is the part §8.4a says "people most need to see and least
+ *      expect": a rubric rendered as the reward dimensions it actually is.
+ */
+
+import { useState } from "react";
+
+import { Chip, Glyph } from "@/components/ui/chip";
+import {
+  deriveGateFromTrials,
+  deriveVerdict,
+  GATE_OUTCOME_TONE,
+  type DerivedCriterion,
+  type DerivedDimension,
+  type GateRung,
+} from "@/lib/verifier";
+import { cn } from "@/lib/utils";
+
+import type { ModuleProps } from "../types";
+import type { VerifierPanelConfig } from "./manifest";
+
+type Props = ModuleProps<VerifierPanelConfig, "verifier" | "gateEvidence", never>;
+
+export default function VerifierPanel({ config, data }: Props) {
+  const verdict = deriveVerdict(data.verifier.reward, data.verifier.rewardDetails);
+  const gate = deriveGateFromTrials(data.gateEvidence.taskName, data.gateEvidence.runs);
+  const voided = data.verifier.reward === null && data.verifier.exceptionType !== null;
+
+  return (
+    <div>
+      {/* The headline. A void trial gets a dash, never a zero (SPEC R9). */}
+      <header className="flex items-start gap-4 border-b border-border-soft px-3.5 py-3.5">
+        <div>
+          {/* Named, because "—" and "1.00" are otherwise indistinguishable from
+              the rung scores below them to a screen reader and to a test. */}
+          <div
+            aria-label="trial reward"
+            className={cn(
+              "font-mono text-[32px] font-semibold leading-none tracking-[-0.02em]",
+              voided && "text-faint",
+            )}
+          >
+            {voided || verdict.reward === null ? "—" : verdict.reward.toFixed(2)}
+          </div>
+          <div className="mt-2.5 h-[3px] w-[150px] overflow-hidden rounded-[3px] bg-elev2">
+            <i
+              className={cn(
+                "block h-full transition-[width] duration-500 ease-out",
+                verdict.reward !== null && verdict.reward > 0 ? "bg-accent" : "bg-elev2",
+              )}
+              style={{ width: `${(verdict.reward ?? 0) * 100}%` }}
+            />
+          </div>
+        </div>
+
+        <div className="min-w-0 flex-1 font-mono text-[11.5px] leading-[1.7] text-faint">
+          {voided ? (
+            <span className="text-warn">
+              void — {data.verifier.exceptionType} raised before a reward file was written.
+              <br />
+              Not a score. Excluded from metrics (§8.4d).
+            </span>
+          ) : verdict.hasDetails ? (
+            <>
+              {verdict.passedCount} of {verdict.criteriaCount} criteria
+              <br />
+              {verdict.dimensions.length} reward dimension
+              {verdict.dimensions.length === 1 ? "" : "s"}
+            </>
+          ) : (
+            <>reward.json only — no per-criterion detail was written</>
+          )}
+        </div>
+      </header>
+
+      {config.showGate ? (
+        <section className="border-b border-border-soft px-3.5 py-3">
+          <div className="flex items-center gap-2">
+            <h3 className="section-label">validity gate</h3>
+            <Chip tone={GATE_OUTCOME_TONE[gate.outcome]}>{gate.outcome.replace(/_/g, " ")}</Chip>
+          </div>
+
+          <ol className="mt-2.5">
+            {gate.rungs.map((rung) => (
+              <Rung key={rung.id} rung={rung} />
+            ))}
+          </ol>
+
+          <p className="mt-2.5 text-[12px] leading-relaxed text-muted">{gate.reading}</p>
+
+          {gate.gateErrors.length > 0 ? (
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {gate.gateErrors.map((error) => (
+                <Chip key={error} tone="warn">
+                  {error.replace(/_/g, " ")}
+                </Chip>
+              ))}
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+
+      {verdict.hasDisagreement ? (
+        <p className="border-b border-border-soft bg-warn-dim px-3.5 py-2.5 text-[12px] leading-relaxed text-warn">
+          A dimension&rsquo;s reported score does not equal the weighted mean of its own criteria.
+          That is either a different aggregation mode or a grader bug — both worth knowing before
+          reading the number.
+        </p>
+      ) : null}
+
+      {verdict.dimensions.map((dimension) => (
+        <Dimension key={dimension.name} dimension={dimension} config={config} />
+      ))}
+
+      {!verdict.hasDetails && !voided ? (
+        <p className="px-3.5 py-8 text-center text-[12.5px] text-faint">
+          No reward-details.json for this trial — a score with nothing to explain it.
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/* ── one gate rung ────────────────────────────────────────────────────── */
+
+const RUNG_TONE = {
+  pass: "ok",
+  fail: "err",
+  void: "warn",
+  not_run: "faint",
+} as const;
+
+const RUNG_CHAR = { pass: "✓", fail: "✗", void: "!", not_run: "·" } as const;
+
+function Rung({ rung }: { rung: GateRung }) {
+  return (
+    <li className="flex items-start gap-2.5 py-1.5">
+      <Glyph tone={RUNG_TONE[rung.status]} className="mt-px h-4 w-4 rounded-[4px] text-[10px]">
+        {RUNG_CHAR[rung.status]}
+      </Glyph>
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-baseline gap-x-2">
+          <span className="font-mono text-[12px]">{rung.label}</span>
+          <span className="font-mono text-[11px] text-faint">
+            expected {rung.expected.toFixed(1)}
+          </span>
+        </div>
+        <div className="font-mono text-[10.5px] text-faint">{rung.note}</div>
+      </div>
+      <span
+        className={cn(
+          "shrink-0 font-mono text-[12.5px] font-semibold",
+          rung.status === "pass" ? "text-ok" : rung.status === "fail" ? "text-err" : "text-faint",
+        )}
+      >
+        {/* `null` prints a dash. A rung that never ran is not a rung that
+            scored zero — the server's own docstring names this as the bug a
+            client most commonly ships. */}
+        {rung.observed === null ? "—" : rung.observed.toFixed(2)}
+      </span>
+    </li>
+  );
+}
+
+/* ── one reward dimension ─────────────────────────────────────────────── */
+
+function Dimension({
+  dimension,
+  config,
+}: {
+  dimension: DerivedDimension;
+  config: VerifierPanelConfig;
+}) {
+  return (
+    <section>
+      <header className="flex flex-wrap items-center gap-2 border-b border-border-soft bg-elev px-3.5 py-2">
+        <span className="font-mono text-[12px] font-medium">{dimension.name}</span>
+        <span
+          className={cn(
+            "font-mono text-[12px] font-semibold",
+            dimension.score >= 1 ? "text-ok" : dimension.score > 0 ? "text-warn" : "text-err",
+          )}
+        >
+          {dimension.score.toFixed(2)}
+        </span>
+        <div className="flex-1" />
+        {dimension.kind ? <Chip>{dimension.kind} judge</Chip> : null}
+        {dimension.judgeAgent ? <Chip>{dimension.judgeAgent}</Chip> : null}
+        {config.showWeights && dimension.totalWeight > 0 ? (
+          <span className="font-mono text-[10.5px] text-faint">w {dimension.totalWeight}</span>
+        ) : null}
+        {!dimension.agrees && dimension.recomputedScore !== null ? (
+          <Chip tone="warn">criteria give {dimension.recomputedScore.toFixed(2)}</Chip>
+        ) : null}
+      </header>
+
+      {dimension.criteria.map((criterion) => (
+        <Criterion key={criterion.id} criterion={criterion} config={config} />
+      ))}
+
+      {dimension.criteria.length === 0 ? (
+        <p className="px-3.5 py-4 text-[12px] text-faint">
+          Scored with no criteria breakdown — a programmatic dimension, or a judge that returned
+          only a total.
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
+function Criterion({
+  criterion,
+  config,
+}: {
+  criterion: DerivedCriterion;
+  config: VerifierPanelConfig;
+}) {
+  const [open, setOpen] = useState(!criterion.passed || !config.collapsePassing);
+  const expandable = config.showReasoning && criterion.reasoning !== null;
+
+  return (
+    <div className="border-b border-border-soft">
+      <button
+        type="button"
+        aria-expanded={expandable ? open : undefined}
+        onClick={expandable ? () => setOpen((v) => !v) : undefined}
+        disabled={!expandable}
+        className={cn(
+          "flex w-full items-start gap-2.5 px-3.5 py-2.5 text-left",
+          expandable && "hover:bg-elev",
+        )}
+      >
+        <Glyph
+          tone={criterion.passed ? "ok" : "err"}
+          className="mt-px h-4 w-4 rounded-[4px] text-[10px]"
+        >
+          {criterion.passed ? "✓" : "✗"}
+        </Glyph>
+
+        <span className="min-w-0 flex-1">
+          <span className="block text-[12.5px] leading-snug">{criterion.label}</span>
+          <span className="mt-0.5 block font-mono text-[10.5px] text-faint">
+            {criterion.name}
+            {config.showWeights ? ` · w ${criterion.weight}` : ""}
+            {/* The judge's literal answer, kept beside the number. A "no" on
+                a criterion scoring 1.0 is a calibration bug, and showing only
+                one of the two hides it. */}
+            {criterion.raw !== null ? ` · judged "${criterion.raw}"` : ""}
+          </span>
+        </span>
+
+        <span
+          className={cn(
+            "shrink-0 font-mono text-[12.5px] font-semibold",
+            criterion.passed ? "text-ok" : "text-err",
+          )}
+        >
+          {criterion.score.toFixed(1)}
+        </span>
+      </button>
+
+      {expandable && open ? (
+        <p className="border-l-2 border-border-soft px-3.5 py-2 pl-[46px] text-[12px] leading-relaxed text-muted">
+          {criterion.reasoning}
+        </p>
+      ) : null}
+    </div>
+  );
+}

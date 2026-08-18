@@ -11,6 +11,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
 
+import type { CredentialDraft } from "@/contracts";
 import type { ActionEnvelope, ResourceEnvelope } from "@/modules/types";
 
 import * as api from "./client";
@@ -22,6 +23,7 @@ export const queryKeys = {
   trials: (taskId: string) => ["task", taskId, "trials"] as const,
   transcript: (trialId: string) => ["trial", trialId, "transcript"] as const,
   grade: (trialId: string) => ["trial", trialId, "grade"] as const,
+  credentials: () => ["credentials"] as const,
 };
 
 export function useTaskList() {
@@ -175,6 +177,75 @@ export function useWorkspace(
   return {
     isLoading: queries.some((q) => q.isPending && q.fetchStatus !== "idle"),
     error: (queries.find((q) => q.error)?.error as Error | undefined) ?? null,
+    resources,
+    actions,
+  };
+}
+
+
+/* ── the credential vault (SPEC §5.3c, §8.4j) ─────────────────────────── */
+
+export interface Vault {
+  isLoading: boolean;
+  error: Error | null;
+  resources: ResourceEnvelope;
+  actions: ActionEnvelope;
+}
+
+/**
+ * Everything the settings surface needs, in module-contract shape.
+ *
+ * Its own hook rather than a branch inside `useWorkspace`: the vault has no
+ * task and no trial, and threading a `taskId` of `""` through the workspace to
+ * reach it would make every existing query fire for a page that wants none of
+ * them.
+ *
+ * The mutations deliberately do **not** swallow their errors. A credential
+ * that failed to store must surface as a message in the form -- the scrubber's
+ * refusal is the useful part -- so `mutateAsync` rejects through to the module,
+ * which is why the action wrappers here re-throw rather than returning void on
+ * failure.
+ */
+export function useVault(): Vault {
+  const queryClient = useQueryClient();
+
+  const credentials = useQuery({
+    queryKey: queryKeys.credentials(),
+    queryFn: api.fetchCredentials,
+  });
+
+  const invalidate = () =>
+    queryClient.invalidateQueries({ queryKey: queryKeys.credentials() });
+
+  const add = useMutation({ mutationFn: api.addCredential, onSuccess: invalidate });
+  const revoke = useMutation({
+    mutationFn: api.revokeCredential,
+    onSuccess: invalidate,
+  });
+
+  const addAsync = add.mutateAsync;
+  const revokeAsync = revoke.mutateAsync;
+
+  const resources: ResourceEnvelope = useMemo(
+    () => ({ credentials: credentials.data }),
+    [credentials.data],
+  );
+
+  const actions: ActionEnvelope = useMemo(
+    () => ({
+      "credentials.add": async (draft: CredentialDraft) => {
+        await addAsync(draft);
+      },
+      "credentials.revoke": async (credentialId: string) => {
+        await revokeAsync(credentialId);
+      },
+    }),
+    [addAsync, revokeAsync],
+  );
+
+  return {
+    isLoading: credentials.isPending && credentials.fetchStatus !== "idle",
+    error: (credentials.error as Error | null) ?? null,
     resources,
     actions,
   };

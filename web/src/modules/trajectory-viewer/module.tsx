@@ -1,0 +1,608 @@
+"use client";
+
+/**
+ * The trajectory viewer (SPEC §8.4i, D21).
+ *
+ * Everything interpretive lives in `lib/atif`; this file renders its output.
+ * The reason is testability — "where did the run loop" is a claim about data,
+ * and a claim about data proved by inspecting rendered markup is barely
+ * proved at all.
+ *
+ * The design brief was that the shape of a run should be legible at a glance.
+ * That is the strip under the header: one cell per step, tall where the agent
+ * did a lot, coloured where something went wrong. A 120-tool-call run is
+ * unreadable as a list and obvious as a profile.
+ */
+
+import { useMemo, useState } from "react";
+
+import { Chip, Glyph } from "@/components/ui/chip";
+import type { AtifSource } from "@/contracts";
+import {
+  deriveRun,
+  filterSteps,
+  type DerivedRun,
+  type DerivedStep,
+  type DerivedToolCall,
+} from "@/lib/atif";
+import { cn, formatDuration, formatUsd } from "@/lib/utils";
+
+import type { ModuleProps } from "../types";
+import type { TrajectoryViewerConfig } from "./manifest";
+
+type Props = ModuleProps<TrajectoryViewerConfig, "trajectory", never>;
+
+const SOURCES: readonly AtifSource[] = ["agent", "user", "system"];
+
+const SOURCE_GLYPH: Record<AtifSource, { char: string; tone: "accent" | "faint" | "neutral" }> = {
+  agent: { char: "▸", tone: "accent" },
+  user: { char: "◆", tone: "neutral" },
+  system: { char: "◇", tone: "faint" },
+};
+
+export default function TrajectoryViewer({ instanceId, config, data }: Props) {
+  const run = useMemo(() => deriveRun(data.trajectory), [data.trajectory]);
+
+  const [sources, setSources] = useState<readonly AtifSource[]>(
+    config.showScene ? [] : ["agent"],
+  );
+  const [tool, setTool] = useState<string | null>(null);
+  const [onlyFailures, setOnlyFailures] = useState(false);
+  const [onlyRepeats, setOnlyRepeats] = useState(false);
+  const [query, setQuery] = useState("");
+
+  const visible = useMemo(
+    () => filterSteps(run.steps, { sources, tool, onlyFailures, onlyRepeats, query }),
+    [run.steps, sources, tool, onlyFailures, onlyRepeats, query],
+  );
+
+  const toggleSource = (source: AtifSource) =>
+    setSources((current) =>
+      current.includes(source) ? current.filter((s) => s !== source) : [...current, source],
+    );
+
+  const focusStep = (stepId: number) => {
+    document
+      .getElementById(`${instanceId}-step-${stepId}`)
+      ?.scrollIntoView({ block: "center", behavior: "smooth" });
+  };
+
+  return (
+    <div className="flex min-h-0 flex-col">
+      <RunHeader run={run} showCost={config.showCost} />
+
+      {config.showMinimap ? <Minimap run={run} onSelect={focusStep} /> : null}
+
+      <FilterBar
+        run={run}
+        sources={sources}
+        onToggleSource={toggleSource}
+        tool={tool}
+        onTool={setTool}
+        onlyFailures={onlyFailures}
+        onOnlyFailures={setOnlyFailures}
+        onlyRepeats={onlyRepeats}
+        onOnlyRepeats={setOnlyRepeats}
+        query={query}
+        onQuery={setQuery}
+        visibleCount={visible.length}
+      />
+
+      <div className="min-h-0 flex-1">
+        {visible.map((step) => (
+          <Step
+            key={step.stepId}
+            domId={`${instanceId}-step-${step.stepId}`}
+            step={step}
+            config={config}
+          />
+        ))}
+
+        {visible.length === 0 ? (
+          <p className="px-3.5 py-8 text-center text-[12.5px] text-faint">
+            {run.steps.length === 0
+              ? "No steps yet. A running trial streams them in as they land."
+              : `No step matches. ${run.steps.length} in this trajectory.`}
+          </p>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+/* ── header ───────────────────────────────────────────────────────────── */
+
+function RunHeader({ run, showCost }: { run: DerivedRun; showCost: boolean }) {
+  const { summary, shape } = run;
+
+  return (
+    <header className="shrink-0 border-b border-border-soft px-3.5 py-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <span
+          className={cn(
+            "h-1.5 w-1.5 shrink-0 rounded-full",
+            summary.complete ? "bg-ok" : "pulse-dot bg-accent",
+          )}
+          aria-hidden
+        />
+        <span className="text-[13px] font-medium">{summary.agent}</span>
+        {summary.agentVersion ? (
+          <span className="font-mono text-[11px] text-faint">{summary.agentVersion}</span>
+        ) : null}
+        <span className="text-faint">·</span>
+        <span className="font-mono text-[11.5px] text-muted">{summary.model ?? "no model"}</span>
+        <div className="flex-1" />
+        <Chip>{summary.schemaVersion}</Chip>
+        <Chip tone={summary.complete ? "neutral" : "accent"}>
+          {summary.complete ? "complete" : "streaming"}
+        </Chip>
+      </div>
+
+      <dl className="mt-2.5 flex flex-wrap items-baseline gap-x-4 gap-y-1.5 font-mono text-[11.5px]">
+        <Stat label="steps" value={String(summary.stepCount)} />
+        <Stat label="tool calls" value={String(summary.toolCallCount)} />
+        <Stat
+          label="wall"
+          value={summary.wallMs === null ? "—" : formatDuration(summary.wallMs)}
+        />
+        <Stat
+          label="tokens"
+          value={
+            summary.promptTokens === null
+              ? "—"
+              : `${compact(summary.promptTokens)}↓ ${compact(summary.completionTokens ?? 0)}↑`
+          }
+          title={
+            summary.cachedTokens === null
+              ? undefined
+              : `${summary.cachedTokens.toLocaleString()} cached (included in the input total, per Harbor's semantics)`
+          }
+        />
+        {showCost ? (
+          <Stat
+            label="cost"
+            value={summary.costUsd === null ? "—" : formatUsd(summary.costUsd)}
+            tone="accent"
+          />
+        ) : null}
+      </dl>
+
+      {shape.repeatSteps.length > 0 ||
+      shape.stallSteps.length > 0 ||
+      shape.failureSteps.length > 0 ? (
+        <div className="mt-2.5 flex flex-wrap gap-1.5">
+          {shape.failureSteps.length > 0 ? (
+            <Chip tone="err">{shape.failureSteps.length} failing tool results</Chip>
+          ) : null}
+          {shape.repeatSteps.length > 0 ? (
+            <Chip tone="warn">
+              {shape.repeatSteps.length} repeated
+              {shape.longestRepeatStreak > 1 ? ` · ${shape.longestRepeatStreak} in a row` : ""}
+            </Chip>
+          ) : null}
+          {shape.stallSteps.length > 0 && shape.stallThresholdMs !== null ? (
+            <Chip tone="warn">
+              {shape.stallSteps.length} stall
+              {shape.stallSteps.length === 1 ? "" : "s"} over{" "}
+              {formatDuration(shape.stallThresholdMs)}
+            </Chip>
+          ) : null}
+        </div>
+      ) : null}
+    </header>
+  );
+}
+
+function Stat({
+  label,
+  value,
+  tone,
+  title,
+}: {
+  label: string;
+  value: string;
+  tone?: "accent";
+  title?: string;
+}) {
+  return (
+    <div className="flex items-baseline gap-1.5" title={title}>
+      <dt className="text-faint">{label}</dt>
+      <dd className={cn("font-medium", tone === "accent" ? "text-accent" : "text-text")}>{value}</dd>
+    </div>
+  );
+}
+
+function compact(n: number): string {
+  if (n < 1000) return String(n);
+  if (n < 1_000_000) return `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)}k`;
+  return `${(n / 1_000_000).toFixed(1)}M`;
+}
+
+/* ── minimap ──────────────────────────────────────────────────────────── */
+
+/**
+ * One cell per step: height by tool-call count, colour by what went wrong.
+ *
+ * This is the answer to "the shape of a run should be legible at a glance".
+ * A 42-step run with a five-call loop in the middle and a stall before the
+ * final answer reads as a picture here and as a scroll everywhere else.
+ */
+function Minimap({ run, onSelect }: { run: DerivedRun; onSelect: (stepId: number) => void }) {
+  const busiest = Math.max(1, ...run.steps.map((s) => s.toolCalls.length));
+
+  if (run.steps.length === 0) return null;
+
+  return (
+    <div className="shrink-0 border-b border-border-soft bg-panel px-3.5 py-2.5">
+      <div className="flex items-end gap-px overflow-x-auto" role="list" aria-label="Run shape">
+        {run.steps.map((step) => {
+          const height = 6 + Math.round((step.toolCalls.length / busiest) * 22);
+          const tone = step.hasFailure
+            ? "bg-err"
+            : step.isStall
+              ? "bg-warn"
+              : step.isRepeat
+                ? "bg-accent"
+                : step.source === "agent"
+                  ? "bg-muted"
+                  : "bg-elev2";
+
+          return (
+            <button
+              key={step.stepId}
+              type="button"
+              role="listitem"
+              onClick={() => onSelect(step.stepId)}
+              title={minimapTitle(step)}
+              aria-label={minimapTitle(step)}
+              className={cn(
+                // Flexes to fill the column so a 12-step run and a 54-step
+                // run both read as a profile rather than as a stub at the
+                // left edge. The min-width keeps a long run from squeezing
+                // its bars below the point where the colours are readable —
+                // past that the strip scrolls instead.
+                "min-w-[4px] max-w-[16px] flex-1 rounded-[1.5px] opacity-80 transition-opacity hover:opacity-100",
+                tone,
+              )}
+              style={{ height }}
+            />
+          );
+        })}
+      </div>
+      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[10px] text-faint">
+        <Legend tone="bg-muted">agent step</Legend>
+        <Legend tone="bg-elev2">scene</Legend>
+        <Legend tone="bg-accent">repeated call</Legend>
+        <Legend tone="bg-warn">stall</Legend>
+        <Legend tone="bg-err">failing result</Legend>
+        <span className="ml-auto">bar height = tool calls</span>
+      </div>
+    </div>
+  );
+}
+
+function Legend({ tone, children }: { tone: string; children: string }) {
+  return (
+    <span className="flex items-center gap-1">
+      <span className={cn("h-2 w-2 rounded-[1.5px]", tone)} aria-hidden />
+      {children}
+    </span>
+  );
+}
+
+function minimapTitle(step: DerivedStep): string {
+  const parts = [`step ${step.stepId} · ${step.source}`];
+  if (step.toolCalls.length > 0) parts.push(`${step.toolCalls.length} tool calls`);
+  if (step.elapsedMs !== null) parts.push(`+${formatDuration(step.elapsedMs)}`);
+  if (step.hasFailure) parts.push("failing result");
+  if (step.isRepeat) parts.push("repeated call");
+  if (step.isStall) parts.push("stall");
+  return parts.join(" · ");
+}
+
+/* ── filters ──────────────────────────────────────────────────────────── */
+
+interface FilterBarProps {
+  run: DerivedRun;
+  sources: readonly AtifSource[];
+  onToggleSource: (source: AtifSource) => void;
+  tool: string | null;
+  onTool: (tool: string | null) => void;
+  onlyFailures: boolean;
+  onOnlyFailures: (value: boolean) => void;
+  onlyRepeats: boolean;
+  onOnlyRepeats: (value: boolean) => void;
+  query: string;
+  onQuery: (value: string) => void;
+  visibleCount: number;
+}
+
+function FilterBar({
+  run,
+  sources,
+  onToggleSource,
+  tool,
+  onTool,
+  onlyFailures,
+  onOnlyFailures,
+  onlyRepeats,
+  onOnlyRepeats,
+  query,
+  onQuery,
+  visibleCount,
+}: FilterBarProps) {
+  // Only offer a source the trajectory actually contains — claude-code emits
+  // no `system` steps at all, and a dead toggle is worse than no toggle.
+  const present = SOURCES.filter((s) => run.steps.some((step) => step.source === s));
+
+  return (
+    <div className="sticky top-0 z-10 flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border bg-panel px-3.5 py-2">
+      {present.map((source) => (
+        <Toggle
+          key={source}
+          pressed={sources.length === 0 || sources.includes(source)}
+          onClick={() => onToggleSource(source)}
+        >
+          {source}
+        </Toggle>
+      ))}
+
+      {run.shape.failureSteps.length > 0 ? (
+        <Toggle pressed={onlyFailures} tone="err" onClick={() => onOnlyFailures(!onlyFailures)}>
+          {`failures ${run.shape.failureSteps.length}`}
+        </Toggle>
+      ) : null}
+      {run.shape.repeatSteps.length > 0 ? (
+        <Toggle pressed={onlyRepeats} tone="warn" onClick={() => onOnlyRepeats(!onlyRepeats)}>
+          {`repeats ${run.shape.repeatSteps.length}`}
+        </Toggle>
+      ) : null}
+
+      {run.tools.length > 0 ? (
+        <select
+          aria-label="Filter by tool"
+          value={tool ?? ""}
+          onChange={(event) => onTool(event.target.value || null)}
+          className="h-6 max-w-[190px] rounded-[5px] border border-border bg-elev px-1.5 font-mono text-[11px] text-muted"
+        >
+          <option value="">all tools</option>
+          {run.tools.map((t) => (
+            <option key={t.name} value={t.name}>
+              {t.name} ({t.calls})
+            </option>
+          ))}
+        </select>
+      ) : null}
+
+      <input
+        type="search"
+        value={query}
+        onChange={(event) => onQuery(event.target.value)}
+        placeholder="search steps, args, results…"
+        aria-label="Search trajectory"
+        className="h-6 min-w-[150px] flex-1 rounded-[5px] border border-border bg-elev px-2 font-mono text-[11px] text-text placeholder:text-faint"
+      />
+
+      <span className="shrink-0 font-mono text-[10.5px] text-faint">
+        {visibleCount} / {run.steps.length}
+      </span>
+    </div>
+  );
+}
+
+function Toggle({
+  pressed,
+  tone,
+  onClick,
+  children,
+}: {
+  pressed: boolean;
+  tone?: "err" | "warn";
+  onClick: () => void;
+  children: string;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={pressed}
+      onClick={onClick}
+      className={cn(
+        "h-6 rounded-[5px] border px-2 font-mono text-[11px] transition-colors",
+        pressed
+          ? tone === "err"
+            ? "border-err bg-err-dim text-err"
+            : tone === "warn"
+              ? "border-warn bg-warn-dim text-warn"
+              : "border-accent bg-accent-dim text-accent"
+          : "border-border text-faint hover:border-faint hover:text-muted",
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+/* ── one step ─────────────────────────────────────────────────────────── */
+
+function Step({
+  domId,
+  step,
+  config,
+}: {
+  domId: string;
+  step: DerivedStep;
+  config: TrajectoryViewerConfig;
+}) {
+  const scene = step.source !== "agent";
+  const [open, setOpen] = useState(!scene);
+  const glyph = SOURCE_GLYPH[step.source];
+  const dense = config.density === "dense";
+
+  return (
+    <article
+      id={domId}
+      className={cn(
+        "border-b border-border-soft",
+        step.hasFailure && "bg-err-dim",
+        !step.hasFailure && step.isRepeat && "bg-warn-dim",
+      )}
+    >
+      <div className={cn("flex gap-2.5 px-3.5", dense ? "py-1.5" : "py-2.5")}>
+        {/* Fixed-width gutter keeps every message left edge aligned however
+            many digits the step id or the elapsed clock grows to. */}
+        <div className="w-[52px] shrink-0 pt-px text-right font-mono text-[10.5px] leading-[1.5] text-faint">
+          <div>{step.stepId}</div>
+          {step.elapsedMs !== null ? <div>+{formatDuration(step.elapsedMs)}</div> : null}
+        </div>
+
+        <Glyph tone={glyph.tone} size="lg" className="mt-px font-normal">
+          {glyph.char}
+        </Glyph>
+
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {scene ? (
+              <button
+                type="button"
+                aria-expanded={open}
+                onClick={() => setOpen((v) => !v)}
+                className="section-label hover:text-muted"
+              >
+                {step.source} {open ? "▾" : "▸"}
+              </button>
+            ) : null}
+            {step.isStall && step.durationMs !== null ? (
+              <Chip tone="warn">stalled {formatDuration(step.durationMs)}</Chip>
+            ) : null}
+            {step.isRepeat ? <Chip tone="warn">repeat</Chip> : null}
+          </div>
+
+          {step.message ? (
+            <p
+              className={cn(
+                "whitespace-pre-wrap text-[12.5px] leading-relaxed",
+                scene && "font-mono text-[11.5px] text-muted",
+                scene && !open && "line-clamp-2",
+              )}
+            >
+              {step.message}
+            </p>
+          ) : null}
+
+          {open || !scene ? (
+            <>
+              {step.toolCalls.map((call) => (
+                <ToolCall key={call.id} call={call} config={config} />
+              ))}
+              {step.looseResults.map((result, i) => (
+                <Payload key={i} text={result} clamp={config.resultClamp} failed={false} />
+              ))}
+            </>
+          ) : null}
+        </div>
+
+        <div className="w-[72px] shrink-0 text-right font-mono text-[10.5px] leading-[1.5] text-faint">
+          {step.completionTokens !== null ? <div>{compact(step.completionTokens)}↑</div> : null}
+          {config.showCost && step.costUsd !== null ? (
+            <div className="text-muted">{formatUsd(step.costUsd)}</div>
+          ) : null}
+        </div>
+      </div>
+    </article>
+  );
+}
+
+/* ── one tool call ────────────────────────────────────────────────────── */
+
+function ToolCall({ call, config }: { call: DerivedToolCall; config: TrajectoryViewerConfig }) {
+  const args = Object.entries(call.args);
+  const inline = args.map(([k, v]) => `${k}=${preview(v)}`).join("  ");
+  const long = inline.length > 110;
+
+  return (
+    <div className="mt-2 border-l-2 border-border pl-2.5">
+      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+        <span className="font-mono text-[12px] font-medium text-accent">{call.name}</span>
+        {call.occurrence > 1 ? (
+          <span
+            className="font-mono text-[10.5px] text-warn"
+            title="This exact call, with these exact arguments, was made earlier in the run."
+          >
+            ×{call.occurrence}
+          </span>
+        ) : null}
+        {!long && args.length > 0 ? (
+          <span className="min-w-0 truncate font-mono text-[11px] text-faint">{inline}</span>
+        ) : null}
+      </div>
+
+      {long ? (
+        <pre className="mt-1 max-h-[220px] overflow-auto rounded-[var(--radius)] border border-border bg-elev px-2.5 py-2 font-mono text-[11px] leading-[1.65] text-muted">
+          {JSON.stringify(call.args, null, 2)}
+        </pre>
+      ) : null}
+
+      {call.result !== null ? (
+        <Payload text={call.result} clamp={config.resultClamp} failed={call.failed} open={config.expandResults} />
+      ) : (
+        <p className="mt-1 font-mono text-[10.5px] text-faint">no result recorded</p>
+      )}
+    </div>
+  );
+}
+
+function preview(value: unknown): string {
+  if (typeof value === "string") return value.length > 42 ? `"${value.slice(0, 42)}…"` : `"${value}"`;
+  if (value === null || typeof value !== "object") return String(value);
+  return Array.isArray(value) ? `[${value.length}]` : "{…}";
+}
+
+/* ── a payload that might be enormous ─────────────────────────────────── */
+
+/**
+ * Tool results in the real corpus run to tens of kilobytes. They are clamped
+ * to a character budget rather than a line count, because one 40 KB JSON line
+ * is the common case and `max-height` alone would leave the DOM carrying it.
+ * The container scrolls horizontally; the page never does.
+ */
+function Payload({
+  text,
+  clamp,
+  failed,
+  open: initialOpen = false,
+}: {
+  text: string;
+  clamp: number;
+  failed: boolean;
+  open?: boolean;
+}) {
+  const [open, setOpen] = useState(initialOpen);
+  const oversized = text.length > clamp;
+  const shown = open || !oversized ? text : `${text.slice(0, clamp)}…`;
+
+  return (
+    <div className="mt-1">
+      <pre
+        className={cn(
+          "max-h-[300px] overflow-auto rounded-[var(--radius)] border px-2.5 py-2 font-mono text-[11px] leading-[1.65]",
+          failed ? "border-err bg-err-dim text-text" : "border-border bg-elev text-muted",
+        )}
+      >
+        {shown}
+      </pre>
+      {oversized ? (
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          className="mt-1 font-mono text-[10.5px] text-accent hover:underline"
+        >
+          {open ? "collapse" : `show all · ${formatBytes(text.length)}`}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+function formatBytes(n: number): string {
+  return n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`;
+}

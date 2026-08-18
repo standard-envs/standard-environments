@@ -13,6 +13,8 @@
  */
 
 import type {
+  Credential,
+  CredentialDraft,
   CriteriaSet,
   GradeReport,
   Task,
@@ -20,6 +22,8 @@ import type {
   Transcript,
   TrialSummary,
 } from "@/contracts";
+
+import { MIN_CREDENTIAL_LENGTH } from "@/contracts";
 
 import * as fixtures from "./fixtures";
 
@@ -37,6 +41,7 @@ const store = {
     criteria: [...fixtures.criteria.criteria],
   } as CriteriaSet,
   grade: { ...fixtures.grade, entries: [...fixtures.grade.entries] } as GradeReport,
+  credentials: [...fixtures.credentials] as Credential[],
 };
 
 export async function fetchTaskList(): Promise<readonly TaskSummary[]> {
@@ -151,5 +156,77 @@ export async function setGroundTruth(
       e.criterionId === criterionId ? { ...e, groundTruth: score } : e,
     ),
   };
+  await delay(undefined);
+}
+
+
+/* ── credentials (SPEC §5.3c, §8.4j) ──────────────────────────────────── */
+
+/**
+ * These three mirror `GET/POST/DELETE /settings/credentials` field for field,
+ * so swapping in the generated client stays a change to this file (SPEC §6.1).
+ *
+ * **`fetchCredentials` returns metadata and the server has nothing else to
+ * return.** There is no `fetchCredentialSecret` here because there is no
+ * endpoint behind one — the only path from a stored credential to plaintext is
+ * the worker resolving it one step before a subprocess launch, which is not a
+ * path the browser is on.
+ */
+export async function fetchCredentials(): Promise<readonly Credential[]> {
+  return delay(store.credentials);
+}
+
+export async function addCredential(draft: CredentialDraft): Promise<Credential> {
+  if (draft.secret.length < MIN_CREDENTIAL_LENGTH) {
+    // The server refuses this independently and is the authority; refusing
+    // here too keeps a value that will be rejected from travelling at all.
+    throw new Error(
+      `A credential shorter than ${MIN_CREDENTIAL_LENGTH} characters is refused: ` +
+        "the artifact scrubber would replace every occurrence of it in trial " +
+        "logs and verifier output, corrupting them.",
+    );
+  }
+  if (
+    store.credentials.some(
+      (c) => c.provider === draft.provider && c.label === draft.label,
+    )
+  ) {
+    throw new Error(
+      `A ${draft.provider} credential named "${draft.label}" already exists; ` +
+        "revoke it first to replace it.",
+    );
+  }
+  const created: Credential = {
+    id: `cred_${Math.random().toString(36).slice(2, 10)}`,
+    provider: draft.provider,
+    kind: draft.kind,
+    label: draft.label,
+    // The server computes both from the secret and returns only these. The
+    // stand-in derives them from length and tail so the shape is right; the
+    // value is meaningless either way, which is what makes it safe to fake.
+    fingerprint: `${draft.secret.length}`.padStart(32, "0"),
+    hint: draft.secret.trimStart().startsWith("{")
+      ? "auth.json"
+      : `${draft.secret.slice(0, 7)}…${draft.secret.slice(-4)}`,
+    credentialSource: draft.kind === "oauth_subscription" ? "byo_oauth" : "byo_api_key",
+    usable: !(draft.provider === "google" && draft.kind === "oauth_subscription"),
+    unusableReason:
+      draft.provider === "google" && draft.kind === "oauth_subscription"
+        ? "google oauth_subscription has no verified credential mapping — its subscription terms are unresearched"
+        : undefined,
+    createdAt: new Date().toISOString(),
+  };
+  // The draft's `secret` is dropped here and never enters the store. That is
+  // the same shape as the server, where the plaintext goes to a `SecretStore`
+  // and only a reference reaches the row.
+  store.credentials = [created, ...store.credentials];
+  return delay(created);
+}
+
+export async function revokeCredential(credentialId: string): Promise<void> {
+  // Revocation is a timestamp, not a delete (D14): a past trial's provenance
+  // has to survive its credential. The list endpoint filters revoked rows out
+  // by default, which is why this reads as a removal from the UI's side.
+  store.credentials = store.credentials.filter((c) => c.id !== credentialId);
   await delay(undefined);
 }

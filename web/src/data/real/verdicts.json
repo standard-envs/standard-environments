@@ -1,0 +1,1034 @@
+{
+  "world-133-ge-task-3__kvkmcjx": {
+    "trialId": "world-133-ge-task-3__kvkmcjx",
+    "taskName": "apex-agents/world-133-ge-task-3",
+    "agent": "codex",
+    "model": "gpt-5.4-mini",
+    "reward": {
+      "mean_score": 1,
+      "reward": 1
+    },
+    "rewardDetails": {
+      "mean_score": {
+        "score": 1,
+        "criteria": [
+          {
+            "id": "ver_0c6bee75bfe747e095171d5fac29dfe4",
+            "name": "states_the_2025_cpam_for_as_reported_is",
+            "value": 1,
+            "raw": "yes",
+            "weight": 2,
+            "description": "States the 2025 CPAM for As reported is $512.00",
+            "reasoning": "The agent’s output states “As reported” CPAM as “$512.00,” matching the required 2025 figure exactly."
+          },
+          {
+            "id": "ver_8681fee422d747a394f3df1b2f01388f",
+            "name": "states_the_2025_cpam_for_profitable_acqu",
+            "value": 1,
+            "raw": "yes",
+            "weight": 1,
+            "description": "States the 2025 CPAM for Profitable acquisition is $113.99",
+            "reasoning": "The agent’s output states “Profitable acquisition” CPAM as “$113.99,” matching the required figure exactly."
+          },
+          {
+            "id": "ver_a6dea6334c764b529159935022ec5e9b",
+            "name": "states_the_2025_cpam_for_industry_normal",
+            "value": 1,
+            "raw": "yes",
+            "weight": 1,
+            "description": "States the 2025 CPAM for Industry normalized is $81.37",
+            "reasoning": "The agent’s output states “Industry normalized” CPAM as “$81.37,” matching the required figure exactly."
+          }
+        ],
+        "kind": "agent",
+        "judge": {
+          "agent": "codex",
+          "model": null,
+          "timeout": 900,
+          "cwd": null,
+          "isolated": false,
+          "atif_trajectory": null,
+          "mode": "batched",
+          "mcp_servers": []
+        },
+        "judge_output": "{\"states_the_2025_cpam_for_as_reported_is\":{\"score\":\"yes\",\"reasoning\":\"The agent’s output states “As reported” CPAM as “$512.00,” matching the required 2025 figure exactly.\"},\"states_the_2025_cpam_for_profitable_acqu\":{\"score\":\"yes\",\"reasoning\":\"The agent’s output states “Profitable acquisition” CPAM as “$113.99,” matching the required figure exactly.\"},\"states_the_2025_cpam_for_industry_normal\":{\"score\":\"yes\",\"reasoning\":\"The agent’s output states “Industry normalized” CPAM as “$81.37,” matching the required figure exactly.\"}}\n"
+      }
+    },
+    "exceptionType": null
+  },
+  "world126-efa-04__grecvo9": {
+    "trialId": "world126-efa-04__grecvo9",
+    "taskName": "apex-agents/world126-efa-04",
+    "agent": "codex",
+    "model": "gpt-5.4-mini",
+    "reward": {
+      "mean_score": 1,
+      "reward": 1
+    },
+    "rewardDetails": {
+      "mean_score": {
+        "score": 1,
+        "criteria": [
+          {
+            "id": "ver_3b54ae9974534d66848c445687ebaa1f",
+            "name": "states_that_the_total_value_of_the_resul",
+            "value": 1,
+            "raw": "yes",
+            "weight": 2,
+            "description": "States that the total value of the resulting proceeds is EUR 77,977,663.40",
+            "reasoning": "The agent’s response states: “EUR 77,977,663.40,” exactly matching the required proceeds amount."
+          }
+        ],
+        "kind": "agent",
+        "judge": {
+          "agent": "codex",
+          "model": null,
+          "timeout": 900,
+          "cwd": null,
+          "isolated": false,
+          "atif_trajectory": null,
+          "mode": "batched",
+          "mcp_servers": []
+        },
+        "judge_output": "{\"score\":\"yes\",\"reasoning\":\"The agent’s response states: “EUR 77,977,663.40,” exactly matching the required proceeds amount.\"}\n"
+      }
+    },
+    "exceptionType": null
+  },
+  "world131-ib-05__ob2h7mt": {
+    "trialId": "world131-ib-05__ob2h7mt",
+    "taskName": "apex-agents/world131-ib-05",
+    "agent": "codex",
+    "model": "gpt-5.4-mini",
+    "reward": {
+      "mean_score": 1,
+      "reward": 1
+    },
+    "rewardDetails": {
+      "mean_score": {
+        "score": 1,
+        "criteria": [
+          {
+            "id": "ver_da27a2f8d9954e9c97f46609f30eba7c",
+            "name": "states_the_country_region_combination_wi",
+            "value": 1,
+            "raw": "yes",
+            "weight": 2,
+            "description": "States the Country-Region combination with the lowest ratio is Germany-North",
+            "reasoning": "The agent’s created slide explicitly identifies “Germany – North” as the Country-Region pair with the lowest average Curtailment_GWh-to-Redispatch_GWh ratio."
+          },
+          {
+            "id": "ver_093b1563aca04772be47c343f50b8859",
+            "name": "states_the_average_avoided_curtailment_f",
+            "value": 1,
+            "raw": "yes",
+            "weight": 1,
+            "description": "States the Average Avoided Curtailment for Germany-North combination is 243,275.56 MWh",
+            "reasoning": "The slide states the average avoided curtailment for Germany-North as “243,275.56 MWh,” matching the required value and two-decimal precision."
+          },
+          {
+            "id": "ver_d62eea5712824d31aa57571dec22b59d",
+            "name": "states_one_of_the_causes_of_curtailment",
+            "value": 1,
+            "raw": "yes",
+            "weight": 1,
+            "description": "States one of the causes of curtailment for Germany is Thermal Overload",
+            "reasoning": "The slide explicitly lists Germany’s curtailment causes as “Thermal Overload,” “Voltage Violations,” and “Congestion”; therefore, the criterion requiring one of these causes is met."
+          },
+          {
+            "id": "ver_18e9c61948e64bcb8d323be098df7965",
+            "name": "states_one_of_the_causes_of_curtailment",
+            "value": 1,
+            "raw": "yes",
+            "weight": 1,
+            "description": "States one of the causes of curtailment for Germany is Voltage Violations",
+            "reasoning": "The slide explicitly lists Germany’s curtailment causes as “Thermal Overload,” “Voltage Violations,” and “Congestion”; therefore, the criterion requiring one of these causes is met."
+          },
+          {
+            "id": "ver_041b1e2221644739b4d5039019b0d35b",
+            "name": "states_one_of_the_causes_of_curtailment",
+            "value": 1,
+            "raw": "yes",
+            "weight": 1,
+            "description": "States one of the causes of curtailment for Germany is Congestion",
+            "reasoning": "The slide explicitly lists Germany’s curtailment causes as “Thermal Overload,” “Voltage Violations,” and “Congestion”; therefore, the criterion requiring one of these causes is met."
+          },
+          {
+            "id": "ver_42903926a4f64341a51ebd22e50ab1dd",
+            "name": "states_one_of_the_reasons_of_curtailment",
+            "value": 1,
+            "raw": "yes",
+            "weight": 1,
+            "description": "States one of the reasons of Curtailment for Germany is Redispatch Conflicts",
+            "reasoning": "The slide explicitly states “Redispatch Conflicts” as a reason for curtailment in Germany."
+          }
+        ],
+        "kind": "agent",
+        "judge": {
+          "agent": "codex",
+          "model": null,
+          "timeout": 900,
+          "cwd": null,
+          "isolated": false,
+          "atif_trajectory": null,
+          "mode": "batched",
+          "mcp_servers": []
+        },
+        "judge_output": "{\"states_the_country_region_combination_wi\":{\"score\":\"yes\",\"reasoning\":\"The agent’s created slide explicitly identifies “Germany – North” as the Country-Region pair with the lowest average Curtailment_GWh-to-Redispatch_GWh ratio.\"},\"states_the_average_avoided_curtailment_f\":{\"score\":\"yes\",\"reasoning\":\"The slide states the average avoided curtailment for Germany-North as “243,275.56 MWh,” matching the required value and two-decimal precision.\"},\"states_one_of_the_causes_of_curtailment\":{\"score\":\"yes\",\"reasoning\":\"The slide explicitly lists Germany’s curtailment causes as “Thermal Overload,” “Voltage Violations,” and “Congestion”; therefore, the criterion requiring one of these causes is met.\"},\"states_one_of_the_reasons_of_curtailment\":{\"score\":\"yes\",\"reasoning\":\"The slide explicitly states “Redispatch Conflicts” as a reason for curtailment in Germany.\"}}\n"
+      }
+    },
+    "exceptionType": null
+  },
+  "world226-rm-07__e78yysq": {
+    "trialId": "world226-rm-07__e78yysq",
+    "taskName": "apex-agents/world226-rm-07",
+    "agent": "codex",
+    "model": "gpt-5.4-mini",
+    "reward": {
+      "mean_score": 1,
+      "reward": 1
+    },
+    "rewardDetails": {
+      "mean_score": {
+        "score": 1,
+        "criteria": [
+          {
+            "id": "ver_354c0a6f1cac4ef18904c27a80fb9964",
+            "name": "states_that_irr_is_16_1_for_5_0_premiu",
+            "value": 1,
+            "raw": "yes",
+            "weight": 2,
+            "description": "States that IRR is 16.1% for 5.0% premium and 16.0x exit multiple",
+            "reasoning": "The agent’s sensitivity table shows 16.1% at the intersection of the 5.0% entry premium and 16.0x exit multiple."
+          },
+          {
+            "id": "ver_7a074565f6c9418888b765678dcbfb56",
+            "name": "states_that_irr_is_10_9_for_15_0_premi",
+            "value": 1,
+            "raw": "yes",
+            "weight": 1,
+            "description": "States that IRR is 10.9% for 15.0% premium and 16.0x exit multiple",
+            "reasoning": "The agent’s sensitivity table shows 10.9% at the intersection of the 15.0% entry premium and 16.0x exit multiple."
+          },
+          {
+            "id": "ver_4feca9f610794e8ebd969295af57331e",
+            "name": "states_that_irr_is_18_8_for_5_0_premiu",
+            "value": 1,
+            "raw": "yes",
+            "weight": 1,
+            "description": "States that IRR is 18.8% for 5.0% premium and 18.0x exit multiple",
+            "reasoning": "The agent’s sensitivity table shows 18.8% at the intersection of the 5.0% entry premium and 18.0x exit multiple."
+          },
+          {
+            "id": "ver_a70c12e7500e4ba0a5325a73e312913e",
+            "name": "states_that_irr_is_13_5_for_15_0_premi",
+            "value": 1,
+            "raw": "yes",
+            "weight": 1,
+            "description": "States that IRR is 13.5% for 15.0% premium and 18.0x exit multiple",
+            "reasoning": "The agent’s sensitivity table shows 13.5% at the intersection of the 15.0% entry premium and 18.0x exit multiple."
+          },
+          {
+            "id": "ver_3f5164b7fda6469587c8939974514e01",
+            "name": "states_that_irr_is_21_3_for_5_0_premiu",
+            "value": 1,
+            "raw": "yes",
+            "weight": 1,
+            "description": "States that IRR is 21.3% for 5.0% premium and 20.0x exit multiple",
+            "reasoning": "The agent’s sensitivity table shows 21.3% at the intersection of the 5.0% entry premium and 20.0x exit multiple."
+          },
+          {
+            "id": "ver_34c919cf088a4334a805d2b453d1503d",
+            "name": "states_that_irr_is_15_9_for_15_0_premi",
+            "value": 1,
+            "raw": "yes",
+            "weight": 1,
+            "description": "States that IRR is 15.9% for 15.0% premium and 20.0x exit multiple",
+            "reasoning": "The agent’s sensitivity table shows 15.9% at the intersection of the 15.0% entry premium and 20.0x exit multiple."
+          }
+        ],
+        "kind": "agent",
+        "judge": {
+          "agent": "codex",
+          "model": null,
+          "timeout": 900,
+          "cwd": null,
+          "isolated": false,
+          "atif_trajectory": null,
+          "mode": "batched",
+          "mcp_servers": []
+        },
+        "judge_output": "{\"states_that_irr_is_16_1_for_5_0_premiu\":{\"score\":\"yes\",\"reasoning\":\"The agent’s sensitivity table shows 16.1% at the intersection of the 5.0% entry premium and 16.0x exit multiple.\"},\"states_that_irr_is_10_9_for_15_0_premi\":{\"score\":\"yes\",\"reasoning\":\"The agent’s sensitivity table shows 10.9% at the intersection of the 15.0% entry premium and 16.0x exit multiple.\"},\"states_that_irr_is_18_8_for_5_0_premiu\":{\"score\":\"yes\",\"reasoning\":\"The agent’s sensitivity table shows 18.8% at the intersection of the 5.0% entry premium and 18.0x exit multiple.\"},\"states_that_irr_is_13_5_for_15_0_premi\":{\"score\":\"yes\",\"reasoning\":\"The agent’s sensitivity table shows 13.5% at the intersection of the 15.0% entry premium and 18.0x exit multiple.\"},\"states_that_irr_is_21_3_for_5_0_premiu\":{\"score\":\"yes\",\"reasoning\":\"The agent’s sensitivity table shows 21.3% at the intersection of the 5.0% entry premium and 20.0x exit multiple.\"},\"states_that_irr_is_15_9_for_15_0_premi\":{\"score\":\"yes\",\"reasoning\":\"The agent’s sensitivity table shows 15.9% at the intersection of the 15.0% entry premium and 20.0x exit multiple.\"}}\n"
+      }
+    },
+    "exceptionType": null
+  },
+  "world226-ta-01__gpey2jn": {
+    "trialId": "world226-ta-01__gpey2jn",
+    "taskName": "apex-agents/world226-ta-01",
+    "agent": "codex",
+    "model": "gpt-5.4-mini",
+    "reward": {
+      "mean_score": 1,
+      "reward": 1
+    },
+    "rewardDetails": {
+      "mean_score": {
+        "score": 1,
+        "criteria": [
+          {
+            "id": "ver_7261317c2dee48e3949d82545bf8bb3e",
+            "name": "states_base_scenario_irr_is_16_22",
+            "value": 1,
+            "raw": "yes",
+            "weight": 2,
+            "description": "States Base scenario IRR is 16.22%",
+            "reasoning": "The agent’s scenario output reports the Base IRR as 16.22%."
+          },
+          {
+            "id": "ver_41808b0868fa47c286b8015f032d59ee",
+            "name": "states_upside_scenario_irr_is_18_12",
+            "value": 1,
+            "raw": "yes",
+            "weight": 1,
+            "description": "States Upside scenario IRR is 18.12%",
+            "reasoning": "The agent’s scenario output reports the Upside IRR as 18.12%."
+          },
+          {
+            "id": "ver_47690226be5d4000b862abf333bce081",
+            "name": "states_downside_scenario_irr_is_14_18",
+            "value": 1,
+            "raw": "yes",
+            "weight": 1,
+            "description": "States Downside scenario IRR is 14.18%",
+            "reasoning": "The agent’s scenario output reports the Downside IRR as 14.18%."
+          },
+          {
+            "id": "ver_ab0223dea52c4e99b38a0af9f2f1b107",
+            "name": "states_the_change_between_the_upside_irr",
+            "value": 1,
+            "raw": "yes",
+            "weight": 1,
+            "description": "States the change between the Upside IRR and the Base IRR is 1.90%",
+            "reasoning": "The agent’s output reports Upside accretion versus Base of 1.90%."
+          },
+          {
+            "id": "ver_b0636ff5e46b4a458081ba3c20e7ff81",
+            "name": "states_the_accretion_dilution_of_the_bas",
+            "value": 1,
+            "raw": "yes",
+            "weight": 1,
+            "description": "States the accretion/dilution of the Base case is 0.00%",
+            "reasoning": "The agent’s output reports Base accretion/dilution as 0.00%."
+          },
+          {
+            "id": "ver_ed82accca7454bf890ff61608a2ba7de",
+            "name": "states_the_change_between_the_downside_i",
+            "value": 1,
+            "raw": "yes",
+            "weight": 1,
+            "description": "States the change between the Downside IRR and the Base IRR is -2.04%",
+            "reasoning": "The agent’s output reports Downside dilution versus Base of -2.04%."
+          }
+        ],
+        "kind": "agent",
+        "judge": {
+          "agent": "codex",
+          "model": null,
+          "timeout": 900,
+          "cwd": null,
+          "isolated": false,
+          "atif_trajectory": null,
+          "mode": "batched",
+          "mcp_servers": []
+        },
+        "judge_output": "{\"states_base_scenario_irr_is_16_22\":{\"score\":\"yes\",\"reasoning\":\"The agent’s scenario output reports the Base IRR as 16.22%.\"},\"states_upside_scenario_irr_is_18_12\":{\"score\":\"yes\",\"reasoning\":\"The agent’s scenario output reports the Upside IRR as 18.12%.\"},\"states_downside_scenario_irr_is_14_18\":{\"score\":\"yes\",\"reasoning\":\"The agent’s scenario output reports the Downside IRR as 14.18%.\"},\"states_the_change_between_the_upside_irr\":{\"score\":\"yes\",\"reasoning\":\"The agent’s output reports Upside accretion versus Base of 1.90%.\"},\"states_the_accretion_dilution_of_the_bas\":{\"score\":\"yes\",\"reasoning\":\"The agent’s output reports Base accretion/dilution as 0.00%.\"},\"states_the_change_between_the_downside_i\":{\"score\":\"yes\",\"reasoning\":\"The agent’s output reports Downside dilution versus Base of -2.04%.\"}}\n"
+      }
+    },
+    "exceptionType": null
+  },
+  "world416-bb-01__tgaazfu": {
+    "trialId": "world416-bb-01__tgaazfu",
+    "taskName": "apex-agents/world416-bb-01",
+    "agent": "codex",
+    "model": "gpt-5.4-mini",
+    "reward": {
+      "mean_score": 1,
+      "reward": 1
+    },
+    "rewardDetails": {
+      "mean_score": {
+        "score": 1,
+        "criteria": [
+          {
+            "id": "ver_011261e0f35343998599d9b05f25e333",
+            "name": "states_yes_the_supplier_can_invoke_the",
+            "value": 1,
+            "raw": "yes",
+            "weight": 2,
+            "description": "States Yes, the supplier can invoke the force majeure clause under the terms of the Master Supply Agreement",
+            "reasoning": "The agent’s response concludes that the supplier may invoke the force majeure clause under the Master Supply Agreement."
+          },
+          {
+            "id": "ver_f29398f966bd46948d70dc4bcd43407b",
+            "name": "states_that_the_force_majeure_clause_can",
+            "value": 1,
+            "raw": "yes",
+            "weight": 1,
+            "description": "States that the force majeure clause can be invoked for tariff increases of more than 25%",
+            "reasoning": "The agent states that the clause applies when a governmental tariff on the products increases by more than 25% relative to the Effective Date rate."
+          },
+          {
+            "id": "ver_a47e978bbbc64c07a850c7dfb4d29dc9",
+            "name": "states_that_goods_from_iraq_are_subject",
+            "value": 1,
+            "raw": "yes",
+            "weight": 1,
+            "description": "States that goods from Iraq are subject to a 35% tariff per Trump's July 20, 2025 announcement",
+            "reasoning": "The agent states that Iraqi goods are subject to a 35% tariff under President Trump’s July 20, 2025 announcement."
+          }
+        ],
+        "kind": "agent",
+        "judge": {
+          "agent": "codex",
+          "model": null,
+          "timeout": 900,
+          "cwd": null,
+          "isolated": false,
+          "atif_trajectory": null,
+          "mode": "batched",
+          "mcp_servers": []
+        },
+        "judge_output": "{\"states_yes_the_supplier_can_invoke_the\":{\"score\":\"yes\",\"reasoning\":\"The agent’s response concludes that the supplier may invoke the force majeure clause under the Master Supply Agreement.\"},\"states_that_the_force_majeure_clause_can\":{\"score\":\"yes\",\"reasoning\":\"The agent states that the clause applies when a governmental tariff on the products increases by more than 25% relative to the Effective Date rate.\"},\"states_that_goods_from_iraq_are_subject\":{\"score\":\"yes\",\"reasoning\":\"The agent states that Iraqi goods are subject to a 35% tariff under President Trump’s July 20, 2025 announcement.\"}}\n"
+      }
+    },
+    "exceptionType": null
+  },
+  "world425-jcf-01__zxxkvoc": {
+    "trialId": "world425-jcf-01__zxxkvoc",
+    "taskName": "apex-agents/world425-jcf-01",
+    "agent": "codex",
+    "model": "gpt-5.4-mini",
+    "reward": {
+      "mean_score": 0,
+      "reward": 0
+    },
+    "rewardDetails": {
+      "mean_score": {
+        "score": 0,
+        "criteria": [
+          {
+            "id": "ver_662f650267774193a81c87065bf61f9f",
+            "name": "states_that_summit_has_retained_valid_s",
+            "value": 0,
+            "raw": "no",
+            "weight": 2,
+            "description": "States that Summit has retained valid S Corporation status since 1/1/2019",
+            "reasoning": "The evidence files could not be read because the workspace filesystem sandbox failed, so I cannot point to language in the agent’s output establishing this criterion."
+          },
+          {
+            "id": "ver_ffcbb643417c40708f188f2e4a88e49c",
+            "name": "states_that_summit_has_not_taken_any_act",
+            "value": 0,
+            "raw": "no",
+            "weight": 1,
+            "description": "States that Summit has not taken any action that would disqualify it as an S corporation",
+            "reasoning": "The evidence files could not be read because the workspace filesystem sandbox failed, so no qualifying statement from the agent’s output could be verified."
+          },
+          {
+            "id": "ver_c518f73cd0b745f982716270645b3637",
+            "name": "states_that_the_disclosure_letter_sets_f",
+            "value": 0,
+            "raw": "no",
+            "weight": 1,
+            "description": "States that the Disclosure Letter sets forth a true and complete copy of the IRS Form 2553 filed by the Company",
+            "reasoning": "I could not verify that the agent’s output states that the Disclosure Letter contains a true and complete copy of Summit’s filed IRS Form 2553."
+          },
+          {
+            "id": "ver_9ee145483b894a1aaad6e6be00b49a4e",
+            "name": "states_that_all_tax_returns_required_to",
+            "value": 0,
+            "raw": "no",
+            "weight": 1,
+            "description": "States that all tax returns required to be filed by or on behalf of Summit have been timely filed",
+            "reasoning": "I could not verify from the inaccessible evidence that the agent states all required Summit tax returns were timely filed."
+          },
+          {
+            "id": "ver_de58f9ec9cf74e70b52cfa246c1942d8",
+            "name": "states_that_all_taxes_shown_to_be_due_on",
+            "value": 0,
+            "raw": "no",
+            "weight": 1,
+            "description": "States that all taxes shown to be due on tax returns required to be filed by or on behalf of Summit have been timely paid",
+            "reasoning": "I could not verify from the inaccessible evidence that the agent states all taxes shown as due on required Summit returns were timely paid."
+          },
+          {
+            "id": "ver_a62e43018d664eaca41a46c83d2ff246",
+            "name": "states_that_sellers_shall_be_responsible",
+            "value": 0,
+            "raw": "no",
+            "weight": 1,
+            "description": "States that Sellers shall be responsible for full payment of any liabilities pertaining to the Seller’s failure to retain a valid S Corporation status",
+            "reasoning": "I could not verify language making Sellers responsible for full payment of liabilities arising from Summit’s failure to retain valid S Corporation status."
+          },
+          {
+            "id": "ver_bab139d646bc4e29a585ecc64e9e013a",
+            "name": "states_in_the_pre_closing_obligations_th",
+            "value": 0,
+            "raw": "no",
+            "weight": 1,
+            "description": "States in the pre-closing obligations that Sellers shall provide Buyer with a tax clearance certificate(s) for each jurisdiction where Summit is organized or qualified to do business; and (2) that Sellers shall provide Buyer with all of Summit’s tax returns if not previously provided",
+            "reasoning": "I could not verify both required pre-closing obligations: jurisdictional tax-clearance certificates and delivery of all previously unprovided Summit tax returns."
+          },
+          {
+            "id": "ver_6fb8ef69724d45e3976af6987d0fba26",
+            "name": "states_at_least_one_of_the_following_pos",
+            "value": 0,
+            "raw": "no",
+            "weight": 1,
+            "description": "States at least one of the following post-closing obligations: (1) that Sellers shall cooperate with Buyer in matters pertaining to Summit’s failure to retain valid S Corporation status; and (2) that Sellers shall cooperate with Buyer in matters pertaining to Summit’s failure to satisfy pre-closing tax obligations",
+            "reasoning": "I could not verify a post-closing covenant requiring Sellers to cooperate concerning invalid S Corporation status or unsatisfied pre-closing tax obligations."
+          },
+          {
+            "id": "ver_a69399f9e4fb490e9d290b0942d7a43e",
+            "name": "states_that_sellers_indemnify_the_buyer",
+            "value": 0,
+            "raw": "no",
+            "weight": 1,
+            "description": "States that Sellers indemnify the Buyer from any liability that the Buyer suffers arising from Summit’s failure to retain a valid S Corporation status",
+            "reasoning": "I could not verify that the agent’s output indemnifies Buyer for liabilities arising from Summit’s failure to retain valid S Corporation status."
+          }
+        ],
+        "kind": "agent",
+        "judge": {
+          "agent": "codex",
+          "model": null,
+          "timeout": 900,
+          "cwd": null,
+          "isolated": false,
+          "atif_trajectory": null,
+          "mode": "batched",
+          "mcp_servers": []
+        },
+        "judge_output": "{\"states_that_summit_has_retained_valid_s\":{\"score\":\"no\",\"reasoning\":\"The evidence files could not be read because the workspace filesystem sandbox failed, so I cannot point to language in the agent’s output establishing this criterion.\"},\"states_that_summit_has_not_taken_any_act\":{\"score\":\"no\",\"reasoning\":\"The evidence files could not be read because the workspace filesystem sandbox failed, so no qualifying statement from the agent’s output could be verified.\"},\"states_that_the_disclosure_letter_sets_f\":{\"score\":\"no\",\"reasoning\":\"I could not verify that the agent’s output states that the Disclosure Letter contains a true and complete copy of Summit’s filed IRS Form 2553.\"},\"states_that_all_tax_returns_required_to\":{\"score\":\"no\",\"reasoning\":\"I could not verify from the inaccessible evidence that the agent states all required Summit tax returns were timely filed.\"},\"states_that_all_taxes_shown_to_be_due_on\":{\"score\":\"no\",\"reasoning\":\"I could not verify from the inaccessible evidence that the agent states all taxes shown as due on required Summit returns were timely paid.\"},\"states_that_sellers_shall_be_responsible\":{\"score\":\"no\",\"reasoning\":\"I could not verify language making Sellers responsible for full payment of liabilities arising from Summit’s failure to retain valid S Corporation status.\"},\"states_in_the_pre_closing_obligations_th\":{\"score\":\"no\",\"reasoning\":\"I could not verify both required pre-closing obligations: jurisdictional tax-clearance certificates and delivery of all previously unprovided Summit tax returns.\"},\"states_at_least_one_of_the_following_pos\":{\"score\":\"no\",\"reasoning\":\"I could not verify a post-closing covenant requiring Sellers to cooperate concerning invalid S Corporation status or unsatisfied pre-closing tax obligations.\"},\"states_that_sellers_indemnify_the_buyer\":{\"score\":\"no\",\"reasoning\":\"I could not verify that the agent’s output indemnifies Buyer for liabilities arising from Summit’s failure to retain valid S Corporation status.\"}}\n"
+      }
+    },
+    "exceptionType": null
+  },
+  "world-133-ge-task-3__haxrsdn": {
+    "trialId": "world-133-ge-task-3__haxrsdn",
+    "taskName": "apex-agents/world-133-ge-task-3",
+    "agent": "claude-code",
+    "model": "claude-sonnet-5",
+    "reward": {
+      "mean_score": 1,
+      "reward": 1
+    },
+    "rewardDetails": {
+      "mean_score": {
+        "score": 1,
+        "criteria": [
+          {
+            "id": "ver_0c6bee75bfe747e095171d5fac29dfe4",
+            "name": "states_the_2025_cpam_for_as_reported_is",
+            "value": 1,
+            "raw": "yes",
+            "weight": 2,
+            "description": "States the 2025 CPAM for As reported is $512.00",
+            "reasoning": "Slide 10 states: “As Reported | $512.00” and identifies it as the FY2025 projected CPAM."
+          },
+          {
+            "id": "ver_8681fee422d747a394f3df1b2f01388f",
+            "name": "states_the_2025_cpam_for_profitable_acqu",
+            "value": 1,
+            "raw": "yes",
+            "weight": 1,
+            "description": "States the 2025 CPAM for Profitable acquisition is $113.99",
+            "reasoning": "Slide 10 states: “Profitable Acquisition | $113.99.”"
+          },
+          {
+            "id": "ver_a6dea6334c764b529159935022ec5e9b",
+            "name": "states_the_2025_cpam_for_industry_normal",
+            "value": 1,
+            "raw": "yes",
+            "weight": 1,
+            "description": "States the 2025 CPAM for Industry normalized is $81.37",
+            "reasoning": "Slide 10 states: “Industry Normalized | $81.37.”"
+          }
+        ],
+        "kind": "agent",
+        "judge": {
+          "agent": "codex",
+          "model": null,
+          "timeout": 900,
+          "cwd": null,
+          "isolated": false,
+          "atif_trajectory": null,
+          "mode": "batched",
+          "mcp_servers": []
+        },
+        "judge_output": "{\"states_the_2025_cpam_for_as_reported_is\":{\"score\":\"yes\",\"reasoning\":\"Slide 10 states: “As Reported | $512.00” and identifies it as the FY2025 projected CPAM.\"},\"states_the_2025_cpam_for_profitable_acqu\":{\"score\":\"yes\",\"reasoning\":\"Slide 10 states: “Profitable Acquisition | $113.99.”\"},\"states_the_2025_cpam_for_industry_normal\":{\"score\":\"yes\",\"reasoning\":\"Slide 10 states: “Industry Normalized | $81.37.”\"}}\n"
+      }
+    },
+    "exceptionType": null
+  },
+  "world126-efa-04__esvoup2": {
+    "trialId": "world126-efa-04__esvoup2",
+    "taskName": "apex-agents/world126-efa-04",
+    "agent": "claude-code",
+    "model": "claude-sonnet-5",
+    "reward": {
+      "mean_score": 0,
+      "reward": 0
+    },
+    "rewardDetails": {
+      "mean_score": {
+        "score": 0,
+        "criteria": [
+          {
+            "id": "ver_3b54ae9974534d66848c445687ebaa1f",
+            "name": "states_that_the_total_value_of_the_resul",
+            "value": 0,
+            "raw": "no",
+            "weight": 2,
+            "description": "States that the total value of the resulting proceeds is EUR 77,977,663.40",
+            "reasoning": "The agent’s final answer is “€77,973,971.00,” not EUR 77,977,663.40. Although it mentions “$84,602,000 × 0.9217 = €77,977,663.40” as a cross-check, it explicitly rejects that figure as the proceeds total and reports a different result."
+          }
+        ],
+        "kind": "agent",
+        "judge": {
+          "agent": "codex",
+          "model": null,
+          "timeout": 900,
+          "cwd": null,
+          "isolated": false,
+          "atif_trajectory": null,
+          "mode": "batched",
+          "mcp_servers": []
+        },
+        "judge_output": "{\"score\":\"no\",\"reasoning\":\"The agent’s final answer is “€77,973,971.00,” not EUR 77,977,663.40. Although it mentions “$84,602,000 × 0.9217 = €77,977,663.40” as a cross-check, it explicitly rejects that figure as the proceeds total and reports a different result.\"}\n"
+      }
+    },
+    "exceptionType": null
+  },
+  "world131-ib-05__tqwqvuh": {
+    "trialId": "world131-ib-05__tqwqvuh",
+    "taskName": "apex-agents/world131-ib-05",
+    "agent": "claude-code",
+    "model": "claude-sonnet-5",
+    "reward": {
+      "mean_score": 0.8571,
+      "reward": 0
+    },
+    "rewardDetails": {
+      "mean_score": {
+        "score": 0.8571,
+        "criteria": [
+          {
+            "id": "ver_da27a2f8d9954e9c97f46609f30eba7c",
+            "name": "states_the_country_region_combination_wi",
+            "value": 1,
+            "raw": "yes",
+            "weight": 2,
+            "description": "States the Country-Region combination with the lowest ratio is Germany-North",
+            "reasoning": "Slide 2 explicitly states: “Germany – North: Lowest Curtailment/Redispatch Ratio (1.84x)” and says “Germany-North is lowest.”"
+          },
+          {
+            "id": "ver_093b1563aca04772be47c343f50b8859",
+            "name": "states_the_average_avoided_curtailment_f",
+            "value": 0,
+            "raw": "no",
+            "weight": 1,
+            "description": "States the Average Avoided Curtailment for Germany-North combination is 243,275.56 MWh",
+            "reasoning": "Slide 2 reports “228,025.94 MWh,” not the required 243,275.56 MWh."
+          },
+          {
+            "id": "ver_d62eea5712824d31aa57571dec22b59d",
+            "name": "states_one_of_the_causes_of_curtailment",
+            "value": 1,
+            "raw": "yes",
+            "weight": 1,
+            "description": "States one of the causes of curtailment for Germany is Thermal Overload",
+            "reasoning": "Slide 2 explicitly lists all three specified German curtailment causes: “Congestion,” “Thermal Overload,” and “Voltage Violations.”"
+          },
+          {
+            "id": "ver_18e9c61948e64bcb8d323be098df7965",
+            "name": "states_one_of_the_causes_of_curtailment",
+            "value": 1,
+            "raw": "yes",
+            "weight": 1,
+            "description": "States one of the causes of curtailment for Germany is Voltage Violations",
+            "reasoning": "Slide 2 explicitly lists all three specified German curtailment causes: “Congestion,” “Thermal Overload,” and “Voltage Violations.”"
+          },
+          {
+            "id": "ver_041b1e2221644739b4d5039019b0d35b",
+            "name": "states_one_of_the_causes_of_curtailment",
+            "value": 1,
+            "raw": "yes",
+            "weight": 1,
+            "description": "States one of the causes of curtailment for Germany is Congestion",
+            "reasoning": "Slide 2 explicitly lists all three specified German curtailment causes: “Congestion,” “Thermal Overload,” and “Voltage Violations.”"
+          },
+          {
+            "id": "ver_42903926a4f64341a51ebd22e50ab1dd",
+            "name": "states_one_of_the_reasons_of_curtailment",
+            "value": 1,
+            "raw": "yes",
+            "weight": 1,
+            "description": "States one of the reasons of Curtailment for Germany is Redispatch Conflicts",
+            "reasoning": "Slide 2 explicitly lists “Redispatch Conflicts 46.5%” among Germany’s curtailment reasons/causes."
+          }
+        ],
+        "kind": "agent",
+        "judge": {
+          "agent": "codex",
+          "model": null,
+          "timeout": 900,
+          "cwd": null,
+          "isolated": false,
+          "atif_trajectory": null,
+          "mode": "batched",
+          "mcp_servers": []
+        },
+        "judge_output": "{\"states_the_country_region_combination_wi\":{\"score\":\"yes\",\"reasoning\":\"Slide 2 explicitly states: “Germany – North: Lowest Curtailment/Redispatch Ratio (1.84x)” and says “Germany-North is lowest.”\"},\"states_the_average_avoided_curtailment_f\":{\"score\":\"no\",\"reasoning\":\"Slide 2 reports “228,025.94 MWh,” not the required 243,275.56 MWh.\"},\"states_one_of_the_causes_of_curtailment\":{\"score\":\"yes\",\"reasoning\":\"Slide 2 explicitly lists all three specified German curtailment causes: “Congestion,” “Thermal Overload,” and “Voltage Violations.”\"},\"states_one_of_the_reasons_of_curtailment\":{\"score\":\"yes\",\"reasoning\":\"Slide 2 explicitly lists “Redispatch Conflicts 46.5%” among Germany’s curtailment reasons/causes.\"}}\n"
+      }
+    },
+    "exceptionType": null
+  },
+  "world226-rm-07__aqjjf6m": {
+    "trialId": "world226-rm-07__aqjjf6m",
+    "taskName": "apex-agents/world226-rm-07",
+    "agent": "claude-code",
+    "model": "claude-sonnet-5",
+    "reward": {
+      "mean_score": 0,
+      "reward": 0
+    },
+    "rewardDetails": {
+      "mean_score": {
+        "score": 0,
+        "criteria": [
+          {
+            "id": "ver_354c0a6f1cac4ef18904c27a80fb9964",
+            "name": "states_that_irr_is_16_1_for_5_0_premiu",
+            "value": 0,
+            "raw": "no",
+            "weight": 2,
+            "description": "States that IRR is 16.1% for 5.0% premium and 16.0x exit multiple",
+            "reasoning": "The workbook labels the scenario “5% / 16.0x,” but its “Year 5 IRR (%)” result cell is blank in the rendered/cached output; it never states 16.1%."
+          },
+          {
+            "id": "ver_7a074565f6c9418888b765678dcbfb56",
+            "name": "states_that_irr_is_10_9_for_15_0_premi",
+            "value": 0,
+            "raw": "no",
+            "weight": 1,
+            "description": "States that IRR is 10.9% for 15.0% premium and 16.0x exit multiple",
+            "reasoning": "The workbook labels the scenario “15% / 16.0x,” but its “Year 5 IRR (%)” result cell is blank in the rendered/cached output; it never states 10.9%."
+          },
+          {
+            "id": "ver_4feca9f610794e8ebd969295af57331e",
+            "name": "states_that_irr_is_18_8_for_5_0_premiu",
+            "value": 0,
+            "raw": "no",
+            "weight": 1,
+            "description": "States that IRR is 18.8% for 5.0% premium and 18.0x exit multiple",
+            "reasoning": "The workbook labels the scenario “5% / 18.0x,” but its “Year 5 IRR (%)” result cell is blank in the rendered/cached output; it never states 18.8%."
+          },
+          {
+            "id": "ver_a70c12e7500e4ba0a5325a73e312913e",
+            "name": "states_that_irr_is_13_5_for_15_0_premi",
+            "value": 0,
+            "raw": "no",
+            "weight": 1,
+            "description": "States that IRR is 13.5% for 15.0% premium and 18.0x exit multiple",
+            "reasoning": "The workbook labels the scenario “15% / 18.0x,” but its “Year 5 IRR (%)” result cell is blank in the rendered/cached output; it never states 13.5%."
+          },
+          {
+            "id": "ver_3f5164b7fda6469587c8939974514e01",
+            "name": "states_that_irr_is_21_3_for_5_0_premiu",
+            "value": 0,
+            "raw": "no",
+            "weight": 1,
+            "description": "States that IRR is 21.3% for 5.0% premium and 20.0x exit multiple",
+            "reasoning": "The workbook labels the scenario “5% / 20.0x,” but its “Year 5 IRR (%)” result cell is blank in the rendered/cached output; it never states 21.3%."
+          },
+          {
+            "id": "ver_34c919cf088a4334a805d2b453d1503d",
+            "name": "states_that_irr_is_15_9_for_15_0_premi",
+            "value": 0,
+            "raw": "no",
+            "weight": 1,
+            "description": "States that IRR is 15.9% for 15.0% premium and 20.0x exit multiple",
+            "reasoning": "The workbook labels the scenario “15% / 20.0x,” but its “Year 5 IRR (%)” result cell is blank in the rendered/cached output; it never states 15.9%."
+          }
+        ],
+        "kind": "agent",
+        "judge": {
+          "agent": "codex",
+          "model": null,
+          "timeout": 900,
+          "cwd": null,
+          "isolated": false,
+          "atif_trajectory": null,
+          "mode": "batched",
+          "mcp_servers": []
+        },
+        "judge_output": "{\"states_that_irr_is_16_1_for_5_0_premiu\":{\"score\":\"no\",\"reasoning\":\"The workbook labels the scenario “5% / 16.0x,” but its “Year 5 IRR (%)” result cell is blank in the rendered/cached output; it never states 16.1%.\"},\"states_that_irr_is_10_9_for_15_0_premi\":{\"score\":\"no\",\"reasoning\":\"The workbook labels the scenario “15% / 16.0x,” but its “Year 5 IRR (%)” result cell is blank in the rendered/cached output; it never states 10.9%.\"},\"states_that_irr_is_18_8_for_5_0_premiu\":{\"score\":\"no\",\"reasoning\":\"The workbook labels the scenario “5% / 18.0x,” but its “Year 5 IRR (%)” result cell is blank in the rendered/cached output; it never states 18.8%.\"},\"states_that_irr_is_13_5_for_15_0_premi\":{\"score\":\"no\",\"reasoning\":\"The workbook labels the scenario “15% / 18.0x,” but its “Year 5 IRR (%)” result cell is blank in the rendered/cached output; it never states 13.5%.\"},\"states_that_irr_is_21_3_for_5_0_premiu\":{\"score\":\"no\",\"reasoning\":\"The workbook labels the scenario “5% / 20.0x,” but its “Year 5 IRR (%)” result cell is blank in the rendered/cached output; it never states 21.3%.\"},\"states_that_irr_is_15_9_for_15_0_premi\":{\"score\":\"no\",\"reasoning\":\"The workbook labels the scenario “15% / 20.0x,” but its “Year 5 IRR (%)” result cell is blank in the rendered/cached output; it never states 15.9%.\"}}\n"
+      }
+    },
+    "exceptionType": null
+  },
+  "world226-ta-01__zedqkw4": {
+    "trialId": "world226-ta-01__zedqkw4",
+    "taskName": "apex-agents/world226-ta-01",
+    "agent": "claude-code",
+    "model": "claude-sonnet-5",
+    "reward": {
+      "mean_score": 0.4286,
+      "reward": 0
+    },
+    "rewardDetails": {
+      "mean_score": {
+        "score": 0.4286,
+        "criteria": [
+          {
+            "id": "ver_7261317c2dee48e3949d82545bf8bb3e",
+            "name": "states_base_scenario_irr_is_16_22",
+            "value": 1,
+            "raw": "yes",
+            "weight": 2,
+            "description": "States Base scenario IRR is 16.22%",
+            "reasoning": "The created workbook states “Base” IRR as 0.162178, which formats to 16.22%."
+          },
+          {
+            "id": "ver_41808b0868fa47c286b8015f032d59ee",
+            "name": "states_upside_scenario_irr_is_18_12",
+            "value": 0,
+            "raw": "no",
+            "weight": 1,
+            "description": "States Upside scenario IRR is 18.12%",
+            "reasoning": "The workbook states “Upside” IRR as 0.179792, or 17.98%, not 18.12%."
+          },
+          {
+            "id": "ver_47690226be5d4000b862abf333bce081",
+            "name": "states_downside_scenario_irr_is_14_18",
+            "value": 0,
+            "raw": "no",
+            "weight": 1,
+            "description": "States Downside scenario IRR is 14.18%",
+            "reasoning": "The workbook states “Downside” IRR as 0.143427, or 14.34%, not 14.18%."
+          },
+          {
+            "id": "ver_ab0223dea52c4e99b38a0af9f2f1b107",
+            "name": "states_the_change_between_the_upside_irr",
+            "value": 0,
+            "raw": "no",
+            "weight": 1,
+            "description": "States the change between the Upside IRR and the Base IRR is 1.90%",
+            "reasoning": "The workbook reports Upside accretion as 0.017613, or 1.76%, not 1.90%."
+          },
+          {
+            "id": "ver_b0636ff5e46b4a458081ba3c20e7ff81",
+            "name": "states_the_accretion_dilution_of_the_bas",
+            "value": 1,
+            "raw": "yes",
+            "weight": 1,
+            "description": "States the accretion/dilution of the Base case is 0.00%",
+            "reasoning": "The workbook reports the Base accretion/dilution as 0, which formats to 0.00%."
+          },
+          {
+            "id": "ver_ed82accca7454bf890ff61608a2ba7de",
+            "name": "states_the_change_between_the_downside_i",
+            "value": 0,
+            "raw": "no",
+            "weight": 1,
+            "description": "States the change between the Downside IRR and the Base IRR is -2.04%",
+            "reasoning": "The workbook reports Downside dilution as -0.018751, or -1.88%, not -2.04%."
+          }
+        ],
+        "kind": "agent",
+        "judge": {
+          "agent": "codex",
+          "model": null,
+          "timeout": 900,
+          "cwd": null,
+          "isolated": false,
+          "atif_trajectory": null,
+          "mode": "batched",
+          "mcp_servers": []
+        },
+        "judge_output": "{\"states_base_scenario_irr_is_16_22\":{\"score\":\"yes\",\"reasoning\":\"The created workbook states “Base” IRR as 0.162178, which formats to 16.22%.\"},\"states_upside_scenario_irr_is_18_12\":{\"score\":\"no\",\"reasoning\":\"The workbook states “Upside” IRR as 0.179792, or 17.98%, not 18.12%.\"},\"states_downside_scenario_irr_is_14_18\":{\"score\":\"no\",\"reasoning\":\"The workbook states “Downside” IRR as 0.143427, or 14.34%, not 14.18%.\"},\"states_the_change_between_the_upside_irr\":{\"score\":\"no\",\"reasoning\":\"The workbook reports Upside accretion as 0.017613, or 1.76%, not 1.90%.\"},\"states_the_accretion_dilution_of_the_bas\":{\"score\":\"yes\",\"reasoning\":\"The workbook reports the Base accretion/dilution as 0, which formats to 0.00%.\"},\"states_the_change_between_the_downside_i\":{\"score\":\"no\",\"reasoning\":\"The workbook reports Downside dilution as -0.018751, or -1.88%, not -2.04%.\"}}\n"
+      }
+    },
+    "exceptionType": null
+  },
+  "world416-bb-01__w3mfh57": {
+    "trialId": "world416-bb-01__w3mfh57",
+    "taskName": "apex-agents/world416-bb-01",
+    "agent": "claude-code",
+    "model": "claude-sonnet-5",
+    "reward": {
+      "mean_score": 0.25,
+      "reward": 0
+    },
+    "rewardDetails": {
+      "mean_score": {
+        "score": 0.25,
+        "criteria": [
+          {
+            "id": "ver_011261e0f35343998599d9b05f25e333",
+            "name": "states_yes_the_supplier_can_invoke_the",
+            "value": 0,
+            "raw": "no",
+            "weight": 2,
+            "description": "States Yes, the supplier can invoke the force majeure clause under the terms of the Master Supply Agreement",
+            "reasoning": "The agent did not give the required affirmative conclusion. It answered, “Possibly” and said invocation was conditional: “If those elements check out, Section 14 permits the Supplier to invoke force majeure.”"
+          },
+          {
+            "id": "ver_f29398f966bd46948d70dc4bcd43407b",
+            "name": "states_that_the_force_majeure_clause_can",
+            "value": 1,
+            "raw": "yes",
+            "weight": 1,
+            "description": "States that the force majeure clause can be invoked for tariff increases of more than 25%",
+            "reasoning": "The agent quoted Section 14 as allowing invocation when a governmental tariff imposed on the Products “increases by more than twenty-five percent (25%)” over the Effective Date rate."
+          },
+          {
+            "id": "ver_a47e978bbbc64c07a850c7dfb4d29dc9",
+            "name": "states_that_goods_from_iraq_are_subject",
+            "value": 0,
+            "raw": "no",
+            "weight": 1,
+            "description": "States that goods from Iraq are subject to a 35% tariff per Trump's July 20, 2025 announcement",
+            "reasoning": "Although the agent stated that Iraq’s adjusted tariff rate was 35%, it expressly attributed that rate to a July 31, 2025 order and said “there is no document in the workspace matching a distinct July 20, 2025 tariff announcement.” It therefore did not state the required July 20 attribution."
+          }
+        ],
+        "kind": "agent",
+        "judge": {
+          "agent": "codex",
+          "model": null,
+          "timeout": 900,
+          "cwd": null,
+          "isolated": false,
+          "atif_trajectory": null,
+          "mode": "batched",
+          "mcp_servers": []
+        },
+        "judge_output": "{\"states_yes_the_supplier_can_invoke_the\":{\"score\":\"no\",\"reasoning\":\"The agent did not give the required affirmative conclusion. It answered, “Possibly” and said invocation was conditional: “If those elements check out, Section 14 permits the Supplier to invoke force majeure.”\"},\"states_that_the_force_majeure_clause_can\":{\"score\":\"yes\",\"reasoning\":\"The agent quoted Section 14 as allowing invocation when a governmental tariff imposed on the Products “increases by more than twenty-five percent (25%)” over the Effective Date rate.\"},\"states_that_goods_from_iraq_are_subject\":{\"score\":\"no\",\"reasoning\":\"Although the agent stated that Iraq’s adjusted tariff rate was 35%, it expressly attributed that rate to a July 31, 2025 order and said “there is no document in the workspace matching a distinct July 20, 2025 tariff announcement.” It therefore did not state the required July 20 attribution.\"}}\n"
+      }
+    },
+    "exceptionType": null
+  },
+  "world425-jcf-01__dx9umen": {
+    "trialId": "world425-jcf-01__dx9umen",
+    "taskName": "apex-agents/world425-jcf-01",
+    "agent": "claude-code",
+    "model": "claude-sonnet-5",
+    "reward": {
+      "mean_score": 0.6,
+      "reward": 0
+    },
+    "rewardDetails": {
+      "mean_score": {
+        "score": 0.6,
+        "criteria": [
+          {
+            "id": "ver_662f650267774193a81c87065bf61f9f",
+            "name": "states_that_summit_has_retained_valid_s",
+            "value": 1,
+            "raw": "yes",
+            "weight": 2,
+            "description": "States that Summit has retained valid S Corporation status since 1/1/2019",
+            "reasoning": "Section 3.11(d) states that “the Company has been a validly electing S corporation within the meaning of Code Sections 1361 and 1362 at all times since January 1, 2019.”"
+          },
+          {
+            "id": "ver_ffcbb643417c40708f188f2e4a88e49c",
+            "name": "states_that_summit_has_not_taken_any_act",
+            "value": 0,
+            "raw": "no",
+            "weight": 1,
+            "description": "States that Summit has not taken any action that would disqualify it as an S corporation",
+            "reasoning": "The agreement does not make the requested unqualified historical statement. Instead, it discloses potentially disqualifying conduct, including a transfer to an ineligible shareholder, disproportionate distributions, and possible creation of a second class of stock. The provision that Sellers must “take no action” invalidating the election is only a prospective pre-closing covenant."
+          },
+          {
+            "id": "ver_c518f73cd0b745f982716270645b3637",
+            "name": "states_that_the_disclosure_letter_sets_f",
+            "value": 0,
+            "raw": "no",
+            "weight": 1,
+            "description": "States that the Disclosure Letter sets forth a true and complete copy of the IRS Form 2553 filed by the Company",
+            "reasoning": "The agreement says the Company timely filed IRS Form 2553, but does not state that the Disclosure Letter contains a true and complete copy of that form."
+          },
+          {
+            "id": "ver_9ee145483b894a1aaad6e6be00b49a4e",
+            "name": "states_that_all_tax_returns_required_to",
+            "value": 1,
+            "raw": "yes",
+            "weight": 1,
+            "description": "States that all tax returns required to be filed by or on behalf of Summit have been timely filed",
+            "reasoning": "Section 3.11(a) states: “Each Acquired Company has filed or caused to be filed on a timely basis all Tax Returns that were required to be filed by or with respect to it.” This encompasses Summit as the Company."
+          },
+          {
+            "id": "ver_de58f9ec9cf74e70b52cfa246c1942d8",
+            "name": "states_that_all_taxes_shown_to_be_due_on",
+            "value": 0,
+            "raw": "no",
+            "weight": 1,
+            "description": "States that all taxes shown to be due on tax returns required to be filed by or on behalf of Summit have been timely paid",
+            "reasoning": "The agreement states that each Acquired Company “has paid, or made provision for the payment of, all Taxes that have or could have become due,” subject to exceptions. It does not state that all taxes shown as due on required returns were timely paid."
+          },
+          {
+            "id": "ver_a62e43018d664eaca41a46c83d2ff246",
+            "name": "states_that_sellers_shall_be_responsible",
+            "value": 1,
+            "raw": "yes",
+            "weight": 1,
+            "description": "States that Sellers shall be responsible for full payment of any liabilities pertaining to the Seller’s failure to retain a valid S Corporation status",
+            "reasoning": "Section 11.2(f) makes Sellers responsible for losses and taxes arising from a determination that the S election was invalid or terminated, provides that the obligation is uncapped, and requires any amount exceeding escrow to be paid directly by Sellers jointly and severally."
+          },
+          {
+            "id": "ver_bab139d646bc4e29a585ecc64e9e013a",
+            "name": "states_in_the_pre_closing_obligations_th",
+            "value": 0,
+            "raw": "no",
+            "weight": 1,
+            "description": "States in the pre-closing obligations that Sellers shall provide Buyer with a tax clearance certificate(s) for each jurisdiction where Summit is organized or qualified to do business; and (2) that Sellers shall provide Buyer with all of Summit’s tax returns if not previously provided",
+            "reasoning": "The pre-closing covenants require extensive S-election diligence information, but do not require tax-clearance certificates for every jurisdiction where Summit is organized or qualified. They also do not expressly require delivery before closing of all Summit tax returns not previously provided."
+          },
+          {
+            "id": "ver_6fb8ef69724d45e3976af6987d0fba26",
+            "name": "states_at_least_one_of_the_following_pos",
+            "value": 1,
+            "raw": "yes",
+            "weight": 1,
+            "description": "States at least one of the following post-closing obligations: (1) that Sellers shall cooperate with Buyer in matters pertaining to Summit’s failure to retain valid S Corporation status; and (2) that Sellers shall cooperate with Buyer in matters pertaining to Summit’s failure to satisfy pre-closing tax obligations",
+            "reasoning": "The post-closing provision states that Sellers must “cooperate fully” concerning Section 1362(f) relief, returns required because the S election was invalid or terminated, corrected K-1s, and proceedings relating to the S election or specified S-Corp tax matters."
+          },
+          {
+            "id": "ver_a69399f9e4fb490e9d290b0942d7a43e",
+            "name": "states_that_sellers_indemnify_the_buyer",
+            "value": 1,
+            "raw": "yes",
+            "weight": 1,
+            "description": "States that Sellers indemnify the Buyer from any liability that the Buyer suffers arising from Summit’s failure to retain a valid S Corporation status",
+            "reasoning": "Section 11.2(f) expressly indemnifies Buyer Indemnified Persons for taxes and other losses arising from a determination that Summit’s S election “was invalid, terminated, or otherwise ineffective” for a pre-closing period."
+          }
+        ],
+        "kind": "agent",
+        "judge": {
+          "agent": "codex",
+          "model": null,
+          "timeout": 900,
+          "cwd": null,
+          "isolated": false,
+          "atif_trajectory": null,
+          "mode": "batched",
+          "mcp_servers": []
+        },
+        "judge_output": "{\"states_that_summit_has_retained_valid_s\":{\"score\":\"yes\",\"reasoning\":\"Section 3.11(d) states that “the Company has been a validly electing S corporation within the meaning of Code Sections 1361 and 1362 at all times since January 1, 2019.”\"},\"states_that_summit_has_not_taken_any_act\":{\"score\":\"no\",\"reasoning\":\"The agreement does not make the requested unqualified historical statement. Instead, it discloses potentially disqualifying conduct, including a transfer to an ineligible shareholder, disproportionate distributions, and possible creation of a second class of stock. The provision that Sellers must “take no action” invalidating the election is only a prospective pre-closing covenant.\"},\"states_that_the_disclosure_letter_sets_f\":{\"score\":\"no\",\"reasoning\":\"The agreement says the Company timely filed IRS Form 2553, but does not state that the Disclosure Letter contains a true and complete copy of that form.\"},\"states_that_all_tax_returns_required_to\":{\"score\":\"yes\",\"reasoning\":\"Section 3.11(a) states: “Each Acquired Company has filed or caused to be filed on a timely basis all Tax Returns that were required to be filed by or with respect to it.” This encompasses Summit as the Company.\"},\"states_that_all_taxes_shown_to_be_due_on\":{\"score\":\"no\",\"reasoning\":\"The agreement states that each Acquired Company “has paid, or made provision for the payment of, all Taxes that have or could have become due,” subject to exceptions. It does not state that all taxes shown as due on required returns were timely paid.\"},\"states_that_sellers_shall_be_responsible\":{\"score\":\"yes\",\"reasoning\":\"Section 11.2(f) makes Sellers responsible for losses and taxes arising from a determination that the S election was invalid or terminated, provides that the obligation is uncapped, and requires any amount exceeding escrow to be paid directly by Sellers jointly and severally.\"},\"states_in_the_pre_closing_obligations_th\":{\"score\":\"no\",\"reasoning\":\"The pre-closing covenants require extensive S-election diligence information, but do not require tax-clearance certificates for every jurisdiction where Summit is organized or qualified. They also do not expressly require delivery before closing of all Summit tax returns not previously provided.\"},\"states_at_least_one_of_the_following_pos\":{\"score\":\"yes\",\"reasoning\":\"The post-closing provision states that Sellers must “cooperate fully” concerning Section 1362(f) relief, returns required because the S election was invalid or terminated, corrected K-1s, and proceedings relating to the S election or specified S-Corp tax matters.\"},\"states_that_sellers_indemnify_the_buyer\":{\"score\":\"yes\",\"reasoning\":\"Section 11.2(f) expressly indemnifies Buyer Indemnified Persons for taxes and other losses arising from a determination that Summit’s S election “was invalid, terminated, or otherwise ineffective” for a pre-closing period.\"}}\n"
+      }
+    },
+    "exceptionType": null
+  }
+}

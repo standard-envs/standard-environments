@@ -7,6 +7,7 @@
  */
 
 import type {
+  Credential,
   CriteriaSet,
   GradeReport,
   Task,
@@ -14,6 +15,58 @@ import type {
   Transcript,
   TrialSummary,
 } from "@/contracts";
+
+/**
+ * The vault's fixtures (SPEC §5.3c, §8.4j).
+ *
+ * Every `hint` here is a plausible *shape* and not a truncation of anything —
+ * these are what the server sends, which is already the non-reversible form.
+ * There is no `secret` field to populate, which is the point: a fixture file
+ * that could hold a credential is a fixture file somebody eventually pastes
+ * one into.
+ */
+export const credentials: readonly Credential[] = [
+  {
+    id: "cred_anthropic_oauth",
+    provider: "anthropic",
+    kind: "oauth_subscription",
+    label: "claude-code (max) subscription",
+    fingerprint: "e40d5f4ec1a24b7f8d3e05c9a17b2f64",
+    hint: "sk-ant-…9c2f",
+    credentialSource: "byo_oauth",
+    usable: true,
+    createdAt: new Date(Date.now() - 3 * 86400_000).toISOString(),
+    lastUsedAt: new Date(Date.now() - 2 * 3600_000).toISOString(),
+    expiresAt: new Date(Date.now() + 20 * 86400_000).toISOString(),
+  },
+  {
+    id: "cred_codex_auth_json",
+    provider: "openai",
+    kind: "oauth_subscription",
+    label: "codex auth.json (chatgpt)",
+    fingerprint: "5717f2bd3c8e40a19b6d2f7c05e8a341",
+    hint: "auth.json",
+    credentialSource: "byo_oauth",
+    usable: true,
+    createdAt: new Date(Date.now() - 3 * 86400_000).toISOString(),
+  },
+  {
+    // Gemini's subscription terms are unresearched (SPEC §5.3c), so the vault
+    // stores the assertion and refuses the run. Rendered disabled with the
+    // reason rather than hidden — see the module's docstring.
+    id: "cred_google_oauth",
+    provider: "google",
+    kind: "oauth_subscription",
+    label: "gemini subscription",
+    fingerprint: "9a1c3e5f7b9d2048c6e0a2b4d6f80135",
+    hint: "…4f2a",
+    credentialSource: "byo_oauth",
+    usable: false,
+    unusableReason:
+      "google oauth_subscription has no verified credential mapping — its subscription terms are unresearched",
+    createdAt: new Date(Date.now() - 86400_000).toISOString(),
+  },
+];
 
 export const TASK_ID = "tsk_q3_ledger_reconcile";
 export const TRIAL_ID = "trl_8f2a41";

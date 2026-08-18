@@ -20,6 +20,80 @@ export interface Identity {
   readonly canReview: boolean;
 }
 
+/* ── Credentials (SPEC §5.3c, §8.4j — the vault) ──────────────────────── */
+
+/**
+ * Providers we can reason about. Deliberately not "everything Harbor's agent
+ * roster can reach": a member here is a claim that we know which env vars
+ * satisfy it and what its terms permit (ticket 102 adds the `unknown` state
+ * for the rest).
+ */
+export type CredentialProvider = "anthropic" | "openai" | "google";
+
+/** OAuth is the primary path, not the fallback (R24) — it is materially
+ *  cheaper than API billing for Gemini, Claude, and Codex. R27 has users
+ *  supplying both, so this is per-credential rather than per-user. */
+export type CredentialKind = "oauth_subscription" | "api_key";
+
+/** Which tier a run under this credential records (D14). Only `platform` is
+ *  eligible for delivery, sampling, or benchmark inclusion. */
+export type CredentialSource =
+  | "platform"
+  | "byo_oauth"
+  | "byo_api_key"
+  | "unknown";
+
+/**
+ * A stored credential, as the server is willing to describe it.
+ *
+ * **There is deliberately no `secret` field, and that is the contract, not an
+ * omission.** The server has no endpoint that would populate one — a
+ * credential that can render into a page is a credential that ends up in a
+ * screenshot. `hint` is the few characters safe to show and `fingerprint` is a
+ * salted digest: enough to tell two keys apart, not enough to use one.
+ */
+export interface Credential {
+  readonly id: string;
+  readonly provider: CredentialProvider;
+  readonly kind: CredentialKind;
+  /** The user's own name for it. Two keys from one provider are otherwise
+   *  indistinguishable in a list. */
+  readonly label: string;
+  /** Salted digest. Identity, not material. */
+  readonly fingerprint: string;
+  /** `sk-ant-…4f2a`, or `auth.json` for a blob with no useful prefix. */
+  readonly hint: string;
+  readonly credentialSource: CredentialSource;
+  /** False when revoked, expired, or of a provider/kind pair with no verified
+   *  mapping. Rendered disabled-with-a-reason rather than hidden: "why can I
+   *  not run this?" has to be answerable (SPEC §8.4a). */
+  readonly usable: boolean;
+  readonly unusableReason?: string;
+  readonly createdAt: string;
+  readonly lastUsedAt?: string;
+  readonly expiresAt?: string;
+  readonly revokedAt?: string;
+}
+
+/** What the add form sends. `secret` exists here and in no read model. */
+export interface CredentialDraft {
+  readonly provider: CredentialProvider;
+  readonly kind: CredentialKind;
+  readonly label: string;
+  readonly secret: string;
+}
+
+/**
+ * The artifact-scrubber floor (SPEC §8.4j), restated client-side so a paste
+ * that will be refused is refused before it travels.
+ *
+ * Not a duplicated *rule* — the server refuses independently and is the
+ * authority. This is the same number in the place that can say so without a
+ * round trip, and the message says why, because "invalid credential" makes a
+ * contributor retype the same thing.
+ */
+export const MIN_CREDENTIAL_LENGTH = 8;
+
 /* ── Tasks ────────────────────────────────────────────────────────────── */
 
 export type TaskState =
@@ -186,3 +260,4 @@ export interface TrialSummary {
   readonly costUsd: number;
   readonly startedAt: string;
 }
+export * from "./atif";

@@ -24,6 +24,11 @@ const RESOURCE_KEYS = {
   transcript: true,
   grade: true,
   trials: true,
+  trajectory: true,
+  verifier: true,
+  gateEvidence: true,
+  taskTrials: true,
+  credentials: true,
 } satisfies Record<ResourceKey, true>;
 
 const isResourceKey = (key: string): key is ResourceKey => key in RESOURCE_KEYS;
@@ -122,11 +127,29 @@ describe("action capabilities", () => {
     }
   });
 
-  it("leaves navigation intents ungated and gates every mutation", () => {
+  /**
+   * Credential writes are the one ungated mutation, and the exception is
+   * listed rather than pattern-matched so that adding a second one is a
+   * deliberate edit to this file. Loosening the rule to "mutations may be
+   * null" would make the assertion vacuous, which is how a genuinely
+   * unprotected write ships.
+   */
+  const SELF_SCOPED: readonly ActionKey[] = ["credentials.add", "credentials.revoke"];
+
+  it("leaves navigation intents ungated and gates every mutation the host can gate", () => {
     for (const [action, capability] of Object.entries(ACTION_CAPABILITY)) {
       if (action.startsWith("ui.")) expect(capability).toBeNull();
+      else if (SELF_SCOPED.includes(action as ActionKey)) expect(capability).toBeNull();
       else expect(capability).not.toBeNull();
     }
+  });
+
+  it("gates credential writes on identity at the server, not on a role here", () => {
+    // A `lab` user has no `canWrite`, and must still be able to store their
+    // own key. The server scopes every credential operation to the
+    // authenticated principal and refuses even an admin reaching for someone
+    // else's, so the boundary is identity rather than role.
+    for (const action of SELF_SCOPED) expect(ACTION_CAPABILITY[action]).toBeNull();
   });
 
   it("requires can_review -- not can_write -- for ground truth", () => {

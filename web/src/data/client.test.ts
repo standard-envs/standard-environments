@@ -477,3 +477,122 @@ describe("the fixture seam", () => {
     expect(uiIdentities).not.toContain(task.contributorId);
   });
 });
+
+/* ── the credential vault (SPEC §5.3c, §8.4j — ticket 101) ────────────── */
+
+const credentialSchema = z.object({
+  id: z.string().min(1),
+  provider: z.enum(["anthropic", "openai", "google"]),
+  kind: z.enum(["oauth_subscription", "api_key"]),
+  label: z.string().min(1),
+  fingerprint: z.string().min(1),
+  hint: z.string().min(1),
+  credentialSource: z.enum(["platform", "byo_oauth", "byo_api_key", "unknown"]),
+  usable: z.boolean(),
+  unusableReason: z.string().optional(),
+  createdAt: iso,
+  lastUsedAt: iso.optional(),
+  expiresAt: iso.optional(),
+  revokedAt: iso.optional(),
+});
+
+describe("credentials", () => {
+  it("returns metadata whose shape matches the read model", async () => {
+    const client = await freshClient();
+    const credentials = await client.fetchCredentials();
+    expect(credentials.length).toBeGreaterThan(0);
+    for (const credential of credentials) {
+      credentialSchema.parse(credential);
+    }
+  });
+
+  /**
+   * The one that matters. The seam has three credential functions and none of
+   * them can return a secret, because the server has no endpoint that would --
+   * the only path from a stored credential to plaintext is the worker
+   * resolving it one step before a subprocess launch. A `fetchCredentialSecret`
+   * appearing here later would be a genuine architecture change, and this test
+   * is what makes it a visible one.
+   */
+  it("exposes no function that could return a secret", async () => {
+    const client = await freshClient();
+    const names = Object.keys(client).filter((n) => /credential/i.test(n));
+    expect(names.sort()).toEqual([
+      "addCredential",
+      "fetchCredentials",
+      "revokeCredential",
+    ]);
+  });
+
+  it("does not keep the secret it was handed", async () => {
+    const client = await freshClient();
+    const secret = "sk-ant-oat01-not-a-real-token-value";
+
+    await client.addCredential({
+      provider: "anthropic",
+      kind: "oauth_subscription",
+      label: "second subscription",
+      secret,
+    });
+    const credentials = await client.fetchCredentials();
+
+    expect(JSON.stringify(credentials)).not.toContain(secret);
+    // What survives is the recognisable-but-unusable hint, OpenRouter-style.
+    expect(credentials[0].hint).toBe(`${secret.slice(0, 7)}…${secret.slice(-4)}`);
+  });
+
+  it("refuses a secret below the scrubber floor, with the reason", async () => {
+    const client = await freshClient();
+    await expect(
+      client.addCredential({
+        provider: "anthropic",
+        kind: "api_key",
+        label: "too short",
+        secret: "1",
+      }),
+    ).rejects.toThrow(/artifact scrubber/);
+  });
+
+  it("records a BYO tier, never `platform`", async () => {
+    const client = await freshClient();
+    const created = await client.addCredential({
+      provider: "openai",
+      kind: "api_key",
+      label: "personal key",
+      secret: "sk-proj-not-a-real-key-value",
+    });
+    // D14: a credential a user supplied can never make a run platform-metered,
+    // and therefore can never make one eligible for delivery.
+    expect(created.credentialSource).toBe("byo_api_key");
+  });
+
+  it("marks an unresearched provider/kind pair unusable rather than offering it", async () => {
+    const client = await freshClient();
+    const created = await client.addCredential({
+      provider: "google",
+      kind: "oauth_subscription",
+      label: "gemini",
+      secret: "not-a-real-google-oauth-value",
+    });
+    expect(created.usable).toBe(false);
+    expect(created.unusableReason).toMatch(/unresearched/);
+  });
+
+  it("makes a write visible to the next read", async () => {
+    const client = await freshClient();
+    const before = (await client.fetchCredentials()).length;
+
+    const created = await client.addCredential({
+      provider: "anthropic",
+      kind: "api_key",
+      label: "another key",
+      secret: "sk-ant-api03-not-a-real-key",
+    });
+    expect(await client.fetchCredentials()).toHaveLength(before + 1);
+
+    await client.revokeCredential(created.id);
+    const after = await client.fetchCredentials();
+    expect(after).toHaveLength(before);
+    expect(after.map((c) => c.id)).not.toContain(created.id);
+  });
+});
