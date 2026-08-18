@@ -178,11 +178,60 @@ def test_an_unregistered_token_is_still_masked() -> None:
     assert "[redacted:openai-api-key]" in masked
 
 
-def test_oauth_jwts_inside_an_auth_blob_are_masked() -> None:
-    """The Codex blob's real payload is two JWTs; those are what leak."""
+def test_a_registered_composite_secret_is_masked_whole() -> None:
+    """The regression for the ordering bug, and it is a real leak, not a nit.
+
+    A Codex `auth.json` is a *composite* secret: a JSON document containing two
+    JWTs. Masking by shape first rewrote those JWTs, which made the document
+    stop matching its own registered value -- so the exact-value pass found
+    nothing and the refresh token, the account id, and the structure around
+    them survived verbatim. The old version of this test asserted only that the
+    JWTs were gone, which is exactly the half that worked.
+
+    Every field is checked, not just the ones a pattern happens to catch.
+    """
     masked = scrub(FAKE_CODEX_AUTH_JSON, [FAKE_CODEX_AUTH_JSON])
+
+    assert masked == "[redacted:credential]"
+    parsed = json.loads(FAKE_CODEX_AUTH_JSON)
+    for value in parsed["tokens"].values():
+        assert value not in masked
+    # The opaque refresh token in particular: no pattern matches it, so before
+    # the fix nothing masked it at all.
+    assert "Qw8Ex2m" not in masked
+    assert parsed["tokens"]["account_id"] not in masked
+
+
+def test_an_unregistered_blob_still_has_its_jwts_masked() -> None:
+    """The shape pass is what catches a credential the vault never saw."""
+    masked = scrub(FAKE_CODEX_AUTH_JSON)
     assert "eyJhbGciOiJSUzI1NiJ9" not in masked
     assert "[redacted:oauth-jwt]" in masked
+
+
+def test_a_registered_secret_keeps_its_specific_label() -> None:
+    """Running exact values first must not cost the shape's name.
+
+    `[redacted:anthropic-api-key]` is diagnosable in a log; a generic marker on
+    every masked value is not, and losing that would be a real cost of the
+    ordering fix rather than a free one.
+    """
+    assert scrub(FAKE_ANTHROPIC_KEY, [FAKE_ANTHROPIC_KEY]) == (
+        "[redacted:anthropic-api-key]"
+    )
+
+
+def test_a_secret_containing_another_is_masked_as_the_whole():
+    """Longest-first, so a document is not shredded around a nested token.
+
+    Both an `auth.json` and the access token inside it can be registered
+    separately (the import does exactly that when a file carries both an OAuth
+    bundle and an API key). Masking the short one first would leave the
+    document's structure with a hole in it rather than removing the document.
+    """
+    inner = "sk-ant-api03-" + "Zq7Wm2p" * 8
+    outer = f'{{"key": "{inner}", "note": "wrapper"}}'
+    assert scrub(outer, [inner, outer]) == "[redacted:credential]"
 
 
 def test_the_most_specific_shape_wins() -> None:

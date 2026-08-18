@@ -18,8 +18,11 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, status
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 
 from ge_api.db.session import dispose_engine, get_sessionmaker
@@ -87,6 +90,38 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await dispose_engine()
 
 
+async def _validation_error_without_echo(
+    request: Request, exc: Exception
+) -> JSONResponse:
+    """422 bodies, minus the input that produced them.
+
+    **FastAPI echoes the request body back on a validation failure, and that is
+    a credential leak.** Pydantic v2 attaches `input` to every error, and for a
+    `missing` error `input` is the *whole parsed body* -- so `POST
+    /settings/credentials` without a `label` returns 422 with the secret
+    verbatim in the response. The write-only property that
+    `UserCredentialRead` and `routers/settings` both promise is true of every
+    route we wrote and false on the one path FastAPI writes for us.
+
+    Stripping `input` and `ctx` globally rather than only for the credential
+    route: the same hole opens on any future endpoint that accepts a secret,
+    and a per-route fix is one somebody forgets. What survives is `type`,
+    `loc`, and `msg` -- which is what a client needs to fix its request; the
+    value it just sent is not something it needs handed back.
+    """
+    del request
+    errors = getattr(exc, "errors", lambda: [])()
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        content={
+            "detail": [
+                {k: v for k, v in error.items() if k not in ("input", "ctx", "url")}
+                for error in jsonable_encoder(errors)
+            ]
+        },
+    )
+
+
 def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     settings = api_settings or get_api_settings()
     app = FastAPI(
@@ -109,6 +144,9 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    # Registered before the routers so nothing can 422 with an echoed body.
+    app.add_exception_handler(RequestValidationError, _validation_error_without_echo)
 
     app.include_router(health.router)
     app.include_router(bundles.router)

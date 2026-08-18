@@ -14,7 +14,8 @@ from __future__ import annotations
 import dataclasses
 import json
 from datetime import UTC, datetime, timedelta
-from uuid import uuid4
+from pathlib import Path
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -545,3 +546,525 @@ async def test_no_column_could_hold_a_plaintext_secret(session: AsyncSession) ->
     # Every name a plaintext column would plausibly have.
     for forbidden in ("secret", "token", "api_key", "value", "plaintext", "password"):
         assert forbidden not in columns
+
+
+# ── the wiring: a stored credential actually reaches a run ─────────────────
+#
+# Every test below drives a **production** path. The review found that the
+# vault was unreachable — no submission path passed `credential_id` — and that
+# the worker tests hid it by setting the column by hand afterwards. A test that
+# constructs state the real path never produces proves nothing, so these all
+# start at an HTTP request or at `submit_task_job`.
+
+
+async def _stored_task(session: AsyncSession, users: dict[str, str]):
+    from ge_api.db.tables import Task
+
+    task = Task(
+        org="acme",
+        name="widget",
+        version=1,
+        digest="sha256:" + "a" * 64,
+        archive_digest="sha256:" + "b" * 64,
+        contributor_id=users["contributor"],
+        title="Widget",
+        domain="office",
+    )
+    session.add(task)
+    await session.flush()
+    return task
+
+
+async def test_submitting_a_job_attaches_the_stored_credential(
+    client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
+) -> None:
+    """Register, submit, and the queued row names the credential.
+
+    **This is the test the review said was missing, and the one that decides
+    whether this ticket shipped anything.** A contributor registers a
+    subscription, submits a `claude-code` run through the API, and the job must
+    carry `credential_id` — otherwise the vault is a settings page attached to
+    nothing and every run goes out platform-metered regardless.
+    """
+    from ge_api.db.tables import JobSubmission
+
+    task = await _stored_task(session, users)
+    headers = as_user(users["contributor"])
+    await client.post("/settings/credentials", json=_body(), headers=headers)
+
+    response = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["claude-code"]},
+        headers=headers,
+    )
+
+    assert response.status_code == 202, response.text
+    job = await session.get(JobSubmission, UUID(response.json()["job_id"]))
+    assert job is not None
+    assert job.credential_id is not None
+    stored = await session.get(UserCredential, job.credential_id)
+    assert stored is not None
+    assert stored.user_id == users["contributor"]
+    assert stored.provider is CredentialProvider.ANTHROPIC
+
+
+async def test_a_job_from_a_user_with_no_credential_stays_platform_metered(
+    client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
+) -> None:
+    """The backwards-compatible default, asserted rather than assumed.
+
+    Auto-selection must never invent a credential. A user who has stored
+    nothing gets exactly the pre-vault behaviour — which is what lets this land
+    without touching any existing caller.
+    """
+    from ge_api.db.tables import JobSubmission
+
+    task = await _stored_task(session, users)
+
+    response = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["claude-code"]},
+        headers=as_user(users["contributor"]),
+    )
+
+    job = await session.get(JobSubmission, UUID(response.json()["job_id"]))
+    assert job is not None
+    assert job.credential_id is None
+
+
+async def test_the_agent_decides_which_provider_is_selected(
+    client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
+) -> None:
+    """Two credentials, one agent, no ambiguity: the agent names the provider.
+
+    R24's constraint in practice — a `codex` run must not pick up the Anthropic
+    subscription just because it was registered first.
+    """
+    from ge_api.db.tables import JobSubmission
+
+    task = await _stored_task(session, users)
+    headers = as_user(users["contributor"])
+    await client.post("/settings/credentials", json=_body(), headers=headers)
+    await client.post(
+        "/settings/credentials",
+        json=_body(provider="openai", label="codex", secret=FAKE_CODEX_AUTH_JSON),
+        headers=headers,
+    )
+
+    response = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["codex"]},
+        headers=headers,
+    )
+
+    job = await session.get(JobSubmission, UUID(response.json()["job_id"]))
+    assert job is not None
+    stored = await session.get(UserCredential, job.credential_id)
+    assert stored is not None
+    assert stored.provider is CredentialProvider.OPENAI
+
+
+async def test_an_ambiguous_selection_is_refused_not_guessed(
+    client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
+) -> None:
+    """Two credentials that both fit, and an agent we cannot place.
+
+    "Newest wins" would silently bill a run to a subscription the submitter did
+    not choose, and they would find out from an invoice. 409 naming both, so
+    the caller can pass an explicit id.
+    """
+    task = await _stored_task(session, users)
+    headers = as_user(users["contributor"])
+    await client.post("/settings/credentials", json=_body(), headers=headers)
+    await client.post(
+        "/settings/credentials",
+        json=_body(provider="openai", label="codex", secret=FAKE_CODEX_AUTH_JSON),
+        headers=headers,
+    )
+
+    response = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"]},
+        headers=headers,
+    )
+
+    assert response.status_code == 409, response.text
+    assert "more than one stored credential" in response.json()["detail"]
+
+
+async def test_naming_someone_elses_credential_is_forbidden_at_submit(
+    client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
+) -> None:
+    """The submission path enforces ownership, not just the settings routes."""
+    task = await _stored_task(session, users)
+    created = await client.post(
+        "/settings/credentials", json=_body(), headers=as_user(users["contributor"])
+    )
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["claude-code"],
+            "credential_id": created.json()["credential_id"],
+        },
+        headers=as_user(users["lab"]),
+    )
+
+    assert response.status_code == 403, response.text
+
+
+async def test_an_expired_credential_is_refused_at_submit_not_at_launch(
+    client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
+) -> None:
+    """Refuse while the caller is still there to be told.
+
+    A run that dies twenty minutes in on a token that aged out looks like a
+    task defect and burns a real trial. The submission path checks health, so
+    the failure arrives in the response to the request that caused it.
+    """
+    task = await _stored_task(session, users)
+    headers = as_user(users["contributor"])
+    past = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
+    created = await client.post(
+        "/settings/credentials", json=_body(expires_at=past), headers=headers
+    )
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["claude-code"],
+            "credential_id": created.json()["credential_id"],
+        },
+        headers=headers,
+    )
+
+    assert response.status_code == 409, response.text
+    detail = response.json()["detail"]
+    assert "expired" in detail
+    assert "refresh is not implemented" in detail
+
+
+async def test_the_gate_attaches_a_credential_because_the_judge_spends(
+    session: AsyncSession, users: dict[str, str], secret_store
+) -> None:
+    """`nop` and `oracle` spend nothing; the rubric's judge does.
+
+    A gate that ran platform-metered while the contributor believed they were
+    self-testing is D14 broken in the direction that costs us money.
+    """
+    from ge_api.services.gate import enqueue_gate_run
+    from ge_core.adapters.noop_meter import NoopCostMeter
+    from ge_core.config import MeterSettings
+
+    task = await _stored_task(session, users)
+    await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label="codex",
+        secret=FAKE_CODEX_AUTH_JSON,
+        salt=SALT,
+    )
+
+    job = await enqueue_gate_run(
+        session,
+        task,
+        meter=NoopCostMeter(MeterSettings()),
+        bundle_root=Path("/tmp/bundles"),
+        submitted_by=users["contributor"],
+    )
+
+    assert job.credential_id is not None
+
+
+# ── health ─────────────────────────────────────────────────────────────────
+
+
+async def test_health_is_derived_on_every_read_not_stored(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """The five states, and why a boolean could not carry them.
+
+    `expiring_soon` is the one that makes the page an instrument: it is the
+    difference between warning a contributor and reporting their outage.
+    """
+    headers = as_user(users["contributor"])
+    soon = (datetime.now(UTC) + timedelta(hours=3)).isoformat()
+    later = (datetime.now(UTC) + timedelta(days=30)).isoformat()
+
+    warning = await client.post(
+        "/settings/credentials",
+        json=_body(expires_at=soon, label="expiring"),
+        headers=headers,
+    )
+    fine = await client.post(
+        "/settings/credentials",
+        json=_body(
+            expires_at=later, label="fine", secret=FAKE_ANTHROPIC_KEY, kind="api_key"
+        ),
+        headers=headers,
+    )
+    undated = await client.post(
+        "/settings/credentials",
+        json=_body(provider="openai", label="codex", secret=FAKE_CODEX_AUTH_JSON),
+        headers=headers,
+    )
+
+    assert warning.json()["health"] == "expiring_soon"
+    assert fine.json()["health"] == "valid"
+    assert undated.json()["health"] == "unknown"
+    # All three still run. Warning about a token that works must not read as an
+    # outage, and refusing every credential we cannot date would refuse every
+    # API key.
+    for response in (warning, fine, undated):
+        assert response.json()["usable"] is True
+
+
+async def test_an_unsupported_pair_reports_unsupported_not_unknown(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """Gemini: stored because a user asserted it, refused because we cannot."""
+    response = await client.post(
+        "/settings/credentials",
+        json=_body(provider="google", label="gemini", secret="AIza" + "b7Kq2mZ" * 5),
+        headers=as_user(users["contributor"]),
+    )
+    assert response.json()["health"] == "unsupported"
+    assert response.json()["usable"] is False
+
+
+# ── no orphaned plaintext ──────────────────────────────────────────────────
+
+
+async def test_a_losing_duplicate_registration_leaves_no_material(
+    session: AsyncSession,
+    users: dict[str, str],
+    secret_store,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The unique index is the real arbiter; the read check above it can race.
+
+    `register_credential` calls `store.put` before it flushes, so two writers
+    registering the same key both write material and one loses at the index --
+    leaving a mode-0600 plaintext file that nothing references and nothing can
+    ever reach, because `delete` is only called from `revoke_credential` and
+    revocation needs a row.
+
+    The race is reproduced by making the *pre-check* miss once, which is
+    exactly what a concurrent writer sees: it read before the other
+    transaction committed. Everything after that is the real code path.
+    """
+    import sqlalchemy.exc
+
+    kwargs = {
+        "user_id": users["contributor"],
+        "provider": CredentialProvider.ANTHROPIC,
+        "kind": CredentialKind.OAUTH_SUBSCRIPTION,
+        "secret": FAKE_ANTHROPIC_OAUTH,
+        "salt": SALT,
+    }
+    await register_credential(session, secret_store, label="first", **kwargs)
+    files_before = sorted(p.name for p in secret_store._root.iterdir())
+
+    original = session.scalar
+    seen = {"n": 0}
+
+    async def _blind_first_read(*args, **kwargs_):
+        seen["n"] += 1
+        if seen["n"] == 1:
+            return None  # the duplicate check misses, as a racing writer's does
+        return await original(*args, **kwargs_)
+
+    monkeypatch.setattr(session, "scalar", _blind_first_read)
+
+    with pytest.raises(sqlalchemy.exc.IntegrityError):
+        await register_credential(session, secret_store, label="racer", **kwargs)
+
+    # The losing writer's material is gone. Before the fix this directory held
+    # one more file than the database had rows, permanently.
+    assert sorted(p.name for p in secret_store._root.iterdir()) == files_before
+
+
+# ── the paths the second review found ──────────────────────────────────────
+
+
+async def test_a_validation_error_does_not_echo_the_secret(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """FastAPI writes this response, and it used to write the secret into it.
+
+    Pydantic attaches `input` to every error, and for a `missing` error `input`
+    is the whole parsed body — so a POST without `label` returned 422 carrying
+    the token verbatim. Every route we wrote honoured the write-only property
+    and the one route the framework wrote for us did not, which is exactly the
+    kind of hole a test on well-formed requests never finds.
+    """
+    response = await client.post(
+        "/settings/credentials",
+        # `label` omitted on purpose.
+        json={
+            "provider": "anthropic",
+            "kind": "api_key",
+            "secret": FAKE_ANTHROPIC_KEY,
+        },
+        headers=as_user(users["contributor"]),
+    )
+
+    assert response.status_code == 422
+    assert FAKE_ANTHROPIC_KEY not in response.text
+    assert FAKE_ANTHROPIC_KEY[:20] not in response.text
+    # The parts a client needs to fix its request survive.
+    body = response.json()["detail"][0]
+    assert body["loc"] == ["body", "label"]
+    assert "input" not in body
+
+
+async def test_an_unmapped_agent_selects_nothing_rather_than_guessing(
+    client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
+) -> None:
+    """ "They only have one credential" is a guess about an unknown agent.
+
+    Harbor's roster is ~40 agents and `AGENT_PROVIDER` maps two. Handing
+    `gemini-cli` the user's single Anthropic OAuth token would attach a
+    credential the agent cannot authenticate with, touch `last_used_at`, and
+    write `byo_oauth` to `cost_attribution` — wrong in the direction that
+    decides delivery eligibility. Unknown must mean platform-metered.
+    """
+    from ge_api.db.tables import JobSubmission
+
+    task = await _stored_task(session, users)
+    headers = as_user(users["contributor"])
+    await client.post("/settings/credentials", json=_body(), headers=headers)
+
+    response = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["gemini-cli"]},
+        headers=headers,
+    )
+
+    job = await session.get(JobSubmission, UUID(response.json()["job_id"]))
+    assert job is not None
+    assert job.credential_id is None
+
+
+async def test_a_spendless_agent_still_gets_the_single_credential(
+    client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
+) -> None:
+    """The fallback's real constituency: the gate's judge.
+
+    `nop` and `oracle` spend nothing themselves, so no agent name can identify
+    whose credential the verifier's judge should bill — which is why they are
+    the only agents the single-credential fallback serves.
+    """
+    from ge_api.db.tables import JobSubmission
+
+    task = await _stored_task(session, users)
+    headers = as_user(users["contributor"])
+    await client.post("/settings/credentials", json=_body(), headers=headers)
+
+    response = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["oracle"]},
+        headers=headers,
+    )
+
+    job = await session.get(JobSubmission, UUID(response.json()["job_id"]))
+    assert job is not None
+    assert job.credential_id is not None
+
+
+async def test_an_unknown_credential_id_is_a_404_not_a_500(
+    client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
+) -> None:
+    """The same code `/settings/credentials/{id}` returns for the same mistake."""
+    task = await _stored_task(session, users)
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["claude-code"],
+            "credential_id": str(uuid4()),
+        },
+        headers=as_user(users["contributor"]),
+    )
+
+    assert response.status_code == 404, response.text
+
+
+async def test_the_gate_refuses_someone_elses_credential(
+    session: AsyncSession, users: dict[str, str], secret_store
+) -> None:
+    """Latent today, which is why it belongs here rather than in the first
+    route that exposes the parameter and does not know the worker's
+    `resolve_for_run` was the only thing standing between it and cross-user
+    credential use."""
+    from ge_api.services.gate import enqueue_gate_run
+    from ge_core.adapters.noop_meter import NoopCostMeter
+    from ge_core.config import MeterSettings
+
+    task = await _stored_task(session, users)
+    credential = await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label="theirs",
+        secret=FAKE_ANTHROPIC_OAUTH,
+        salt=SALT,
+    )
+
+    with pytest.raises(CredentialForbidden):
+        await enqueue_gate_run(
+            session,
+            task,
+            meter=NoopCostMeter(MeterSettings()),
+            bundle_root=Path("/tmp/bundles"),
+            submitted_by=users["lab"],
+            credential_id=credential.credential_id,
+        )
+
+
+async def test_the_sweep_deletes_material_no_row_references(
+    session: AsyncSession, users: dict[str, str], secret_store
+) -> None:
+    """The residue the flush-window fix cannot reach.
+
+    Material is written before the request-scoped commit, so a failure in
+    between leaves a file nothing points at and nothing can otherwise delete —
+    `delete` is only reachable through `revoke_credential`, which needs a row.
+    """
+    from ge_api.services.credentials import collect_orphaned_secrets
+
+    kept = await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label="referenced",
+        secret=FAKE_ANTHROPIC_OAUTH,
+        salt=SALT,
+    )
+    orphan = await secret_store.put(FAKE_ANTHROPIC_KEY)
+
+    reported = await collect_orphaned_secrets(
+        session, secret_store, secret_store._root, dry_run=True
+    )
+    assert reported == [orphan]
+    # A dry run touches nothing.
+    assert await secret_store.get(orphan) == FAKE_ANTHROPIC_KEY
+
+    swept = await collect_orphaned_secrets(session, secret_store, secret_store._root)
+
+    assert swept == [orphan]
+    with pytest.raises(SecretNotFound):
+        await secret_store.get(orphan)
+    # And the referenced one is untouched — this refuses to delete anything it
+    # cannot account for, so a bug that empties the query cannot shred a store.
+    assert await secret_store.get(kept.secret_ref) == FAKE_ANTHROPIC_OAUTH

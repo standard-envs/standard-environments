@@ -30,6 +30,7 @@ import asyncio
 import contextlib
 import json
 import os
+import shutil
 import signal
 import subprocess
 from datetime import UTC, datetime
@@ -39,6 +40,7 @@ from uuid import UUID
 
 import yaml
 
+from ge_core.models.credential import PROVIDER_ENV_SURFACE
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
 
 _HANDLE_FILE = "handle.json"
@@ -88,23 +90,38 @@ class LocalHarborRunner:
     def _child_env(self, spec: JobSpec, job_dir: Path | None = None) -> dict[str, str]:
         """The environment `harbor run` inherits, in four ordered layers.
 
-            1. our own environment  -- PATH, DOCKER_HOST, everything Harbor needs
+            1. our own environment, MINUS every provider variable
             2. spec.extra_env       -- per-job overrides the caller chose
             3. spec.litellm_key     -- the platform virtual key (D10)
             4. spec.credential      -- the submitter's BYO credential (5.3c)
 
-        **The order is the rule, not an accident of dict merging.** A BYO run
-        and a platform run can both reach this function with `OPENAI_API_KEY`
-        set from three different places, and whichever wins is the credential
-        the run is actually billed to -- while `credential_source` records what
-        we *intended*. So the credential goes last and its `unset` list runs
-        after that, which is what makes "a subscription run carries no API key"
-        a property of this function rather than a hope about the caller's
-        shell. Layer 1 in particular is a live hazard: a developer with
-        `ANTHROPIC_API_KEY` exported is one inherited variable away from
-        billing an API key while the run records `byo_oauth`.
+        **Layer 1 subtracts, and that subtraction is the whole vault.** Harbor's
+        agents read the ambient environment, so anything a provider variable is
+        set to in the process that runs the worker is a credential the run will
+        use. An operator with `ANTHROPIC_API_KEY` exported, or a machine where
+        `CODEX_FORCE_AUTH_JSON=1` points Harbor at `~/.codex/auth.json`, hands
+        every job on that host the operator's own subscription -- while
+        `credential_source` records `platform` or `unknown`, because nothing
+        about our bookkeeping noticed. Unsetting only what the *selected*
+        credential names closes that for BYO runs and leaves it wide open for
+        the default case, which is every user who has stored nothing.
+
+        So `PROVIDER_ENV_SURFACE` -- the declared set of every variable any
+        credential mapping touches -- is removed wholesale before anything is
+        layered back on. After that the only way a provider variable reaches a
+        child is `extra_env` (a deliberate per-job override), the platform
+        virtual key, or the vault. That is what makes "the vault is the only
+        path a run reads a credential through" true rather than aspirational.
+
+        The order of what follows is then the ordinary rule: the credential
+        goes last and its `unset` list runs after that, so a subscription run
+        cannot carry an API key that some earlier layer set.
         """
-        env = dict(os.environ)
+        env = {
+            name: value
+            for name, value in os.environ.items()
+            if name not in PROVIDER_ENV_SURFACE
+        }
         env.update(spec.extra_env)
         if spec.litellm_key:
             # Model traffic routes through the proxy under a per-run virtual
@@ -137,10 +154,19 @@ class LocalHarborRunner:
         to disk, and it is a deliberate exception to "never persisted in
         plaintext": Harbor's interface requires a path, and the alternative is
         an unusable agent. It is scoped to one job, owner-readable only, and
-        goes away with the job directory.
+        **`discard_secrets` destroys it when the job reaches a terminal state**
+        -- the worker calls that from `poll`, which is what makes the lifetime
+        real rather than asserted. Without it every finished run would leave a
+        live OAuth bundle on disk forever.
+
+        There is deliberately no "already set, leave it alone" branch. An
+        inherited `CODEX_AUTH_JSON_PATH` is not a caller's choice, it is the
+        operator's shell leaking into somebody else's run -- `env_for` unsets
+        it for exactly that reason, and honouring it here would reinstate the
+        hole one layer down.
         """
         blob = env.get("CODEX_AUTH_JSON")
-        if not blob or env.get("CODEX_AUTH_JSON_PATH"):
+        if not blob:
             return env
         secrets_dir = job_dir / _SECRETS_SUBDIR
         secrets_dir.mkdir(parents=True, exist_ok=True)
@@ -153,6 +179,26 @@ class LocalHarborRunner:
         composed["CODEX_AUTH_JSON_PATH"] = str(path)
         return composed
 
+    def discard_secrets(self, job_id: UUID) -> None:
+        """Destroy any credential material materialised for *job_id*.
+
+        Called by the worker when a job reaches a terminal state. Idempotent
+        and never raises: this runs on the finish path, and a job whose results
+        are in hand must not be marked failed because a file was already gone.
+
+        The failure this exists to prevent is quiet accumulation. Nothing else
+        removes `LocalHarborRunner`'s job directories -- `grep -rn rmtree` finds
+        cleanup only for gate bundles and the apex adapter -- so without this
+        the data directory grows one live OAuth bundle per codex run, forever,
+        and the docstring above would be asserting a lifetime nobody
+        implemented.
+        """
+        secrets_dir = self.job_dir(job_id) / _SECRETS_SUBDIR
+        if not secrets_dir.exists():
+            return
+        with contextlib.suppress(OSError):
+            shutil.rmtree(secrets_dir)
+
     def _submit_sync(self, spec: JobSpec) -> RunHandle:
         job_dir = self.job_dir(spec.job_id)
         job_dir.mkdir(parents=True, exist_ok=True)
@@ -161,20 +207,35 @@ class LocalHarborRunner:
         )
         (job_dir / _EXIT_CODE_FILE).unlink(missing_ok=True)
 
-        # `--yes` because there is nobody at this terminal. A task declaring
-        # `[verifier.env]` -- which is every apex task, since that is how the
-        # judge credentials reach the grader -- makes `harbor run` print the
-        # variable list and ask "Proceed? (Y/n)". We start the child with stdin
-        # on /dev/null, so the read returns EOF, harbor aborts, and the job
-        # fails with `harbor exited 1` and a log nobody would connect to a
-        # prompt (found running ticket 015's first gate rung).
+        # `--yes` because there is nobody at this terminal. A task whose
+        # `[environment.env]`, `[verifier.env]` or -- under the oracle agent --
+        # `[solution.env]` *interpolates a host variable* (`${VAR}` or
+        # `${VAR:-default}`) makes `harbor run` print the variable list and ask
+        # "Proceed? (Y/n)". We start the child with stdin on /dev/null, so the
+        # read returns EOF, harbor aborts, and the job fails as `harbor exited
+        # 1` with a log nobody would connect to a prompt (found running ticket
+        # 015's first gate rung).
+        #
+        # **The trigger is the interpolation, not the table.** A task with an
+        # empty `[verifier.env]` never prompts -- harbor builds its list from
+        # `get_required_host_vars` and returns early when it is empty
+        # (`cli/jobs.py`). Every apex task prompts because its `[verifier.env]`
+        # threads eight `${VAR:-}` host reads; `ge/gate-probe` declares the
+        # table and does not, so it runs clean without this flag. Worth stating
+        # precisely: "any task with a `[verifier.env]` block" sends the next
+        # person hunting a bug in a run that was fine (t014 caught the
+        # imprecision and verified both halves).
         #
         # Auto-confirming is not skipping the check. The prompt asks whether
         # this run may read the host environment, and that consent was given at
         # submit time by the operator who queued the job into a worker they
-        # configured with those credentials. Harbor still *errors* on variables
-        # a task requires and the environment does not have (`missing`, above
-        # the confirm branch in its own CLI), and `--yes` does not touch that.
+        # configured with those credentials. Harbor still errors outright on a
+        # variable a task requires with no default that the environment does
+        # not have (`missing`, above the confirm branch in its own CLI), and
+        # `--yes` does not touch that. Note the narrowness of that guarantee:
+        # `${VAR:-}` carries a default, so it is never "missing" -- which is
+        # why the prompt, not the error, was the only gate here, and why
+        # finding 10 in ticket 015 asks for an allowlist rather than a prompt.
         command = (
             f"{_shell_quote(self._harbor_bin)} run "
             f"-c {_shell_quote(_CONFIG_FILE)} "

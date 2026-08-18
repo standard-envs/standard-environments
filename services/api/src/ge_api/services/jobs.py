@@ -37,10 +37,15 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import JobSubmission, Task
+from ge_api.services.credentials import (
+    assert_usable_for_run,
+    select_credential_for_agents,
+)
 from ge_api.services.gate import (
     bundle_path,
     digest_from_bundle_path,
@@ -129,6 +134,7 @@ async def submit_task_job(
     environment: str = "docker",
     max_attempts: int = 3,
     litellm_key: str | None = None,
+    credential_id: UUID | None = None,
 ) -> JobSubmission:
     """Queue one Harbor run against one stored task version.
 
@@ -143,6 +149,15 @@ async def submit_task_job(
     `SpendRefused` is not caught and degraded into a smaller run. Silently
     shrinking a lab's job is worse than refusing it: they would not find out
     until the results were wrong.
+
+    **The BYO credential is attached here, not at launch, and not never.** The
+    vault is only real if a submission path puts an id on the row -- before
+    this, `job_submissions.credential_id` was NULL for every job any production
+    caller created, so a contributor could register a credential, submit, and
+    watch the run go out platform-metered with nothing anywhere saying why.
+    A caller may name one explicitly; otherwise `select_credential_for_agents`
+    picks the unambiguous one and returns None when there is no unambiguous
+    answer, which leaves the pre-vault behaviour exactly intact.
     """
     if not agents:
         raise JobSubmissionRefused("a job needs at least one agent to run")
@@ -152,6 +167,19 @@ async def submit_task_job(
         )
 
     await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=estimated_usd)
+
+    if credential_id is None and submitted_by is not None:
+        selected = await select_credential_for_agents(
+            session, user_id=submitted_by, agents=agents
+        )
+        credential_id = selected.credential_id if selected else None
+    elif credential_id is not None and submitted_by is not None:
+        # Ownership and health are checked before the row exists, so a job that
+        # cannot use the credential it names is refused while the caller is
+        # still there -- the same reason the ceiling is checked here.
+        await assert_usable_for_run(
+            session, credential_id=credential_id, user_id=submitted_by
+        )
 
     job = JobSubmission(
         kind=HARBOR_RUN_KIND,
@@ -163,6 +191,7 @@ async def submit_task_job(
         ),
         estimated_usd=estimated_usd,
         litellm_key=litellm_key,
+        credential_id=credential_id,
         max_attempts=max_attempts,
     )
     session.add(job)

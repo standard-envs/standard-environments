@@ -37,6 +37,8 @@ ticket.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import os
 import shutil
@@ -45,15 +47,18 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
+import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.tables import UserCredential
 from ge_api.services.credentials import CredentialConflict, register_credential
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.ports.secrets import SecretStore
-from ge_core.scrubber import CredentialTooShort
+from ge_core.scrubber import CredentialTooShort, fingerprint
 
 __all__ = [
     "Discovered",
+    "jwt_expiry",
     "ImportOutcome",
     "ImportReport",
     "discover",
@@ -116,6 +121,46 @@ class ImportReport:
     @property
     def refused(self) -> int:
         return sum(1 for o in self.outcomes if o.status == "refused")
+
+
+def jwt_expiry(token: str) -> datetime | None:
+    """The `exp` claim of a JWT, or None if there isn't a readable one.
+
+    **This is what makes a Codex credential's expiry detectable instead of
+    silent.** Claude Code's keychain bundle states `expiresAt` outright, so its
+    expiry was already recorded; `~/.codex/auth.json` states nothing -- but its
+    `access_token` is a JWT, and the `exp` claim inside it is the same fact in a
+    less convenient place. Without reading it, a Codex credential imported today
+    reads as `unknown` health forever and the first sign of trouble is a run
+    dying mid-flight with a vendor authentication error, which looks exactly
+    like a task defect.
+
+    The signature is deliberately **not** verified: we are not authenticating
+    the token, we are reading a self-declared timestamp to decide what to show a
+    user and when to refuse a run. A forged `exp` costs its owner a premature
+    refusal on their own credential, which is not an attack anyone runs.
+
+    Everything about the parse is best-effort. A token that is not a JWT, has no
+    `exp`, or carries a nonsense one yields None, which means "we do not know" --
+    the credential still works and still runs.
+    """
+    parts = token.split(".")
+    if len(parts) != 3:
+        return None
+    payload = parts[1]
+    # base64url without padding, which is what JWT uses.
+    payload += "=" * (-len(payload) % 4)
+    try:
+        claims = json.loads(base64.urlsafe_b64decode(payload))
+    except (ValueError, TypeError, binascii.Error):
+        return None
+    exp = claims.get("exp") if isinstance(claims, dict) else None
+    if not isinstance(exp, int | float):
+        return None
+    try:
+        return datetime.fromtimestamp(exp, tz=UTC)
+    except (OverflowError, OSError, ValueError):
+        return None
 
 
 def _keychain_blob() -> str | None:
@@ -203,11 +248,18 @@ def _discover_codex() -> list[Discovered]:
 
     discovered: list[Discovered] = []
     mode = parsed.get("auth_mode")
-    if isinstance(parsed.get("tokens"), dict):
+    tokens = parsed.get("tokens")
+    if isinstance(tokens, dict):
+        # The file states no expiry, but its access token is a JWT that does.
+        # Reading it is the difference between a settings page that can warn and
+        # one that reports the failure afterwards.
+        access_token = tokens.get("access_token")
+        expires_at = jwt_expiry(access_token) if isinstance(access_token, str) else None
         discovered.append(
             Discovered(
                 provider=CredentialProvider.OPENAI,
                 kind=CredentialKind.OAUTH_SUBSCRIPTION,
+                expires_at=expires_at,
                 # The whole file, not the access token: that is the unit both
                 # Harbor's codex agent and the apex verifier env consume.
                 secret=blob,
@@ -257,6 +309,34 @@ def discover(*, include_env: bool = False) -> list[Discovered]:
     return found
 
 
+async def _backfill_expiry(
+    session: AsyncSession, candidate: Discovered, *, user_id: str, salt: str
+) -> bool:
+    """Fill in an expiry we can now read on a credential we already hold.
+
+    Narrow on purpose: it writes only when the row has no `expires_at` and the
+    discovered credential does. A re-import of the *same secret* is the only way
+    to reach here, and the same secret carries the same expiry, so there is no
+    version of this that could disagree with the stored value -- which is what
+    makes it safe to do without asking.
+    """
+    if candidate.expires_at is None:
+        return False
+    existing = await session.scalar(
+        sa.select(UserCredential).where(
+            UserCredential.user_id == user_id,
+            UserCredential.provider == candidate.provider,
+            UserCredential.fingerprint == fingerprint(candidate.secret, salt=salt),
+            UserCredential.revoked_at.is_(None),
+        )
+    )
+    if existing is None or existing.expires_at is not None:
+        return False
+    existing.expires_at = candidate.expires_at
+    await session.flush()
+    return True
+
+
 async def import_credentials(
     session: AsyncSession,
     store: SecretStore,
@@ -300,8 +380,16 @@ async def import_credentials(
                 expires_at=candidate.expires_at,
             )
         except CredentialConflict as exc:
+            detail = str(exc)
+            if await _backfill_expiry(session, candidate, user_id=user_id, salt=salt):
+                # Same bytes means the same token means the same expiry, so
+                # this only ever *fills in* a date we previously could not read
+                # -- which is precisely the case for every Codex credential
+                # imported before `jwt_expiry` existed. It never overwrites a
+                # known expiry with a different one.
+                detail += "; expiry backfilled"
             report.outcomes.append(
-                ImportOutcome(**base, status="already-present", detail=str(exc))
+                ImportOutcome(**base, status="already-present", detail=detail)
             )
         except CredentialTooShort as exc:
             report.outcomes.append(

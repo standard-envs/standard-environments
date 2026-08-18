@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -36,11 +37,12 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ge_api.db.tables import JobSubmission
+from ge_api.db.tables import JobSubmission, UserCredential
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
     CredentialUnusable,
+    live_secrets,
     resolve_for_run,
 )
 from ge_api.services.gate import (
@@ -50,8 +52,12 @@ from ge_api.services.gate import (
 )
 from ge_api.services.jobs import prepare_task_job
 from ge_core.adapters.factory import Services
+from ge_core.models.credential import credential_source_for
+from ge_core.models.market import CredentialSource
 from ge_core.ports.meter import enforce_ceiling
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
+from ge_core.scrubber import Scrubber
+from ge_core.scrubber import scrub as shape_scrub
 from ge_worker import store
 from ge_worker.ingest import IngestSummary, ingest_job_result
 from ge_worker.settings import WorkerSettings
@@ -166,6 +172,24 @@ class JobService:
         # `~/.codex/auth.json` from the runner would ignore whose job this is
         # and record provenance that is a guess (SPEC 5.3c, ticket 101).
         credential = None
+        if job.credential_id is not None and job.submitted_by is None:
+            # Every other credential failure in this block nacks with a reason;
+            # this one used to fall through the `and` and launch the job
+            # uncredentialed, which is an invisible downgrade to a
+            # platform-metered run for a job that asked for BYO. A credential is
+            # scoped to a user, so a job naming one without naming a submitter
+            # is unresolvable rather than unprivileged -- refuse it.
+            await store.nack(
+                session,
+                job,
+                error=(
+                    "credential unusable: job names a credential but has no "
+                    "submitted_by to scope it to"
+                ),
+                retry_in_seconds=self._settings.retry_backoff_seconds,
+            )
+            return job
+
         if job.credential_id is not None and job.submitted_by is not None:
             try:
                 credential = await resolve_for_run(
@@ -221,6 +245,75 @@ class JobService:
         )
         return job
 
+    def _discard_run_secrets(self, job: JobSubmission) -> None:
+        """Destroy credential material this job's runner wrote to disk.
+
+        Guarded by `hasattr` rather than by an isinstance check: `discard_secrets`
+        is a local-runner concern (a cloud runner mounts a secret volume and has
+        nothing on our filesystem), and `JobRunner` is a Protocol that must not
+        grow a method only one implementation can mean. Never raises -- a job
+        whose results are in hand must not be marked failed because a directory
+        was already gone.
+        """
+        discard = getattr(self._services.runner, "discard_secrets", None)
+        if discard is None:
+            return
+        try:
+            discard(job.job_id)
+        except Exception:  # noqa: BLE001 -- cleanup must not fail a finished job
+            logger.warning("could not discard run secrets for %s", job.job_id)
+
+    async def _credential_provenance(
+        self, session: AsyncSession, job: JobSubmission
+    ) -> tuple[CredentialSource, Callable[[str], str]]:
+        """The tier this job ran under, and a scrubber for its artifacts.
+
+        Two things from one lookup because they need the same row and the same
+        secrets, and doing them separately would read the vault twice per job.
+
+        The tier is derived from the credential's `kind` rather than passed in
+        by a caller, so it cannot disagree with what was injected. No credential
+        means `_credential_source` infers, and it only ever infers toward
+        ineligibility.
+
+        **A scrubber is always returned, never None.** The exact-value half
+        needs the submitter's secrets; the *shape* half needs nothing and is
+        the only thing standing between an artifact and a credential the vault
+        has never seen -- which is exactly the platform-metered case, where the
+        token being echoed came from the host rather than from us. Returning
+        None there turned the shape pass off on precisely the path that has no
+        other defence.
+
+        **Revoked credentials are included, deliberately.** Revoking is what a
+        contributor does when they think a token leaked; doing it while a job
+        is running would otherwise build the ingest scrubber without that
+        secret and land it in `harbor_payload` -- the one moment the scrubber
+        exists for. The material is destroyed on revocation, so a revoked
+        credential is skipped by `live_secrets` and the run's own resolved
+        secret is what covers it; see the ticket Review for the residual race.
+        """
+        if job.credential_id is None or job.submitted_by is None:
+            source = (
+                CredentialSource.PLATFORM
+                if job.litellm_key
+                else CredentialSource.UNKNOWN
+            )
+            return source, shape_scrub
+
+        credential = await session.get(UserCredential, job.credential_id)
+        source = (
+            credential_source_for(credential.kind)
+            if credential is not None
+            else CredentialSource.UNKNOWN
+        )
+        secrets = await live_secrets(
+            session,
+            self._services.secrets,
+            user_id=job.submitted_by,
+            include_revoked=True,
+        )
+        return source, (Scrubber(secrets) if secrets else shape_scrub)
+
     # -- poll ------------------------------------------------------------
 
     async def poll(self, session: AsyncSession, job: JobSubmission) -> PollOutcome:
@@ -253,6 +346,13 @@ class JobService:
             )
             return PollOutcome(job_id=job.job_id, status=RunStatus.RUNNING)
 
+        # Terminal, whichever way it went: the credential material we wrote for
+        # Harbor has no further reader. Destroying it here is what makes
+        # `_materialise_credential_files`' claimed lifetime real -- nothing else
+        # removes a runner job directory, so without this every codex run would
+        # leave a live OAuth bundle on disk forever.
+        self._discard_run_secrets(job)
+
         if current.status is RunStatus.CANCELLED:
             await store.ack(session, job, status=RunStatus.CANCELLED)
             return PollOutcome(job_id=job.job_id, status=RunStatus.CANCELLED)
@@ -263,12 +363,21 @@ class JobService:
         ingested: IngestSummary | None = None
         try:
             result = await self._services.runner.collect(handle)
+            # **Provenance comes from what we injected, never from what the
+            # trial claims about itself.** Without this the fallback inference
+            # in `_credential_source` reads a platform virtual key and records
+            # PLATFORM, so a BYO trajectory becomes delivery-eligible -- the
+            # exact inversion 013's migration exists to prevent.
+            credential_source, scrub = await self._credential_provenance(session, job)
             ingested = await ingest_job_result(
                 session,
                 job.job_id,
                 result,
                 submitted_by=job.submitted_by,
                 litellm_key=job.litellm_key,
+                credential_id=job.credential_id,
+                credential_source=credential_source,
+                scrub=scrub,
                 # A real `harbor run` omits `trial_results` from the job
                 # document and writes one file per trial here instead, so the
                 # output directory is not optional context -- it is where the
@@ -366,6 +475,14 @@ class JobService:
         """
         touched = 0
         async with self._sessionmaker() as session:
+            # Discard before reclaiming: `reclaim_expired` marks an exhausted
+            # job FAILED, which is terminal and nothing else cleans up after.
+            # A worker killed after launch would otherwise leave a live OAuth
+            # bundle on disk permanently -- the same accumulation `poll` closes
+            # on the ordinary path.
+            for job in await store.expiring_leases(session):
+                if job.attempts >= job.max_attempts:
+                    self._discard_run_secrets(job)
             touched += await store.reclaim_expired(session)
 
             for _ in range(self._settings.max_launches_per_tick):

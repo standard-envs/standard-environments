@@ -19,7 +19,12 @@ import pytest
 import yaml
 
 from ge_core.adapters.local_runner import LocalHarborRunner
-from ge_core.models.credential import CredentialKind, CredentialProvider, env_for
+from ge_core.models.credential import (
+    PROVIDER_ENV_SURFACE,
+    CredentialKind,
+    CredentialProvider,
+    env_for,
+)
 from ge_core.models.market import CredentialSource
 from ge_core.ports.runner import JobRunner, JobSpec, RunStatus
 
@@ -67,12 +72,19 @@ async def test_submit_writes_a_config_harbor_can_read(tmp_path: Path) -> None:
 async def test_the_run_is_non_interactive(tmp_path: Path) -> None:
     """A queued job has nobody to answer Harbor's env-access prompt.
 
-    Any task declaring `[verifier.env]` -- every apex task, since that is how
+    A task that *interpolates a host variable* in `[environment.env]`,
+    `[verifier.env]` or `[solution.env]` -- every apex task, since that is how
     the judge's credentials reach the grader -- makes `harbor run` list the
     variables and ask "Proceed? (Y/n)". The child's stdin is /dev/null, so
     without `--yes` the read hits EOF and the job dies as `harbor exited 1`
     with nothing in our log naming a prompt. Cost ticket 015 its first gate
     rung; this is what stops it costing the next one.
+
+    Declaring the table is not the trigger -- interpolating a host variable in
+    it is -- but that distinction belongs in the runner's comment rather than
+    in an assertion here: the flag has to be on the command line either way,
+    and asserting on argv is what survives a Harbor release changing when it
+    decides to ask.
     """
     recorder = tmp_path / "argv"
     stub = tmp_path / "harbor-stub"
@@ -259,3 +271,62 @@ def test_the_recorded_tier_follows_what_was_injected(tmp_path: Path) -> None:
     assert _spec(credential=_oauth_material()).credential_source is (
         CredentialSource.BYO_OAUTH
     )
+
+
+def test_a_platform_run_inherits_no_provider_credential(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The default case, and the one that was wide open.
+
+    A run with no BYO credential used to inherit whatever the worker's own
+    environment held. On a machine with `CODEX_FORCE_AUTH_JSON=1` — which is
+    how you configure Harbor to use a local `auth.json` — every job on that
+    host silently spent the operator's subscription while recording `platform`
+    or `unknown`, because nothing in our bookkeeping noticed.
+
+    Unsetting only what the *selected* credential names closes this for BYO
+    runs and leaves it open for every user who has stored nothing, which is
+    most of them. So the whole declared surface is stripped from layer 1.
+    """
+    for name in PROVIDER_ENV_SURFACE:
+        monkeypatch.setenv(name, f"operator-value-for-{name}")
+    monkeypatch.setenv("PATH", "/usr/bin")
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+
+    env = runner._child_env(_spec())
+
+    assert [name for name in PROVIDER_ENV_SURFACE if name in env] == []
+    # Everything Harbor actually needs survives; this is a subtraction of one
+    # declared set, not a scrubbed environment.
+    assert env["PATH"] == "/usr/bin"
+
+
+def test_extra_env_can_still_set_a_provider_variable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Stripping layer 1 must not remove the deliberate per-job override.
+
+    `extra_env` is a caller's explicit choice for one job; the inherited
+    environment is an accident of whichever machine the worker runs on. Only
+    the second is a hazard, and only the second is removed.
+    """
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-inherited")
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+
+    env = runner._child_env(_spec(extra_env={"ANTHROPIC_API_KEY": "sk-ant-chosen"}))
+
+    assert env["ANTHROPIC_API_KEY"] == "sk-ant-chosen"
+
+
+def test_credential_material_never_prints_its_values() -> None:
+    """It rides on `JobSpec` through a launch guarded by `logger.exception`.
+
+    stdlib logging does not print frame locals; rich, Sentry, and pytest's long
+    traceback all do. The repr is what makes the leak independent of which
+    formatter happens to be installed.
+    """
+    material = _oauth_material()
+    for rendered in (repr(material), str(material)):
+        assert "sk-ant-oat01-" not in rendered
+        assert "CLAUDE_CODE_OAUTH_TOKEN" in rendered
+        assert "byo_oauth" in rendered

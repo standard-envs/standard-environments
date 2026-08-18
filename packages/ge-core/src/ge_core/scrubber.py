@@ -47,6 +47,7 @@ __all__ = [
     "has_credential_shape",
     "hint",
     "scrub",
+    "shape_label",
 ]
 
 #: The floor SPEC 8.4j asks for ("must refuse to register a credential value
@@ -168,27 +169,49 @@ def hint(secret: str) -> str:
     return f"{secret[:3]}…{secret[-4:]}"
 
 
-def scrub(text: str, secrets: Iterable[str] = ()) -> str:
-    """Mask credentials in *text* by shape, then by registered value.
+def shape_label(value: str) -> str:
+    """What kind of credential *value* looks like, for the mask marker.
 
-    Shapes run first so that a token nobody registered is still masked, and so
-    a registered token is labelled with what it is rather than with the generic
-    marker. Registered values that are *not* of a known shape -- a raw OAuth
-    blob, a vendor format we have not seen -- are then replaced exactly, which
-    is safe because `require_credential_shape` gated their registration.
+    Falls back to the generic label rather than raising: a vendor format we
+    have not catalogued is still a credential, and refusing to name it must not
+    mean refusing to mask it.
+    """
+    for label, pattern in SHAPES:
+        if pattern.fullmatch(value):
+            return label
+    return "credential"
+
+
+def scrub(text: str, secrets: Iterable[str] = ()) -> str:
+    """Mask credentials in *text*: registered values first, then shapes.
+
+    **The order is the whole correctness of this function, and getting it
+    backwards is a real leak rather than a stylistic point.** Shape patterns
+    rewrite the text; a *composite* secret -- a Codex `auth.json`, which is a
+    JSON document containing two JWTs -- stops matching its own registered
+    value the moment those JWTs are masked. Masking by shape first therefore
+    redacted the two tokens and left the refresh token, the account id, and the
+    surrounding structure verbatim, which is most of what leaks.
+
+    So exact values go first, labelled by what they look like (`shape_label`)
+    so specificity is not lost by running early, and the shape pass then
+    catches everything nobody registered -- an agent echoing its own
+    environment leaks a token the vault has never seen.
 
     A secret that fails `has_credential_shape` is skipped rather than raising:
-    this function runs over artifacts, in the ingest path, and a store that has
-    somehow acquired a bad value must degrade to "not masked" rather than to
-    "artifact lost".
+    this runs over artifacts in the ingest path, and a store that has somehow
+    acquired a bad value must degrade to "not masked" rather than to "artifact
+    lost". Longest first, so a secret that contains another (an `auth.json`
+    holding an access token registered separately) is masked as the whole
+    document rather than being shredded into fragments around it.
     """
     masked = text
-    for label, pattern in SHAPES:
-        masked = pattern.sub(f"[redacted:{label}]", masked)
-    for secret in secrets:
+    for secret in sorted(set(secrets), key=len, reverse=True):
         if not has_credential_shape(secret):
             continue
-        masked = masked.replace(secret, "[redacted:credential]")
+        masked = masked.replace(secret, f"[redacted:{shape_label(secret)}]")
+    for label, pattern in SHAPES:
+        masked = pattern.sub(f"[redacted:{label}]", masked)
     return masked
 
 

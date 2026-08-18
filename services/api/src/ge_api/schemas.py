@@ -25,7 +25,11 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 from ge_core.models.catalog import ComponentKind, McpTransport, SecurityReviewState
-from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.credential import (
+    CredentialHealth,
+    CredentialKind,
+    CredentialProvider,
+)
 from ge_core.models.market import CredentialSource
 from ge_core.models.review import ReviewDecision, ReviewState
 from ge_core.models.task import (
@@ -211,6 +215,14 @@ class JobSubmitRequest(BaseModel):
     models: list[str] | None = None
     n_attempts: int = Field(default=1, ge=1)
     estimated_usd: float | None = Field(default=None, ge=0)
+    #: Run on one of the caller's own stored credentials (SPEC 5.3c, D14).
+    #:
+    #: Null does **not** mean platform-metered: it means "pick mine", and the
+    #: server selects the caller's unambiguous credential for the agents named,
+    #: falling back to platform metering when there is no unambiguous answer.
+    #: Naming an id is how a contributor with several says which subscription
+    #: this run should bill.
+    credential_id: UUID | None = None
 
 
 class JobSubmissionRead(BaseModel):
@@ -553,9 +565,17 @@ class UserCredentialRead(ORMModel):
     #: Which tier a run under this credential records (D14). Derived from
     #: `kind` so the UI can say "self-testing only" without restating the rule.
     credential_source: CredentialSource
-    #: False when the credential is revoked, expired, or of a provider/kind
-    #: pair we have no verified mapping for. The UI renders the reason rather
-    #: than hiding the row -- "why can I not run Codex?" has to be answerable.
+    #: Whether this credential works right now: valid, expiring_soon, expired,
+    #: revoked, unsupported, or unknown. **Derived on every read, never
+    #: stored** -- a token expires by the clock and an unsupported pair becomes
+    #: supported when somebody verifies that provider's terms, so a stored flag
+    #: would be stale in both directions. This is the field that makes the
+    #: settings page an instrument rather than decoration.
+    health: CredentialHealth
+    #: False when a run would be refused. `expiring_soon` and `unknown` are
+    #: still true: warning about a token that still works must not read as an
+    #: outage. The UI renders the reason rather than hiding the row -- "why can
+    #: I not run Codex?" has to be answerable.
     usable: bool
     unusable_reason: str | None
     created_at: datetime

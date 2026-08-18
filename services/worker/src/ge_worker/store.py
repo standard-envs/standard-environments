@@ -119,6 +119,33 @@ async def claim(
     return candidate
 
 
+async def expiring_leases(
+    session: AsyncSession, *, limit: int = 100
+) -> list[JobSubmission]:
+    """Jobs whose lease has run out, without changing any of them.
+
+    A read-only preview of what `reclaim_expired` is about to act on, so the
+    caller can do work that must happen *before* the row's state changes --
+    specifically, destroying credential material for a job that is about to be
+    marked FAILED and will then never be looked at again. Reading first rather
+    than returning the jobs from `reclaim_expired` keeps that function's single
+    responsibility intact and keeps its callers, which only want a count,
+    unchanged.
+    """
+    now = datetime.now(UTC)
+    result = await session.scalars(
+        sa.select(JobSubmission)
+        .where(
+            JobSubmission.status == RunStatus.RUNNING,
+            JobSubmission.lease_expires_at.is_not(None),
+            JobSubmission.lease_expires_at < now,
+        )
+        .order_by(JobSubmission.lease_expires_at.asc())
+        .limit(limit)
+    )
+    return list(result)
+
+
 async def reclaim_expired(session: AsyncSession, *, limit: int = 100) -> int:
     """Return jobs whose lease ran out to the pending pool.
 

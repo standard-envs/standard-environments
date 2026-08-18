@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -65,8 +66,41 @@ from ge_api.db.tables import (
     TrialReward,
 )
 from ge_core.models.market import CredentialSource
+from ge_core.scrubber import scrub as shape_scrub
 
 logger = logging.getLogger(__name__)
+
+
+def _scrubbed(value: Any, scrub: Callable[[str], str]) -> Any:
+    """Mask credentials in every string leaf of a Harbor payload.
+
+    **Walks the structure rather than scrubbing the serialised document, and
+    that distinction is a real leak rather than a style choice.** Scrubbing
+    `json.dumps(payload)` shows the scrubber JSON-*encoded* text while the
+    store holds the raw secret, so any secret containing a quote, a backslash,
+    or a newline never matches -- and a Codex `auth.json` is nothing but those.
+    The access token inside it was masked only incidentally, by the `oauth-jwt`
+    shape pattern, while the refresh token and account id came through
+    verbatim. That is precisely the partial-composite leak the exact-value pass
+    exists to close.
+
+    Walking also stops the scrubber rewriting object *keys* and numbers, which
+    round-tripping could do and which is the class of corruption SPEC 8.4j
+    warns about from the other direction.
+
+    `scrub` is required, not optional. A run with no BYO credential still needs
+    the shape pass -- an agent echoing its environment leaks whatever the host
+    had, which is exactly the case a vault-less run cannot mask by value. A
+    shape-only scrubber is one regex sweep and the platform path pays it
+    gladly.
+    """
+    if isinstance(value, str):
+        return scrub(value)
+    if isinstance(value, dict):
+        return {k: _scrubbed(v, scrub) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_scrubbed(v, scrub) for v in value]
+    return value
 
 
 def _credential_source(
@@ -169,6 +203,7 @@ async def ingest_job_result(
     litellm_key: str | None = None,
     credential_source: CredentialSource | None = None,
     credential_id: UUID | None = None,
+    scrub: Callable[[str], str] = shape_scrub,
     output_dir: Path | str | None = None,
 ) -> IngestSummary:
     """Write a Harbor `JobResult` into the category A tables.
@@ -190,7 +225,9 @@ async def ingest_job_result(
     # The payload minus `trial_results`: those become rows, and duplicating a
     # 5,000-trial array in a jsonb column makes the row unreadable and the
     # table enormous for no query anyone runs.
-    payload = {k: v for k, v in result.items() if k != "trial_results"}
+    payload = _scrubbed(
+        {k: v for k, v in result.items() if k != "trial_results"}, scrub
+    )
 
     values: dict[str, Any] = {
         "job_id": job_id,
@@ -224,6 +261,7 @@ async def ingest_job_result(
             litellm_key=litellm_key,
             credential_id=credential_id,
             credential_source=credential_source,
+            scrub=scrub,
         )
         n_rewards += rewards
         n_costs += int(costed)
@@ -246,6 +284,7 @@ async def ingest_trial_result(
     litellm_key: str | None = None,
     credential_id: UUID | None = None,
     credential_source: CredentialSource | None = None,
+    scrub: Callable[[str], str] = shape_scrub,
 ) -> tuple[int, bool]:
     """Write one `TrialResult`. Returns (rewards written, cost recorded).
 
@@ -308,7 +347,7 @@ async def ingest_trial_result(
         "n_output_tokens": n_output,
         "cost_usd": cost,
         "submitted_by": submitted_by,
-        "harbor_payload": trial_result,
+        "harbor_payload": _scrubbed(trial_result, scrub),
     }
 
     await session.execute(

@@ -34,53 +34,44 @@ from ge_api.services.credentials import (
     CredentialConflict,
     CredentialForbidden,
     CredentialNotFound,
+    credential_health,
     list_credentials,
     read_credential,
     register_credential,
     revoke_credential,
+    unusable_reason,
 )
 from ge_core.models.credential import (
-    CredentialNotMaterialisable,
+    RUNNABLE_HEALTH,
+    CredentialHealth,
     credential_source_for,
-    env_for,
 )
 from ge_core.scrubber import CredentialTooShort
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 
 
-def _usability(credential: UserCredential) -> tuple[bool, str | None]:
-    """Whether a run may use this credential, and why not.
+def _usability(credential: UserCredential) -> tuple[CredentialHealth, str | None]:
+    """This credential's health and, when it blocks a run, the reason.
 
-    Computed for the read model rather than stored, because two of the three
-    answers change without anything writing to the row: a token expires by the
-    clock, and a provider/kind pair becomes usable when someone verifies its
-    terms and adds a mapping. A stored boolean would be stale in both
-    directions.
+    Both come from `services.credentials`, which is also what `resolve_for_run`
+    gates on. That is the point of the indirection: a settings page reporting
+    "valid" while the run path refuses the same credential is the bug this
+    feature exists to prevent, and it is only impossible if there is one
+    function.
 
-    The reason string is rendered verbatim by the UI. That is the same contract
-    102 asks for on the agent roster, and it exists because "unavailable" with
-    no reason is the exact support thread this feature is meant to prevent.
+    The reason string is rendered verbatim by the UI -- the same contract 102
+    asks for on the agent roster, because "unavailable" with no reason is the
+    exact support thread this feature is meant to remove.
     """
-    if credential.revoked_at is not None:
-        return False, "revoked"
-    if credential.expires_at is not None:
-        from datetime import UTC, datetime
-
-        if credential.expires_at <= datetime.now(UTC):
-            return False, "expired — re-register it (token refresh is not built)"
-    try:
-        env_for(credential.provider, credential.kind, "probe-value-not-a-secret")
-    except CredentialNotMaterialisable:
-        return False, (
-            f"{credential.provider.value} {credential.kind.value} has no verified "
-            "credential mapping — its subscription terms are unresearched"
-        )
-    return True, None
+    health = credential_health(credential)
+    if health in RUNNABLE_HEALTH:
+        return health, None
+    return health, unusable_reason(credential, health)
 
 
 def _read(credential: UserCredential) -> UserCredentialRead:
-    usable, reason = _usability(credential)
+    health, reason = _usability(credential)
     return UserCredentialRead(
         credential_id=credential.credential_id,
         provider=credential.provider,
@@ -89,7 +80,8 @@ def _read(credential: UserCredential) -> UserCredentialRead:
         fingerprint=credential.fingerprint,
         hint=credential.hint,
         credential_source=credential_source_for(credential.kind),
-        usable=usable,
+        health=health,
+        usable=reason is None,
         unusable_reason=reason,
         created_at=credential.created_at,
         last_used_at=credential.last_used_at,

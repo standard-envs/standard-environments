@@ -45,7 +45,11 @@ from ge_api.db.session import dispose_engine, session_scope
 from ge_api.db.tables import Task, User
 from ge_api.services.bundles import BundleError
 from ge_api.services.credential_import import import_credentials
-from ge_api.services.credentials import list_credentials
+from ge_api.services.credentials import (
+    collect_orphaned_secrets,
+    credential_health,
+    list_credentials,
+)
 from ge_api.services.forks import ForkRefused, fork_task
 from ge_api.services.gate import NOP_AGENT, GateRunRefused, enqueue_gate_run
 from ge_api.services.image_compose import (
@@ -292,6 +296,15 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     submit.add_argument(
+        "--credential-id",
+        default=None,
+        help=(
+            "Run on this stored credential (SPEC 5.3c). Omit to let the server "
+            "pick the submitter's unambiguous one, which falls back to "
+            "platform metering when there is no unambiguous answer."
+        ),
+    )
+    submit.add_argument(
         "--as-user",
         default=DEFAULT_OWNER,
         help=f"user_id the run is metered against (default: {DEFAULT_OWNER}).",
@@ -379,6 +392,22 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Report what would be imported without writing anything.",
     )
+    cred_gc = credentials_sub.add_parser(
+        "gc",
+        help="Delete secret material no credential row references.",
+        description=(
+            "Sweeps orphaned plaintext out of the secret store. Material is "
+            "written before its row commits, so a failure in between leaves a "
+            "file nothing points at and nothing can otherwise delete. "
+            "Idempotent and safe to run any time; --dry-run reports first."
+        ),
+    )
+    cred_gc.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Report what would be deleted without deleting it.",
+    )
+
     cred_list = credentials_sub.add_parser(
         "list", help="List a user's stored credentials (metadata only)."
     )
@@ -808,6 +837,7 @@ async def _run_job_submit(args: argparse.Namespace) -> int:
                 meter=build_cost_meter(settings),
                 bundle_root=settings.bundle_root,
                 agents=agents,
+                credential_id=UUID(args.credential_id) if args.credential_id else None,
                 models=args.models,
                 n_attempts=args.n_attempts,
                 submitted_by=principal.user_id,
@@ -918,6 +948,22 @@ async def _run_credentials_import(args: argparse.Namespace) -> int:
     return 2 if report.refused else 0
 
 
+async def _run_credentials_gc(args: argparse.Namespace) -> int:
+    """Sweep orphaned secret material. Prints references, never values."""
+    settings = get_settings()
+    store = build_secret_store(settings)
+    async with session_scope() as session:
+        orphaned = await collect_orphaned_secrets(
+            session, store, settings.secrets_root, dry_run=args.dry_run
+        )
+    verb = "would delete" if args.dry_run else "deleted"
+    print(f"secret store      {settings.secrets_root}")
+    print(f"{verb:<17} {len(orphaned)}")
+    for ref in orphaned:
+        print(f"  {ref}")
+    return 0
+
+
 async def _run_credentials_list(args: argparse.Namespace) -> int:
     args.as_user = args.as_user or get_settings().secrets.default_user_id
     async with session_scope() as session:
@@ -928,11 +974,18 @@ async def _run_credentials_list(args: argparse.Namespace) -> int:
         print(f"{args.as_user} has no stored credentials")
         return 0
     for credential in credentials:
-        state = "revoked" if credential.revoked_at else "live"
+        # Health rather than a live/revoked flag: "expiring_soon" is the line
+        # worth reading, and it is the one a boolean cannot say.
+        health = credential_health(credential)
+        expiry = (
+            f" expires {credential.expires_at:%Y-%m-%d %H:%M}"
+            if credential.expires_at
+            else " expiry unknown"
+        )
         print(
-            f"  [{state}] {credential.provider.value}/{credential.kind.value} "
-            f"{credential.label!r} {credential.hint} "
-            f"added {credential.created_at:%Y-%m-%d}"
+            f"  [{health.value}] {credential.provider.value}/"
+            f"{credential.kind.value} {credential.label!r} {credential.hint} "
+            f"added {credential.created_at:%Y-%m-%d}{expiry}"
         )
     return 0
 
@@ -1083,6 +1136,8 @@ async def _main(argv: list[str] | None = None) -> int:
         if args.command == "credentials":
             if args.credentials_command == "list":
                 return await _run_credentials_list(args)
+            if args.credentials_command == "gc":
+                return await _run_credentials_gc(args)
             return await _run_credentials_import(args)
         return await _run_job(args)
     except IngestError as exc:

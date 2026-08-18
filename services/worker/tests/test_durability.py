@@ -21,10 +21,12 @@ Harbor rather than us.
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
@@ -32,6 +34,7 @@ from harbor_fixtures import job_result, trial_result
 
 from ge_api.db.tables import Job, JobSubmission, Trial
 from ge_core.config import Settings
+from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.ports.meter import CeilingDecision, SpendRefused
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
 from ge_worker import store
@@ -49,10 +52,19 @@ class FakeRunner:
 
     def __init__(self, *, result: dict[str, Any] | None = None) -> None:
         self.submissions: list[JobSpec] = []
+        #: Job ids the service asked us to destroy credential material for.
+        #: Recorded rather than ignored because `_discard_run_secrets` reaches
+        #: the runner through `getattr`, so a `FakeRunner` without this method
+        #: silently exercises nothing -- which is how the cleanup wiring went
+        #: untested while a hand-rolled test asserted the runner method works.
+        self.discarded: list[UUID] = []
         self.status_value = RunStatus.RUNNING
         self.result = result
         self.collect_error: Exception | None = None
         self.submit_error: Exception | None = None
+
+    def discard_secrets(self, job_id: UUID) -> None:
+        self.discarded.append(job_id)
 
     async def submit(self, spec: JobSpec) -> RunHandle:
         if self.submit_error is not None:
@@ -576,6 +588,11 @@ async def test_agent_env_is_composed_from_the_users_credential(
         {"jobs": [{"name": "acme/widget"}], "agents": [{"name": "claude-code"}]},
         submitted_by="dev-contributor",
     )
+    # Set here rather than by a production path because `JobService.submit`
+    # takes a raw Harbor config and is not the vault-aware entrypoint --
+    # `submit_task_job` is, and `test_submitting_a_job_attaches_the_stored_credential`
+    # in the API suite is what proves the real path attaches it. This test is
+    # about what `_child_env` composes once a job carries one.
     job.credential_id = credential.credential_id
     await session.flush()
 
@@ -635,3 +652,350 @@ async def test_an_unusable_credential_nacks_the_job_with_the_reason(
     await session.refresh(job)
     assert "credential unusable" in (job.last_error or "")
     assert "revoked" in (job.last_error or "")
+
+
+async def test_a_credential_without_a_submitter_is_refused_not_downgraded(
+    session, users, runner, worker_settings, tmp_path
+) -> None:
+    """A job naming a credential but no submitter used to launch uncredentialed.
+
+    Every other credential failure in that block nacks with a reason; this one
+    fell through the `and` and became an invisible downgrade to a
+    platform-metered run for a job that explicitly asked for BYO. A credential
+    is scoped to a user, so a job with no `submitted_by` cannot resolve one --
+    that is unresolvable, not unprivileged, and it must refuse.
+    """
+    from ge_api.services.credentials import register_credential
+    from ge_core.adapters.local_secrets import LocalFileSecretStore
+    from ge_core.models.credential import CredentialKind, CredentialProvider
+
+    store_ = LocalFileSecretStore(tmp_path / "secrets")
+    credential = await register_credential(
+        session,
+        store_,
+        user_id="dev-contributor",
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label="claude-code subscription",
+        secret="sk-ant-oat01-" + "A9x_Kd3" * 8,
+        salt="test-salt",
+    )
+
+    service = make_service(session, runner, worker_settings, secrets=store_)
+    job = await service.submit(session, {"jobs": [{"name": "acme/widget"}]})
+    job.credential_id = credential.credential_id
+    await session.flush()
+
+    await service.claim_and_launch(session)
+
+    assert runner.submissions == []
+    await session.refresh(job)
+    assert "no submitted_by" in (job.last_error or "")
+
+
+async def test_ingest_records_the_tier_we_injected_not_one_it_infers(
+    session, users, worker_settings, tmp_path
+) -> None:
+    """A BYO trajectory must never read back as platform-metered.
+
+    `_credential_source` infers PLATFORM from the presence of a virtual key, so
+    a job that carried both a platform key and a BYO credential was recorded as
+    delivery-eligible -- the exact inversion 013's migration exists to prevent.
+    Provenance now comes from the credential on the job.
+    """
+    from ge_api.db.tables import CostAttribution
+    from ge_api.services.credentials import register_credential
+    from ge_core.adapters.local_secrets import LocalFileSecretStore
+    from ge_core.models.credential import CredentialKind, CredentialProvider
+    from ge_core.models.market import CredentialSource, is_delivery_eligible
+
+    store_ = LocalFileSecretStore(tmp_path / "secrets")
+    credential = await register_credential(
+        session,
+        store_,
+        user_id="dev-contributor",
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label="claude-code subscription",
+        secret="sk-ant-oat01-" + "A9x_Kd3" * 8,
+        salt="test-salt",
+    )
+
+    trial = trial_result(reward=1.0)
+    finished = FakeRunner(result=job_result([trial]))
+    service = make_service(session, finished, worker_settings, secrets=store_)
+    job = await service.submit(
+        session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
+    )
+    # A platform virtual key present *and* a BYO credential: the case where the
+    # old inference silently produced the wrong, dangerous answer.
+    job.litellm_key = "sk-litellm-virtual-key"
+    job.credential_id = credential.credential_id
+    await session.flush()
+
+    await service.claim_and_launch(session)
+    finished.status_value = RunStatus.SUCCEEDED
+    await service.poll(session, job)
+
+    row = await session.get(CostAttribution, UUID(trial["id"]))
+    assert row is not None
+    assert row.credential_source is CredentialSource.BYO_OAUTH
+    assert not is_delivery_eligible(row.credential_source)
+
+
+async def test_ingest_scrubs_the_submitters_credential_out_of_the_payload(
+    session, users, worker_settings, tmp_path
+) -> None:
+    """An agent that echoes its environment leaks a token into a stored row.
+
+    Coding agents genuinely dump their environment while debugging, and
+    `harbor_payload` is stored verbatim in jsonb and served back out. Ingest is
+    the only choke point -- the leak happens in output we did not write, so it
+    cannot be prevented at registration. Before this the scrubber module had no
+    production caller at all.
+    """
+    from ge_api.db.tables import Trial
+    from ge_api.services.credentials import register_credential
+    from ge_core.adapters.local_secrets import LocalFileSecretStore
+    from ge_core.models.credential import CredentialKind, CredentialProvider
+
+    token = "sk-ant-oat01-" + "A9x_Kd3" * 8
+    store_ = LocalFileSecretStore(tmp_path / "secrets")
+    credential = await register_credential(
+        session,
+        store_,
+        user_id="dev-contributor",
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label="claude-code subscription",
+        secret=token,
+        salt="test-salt",
+    )
+
+    trial = trial_result(reward=1.0)
+    trial["exception_info"] = {
+        "exception_message": f"agent dumped env: CLAUDE_CODE_OAUTH_TOKEN={token}",
+    }
+    finished = FakeRunner(result=job_result([trial]))
+    service = make_service(session, finished, worker_settings, secrets=store_)
+    job = await service.submit(
+        session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
+    )
+    job.credential_id = credential.credential_id
+    await session.flush()
+
+    await service.claim_and_launch(session)
+    finished.status_value = RunStatus.SUCCEEDED
+    await service.poll(session, job)
+
+    row = await session.get(Trial, UUID(trial["id"]))
+    assert row is not None
+    stored = json.dumps(row.harbor_payload)
+    assert token not in stored
+    assert "[redacted:" in stored
+    # The rest of the payload survives -- this is a shape-keyed scrubber, not
+    # Harbor's substring one, and the digits in a reward must come back intact.
+    assert str(trial["id"]) in stored
+
+
+@pytest.mark.parametrize(
+    "terminal", [RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED]
+)
+async def test_a_finished_job_discards_its_credential_material(
+    session, users, worker_settings, tmp_path, terminal
+) -> None:
+    """The production cleanup path, driven through `poll` for all three ends.
+
+    The previous version of this test built a runner by hand and called
+    `discard_secrets` itself, so `_discard_run_secrets`' `getattr` guard was
+    never exercised and the wiring in `poll` was never run -- the same
+    "asserts the half that works" pattern the review found twice elsewhere.
+    `FakeRunner` now records the call, so this fails if the wiring is removed.
+    """
+    trial = trial_result(reward=1.0)
+    runner = FakeRunner(result=job_result([trial]))
+    service = make_service(session, runner, worker_settings)
+    job = await service.submit(
+        session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
+    )
+    await service.claim_and_launch(session)
+
+    runner.status_value = terminal
+    await service.poll(session, job)
+
+    assert runner.discarded == [job.job_id]
+
+
+async def test_giving_up_on_an_expired_lease_discards_the_material(
+    session, users, worker_settings
+) -> None:
+    """The give-up path is terminal too, and nothing else cleans up after it.
+
+    A worker killed after launch leaves the job RUNNING; the lease expires and
+    `reclaim_expired` marks it FAILED past `max_attempts`. Nobody looks at that
+    row again, so the codex `auth.json` written for it -- a live access and
+    refresh token pair -- stayed on disk permanently.
+    """
+    runner = FakeRunner()
+    service = make_service(session, runner, worker_settings)
+    job = await service.submit(
+        session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
+    )
+    await service.claim_and_launch(session)
+
+    job.attempts = job.max_attempts
+    job.lease_expires_at = datetime.now(UTC) - timedelta(minutes=5)
+    await session.flush()
+
+    # `tick` is the loop's one pass and is what runs the reclaim in production;
+    # driving it rather than calling the store directly is the point of this
+    # test, since the discard is wired into `tick`, not into `reclaim_expired`.
+    await service.tick()
+
+    await session.refresh(job)
+    assert job.status is RunStatus.FAILED
+    assert job.job_id in runner.discarded
+
+
+async def test_a_platform_run_still_gets_the_shape_scrubber(
+    session, users, worker_settings
+) -> None:
+    """The half that catches a credential the vault has never seen.
+
+    A run with no BYO credential has nothing to mask *by value* -- and is
+    exactly the case where the token being echoed came from the host rather
+    than from us. Returning no scrubber there turned the shape pass off on the
+    only path with no other defence.
+    """
+    from ge_api.db.tables import Trial
+
+    trial = trial_result(reward=1.0)
+    trial["exception_info"] = {
+        "exception_message": "env: OPENAI_API_KEY=sk-proj-" + "Lb4Rt8v" * 7,
+    }
+    runner = FakeRunner(result=job_result([trial]))
+    service = make_service(session, runner, worker_settings)
+    job = await service.submit(
+        session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
+    )
+    await service.claim_and_launch(session)
+    runner.status_value = RunStatus.SUCCEEDED
+    await service.poll(session, job)
+
+    row = await session.get(Trial, UUID(trial["id"]))
+    assert row is not None
+    stored = json.dumps(row.harbor_payload)
+    assert "Lb4Rt8v" not in stored
+    assert "[redacted:openai-api-key]" in stored
+
+
+async def test_a_json_escaped_composite_secret_is_masked_at_ingest(
+    session, users, worker_settings, tmp_path
+) -> None:
+    """The escaping bug: a Codex blob is quotes and backslashes all the way down.
+
+    Scrubbing the *serialised* payload showed the scrubber JSON-encoded text
+    while the store held the raw secret, so nothing matched and only the two
+    JWTs were caught incidentally by shape -- the refresh token and account id
+    came through verbatim. Walking string leaves is what fixes it, and this is
+    the regression.
+    """
+    from ge_api.db.tables import Trial
+    from ge_api.services.credentials import register_credential
+    from ge_core.adapters.local_secrets import LocalFileSecretStore
+
+    blob = json.dumps(
+        {
+            "auth_mode": "chatgpt",
+            "tokens": {
+                "access_token": "eyJhbGciOiJSUzI1NiJ9.eyJzIjoiZiJ9.c2lnbmF0dXJlXw",
+                "refresh_token": "rt_9f3Kd0aQ81Zx_secret_refresh_material",
+                "account_id": "acct_884412_not_a_real_one",
+            },
+        }
+    )
+    store_ = LocalFileSecretStore(tmp_path / "secrets")
+    credential = await register_credential(
+        session,
+        store_,
+        user_id="dev-contributor",
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label="codex",
+        secret=blob,
+        salt="test-salt",
+    )
+
+    trial = trial_result(reward=1.0)
+    trial["exception_info"] = {"exception_message": f"env: CODEX_AUTH_JSON={blob}"}
+    runner = FakeRunner(result=job_result([trial]))
+    service = make_service(session, runner, worker_settings, secrets=store_)
+    job = await service.submit(
+        session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
+    )
+    job.credential_id = credential.credential_id
+    await session.flush()
+    await service.claim_and_launch(session)
+    runner.status_value = RunStatus.SUCCEEDED
+    await service.poll(session, job)
+
+    row = await session.get(Trial, UUID(trial["id"]))
+    assert row is not None
+    stored = json.dumps(row.harbor_payload)
+    # Every field, not just the ones a shape pattern happens to catch.
+    assert "rt_9f3Kd0aQ81Zx" not in stored
+    assert "acct_884412" not in stored
+    assert "eyJhbGciOiJSUzI1NiJ9" not in stored
+
+
+async def test_revoking_mid_run_does_not_unmask_the_artifacts(
+    session, users, worker_settings, tmp_path
+) -> None:
+    """Revoking is what you do when you think a token leaked.
+
+    Doing it while the job is running must not remove that secret from the
+    scrubber for the very artifacts most likely to contain it.
+    """
+    from ge_api.db.tables import Trial
+    from ge_api.services.credentials import register_credential, revoke_credential
+    from ge_core.adapters.local_secrets import LocalFileSecretStore
+
+    token = "sk-ant-oat01-" + "A9x_Kd3" * 8
+    store_ = LocalFileSecretStore(tmp_path / "secrets")
+    credential = await register_credential(
+        session,
+        store_,
+        user_id="dev-contributor",
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label="leaked",
+        secret=token,
+        salt="test-salt",
+    )
+
+    trial = trial_result(reward=1.0)
+    trial["exception_info"] = {"exception_message": f"env: TOKEN={token}"}
+    runner = FakeRunner(result=job_result([trial]))
+    service = make_service(session, runner, worker_settings, secrets=store_)
+    job = await service.submit(
+        session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
+    )
+    job.credential_id = credential.credential_id
+    await session.flush()
+    await service.claim_and_launch(session)
+
+    await revoke_credential(
+        session,
+        store_,
+        credential_id=credential.credential_id,
+        user_id="dev-contributor",
+    )
+
+    runner.status_value = RunStatus.SUCCEEDED
+    await service.poll(session, job)
+
+    row = await session.get(Trial, UUID(trial["id"]))
+    assert row is not None
+    # Shape catches it even once the material is destroyed, which is the
+    # backstop the `include_revoked` lookup is layered on top of.
+    assert token not in json.dumps(row.harbor_payload)

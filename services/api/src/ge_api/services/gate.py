@@ -72,6 +72,10 @@ from ge_api.db.tables import (
     ValidityGateResult,
     ValidityGateRun,
 )
+from ge_api.services.credentials import (
+    assert_usable_for_run,
+    select_credential_for_agents,
+)
 from ge_core.harbor.scoring import NoMainScore, main_score
 from ge_core.models.task import GateError, GateRung
 from ge_core.ports.meter import CostMeter, SpendRefused, enforce_ceiling
@@ -261,6 +265,7 @@ async def enqueue_gate_run(
     environment: str = "docker",
     max_attempts: int = 3,
     rung: GateRung = GateRung.NOP,
+    credential_id: UUID | None = None,
 ) -> JobSubmission:
     """Queue one rung of the gate ladder for one task version.
 
@@ -286,6 +291,21 @@ async def enqueue_gate_run(
     rebuilds the bytes at claim time -- which is the right side of the seam:
     the process that runs Harbor is the one that has to have Harbor's inputs on
     a filesystem it can see.
+
+    **The gate carries a credential too, and the reason is the judge.** `nop`
+    and `oracle` are stock Harbor agents that spend nothing themselves, so it
+    is tempting to treat a gate run as free -- but the oracle rung writes a
+    gold answer and rewardkit then invokes the rubric's judge, which needs a
+    working model credential. A gate that ran platform-metered while the
+    contributor believed they were self-testing would be the D14 promise
+    broken in the direction that costs us money. No agent name can identify
+    whose credential that should be, which is why selection falls back to the
+    submitter's single unambiguous one.
+
+    Selection needs no secret store: it reads rows and derives health, and the
+    plaintext is not touched until the worker launches. A user with no stored
+    credential gets a platform-metered gate exactly as before, which is what
+    keeps every existing caller and test working unchanged.
     """
     if not task.archive_digest:
         raise GateRunRefused(
@@ -293,6 +313,21 @@ async def enqueue_gate_run(
         )
 
     await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=estimated_usd)
+
+    if credential_id is None and submitted_by is not None:
+        selected = await select_credential_for_agents(
+            session, user_id=submitted_by, agents=[rung.value]
+        )
+        credential_id = selected.credential_id if selected else None
+    elif credential_id is not None and submitted_by is not None:
+        # Mirrors `submit_task_job`. No caller passes a user-supplied value
+        # today, so this is latent -- which is exactly why it belongs here
+        # rather than in the first route that exposes the parameter and does
+        # not know that the worker's `resolve_for_run` was the only thing
+        # standing between it and cross-user credential use.
+        await assert_usable_for_run(
+            session, credential_id=credential_id, user_id=submitted_by
+        )
 
     job = JobSubmission(
         kind=GATE_KIND,
@@ -303,6 +338,7 @@ async def enqueue_gate_run(
             bundle_path(bundle_root, task.archive_digest), rung
         ),
         estimated_usd=estimated_usd,
+        credential_id=credential_id,
         max_attempts=max_attempts,
     )
     session.add(job)
@@ -536,6 +572,13 @@ async def _enqueue_oracle_rung(
         environment=nop_job.environment,
         max_attempts=nop_job.max_attempts,
         rung=GateRung.ORACLE,
+        # Carried from the nop job rather than re-selected. The oracle rung is
+        # the one that actually invokes the judge, and it must bill the same
+        # credential the contributor started the ladder on -- re-running
+        # selection here could land on a different one if they registered
+        # something in between, and the two rungs of one gate would then have
+        # different provenance.
+        credential_id=nop_job.credential_id,
     )
 
 

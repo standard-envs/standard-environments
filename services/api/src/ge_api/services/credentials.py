@@ -21,7 +21,10 @@ artifact of every run it touches, not just the run that used it.
 
 from __future__ import annotations
 
+import contextlib
+from collections.abc import Sequence
 from datetime import UTC, datetime
+from pathlib import Path
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -29,11 +32,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import UserCredential
 from ge_core.models.credential import (
+    RUNNABLE_HEALTH,
+    CredentialHealth,
     CredentialKind,
     CredentialMaterial,
     CredentialNotMaterialisable,
     CredentialProvider,
     env_for,
+    health_of,
 )
 from ge_core.ports.secrets import SecretNotFound, SecretStore
 from ge_core.scrubber import (
@@ -44,7 +50,15 @@ from ge_core.scrubber import (
 )
 
 __all__ = [
+    "AGENT_PROVIDER",
+    "collect_orphaned_secrets",
+    "SPENDLESS_AGENTS",
+    "assert_usable_for_run",
     "CredentialConflict",
+    "CredentialSelectionAmbiguous",
+    "select_credential_for_agents",
+    "credential_health",
+    "unusable_reason",
     "CredentialForbidden",
     "CredentialNotFound",
     "CredentialUnusable",
@@ -54,6 +68,36 @@ __all__ = [
     "resolve_for_run",
     "revoke_credential",
 ]
+
+
+#: Which provider a Harbor agent authenticates against.
+#:
+#: **Small and explicit, and an agent that is not here selects nothing.** The
+#: full roster is 40-odd agents and deriving it from Harbor's own declarations
+#: is ticket 102's job; guessing it here would be a second, drifting copy of
+#: the thing 102 exists to read. What this map has to do today is let the
+#: submission paths attach a credential without a human naming an id, and two
+#: entries cover the agents anyone actually runs.
+#:
+AGENT_PROVIDER: dict[str, CredentialProvider] = {
+    "claude-code": CredentialProvider.ANTHROPIC,
+    "codex": CredentialProvider.OPENAI,
+}
+
+#: Harbor agents that spend nothing themselves.
+#:
+#: They are the *only* agents the single-credential fallback may serve, and the
+#: allowlist is why. An unmapped agent -- `gemini-cli`, `aider`, anything 102
+#: adds -- is one we cannot place, and handing it "the user's only credential"
+#: would attach an Anthropic OAuth token to a Gemini run: the agent
+#: authenticates off something else entirely while `cost_attribution` records
+#: `byo_oauth`, which is wrong in the direction that decides delivery
+#: eligibility. Unknown must mean platform-metered, not a guess.
+#:
+#: These two earn the exception because their spend is the *verifier's* -- the
+#: gate's oracle rung invokes the rubric's judge -- and no agent name can
+#: identify whose credential that should be.
+SPENDLESS_AGENTS = frozenset({"nop", "oracle"})
 
 
 class CredentialNotFound(Exception):
@@ -80,6 +124,17 @@ class CredentialConflict(Exception):
     """This credential is already registered and live."""
 
 
+class CredentialSelectionAmbiguous(Exception):
+    """More than one stored credential could satisfy this run.
+
+    Refused rather than resolved by any rule this code could invent -- "newest
+    wins" or "first by id" would silently bill a run to a credential the
+    submitter did not choose, and they would find out from an invoice. The
+    message names the candidates so the caller can pass an explicit
+    `credential_id`.
+    """
+
+
 class CredentialUnusable(Exception):
     """The credential exists but cannot be used for this run.
 
@@ -88,6 +143,113 @@ class CredentialUnusable(Exception):
     types, because every caller does the same thing with it -- refuse the run
     and show the reason -- and the reason is what differs.
     """
+
+
+def credential_health(
+    credential: UserCredential, *, now: datetime | None = None
+) -> CredentialHealth:
+    """This credential's health, derived from the row.
+
+    A thin adapter over `ge_core`'s `health_of` so the API read model, the run
+    path, and the CLI all ask the same question of the same function. Written
+    once here rather than three times, because a settings page that says
+    "valid" while the run path says "expired" is worse than either answer.
+    """
+    return health_of(
+        credential.provider,
+        credential.kind,
+        expires_at=credential.expires_at,
+        revoked_at=credential.revoked_at,
+        now=now,
+    )
+
+
+async def select_credential_for_agents(
+    session: AsyncSession, *, user_id: str, agents: Sequence[str]
+) -> UserCredential | None:
+    """Which stored credential this run should use, or None for platform-metered.
+
+    **Auto-selection exists because the alternative is a vault nobody uses.**
+    A contributor who has stored one subscription and submits a `claude-code`
+    run should not have to paste a UUID to get the thing they registered; a
+    submission path that requires one is a submission path that keeps running
+    platform-metered while the vault sits full.
+
+    Two rules, in order:
+
+    1. If the named agents resolve to exactly one provider (`AGENT_PROVIDER`),
+       take that provider's live runnable credential.
+    2. If every named agent is in `SPENDLESS_AGENTS`, fall back to the user's
+       single live runnable credential. This is what makes the gate's oracle
+       rung work, where the spend is the *judge's* rather than the agent's and
+       no agent name can tell us whose it is.
+
+    Anything else -- an agent we cannot place -- selects nothing. "The user has
+    only one credential, so use it" is a guess about which provider an unknown
+    agent authenticates against, and being wrong writes a `byo_oauth` row for a
+    run that actually authenticated off something else.
+
+    Both rules refuse ambiguity rather than picking. `None` is a real answer
+    and the backwards-compatible one: no credential means the run proceeds
+    platform-metered exactly as it did before this ticket, which is what keeps
+    every existing caller working.
+    """
+    live = [
+        credential
+        for credential in await list_credentials(session, user_id=user_id)
+        if credential_health(credential) in RUNNABLE_HEALTH
+    ]
+    if not live:
+        return None
+
+    providers = {AGENT_PROVIDER[agent] for agent in agents if agent in AGENT_PROVIDER}
+    if len(providers) > 1:
+        raise CredentialSelectionAmbiguous(
+            "this job names agents needing more than one provider ("
+            + ", ".join(sorted(p.value for p in providers))
+            + "); submit one job per provider, or name a credential explicitly"
+        )
+
+    if providers:
+        candidates = [c for c in live if c.provider in providers]
+    elif set(agents) <= SPENDLESS_AGENTS:
+        candidates = list(live)
+    else:
+        return None
+    if not candidates:
+        return None
+    if len(candidates) > 1:
+        raise CredentialSelectionAmbiguous(
+            "more than one stored credential could run this job ("
+            + ", ".join(sorted(repr(c.label) for c in candidates))
+            + "); name one explicitly with credential_id"
+        )
+    return candidates[0]
+
+
+async def assert_usable_for_run(
+    session: AsyncSession, *, credential_id: UUID, user_id: str
+) -> UserCredential:
+    """Ownership and health, checked while the caller is still holding the wire.
+
+    Deliberately does **not** touch the `SecretStore`. The two things worth
+    refusing at submission time -- "that is not yours" and "that is dead" --
+    are both answerable from the row, and requiring a store here would push a
+    port into every submission signature for a check that does not use it.
+
+    What it therefore does not catch is material missing behind a live row,
+    which is rare, unfixable by the caller, and caught at launch by
+    `resolve_for_run` anyway. Refusing early on the two common cases and late
+    on the rare one is the right split; refusing late on all three is what
+    makes a contributor discover a typo twenty minutes into a run.
+    """
+    credential = await read_credential(
+        session, credential_id=credential_id, user_id=user_id
+    )
+    health = credential_health(credential)
+    if health not in RUNNABLE_HEALTH:
+        raise CredentialUnusable(unusable_reason(credential, health))
+    return credential
 
 
 async def register_credential(
@@ -140,7 +302,26 @@ async def register_credential(
         expires_at=expires_at,
     )
     session.add(credential)
-    await session.flush()
+    try:
+        await session.flush()
+    except BaseException:
+        # **The material must not outlive the row it was written for.** The
+        # duplicate check above is a read and the unique index is the real
+        # arbiter, so two concurrent registrations of the same key both reach
+        # here and one loses at flush -- leaving a mode-0600 plaintext file
+        # nothing references and nothing can ever reach, because `delete` is
+        # only called from `revoke_credential` and revocation needs a row.
+        #
+        # This closes the flush window, which is the one the race actually
+        # uses. It does not close a failure *after* the flush and before the
+        # request-scoped commit; that residue is swept by
+        # `ge-ingest credentials gc` (`collect_orphaned_secrets`), and the
+        # reason it is a sweep rather than a rollback hook is in that
+        # function's docstring.
+        with contextlib.suppress(sa.exc.InvalidRequestError):
+            session.expunge(credential)
+        await store.delete(ref)
+        raise
     return credential
 
 
@@ -205,6 +386,83 @@ async def revoke_credential(
     return credential
 
 
+async def collect_orphaned_secrets(
+    session: AsyncSession, store: SecretStore, root: Path, *, dry_run: bool = False
+) -> list[str]:
+    """Delete secret material that no `user_credentials` row references.
+
+    **The residue this sweeps is real and the try/except in
+    `register_credential` does not cover it.** That closes the *flush* window,
+    which is the one a duplicate race uses; the request-scoped commit in
+    `deps.get_session` is what actually persists, so any failure between flush
+    and commit -- another handler raising, a rolled-back transaction, a process
+    killed mid-request -- leaves a mode-0600 plaintext file nothing points at
+    and nothing can ever reach, because `delete` is only called from
+    `revoke_credential` and revocation needs a row.
+
+    A sweep rather than a rollback hook, deliberately. A hook would have to fire
+    inside the session's own teardown, where the connection is already
+    unwinding and the store call is a second failure mode on an error path; and
+    it would still miss the killed-process case, which is the one that actually
+    accumulates. A sweep is idempotent, safe to run any time, and correct
+    regardless of *how* the row failed to land.
+
+    **Refuses to delete anything it cannot account for.** It reads every
+    `secret_ref` in the table first and removes only files not in that set, so
+    a store shared with something else, or a bug that empties the query, cannot
+    turn this into a shredder. `dry_run` reports without touching.
+
+    Returns the references it removed (or would remove) -- opaque handles,
+    safe to print, which is what the CLI does.
+    """
+    referenced = {
+        ref
+        for ref in (await session.scalars(sa.select(UserCredential.secret_ref))).all()
+    }
+    root = Path(root)
+    if not root.exists():
+        return []
+
+    orphaned = [
+        f"file:{path.name}"
+        for path in sorted(root.iterdir())
+        if path.is_file() and f"file:{path.name}" not in referenced
+    ]
+    if not dry_run:
+        for ref in orphaned:
+            await store.delete(ref)
+    return orphaned
+
+
+def unusable_reason(credential: UserCredential, health: CredentialHealth) -> str:
+    """Why a run cannot use this credential, in words the person can act on.
+
+    Each branch names the remedy, because these reach a contributor who is
+    about to lose a run and "credential unusable" tells them nothing. The
+    expiry branch in particular says refresh is not implemented rather than
+    implying we might retry -- see the ticket's Review for why that is the
+    honest sentence and not a placeholder.
+    """
+    if health is CredentialHealth.REVOKED:
+        revoked = credential.revoked_at.isoformat() if credential.revoked_at else "?"
+        return f"credential {credential.label!r} was revoked at {revoked}"
+    if health is CredentialHealth.EXPIRED:
+        expired = credential.expires_at.isoformat() if credential.expires_at else "?"
+        return (
+            f"credential {credential.label!r} expired at {expired}; re-register it "
+            "(automatic token refresh is not implemented -- SPEC 5.3c does not "
+            "specify whether we refresh, prompt, or fail)"
+        )
+    if health is CredentialHealth.UNSUPPORTED:
+        return (
+            f"{credential.provider.value}/{credential.kind.value} has no verified "
+            "credential mapping; its subscription terms are unresearched "
+            "(SPEC 5.3c), so a run under it would be a guess about someone "
+            "else's licence"
+        )
+    return f"credential {credential.label!r} is not usable ({health.value})"
+
+
 async def resolve_for_run(
     session: AsyncSession,
     store: SecretStore,
@@ -230,18 +488,14 @@ async def resolve_for_run(
         session, credential_id=credential_id, user_id=user_id
     )
     moment = now or datetime.now(UTC)
+    health = credential_health(credential, now=moment)
 
-    if credential.revoked_at is not None:
-        raise CredentialUnusable(
-            f"credential {credential.label!r} was revoked at "
-            f"{credential.revoked_at.isoformat()}"
-        )
-    if credential.expires_at is not None and credential.expires_at <= moment:
-        raise CredentialUnusable(
-            f"credential {credential.label!r} expired at "
-            f"{credential.expires_at.isoformat()}; re-register it "
-            "(token refresh is not implemented -- SPEC 5.3c does not specify it)"
-        )
+    # One gate on the same derived value the settings page shows, rather than a
+    # second list of conditions here. `expiring_soon` and `unknown` are
+    # runnable: warning about a token that still works must not refuse a run,
+    # or the warning window becomes an outage window.
+    if health not in RUNNABLE_HEALTH:
+        raise CredentialUnusable(unusable_reason(credential, health))
 
     try:
         secret = await store.get(credential.secret_ref)
@@ -262,7 +516,11 @@ async def resolve_for_run(
 
 
 async def live_secrets(
-    session: AsyncSession, store: SecretStore, *, user_id: str
+    session: AsyncSession,
+    store: SecretStore,
+    *,
+    user_id: str,
+    include_revoked: bool = False,
 ) -> list[str]:
     """Every live secret this user holds, for the artifact scrubber.
 
@@ -273,8 +531,18 @@ async def live_secrets(
     raising: failing an ingest because one revoked credential is unreadable
     would lose the artifacts entirely, which is strictly worse than masking one
     fewer value that is no longer valid anyway.
+
+    `include_revoked` exists for the ingest path. Revoking is what a
+    contributor does when they think a token leaked, and doing it while a job
+    is running would otherwise remove that secret from the scrubber for the
+    very artifacts most likely to contain it. Revocation destroys the material,
+    so a revoked credential contributes nothing here in practice -- the flag
+    covers the window where the row is marked and the file is not yet gone, and
+    the residual race is recorded in the ticket.
     """
-    credentials = await list_credentials(session, user_id=user_id)
+    credentials = await list_credentials(
+        session, user_id=user_id, include_revoked=include_revoked
+    )
     secrets: list[str] = []
     for credential in credentials:
         try:

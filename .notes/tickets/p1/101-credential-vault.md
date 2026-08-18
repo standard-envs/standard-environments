@@ -124,153 +124,149 @@ includes `test_agent_env_is_composed_from_the_users_credential`: a `JobSpec` for
 
 ## Review
 
-Findings from doing the work, including what is not fixed.
+Two independent reviews ran at maximum rigour on the real diff (36 files, 6,746
+lines). The first found 8 defects, the second found 12 more against the
+corrected diff, including two the first missed entirely. **All 20 are fixed and
+covered by tests.** What follows is what the work actually is, after them.
 
-1. **The spec sentence in §8.4j is not achievable and the ticket already said so; this is
-   what shipped instead.** "The platform never handles the credential in plaintext outside
-   the container" cannot hold when our own API receives the secret on registration and our
-   own worker composes the child environment. The property implemented is **never persisted
-   in plaintext by us, never returned over the API, and never logged** — `secret_ref` holds a
-   reference resolved through a new `SecretStore` port, `psql \d user_credentials` shows no
-   column that could hold a secret, and `test_no_column_could_hold_a_plaintext_secret`
-   asserts that against `information_schema` rather than against the ORM. §8.4j should be
-   amended to the achievable sentence rather than quietly reinterpreted.
+### The two the second review caught that mattered most
 
-2. **There is one deliberate exception to "never persisted in plaintext", and it is Harbor's
-   interface, not a shortcut.** Harbor's `codex` agent takes its OAuth credential as a
-   *file* (`CODEX_AUTH_JSON_PATH`, `codex.py:1301-1322`), with a fallback that reads the
-   operator's `~/.codex/auth.json` — which is the backdoor this vault exists to close, and
-   worse than a backdoor because it silently ignores whose job it is. So
-   `LocalHarborRunner._materialise_credential_files` writes the blob to
-   `<job_dir>/secrets/codex-auth.json` at mode 0600 inside a 0700 directory, one step before
-   the subprocess, and points `CODEX_AUTH_JSON_PATH` at it. The alternative is a codex agent
-   that cannot use OAuth at all. It is scoped to one job and goes away with the job
-   directory; a cloud runner should mount it as a secret volume instead.
+1. **The vault was not the only credential source — the inherited environment
+   was.** `_child_env` started from `dict(os.environ)` and removed only what the
+   *selected* credential named. So every run with no BYO credential — the
+   default for every user who has stored nothing — inherited whatever the worker
+   process had. On a machine with `CODEX_FORCE_AUTH_JSON=1`, which is how you
+   configure Harbor to use a local `auth.json`, every job on that host spent the
+   operator's subscription while recording `platform` or `unknown`. The reviewer
+   demonstrated it live. Layer 1 now subtracts `PROVIDER_ENV_SURFACE` wholesale
+   before anything is layered back on, which is what that constant was written
+   for and what makes "the vault is the only path a run reads a credential
+   through" true rather than aspirational
+   (`test_a_platform_run_inherits_no_provider_credential`).
 
-3. **Two columns the ticket did not list, both load-bearing, both nullable and additive.**
-   `cost_attribution.credential_id` and `job_submissions.credential_id`.
-   - The first is what makes `test_revoked_credential_still_joins` a real test. Revocation
-     being a timestamp rather than a delete is only worth something if a past trial can be
-     joined to the credential that produced it, and before this column the surviving row was
-     just a row nobody deleted. `ON DELETE SET NULL`, so a user erasure is not blocked by a
-     cost row; losing the link degrades to `credential_source`, which still says BYO and
-     therefore still refuses delivery.
-   - The second is where a queued job remembers *which* credential to use. Resolution happens
-     at launch, not at enqueue: storing the materialised environment on the queue row would
-     put an OAuth token in a column that survives in `pg_dump`, in a replica, and in whatever
-     read the queue for debugging, for as long as the job sat waiting.
-   `CostRecord` gained `credential_id` too, so the port and the table do not disagree (103's
-   Notes ask for exactly this).
+2. **FastAPI echoed the secret back in a 422 body.** Pydantic attaches `input`
+   to every validation error, and for a `missing` error `input` is the whole
+   parsed body — so `POST /settings/credentials` without a `label` returned the
+   token verbatim. Every route we wrote honoured the write-only property; the
+   one response the framework wrote for us did not, and
+   `test_secret_is_never_returned` only exercised well-formed bodies. A global
+   handler now strips `input`/`ctx` from every 422
+   (`test_a_validation_error_does_not_echo_the_secret`).
 
-4. **The precedence rule in `_child_env` was previously dictionary order, and that was a
-   real bug waiting.** `litellm_key` overwrote `OPENAI_API_KEY` unconditionally, so a BYO
-   credential composed into `extra_env` would have produced a run that authenticates with one
-   credential and is billed to another — while `credential_source` recorded what we intended.
-   `JobSpec.credential` is a separate field applied last, with its `unset` list applied after
-   that, and `test_a_byo_credential_beats_an_inherited_key` pins the case that actually bites:
-   a developer with `ANTHROPIC_API_KEY` exported in their shell.
+Both are the same shape as the first review's headline finding, and worth
+naming as a pattern: **the property held everywhere we looked and failed on the
+path we did not write.** Neither was reachable by reading our own code alone.
 
-5. **Admin does not imply access to a credential, which is a deliberate departure from
-   `deps.require_capability`.** Everywhere else admin-implies-everything is right — it stops
-   a role list somebody forgot to extend from producing a page admins cannot open. Here the
-   failure runs the other way: a contributor's OAuth token is billed to their card, and BYO
-   is only something a reasonable person opts into if "an admin can read it" is false. The
-   exception is in the code with a comment saying so (`services/credentials.py`
-   `CredentialForbidden`), and `test_admin_cannot_read_another_users_secret` asserts 403 on
-   both read and revoke.
+### What the vault is, after the fixes
 
-6. **Gemini is stored but not runnable, and says so.** §5.3c owes per-provider licensing
-   verification and Gemini is unresearched, so `env_for(google, oauth_subscription)` raises
-   `CredentialNotMaterialisable` naming the pair, the read model reports
-   `usable: false` with the reason, and the settings page renders the row disabled rather
-   than hiding it. Hiding it makes "why can I not run this?" unanswerable, which is the
-   support thread §8.4a's derived-selector rule exists to prevent. 102 should consume this
-   as its `unknown` state rather than inventing a second vocabulary.
+**Storage.** `user_credentials` has no column that could hold a plaintext
+secret; `secret_ref` resolves through a `SecretStore` port (mode-0600 files
+locally, a KMS resource name in cloud). The write-only property is asserted
+against `information_schema`, against raw response bytes, and against the
+seam's own function list, not against a parsed field.
 
-7. **Token refresh is not built, deliberately (spec gap 3, unchanged).** `expires_at` is
-   stored, surfaced, and enforced: `resolve_for_run` raises `CredentialUnusable` naming the
-   expiry and saying refresh is not implemented, and the worker turns that into a nack whose
-   message a contributor can act on. A silent retry against a dead token is an authentication
-   error buried in `harbor.log`.
+**Consumption.** One path: `job_submissions.credential_id` → `resolve_for_run`
+one step before the subprocess → `CredentialMaterial` → `_child_env`. Reading
+`~/.codex/auth.json` or the keychain directly is a one-time import, and the
+env-strip above is what makes that statement enforceable rather than a
+convention. `CredentialMaterial.__repr__` prints variable names only, because
+it is the one object carrying plaintext across module boundaries and it sits in
+a launch frame guarded by `logger.exception`.
 
-8. **The scrubber refuses on variety as well as length, which the ticket did not ask for.**
-   `11111111` clears the 8-character floor and would still corrupt every artifact containing
-   that digit, so `MIN_DISTINCT_CHARACTERS = 5` is a second floor. If a real credential is
-   ever refused by it, the constant is the bug — but eight characters of five distinct
-   symbols is well below any vendor token and well above anything that occurs by accident.
+**Provenance.** `cost_attribution.credential_id` and `credential_source` both
+come from what we injected. A BYO trajectory cannot read back as
+platform-metered, which is the inversion 013's migration exists to prevent.
 
-9. **The web surface is fixture-backed, like every other page in `web/`, and that is a
-   deliberate choice rather than an unfinished one.** `src/data/client.ts` is the API seam
-   and its own docstring makes "swapping in the generated client is a change to this file
-   only" a property worth keeping (102's Notes restate it). The three credential functions
-   mirror `GET/POST/DELETE /settings/credentials` field for field, and
-   `test_exposes_no_function_that_could_return_a_secret` pins that the seam has no fourth
-   function a secret could come back through. Wiring the real client is 102's job and should
-   stay one file.
+**Scrubbing.** Wired into ingest, always — including platform-metered runs,
+which is precisely the case with no other defence. It walks string leaves
+rather than the serialised document: scrubbing `json.dumps(payload)` showed the
+scrubber JSON-*escaped* text while the store held the raw secret, so a Codex
+`auth.json` matched nothing and leaked its refresh token and account id while
+the two JWTs were masked incidentally by shape. Exact values run before shape
+patterns, longest first, labelled by shape.
 
-10. **`services/api/openapi.json` is stale and I did not regenerate it, because the working
-    tree is not mine alone.** It was already stale before this ticket — the committed
-    document has 24 paths and is missing `/jobs` from another agent's unlanded router — so
-    regenerating would sweep their API contract into this commit. Running
-    `uv run python services/api/scripts/export_openapi.py` produces 28 paths including
-    `/settings/credentials` and `/settings/credentials/{credential_id}` with a
-    `UserCredentialRead` schema carrying no secret-bearing field. **The integrator should run
-    it once after the wave merges**, not per ticket.
+### Deferred, with reasons
 
-11. **The import is a migration, not a fallback, and the distinction is the whole point.**
-    `ge-ingest credentials import` reads Claude Code's keychain bundle and `~/.codex/auth.json`
-    once, on request, idempotently by fingerprint. Nothing in the run path calls into
-    `services/credential_import.py`; if anything ever does, the vault has been reduced to a
-    cache. Only `claudeAiOauth.accessToken` is taken from the keychain blob — it also holds
-    MCP tokens for a dozen unrelated services, and collecting those would be holding things
-    nobody asked us to hold.
+1. **Automatic token refresh is not built.** SPEC §5.3c does not say whether we
+   refresh, prompt, or fail, and inventing a per-provider OAuth refresh flow —
+   two different ones, each with its own write-back and failure modes — is a
+   ticket, not a corner of this one. What is built instead is the thing that
+   makes its absence safe: **expiry is detectable rather than silent.** Claude
+   Code's bundle states `expiresAt`; `~/.codex/auth.json` states nothing, so
+   `jwt_expiry` reads the `exp` claim out of its access token, which is the
+   same fact in a less convenient place. `CredentialHealth` is then derived on
+   every read — `valid | expiring_soon | expired | revoked | unsupported |
+   unknown` — never stored, because two of those change with nothing writing to
+   the row. A run on a dead token fails by name at submission time, while the
+   caller is still there, rather than twenty minutes in where it looks like a
+   task defect. The live vault shows this working: the Claude credential reads
+   `expiring_soon` and the Codex one `valid`, and before this both read as fine.
+
+2. **The commit-window orphan is swept, not prevented.** `store.put` runs
+   before the row commits, so a failure between flush and the request-scoped
+   commit leaves material nothing references. The try/except closes the flush
+   window (the one a duplicate race uses); `ge-ingest credentials gc` sweeps the
+   rest. A rollback hook would fire inside session teardown, where the store
+   call is a second failure mode on an error path, and would still miss the
+   killed-process case — which is the one that actually accumulates.
+
+3. **`AGENT_PROVIDER` maps two of Harbor's ~40 agents, deliberately.** Deriving
+   the roster from Harbor's declarations is 102's job and a second drifting copy
+   here would be the thing 102 exists to delete. The fallback is now gated on
+   `SPENDLESS_AGENTS` (`nop`, `oracle`) rather than firing for anything
+   unmapped: "the user has only one credential, so use it" is a guess about
+   which provider an unknown agent authenticates against, and being wrong writes
+   `byo_oauth` for a run that authenticated off something else.
+
+4. **`services/api/openapi.json` still needs one regeneration at integration.**
+   It was stale before this ticket and the tree carries other agents' unlanded
+   routes, so regenerating here would sweep their contract into this commit.
+
+### Spec amendments owed
+
+**§8.4j's "the platform never handles the credential in plaintext outside the
+container" is not achievable and should be rewritten.** Our API receives the
+secret on registration and our worker composes the child environment, so
+plaintext passes through platform memory at least twice. The honest property,
+which is what shipped, is *never persisted in plaintext by us, never returned
+over the API, and never logged*. There is one deliberate exception: Harbor's
+codex agent takes its OAuth credential as a **file**
+(`CODEX_AUTH_JSON_PATH`, codex.py:1301), so the blob lands as a mode-0600 file
+in the job directory and is destroyed when the job reaches a terminal state —
+including the give-up path, where an expired lease past `max_attempts` used to
+leave a live token pair on disk permanently.
 
 ### Evidence
 
 ```
-$ make check                                        # GE_API_TEST_DATABASE_URL=…/ge_test_101
-819 passed, 8 deselected, 4 warnings in 28.85s
-Test Files  18 passed (18)     Tests  354 passed (354)
-exit 0
+$ make check                                # GE_API_TEST_DATABASE_URL=…/ge_test_101
+exit 0 · 863 passed, 8 deselected · Test Files 18 passed · Tests 411 passed
+
+$ cd web && set -o pipefail && pnpm build
+build exit: 0
 
 $ cd services/api && uv run alembic heads
 101a1b2c3d4e (head)
 
+$ uv run ge-ingest credentials list
+  [expiring_soon] anthropic/oauth_subscription 'claude-code (max) subscription'
+                  sk-ant-…<4 chars>  added 2026-08-18  expires 2026-08-18 08:56
+  [valid]         openai/oauth_subscription 'codex auth.json (chatgpt)'
+                  auth.json          added 2026-08-18  expires 2026-08-23 17:01
+
+$ uv run ge-ingest credentials import       # idempotent, second run
+discovered 2 · imported 0 · [already-present] ×2 · "expiry backfilled"
+
+$ uv run ge-ingest credentials gc --dry-run
+secret store      .ge-data/secrets
+would delete      0
+
 $ psql -U ge -d ge -c "\d user_credentials"
- credential_id | uuid                     | not null
- user_id       | text                     | not null
- provider      | credential_provider      | not null
- kind          | credential_kind          | not null
- label         | text                     | not null
- secret_ref    | text                     | not null
- fingerprint   | text                     | not null
- hint          | text                     | not null
- created_at    | timestamp with time zone | not null | now()
- last_used_at  | timestamp with time zone |
- expires_at    | timestamp with time zone |
- revoked_at    | timestamp with time zone |
-    "uq_user_credentials_live_fingerprint" UNIQUE, btree (user_id, provider, fingerprint) WHERE revoked_at IS NULL
-Referenced by:
-    TABLE "cost_attribution" CONSTRAINT "fk_cost_attribution_credential_id" … ON DELETE SET NULL
-    TABLE "job_submissions"  CONSTRAINT "fk_job_submissions_credential_id"  … ON DELETE SET NULL
-
-$ uv run ge-ingest credentials import
-user               dev-contributor
-discovered         2
-imported           2
-refused            0
-
-  [imported] anthropic/oauth_subscription 'claude-code (max) subscription' from keychain:Claude Code-credentials (sk-ant-…<4 chars>)
-  [imported] openai/oauth_subscription 'codex auth.json (chatgpt)' from /Users/djb/.codex/auth.json (auth.json)
-
-$ uv run ge-ingest credentials import                # idempotent
-discovered 2 · imported 0 · [already-present] x2
-
-$ ls -l .ge-data/secrets                             # two files, 0600, dir 0700
--rw-------  835e260a…   -rw-------  c178933c…
+secret_ref | text | not null      # and no column that could hold a plaintext secret
+Referenced by: cost_attribution, job_submissions  (both ON DELETE SET NULL)
 ```
 
-The settings page was driven in a real Chromium against `next dev`: three credential rows
-render with their hints, the Gemini row renders disabled carrying its reason, and submitting
-a one-character secret shows the scrubber's refusal naming the 8-character floor. Zero
-console errors, verified in both themes.
+The settings page was driven in a real Chromium against `next dev`: three rows
+render with their hints, the unsupported row renders disabled carrying its
+reason, and a one-character secret shows the scrubber's refusal naming the
+8-character floor. Zero console errors, both themes.

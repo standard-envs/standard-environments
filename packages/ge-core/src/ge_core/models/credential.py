@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import base64
 import json
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 
 from pydantic import BaseModel, Field
@@ -47,13 +48,16 @@ from pydantic import BaseModel, Field
 from ge_core.models.market import CredentialSource
 
 __all__ = [
+    "EXPIRY_WARNING_WINDOW",
     "PROVIDER_ENV_SURFACE",
+    "CredentialHealth",
     "CredentialKind",
     "CredentialMaterial",
     "CredentialNotMaterialisable",
     "CredentialProvider",
     "credential_source_for",
     "env_for",
+    "health_of",
 ]
 
 
@@ -87,6 +91,98 @@ class CredentialKind(StrEnum):
     #: The user's own provider API key, billed per token. Also what LiteLLM
     #: needs for the judge half of a run (R27).
     API_KEY = "api_key"
+
+
+#: How long before expiry a credential starts warning.
+#:
+#: A day, because that is roughly the gap between "I could rotate this when I
+#: next sit down" and "my run died halfway through". The window exists so the
+#: settings page can say *before* the failure rather than after it -- a
+#: credential that goes from green to a failed run with nothing in between is a
+#: page that only reports history.
+EXPIRY_WARNING_WINDOW = timedelta(hours=24)
+
+
+class CredentialHealth(StrEnum):
+    """Whether this credential will work right now, and if not, why not.
+
+    **Derived on every read, never stored.** Two of these values change with
+    nothing writing to the row -- a token expires by the clock, and an
+    `unsupported` pair becomes usable the day somebody verifies that provider's
+    terms and adds a mapping. A stored boolean would be stale in both
+    directions, and stale in the dangerous direction half the time.
+
+    `unknown` is a real state and is deliberately not merged into `valid`. What
+    we store is an OAuth token with an expiry the *provider* controls; when we
+    have no `expires_at` -- a raw API key, or an OAuth bundle whose expiry we
+    could not read -- the honest answer is that we have not checked, not that
+    it is fine. It is still offered for runs, because refusing every credential
+    we cannot date would refuse every API key.
+    """
+
+    VALID = "valid"
+    EXPIRING_SOON = "expiring_soon"
+    EXPIRED = "expired"
+    REVOKED = "revoked"
+    #: No verified env mapping for this provider/kind pair (SPEC 5.3c owes the
+    #: per-provider licensing research; Gemini is the live case).
+    UNSUPPORTED = "unsupported"
+    #: No expiry recorded and no live verification performed.
+    UNKNOWN = "unknown"
+
+
+def health_of(
+    provider: CredentialProvider,
+    kind: CredentialKind,
+    *,
+    expires_at: datetime | None,
+    revoked_at: datetime | None = None,
+    now: datetime | None = None,
+) -> CredentialHealth:
+    """The credential's health, in precedence order.
+
+    Revoked beats expired beats unsupported: a revoked credential is not
+    interesting for the reason an unsupported one is, and reporting the
+    downstream problem when the upstream one already settles it sends someone
+    to fix the wrong thing.
+
+    Pure and takes `now` so a test can sit either side of a boundary without
+    sleeping. Lives in `ge_core` rather than in the API's read model because
+    the run path asks the same question before it launches, and two answers to
+    "is this credential alive" is one answer too many.
+    """
+    moment = now or datetime.now(UTC)
+    if revoked_at is not None:
+        return CredentialHealth.REVOKED
+    if expires_at is not None:
+        if expires_at <= moment:
+            return CredentialHealth.EXPIRED
+        try:
+            env_for(provider, kind, "probe-value-never-a-secret")
+        except CredentialNotMaterialisable:
+            return CredentialHealth.UNSUPPORTED
+        if expires_at - moment <= EXPIRY_WARNING_WINDOW:
+            return CredentialHealth.EXPIRING_SOON
+        return CredentialHealth.VALID
+    try:
+        env_for(provider, kind, "probe-value-never-a-secret")
+    except CredentialNotMaterialisable:
+        return CredentialHealth.UNSUPPORTED
+    return CredentialHealth.UNKNOWN
+
+
+#: The health states a run may proceed under.
+#:
+#: `unknown` is in the set and `expiring_soon` is too, which is the whole point
+#: of having five values rather than a boolean: neither is a reason to refuse a
+#: run, and both are a reason to say something on the settings page.
+RUNNABLE_HEALTH = frozenset(
+    {
+        CredentialHealth.VALID,
+        CredentialHealth.EXPIRING_SOON,
+        CredentialHealth.UNKNOWN,
+    }
+)
 
 
 def credential_source_for(kind: CredentialKind) -> CredentialSource:
@@ -136,6 +232,21 @@ class CredentialMaterial(BaseModel):
     unset: frozenset[str] = Field(default_factory=frozenset)
     source: CredentialSource = CredentialSource.UNKNOWN
 
+    def __repr__(self) -> str:
+        """Variable names, never values.
+
+        This is the one object that carries plaintext across module boundaries
+        -- it lives on `JobSpec`, which sits in the launch path's locals across
+        an `await` guarded by `logger.exception`. stdlib logging does not print
+        frame locals, so nothing leaks from that today; rich, Sentry, and
+        `pytest --tb=long` all do. Overriding the repr means the leak does not
+        depend on which traceback formatter happens to be installed.
+        """
+        names = ", ".join(sorted(self.env))
+        return f"CredentialMaterial(source={self.source.value}, env=[{names}])"
+
+    __str__ = __repr__
+
     def apply(self, env: dict[str, str]) -> dict[str, str]:
         """Compose onto *env*: set ours, then remove what must be absent.
 
@@ -168,6 +279,12 @@ PROVIDER_ENV_SURFACE: frozenset[str] = frozenset(
         "CODEX_AUTH_JSON_B64",
         "CODEX_ACCESS_TOKEN",
         "CODEX_FORCE_AUTH_JSON",
+        # Harbor's codex agent resolves this FIRST, ahead of the blob we set
+        # (codex.py:1308). An inherited value therefore points the run at
+        # somebody else's auth.json while we still record the submitter's tier
+        # -- so it is on the surface and in every OpenAI `unset` list below,
+        # and the runner is the only thing allowed to set it.
+        "CODEX_AUTH_JSON_PATH",
         "GOOGLE_API_KEY",
         "GEMINI_API_KEY",
     }
@@ -251,7 +368,13 @@ def env_for(
             if access_token is not None:
                 env["CODEX_ACCESS_TOKEN"] = access_token
             return CredentialMaterial(
-                env=env, unset=frozenset({"OPENAI_API_KEY"}), source=source
+                env=env,
+                # `CODEX_AUTH_JSON_PATH` is removed even though we are about to
+                # set it: the runner writes the file and sets the path, and an
+                # inherited value would otherwise win and silently run this job
+                # on the operator's own subscription.
+                unset=frozenset({"OPENAI_API_KEY", "CODEX_AUTH_JSON_PATH"}),
+                source=source,
             )
 
         case (CredentialProvider.OPENAI, CredentialKind.API_KEY):
@@ -263,6 +386,7 @@ def env_for(
                         "CODEX_AUTH_JSON",
                         "CODEX_AUTH_JSON_B64",
                         "CODEX_ACCESS_TOKEN",
+                        "CODEX_AUTH_JSON_PATH",
                     }
                 ),
                 source=source,
