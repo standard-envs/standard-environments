@@ -36,11 +36,13 @@ import json
 import logging
 import sys
 from pathlib import Path
+from uuid import UUID
 
 import sqlalchemy as sa
 
 from ge_api.db.session import dispose_engine, session_scope
-from ge_api.db.tables import User
+from ge_api.db.tables import Task, User
+from ge_api.services.gate import GateRunRefused, enqueue_gate_run
 from ge_api.services.image_contract import (
     DEFAULT_MCP_TIMEOUT_SECONDS,
     DEFAULT_TIMEOUT_SECONDS,
@@ -56,11 +58,12 @@ from ge_api.services.ingest import (
     ingest_dataset,
     ingest_job,
 )
-from ge_core.adapters.factory import build_object_storage
+from ge_core.adapters.factory import build_cost_meter, build_object_storage
 from ge_core.config import get_settings
 from ge_core.models.catalog import ImageOrigin
 from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import Principal, Role
+from ge_core.ports.meter import SpendRefused
 
 #: Imports are platform actions, not contributions, so they are owned by an
 #: admin by default. `tasks.contributor_id` is a foreign key and something has
@@ -182,6 +185,39 @@ def build_parser() -> argparse.ArgumentParser:
         "job",
         parents=[common],
         help="Ingest a Harbor job output directory (result.json + trial dirs).",
+    )
+
+    # The operator's half of ticket 010. `POST /tasks/{id}/gate` is the same
+    # call for a contributor; this one exists because gating the corpus is an
+    # operator action over rows this binary already writes, and asking an
+    # operator to hold a session cookie to re-gate 480 imported tasks would be
+    # theatre.
+    gate = sub.add_parser(
+        "gate",
+        help="Queue a server-side validity gate run for one task (SPEC 3.4).",
+        description=(
+            "Enqueue one `validity_gate` job: `harbor run` with agents nop and "
+            "oracle against the task's bundle, n=1 each. The worker claims it "
+            "and writes nop_reward, oracle_reward, and the exception counts "
+            "back to validity_gate_results. This command only queues -- a "
+            "worker has to be running for anything to happen."
+        ),
+    )
+    gate.add_argument("task_id", help="tasks.task_id to gate.")
+    gate.add_argument(
+        "--estimated-usd",
+        type=float,
+        default=0.25,
+        help=(
+            "Pre-flight spend estimate handed to CostMeter.check_ceiling "
+            "(default: 0.25). Not zero: an estimate of zero always clears the "
+            "ceiling, which would make the SPEC 5.5 refusal ceremonial."
+        ),
+    )
+    gate.add_argument(
+        "--as-user",
+        default=DEFAULT_OWNER,
+        help=f"user_id the run is metered against (default: {DEFAULT_OWNER}).",
     )
 
     # `image` is a group rather than a flat verb because ticket 018 adds
@@ -404,6 +440,36 @@ async def _run_job(args: argparse.Namespace) -> int:
     return 1 if report.failed else 0
 
 
+async def _run_gate(args: argparse.Namespace) -> int:
+    settings = get_settings()
+    async with session_scope() as session:
+        principal = await _ensure_user(session, args.as_user)
+        task = await session.get(Task, UUID(args.task_id))
+        if task is None:
+            print(f"error: no task {args.task_id}", file=sys.stderr)
+            return 2
+        try:
+            job = await enqueue_gate_run(
+                session,
+                task,
+                meter=build_cost_meter(settings),
+                bundle_root=settings.bundle_root,
+                submitted_by=principal.user_id,
+                estimated_usd=args.estimated_usd,
+                environment=settings.runner.environment.value,
+            )
+        except (GateRunRefused, SpendRefused) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+
+    print(f"queued gate run   {job.job_id}")
+    print(f"task              {task.qualified_name} v{task.version} ({task.task_id})")
+    print(f"digest            {task.digest}")
+    print(f"estimated         ${args.estimated_usd:.2f}")
+    print("\nrun a worker to execute it: uv run python -m ge_worker.main")
+    return 0
+
+
 def _print_dataset_report(report: DatasetIngestReport) -> None:
     rate = report.digest_match_rate
     print()
@@ -447,11 +513,19 @@ def _print_dataset_report(report: DatasetIngestReport) -> None:
     print(f"harbor version     {report.harbor_version or 'unknown'}")
     if report.dataset_id:
         print(f"dataset row        {report.dataset_id}  {report.content_hash}")
-    if report.build_context_digest:
-        print(
-            f"build context      {report.build_context_bytes / 1e6:.1f} MB  "
-            f"{report.build_context_digest}"
-        )
+    if report.parts:
+        # The package beside the bundles. `layered` is printed rather than
+        # implied because the byte column means different things across the two
+        # modes -- archive size for one, bytes newly stored for the other -- and
+        # a `world` line reading 0.0 MB is the headline finding, not a bug.
+        print(f"\npackage parts ({len(report.parts)}):")
+        for part in report.parts:
+            mode = "layered, new bytes" if part.layered else "archived"
+            print(
+                f"  {part.name:<12} {part.bytes_stored / 1e6:>9.1f} MB  "
+                f"{part.file_count:>6} files  ({mode})"
+            )
+            print(f"               {part.digest}")
 
     if report.images:
         print(f"\nenvironment images ({len(report.images)}):")
@@ -528,6 +602,8 @@ async def _main(argv: list[str] | None = None) -> int:
             return await _run_dataset(args)
         if args.command == "image":
             return await _run_image_check(args)
+        if args.command == "gate":
+            return await _run_gate(args)
         return await _run_job(args)
     except IngestError as exc:
         print(f"error: {exc}", file=sys.stderr)

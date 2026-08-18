@@ -67,6 +67,14 @@ class ApiSettings(BaseSettings):
     #: asks for. An unbounded list endpoint is a denial of service with good
     #: intentions.
     max_page_size: int = 200
+    #: Pre-flight spend estimate for one validity gate run when the caller does
+    #: not supply one, in USD. A gate is two trials: nop needs no judge at all
+    #: and oracle needs one only if the task's verifier calls one, so the real
+    #: figure is task-shaped and this is a placeholder with a job to do -- it
+    #: keeps `check_ceiling` from being handed 0.0, which always allows and
+    #: would make the §5.5 refusal ceremonial. Replace it with a measured
+    #: number once 015 has run the gate against a real apex task.
+    gate_estimated_usd: float = 0.25
 
 
 @lru_cache(maxsize=1)

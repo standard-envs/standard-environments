@@ -1,0 +1,495 @@
+"""The validity gate, run server-side (SPEC 3.4, 8.4b, 5.5; ticket 010).
+
+The two load-bearing checks -- **nop scores 0.0** and **oracle scores 1.0** --
+have only ever run from a contributor's laptop. Server-side, `_write_gate` writes
+both rewards NULL and nothing ever fills them, so no task in the index has
+actually been gated by us and the review queue grades on a promise. This module
+is what fills them in.
+
+**One job, two rungs.** A gate is two Harbor runs and `job_submissions` models
+one, which looks like it forces either two queue rows or a handler that shells
+out to Harbor itself. It forces neither: `JobConfig.agents` is a list and Harbor
+fans out across agents natively, so `agents: [nop, oracle]` against one task is a
+single job producing two trials. That is the seam `ports/runner.py` exists to
+preserve -- fan-out is Harbor's, and reimplementing it here as a loop would be
+the moment D11 slipped. Verified against Harbor 0.21.0: one job, two trials, nop
+0.0 and oracle 1.0, twelve seconds.
+
+**The rungs cost differently and that matters.** nop needs no credential at all:
+with no answer file present a well-authored `tests/test.sh` short-circuits to a
+zero reward without invoking a judge. Oracle writes the gold answer, so any task
+whose verifier calls a judge will need a working key on that rung. Both rungs
+still go through `CostMeter.check_ceiling` before the runner is touched, because
+"cheap" is not "free" and the pre-flight refusal is the only point at which we
+can still say no (SPEC 5.5).
+
+**Void is not zero, and this is the only writer that can prove it.** 009 built the
+exception taxonomy; every row in the database still reads `not_run` because
+nothing ever wrote to it. A rung that threw produced no reward file, so it is
+recorded as one exception with the reward left NULL -- never as 0.0, which would
+be indistinguishable from a task a do-nothing agent legitimately failed (R9,
+SPEC 5.3a). A harness failure that produced no trial at all is a `gate_error`
+instead, because there is no rung to attribute it to.
+
+**What is still not live.** `quality_check_passed` is out of scope this wave
+(`harbor check` costs tokens and picks its own model), so it stays false and the
+generated `passed` column therefore stays false even on a perfect gate run. That
+is honest rather than convenient: see `record_gate_result` for which of the five
+checks this module actually answers.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import tempfile
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import (
+    JobSubmission,
+    Task,
+    Trial,
+    TrialReward,
+    ValidityGateResult,
+    ValidityGateRun,
+)
+from ge_core.harbor.scoring import NoMainScore, main_score
+from ge_core.models.task import GateError
+from ge_core.ports.meter import CostMeter, enforce_ceiling
+from ge_core.ports.runner import RunStatus
+from ge_core.ports.storage import ObjectStorage
+
+logger = logging.getLogger(__name__)
+
+#: Routing key for gate jobs. A worker claims kinds, so this is what keeps gate
+#: work off a pool sized for a lab's 5,000-trial job -- and it is a value in the
+#: existing `kind` column rather than a second queue (`db/tables/jobs.py`).
+GATE_KIND = "validity_gate"
+
+#: The two rungs, in the order SPEC 3.4 states them. Harbor's own agent names
+#: (`harbor.models.agent.name.AgentName`), not ours: they go into a JobConfig
+#: verbatim and come back on `TrialResult.agent_info.name`, which is how a
+#: trial is matched to the rung that produced it.
+NOP_AGENT = "nop"
+ORACLE_AGENT = "oracle"
+
+#: What each rung must score for the task to be well-formed. A task where a
+#: do-nothing agent scores above zero is rewarding something other than the
+#: work; one where the reference solution scores below one has a rubric nobody
+#: can satisfy.
+RUNG_TARGETS = {NOP_AGENT: 0.0, ORACLE_AGENT: 1.0}
+
+#: Harbor exception type -> our `GateError`. Substring match on the type name,
+#: because Harbor names its exceptions and we do not control that list; the
+#: catch-all is `HARNESS_ERROR` and it is honest rather than a guess. Ordered:
+#: the first match wins, so more specific names come first.
+_EXCEPTION_CODES: tuple[tuple[str, GateError], ...] = (
+    ("RewardFileNotFound", GateError.REWARD_FILE_MISSING),
+    ("RewardFileEmpty", GateError.REWARD_FILE_MISSING),
+    ("Timeout", GateError.TIMEOUT),
+    ("Judge", GateError.JUDGE_UNAVAILABLE),
+    ("RateLimit", GateError.JUDGE_UNAVAILABLE),
+    ("Overloaded", GateError.JUDGE_UNAVAILABLE),
+    ("Image", GateError.IMAGE_UNRESOLVABLE),
+    ("Pull", GateError.IMAGE_UNRESOLVABLE),
+    ("Build", GateError.IMAGE_UNRESOLVABLE),
+    ("Auth", GateError.CREDENTIALS_FAILED),
+    ("Credential", GateError.CREDENTIALS_FAILED),
+    ("Verifier", GateError.VERIFIER_FAILED),
+    ("Artifact", GateError.ARTIFACT_MISSING),
+    ("Container", GateError.CONTAINER_CRASHED),
+)
+
+
+class GateRunRefused(RuntimeError):
+    """The gate run cannot be recorded against the task it named.
+
+    Raised rather than logged-and-ignored: writing a gate result to the wrong
+    task version is the one failure of this module that produces a *confidently
+    wrong* answer, and a wrong answer in the review queue is worse than no
+    answer.
+    """
+
+
+def gate_job_config(bundle_root: Path | str) -> dict[str, Any]:
+    """The Harbor `JobConfig` for one gate run, as a plain dict.
+
+    Both rungs in one config. `n_attempts` is 1 because the gate is a
+    determinism check on the task, not a sample of an agent's ability: running
+    nop twice answers no question the first run did not.
+
+    `job_name` and `jobs_dir` are deliberately absent -- `LocalHarborRunner`
+    pins both so the output path is derived from our job id rather than from
+    Harbor's timestamp default, and setting them here would be a second place
+    they are decided.
+    """
+    return {
+        "n_attempts": 1,
+        "agents": [{"name": NOP_AGENT}, {"name": ORACLE_AGENT}],
+        "tasks": [{"path": str(bundle_root)}],
+    }
+
+
+def bundle_path(bundle_root: Path, archive_digest: str) -> Path:
+    """Where a bundle is materialised for a runner to read.
+
+    Keyed by `archive_digest`, which addresses the stored bytes, so the path is
+    a pure function of content: an existing directory is already the right one
+    and re-materialising is a no-op rather than a correctness question.
+    """
+    return Path(bundle_root) / archive_digest.replace(":", "-")
+
+
+async def materialise_bundle(
+    storage: ObjectStorage, archive_digest: str, bundle_root: Path
+) -> Path:
+    """Rebuild a task bundle on disk from the store, and return its root.
+
+    `harbor run` needs a directory tree; the store holds either a tarball
+    (`put_dir`) or a layer manifest (`put_dir_layered`), and `archive_digest` is
+    documented as an address rather than a format -- so a store holding a mix
+    can only be read by something that knows which is which. This is that
+    something, and it works it out by trying the manifest form first and falling
+    back, rather than by a column that would have to be backfilled across every
+    row 005 and 006 already wrote.
+
+    Materialisation lands in a sibling temp directory and is renamed into place,
+    so a crash halfway through cannot leave a partial tree sitting at a path the
+    digest promises is complete.
+    """
+    target = bundle_path(bundle_root, archive_digest)
+    if target.is_dir() and any(target.iterdir()):
+        return target
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(dir=target.parent, prefix=".materialising-"))
+    try:
+        await _materialise_into(storage, archive_digest, staging)
+        try:
+            staging.replace(target)
+        except OSError:
+            # Another worker won the race and materialised the same digest.
+            # Content-addressed, so their copy is ours: keep theirs.
+            if not target.is_dir():
+                raise
+    finally:
+        if staging.exists():
+            _rmtree(staging)
+    return target
+
+
+async def _materialise_into(
+    storage: ObjectStorage, archive_digest: str, target: Path
+) -> None:
+    """Layer manifest first, tarball second."""
+    if hasattr(storage, "materialise_dir"):
+        try:
+            await storage.materialise_dir(archive_digest, target)
+            return
+        except (json.JSONDecodeError, UnicodeDecodeError, ValueError, KeyError):
+            # Not a manifest. `put_dir` stored a gzip tarball under this digest
+            # and the JSON parse is how that announces itself.
+            logger.debug("%s is not a layer manifest; extracting", archive_digest)
+    await storage.extract_dir(archive_digest, target)
+
+
+def _rmtree(path: Path) -> None:
+    import shutil
+
+    shutil.rmtree(path, ignore_errors=True)
+
+
+async def enqueue_gate_run(
+    session: AsyncSession,
+    task: Task,
+    *,
+    meter: CostMeter,
+    bundle_root: Path,
+    submitted_by: str | None = None,
+    estimated_usd: float = 0.0,
+    environment: str = "docker",
+    max_attempts: int = 3,
+) -> JobSubmission:
+    """Queue a server-side gate run for one task version.
+
+    The ceiling check is here rather than in the worker loop for the same
+    reason it is in `JobService.submit`: a refusal has to reach the person who
+    asked, and refusing at dequeue time tells them minutes later, after they
+    have walked away. `SpendRefused` propagates.
+
+    The bundle is *not* materialised here. The path is deterministic from the
+    archive digest, so the config is complete at enqueue time, and the worker
+    rebuilds the bytes at claim time -- which is the right side of the seam:
+    the process that runs Harbor is the one that has to have Harbor's inputs on
+    a filesystem it can see.
+    """
+    if not task.archive_digest:
+        raise GateRunRefused(
+            f"task {task.task_id} has no archive_digest; there is no bundle to gate"
+        )
+
+    await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=estimated_usd)
+
+    job = JobSubmission(
+        kind=GATE_KIND,
+        submitted_by=submitted_by,
+        status=RunStatus.PENDING,
+        environment=environment,
+        harbor_job_config=gate_job_config(
+            bundle_path(bundle_root, task.archive_digest)
+        ),
+        estimated_usd=estimated_usd,
+        max_attempts=max_attempts,
+    )
+    session.add(job)
+    await session.flush()
+
+    session.add(
+        ValidityGateRun(job_id=job.job_id, task_id=task.task_id, digest=task.digest)
+    )
+    await session.flush()
+    logger.info("queued gate run %s for task %s", job.job_id, task.task_id)
+    return job
+
+
+async def prepare_gate_run(
+    session: AsyncSession, job: JobSubmission, *, storage: ObjectStorage
+) -> Path:
+    """Put the bundle on disk before Harbor is launched. Returns its root.
+
+    Called from the worker's claim path. Idempotent by content address, so a
+    retry, a second worker, or a restart all cost at most one extra unpack.
+    """
+    run = await session.get(ValidityGateRun, job.job_id)
+    if run is None:
+        raise GateRunRefused(f"job {job.job_id} is a gate run with no task recorded")
+    task = await session.get(Task, run.task_id)
+    if task is None or not task.archive_digest:
+        raise GateRunRefused(f"gate run {job.job_id} names a task with no bundle")
+
+    root = Path(job.harbor_job_config["tasks"][0]["path"]).parent
+    return await materialise_bundle(storage, task.archive_digest, root)
+
+
+@dataclass(slots=True)
+class RungResult:
+    """One rung of the gate, read back off the trials the run produced."""
+
+    reward: float | None = None
+    exceptions: int | None = None
+    #: Only when the rung voided: the code and message behind it. Recorded on
+    #: the gate row only when *no* rung ran at all, since `gate_error` is the
+    #: harness-level failure column and a rung that threw is an exception count.
+    error: GateError | None = None
+    detail: str | None = None
+
+
+async def record_gate_result(
+    session: AsyncSession,
+    job_id: UUID,
+    *,
+    run_status: RunStatus,
+    run_error: str | None = None,
+) -> ValidityGateResult | None:
+    """Write what a finished gate job proved about its task.
+
+    Reads the trials the job already ingested rather than re-parsing Harbor's
+    output: `ingest_job_result` has written `trials` and `trial_rewards` by the
+    time this runs, and reading them back means the numbers in
+    `validity_gate_results` are the same numbers a diagnostic view sees. Two
+    readers of one Harbor result is how the gate and the trial list start
+    disagreeing about what a task scored.
+
+    **Which of the five checks this makes live.** Two: `nop_reward` and
+    `oracle_reward`, plus the exception counts 009 added. `canary_present` and
+    `schema_valid` were already answered at ingest by `_write_gate`.
+    `quality_check_passed` is out of scope this wave and stays false, so the
+    generated `passed` column stays false even on a clean run -- four of five
+    checks live, and the fifth is 016's.
+
+    Returns None when the job is not a gate run.
+    """
+    run = await session.get(ValidityGateRun, job_id)
+    if run is None:
+        return None
+
+    task = await session.get(Task, run.task_id)
+    if task is None:
+        raise GateRunRefused(
+            f"gate run {job_id} names task {run.task_id}, which is gone"
+        )
+    if task.digest != run.digest:
+        # Cannot happen through `ingest_bundle` -- editing a task writes a new
+        # row with a new id -- and asserted anyway, because the cost of being
+        # wrong here is a review queue that trusts a gate run against different
+        # bytes.
+        raise GateRunRefused(
+            f"gate run {job_id} was aimed at digest {run.digest}, "
+            f"but task {task.task_id} now reads {task.digest}"
+        )
+
+    rungs, checked_at = await _read_rungs(session, job_id)
+    gate_error, gate_error_detail = _harness_failure(rungs, run_status, run_error)
+
+    values: dict[str, Any] = {
+        "nop_reward": rungs[NOP_AGENT].reward,
+        "oracle_reward": rungs[ORACLE_AGENT].reward,
+        "nop_exceptions": rungs[NOP_AGENT].exceptions,
+        "oracle_exceptions": rungs[ORACLE_AGENT].exceptions,
+        "gate_error": gate_error,
+        "gate_error_detail": gate_error_detail,
+        # The time the evidence was produced, not the time it was written. That
+        # makes re-recording the same job a no-op rather than a row whose only
+        # change is a clock reading, which is what "idempotent" has to mean for
+        # an at-least-once queue.
+        "checked_at": checked_at,
+    }
+
+    await session.execute(
+        pg_insert(ValidityGateResult)
+        .values(
+            task_id=task.task_id,
+            digest=task.digest,
+            canary_present=False,
+            schema_valid=False,
+            **values,
+        )
+        # `_write_gate` wrote this row at ingest, so the conflict branch is the
+        # real one; the insert branch only covers a task indexed before the gate
+        # row existed. Either way `task_id` is the primary key, which is what
+        # makes "re-gating an unchanged digest updates the existing row" a
+        # property of the schema rather than of this function.
+        .on_conflict_do_update(index_elements=[ValidityGateResult.task_id], set_=values)
+    )
+    await session.flush()
+
+    gate = await session.get(ValidityGateResult, task.task_id)
+    if gate is not None:
+        await session.refresh(gate)
+        logger.info(
+            "gate run %s wrote task %s: nop=%s oracle=%s outcome=%s",
+            job_id,
+            task.task_id,
+            gate.nop_reward,
+            gate.oracle_reward,
+            gate.outcome.value,
+        )
+    return gate
+
+
+async def _read_rungs(
+    session: AsyncSession, job_id: UUID
+) -> tuple[dict[str, RungResult], datetime | None]:
+    """Both rungs, from the trials this job ingested."""
+    rows = (
+        await session.execute(
+            sa.select(Trial).where(Trial.job_id == job_id).order_by(Trial.started_at)
+        )
+    ).scalars()
+
+    by_agent: dict[str, Trial] = {}
+    for trial in rows:
+        if trial.agent_name in RUNG_TARGETS:
+            # Last write wins: `n_attempts` is 1, so a second trial for one
+            # agent means a Harbor-level retry and the later one is the outcome.
+            by_agent[trial.agent_name] = trial
+
+    rungs: dict[str, RungResult] = {}
+    finished: list[datetime] = []
+    for agent in RUNG_TARGETS:
+        trial = by_agent.get(agent)
+        if trial is None:
+            rungs[agent] = RungResult()  # never ran: NULL, not zero
+            continue
+        if trial.finished_at is not None:
+            finished.append(trial.finished_at)
+        rungs[agent] = await _read_rung(session, trial)
+
+    return rungs, max(finished) if finished else None
+
+
+async def _read_rung(session: AsyncSession, trial: Trial) -> RungResult:
+    """One rung: its reward, or the reason there is not one.
+
+    Three ways a rung produces no number, and all three are the same fact -- no
+    reward file, so the trial is void rather than failed (SPEC 5.3a, R9):
+
+    * Harbor recorded an exception on the trial.
+    * The trial finished with no rewards at all.
+    * The rewards are multi-dimensional with no aggregate, which is an
+      authoring defect: there is no single score the gate could judge.
+
+    In every case the reward stays NULL. Writing 0.0 would make a void
+    indistinguishable from a task nop legitimately scored zero on, which is the
+    exact confusion 009 exists to end.
+    """
+    if trial.exception_type:
+        code, detail = _classify(trial.exception_type, trial)
+        return RungResult(exceptions=1, error=code, detail=detail)
+
+    rewards = {
+        row.dimension: row.value
+        for row in (
+            await session.execute(
+                sa.select(TrialReward).where(TrialReward.trial_id == trial.trial_id)
+            )
+        ).scalars()
+    }
+    if not rewards:
+        return RungResult(
+            exceptions=1,
+            error=GateError.REWARD_FILE_MISSING,
+            detail=f"trial {trial.trial_name} produced no reward",
+        )
+    try:
+        return RungResult(reward=main_score(rewards), exceptions=0)
+    except NoMainScore as exc:
+        return RungResult(
+            exceptions=1, error=GateError.VERIFIER_FAILED, detail=str(exc)
+        )
+
+
+def _classify(exception_type: str, trial: Trial) -> tuple[GateError, str]:
+    for fragment, code in _EXCEPTION_CODES:
+        if fragment.lower() in exception_type.lower():
+            return code, f"{trial.trial_name}: {exception_type}"
+    return GateError.HARNESS_ERROR, f"{trial.trial_name}: {exception_type}"
+
+
+def _harness_failure(
+    rungs: dict[str, RungResult], run_status: RunStatus, run_error: str | None
+) -> tuple[GateError | None, str | None]:
+    """The `gate_error` code, set whenever a rung could not produce an answer.
+
+    009's nine labels are all *trial-level* causes -- `RewardFileNotFoundError`
+    is raised inside a trial, and so are the image, verifier, artifact, and
+    judge failures §8.4b names. So the column is not "the job died before
+    anything ran"; it is "why the gate has no answer", and leaving it NULL
+    whenever a trial row happened to exist would make eight of the nine labels
+    unreachable from the only writer that can set them.
+
+    The exception *counts* say a rung voided; this says what voided it, which
+    is the half SPEC 8.4d needs to exclude voids from metrics by cause. First
+    non-answering rung wins, in SPEC 3.4's order, because a gate with two
+    different failures still only needs the first one fixed.
+    """
+    for agent in RUNG_TARGETS:
+        rung = rungs[agent]
+        if rung.exceptions == 0 and rung.reward is not None:
+            continue
+        if rung.error is not None:
+            return rung.error, rung.detail
+        # The rung produced no trial at all: Harbor never got that far.
+        detail = run_error or (
+            f"no {agent} trial; harbor run finished {run_status.value}"
+        )
+        return GateError.HARNESS_ERROR, detail[:2000]
+    return None, None

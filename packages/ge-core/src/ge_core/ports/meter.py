@@ -148,3 +148,27 @@ class SpendRefused(Exception):
     def __init__(self, decision: CeilingDecision) -> None:
         self.decision = decision
         super().__init__(decision.reason or "spend ceiling exceeded")
+
+
+async def enforce_ceiling(
+    meter: CostMeter, *, user_id: str | None, estimated_usd: float
+) -> CeilingDecision | None:
+    """Run the pre-flight gate, and raise `SpendRefused` if it says no.
+
+    Two callers submit metered work -- a lab's job through `JobService.submit`
+    and a validity gate run through `ge_api.services.gate` -- and both have to
+    refuse *before* the runner is touched, because Harbor reports spend after
+    the fact and this is the last point at which we can still say no (SPEC 5.5,
+    8.7 item 4). Written once so the second caller cannot quietly become the
+    one that checks a slightly different thing.
+
+    An anonymous submission has no ceiling to check against and returns None:
+    identity is what a balance hangs off, and inventing one here would silently
+    charge whoever the default happened to be.
+    """
+    if user_id is None:
+        return None
+    decision = await meter.check_ceiling(user_id=user_id, estimated_usd=estimated_usd)
+    if not decision.allowed:
+        raise SpendRefused(decision)
+    return decision

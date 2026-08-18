@@ -179,6 +179,21 @@ class Settings(BaseSettings):
         return self.runner.work_dir or self.data_dir / "runs"
 
     @property
+    def bundle_root(self) -> Path:
+        """Where bundles are materialised for a runner to read.
+
+        Distinct from `storage_root`, which is the content-addressed store and
+        holds tarballs or per-file blobs -- neither of which `harbor run` can
+        be pointed at. A run needs a real directory tree, so one is rebuilt
+        here from the store, keyed by the bundle's `archive_digest`.
+
+        Content-addressed, so it is a cache rather than state: the digest names
+        the bytes, an existing directory is therefore already correct, and
+        deleting the whole tree costs a re-materialisation and nothing else.
+        """
+        return self.data_dir / "bundles"
+
+    @property
     def is_local(self) -> bool:
         """True when every port is on its local implementation.
 

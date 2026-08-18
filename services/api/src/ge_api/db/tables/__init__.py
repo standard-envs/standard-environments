@@ -68,6 +68,7 @@ from ge_api.db.tables.tasks import (
     Task,
     TaskShare,
     ValidityGateResult,
+    ValidityGateRun,
 )
 
 __all__ = [
@@ -117,4 +118,5 @@ __all__ = [
     "User",
     "UserCapability",
     "ValidityGateResult",
+    "ValidityGateRun",
 ]

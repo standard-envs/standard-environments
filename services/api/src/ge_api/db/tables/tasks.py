@@ -476,3 +476,55 @@ class ValidityGateResult(Base):
             schema_valid=self.schema_valid,
             quality_check_passed=self.quality_check_passed,
         )
+
+
+class ValidityGateRun(Base):
+    """One enqueued server-side gate run: which job is gating which task.
+
+    It exists because a gate job and a lab's job are the same row in
+    `job_submissions` and that row has no task. It cannot: a lab's job runs
+    5,000 tasks, so a `task_id` column there would be null for the common case
+    and misleading for the rest. A gate run is the special case -- exactly one
+    task, by construction -- and this is where that fact is recorded.
+
+    Recovering it from the trials instead was the alternative, and it fails on
+    the case the gate exists to catch. `trials.task_id` is resolved from each
+    trial's lock digest, so a run that produced trials is attributable for
+    free; a run where the harness died before any trial existed produced no
+    trials to read, and that is precisely when a `gate_error` has to be written
+    (SPEC 8.4b, R9). A void that cannot be attributed to a task is a void that
+    cannot be recorded.
+
+    `digest` is the task's Harbor content digest **as it was when the run was
+    requested**, and it is stored rather than joined for one reason: a task
+    edited between enqueue and completion is a new `tasks` row with a new
+    `task_id`, but a re-gate racing an edit can still land results against the
+    row it was aimed at. The writer compares this against the task's current
+    digest and refuses on a mismatch, which turns a silent wrong answer into a
+    visible one.
+
+    Rows are kept after the run finishes. They are the audit trail for "who
+    spent what gating this task", which is a §5.5 question, and they cost one
+    narrow row per gate attempt.
+    """
+
+    __tablename__ = "validity_gate_runs"
+    __table_args__ = (digest_check("digest"),)
+
+    #: The queue row this gate run *is*. Primary key, so a job gates at most
+    #: one task and the association cannot be duplicated by a retry.
+    job_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("job_submissions.job_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    #: Indexed because "has this task been gated, and by what" is the question
+    #: the review queue asks, and it asks it by task.
+    task_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("tasks.task_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    requested_at: Mapped[datetime] = created_at()

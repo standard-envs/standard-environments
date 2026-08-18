@@ -723,6 +723,72 @@
         "title": "GateOutcome",
         "type": "string"
       },
+      "GateRunRead": {
+        "description": "A queued gate run. The gate *result* is on `GET /tasks/{id}`.",
+        "properties": {
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "estimated_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Usd"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "task_id",
+          "digest",
+          "kind",
+          "status"
+        ],
+        "title": "GateRunRead",
+        "type": "object"
+      },
+      "GateRunRequest": {
+        "description": "Ask for a server-side validity gate run on one task version.\n\n`estimated_usd` is a required judgement, not a default of zero. The\npre-flight ceiling check is the only point at which spend can still be\nrefused (SPEC 5.5), and `check_ceiling` with an estimate of 0.0 always\nallows -- so a zero default would make the refusal ceremonial. Nullable\nmeans \"use the server's configured estimate for a two-rung gate\", which is\na real answer; zero would be a claim that the run is free.",
+        "properties": {
+          "estimated_usd": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Usd"
+          }
+        },
+        "title": "GateRunRequest",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -4121,6 +4187,83 @@
           }
         },
         "summary": "Task detail",
+        "tags": [
+          "tasks"
+        ]
+      }
+    },
+    "/tasks/{task_id}/gate": {
+      "post": {
+        "description": "Queue the two-rung gate: nop must score 0.0, oracle must score 1.0.\n\n202, not 200: the run is two container trials and takes as long as the task\ntakes. The result lands on `GET /tasks/{task_id}` under `validity_gate`,\nwhere `outcome` names it in SPEC 8.4b's vocabulary.\n\n**Author or admin only.** It spends metered money against the caller's\nceiling on someone else's bytes, and after 007 every contributor can see the\nwhole benchmark corpus -- so \"anyone who can read the task\" would mean any\ncontributor can queue 480 metered runs. Reviewers are deliberately not\nincluded: a reviewer who needs a gate run needs the author to ask for one,\nwhich keeps the spend attached to the person who owns the task.\n\n`SpendRefused` becomes a 402 rather than a 400. The request is well-formed\nand the caller is authorized; what is missing is budget, and that is the one\nthing a client can actually act on by topping up.",
+        "operationId": "createGateRun",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/GateRunRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GateRunRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run the validity gate on a task, server-side",
         "tags": [
           "tasks"
         ]

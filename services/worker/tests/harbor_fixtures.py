@@ -101,3 +101,48 @@ def job_result(trials: list[dict], **overrides) -> dict:
     }
     payload.update(overrides)
     return payload
+
+
+#: The two rungs of the validity gate, as Harbor names them
+#: (`harbor.models.agent.name.AgentName`). A gate job is one job with both
+#: agents, so `TrialResult.agent_info.name` is the only thing that says which
+#: rung a trial belongs to.
+GATE_AGENTS = ("nop", "oracle")
+
+
+def rung_trial(agent: str, reward: float | None, **overrides) -> dict:
+    """One rung of a gate run, as Harbor serializes it.
+
+    `reward=None` means the rung produced no reward file at all, which is what
+    a *void* trial looks like on disk: `verifier_result` absent, not present
+    with a zero in it (SPEC 5.3a, R9). Passing 0.0 gives the other thing --
+    a trial that ran and scored zero -- and the two shapes must stay distinct
+    here or the tests asserting the difference are asserting nothing.
+    """
+    payload = trial_result(
+        task_name="ge/gate-probe",
+        agent_info={
+            "name": agent,
+            "version": "1.0.0",
+            # nop and oracle drive no model. Harbor emits no `model_info` for
+            # them, and inventing one would have ingest intern a model row that
+            # a real gate run never produces.
+            "model_info": {},
+        },
+        agent_result=None,
+        verifier_result=(
+            {"rewards": {"reward": reward}} if reward is not None else None
+        ),
+    )
+    payload["trial_name"] = f"gate-probe__{agent}"
+    payload.update(overrides)
+    return payload
+
+
+def gate_job_result(
+    *, nop: float | None = 0.0, oracle: float | None = 1.0, **overrides
+) -> dict:
+    """A `JobResult` for one gate run: one job, two agents, two trials."""
+    return job_result(
+        [rung_trial("nop", nop), rung_trial("oracle", oracle)], **overrides
+    )

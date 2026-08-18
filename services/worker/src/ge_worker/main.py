@@ -37,7 +37,7 @@ async def run() -> None:
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop.set)
 
-    logger.info("worker starting kind=%s env=%s", settings.kind, settings.environment)
+    logger.info("worker starting kinds=%s env=%s", settings.kinds, settings.environment)
     try:
         await service.run_forever(stop)
     finally:

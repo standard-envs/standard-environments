@@ -161,6 +161,34 @@ class TaskDetail(TaskRead):
     bundle_url: str | None = None
 
 
+class GateRunRequest(BaseModel):
+    """Ask for a server-side validity gate run on one task version.
+
+    `estimated_usd` is a required judgement, not a default of zero. The
+    pre-flight ceiling check is the only point at which spend can still be
+    refused (SPEC 5.5), and `check_ceiling` with an estimate of 0.0 always
+    allows -- so a zero default would make the refusal ceremonial. Nullable
+    means "use the server's configured estimate for a two-rung gate", which is
+    a real answer; zero would be a claim that the run is free.
+    """
+
+    estimated_usd: float | None = Field(default=None, ge=0)
+
+
+class GateRunRead(BaseModel):
+    """A queued gate run. The gate *result* is on `GET /tasks/{id}`."""
+
+    job_id: UUID
+    task_id: UUID
+    #: The digest the run was aimed at. A result that lands against a different
+    #: one is refused rather than written, so this is the value to quote when
+    #: asking why a gate run produced nothing.
+    digest: str
+    kind: str
+    status: str
+    estimated_usd: float | None = None
+
+
 class VisibilityUpdate(BaseModel):
     """Move a task along D17's ladder.
 

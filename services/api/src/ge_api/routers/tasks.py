@@ -25,8 +25,10 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import Task, TaskShare, ValidityGateResult
-from ge_api.deps import ApiConfig, CurrentUser, DbSession, Storage
+from ge_api.deps import ApiConfig, CoreServices, CurrentUser, DbSession, Storage
 from ge_api.schemas import (
+    GateRunRead,
+    GateRunRequest,
     Page,
     ShareCreate,
     ShareRead,
@@ -35,6 +37,7 @@ from ge_api.schemas import (
     ValidityGateRead,
     VisibilityUpdate,
 )
+from ge_api.services.gate import GateRunRefused, enqueue_gate_run
 from ge_api.services.visibility import (
     VisibilityForbidden,
     grant_share,
@@ -45,6 +48,7 @@ from ge_api.services.visibility import (
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.ports.identity import Principal
+from ge_core.ports.meter import SpendRefused
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
 
@@ -256,6 +260,75 @@ async def _own_task(session: AsyncSession, principal: Principal, task_id: UUID) 
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no task {task_id}"
         )
     return task
+
+
+@router.post(
+    "/{task_id}/gate",
+    response_model=GateRunRead,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Run the validity gate on a task, server-side",
+)
+async def create_gate_run(
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+    settings: ApiConfig,
+    task_id: UUID,
+    body: GateRunRequest | None = None,
+) -> GateRunRead:
+    """Queue the two-rung gate: nop must score 0.0, oracle must score 1.0.
+
+    202, not 200: the run is two container trials and takes as long as the task
+    takes. The result lands on `GET /tasks/{task_id}` under `validity_gate`,
+    where `outcome` names it in SPEC 8.4b's vocabulary.
+
+    **Author or admin only.** It spends metered money against the caller's
+    ceiling on someone else's bytes, and after 007 every contributor can see the
+    whole benchmark corpus -- so "anyone who can read the task" would mean any
+    contributor can queue 480 metered runs. Reviewers are deliberately not
+    included: a reviewer who needs a gate run needs the author to ask for one,
+    which keeps the spend attached to the person who owns the task.
+
+    `SpendRefused` becomes a 402 rather than a 400. The request is well-formed
+    and the caller is authorized; what is missing is budget, and that is the one
+    thing a client can actually act on by topping up.
+    """
+    task = await _own_task(session, principal, task_id)
+    if not principal.is_admin and task.contributor_id != principal.user_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="only the task's author or an admin may queue a gate run",
+        )
+
+    requested = body.estimated_usd if body is not None else None
+    estimated_usd = requested if requested is not None else settings.gate_estimated_usd
+    try:
+        job = await enqueue_gate_run(
+            session,
+            task,
+            meter=services.meter,
+            bundle_root=services.settings.bundle_root,
+            submitted_by=principal.user_id,
+            estimated_usd=estimated_usd,
+            environment=services.settings.runner.environment.value,
+        )
+    except SpendRefused as exc:
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED, detail=str(exc)
+        ) from exc
+    except GateRunRefused as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
+
+    return GateRunRead(
+        job_id=job.job_id,
+        task_id=task.task_id,
+        digest=task.digest,
+        kind=job.kind,
+        status=str(job.status),
+        estimated_usd=job.estimated_usd,
+    )
 
 
 def _forbidden(exc: VisibilityForbidden) -> HTTPException:

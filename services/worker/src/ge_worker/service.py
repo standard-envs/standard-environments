@@ -37,8 +37,13 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import JobSubmission
+from ge_api.services.gate import (
+    GATE_KIND,
+    prepare_gate_run,
+    record_gate_result,
+)
 from ge_core.adapters.factory import Services
-from ge_core.ports.meter import SpendRefused
+from ge_core.ports.meter import enforce_ceiling
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
 from ge_worker import store
 from ge_worker.ingest import IngestSummary, ingest_job_result
@@ -80,6 +85,7 @@ class JobService:
         submitted_by: str | None = None,
         estimated_usd: float = 0.0,
         environment: str | None = None,
+        kind: str = store.DEFAULT_KIND,
     ) -> JobSubmission:
         """Accept a job, or refuse it before a cent is spent.
 
@@ -90,18 +96,16 @@ class JobService:
         `SpendRefused` propagates rather than being caught and degraded into a
         smaller run: silently shrinking a lab's job is worse than refusing it.
         """
-        if submitted_by is not None:
-            decision = await self._services.meter.check_ceiling(
-                user_id=submitted_by, estimated_usd=estimated_usd
-            )
-            if not decision.allowed:
-                raise SpendRefused(decision)
+        await enforce_ceiling(
+            self._services.meter, user_id=submitted_by, estimated_usd=estimated_usd
+        )
 
         return await store.enqueue(
             session,
             harbor_job_config=harbor_job_config,
             submitted_by=submitted_by,
             environment=environment or self._settings.environment,
+            kind=kind,
             estimated_usd=estimated_usd,
             max_attempts=self._settings.max_attempts,
         )
@@ -117,11 +121,28 @@ class JobService:
         """
         job = await store.claim(
             session,
-            kinds=[self._settings.kind],
+            kinds=self._settings.kinds,
             lease_seconds=self._settings.lease_seconds,
         )
         if job is None:
             return None
+
+        if job.kind == GATE_KIND:
+            # A gate job names a bundle directory that only exists once the
+            # bytes are pulled out of the store. Done here rather than at
+            # enqueue because the process that runs Harbor is the one that has
+            # to have Harbor's inputs on a filesystem it can see (D12).
+            try:
+                await prepare_gate_run(session, job, storage=self._services.storage)
+            except Exception as exc:  # noqa: BLE001 -- unmaterialisable is a nack
+                logger.exception("failed to materialise bundle for %s", job.job_id)
+                await store.nack(
+                    session,
+                    job,
+                    error=f"gate bundle unavailable: {type(exc).__name__}: {exc}",
+                    retry_in_seconds=self._settings.retry_backoff_seconds,
+                )
+                return job
 
         spec = JobSpec(
             job_id=job.job_id,
@@ -239,6 +260,18 @@ class JobService:
                 job_id=job.job_id, status=RunStatus.FAILED, error=str(exc)
             )
 
+        if job.kind == GATE_KIND:
+            # After ingest, so the rewards are read back out of `trials` and
+            # `trial_rewards` rather than parsed a second time from Harbor's
+            # output -- two readers of one result is how the gate and the trial
+            # list start disagreeing about what a task scored.
+            await record_gate_result(
+                session,
+                job.job_id,
+                run_status=current.status,
+                run_error=current.error,
+            )
+
         job.last_error = current.error
         await store.ack(session, job, status=current.status)
         logger.info(
@@ -264,7 +297,7 @@ class JobService:
         against the same output directory.
         """
         async with self._sessionmaker() as session:
-            jobs = await store.adopt_running(session, kinds=[self._settings.kind])
+            jobs = await store.adopt_running(session, kinds=self._settings.kinds)
             for job in jobs:
                 # The row is legitimately running, but its lease token belongs
                 # to a process that no longer exists -- and `heartbeat` and
@@ -293,7 +326,7 @@ class JobService:
                     break
                 touched += 1
 
-            running = await store.adopt_running(session, kinds=[self._settings.kind])
+            running = await store.adopt_running(session, kinds=self._settings.kinds)
             for job in running:
                 await self.poll(session, job)
                 touched += 1

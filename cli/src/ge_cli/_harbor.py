@@ -19,6 +19,8 @@ from pathlib import Path
 
 import typer
 
+from ge_core.harbor.scoring import NoMainScore, main_score
+
 HARBOR = "harbor"
 REWARDKIT = "rewardkit"
 
@@ -109,19 +111,10 @@ def read_reward(job_dir: Path) -> dict[str, float]:
     return {k: float(v) for k, v in data.items() if isinstance(v, (int, float))}
 
 
-def main_score(rewards: dict[str, float]) -> float:
-    """Extract the score harbor treats as *the* reward.
-
-    Rewardkit names the aggregate `reward` when a root `tests/reward.toml`
-    defines one. Without that, a single-dimension task has exactly one key and
-    it is unambiguous. More than one dimension and no aggregate is an authoring
-    gap, so it raises rather than guessing which dimension the gate should use.
-    """
-    if "reward" in rewards:
-        return rewards["reward"]
-    if len(rewards) == 1:
-        return next(iter(rewards.values()))
-    raise ValueError(
-        f"cannot pick a main score from {sorted(rewards)}; add a [[reward]] "
-        f'table named "reward" to tests/reward.toml'
-    )
+#: Re-exported, not defined here. The server-side gate (SPEC 3.4, ticket 010)
+#: asks the same two questions of the same reward map from `services/worker`,
+#: which cannot import this package -- and a second definition would let a task
+#: pass the gate on a laptop and fail it on the server with no way to say which
+#: answer was right. `NoMainScore` comes with it so callers keep catching an
+#: authoring defect rather than a bare ValueError.
+__all__ = ["NoMainScore", "harbor", "main_score", "read_reward", "require", "rewardkit"]
