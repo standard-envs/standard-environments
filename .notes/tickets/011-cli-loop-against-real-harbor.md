@@ -95,3 +95,12 @@ not land.
 
 Evidence: `make check` -> `All checks passed!`, `217 files already formatted`,
 `554 passed, 1 warning in 28.93s`.
+
+**R31 bit, and it is worth recording.** The shared `ge_test` database was stamped to alembic
+revision `007a1b2c3d4e` by the 007 worktree while this branch was verifying. That revision
+exists in no other worktree, so every API and worker test errored at setup — 371 passed,
+183 errors. Verified this is not the rename: a throwaway detached worktree at untouched
+`main` (`376a305`) failed identically on `services/api/tests/test_bundles.py` at the same
+moment. The gate result above was re-taken against an isolated scratch database
+(`GE_API_TEST_DATABASE_URL=...ge_test_t011`, created and dropped around the run) on a
+from-scratch `.venv`. R31 says revisit only if it actually bites; it bit.
