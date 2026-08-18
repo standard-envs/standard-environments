@@ -270,6 +270,10 @@ class JobService:
                 job.job_id,
                 run_status=current.status,
                 run_error=current.error,
+                # The meter travels with the call because a clean nop queues the
+                # paid oracle rung from here, and that rung has to clear a
+                # ceiling checked *now* rather than one checked at enqueue.
+                meter=self._services.meter,
             )
 
         job.last_error = current.error

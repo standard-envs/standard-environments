@@ -38,7 +38,7 @@ Order is dependency order. `003` is closed by the manifest refresh above.
 | 007 | task visibility | DONE (private by default; predicate + trigger; 33 tests) |
 | 008 | fork lineage | DONE (folded into 007's migration `007a1b2c3d4e`) |
 | 009 | void is not zero | DONE (exceptions + `gate_error` taxonomy, 6-value read model; 591 tests) |
-| 010 | server-side validity gate | DONE (one job, two rungs; `ge/gate-probe` gated for real: nop 0.0 / oracle 1.0 / 0 exceptions; 14 gate tests, 682 python) |
+| 010 | server-side validity gate | DONE (a **ladder** — nop free first, oracle queued only behind a clean nop; `ge/gate-probe` climbs to 0.0/1.0, `ge/nop-positive` stops on the free rung; 19 gate tests, 687 python) |
 | 011 | CLI against real Harbor | TODO (R30 rename `ng`→`ge` landed; loop-vs-Harbor work outstanding) |
 | 012 | base image contract check | DONE (`ge-minimal` certifies; apex fails on a silent `collect`) |
 | 013 | job/trial ingest backfill | TODO |

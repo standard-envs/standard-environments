@@ -383,3 +383,160 @@ The one warning is alembic's pre-existing "Computed default on
   one ticket's changes. 017 landed (`9ec67fe`) before this commit, so the
   alembic chain does resolve in isolation — but that was luck of ordering, not
   design, and the next migration should check the head rather than the brief.
+
+## Review — amendment: the gate is a ladder, not a pair
+
+The first cut ran both rungs concurrently in one Harbor job. That was wrong, and
+it was wrong in a way the acceptance criteria could not catch, because a task
+that passes produces identical output either way.
+
+**The rungs are not equivalent.** nop is free: a do-nothing agent writes no
+answer file, so a well-authored `tests/test.sh` short-circuits to a zero reward
+without ever calling a judge. oracle is not: `solution/solve.sh` writes the gold
+answer, the verifier grades for real, and any task with a rubric invokes one.
+Running them together spends the paid rung on tasks the free rung has already
+disqualified.
+
+It is also the wrong shape, which matters more than the money. The gate exists
+to establish that a task is in order *before a real agent runs* (SPEC 3.4) — and
+oracle **is** a real agent. A task where doing nothing already scores is
+measuring something other than the work, so grading the reference solution
+against it answers no question; it confirms, at cost, a task we had already
+ruled out.
+
+So a gate is now a **ladder**: one job per rung, `oracle` queued only behind a
+clean `nop`. The free rung is useful on its own — a whole corpus can be swept
+for nothing, and only the survivors cost anything.
+
+### Proof, against real containers
+
+Two tasks. `ge/gate-probe` is the healthy hello-world from the original
+evidence. `ge/nop-positive` is the same bundle with one line changed —
+`tests/test.sh` writes reward 1.0 unconditionally, which is exactly the
+authoring defect the nop rung exists to catch.
+
+```
+$ tail worker.log
+gate nop rung 40c24452-... wrote task 958384ee-... (nop-positive): nop=1.0 oracle=None outcome=nop_positive
+job 40c24452-... finished status=succeeded trials=1
+queued oracle rung 43649a66-... for task fc5e8de8-... (gate-probe)
+gate nop rung 27a929f9-... wrote task fc5e8de8-...: nop=0.0 oracle=None outcome=not_run (oracle queued)
+job 27a929f9-... finished status=succeeded trials=1
+launched job 43649a66-...
+gate oracle rung 43649a66-... wrote task fc5e8de8-...: nop=0.0 oracle=1.0 outcome=checks_failed
+job 43649a66-... finished status=succeeded trials=1
+```
+
+The broken task's ladder stops on the free rung. The healthy one climbs.
+
+```
+$ psql -U ge -d ge -c "select t.name, r.rung, j.status, (select count(*) from trials tr where tr.job_id=r.job_id) as trials from validity_gate_runs r join tasks t on t.task_id=r.task_id join job_submissions j on j.job_id=r.job_id where t.org='ge' order by t.name, r.requested_at"
+     name     |  rung  |  status   | trials
+--------------+--------+-----------+--------
+ gate-probe   |        | succeeded |      2     <- pre-ladder run, rung NULL
+ gate-probe   |        | succeeded |      2     <- pre-ladder run, rung NULL
+ gate-probe   | nop    | succeeded |      1
+ gate-probe   | oracle | succeeded |      1
+ nop-positive | nop    | succeeded |      1     <- and no oracle row at all
+```
+
+```
+$ psql -U ge -d ge -c "select t.name, g.nop_reward, g.oracle_reward, g.nop_exceptions, g.oracle_exceptions, g.checked_at, g.passed from ..."
+     name     | nop_reward | oracle_reward | nop_exceptions | oracle_exceptions |          checked_at           | passed
+--------------+------------+---------------+----------------+-------------------+-------------------------------+--------
+ gate-probe   |          0 |             1 |              0 |                 0 | 2026-08-17 21:07:03.479438-04 | f
+ nop-positive |          1 |               |              0 |                   | 2026-08-17 21:06:47.243724-04 | f
+```
+
+`nop-positive` has `oracle_reward` and `oracle_exceptions` NULL — not zero, not
+a low score. The paid rung was never run, and the row says so.
+
+Read model, over the API:
+
+```
+gate-probe     outcome=checks_failed  nop=0.0 oracle=1.0 passed=False
+nop-positive   outcome=nop_positive   nop=1.0 oracle=None passed=False
+```
+
+```
+$ uv run pytest services/worker/tests/ -q -k gate
+19 passed, 39 deselected in 1.49s
+
+$ GE_API_TEST_DATABASE_URL=...ge_test_010 make check          # exit 0
+All checks passed!
+228 files already formatted
+687 passed, 3 deselected, 1 warning in 24.30s
+ Test Files  9 passed (9)
+      Tests  148 passed (148)
+```
+
+Python half green: **687 passed, 3 deselected** (+5 over the first cut, all
+ladder tests). Web half green.
+
+### Decisions this forced
+
+- **Q10.3's answer is revised.** The empirical finding stands — `JobConfig.agents`
+  is a list and Harbor fans out across it — but the right answer to "two runs,
+  one submission" is **two submissions, sequenced**, not "express both in one
+  config". The harvest framed the question as a modelling problem and every
+  option it offered was about how to fit two runs into one row. The actual
+  constraint was that the second run should often not happen at all. Fan-out
+  within a rung is still Harbor's; the ladder sequences two *jobs*, which is our
+  queue's job and not Harbor's (D11).
+
+- **`validity_gate_runs.rung`**, migration `010b1c2d3e4f`, chained onto
+  `010a1b2c3d4e`. Nullable, and NULL means one specific thing: a run recorded
+  before the ladder existed, when one job carried both agents. Same treatment
+  012 gave `contract_ok` — a backfill would have to invent a rung those rows
+  never had, and inventing history to satisfy a NOT NULL is how an audit trail
+  stops being one. `record_gate_result` still reads those rows correctly, and
+  `test_a_pre_ladder_row_still_reads_both_rungs` keeps it that way.
+
+- **`checked_at` marks a verdict, not activity.** This was the subtle one. Between
+  the rungs, `oracle_reward` is NULL, and 009's read model reads a NULL
+  `oracle_reward` with a non-NULL `checked_at` as `oracle_below_one` — a claim
+  about a run that has not happened. Leaving `checked_at` NULL until the ladder
+  is terminal makes that state report `not_run` instead, which is true: the gate
+  has not finished. The alternative was adding a seventh outcome to 009's
+  vocabulary, which would have meant editing 009's precedence table and its
+  parity test for a state that is honestly just "not run yet".
+
+- **A fresh nop clears the oracle columns.** Otherwise a task that has begun
+  failing nop keeps last week's `oracle_reward = 1.0` sitting beside its new
+  failure — a passing number attached to a task we just disqualified.
+
+- **The ceiling is checked twice**: once at enqueue against the *whole ladder's*
+  estimate (starting a ladder the caller cannot finish buys a half-gated task
+  and a refusal later, when nobody is watching), and again at chain time against
+  the rung that actually spends, because a balance moves. A refusal at chain
+  time makes the gate `void` with `gate_error = harness_error` and the reason in
+  the detail — it could not answer — rather than leaving it pending forever with
+  nobody watching for a top-up.
+
+- **`enqueue_gate_run` defaults to `rung=NOP`.** Asking for "a gate run" means
+  asking for the ladder, and the ladder starts free. The oracle rung is queued
+  by the recorder, never by a caller reaching past the ladder into the paid rung.
+
+### Findings not fixed (amendment)
+
+- **Re-polling a *nop* job after its ladder completed would clear the oracle
+  answer and re-queue the paid rung.** Unreachable through the loop —
+  `adopt_running` only returns jobs still `running`, and an acked job is
+  `succeeded` — but it is a sharp edge, and `_repoll_rung` in the tests exists
+  partly because it is. The clean fix is a ladder-generation stamp; not worth a
+  column for a path the queue cannot take.
+
+- **Both jobs of a ladder share a `submitted_at`.** They are written in one
+  transaction and Postgres `now()` is transaction start, so ordering gate jobs
+  by time is a coin flip. Nothing in the product orders them that way; the test
+  helper selects by rung instead, and the note is here so the next person does
+  not discover it via a flaky assertion.
+
+- **The R31 amendment is adopted.** Everything above ran against
+  `GE_API_TEST_DATABASE_URL=postgresql+asyncpg://ge:ge@localhost:5432/ge_test_010`.
+  Creating it needed one step the new rule does not mention: the `ge` role has
+  neither `CREATEDB` nor superuser, so the database has to be created by a
+  superuser and then handed over (`alter database ge_test_010 owner to ge;
+  alter schema public owner to ge`). Without the second statement every test
+  errors at fixture setup with "permission denied for schema public", which
+  looks exactly like the corruption the rule exists to prevent.

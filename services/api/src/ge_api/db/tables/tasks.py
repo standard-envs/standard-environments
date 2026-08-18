@@ -32,6 +32,7 @@ from ge_core.models.review import ReviewState
 from ge_core.models.task import (
     GateError,
     GateOutcome,
+    GateRung,
     TaskProvenance,
     TaskVisibility,
     default_visibility_for_new_tasks,
@@ -527,4 +528,15 @@ class ValidityGateRun(Base):
         index=True,
     )
     digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: Which rung this job runs. One rung per job, because the two are not
+    #: equivalent: nop is free and oracle is paid, and a task that fails nop
+    #: must never reach the paid one (SPEC 3.4 -- the gate establishes that a
+    #: task is in order *before* a real agent runs, and oracle is a real agent).
+    #: So a gate is a ladder of one or two jobs, not one job with two agents.
+    #:
+    #: Nullable, and NULL means exactly one thing: a run recorded before the
+    #: ladder existed, when a single job carried both agents. Same treatment as
+    #: 012's `contract_ok` -- a backfill would have to invent a rung those rows
+    #: never had. Every row this writer creates sets it.
+    rung: Mapped[GateRung | None] = mapped_column(pg_enum(GateRung, "gate_rung"))
     requested_at: Mapped[datetime] = created_at()

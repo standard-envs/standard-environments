@@ -139,10 +139,26 @@ def rung_trial(agent: str, reward: float | None, **overrides) -> dict:
     return payload
 
 
+def rung_job_result(agent: str, reward: float | None, **overrides) -> dict:
+    """A `JobResult` for one rung: one job, one agent, one trial.
+
+    The gate is a ladder of single-agent jobs, not one job with two agents, so
+    this is the shape the worker actually sees. A two-agent fixture would let a
+    test assert "oracle never ran" against a payload that silently contained an
+    oracle trial.
+    """
+    return job_result([rung_trial(agent, reward)], **overrides)
+
+
 def gate_job_result(
     *, nop: float | None = 0.0, oracle: float | None = 1.0, **overrides
 ) -> dict:
-    """A `JobResult` for one gate run: one job, two agents, two trials."""
+    """A `JobResult` carrying both rungs in one job.
+
+    The pre-ladder shape. Kept because rows written that way still exist and
+    `record_gate_result` still has to read them (`validity_gate_runs.rung` is
+    NULL on exactly those), not because anything new should produce it.
+    """
     return job_result(
         [rung_trial("nop", nop), rung_trial("oracle", oracle)], **overrides
     )

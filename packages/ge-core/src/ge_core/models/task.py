@@ -245,6 +245,30 @@ class TaskRecord(BaseModel):
         return f"{self.org}/{self.name}"
 
 
+class GateRung(StrEnum):
+    """The two rungs of the validity gate, in the order they must run.
+
+    A ladder, not a pair. The rungs are not equivalent and the difference is
+    the whole reason the order matters:
+
+    * **nop is free.** A do-nothing agent writes no answer, so a well-authored
+      `tests/test.sh` short-circuits to a zero reward without ever calling a
+      judge. It can be run across an entire corpus for nothing.
+    * **oracle costs money.** `solution/solve.sh` writes the gold answer, so the
+      verifier grades for real and any task with a rubric invokes a judge.
+
+    The gate exists to establish that a task is *in order* before a real agent
+    is pointed at it (SPEC 3.4), and oracle **is** a real agent. A task where
+    doing nothing already scores is measuring something other than the work, so
+    running the reference solution against it answers no question -- it just
+    spends money confirming a task we have already disqualified. So a failed nop
+    ends the ladder, and `oracle` is only ever queued behind a clean `nop`.
+    """
+
+    NOP = "nop"
+    ORACLE = "oracle"
+
+
 class GateError(StrEnum):
     """Why the validity gate produced no trial result at all.
 

@@ -51,6 +51,7 @@ from ge_core.models.review import (
 from ge_core.models.task import (
     GateError,
     GateOutcome,
+    GateRung,
     TaskRecord,
     ValidityGateResult,
     gate_outcome,
@@ -81,6 +82,7 @@ __all__ = [
     "Digest",
     "GateError",
     "GateOutcome",
+    "GateRung",
     "GtGrade",
     "Identity",
     "LedgerEntry",

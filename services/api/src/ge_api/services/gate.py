@@ -6,30 +6,40 @@ both rewards NULL and nothing ever fills them, so no task in the index has
 actually been gated by us and the review queue grades on a promise. This module
 is what fills them in.
 
-**One job, two rungs.** A gate is two Harbor runs and `job_submissions` models
-one, which looks like it forces either two queue rows or a handler that shells
-out to Harbor itself. It forces neither: `JobConfig.agents` is a list and Harbor
-fans out across agents natively, so `agents: [nop, oracle]` against one task is a
-single job producing two trials. That is the seam `ports/runner.py` exists to
-preserve -- fan-out is Harbor's, and reimplementing it here as a loop would be
-the moment D11 slipped. Verified against Harbor 0.21.0: one job, two trials, nop
-0.0 and oracle 1.0, twelve seconds.
+**A ladder, not a pair.** A gate is two Harbor runs and `job_submissions` models
+one. `JobConfig.agents` is a list and Harbor does fan out across it natively --
+verified against 0.21.0, one job, two trials, twelve seconds -- so expressing
+the gate as a single two-agent job works, and that is how this shipped first.
+It is still wrong, because the rungs are not equivalent.
 
-**The rungs cost differently and that matters.** nop needs no credential at all:
-with no answer file present a well-authored `tests/test.sh` short-circuits to a
-zero reward without invoking a judge. Oracle writes the gold answer, so any task
-whose verifier calls a judge will need a working key on that rung. Both rungs
-still go through `CostMeter.check_ceiling` before the runner is touched, because
-"cheap" is not "free" and the pre-flight refusal is the only point at which we
-can still say no (SPEC 5.5).
+nop is **free**: a do-nothing agent writes no answer file, so a well-authored
+`tests/test.sh` short-circuits to a zero reward without ever calling a judge.
+oracle is **not**: `solution/solve.sh` writes the gold answer, the verifier
+grades for real, and any task with a rubric invokes one. Fanning out runs the
+paid rung concurrently with the free rung that might have disqualified the task
+-- and the gate exists to establish that a task is in order *before a real agent
+runs* (SPEC 3.4), which oracle is. A task where doing nothing already scores is
+measuring something other than the work; grading the reference solution against
+it answers no question, it just spends money confirming a task we ruled out.
+
+So: **one job per rung, oracle queued only behind a clean nop.** The free rung
+is therefore useful on its own -- a whole corpus can be swept for nothing, and
+only the survivors cost anything. Both rungs still pass `CostMeter.check_ceiling`
+before the runner is touched, the first against the whole ladder's estimate and
+the second again at chain time, because the pre-flight refusal is the only point
+at which we can still say no (SPEC 5.5).
+
+Fan-out within a rung stays Harbor's. Nothing here loops over trials or
+schedules anything -- the ladder sequences two *jobs*, which is our queue's job,
+not Harbor's (D11).
 
 **Void is not zero, and this is the only writer that can prove it.** 009 built the
 exception taxonomy; every row in the database still reads `not_run` because
 nothing ever wrote to it. A rung that threw produced no reward file, so it is
 recorded as one exception with the reward left NULL -- never as 0.0, which would
 be indistinguishable from a task a do-nothing agent legitimately failed (R9,
-SPEC 5.3a). A harness failure that produced no trial at all is a `gate_error`
-instead, because there is no rung to attribute it to.
+SPEC 5.3a). A void nop also stops the ladder: a rung that could not answer has
+not established that anything is in order.
 
 **What is still not live.** `quality_check_passed` is out of scope this wave
 (`harbor check` costs tokens and picks its own model), so it stays false and the
@@ -62,8 +72,8 @@ from ge_api.db.tables import (
     ValidityGateRun,
 )
 from ge_core.harbor.scoring import NoMainScore, main_score
-from ge_core.models.task import GateError
-from ge_core.ports.meter import CostMeter, enforce_ceiling
+from ge_core.models.task import GateError, GateRung
+from ge_core.ports.meter import CostMeter, SpendRefused, enforce_ceiling
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
 
@@ -119,12 +129,18 @@ class GateRunRefused(RuntimeError):
     """
 
 
-def gate_job_config(bundle_root: Path | str) -> dict[str, Any]:
-    """The Harbor `JobConfig` for one gate run, as a plain dict.
+def gate_job_config(bundle_root: Path | str, rung: GateRung) -> dict[str, Any]:
+    """The Harbor `JobConfig` for one rung, as a plain dict.
 
-    Both rungs in one config. `n_attempts` is 1 because the gate is a
-    determinism check on the task, not a sample of an agent's ability: running
-    nop twice answers no question the first run did not.
+    **One agent, not two.** `JobConfig.agents` is a list and Harbor does fan out
+    across it -- that was verified, and it is why the first cut of this ticket
+    put both rungs in one job. It is still the wrong shape, because the rungs
+    are not equivalent: fanning out runs the paid rung concurrently with the
+    free one that might have disqualified the task. See `GateRung`.
+
+    `n_attempts` is 1 because the gate is a determinism check on the task, not a
+    sample of an agent's ability: running nop twice answers no question the
+    first run did not.
 
     `job_name` and `jobs_dir` are deliberately absent -- `LocalHarborRunner`
     pins both so the output path is derived from our job id rather than from
@@ -133,7 +149,7 @@ def gate_job_config(bundle_root: Path | str) -> dict[str, Any]:
     """
     return {
         "n_attempts": 1,
-        "agents": [{"name": NOP_AGENT}, {"name": ORACLE_AGENT}],
+        "agents": [{"name": rung.value}],
         "tasks": [{"path": str(bundle_root)}],
     }
 
@@ -217,13 +233,26 @@ async def enqueue_gate_run(
     estimated_usd: float = 0.0,
     environment: str = "docker",
     max_attempts: int = 3,
+    rung: GateRung = GateRung.NOP,
 ) -> JobSubmission:
-    """Queue a server-side gate run for one task version.
+    """Queue one rung of the gate ladder for one task version.
 
-    The ceiling check is here rather than in the worker loop for the same
-    reason it is in `JobService.submit`: a refusal has to reach the person who
-    asked, and refusing at dequeue time tells them minutes later, after they
-    have walked away. `SpendRefused` propagates.
+    Defaults to `nop`, which is the entry point: a caller asking for "a gate
+    run" is asking for the ladder, and the ladder starts free. The oracle rung
+    is queued by `record_gate_result` once nop has come back clean, never by a
+    caller reaching past the ladder.
+
+    **The ceiling is checked against the whole ladder, not this rung.** The
+    estimate passed here is what the gate costs if it runs to completion, and
+    refusing on that is the honest pre-flight: starting a ladder the caller
+    cannot afford to finish buys a half-gated task and a refusal later, when
+    nobody is watching. The oracle rung re-checks at chain time, because the
+    balance can move in between.
+
+    The refusal is here rather than in the worker loop for the same reason it is
+    in `JobService.submit`: it has to reach the person who asked, and refusing at
+    dequeue time tells them minutes later, after they have walked away.
+    `SpendRefused` propagates.
 
     The bundle is *not* materialised here. The path is deterministic from the
     archive digest, so the config is complete at enqueue time, and the worker
@@ -244,7 +273,7 @@ async def enqueue_gate_run(
         status=RunStatus.PENDING,
         environment=environment,
         harbor_job_config=gate_job_config(
-            bundle_path(bundle_root, task.archive_digest)
+            bundle_path(bundle_root, task.archive_digest), rung
         ),
         estimated_usd=estimated_usd,
         max_attempts=max_attempts,
@@ -253,10 +282,15 @@ async def enqueue_gate_run(
     await session.flush()
 
     session.add(
-        ValidityGateRun(job_id=job.job_id, task_id=task.task_id, digest=task.digest)
+        ValidityGateRun(
+            job_id=job.job_id,
+            task_id=task.task_id,
+            digest=task.digest,
+            rung=rung,
+        )
     )
     await session.flush()
-    logger.info("queued gate run %s for task %s", job.job_id, task.task_id)
+    logger.info("queued %s rung %s for task %s", rung.value, job.job_id, task.task_id)
     return job
 
 
@@ -298,8 +332,9 @@ async def record_gate_result(
     *,
     run_status: RunStatus,
     run_error: str | None = None,
+    meter: CostMeter | None = None,
 ) -> ValidityGateResult | None:
-    """Write what a finished gate job proved about its task.
+    """Write what one finished rung proved, and climb the ladder if it earned it.
 
     Reads the trials the job already ingested rather than re-parsing Harbor's
     output: `ingest_job_result` has written `trials` and `trial_rewards` by the
@@ -307,6 +342,21 @@ async def record_gate_result(
     `validity_gate_results` are the same numbers a diagnostic view sees. Two
     readers of one Harbor result is how the gate and the trial list start
     disagreeing about what a task scored.
+
+    **This writes one rung's columns, never both.** The rungs arrive in separate
+    jobs, minutes apart, so writing the pair would have the oracle job blank the
+    nop result it was queued because of.
+
+    **A fresh `nop` clears the oracle columns.** Starting a new ladder
+    invalidates the previous verdict: without this, a task that has begun
+    failing nop would still show last week's `oracle_reward = 1.0` beside it,
+    which is a passing number attached to a task we just disqualified.
+
+    **`checked_at` marks a verdict, not activity.** A clean nop with oracle
+    still queued leaves it NULL, so 009's read model reports `not_run` -- which
+    is true, the gate has not finished -- instead of `oracle_below_one`, which
+    would be a claim about a run that has not happened. That keeps the ladder
+    out of 009's vocabulary entirely rather than adding a seventh outcome to it.
 
     **Which of the five checks this makes live.** Two: `nop_reward` and
     `oracle_reward`, plus the exception counts 009 added. `canary_present` and
@@ -321,6 +371,7 @@ async def record_gate_result(
     if run is None:
         return None
 
+    job = await session.get(JobSubmission, job_id)
     task = await session.get(Task, run.task_id)
     if task is None:
         raise GateRunRefused(
@@ -336,22 +387,44 @@ async def record_gate_result(
             f"but task {task.task_id} now reads {task.digest}"
         )
 
-    rungs, checked_at = await _read_rungs(session, job_id)
-    gate_error, gate_error_detail = _harness_failure(rungs, run_status, run_error)
+    # A pre-ladder row (`rung` NULL) carried both agents in one job. Read it the
+    # way it was written rather than guessing a rung for it.
+    rungs, finished_at = await _read_rungs(session, job_id)
+    ran = [r for r in (run.rung,) if r is not None] or list(GateRung)
 
-    values: dict[str, Any] = {
-        "nop_reward": rungs[NOP_AGENT].reward,
-        "oracle_reward": rungs[ORACLE_AGENT].reward,
-        "nop_exceptions": rungs[NOP_AGENT].exceptions,
-        "oracle_exceptions": rungs[ORACLE_AGENT].exceptions,
-        "gate_error": gate_error,
-        "gate_error_detail": gate_error_detail,
-        # The time the evidence was produced, not the time it was written. That
-        # makes re-recording the same job a no-op rather than a row whose only
-        # change is a clock reading, which is what "idempotent" has to mean for
-        # an at-least-once queue.
-        "checked_at": checked_at,
-    }
+    values: dict[str, Any] = {}
+    for rung in ran:
+        result = rungs[rung.value]
+        values[f"{rung.value}_reward"] = result.reward
+        values[f"{rung.value}_exceptions"] = result.exceptions
+
+    if run.rung is GateRung.NOP:
+        # New ladder: the old oracle answer described bytes this run is
+        # re-judging, so it stops being an answer.
+        values["oracle_reward"] = None
+        values["oracle_exceptions"] = None
+
+    gate_error, gate_error_detail = _rung_failure(rungs, ran, run_status, run_error)
+    chain = _should_climb(run.rung, rungs, gate_error)
+
+    if chain and meter is not None and job is not None:
+        try:
+            await _enqueue_oracle_rung(session, run, task, job, meter=meter)
+        except SpendRefused as exc:
+            # The ladder stops here and says why. A gate that ran out of budget
+            # halfway is void -- it could not answer -- rather than pending
+            # forever with nobody watching for the top-up.
+            chain = False
+            gate_error = GateError.HARNESS_ERROR
+            gate_error_detail = f"oracle rung refused: {exc}"[:2000]
+
+    values["gate_error"] = gate_error
+    values["gate_error_detail"] = gate_error_detail
+    # The time the evidence was produced, not the time it was written, so
+    # re-recording one job is a no-op rather than a row whose only change is a
+    # clock reading -- which is what "idempotent" has to mean for an
+    # at-least-once queue. NULL while the ladder is still climbing.
+    values["checked_at"] = None if chain else finished_at
 
     await session.execute(
         pg_insert(ValidityGateResult)
@@ -375,14 +448,68 @@ async def record_gate_result(
     if gate is not None:
         await session.refresh(gate)
         logger.info(
-            "gate run %s wrote task %s: nop=%s oracle=%s outcome=%s",
+            "gate %s rung %s wrote task %s: nop=%s oracle=%s outcome=%s%s",
+            run.rung.value if run.rung else "both",
             job_id,
             task.task_id,
             gate.nop_reward,
             gate.oracle_reward,
             gate.outcome.value,
+            " (oracle queued)" if chain else "",
         )
     return gate
+
+
+def _should_climb(
+    rung: GateRung | None,
+    rungs: dict[str, RungResult],
+    gate_error: GateError | None,
+) -> bool:
+    """Whether this rung earned the next one.
+
+    Only a `nop` that actually answered, and answered `0.0`, does. A nop that
+    voided has told us nothing about whether the task is in order, and a nop
+    that scored above zero has told us it is not -- in both cases the paid rung
+    would be spending money to grade a task we cannot or should not grade
+    (SPEC 3.4).
+    """
+    if rung is not GateRung.NOP or gate_error is not None:
+        return False
+    nop = rungs[GateRung.NOP.value]
+    return nop.exceptions == 0 and nop.reward == RUNG_TARGETS[GateRung.NOP.value]
+
+
+async def _enqueue_oracle_rung(
+    session: AsyncSession,
+    run: ValidityGateRun,
+    task: Task,
+    nop_job: JobSubmission,
+    *,
+    meter: CostMeter,
+) -> JobSubmission:
+    """Queue the paid rung behind a clean nop.
+
+    Everything it needs is on the nop job: the same submitter to meter against,
+    the same environment, and the bundle root already in its config -- so the
+    ladder carries its own context rather than needing settings re-read in a
+    worker that may be configured differently from the API that started it.
+
+    The ceiling is checked again here, against the rung that actually spends. It
+    was checked at enqueue for the whole ladder, but that was minutes ago and a
+    balance moves.
+    """
+    bundle_root = Path(nop_job.harbor_job_config["tasks"][0]["path"]).parent
+    return await enqueue_gate_run(
+        session,
+        task,
+        meter=meter,
+        bundle_root=bundle_root,
+        submitted_by=nop_job.submitted_by,
+        estimated_usd=nop_job.estimated_usd or 0.0,
+        environment=nop_job.environment,
+        max_attempts=nop_job.max_attempts,
+        rung=GateRung.ORACLE,
+    )
 
 
 async def _read_rungs(
@@ -464,10 +591,13 @@ def _classify(exception_type: str, trial: Trial) -> tuple[GateError, str]:
     return GateError.HARNESS_ERROR, f"{trial.trial_name}: {exception_type}"
 
 
-def _harness_failure(
-    rungs: dict[str, RungResult], run_status: RunStatus, run_error: str | None
+def _rung_failure(
+    rungs: dict[str, RungResult],
+    ran: list[GateRung],
+    run_status: RunStatus,
+    run_error: str | None,
 ) -> tuple[GateError | None, str | None]:
-    """The `gate_error` code, set whenever a rung could not produce an answer.
+    """The `gate_error` code, set whenever a rung that ran could not answer.
 
     009's nine labels are all *trial-level* causes -- `RewardFileNotFoundError`
     is raised inside a trial, and so are the image, verifier, artifact, and
@@ -476,20 +606,25 @@ def _harness_failure(
     whenever a trial row happened to exist would make eight of the nine labels
     unreachable from the only writer that can set them.
 
+    Scoped to the rungs *this job ran*. Under the ladder, a nop job that has not
+    yet been followed by oracle must not report the missing oracle as a harness
+    failure -- oracle has not failed, it has not been queued yet. `checked_at`
+    stays NULL for that state and 009's read model reports `not_run`.
+
     The exception *counts* say a rung voided; this says what voided it, which
     is the half SPEC 8.4d needs to exclude voids from metrics by cause. First
     non-answering rung wins, in SPEC 3.4's order, because a gate with two
     different failures still only needs the first one fixed.
     """
-    for agent in RUNG_TARGETS:
-        rung = rungs[agent]
-        if rung.exceptions == 0 and rung.reward is not None:
+    for rung in ran:
+        result = rungs[rung.value]
+        if result.exceptions == 0 and result.reward is not None:
             continue
-        if rung.error is not None:
-            return rung.error, rung.detail
+        if result.error is not None:
+            return result.error, result.detail
         # The rung produced no trial at all: Harbor never got that far.
         detail = run_error or (
-            f"no {agent} trial; harbor run finished {run_status.value}"
+            f"no {rung.value} trial; harbor run finished {run_status.value}"
         )
         return GateError.HARNESS_ERROR, detail[:2000]
     return None, None

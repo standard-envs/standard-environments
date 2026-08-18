@@ -23,10 +23,17 @@ NULL -- never `nop_reward = 0.0`, which is the number a task legitimately
 fails nop with, and which once written can never be told apart from a crash
 (R9, SPEC 5.3a).
 
+**A failed nop never reaches the paid rung.** The third property, and the one
+with money attached. nop is free and oracle is not, and the gate exists to
+establish that a task is in order before a real agent runs -- so a task that
+rewards doing nothing must be disqualified for free. `FakeRunner` is rung-aware
+precisely so these tests can tell "oracle scored badly" from "oracle was never
+run", which is the distinction the whole ladder rests on.
+
 The runner is a fake. What is under test is our bookkeeping around a gate run:
 driving two real containers would test Harbor, slowly. The one thing that had to
-be verified against real Harbor is that a single `JobConfig` fans out across
-`agents: [nop, oracle]` -- it does, and the evidence is in the ticket's Review.
+be verified against real Harbor is that a `JobConfig` runs the agent it names --
+the evidence is in the ticket's Review.
 """
 
 from __future__ import annotations
@@ -37,7 +44,7 @@ from typing import Any
 
 import pytest
 import sqlalchemy as sa
-from harbor_fixtures import gate_job_result, rung_trial
+from harbor_fixtures import gate_job_result, job_result, rung_job_result, rung_trial
 
 from ge_api.db.tables import (
     JobSubmission,
@@ -57,7 +64,7 @@ from ge_api.services.gate import (
 from ge_api.testing import write_bundle
 from ge_core.adapters.factory import Services
 from ge_core.config import Settings
-from ge_core.models.task import GateError, GateOutcome
+from ge_core.models.task import GateError, GateOutcome, GateRung
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.meter import CeilingDecision, SpendRefused
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
@@ -69,16 +76,34 @@ CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
 
 
 class FakeRunner:
-    """A `JobRunner` that finishes immediately with a result we choose."""
+    """A `JobRunner` that finishes immediately with a per-rung result.
 
-    def __init__(self, result: dict[str, Any]) -> None:
-        self.result = result
+    Rung-aware on purpose. Under the ladder each job names exactly one agent,
+    so a runner returning a fixed two-trial payload would hand the nop job an
+    oracle trial it never ran -- and every test asserting "oracle was not run"
+    would pass for the wrong reason. `rungs_run` is the ledger those tests
+    actually check.
+    """
+
+    def __init__(self, **by_rung: dict[str, Any] | None) -> None:
+        self._by_rung = by_rung
         self.submissions: list[JobSpec] = []
+        self.rungs_run: list[str] = []
         self.status_value = RunStatus.SUCCEEDED
         self.collect_error: Exception | None = None
+        self._handles: dict[Any, str] = {}
+
+    @staticmethod
+    def _rung_of(config: dict[str, Any]) -> str:
+        agents = config.get("agents") or []
+        assert len(agents) == 1, f"a gate job must name one agent, got {agents}"
+        return agents[0]["name"]
 
     async def submit(self, spec: JobSpec) -> RunHandle:
+        rung = self._rung_of(spec.harbor_job_config)
         self.submissions.append(spec)
+        self.rungs_run.append(rung)
+        self._handles[spec.job_id] = rung
         return RunHandle(
             job_id=spec.job_id,
             status=RunStatus.RUNNING,
@@ -96,7 +121,18 @@ class FakeRunner:
     async def collect(self, handle: RunHandle) -> dict[str, Any]:
         if self.collect_error is not None:
             raise self.collect_error
-        return self.result
+        rung = self._handles[handle.job_id]
+        return self._by_rung.get(rung) or job_result([])
+
+
+def ladder(
+    *, nop: float | None = 0.0, oracle: float | None = 1.0, **overrides
+) -> FakeRunner:
+    """A runner that answers each rung with a single-rung job result."""
+    return FakeRunner(
+        nop=overrides.get("nop_result", rung_job_result("nop", nop)),
+        oracle=overrides.get("oracle_result", rung_job_result("oracle", oracle)),
+    )
 
 
 class RefusingMeter:
@@ -167,21 +203,35 @@ async def gated_task(session, users, bundle_storage, tmp_path):
 
 
 async def run_gate(
-    session, task, runner, worker_settings, *, bundle_storage, **enqueue_kwargs
+    session, task, runner, worker_settings, *, bundle_storage, meter=None, **kwargs
 ) -> ValidityGateResult | None:
-    """Enqueue a gate run and drive it to completion. Returns the gate row."""
-    service = make_service(session, runner, worker_settings, storage=bundle_storage)
+    """Enqueue a ladder and drive it to a standstill. Returns the gate row.
+
+    Ticks until nothing is pending rather than once, because the oracle rung is
+    queued *during* the nop rung's poll -- so a single tick would leave the
+    ladder half-climbed and every assertion below would be about an
+    intermediate state.
+    """
+    service = make_service(
+        session, runner, worker_settings, storage=bundle_storage, meter=meter
+    )
     await enqueue_gate_run(
         session,
         task,
         meter=service._services.meter,
-        bundle_root=Path(enqueue_kwargs.pop("bundle_root")),
+        bundle_root=Path(kwargs.pop("bundle_root")),
         submitted_by="dev-contributor",
-        estimated_usd=enqueue_kwargs.pop("estimated_usd", 0.25),
-        **enqueue_kwargs,
+        estimated_usd=kwargs.pop("estimated_usd", 0.25),
+        **kwargs,
     )
-    await service.tick()
-    return await session.get(ValidityGateResult, task.task_id)
+    for _ in range(4):  # bounded: a ladder is two rungs, never four
+        await service.tick()
+        if await store.pending_count(session, kinds=[GATE_KIND]) == 0:
+            break
+    gate = await session.get(ValidityGateResult, task.task_id)
+    if gate is not None:
+        await session.refresh(gate)
+    return gate
 
 
 # --------------------------------------------------------------------------
@@ -199,7 +249,7 @@ async def test_gate_job_writes_rewards_and_is_idempotent(
     inserting a rival verdict, and `checked_at` comes off the trials so the
     values are byte-identical rather than merely equivalent.
     """
-    runner = FakeRunner(gate_job_result(nop=0.0, oracle=1.0))
+    runner = ladder(nop=0.0, oracle=1.0)
     gate = await run_gate(
         session,
         gated_task,
@@ -209,6 +259,7 @@ async def test_gate_job_writes_rewards_and_is_idempotent(
         bundle_root=tmp_path / "bundles",
     )
 
+    assert runner.rungs_run == ["nop", "oracle"]  # in that order, never together
     assert gate is not None
     assert gate.nop_reward == 0.0
     assert gate.oracle_reward == 1.0
@@ -217,7 +268,7 @@ async def test_gate_job_writes_rewards_and_is_idempotent(
     assert gate.gate_error is None
     assert gate.checked_at is not None
     # Four of the five checks are live. `quality_check_passed` is out of scope
-    # this wave, and the generated column includes it, so a perfect gate run
+    # this wave and the generated column includes it, so a perfect gate run
     # still reads false -- asserted rather than hidden, because the review
     # pipeline is closed until 016 lands and the suite should say so.
     assert gate.quality_check_passed is False
@@ -226,18 +277,12 @@ async def test_gate_job_writes_rewards_and_is_idempotent(
 
     before = _snapshot(gate)
 
-    # Poll the same job again: the queue is at-least-once, so this happens for
-    # real after a restart or a reclaimed lease.
-    job = await session.scalar(
-        sa.select(JobSubmission).where(JobSubmission.kind == GATE_KIND)
+    # Re-poll the oracle job: the queue is at-least-once, so this happens for
+    # real after a restart or a reclaimed lease. The oracle rung is the one that
+    # can actually be replayed -- see the note on `_repoll_rung`.
+    await _repoll_rung(
+        session, runner, worker_settings, bundle_storage, GateRung.ORACLE
     )
-    service = make_service(session, runner, worker_settings, storage=bundle_storage)
-    job.status = RunStatus.RUNNING
-    from uuid import uuid4
-
-    job.lease_token = uuid4()
-    await session.flush()
-    await service.poll(session, job)
 
     rows = (
         await session.execute(
@@ -259,7 +304,7 @@ async def test_void_gate_run_records_exceptions_not_zero(
     a healthy task looks like -- so writing it for a crashed rung would make the
     gate report a *pass* on the check that crashed.
     """
-    runner = FakeRunner(gate_job_result(nop=None, oracle=1.0))
+    runner = ladder(nop=None)
     gate = await run_gate(
         session,
         gated_task,
@@ -272,10 +317,155 @@ async def test_void_gate_run_records_exceptions_not_zero(
     assert gate is not None
     assert gate.nop_exceptions >= 1
     assert gate.nop_reward is None
-    assert gate.oracle_reward == 1.0
     assert gate.gate_error is GateError.REWARD_FILE_MISSING
     assert gate.outcome is GateOutcome.VOID
     assert gate.passed is False
+    # And the paid rung never ran: a nop that could not answer has established
+    # nothing about whether the task is in order.
+    assert runner.rungs_run == ["nop"]
+    assert gate.oracle_reward is None
+
+
+# --------------------------------------------------------------------------
+# the ladder -- a failed nop must never reach the paid rung
+# --------------------------------------------------------------------------
+
+
+async def test_a_failed_nop_never_queues_the_paid_rung(
+    session, gated_task, bundle_storage, worker_settings, tmp_path
+) -> None:
+    """The headline property, and the one with money attached.
+
+    A task where doing nothing already scores is measuring something other than
+    the work. Grading the reference solution against it answers no question --
+    it spends money confirming a task we have already disqualified. So the
+    ladder stops, and it stops before anything billable happens (SPEC 3.4).
+    """
+    runner = ladder(nop=0.5)
+    gate = await run_gate(
+        session,
+        gated_task,
+        runner,
+        worker_settings,
+        bundle_storage=bundle_storage,
+        bundle_root=tmp_path / "bundles",
+    )
+
+    assert runner.rungs_run == ["nop"]
+    assert gate is not None
+    assert gate.nop_reward == 0.5
+    assert gate.oracle_reward is None
+    assert gate.oracle_exceptions is None
+    assert gate.checked_at is not None  # a verdict, and a terminal one
+    assert gate.outcome is GateOutcome.NOP_POSITIVE
+
+    runs = (await session.execute(sa.select(ValidityGateRun.rung))).scalars().all()
+    assert runs == [GateRung.NOP]
+
+
+async def test_a_clean_nop_leaves_the_verdict_open_until_oracle_answers(
+    session, gated_task, bundle_storage, worker_settings, tmp_path
+) -> None:
+    """Mid-ladder is `not_run`, not `oracle_below_one`.
+
+    `oracle_reward` is NULL between the rungs, and the naive reading of that is
+    "the oracle scored below one" -- a claim about a run that has not happened.
+    `checked_at` marks a verdict rather than activity, which keeps the ladder
+    out of 009's vocabulary instead of adding a seventh outcome to it.
+    """
+    runner = ladder()
+    service = make_service(session, runner, worker_settings, storage=bundle_storage)
+    await enqueue_gate_run(
+        session,
+        gated_task,
+        meter=service._services.meter,
+        bundle_root=tmp_path / "bundles",
+        submitted_by="dev-contributor",
+        estimated_usd=0.25,
+    )
+    await service.tick()  # exactly one tick: the nop rung only
+
+    gate = await session.get(ValidityGateResult, gated_task.task_id)
+    await session.refresh(gate)
+    assert gate.nop_reward == 0.0
+    assert gate.oracle_reward is None
+    assert gate.checked_at is None
+    assert gate.outcome is GateOutcome.NOT_RUN
+    assert gate.gate_error is None  # oracle has not failed; it has not run
+
+    # ...and the paid rung is queued, which is where the free rung's value shows
+    # up: the ladder only spends on tasks that earned it.
+    pending = await store.pending_count(session, kinds=[GATE_KIND])
+    assert pending == 1
+
+
+async def test_a_new_ladder_clears_the_previous_oracle_answer(
+    session, gated_task, bundle_storage, worker_settings, tmp_path
+) -> None:
+    """Re-gating invalidates the old verdict rather than half-updating it.
+
+    Without this, a task that has begun failing nop keeps last week's
+    `oracle_reward = 1.0` sitting beside its new failure -- a passing number
+    attached to a task we just disqualified.
+    """
+    for nop in (0.0, 0.5):
+        await run_gate(
+            session,
+            gated_task,
+            ladder(nop=nop),
+            worker_settings,
+            bundle_storage=bundle_storage,
+            bundle_root=tmp_path / "bundles",
+        )
+
+    gate = await session.get(ValidityGateResult, gated_task.task_id)
+    await session.refresh(gate)
+    assert gate.nop_reward == 0.5
+    assert gate.oracle_reward is None
+    assert gate.oracle_exceptions is None
+    assert gate.outcome is GateOutcome.NOP_POSITIVE
+
+
+async def test_an_unaffordable_oracle_rung_voids_the_gate(
+    session, gated_task, bundle_storage, worker_settings, tmp_path
+) -> None:
+    """Budget is re-checked at the rung that actually spends.
+
+    The ladder's first check was minutes ago and a balance moves. A gate that
+    runs out of money halfway is *void* -- it could not answer -- rather than
+    pending forever with nobody watching for a top-up.
+    """
+    runner = ladder()
+    # Enqueued while the caller could still afford the ladder; the balance goes
+    # to zero before the paid rung is reached, which is the whole point.
+    affordable = make_service(session, runner, worker_settings, storage=bundle_storage)
+    await enqueue_gate_run(
+        session,
+        gated_task,
+        meter=affordable._services.meter,
+        bundle_root=tmp_path / "bundles",
+        submitted_by="dev-contributor",
+        estimated_usd=0.25,
+    )
+    broke = make_service(
+        session,
+        runner,
+        worker_settings,
+        storage=bundle_storage,
+        meter=RefusingMeter(),
+    )
+    await broke.tick()
+    gate = await session.get(ValidityGateResult, gated_task.task_id)
+    await session.refresh(gate)
+
+    assert runner.rungs_run == ["nop"]
+    assert await store.pending_count(session, kinds=[GATE_KIND]) == 0
+    assert gate is not None
+    assert gate.nop_reward == 0.0
+    assert gate.gate_error is GateError.HARNESS_ERROR
+    assert "refused" in (gate.gate_error_detail or "")
+    assert gate.checked_at is not None  # terminal: no rung is still coming
+    assert gate.outcome is GateOutcome.VOID
 
 
 # --------------------------------------------------------------------------
@@ -299,18 +489,18 @@ async def test_a_thrown_rung_is_recorded_by_its_cause(
         "exception_traceback": "",
         "occurred_at": datetime.now(UTC).isoformat(),
     }
-    result = gate_job_result(nop=0.0)
-    result["trial_results"] = [rung_trial("nop", 0.0), thrown]
+    runner = FakeRunner(nop=rung_job_result("nop", 0.0), oracle=job_result([thrown]))
 
     gate = await run_gate(
         session,
         gated_task,
-        FakeRunner(result),
+        runner,
         worker_settings,
         bundle_storage=bundle_storage,
         bundle_root=tmp_path / "bundles",
     )
 
+    assert runner.rungs_run == ["nop", "oracle"]
     assert gate is not None
     assert gate.nop_reward == 0.0
     assert gate.oracle_exceptions == 1
@@ -323,19 +513,17 @@ async def test_a_thrown_rung_is_recorded_by_its_cause(
 async def test_a_rung_that_never_ran_is_not_a_score(
     session, gated_task, bundle_storage, worker_settings, tmp_path
 ) -> None:
-    """Harbor produced one trial out of two: the gate has no oracle answer.
+    """Harbor finished the oracle job and produced no trial at all.
 
     NULL rather than a number, and a `gate_error` rather than silence -- the
     read model would otherwise call this `oracle_below_one`, which is a claim
     about a run that never happened.
     """
-    result = gate_job_result()
-    result["trial_results"] = [rung_trial("nop", 0.0)]
-
+    runner = FakeRunner(nop=rung_job_result("nop", 0.0), oracle=job_result([]))
     gate = await run_gate(
         session,
         gated_task,
-        FakeRunner(result),
+        runner,
         worker_settings,
         bundle_storage=bundle_storage,
         bundle_root=tmp_path / "bundles",
@@ -349,45 +537,20 @@ async def test_a_rung_that_never_ran_is_not_a_score(
     assert gate.outcome is GateOutcome.VOID
 
 
-async def test_a_nop_that_scores_above_zero_is_reported_as_such(
-    session, gated_task, bundle_storage, worker_settings, tmp_path
-) -> None:
-    """The check that actually catches a bad task.
-
-    A task where doing nothing scores is measuring something other than the
-    work, and it is the one gate failure a contributor can fix by editing the
-    verifier rather than the harness.
-    """
-    gate = await run_gate(
-        session,
-        gated_task,
-        FakeRunner(gate_job_result(nop=0.5, oracle=1.0)),
-        worker_settings,
-        bundle_storage=bundle_storage,
-        bundle_root=tmp_path / "bundles",
-    )
-
-    assert gate is not None
-    assert gate.nop_reward == 0.5
-    assert gate.nop_exceptions == 0
-    assert gate.gate_error is None
-    assert gate.outcome is GateOutcome.NOP_POSITIVE
-
-
 async def test_gate_trials_land_in_trials_and_are_attributed(
     session, gated_task, bundle_storage, worker_settings, tmp_path
 ) -> None:
-    """A gate run is two metered trials, and they are recorded as such.
+    """A gate run is metered work, and it is recorded as such.
 
-    Not recording them would make `trials` mean "trials a lab paid for" and
-    leave the gate's own spend invisible to §5.5 cost attribution -- and it
-    would need a second ingest path, which is the thing this codebase spends
-    most of its comments avoiding.
+    Not recording it would make `trials` mean "trials a lab paid for" and leave
+    the gate's own spend invisible to §5.5 cost attribution -- and it would need
+    a second ingest path, which is the thing this codebase spends most of its
+    comments avoiding.
     """
     await run_gate(
         session,
         gated_task,
-        FakeRunner(gate_job_result()),
+        ladder(),
         worker_settings,
         bundle_storage=bundle_storage,
         bundle_root=tmp_path / "bundles",
@@ -399,23 +562,79 @@ async def test_gate_trials_land_in_trials_and_are_attributed(
     assert list(agents) == ["nop", "oracle"]
 
 
+async def test_a_pre_ladder_row_still_reads_both_rungs(
+    session, gated_task, bundle_storage, worker_settings, tmp_path
+) -> None:
+    """`validity_gate_runs.rung` is NULL on runs recorded before the ladder.
+
+    Those jobs carried both agents, so the writer has to read them the way they
+    were written rather than guessing a rung. Nullable-means-something, the same
+    way 012 treats `contract_ok`.
+    """
+    from ge_api.services.gate import record_gate_result
+
+    runner = FakeRunner(nop=gate_job_result())
+    service = make_service(session, runner, worker_settings, storage=bundle_storage)
+    job = await enqueue_gate_run(
+        session,
+        gated_task,
+        meter=service._services.meter,
+        bundle_root=tmp_path / "bundles",
+        submitted_by="dev-contributor",
+        estimated_usd=0.25,
+    )
+    run = await session.get(ValidityGateRun, job.job_id)
+    run.rung = None  # as a pre-ladder row was stored
+    await session.flush()
+
+    await service.tick()
+    await record_gate_result(session, job.job_id, run_status=RunStatus.SUCCEEDED)
+
+    gate = await session.get(ValidityGateResult, gated_task.task_id)
+    await session.refresh(gate)
+    assert gate.nop_reward == 0.0
+    assert gate.oracle_reward == 1.0
+
+
 # --------------------------------------------------------------------------
 # enqueue, routing, and refusal
 # --------------------------------------------------------------------------
 
 
-async def test_the_gate_job_carries_both_rungs_in_one_config() -> None:
-    """One job, two agents. The alternative is two queue rows and a parent.
+async def test_a_gate_job_names_exactly_one_agent() -> None:
+    """One rung per job. The alternative spends the paid rung concurrently.
 
-    Harbor fans out across `agents` natively, so expressing the gate as one
-    `JobConfig` keeps scheduling on Harbor's side of the seam (D11) and keeps
-    the durable queue modelling exactly what it models today: one submission,
-    one handle, one `collect()`.
+    Harbor fans out across `agents` natively and the first cut of this ticket
+    used that, which is correct and wasteful: the free rung's whole value is
+    that it can disqualify a task before anything billable starts.
     """
-    config = gate_job_config("/bundles/sha256-abc")
-    assert [agent["name"] for agent in config["agents"]] == ["nop", "oracle"]
-    assert config["tasks"] == [{"path": "/bundles/sha256-abc"}]
-    assert config["n_attempts"] == 1
+    for rung in GateRung:
+        config = gate_job_config("/bundles/sha256-abc", rung)
+        assert [agent["name"] for agent in config["agents"]] == [rung.value]
+        assert config["tasks"] == [{"path": "/bundles/sha256-abc"}]
+        assert config["n_attempts"] == 1
+
+
+async def test_a_gate_run_starts_on_the_free_rung(
+    session, gated_task, bundle_storage, worker_settings, tmp_path
+) -> None:
+    """Asking for "a gate run" means asking for the ladder, and it starts free.
+
+    The oracle rung is queued by the recorder once nop comes back clean, never
+    by a caller reaching past the ladder into the paid rung.
+    """
+    service = make_service(session, ladder(), worker_settings, storage=bundle_storage)
+    job = await enqueue_gate_run(
+        session,
+        gated_task,
+        meter=service._services.meter,
+        bundle_root=tmp_path / "bundles",
+        submitted_by="dev-contributor",
+        estimated_usd=0.25,
+    )
+    run = await session.get(ValidityGateRun, job.job_id)
+    assert run.rung is GateRung.NOP
+    assert job.harbor_job_config["agents"] == [{"name": "nop"}]
 
 
 async def test_gate_runs_are_refused_over_budget(
@@ -423,9 +642,9 @@ async def test_gate_runs_are_refused_over_budget(
 ) -> None:
     """The pre-flight check is real, not ceremonial.
 
-    A gate is metered work like any other job, and refusing before the runner
-    is touched is the only point at which spend can still be stopped (SPEC 5.5,
-    8.7 item 4).
+    Checked against the whole ladder's estimate, not this rung's: starting a
+    ladder the caller cannot afford to finish buys a half-gated task and a
+    refusal later, when nobody is watching (SPEC 5.5, 8.7 item 4).
     """
     with pytest.raises(SpendRefused):
         await enqueue_gate_run(
@@ -449,9 +668,7 @@ async def test_a_gate_job_is_claimable_by_kind(
     that is the whole point of splitting pools, and it is what makes a second
     pool a deployment decision rather than a code change.
     """
-    service = make_service(
-        session, FakeRunner(gate_job_result()), worker_settings, storage=bundle_storage
-    )
+    service = make_service(session, ladder(), worker_settings, storage=bundle_storage)
     await enqueue_gate_run(
         session,
         gated_task,
@@ -466,7 +683,7 @@ async def test_a_gate_job_is_claimable_by_kind(
     assert claimed is not None and claimed.kind == GATE_KIND
 
 
-async def test_a_regated_task_keeps_one_row_across_two_jobs(
+async def test_a_regated_task_keeps_one_row_across_two_ladders(
     session, gated_task, bundle_storage, worker_settings, tmp_path
 ) -> None:
     """Idempotent per task, not per job.
@@ -480,7 +697,7 @@ async def test_a_regated_task_keeps_one_row_across_two_jobs(
         await run_gate(
             session,
             gated_task,
-            FakeRunner(gate_job_result(nop=nop)),
+            ladder(nop=nop),
             worker_settings,
             bundle_storage=bundle_storage,
             bundle_root=tmp_path / "bundles",
@@ -495,11 +712,12 @@ async def test_a_regated_task_keeps_one_row_across_two_jobs(
     gate = await session.get(ValidityGateResult, gated_task.task_id)
     await session.refresh(gate)
     assert gate.nop_reward == 0.0
+    assert gate.oracle_reward == 1.0
 
-    runs = (
-        await session.execute(sa.select(sa.func.count()).select_from(ValidityGateRun))
-    ).scalar_one()
-    assert runs == 2  # two attempts, one verdict
+    # Three jobs, one verdict: a failed ladder (nop only) then a clean one
+    # (nop + oracle). The count is the audit trail §5.5 wants.
+    rungs = (await session.execute(sa.select(ValidityGateRun.rung))).scalars().all()
+    assert sorted(r.value for r in rungs) == ["nop", "nop", "oracle"]
 
 
 async def test_a_result_is_refused_when_the_digest_moved(
@@ -514,9 +732,7 @@ async def test_a_result_is_refused_when_the_digest_moved(
     """
     from ge_api.services.gate import record_gate_result
 
-    service = make_service(
-        session, FakeRunner(gate_job_result()), worker_settings, storage=bundle_storage
-    )
+    service = make_service(session, ladder(), worker_settings, storage=bundle_storage)
     job = await enqueue_gate_run(
         session,
         gated_task,
@@ -561,7 +777,7 @@ async def test_the_bundle_is_materialised_before_harbor_is_launched(
     than a format -- so the reader has to cope with a store holding a mix.
     """
     bundle_root = tmp_path / "bundles"
-    runner = FakeRunner(gate_job_result())
+    runner = ladder()
     service = make_service(session, runner, worker_settings, storage=bundle_storage)
     await enqueue_gate_run(
         session,
@@ -590,6 +806,27 @@ async def test_a_layered_bundle_materialises_too(bundle_storage, tmp_path) -> No
     # bytes, so there is nothing to re-check.
     again = await materialise_bundle(bundle_storage, stored.digest, tmp_path / "out")
     assert again == root
+
+
+async def _repoll_rung(session, runner, worker_settings, bundle_storage, rung):
+    """Re-drive one rung's job through `poll`, lease and all.
+
+    Selected by rung rather than by `submitted_at`: both jobs of a ladder are
+    written inside one transaction, and Postgres `now()` is transaction start,
+    so the two timestamps are identical and "the latest job" is a coin flip.
+    """
+    from uuid import uuid4
+
+    job = await session.scalar(
+        sa.select(JobSubmission)
+        .join(ValidityGateRun, ValidityGateRun.job_id == JobSubmission.job_id)
+        .where(ValidityGateRun.rung == rung)
+    )
+    job.status = RunStatus.RUNNING
+    job.lease_token = uuid4()
+    await session.flush()
+    service = make_service(session, runner, worker_settings, storage=bundle_storage)
+    await service.poll(session, job)
 
 
 def _snapshot(gate: ValidityGateResult) -> tuple:
