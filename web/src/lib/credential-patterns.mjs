@@ -138,23 +138,24 @@ export function redactSecrets(text, exactSecrets = []) {
  * can see. Object keys and numbers are deliberately never rewritten.
  */
 export function redactArtifact(value, exactSecrets = [], key = null) {
+  const keyedContext = key !== null && SENSITIVE_KEYS.has(key);
   if (typeof value === "string") {
-    const redacted = redactSecrets(value, exactSecrets);
-    if (redacted !== value) return redacted;
-    return key !== null && SENSITIVE_KEYS.has(key) && value.length >= MIN_EXACT_SECRET_LENGTH
-      ? "«redacted:keyed-secret»"
-      : value;
+    // The key is stronger evidence than any substring pattern. Returning a
+    // partial shape-redacted string here could retain the opaque renewable
+    // portion of the same credential.
+    if (keyedContext) return "«redacted:keyed-secret»";
+    return redactSecrets(value, exactSecrets);
   }
   if (Array.isArray(value)) {
     if (parsedExactSecret(value, exactSecrets)) return "«redacted:exact-secret»";
-    return value.map((item) => redactArtifact(item, exactSecrets));
+    return value.map((item) => redactArtifact(item, exactSecrets, key));
   }
   if (value !== null && typeof value === "object") {
     if (parsedExactSecret(value, exactSecrets)) return "«redacted:exact-secret»";
     return Object.fromEntries(
       Object.entries(value).map(([childKey, child]) => [
         childKey,
-        redactArtifact(child, exactSecrets, childKey),
+        redactArtifact(child, exactSecrets, keyedContext ? key : childKey),
       ]),
     );
   }

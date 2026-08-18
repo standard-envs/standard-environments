@@ -5,6 +5,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -42,7 +43,7 @@ function writeTarOctal(header, offset, length, value) {
 
 function tarArchive(entries) {
   const parts = [];
-  for (const { name, content = "", declaredSize = null } of entries) {
+  for (const { name, content = "", declaredSize = null, type = 0x30 } of entries) {
     const body = Buffer.from(content);
     const header = Buffer.alloc(512);
     header.write(name, 0, 100, "utf8");
@@ -52,7 +53,7 @@ function tarArchive(entries) {
     writeTarOctal(header, 124, 12, declaredSize ?? body.length);
     writeTarOctal(header, 136, 12, 0);
     header.fill(0x20, 148, 156);
-    header[156] = 0x30;
+    header[156] = type;
     header.write("ustar\0", 257, 6, "ascii");
     header.write("00", 263, 2, "ascii");
     const checksum = header.reduce((sum, byte) => sum + byte, 0);
@@ -97,7 +98,19 @@ function writeTrial(jobDir) {
             },
           ],
           extra: {
-            nested: { tokens: { refresh_token: REFRESH, account_id: ACCOUNT } },
+            nested: {
+              tokens: {
+                refresh_token: REFRESH,
+                account_id: ACCOUNT,
+                client_secret: `renewable-prefix::${JWT}`,
+              },
+              token_containers: {
+                refresh_token: [
+                  "opaque-array-refresh",
+                  { value: "opaque-nested-refresh", retry_count: 101 },
+                ],
+              },
+            },
             score: 1.01,
           },
         },
@@ -134,6 +147,9 @@ describe("trial extraction credential boundary", () => {
     expect(bytes).not.toContain(REFRESH);
     expect(bytes).not.toContain(ACCOUNT);
     expect(bytes).not.toContain(authJson);
+    expect(bytes).not.toContain("renewable-prefix");
+    expect(bytes).not.toContain("opaque-array-refresh");
+    expect(bytes).not.toContain("opaque-nested-refresh");
     expect(bytes).toContain("redacted:jwt");
     expect(bytes).toContain("redacted:keyed-secret");
 
@@ -141,6 +157,10 @@ describe("trial extraction credential boundary", () => {
     const step = stored.trajectory.steps[0];
     expect(step.tool_calls[0].arguments.retry_count).toBe(101);
     expect(step.extra.score).toBe(1.01);
+    expect(step.extra.nested.token_containers.refresh_token).toEqual([
+      "«redacted:keyed-secret»",
+      { value: "«redacted:keyed-secret»", retry_count: 101 },
+    ]);
     expect(stored.reward.reward).toBe(1.0);
   });
 
@@ -184,6 +204,22 @@ describe("trial extraction credential boundary", () => {
     expect(
       redactArtifact({ account_id: 101, refresh_token: 1, nested: { score: 1.01 } }),
     ).toEqual({ account_id: 101, refresh_token: 1, nested: { score: 1.01 } });
+  });
+
+  it("lets sensitive key context dominate partial hits and propagate through containers", () => {
+    const partial = `renewable-prefix::${JWT}`;
+    expect(
+      redactArtifact({
+        refresh_token: partial,
+        account_id: ["opaque-account", { nested: "opaque-nested", sequence: 101 }],
+      }),
+    ).toEqual({
+      refresh_token: "«redacted:keyed-secret»",
+      account_id: [
+        "«redacted:keyed-secret»",
+        { nested: "«redacted:keyed-secret»", sequence: 101 },
+      ],
+    });
   });
 
   it("inventories exact and shape matches and remediates only into a new tree", () => {
@@ -316,11 +352,42 @@ describe("trial extraction credential boundary", () => {
     expect(report).toMatchObject({ cleanFiles: 0, affectedFiles: 0, unknownFiles: 5 });
     for (const file of report.files) {
       expect(file).toMatchObject({
-        kind: "archive-unknown",
         status: "unknown",
         affected: null,
       });
     }
+    expect(report.files.map((file) => file.kind)).toEqual([
+      "tar-gzip",
+      "tar-gzip",
+      "archive-unknown",
+      "archive-unknown",
+      "archive-unknown",
+    ]);
+  });
+
+  it("preserves an early exact match when a later tar member forces unknown", () => {
+    const root = mkdtempSync(join(tmpdir(), "ge-audit-archive-partial-"));
+    const source = join(root, "apex_final.tar.gz");
+    const opaque = "opaque_archive_secret_4f72c9a8";
+    writeFileSync(
+      source,
+      gzipSync(
+        tarArchive([
+          { name: "first.json", content: JSON.stringify({ leaked: opaque }) },
+          { name: "unsupported-link", type: 0x32 },
+        ]),
+      ),
+    );
+
+    const report = auditArtifactPaths([source], { exactSecrets: [opaque] });
+
+    expect(report).toMatchObject({ affectedFiles: 1, unknownFiles: 1 });
+    expect(report.files[0]).toMatchObject({
+      status: "unknown",
+      inspectionComplete: false,
+      exactMatch: true,
+      affected: true,
+    });
   });
 
   it("refuses to overwrite a prior remediation copy", () => {
@@ -439,5 +506,40 @@ describe("trial extraction credential boundary", () => {
     expect(readFileSync(original, "utf8")).toBe(before);
     expect(existsSync(join(source, "copy"))).toBe(false);
     expect(existsSync(join(alias, "copy"))).toBe(false);
+  });
+
+  it("removes its staging tree when a remediation write fails mid-copy", () => {
+    const root = mkdtempSync(join(tmpdir(), "ge-audit-atomic-copy-"));
+    const firstParent = join(root, "first");
+    const secondParent = join(root, "second");
+    const firstRoot = join(firstParent, "collision");
+    const secondRoot = join(secondParent, "collision");
+    const secondFile = join(secondRoot, "nested.json");
+    const destination = join(root, "scrubbed-copy");
+    mkdirSync(firstParent);
+    mkdirSync(secondRoot, { recursive: true });
+    writeFileSync(firstRoot, JSON.stringify({ score: 1.01 }));
+    writeFileSync(secondFile, JSON.stringify({ score: 0.99 }));
+    const firstBefore = readFileSync(firstRoot);
+    const secondBefore = readFileSync(secondFile);
+
+    // The first root maps to <stage>/collision as a file. The second needs
+    // <stage>/collision as a directory, forcing a failure after the first
+    // write and exercising rollback rather than a preflight refusal.
+    expect(() => auditArtifactPaths([firstRoot, secondRoot], { copyTo: destination })).toThrow();
+
+    expect(existsSync(destination)).toBe(false);
+    expect(readFileSync(firstRoot)).toEqual(firstBefore);
+    expect(readFileSync(secondFile)).toEqual(secondBefore);
+    expect(readdirSync(root).some((name) => name.startsWith(".ge-remediation-"))).toBe(false);
+
+    const cli = spawnSync(
+      process.execPath,
+      [AUDIT_SCRIPT, "--copy-to", destination, firstRoot, secondRoot],
+      { encoding: "utf8" },
+    );
+    expect(cli.status).toBe(2);
+    expect(existsSync(destination)).toBe(false);
+    expect(readdirSync(root).some((name) => name.startsWith(".ge-remediation-"))).toBe(false);
   });
 });

@@ -598,4 +598,7 @@ def test_structured_key_redaction_replaces_strings_but_not_numbers() -> None:
     assert scrub_keyed_value("account_id", "acct_884412_not_a_real_one") == (
         "[redacted:keyed-account-id]"
     )
+    assert scrub_keyed_value("refresh_token", "short") == (
+        "[redacted:keyed-refresh-token]"
+    )
     assert scrub_keyed_value("score", "1.01") == "1.01"

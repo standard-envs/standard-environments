@@ -21,9 +21,12 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   readdirSync,
   realpathSync,
+  renameSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
@@ -188,50 +191,57 @@ function inspectTar(bytes, exactSecrets) {
   let entries = 0;
   let exactMatch = false;
   let shapeOrKeyMatch = false;
-  while (cursor + 512 <= bytes.length) {
-    const header = bytes.subarray(cursor, cursor + 512);
-    if (header.every((byte) => byte === 0)) {
-      if (bytes.subarray(cursor).some((byte) => byte !== 0)) {
-        throw new Error("non-zero bytes after tar terminator");
+  try {
+    while (cursor + 512 <= bytes.length) {
+      const header = bytes.subarray(cursor, cursor + 512);
+      if (header.every((byte) => byte === 0)) {
+        if (bytes.subarray(cursor).some((byte) => byte !== 0)) {
+          throw new Error("non-zero bytes after tar terminator");
+        }
+        return { exactMatch, shapeOrKeyMatch, inspectionComplete: true };
       }
-      return { exactMatch, shapeOrKeyMatch };
-    }
-    entries += 1;
-    if (entries > MAX_ARCHIVE_ENTRIES) throw new Error("archive entry limit exceeded");
+      entries += 1;
+      if (entries > MAX_ARCHIVE_ENTRIES) throw new Error("archive entry limit exceeded");
 
-    const recordedChecksum = tarOctal(header, 148, 8);
-    let computedChecksum = 0;
-    for (let index = 0; index < 512; index += 1) {
-      computedChecksum += index >= 148 && index < 156 ? 0x20 : header[index];
-    }
-    if (recordedChecksum !== computedChecksum) throw new Error("invalid tar checksum");
+      const recordedChecksum = tarOctal(header, 148, 8);
+      let computedChecksum = 0;
+      for (let index = 0; index < 512; index += 1) {
+        computedChecksum += index >= 148 && index < 156 ? 0x20 : header[index];
+      }
+      if (recordedChecksum !== computedChecksum) throw new Error("invalid tar checksum");
 
-    const name = tarString(header, 0, 100);
-    const prefix = tarString(header, 345, 155);
-    const memberName = prefix === "" ? name : `${prefix}/${name}`;
-    safeArchiveName(memberName);
-    exactMatch ||= containsExactSecret(memberName, exactSecrets);
-    shapeOrKeyMatch ||= redactSecrets(memberName) !== memberName;
+      const name = tarString(header, 0, 100);
+      const prefix = tarString(header, 345, 155);
+      const memberName = prefix === "" ? name : `${prefix}/${name}`;
+      safeArchiveName(memberName);
+      exactMatch ||= containsExactSecret(memberName, exactSecrets);
+      shapeOrKeyMatch ||= redactSecrets(memberName) !== memberName;
 
-    const size = tarOctal(header, 124, 12);
-    if (size > MAX_ARCHIVE_MEMBER_BYTES) throw new Error("archive member limit exceeded");
-    const dataStart = cursor + 512;
-    const dataEnd = dataStart + size;
-    if (dataEnd > bytes.length) throw new Error("truncated tar member");
-    const type = header[156];
-    if (type === 0 || type === 0x30) {
-      const inspected = inspectBytes(bytes.subarray(dataStart, dataEnd), exactSecrets);
-      if (inspected.status === "unknown") throw new Error("unsupported binary tar member");
-      exactMatch ||= inspected.exactMatch;
-      shapeOrKeyMatch ||= inspected.shapeOrKeyMatch;
-    } else if (type !== 0x35) {
-      // Links and extension records can redirect or rename later members. A
-      // parser that does not fully implement them must fail closed.
-      throw new Error("unsupported tar member type");
+      const size = tarOctal(header, 124, 12);
+      if (size > MAX_ARCHIVE_MEMBER_BYTES) throw new Error("archive member limit exceeded");
+      const dataStart = cursor + 512;
+      const dataEnd = dataStart + size;
+      if (dataEnd > bytes.length) throw new Error("truncated tar member");
+      const type = header[156];
+      if (type === 0 || type === 0x30) {
+        const inspected = inspectBytes(bytes.subarray(dataStart, dataEnd), exactSecrets);
+        exactMatch ||= inspected.exactMatch;
+        shapeOrKeyMatch ||= inspected.shapeOrKeyMatch;
+        if (!inspected.inspectionComplete) throw new Error("unsupported binary tar member");
+      } else if (type !== 0x35) {
+        // Links and extension records can redirect or rename later members. A
+        // parser that does not fully implement them must fail closed.
+        throw new Error("unsupported tar member type");
+      }
+      cursor = dataStart + Math.ceil(size / 512) * 512;
     }
-    cursor = dataStart + Math.ceil(size / 512) * 512;
+    throw new Error("tar archive has no complete terminator");
+  } catch {
+    // An incomplete scan is still allowed to prove a positive. Preserve all
+    // matches accumulated before the member that forced fail-closed unknown;
+    // dropping them would suppress the credential-rotation trigger.
+    return { exactMatch, shapeOrKeyMatch, inspectionComplete: false };
   }
-  throw new Error("tar archive has no complete terminator");
 }
 
 function inspectArchive(path, bytes, exactSecrets) {
@@ -261,12 +271,12 @@ function inspectArchive(path, bytes, exactSecrets) {
     }
     const tar = path.toLowerCase().endsWith(".tar.gz") || path.toLowerCase().endsWith(".tgz");
     const inspected = tar ? inspectTar(unpacked, exactSecrets) : inspectBytes(unpacked, exactSecrets);
-    if (!tar && inspected.status === "unknown") throw new Error("unsupported gzip payload");
     return result({
       binary: true,
       kind: tar ? "tar-gzip" : "gzip",
       exactMatch: headerExact || inspected.exactMatch,
       shapeOrKeyMatch: headerShape || inspected.shapeOrKeyMatch,
+      complete: inspected.inspectionComplete,
       remediated: null,
     });
   } catch {
@@ -407,11 +417,25 @@ export function auditArtifactPaths(paths, { exactSecrets = [], copyTo = null } =
         throw new Error("two source roots map to the same remediation destination");
       }
     }
-    mkdirSync(destination, { recursive: false });
-    for (const { entry, target } of planned) {
-      mkdirSync(dirname(target), { recursive: true });
-      writeFileSync(target, entry.remediated);
-      chmodSync(target, statSync(entry.path).mode & 0o777);
+    let staging = null;
+    try {
+      // Build beside the destination and publish with one same-filesystem
+      // rename. A write/chmod failure can leave only this private staging tree,
+      // never a destination that looks like a complete remediation copy.
+      staging = mkdtempSync(join(dirname(destination), ".ge-remediation-"));
+      for (const { entry, target } of planned) {
+        const stagedTarget = join(staging, relative(destination, target));
+        mkdirSync(dirname(stagedTarget), { recursive: true });
+        writeFileSync(stagedTarget, entry.remediated);
+        chmodSync(stagedTarget, statSync(entry.path).mode & 0o777);
+      }
+      if (existsSync(destination)) {
+        throw new Error("--copy-to destination appeared during remediation; refusing overwrite");
+      }
+      renameSync(staging, destination);
+      staging = null;
+    } finally {
+      if (staging !== null) rmSync(staging, { recursive: true, force: true });
     }
   }
 

@@ -66,8 +66,8 @@ from ge_api.db.tables import (
     TrialReward,
 )
 from ge_core.models.market import CredentialSource
+from ge_core.scrubber import is_sensitive_key, scrub_keyed_value
 from ge_core.scrubber import scrub as shape_scrub
-from ge_core.scrubber import scrub_keyed_value
 
 logger = logging.getLogger(__name__)
 
@@ -103,18 +103,24 @@ def _scrubbed(
             marker = scrub_composite(value)
             if marker is not None:
                 return marker
+    keyed_context = containing_key is not None and is_sensitive_key(containing_key)
     if isinstance(value, str):
-        masked = scrub(value)
-        if masked != value or containing_key is None:
-            return masked
         # A structured payload separates the key from its value, while the
-        # keyed regex intentionally matches JSON syntax. Apply the same rule
-        # directly to this leaf without rewriting the actual object key.
-        return scrub_keyed_value(containing_key, value)
+        # keyed regex intentionally matches JSON syntax. Key context dominates
+        # a partial shape hit: masking only a JWT substring could leave the
+        # opaque, renewable prefix of the same credential behind.
+        if keyed_context:
+            return scrub_keyed_value(containing_key, value)
+        return scrub(value)
     if isinstance(value, dict):
-        return {k: _scrubbed(v, scrub, containing_key=k) for k, v in value.items()}
+        return {
+            k: _scrubbed(
+                v, scrub, containing_key=containing_key if keyed_context else k
+            )
+            for k, v in value.items()
+        }
     if isinstance(value, list):
-        return [_scrubbed(v, scrub) for v in value]
+        return [_scrubbed(v, scrub, containing_key=containing_key) for v in value]
     return value
 
 

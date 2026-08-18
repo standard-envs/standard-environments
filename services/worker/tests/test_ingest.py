@@ -132,6 +132,13 @@ async def test_structured_auth_material_is_scrubbed_before_the_jsonb_write(
         "score": 1.01,
         "double_encoded": json.dumps(json.dumps(auth_blob)),
         "shell_escaped": f"shell --auth '{shell_escaped}'",
+        "partial_shape": {"refresh_token": f"renewable-prefix::{jwt}"},
+        "container": {
+            "account_id": [
+                "opaque-array-account",
+                {"value": "opaque-nested-account", "attempt": 101},
+            ]
+        },
     }
 
     await ingest_trial_result(session, payload)
@@ -141,8 +148,18 @@ async def test_structured_auth_material_is_scrubbed_before_the_jsonb_write(
     assert "SflKxwRJSMeK" not in stored
     assert "rt_live_9f8e" not in stored
     assert "acct_884412" not in stored
+    assert "renewable-prefix" not in stored
+    assert "opaque-array-account" not in stored
+    assert "opaque-nested-account" not in stored
     assert trial.harbor_payload["debug"]["attempt"] == 101
     assert trial.harbor_payload["debug"]["score"] == pytest.approx(1.01)
+    assert trial.harbor_payload["debug"]["partial_shape"]["refresh_token"] == (
+        "[redacted:keyed-refresh-token]"
+    )
+    assert trial.harbor_payload["debug"]["container"]["account_id"] == [
+        "[redacted:keyed-account-id]",
+        {"value": "[redacted:keyed-account-id]", "attempt": 101},
+    ]
 
 
 async def test_rewards_are_flattened_into_queryable_rows(session, users) -> None:

@@ -48,6 +48,7 @@ __all__ = [
     "fingerprint",
     "has_credential_shape",
     "hint",
+    "is_sensitive_key",
     "scrub_keyed_value",
     "scrub",
     "shape_label",
@@ -264,9 +265,14 @@ def scrub_keyed_value(key: str, value: str) -> str:
     substring replacement: it replaces the whole leaf, which is why it is safe
     for a value that would be dangerous as a global search term.
     """
-    if key in _SECRET_KEYS and len(value) >= MIN_CREDENTIAL_LENGTH:
+    if is_sensitive_key(key):
         return f"[redacted:keyed-{key.replace('_', '-')}]"
     return value
+
+
+def is_sensitive_key(key: str) -> bool:
+    """Whether a structured value is credential material by field name."""
+    return key in _SECRET_KEYS
 
 
 def _encoded_secret_forms(secret: str, *, max_length: int) -> tuple[str, ...]:
