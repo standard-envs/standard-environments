@@ -34,7 +34,7 @@ Order is dependency order. `003` is closed by the manifest refresh above.
 | 003 | reconcile drifted corpus | DONE (Wave 0) |
 | 004 | trust manifest, spot-check sample | DONE |
 | 005 | **layers** — per-file CAS, shared bytes once | DONE (480 -> 11.32 GB, 15.0x; 100 tasks hit the 5.31 GB floor exactly) |
-| 006 | full corpus ingest (480 rows) | TODO |
+| 006 | full corpus ingest (480 rows) + complete package | DONE (480 rows, 0 failed, 158.7s; package 11.33 GB / 181.47 GB logical, 16.0x; `world/` cost **0 bytes**) |
 | 007 | task visibility | DONE (private by default; predicate + trigger; 33 tests) |
 | 008 | fork lineage | DONE (folded into 007's migration `007a1b2c3d4e`) |
 | 009 | void is not zero | DONE (exceptions + `gate_error` taxonomy, 6-value read model; 591 tests) |
@@ -69,6 +69,17 @@ between rounds.
   chain is `e7a2c8b41f36 -> 009 -> 007 -> 012`, rebased in place as each
   landed. Whoever adds the next migration chains onto the current head rather
   than the pre-wave one.
+
+- **Harbor conformance does not run on CI (found in 006, owner: 002).**
+  `pytest.importorskip("harbor")` cannot detect the real Harbor's absence:
+  `harbor-rewardkit` contributes `harbor.cli` and `harbor.leaderboard` to the
+  same namespace package, so the import succeeds and the skip never fires. The
+  four conformance tests then fail on `from harbor.publisher...`. Harbor is an
+  optional extra (`ge-core[harbor]`) and CI runs `uv sync --all-packages`,
+  which does not install it. 006 changed the guard to
+  `importorskip("harbor.publisher.packager")` so absence skips as designed, and
+  reinstalled `harbor==0.21.0` locally so they run (28 passed). Skipping is the
+  honest failure mode, not a fix -- whether CI installs the extra is 002's call.
 
 - **D3 resolved.** Archive format v2 adopted; existing `archive_digest` values
   are re-derivable. R26 deletes those rows anyway.

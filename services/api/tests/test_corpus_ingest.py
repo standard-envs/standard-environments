@@ -32,7 +32,10 @@ says so, not a route.
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import tomllib
+from collections.abc import Callable
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -87,6 +90,7 @@ def write_dataset(
     *,
     corrupt: set[str] | None = None,
     image: str = "apex-agents-env:0.2.0",
+    prepare: Callable[[Path], None] | None = None,
 ) -> Path:
     """A Harbor dataset directory: `dataset.toml` plus one dir per task.
 
@@ -94,6 +98,12 @@ def write_dataset(
     does, so a test that expects a match is testing agreement rather than a
     string it just wrote. `corrupt` names tasks whose manifest digest is
     deliberately wrong, which is the only way to exercise the mismatch branch.
+
+    `prepare` runs against each task directory *before* its digest is computed,
+    which is the only correct place to add content to a bundle: adding it
+    afterwards would leave the manifest describing a tree that no longer exists,
+    and the run would refuse the task for drift rather than testing what the
+    test is about.
     """
     corrupt = corrupt or set()
     root.mkdir(parents=True, exist_ok=True)
@@ -107,6 +117,8 @@ def write_dataset(
         toml_path.write_text(
             toml_path.read_text().replace("[environment]\ncpus = 1", declared)
         )
+        if prepare is not None:
+            prepare(task_dir)
         digest = harbor_content_digest(task_dir)
         if name in corrupt:
             digest = "sha256:" + "0" * 64
@@ -873,7 +885,44 @@ def write_build_context(root: Path) -> Path:
     (root / "environment" / "agent" / "Dockerfile").write_text("FROM ubuntu:24.04\n")
     (root / "environment" / "grader" / "Dockerfile").write_text("FROM python:3.12\n")
     (root / "build.sh").write_text("#!/usr/bin/env bash\necho build\n")
+    (root / "unpack-world.sh").write_text("#!/usr/bin/env bash\necho unpack\n")
+    (root / "serve-source.sh").write_text("#!/usr/bin/env bash\necho serve\n")
     return root
+
+
+#: Big enough that a byte count cannot be confused with rounding, small enough
+#: that the suite stays fast.
+WORLD_PAYLOAD = b"world state\n" * 4096
+
+
+def write_world(root: Path) -> Callable[[Path], None]:
+    """Build `world/` under *root*; return a hook that hardlinks it into a task.
+
+    This is the structural fact the amendment turns on, so the fixture
+    reproduces it rather than asserting it in prose: `unpack-world.sh` unpacks a
+    world once, and the generator hardlinks each task's `environment/` out of
+    that tree. Which is why `world/` holds no byte `tasks/` does not already
+    hold, and why storing it is nearly free.
+
+    Falls back to a copy where the filesystem refuses a link, exactly as the
+    storage adapter does. The bytes are identical either way, so the layer store
+    deduplicates them regardless -- the hardlink is how the *corpus* saves disk,
+    not how the *store* saves it.
+    """
+    world = root / "world" / "worlds" / "world_test"
+    (world / "filesystem").mkdir(parents=True, exist_ok=True)
+    shared = world / "filesystem" / "shared.bin"
+    shared.write_bytes(WORLD_PAYLOAD)
+
+    def link_into(task_dir: Path) -> None:
+        target = task_dir / "environment" / "filesystem"
+        target.mkdir(parents=True, exist_ok=True)
+        try:
+            os.link(shared, target / "shared.bin")
+        except OSError:  # pragma: no cover -- filesystem-dependent
+            shutil.copyfile(shared, target / "shared.bin")
+
+    return link_into
 
 
 def fake_resolver(**overrides: ResolvedImage):
@@ -1017,7 +1066,8 @@ async def test_build_context_is_stored_but_image_bytes_are_not(
 
     component = await session.scalar(
         sa.select(RegistryComponent).where(
-            RegistryComponent.kind == ComponentKind.ENVIRONMENT_IMAGE
+            RegistryComponent.kind == ComponentKind.ENVIRONMENT_IMAGE,
+            RegistryComponent.name.endswith("-environment"),
         )
     )
     assert component is not None
@@ -1277,3 +1327,147 @@ async def test_entry_without_a_digest_is_always_recomputed(
     stripped = next(o for o in report.outcomes if o.name.endswith("task29"))
     assert stripped.digest_trusted is False
     assert stripped.computed_digest is not None
+
+
+# ---------------------------------------------------------------------------
+# the package beside the bundles (ticket 006 amendment)
+# ---------------------------------------------------------------------------
+
+
+async def test_the_whole_package_is_stored_not_just_the_bundles(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """480 bundles are a catalogue; the package is what makes them runnable.
+
+    A recipient needs three things the bundles do not carry: the build context
+    that produces the image they all name, the world source that regenerates
+    them and feeds the `apex-import` path, and the scripts that drive both.
+    """
+    monkeypatch.setattr("ge_api.services.ingest.resolve_image", fake_resolver())
+    dataset_root = write_build_context(tmp_path / "corpus")
+    link_world = write_world(dataset_root)
+    root = write_dataset(dataset_root / "tasks", ["alpha", "beta"], prepare=link_world)
+
+    report = await ingest_dataset(session, bundle_storage, ADMIN, root)
+
+    assert {part.name for part in report.parts} == {"environment", "world", "scripts"}
+    # One catalogue row per part, so a recipient can fetch the world without
+    # also pulling the build context.
+    names = set(
+        (
+            await session.scalars(
+                sa.select(RegistryComponent.name).where(
+                    RegistryComponent.kind == ComponentKind.ENVIRONMENT_IMAGE
+                )
+            )
+        ).all()
+    )
+    assert names == {
+        "apex-agents-environment",
+        "apex-agents-world",
+        "apex-agents-scripts",
+    }
+    assert all(part.component_id is not None for part in report.parts)
+
+
+async def test_root_scripts_are_stored_not_merely_noted(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """The gap that mattered most for its size: ~2 KB, previously unrecoverable.
+
+    `build.sh` carries the two `docker build` invocations, the two image tags,
+    and the `.dockerignore` it writes before building. None of it is derivable
+    from `environment/`, and recording that the file *existed* -- which is what
+    we did -- preserves none of it.
+
+    Discovered rather than named, so `unpack-world.sh` and `serve-source.sh`
+    come along without anyone having listed them.
+    """
+    monkeypatch.setattr("ge_api.services.ingest.resolve_image", fake_resolver())
+    dataset_root = write_build_context(tmp_path / "corpus")
+    root = write_dataset(dataset_root / "tasks", ["alpha"])
+
+    report = await ingest_dataset(session, bundle_storage, ADMIN, root)
+
+    scripts = next(part for part in report.parts if part.name == "scripts")
+    assert scripts.file_count == 3
+
+    out = tmp_path / "restored"
+    await bundle_storage.extract_dir(scripts.digest, out)
+    assert sorted(p.name for p in out.iterdir()) == [
+        "build.sh",
+        "serve-source.sh",
+        "unpack-world.sh",
+    ]
+    assert (out / "build.sh").read_text() == "#!/usr/bin/env bash\necho build\n"
+
+
+async def test_storing_the_world_costs_nothing_it_shares_with_the_bundles(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """The measurement the amendment rests on, at fixture scale.
+
+    The audit read `world/` as 11 GB of uningested content. It is not: `du`
+    deduplicates hardlinks only within one invocation, and the generator
+    hardlinks every task's `environment/` out of a world tree. Layers key on
+    content, so once the bundles are stored the world's bytes are already there.
+
+    Asserted as *newly stored bytes*, which is what `put_dir_layered` returns --
+    the world part must report zero while still describing a real file.
+    """
+    monkeypatch.setattr("ge_api.services.ingest.resolve_image", fake_resolver())
+    dataset_root = write_build_context(tmp_path / "corpus")
+    link_world = write_world(dataset_root)
+    root = write_dataset(dataset_root / "tasks", ["alpha", "beta"], prepare=link_world)
+
+    report = await ingest_dataset(session, bundle_storage, ADMIN, root)
+
+    world = next(part for part in report.parts if part.name == "world")
+    assert world.layered is True
+    assert world.file_count == 1
+    # Not "small" -- zero. Every byte arrived inside a bundle first.
+    assert world.bytes_stored == 0
+
+    # And it is genuinely retrievable, not merely accounted for.
+    out = tmp_path / "world-out"
+    await bundle_storage.materialise_dir(world.digest, out)
+    assert (
+        out / "worlds" / "world_test" / "filesystem" / "shared.bin"
+    ).read_bytes() == (WORLD_PAYLOAD)
+
+
+async def test_a_dataset_without_a_package_is_not_an_error(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """A bare `tasks/` directory is a normal handover, not a broken one."""
+    monkeypatch.setattr("ge_api.services.ingest.resolve_image", fake_resolver())
+    root = write_dataset(tmp_path / "bare" / "tasks", ["alpha"])
+
+    report = await ingest_dataset(session, bundle_storage, ADMIN, root)
+
+    assert report.parts == []
+    assert report.build_context_component_id is None
+    assert report.ingested == 1
+
+
+async def test_re_running_reuses_the_package_components(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """Idempotent on digest, like everything else here (ticket 006 acceptance)."""
+    monkeypatch.setattr("ge_api.services.ingest.resolve_image", fake_resolver())
+    dataset_root = write_build_context(tmp_path / "corpus")
+    link_world = write_world(dataset_root)
+    root = write_dataset(dataset_root / "tasks", ["alpha"], prepare=link_world)
+
+    first = await ingest_dataset(session, bundle_storage, ADMIN, root)
+    second = await ingest_dataset(session, bundle_storage, ADMIN, root)
+
+    assert [p.component_id for p in first.parts] == [
+        p.component_id for p in second.parts
+    ]
+    total = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(RegistryComponent)
+        .where(RegistryComponent.kind == ComponentKind.ENVIRONMENT_IMAGE)
+    )
+    assert total == 3

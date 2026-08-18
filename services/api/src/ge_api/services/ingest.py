@@ -89,10 +89,9 @@ Three things close that, and the third is a deliberate refusal:
    hypothetical here -- `apex-agents-env:0.2.0` was rebuilt during this work and
    named different bytes 78 minutes apart, so a package pinned to the tag would
    have silently changed what it meant.
-2. **The build context is stored** -- `environment/` plus `build.sh`, 40 MB --
-   so an image can be rebuilt from source rather than only pulled. That matters
-   more than usual for this corpus, whose images were never pushed anywhere to
-   be pulled from.
+2. **The build context is stored** -- `environment/`, 40 MB -- so an image can
+   be rebuilt from source rather than only pulled. That matters more than usual
+   for this corpus, whose images were never pushed anywhere to be pulled from.
 3. **The image bytes are never ingested into object storage.** 20.6 GB plus
    3.9 GB per version would make the blob store mostly about images rather than
    about task content, and would buy nothing a container registry does not
@@ -103,9 +102,35 @@ An image that cannot be resolved is recorded as unresolved and the import
 continues. A declared image missing from this machine is a fact about the
 package, not a reason to abandon the other 479 tasks.
 
-`world/` is likewise not modelled. It is 11 GB of conversion *input*, expanded
-into each bundle's own `environment/` before packaging, and giving it a table
-would reintroduce exactly the world entity D15 removes.
+---
+
+**The package is what makes the bundles runnable (ticket 006 amendment).**
+
+480 bundles are a catalogue. `_ingest_package` stores the three things that turn
+them back into something a recipient can build and run: `environment/`, `world/`,
+and every regular file at the package root -- `build.sh` and its siblings, whose
+bytes were previously not stored at all, only checked for existence.
+
+Two facts about `world/` are worth stating here because both are easy to get
+backwards, and one of them was:
+
+* **It is not 11 GB of missing content.** `du` deduplicates hardlinks only
+  within a single invocation, so measuring `tasks/` and `world/` separately
+  counts the shared inodes twice; `du -shc tasks world` reports 11 GB total, and
+  an inode census finds **0 of `world/`'s 5,896 inodes absent from `tasks/`**.
+  The generator hardlinks each task's `environment/` out of a world tree, so the
+  layer store already holds every byte. Storing `world/` costs manifest entries,
+  not gigabytes.
+* **It is not how a task gets its world at run time.** Every `task.toml` sets
+  `docker_image` and ships no Dockerfile in `environment/`, which is exactly what
+  makes Harbor upload the bundle's own `environment/` into the container; the
+  `apex-stage` healthcheck then moves it to `/filesystem` and `/.apps_data`
+  before the agent may start. `world/` feeds the *other* path -- `apex-import`
+  fetching `worlds/<id>.zip` over `APEX_SOURCE_URL` -- and the regeneration of
+  the corpus from upstream.
+
+D15 still stands: `world/` gets no table and no entity. It is content addressed
+by a manifest, exactly as a bundle is.
 
 ---
 
@@ -121,6 +146,7 @@ from __future__ import annotations
 
 import json
 import logging
+import shutil
 import time
 import tomllib
 from collections.abc import Callable, Iterable, Sequence
@@ -129,6 +155,7 @@ from datetime import datetime
 from math import ceil
 from pathlib import Path
 from random import Random
+from tempfile import TemporaryDirectory
 from typing import Any
 from uuid import UUID
 
@@ -188,13 +215,20 @@ MISMATCH_ABORT_COUNT = 3
 MISMATCH_ABORT_RATE = 0.10
 MISMATCH_ABORT_MIN_SAMPLE = 10
 
-#: The dataset-root files that build the environment images (SPEC 5.3e). Small
-#: -- 40 MB against a 20.6 GB image -- so the *source* is stored and the output
-#: is not. `world/` is deliberately absent: it is a conversion input, expanded
-#: into each bundle's own `environment/` before packaging, not a runtime entity
-#: (D15).
+#: The dataset-root directory that builds the environment images (SPEC 5.3e).
+#: Small -- 40 MB against a 20.6 GB image -- so the *source* is stored and the
+#: output is not.
 BUILD_CONTEXT_DIR = "environment"
 BUILD_SCRIPT = "build.sh"
+#: The corpus's world source: 33 shared app-state trees under `worlds/` and 141
+#: per-task overlays under `task_files/`. Stored layered (SPEC 12), which is
+#: what makes storing it nearly free -- see `_ingest_package`.
+WORLD_DIR = "world"
+#: Part names, used as the `RegistryComponent.name` suffix and in the report.
+#: Not a taxonomy, just stable labels for three rows that share a kind.
+PART_ENVIRONMENT = "environment"
+PART_WORLD = "world"
+PART_SCRIPTS = "scripts"
 
 #: Log a progress line every N tasks. Frequent enough to show life on a run
 #: measured in tens of minutes, rare enough not to become the output.
@@ -280,6 +314,25 @@ class TaskOutcome:
 
 
 @dataclass(slots=True)
+class StoredPart:
+    """One non-task part of the package: the source a bundle is not enough without.
+
+    `bytes_stored` means different things per part and `layered` says which, on
+    purpose. For an archived part it is the archive's size; for a layered part
+    it is bytes *newly* stored, so a world whose content already arrived inside
+    the 480 bundles reports near zero. One number covering both without saying
+    which would be a true number telling a lie.
+    """
+
+    name: str
+    digest: str
+    bytes_stored: int
+    file_count: int
+    layered: bool
+    component_id: UUID | None = None
+
+
+@dataclass(slots=True)
 class DatasetIngestReport:
     dataset_name: str
     dataset_version: str | None = None
@@ -297,10 +350,16 @@ class DatasetIngestReport:
     #: (SPEC 5.3e). Zero on a re-run, because an existing attribution names the
     #: manifest version that *introduced* the image and is never overwritten.
     images_attributed: int = 0
-    #: The build context component, when the dataset root carried one.
+    #: The build context component, when the dataset root carried one. Kept as
+    #: its own field beside `parts` because `EnvironmentImage` rows point at it
+    #: specifically -- an image is built from the context, not from the world.
     build_context_component_id: UUID | None = None
     build_context_digest: str | None = None
     build_context_bytes: int = 0
+    #: Every non-task part of the package, build context included. What makes
+    #: the difference between a corpus that is catalogued and one that can be
+    #: rebuilt and run.
+    parts: list[StoredPart] = field(default_factory=list)
     #: Harbor's version, read from the manifest's own provenance. Reported
     #: beside the digest match rate because a mismatch has two possible causes
     #: -- our packer is wrong, or the manifest was written by a different
@@ -598,6 +657,14 @@ async def ingest_dataset(
     if images is not None:
         report.images = dict(images.resolutions)
 
+    # After the loop on purpose -- see `_ingest_package_sources`. Stored here,
+    # the world's reported bytes are what it *adds* to a store that already
+    # holds the bundles, rather than a cost the bundles then dedupe against.
+    if not dry_run:
+        await _ingest_package_sources(
+            session, storage, principal, root, dataset, report
+        )
+
     if not dry_run and report.attempted:
         dataset_row = await _upsert_dataset(session, dataset, entries, report)
         report.dataset_id = dataset_row.dataset_id
@@ -758,6 +825,83 @@ def detect_harbor_version(root: Path) -> str | None:
     return result.stdout.strip().splitlines()[0] if result.stdout.strip() else None
 
 
+def package_root(root: Path) -> Path | None:
+    """The directory holding `environment/`, given a dataset or `tasks/` path.
+
+    Pointing the CLI at `tasks/` is the normal invocation and must not silently
+    lose the rest of the package, which sits one level up in the apex layout.
+    """
+    root = Path(root)
+    for candidate in (root, root.parent):
+        if (candidate / BUILD_CONTEXT_DIR).is_dir():
+            return candidate
+    return None
+
+
+def _root_scripts(package: Path) -> list[Path]:
+    """Every regular file directly at the package root.
+
+    Discovered rather than named. In apex these are `build.sh`,
+    `unpack-world.sh`, and `serve-source.sh`, but a fourth script must not need
+    an edit here to be preserved -- a list of filenames is a list that goes
+    stale silently, and the failure mode is a package missing the one step
+    nobody wrote down.
+    """
+    return sorted(p for p in package.iterdir() if p.is_file() and not p.is_symlink())
+
+
+def _count_files(source: Path) -> int:
+    return sum(1 for p in source.rglob("*") if p.is_file() and not p.is_symlink())
+
+
+async def _store_part(
+    storage: ObjectStorage, source: Path, *, layered: bool
+) -> tuple[str, int, int]:
+    """Store one part, returning `(digest, bytes_stored, file_count)`."""
+    stored = (
+        await storage.put_dir_layered(source)
+        if layered
+        else await storage.put_dir(source)
+    )
+    return stored.digest, stored.size_bytes, _count_files(source)
+
+
+async def _upsert_part_component(
+    session: AsyncSession,
+    principal: Principal,
+    *,
+    qualified: str,
+    version: str,
+    part: StoredPart,
+    description: str,
+) -> RegistryComponent:
+    """The catalogue row for one stored part, idempotent on its digest."""
+    existing = await session.scalar(
+        sa.select(RegistryComponent).where(
+            RegistryComponent.kind == ComponentKind.ENVIRONMENT_IMAGE,
+            RegistryComponent.digest == part.digest,
+        )
+    )
+    if existing is not None:
+        part.component_id = existing.component_id
+        return existing
+
+    org, _, name = qualified.partition("/")
+    component = RegistryComponent(
+        kind=ComponentKind.ENVIRONMENT_IMAGE,
+        org=org or qualified,
+        name=f"{name or qualified}-{part.name}",
+        version=version,
+        digest=part.digest,
+        publisher_id=principal.user_id,
+        description=description,
+    )
+    session.add(component)
+    await session.flush()
+    part.component_id = component.component_id
+    return component
+
+
 async def _ingest_build_context(
     session: AsyncSession,
     storage: ObjectStorage,
@@ -766,67 +910,159 @@ async def _ingest_build_context(
     dataset: dict[str, Any],
     report: DatasetIngestReport,
 ) -> RegistryComponent | None:
-    """Store the source that builds the environment images (SPEC 5.3e).
+    """Store `environment/`, the source that builds the images (SPEC 5.3e).
 
-    `environment/` plus `build.sh` is 40 MB against a 20.6 GB image, so the
-    *source* is stored and the output is not. That asymmetry is the whole
-    design: an image can then be rebuilt from what we hold rather than only
-    pulled from a registry that may not have it -- which matters especially
-    here, where the images were never pushed anywhere at all.
+    40 MB against a 20.6 GB image, so the *source* is stored and the output is
+    not: an image can then be rebuilt from what we hold rather than only pulled
+    from a registry that, for this corpus, was never pushed to at all. Archived
+    rather than layered, because a docker build context *is* a tarball.
 
-    `world/` is excluded on purpose. It is 11 GB of conversion *input*, expanded
-    into each bundle's own `environment/` before packaging, and modelling it
-    would reintroduce exactly the world entity D15 removes.
+    Runs **before** the task loop, unlike the rest of the package, because every
+    `EnvironmentImage` row points at the component it returns -- an image is
+    built from the context, and backfilling that link afterwards would leave a
+    window where a row says an image came from nowhere.
 
-    Returns None when the dataset has no build context, which is the ordinary
-    case for a dataset directory containing only `tasks/`.
+    Returns None when the dataset has no package, the ordinary case for a
+    directory containing only `tasks/`.
     """
-    context_dir = Path(root) / BUILD_CONTEXT_DIR
-    if not context_dir.is_dir():
-        # Common: a `tasks/` directory handed over on its own. The build context
-        # sits one level up in the apex layout, so try the parent before giving
-        # up -- pointing the CLI at `tasks/` should not silently lose it.
-        context_dir = Path(root).parent / BUILD_CONTEXT_DIR
-        if not context_dir.is_dir():
-            return None
-    context_root = context_dir.parent
-
-    stored = await storage.put_dir(context_dir)
-    report.build_context_digest = stored.digest
-    report.build_context_bytes = stored.size_bytes
+    package = package_root(root)
+    if package is None:
+        return None
+    source = package / BUILD_CONTEXT_DIR
 
     qualified = str(dataset.get("name") or Path(root).name)
-    org, _, name = qualified.partition("/")
-    version = str(dataset.get("version") or "0")
-
-    existing = await session.scalar(
-        sa.select(RegistryComponent).where(
-            RegistryComponent.kind == ComponentKind.ENVIRONMENT_IMAGE,
-            RegistryComponent.digest == stored.digest,
-        )
+    digest, size, files = await _store_part(storage, source, layered=False)
+    part = StoredPart(
+        name=PART_ENVIRONMENT,
+        digest=digest,
+        bytes_stored=size,
+        file_count=files,
+        layered=False,
     )
-    if existing is not None:
-        report.build_context_component_id = existing.component_id
-        return existing
-
-    has_script = (context_root / BUILD_SCRIPT).is_file()
-    component = RegistryComponent(
-        kind=ComponentKind.ENVIRONMENT_IMAGE,
-        org=org or qualified,
-        name=f"{name or qualified}-environment",
-        version=version,
-        digest=stored.digest,
-        publisher_id=principal.user_id,
+    component = await _upsert_part_component(
+        session,
+        principal,
+        qualified=qualified,
+        version=str(dataset.get("version") or "0"),
+        part=part,
         description=(
-            f"Environment build context for {qualified} "
-            f"({BUILD_CONTEXT_DIR}/ + {BUILD_SCRIPT}); "
-            f"build script {'present' if has_script else 'absent'}"
+            f"Environment image build context for {qualified} "
+            f"({BUILD_CONTEXT_DIR}/): Dockerfiles, runtime shims, and vendored "
+            "MCP servers. The source that produces the images, never the image "
+            "bytes."
         ),
     )
-    session.add(component)
-    await session.flush()
-    report.build_context_component_id = component.component_id
+    report.parts.append(part)
+    report.build_context_digest = part.digest
+    report.build_context_bytes = part.bytes_stored
+    report.build_context_component_id = part.component_id
     return component
+
+
+async def _ingest_package_sources(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    root: Path,
+    dataset: dict[str, Any],
+    report: DatasetIngestReport,
+) -> None:
+    """Store the rest of the package: `world/` and the root scripts.
+
+    Two parts, because 480 bundles are a catalogue rather than something anyone
+    can rebuild:
+
+    * **`world/`** -- the 33 shared world trees and 141 per-task overlays.
+      Layered (SPEC 12, D23), which is what makes storing it nearly free: the
+      generator hardlinks each task's `environment/` out of a world tree, so
+      every one of `world/`'s 5,896 inodes is already inside a bundle. It is
+      not a runtime input for these tasks -- each carries its world in its own
+      `environment/`, which Harbor uploads and `apex-stage` installs -- but it
+      is what regenerates the corpus and what `serve-source.sh` serves to the
+      `apex-import` path.
+    * **The root scripts** -- `build.sh` and its siblings. Previously only the
+      *existence* of `build.sh` was recorded, which is the gap that matters most
+      for its size: the two `docker build` invocations, the two image tags, and
+      the `.dockerignore` the script writes before building are unrecoverable
+      from `environment/` alone.
+
+    Runs **after** the task loop, and that ordering is the measurement. Storing
+    the world first would have it pay for every byte the bundles then dedupe
+    against -- the same total, but it would report the shared content as a cost
+    of `world/` rather than as content the bundles already carry. Stored last,
+    `size_bytes` is the honest marginal cost of adding the world to the package,
+    which on this corpus is the number the whole design question turned on.
+
+    D15 stands: `world/` gets no table and no entity. It is content addressed by
+    a manifest exactly as a bundle is.
+    """
+    package = package_root(root)
+    if package is None:
+        return
+
+    qualified = str(dataset.get("name") or Path(root).name)
+    version = str(dataset.get("version") or "0")
+
+    world = package / WORLD_DIR
+    if world.is_dir():
+        digest, size, files = await _store_part(storage, world, layered=True)
+        part = StoredPart(
+            name=PART_WORLD,
+            digest=digest,
+            bytes_stored=size,
+            file_count=files,
+            layered=True,
+        )
+        await _upsert_part_component(
+            session,
+            principal,
+            qualified=qualified,
+            version=version,
+            part=part,
+            description=(
+                f"World source for {qualified} ({WORLD_DIR}/): shared world "
+                "trees and per-task overlays. Stored layered, so bytes it "
+                "shares with the task bundles are stored once. Regenerates the "
+                "corpus and feeds serve-source.sh and apex-import; tasks "
+                "themselves carry their world inside the bundle."
+            ),
+        )
+        report.parts.append(part)
+
+    scripts = _root_scripts(package)
+    if not scripts:
+        return
+    # Staged into a temp directory because the port stores trees, not loose
+    # files, and one digest per part is what keeps a part addressable.
+    # Kilobytes, so the copy costs nothing worth avoiding.
+    with TemporaryDirectory() as tmp:
+        staged = Path(tmp) / PART_SCRIPTS
+        staged.mkdir()
+        for script in scripts:
+            shutil.copyfile(script, staged / script.name)
+        digest, size, files = await _store_part(storage, staged, layered=False)
+    part = StoredPart(
+        name=PART_SCRIPTS,
+        digest=digest,
+        bytes_stored=size,
+        file_count=files,
+        layered=False,
+    )
+    await _upsert_part_component(
+        session,
+        principal,
+        qualified=qualified,
+        version=version,
+        part=part,
+        description=(
+            f"Package scripts for {qualified}: "
+            + ", ".join(script.name for script in scripts)
+            + ". Archive format v2 normalises mode to 0644, so these "
+            "materialise without the executable bit -- chmod +x after "
+            "extraction. Permissions must not be able to move a digest."
+        ),
+    )
+    report.parts.append(part)
 
 
 class ImageCache:

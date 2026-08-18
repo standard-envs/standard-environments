@@ -179,3 +179,152 @@ What is therefore genuinely absent from what we store is small and real:
   costs nothing at run time; it does mean we are not a bit-exact mirror of mercor's archive.
 - **`world/` still gets no table and no entity.** D15 stands. It is stored content addressed
   by a manifest, exactly as a bundle is.
+
+## Review
+
+**Acceptance met, and the amendment's central prediction was measured rather than argued:
+storing all 11.96 GB of `world/` cost zero bytes.**
+
+### The run
+
+```
+ingesting dataset apex-agents/apex-agents: 480 of 480 tasks
+  480/480  ingested=480 existing=0 failed=0 digests 24/24  11.3 GB  152s
+
+dataset            apex-agents/apex-agents 1.0.0
+manifest tasks     480
+attempted          480
+digests: sample-checked 24/480 (manifest trusted)
+ingested           480
+already indexed    0
+failed             0
+bytes stored       11.30 GB
+elapsed            158.7s
+harbor version     0.21.0
+dataset row        810820b2-...  sha256:14564ee9e700da87e45429e22fed983ce7194257bf5a2c25c0767b27e8d87f9b
+
+package parts (3):
+  environment       10.3 MB    2614 files  (archived)
+  world              0.0 MB    5896 files  (layered, new bytes)
+  scripts            0.0 MB       3 files  (archived)
+
+environment images (2):
+  apex-agents-env:0.2.0     5.4 GB  local_image_id  sha256:6452ee7a...
+  apex-agents-grader:0.2.0  1.1 GB  local_image_id  sha256:1ff21464...
+```
+
+### The index
+
+```
+ apex_rows | apex_distinct | apex_digests
+-----------+---------------+--------------
+       480 |           480 |          480
+
+     provenance      | visibility | count
+---------------------+------------+-------
+ benchmark_reference | benchmark  |   480
+
+ task_environment_images | 480
+ apex-agents-env:0.2.0    | resolved t | local_image_id
+ apex-agents-grader:0.2.0 | resolved t | local_image_id
+```
+
+R26 holds: 480 tasks, 480 rows, 480 distinct digests, 480 distinct `(org, name)`. R25 and 007's
+trigger derived `visibility=benchmark` for all 480 at INSERT with no visibility code in this
+change, as predicted.
+
+Two further rows exist in `tasks` under org `ge` (`ge/gate-probe`) written by ticket 010's
+agent during this run. They are not apex tasks and are not this ticket's; `select count(*)
+from tasks` therefore reads 482 while the corpus reads 480. Worth stating rather than
+quietly filtering, because a bare count is exactly the number someone will check later.
+
+### Storage, measured three ways
+
+| measurement | result |
+|---|---|
+| ticket 005, 480 bundles only | 11.32 GB from 169.5 GB logical, 15.0x |
+| this run, `bytes stored` for the 480 bundles | 11.30 GB in 158.7s |
+| **complete package**, unioning all 481 layer manifests | **11.33 GB from 181.47 GB logical, 16.0x** |
+
+The complete package is 8,066 distinct blobs plus 20.4 MB of manifests. Adding `world/`,
+`environment/`, and the scripts to a store that already holds the bundles costs **~10 MB**,
+and all of it is the build context:
+
+| part | files | logical | newly stored |
+|---|---|---|---|
+| `world/` | 5,896 (33 worlds, 141 overlays) | 11.96 GB | **0 bytes** |
+| `environment/` | 2,614 | 10.30 MB | 10,295,289 B |
+| scripts | 3 | 6,051 B | 2,550 B (archive) |
+
+`world/` reporting exactly zero — not "small" — is the strongest available confirmation that
+the audit's 11 GB was a `du` artifact and that layers key on content. It is a real 11.96 GB
+of addressable structure obtained for the cost of a manifest.
+
+**The ordering is the measurement.** `_ingest_package_sources` runs *after* the task loop, and
+that is load-bearing rather than incidental: storing the world first would have it pay for
+every byte the bundles then dedupe against. Identical total, but the report would attribute
+shared content to `world/` instead of to the bundles that already carry it — the same
+double-count, relocated into our own output. The build context still runs before the loop,
+because `EnvironmentImage` rows point at it.
+
+### The package round-trips
+
+Rebuilt from the store and compared against the source:
+
+```
+world files: materialised=5896  source=5896  identical set=True
+world bytes on disk after materialise: 11,959,817,823
+byte-identical spot check: 5/5 OK
+  build.sh            1724 B  identical=True
+  serve-source.sh     2335 B  identical=True
+  unpack-world.sh     1992 B  identical=True
+environment files=2614  dockerfiles=['agent/Dockerfile', 'grader/Dockerfile']
+runtime verbs=['apex-collect', 'apex-entrypoint', 'apex-import', 'apex-mcp', 'apex-stage']
+```
+
+### Resumable and idempotent, proven not assumed
+
+- **Resumable.** `kill -9` at 30 seconds left 100 apex rows durable at the last `commit_every`
+  boundary. The re-run reported `ingested=380 already indexed=100 failed=0` and finished at
+  480 rows / 480 distinct digests — no duplicates, nothing re-packed.
+- **Idempotent.** Two further full runs each reported `ingested=0 already indexed=480
+  failed=0`, `bytes stored 0.00 GB`, in 12-13s against 158.7s cold. Row count before and
+  after: 480 and 480. All three package part digests were byte-identical across every run.
+
+### Found while running, outside this ticket's scope
+
+- **The Harbor conformance guard did not guard.** `pytest.importorskip("harbor")` cannot
+  detect the real Harbor's absence, because `harbor-rewardkit` contributes `harbor.cli` and
+  `harbor.leaderboard` to the same namespace package — `import harbor` succeeds, the skip
+  never fires, and the four conformance tests fail on `from harbor.publisher...` instead.
+  Harbor is an optional extra (`ge-core[harbor]`) and CI runs `uv sync --all-packages`, which
+  does not install it, so **these four tests fail on CI as written**. Guard changed to
+  `importorskip("harbor.publisher.packager")` so absence skips as designed, and
+  `harbor==0.21.0` reinstalled locally so they actually run: 28 passed in `test_bundles.py`.
+  Whether CI should install the extra belongs to ticket 002's owner — a conformance proof
+  that silently does not execute is worth strictly nothing, and skipping is only the honest
+  failure mode, not a fix.
+- **`ComponentKind` has no honest home for a world.** All three parts are recorded as
+  `ENVIRONMENT_IMAGE`, which fits the build context and the scripts and does not fit `world/`.
+  `component_kind` is a Postgres enum whose values SPEC §8.4 defines, so adding
+  `DATASET_PACKAGE` is a spec change rather than a ticket's call. Rows are distinguished by
+  `name` in the meantime.
+- **The executable bit does not survive.** Archive format v2 normalises mode to 0644 by
+  design, so materialised scripts need `chmod +x`. Recorded in the component description
+  rather than special-cased — permissions must not be able to move a digest.
+
+### Deferred, stated rather than hidden
+
+- **The legacy blobs are still there.** `.ge-data/blobs` reads 82 GB, of which ~71 GB is the
+  per-task tarballs from the pre-005 runs; the live package is 11.33 GB. 005 deferred the
+  deletion and it is deferred again here for the same reason plus one more: other agents are
+  working in this tree, and a 71 GB delete keyed on a manifest union is not something to run
+  beside them. The union computed above is exactly the reachability set a sweep would need.
+- **Zip fidelity.** Worlds are stored as trees, the form `unpack-world.sh` produces and
+  `apex-stage` consumes. `serve-source.sh`'s `worlds/<id>.zip` is re-creatable but not
+  byte-identical to mercor's upstream archive. `apex-import` only unzips, so nothing at run
+  time depends on it.
+- **Neither image is portable.** Both name no registry, so their bytes exist only on this
+  machine and both digests are `local_image_id`. The build context and `build.sh` are now
+  what make them reproducible, which is precisely why the scripts had to stop being a
+  boolean. Pushing them is ticket 017/018 territory.

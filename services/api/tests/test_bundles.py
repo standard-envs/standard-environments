@@ -503,8 +503,20 @@ def _pinned_harbor_version() -> str:
     return spec.removeprefix("harbor==")
 
 
+#: Guard on a *module the real Harbor owns*, never on the `harbor` name alone.
+#: `harbor-rewardkit` ships `harbor.cli` and `harbor.leaderboard` into the same
+#: namespace package, so `import harbor` succeeds with the real Harbor absent
+#: and `importorskip("harbor")` skips nothing -- the tests then fail on the
+#: import of `harbor.publisher` rather than skipping as designed. Harbor itself
+#: is an optional extra (`ge-core[harbor]`) that `uv sync --all-packages` does
+#: not install, so this is the ordinary environment, not a broken one.
+HARBOR_PACKAGER = "harbor.publisher.packager"
+
+
 def test_harbor_conformance_version_matches_the_pin() -> None:
-    harbor = pytest.importorskip("harbor", reason="harbor not installed")
+    pytest.importorskip(HARBOR_PACKAGER, reason="harbor not installed")
+    import harbor
+
     assert harbor.__version__ == _pinned_harbor_version(), (
         f"installed harbor {harbor.__version__} != pinned {_pinned_harbor_version()}; "
         "a conformance check against an unpinned Harbor proves nothing"
@@ -523,7 +535,7 @@ def test_harbor_conformance_digest_matches_harbors_packager(
     hash are compared: a set mismatch says which file diverged, which a bare
     hash comparison cannot.
     """
-    pytest.importorskip("harbor", reason="harbor not installed")
+    pytest.importorskip(HARBOR_PACKAGER, reason="harbor not installed")
     from harbor.publisher.packager import Packager
 
     root = _tree(tmp_path / "bundle")
