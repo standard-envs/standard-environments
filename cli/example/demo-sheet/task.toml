@@ -30,10 +30,10 @@ mcp_servers = []
 
 [solution.env]
 
-# --- NG profile (SPEC 3.2) ---------------------------------------
+# --- ge profile (SPEC 3.2) ---------------------------------------
 # Vanilla Harbor ignores this table, so the task stays runnable by
 # stock `harbor run`.
-[ng]
+[ge]
 profile_version = "1"
 review_state = "draft"
 

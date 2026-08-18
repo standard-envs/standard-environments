@@ -69,7 +69,7 @@ class AdapterConfig:
     source_dir: Path
     output_dir: Path
     world_source: WorldSource = WorldSource.EMBED
-    world_image_prefix: str = "ng-apex-world-"
+    world_image_prefix: str = "ge-apex-world-"
     world_image_tag: str = "v1"
     judge_model: str = DEFAULT_JUDGE
     overwrite: bool = False

@@ -1,9 +1,9 @@
-"""`ng` -- the general-environments CLI.
+"""`ge` -- the general-environments CLI.
 
 A thin wrapper over `harbor` (SPEC 4). It adds four things and delegates the
-rest: the NG profile, the validity gate, our grading entry point, and platform
+rest: the ge profile, the validity gate, our grading entry point, and platform
 I/O. Anyone comfortable with `harbor` can use it directly for most of the loop;
-`ng` exists so that the parts which are *ours* have one obvious front door.
+`ge` exists so that the parts which are *ours* have one obvious front door.
 """
 
 from __future__ import annotations
@@ -15,16 +15,16 @@ from pathlib import Path
 
 import typer
 
-from ng_cli import _harbor, _profile
-from ng_cli._profile import Finding
+from ge_cli import _harbor, _profile
+from ge_cli._profile import Finding
 
 app = typer.Typer(
-    name="ng",
+    name="ge",
     help=(
         "The general-environments CLI -- a thin wrapper over `harbor`.\n\n"
-        "Adds the NG task profile, the submission validity gate, and grading "
+        "Adds the ge task profile, the submission validity gate, and grading "
         "via rewardkit + ge-criteria. Everything else shells out to harbor, so "
-        "an NG task stays runnable by stock `harbor run`."
+        "a ge task stays runnable by stock `harbor run`."
     ),
     no_args_is_help=True,
     add_completion=False,
@@ -51,7 +51,7 @@ def _report(title: str, findings: list[Finding]) -> bool:
     return all(f.ok for f in findings)
 
 
-# --- ng task init ------------------------------------------------------------
+# --- ge task init ------------------------------------------------------------
 
 
 @task_app.command("init")
@@ -94,7 +94,7 @@ def task_init(
         ),
     ),
 ) -> None:
-    """Scaffold a task: `harbor task init` plus the NG profile.
+    """Scaffold a task: `harbor task init` plus the ge profile.
 
     The harbor half is not reimplemented -- this shells out for the scaffold
     and then layers our additions on top, so a harbor upgrade that changes the
@@ -128,7 +128,7 @@ def task_init(
     task_dir = tasks_dir / name.split("/")[-1]
     if not task_dir.is_dir():
         typer.secho(
-            f"warning: harbor did not create {task_dir}; skipping NG profile. "
+            f"warning: harbor did not create {task_dir}; skipping ge profile. "
             "Apply it by hand or re-run with the right --tasks-dir.",
             fg=typer.colors.YELLOW,
             err=True,
@@ -148,7 +148,7 @@ def task_init(
         stub.unlink()
 
     typer.secho(f"\nInitialised {task_dir}", fg=typer.colors.GREEN)
-    typer.echo("  NG profile: " + ("added" if added else "already present, left alone"))
+    typer.echo("  ge profile: " + ("added" if added else "already present, left alone"))
     if shared_verifier:
         typer.echo("  Verifier:   shared (grades in the agent's container)")
     else:
@@ -166,10 +166,10 @@ def task_init(
             "     the workspace is empty and everything scores 0.0.",
             fg=typer.colors.YELLOW,
         )
-    typer.echo(f"\nThen: ng task validate {task_dir}")
+    typer.echo(f"\nThen: ge task validate {task_dir}")
 
 
-# --- ng task validate --------------------------------------------------------
+# --- ge task validate --------------------------------------------------------
 
 
 @task_app.command("validate")
@@ -194,7 +194,7 @@ def task_validate(
     1. `nop` agent scores 0.0 -- a task passable by doing nothing grades nothing.
     2. `solution/solve.sh` scores 1.0 -- the rubric is satisfiable.
     3. Canary GUID present in instruction.md.
-    4. Schema-valid task.toml and NG profile files.
+    4. Schema-valid task.toml and ge profile files.
     5. LLM quality check, delegated to `harbor check`.
 
     Exits non-zero if any check fails, so CI can gate submission on it.
@@ -267,7 +267,7 @@ def _gate_runs(task_dir: Path) -> list[Finding]:
 
 def _score_with_agent(task_dir: Path, agent: str) -> float:
     """Run one trial with *agent* in a throwaway jobs dir and return its reward."""
-    with tempfile.TemporaryDirectory(prefix=f"ng-gate-{agent}-") as tmp:
+    with tempfile.TemporaryDirectory(prefix=f"ge-gate-{agent}-") as tmp:
         jobs_dir = Path(tmp)
         result = _harbor.harbor(
             "run",
@@ -303,7 +303,7 @@ def _gate_quality(task_dir: Path, model: str) -> Finding:
     return Finding("harbor check", False, " / ".join(tail) or "quality rubric failed")
 
 
-# --- ng run ------------------------------------------------------------------
+# --- ge run ------------------------------------------------------------------
 
 
 @app.command(
@@ -325,7 +325,7 @@ def run(
     """Run a task: `harbor run` plus our `runs/` sidecar output.
 
     Any unrecognised flags are forwarded to `harbor run` untouched, so the full
-    harbor surface stays reachable without `ng` having to mirror it.
+    harbor surface stays reachable without `ge` having to mirror it.
     """
     args = [
         "run",
@@ -362,7 +362,7 @@ def run(
         "model": model,
         "rewards": rewards,
     }
-    sidecar = jobs_dir / "ng-summary.json"
+    sidecar = jobs_dir / "ge-summary.json"
     sidecar.write_text(json.dumps(summary, indent=2), encoding="utf-8")
 
     typer.echo("")
@@ -371,7 +371,7 @@ def run(
     typer.secho(f"\nWrote {sidecar}", fg=typer.colors.GREEN)
 
 
-# --- ng grade ----------------------------------------------------------------
+# --- ge grade ----------------------------------------------------------------
 
 
 @app.command("grade")
@@ -404,7 +404,7 @@ def grade(
     raise typer.Exit(code=_harbor.rewardkit(*args))
 
 
-# --- ng criteria list --------------------------------------------------------
+# --- ge criteria list --------------------------------------------------------
 
 
 @criteria_app.command("list")
@@ -455,12 +455,12 @@ def criteria_list(
     typer.echo(f"\n{total} criteria available.")
 
 
-# --- ng doctor ---------------------------------------------------------------
+# --- ge doctor ---------------------------------------------------------------
 
 
 @app.command("doctor")
 def doctor() -> None:
-    """Report which external tools `ng` can find, and their versions."""
+    """Report which external tools `ge` can find, and their versions."""
     rows = []
     for tool, args in (
         ("harbor", ["--version"]),

@@ -66,8 +66,9 @@ from ge_core.ports.storage import ObjectStorage
 #: SPEC 3.4 gate: benchmark content must be identifiable in a training corpus.
 CANARY_MARKER = "t-bench-canary"
 
-#: Our additive profile table in `task.toml`. SPEC writes it `[ng]`; `ge_core`
-#: and the repo both use `ge`, and `ge_core.models.task` is the authority here.
+#: Our additive profile table in `task.toml`. SPEC 3.2 still writes it `[ng]`;
+#: ruling R30 settles it as `ge`, which `ge_core.models.task` and the `ge` CLI
+#: writer both use, and `ge_core.models.task` is the authority here.
 PROFILE_TABLE = "ge"
 
 #: Profile files (SPEC 3.2). Presence of each is promoted to a boolean column

@@ -5,7 +5,7 @@ import { Providers } from "@/components/providers";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "ng",
+  title: "ge",
   description: "Task authoring, execution, and grading.",
 };
 
@@ -15,7 +15,7 @@ export const metadata: Metadata = {
  */
 const THEME_SCRIPT = `
 try {
-  var t = localStorage.getItem("ng.theme");
+  var t = localStorage.getItem("ge.theme");
   document.documentElement.dataset.theme = t === "light" ? "light" : "dark";
 } catch (e) {
   document.documentElement.dataset.theme = "dark";

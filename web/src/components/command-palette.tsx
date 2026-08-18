@@ -7,7 +7,7 @@ import { useIdentity } from "@/lib/identity";
 import { visibleNav } from "@/lib/nav";
 import { cn } from "@/lib/utils";
 
-const PALETTE_EVENT = "ng:palette";
+const PALETTE_EVENT = "ge:palette";
 
 /** Opens the palette from a click. Keyboard users get ⌘K directly. */
 export function openCommandPalette() {

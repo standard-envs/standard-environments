@@ -60,3 +60,38 @@ prints JSON containing `{"outcome": "passing", "nop_reward": 0.0, "oracle_reward
 - Profile checks live in `cli/src/ng_cli/_profile.py` and are already unit-tested — leave them.
 - 010 runs the same two rungs server-side; both must use one vocabulary, so land 009 first
   and have both read from it.
+
+## Review
+
+**`t011-rename` (rename-only pre-step, branch `t011-rename`).** Ruling R30 (`ge`, not `ng`)
+applied across the repo. The ticket text above is a historical record and still says `ng` —
+read every `ng_cli` / `uv run ng` in it as `ge_cli` / `uv run ge`. The paths in `## Notes`
+are now `cli/src/ge_cli/_harbor.py`, `cli/src/ge_cli/main.py`, `cli/src/ge_cli/_profile.py`;
+line numbers are unchanged.
+
+What moved:
+- Package `cli/src/ng_cli` -> `cli/src/ge_cli` (`git mv`), distribution `ng-cli` -> `ge-cli`,
+  console script `ng` -> `ge`. `uv run ge --help` works; `uv run ng` no longer resolves.
+- Profile table `[ng]` -> `[ge]` in the writer (`_profile.profile_block`), the reader
+  (`_profile.check_profile`), and the `cli/example/demo-sheet` fixture. This closes the live
+  bug in harvest §011 Q1: a bundle scaffolded by the CLI and ingested by our own server
+  recorded `profile_version = NULL`, because `bundles.PROFILE_TABLE` is `"ge"`.
+- Brand spellings outside the CLI: `ng-summary.json` -> `ge-summary.json`, gate tempdir
+  prefix `ng-gate-` -> `ge-gate-`, apex world-image prefix `ng-apex-world-` ->
+  `ge-apex-world-`, web UI title/localStorage namespace `ng.*`/`ng:*` -> `ge.*`/`ge:*`.
+- `jsonpath-ng` is a third-party package and was deliberately left alone.
+
+Not done here, deferred to the functional 011 round: harvest §011 Q1 recommends option (c),
+a parser that *accepts* both `[ng]` and `[ge]` while emitting `[ge]`. This branch only moves
+the writer and reader to `[ge]`; it adds no dual-read compatibility, because that is a
+behaviour change rather than a rename. Any `task.toml` already on disk carrying `[ng]` now
+fails `check_profile` instead of being silently dropped at ingest — louder, but still a
+change in what an old bundle does.
+
+Also fixed in passing: `packages/ge-core/src/ge_core/adapters/local_storage.py` failed
+`ruff format --check` on `main` at `376a305` (verified by stashing this branch's diff and
+re-running the gate). Whitespace only, no behaviour change — done because a red gate does
+not land.
+
+Evidence: `make check` -> `All checks passed!`, `217 files already formatted`,
+`554 passed, 1 warning in 28.93s`.

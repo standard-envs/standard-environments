@@ -97,7 +97,6 @@ class _HashingWriter:
         self._handle.close()
 
 
-
 _LAYER_MANIFEST_VERSION = 2
 
 
@@ -312,9 +311,7 @@ class LocalFileStorage:
                     # store's location a correctness question.
                     shutil.copyfile(path, target)
                 stored_bytes += path.stat().st_size
-            entries.append(
-                {"path": rel, "digest": digest, "size": path.stat().st_size}
-            )
+            entries.append({"path": rel, "digest": digest, "size": path.stat().st_size})
 
         manifest = json.dumps(
             {"version": _LAYER_MANIFEST_VERSION, "entries": entries},

@@ -49,7 +49,7 @@ def build_parser() -> argparse.ArgumentParser:
             "image: reference a prebuilt per-world base image (production path)."
         ),
     )
-    parser.add_argument("--world-image-prefix", default="ng-apex-world-")
+    parser.add_argument("--world-image-prefix", default="ge-apex-world-")
     parser.add_argument("--world-image-tag", default="v1")
     parser.add_argument("--judge", default=DEFAULT_JUDGE)
     parser.add_argument(

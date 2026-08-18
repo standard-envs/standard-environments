@@ -39,7 +39,7 @@ Order is dependency order. `003` is closed by the manifest refresh above.
 | 008 | fork lineage | TODO |
 | 009 | void is not zero | TODO |
 | 010 | server-side validity gate | TODO |
-| 011 | CLI against real Harbor | TODO |
+| 011 | CLI against real Harbor | TODO (R30 rename `ng`→`ge` landed on `t011-rename`; loop-vs-Harbor work outstanding) |
 | 012 | base image contract check | TODO |
 | 013 | job/trial ingest backfill | TODO |
 | 014 | one task through our queue | TODO |

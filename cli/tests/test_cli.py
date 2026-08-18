@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from ng_cli import _harbor
-from ng_cli.main import app
+from ge_cli import _harbor
+from ge_cli.main import app
 
 runner = CliRunner()
 

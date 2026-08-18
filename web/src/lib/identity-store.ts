@@ -10,7 +10,7 @@ import type { Identity, Role } from "@/contracts";
  * change through the normal store path.
  */
 
-const STORAGE_KEY = "ng.dev-identity";
+const STORAGE_KEY = "ge.dev-identity";
 
 export const PRESETS: Record<Role, Identity> = {
   contributor: {

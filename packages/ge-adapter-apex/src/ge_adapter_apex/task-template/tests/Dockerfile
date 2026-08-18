@@ -4,7 +4,7 @@
 #
 # Dependencies are baked in rather than resolved by `uvx` at grade time, per
 # SPEC 5.2a. When the versioned platform verifier image exists, this Dockerfile
-# collapses to `FROM ng/verifier:<tag>` plus the COPY below.
+# collapses to `FROM ge-verifier:<tag>` plus the COPY below.
 FROM python:3.13-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
