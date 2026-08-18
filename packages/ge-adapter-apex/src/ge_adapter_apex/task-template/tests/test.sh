@@ -35,21 +35,59 @@ if [ ! -f "$codex_auth_file" ]; then
     fi
     if [ -n "$codex_auth" ]; then
         umask 077
-        mkdir -p "$codex_home"
-        chmod 700 "$codex_home"
-        codex_auth_tmp="$(mktemp "${codex_home}/.auth.json.XXXXXX")"
-        printf '%s' "$codex_auth" > "$codex_auth_tmp"
-        chmod 600 "$codex_auth_tmp"
+        if ! mkdir -p "$codex_home" || ! chmod 700 "$codex_home"; then
+            echo "could not prepare Codex subscription cache directory" >&2
+            exit 1
+        fi
+        codex_auth_tmp=""
+        cleanup_codex_auth_tmp() {
+            if [ -n "$codex_auth_tmp" ]; then
+                rm -f -- "$codex_auth_tmp"
+            fi
+        }
+        trap cleanup_codex_auth_tmp EXIT
+        trap 'exit 1' HUP INT TERM
+        if ! codex_auth_tmp="$(mktemp "${codex_home}/.auth.json.XXXXXX")"; then
+            echo "could not create Codex subscription cache staging file" >&2
+            exit 1
+        fi
+        if ! printf '%s' "$codex_auth" > "$codex_auth_tmp"; then
+            echo "could not write Codex subscription cache staging file" >&2
+            exit 1
+        fi
+        if ! chmod 600 "$codex_auth_tmp"; then
+            echo "could not secure Codex subscription cache staging file" >&2
+            exit 1
+        fi
+        # A successful write is not enough: require the complete private file
+        # to reach its filesystem before the atomic no-clobber publication.
+        if ! python3 - "$codex_auth_tmp" <<'PY'
+import os
+import sys
+
+fd = os.open(sys.argv[1], os.O_RDONLY)
+try:
+    os.fsync(fd)
+finally:
+    os.close(fd)
+PY
+        then
+            echo "could not durably write Codex subscription cache staging file" >&2
+            exit 1
+        fi
         if ! ln "$codex_auth_tmp" "$codex_auth_file" 2>/dev/null; then
             # Another process won the no-clobber publication race. Its cache is
             # authoritative; never replace a file Codex may already refresh.
             test -f "$codex_auth_file" || {
-                rm -f "$codex_auth_tmp"
                 echo "could not publish Codex subscription credential" >&2
                 exit 1
             }
         fi
-        rm -f "$codex_auth_tmp"
+        if ! cleanup_codex_auth_tmp; then
+            echo "could not remove Codex subscription cache staging file" >&2
+            exit 1
+        fi
+        codex_auth_tmp=""
     fi
 fi
 

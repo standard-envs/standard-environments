@@ -61,10 +61,14 @@ def _render_apex_task(tmp_path: Path) -> Path:
     return adapter.convert(entry)
 
 
-def _run_verifier_harness(
-    tmp_path: Path, task_dir: Path, verifier_env: dict[str, str]
-) -> Path:
-    """Run the rendered shell harness with a deterministic RewardKit stand-in."""
+def _verifier_harness_env(
+    tmp_path: Path,
+    task_dir: Path,
+    verifier_env: dict[str, str],
+    *,
+    codex_home: Path | None = None,
+) -> tuple[dict[str, str], Path]:
+    """Build a hermetic shell environment with a deterministic RewardKit stand-in."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
     rewardkit = bin_dir / "rewardkit"
@@ -82,7 +86,7 @@ exit 2
 """
     )
     rewardkit.chmod(0o755)
-    codex_home = tmp_path / "codex-home"
+    codex_home = codex_home or tmp_path / "codex-home"
     logs = tmp_path / "logs"
     env = {
         "PATH": f"{bin_dir}:/usr/bin:/bin",
@@ -92,6 +96,14 @@ exit 2
         "GE_REWARDKIT_WORKSPACE": str(tmp_path / "workspace"),
         **verifier_env,
     }
+    return env, codex_home / "auth.json"
+
+
+def _run_verifier_harness(
+    tmp_path: Path, task_dir: Path, verifier_env: dict[str, str]
+) -> Path:
+    """Run the rendered shell harness with a deterministic RewardKit stand-in."""
+    env, auth_file = _verifier_harness_env(tmp_path, task_dir, verifier_env)
     result = subprocess.run(
         [str(task_dir / "tests" / "test.sh")],
         env=env,
@@ -100,8 +112,13 @@ exit 2
         check=False,
     )
     assert result.returncode == 0, result.stderr
-    assert json.loads((logs / "reward.json").read_text())["reward"] == 1.0
-    return codex_home / "auth.json"
+    assert (
+        json.loads(
+            Path(env["GE_VERIFIER_LOG_DIR"]).joinpath("reward.json").read_text()
+        )["reward"]
+        == 1.0
+    )
+    return auth_file
 
 
 def test_rendered_verifier_transports_model_selector_to_pinned_rewardkit(
@@ -224,6 +241,119 @@ def test_verifier_harness_never_overwrites_a_refreshed_codex_cache(
     published = _run_verifier_harness(tmp_path, task_dir, verifier_env)
 
     assert published.read_text() == '{"tokens":{"access_token":"refreshed"}}'
+
+
+@pytest.mark.parametrize(
+    ("failed_command", "expected_error"),
+    [
+        ("mktemp", "could not write Codex subscription cache staging file"),
+        ("python3", "could not durably write Codex subscription cache staging file"),
+    ],
+)
+def test_verifier_harness_never_publishes_or_leaves_a_partial_cache(
+    tmp_path: Path,
+    failed_command: str,
+    expected_error: str,
+) -> None:
+    task_dir = _render_apex_task(tmp_path)
+    env, auth_file = _verifier_harness_env(
+        tmp_path,
+        task_dir,
+        {"CODEX_AUTH_JSON": '{"tokens":{"access_token":"complete"}}'},
+    )
+    bin_dir = Path(env["PATH"].split(":", 1)[0])
+    failed = bin_dir / failed_command
+    if failed_command == "mktemp":
+        # Return an existing non-writable staging file so the shell's printf
+        # fails after mktemp. The EXIT trap must unlink that staging path.
+        failed.write_text(
+            """#!/bin/sh
+target="${1%XXXXXX}forced"
+: > "$target"
+chmod 400 "$target"
+printf '%s\n' "$target"
+"""
+        )
+    else:
+        # The only Python invocation in this minimal harness is the fsync step.
+        failed.write_text("#!/bin/sh\nexit 9\n")
+    failed.chmod(0o755)
+
+    result = subprocess.run(
+        [str(task_dir / "tests" / "test.sh")],
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+    assert result.returncode != 0
+    assert expected_error in result.stderr
+    assert not auth_file.exists()
+    assert list(auth_file.parent.glob(".auth.json.*")) == []
+
+
+def test_concurrent_verifiers_publish_one_complete_cache_without_clobbering(
+    tmp_path: Path,
+) -> None:
+    task_dir = _render_apex_task(tmp_path)
+    shared_codex_home = tmp_path / "shared-codex-home"
+    barrier = tmp_path / "link-barrier"
+    barrier.mkdir()
+    blobs = [
+        '{"tokens":{"access_token":"first-complete-cache"}}',
+        '{"tokens":{"access_token":"second-complete-cache"}}',
+    ]
+    processes: list[subprocess.Popen[str]] = []
+    auth_file: Path | None = None
+    for index, blob in enumerate(blobs):
+        run_dir = tmp_path / f"concurrent-{index}"
+        run_dir.mkdir()
+        env, auth_file = _verifier_harness_env(
+            run_dir,
+            task_dir,
+            {"CODEX_AUTH_JSON": blob},
+            codex_home=shared_codex_home,
+        )
+        bin_dir = Path(env["PATH"].split(":", 1)[0])
+        link = bin_dir / "ln"
+        link.write_text(
+            """#!/bin/sh
+touch "$GE_TEST_LINK_BARRIER/$GE_TEST_LINK_MARKER"
+count=0
+while [ ! -f "$GE_TEST_LINK_BARRIER/$GE_TEST_LINK_PEER" ]; do
+    count=$((count + 1))
+    [ "$count" -lt 200 ] || exit 91
+    sleep 0.01
+done
+exec /bin/ln "$@"
+"""
+        )
+        link.chmod(0o755)
+        env.update(
+            {
+                "GE_TEST_LINK_BARRIER": str(barrier),
+                "GE_TEST_LINK_MARKER": str(index),
+                "GE_TEST_LINK_PEER": str(1 - index),
+            }
+        )
+        processes.append(
+            subprocess.Popen(
+                [str(task_dir / "tests" / "test.sh")],
+                env=env,
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+        )
+
+    results = [process.communicate(timeout=20) for process in processes]
+
+    assert all(process.returncode == 0 for process in processes), results
+    assert auth_file is not None
+    assert auth_file.read_text() in blobs
+    assert stat.S_IMODE(auth_file.stat().st_mode) == 0o600
+    assert list(shared_codex_home.glob(".auth.json.*")) == []
 
 
 @pytest.mark.parametrize(
