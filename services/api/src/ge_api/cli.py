@@ -58,6 +58,7 @@ from ge_api.services.ingest import (
 )
 from ge_core.adapters.factory import build_object_storage
 from ge_core.config import get_settings
+from ge_core.models.catalog import ImageOrigin
 from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import Principal, Role
 
@@ -250,6 +251,21 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     check.add_argument(
+        "--origin",
+        choices=[member.value for member in ImageOrigin],
+        default=None,
+        help=(
+            "Where this image came from (SPEC 5.3e): `imported` if it came to "
+            "us built and we cannot rebuild it, `platform` if we build it from "
+            "`images/`, `composed` if it was built from an MCP selection. "
+            "Required only when the image is not yet in the index, because "
+            "that is when recording the check would create its row -- a "
+            "capability check does not get to guess lineage. Checking an "
+            "image already indexed needs no flag, and passing one that "
+            "disagrees with the recorded origin is an error."
+        ),
+    )
+    check.add_argument(
         "--no-record",
         action="store_true",
         help="Print the report without writing it to environment_images.",
@@ -360,7 +376,11 @@ async def _run_image_check(args: argparse.Namespace) -> int:
     if not args.no_record:
         try:
             async with session_scope() as session:
-                await record_contract_check(session, report)
+                await record_contract_check(
+                    session,
+                    report,
+                    origin=ImageOrigin(args.origin) if args.origin else None,
+                )
         except ContractCheckError as exc:
             print(f"\nnot recorded: {exc}", file=sys.stderr)
             return 2

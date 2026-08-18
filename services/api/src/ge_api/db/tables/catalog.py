@@ -37,6 +37,7 @@ from ge_core.models.catalog import (
     ComponentKind,
     ContractVerbStatus,
     ImageDigestSource,
+    ImageOrigin,
     McpTransport,
     SecurityReviewState,
 )
@@ -334,11 +335,19 @@ class McpIntake(Base):
 class EnvironmentImage(Base):
     """One container image a task declares, pinned to the bytes it resolved to.
 
-    SPEC 5.3e: the apex conversion builds **one** 20.6 GB agent image shared by
+    SPEC 5.3e: the apex conversion builds **one** 5.42 GB agent image shared by
     all 480 tasks, and varies per task by staging the bundle's own
     `environment/` directory at container start. So a bundle names an image it
     does not contain, and a package that carries only `tasks/` cannot be run by
     whoever receives it.
+
+    **One shared image *per corpus*, not one shared image.** The rule above is
+    a property of a corpus, not of the index: every corpus converted after apex
+    brings its own, every authoring session may compose one, and we build our
+    own alongside both. `image_origin` is the column that keeps those three
+    apart, and without it "which images must I ship to run this suite" and
+    "which images are ours to patch when a CVE lands" are the same
+    unanswerable grep.
 
     **The bytes are deliberately not ours to store.** This table records
     *identity and provenance only*; the image lives in a container registry.
@@ -386,6 +395,18 @@ class EnvironmentImage(Base):
             "OR (contract_checked_at IS NOT NULL AND contract_version IS NOT NULL)",
             name="certified_has_a_check_behind_it",
         ),
+        # Corpus attribution belongs only to images a corpus brought. A
+        # `platform` image is one we build from `images/`, and a `composed` one
+        # is built from a contributor's MCP selection -- neither can have been
+        # introduced by a dataset manifest, so a dataset on either is not a
+        # richer record, it is a false one. In the database because the column
+        # is written by a migration backfill and by an ingest post-pass, and a
+        # rule enforced only in the writer that happens to be reading this file
+        # is not enforced.
+        sa.CheckConstraint(
+            "imported_from_dataset_id IS NULL OR image_origin = 'imported'",
+            name="only_imported_images_have_a_corpus",
+        ),
     )
 
     image_id: Mapped[UUID] = mapped_column(
@@ -414,6 +435,42 @@ class EnvironmentImage(Base):
         index=True,
     )
     size_bytes: Mapped[int | None] = mapped_column(sa.BigInteger)
+
+    # --- lineage: whose image is this (SPEC 5.3e) -------------------------
+    #: `imported` | `platform` | `composed`. **NOT NULL with no default of any
+    #: kind**, unlike `digest_source` directly above it, and the difference is
+    #: deliberate. `digest_source` can default because `unresolved` is the
+    #: honest answer for a row nobody resolved -- the default *is* the fact.
+    #: Origin has no such value: every image genuinely has an origin at the
+    #: moment it is recorded, so a default would not be describing an unknown,
+    #: it would be asserting a guess. Every insert path states which it is
+    #: (`ImageCache(origin=...)`, `record_contract_check(origin=...)`), and a
+    #: new one cannot be written without deciding, because there is no
+    #: keyword to omit.
+    image_origin: Mapped[ImageOrigin] = mapped_column(
+        pg_enum(ImageOrigin, "image_origin"), nullable=False, index=True
+    )
+    #: The corpus manifest that brought this image in, for `imported` rows.
+    #: **This points at one dataset *version*, not at "the apex corpus".**
+    #: `datasets` is unique on `(name, content_hash)`, so regenerating a
+    #: manifest writes a second row for the same corpus; what this FK records
+    #: is the manifest version that *introduced* the image, which is the more
+    #: precise fact and the one ingest can actually witness.
+    #:
+    #: NULL is legal on an imported row and means "came to us built, with no
+    #: corpus behind it" -- an upstream base image, or one recorded by a
+    #: contract check rather than by ingest. Required on nothing; see the
+    #: `only_imported_images_have_a_corpus` constraint for what it forbids.
+    #:
+    #: This is the only path to the apex *grader*: it was interned via
+    #: `extra_images` and no task declares it, so `task_environment_images` --
+    #: the obvious answer to "what does this suite need" -- does not contain
+    #: it. Without this column the grader is unreachable by any query.
+    imported_from_dataset_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("datasets.dataset_id", ondelete="SET NULL"),
+        index=True,
+    )
 
     #: The build context that produces this image (SPEC 5.3e requirement 2), so
     #: it can be rebuilt from source rather than only pulled. One context builds

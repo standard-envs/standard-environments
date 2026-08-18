@@ -178,6 +178,46 @@ class ImageDigestSource(StrEnum):
     UNRESOLVED = "unresolved"
 
 
+class ImageOrigin(StrEnum):
+    """Where an environment image came from, and therefore whose it is to fix.
+
+    Two questions have no answer without this field, and both are operational
+    rather than academic: *which images must I ship to run this suite*, and
+    *which images are ours to patch when a CVE lands*. `digest_source` answers
+    neither -- it says whether bytes are pullable, not whether we can rebuild
+    them.
+
+    **The axis is rebuildability, not authorship of the bytes.** `imported` and
+    `platform` divide on one test: is there a build context in *this repo* that
+    produces the image. That is why an upstream base like `python:3.12-slim` is
+    `imported` even though no corpus brought it -- we did not build it and we
+    cannot rebuild it, which is exactly what a patch decision needs to know.
+    The corpus attribution is therefore nullable
+    (`EnvironmentImage.imported_from_dataset_id`): *most* imported images
+    arrive with a converted corpus, not all of them do.
+
+    **No default, in Python or in the database.** A defaulted origin is a wrong
+    answer that looks like an answer -- it would read as a recorded fact and be
+    a guess, and the guess is silently load-bearing the first time someone
+    filters "ours to patch" and ships the result to a security reviewer.
+    """
+
+    #: Came to us built. Not rebuildable from a context in this repo, so a CVE
+    #: in it is a conversation with whoever produced it -- re-running the
+    #: corpus conversion at best, an upstream release at worst.
+    #: `apex-agents-env:0.2.0` is the case that named this value.
+    IMPORTED = "imported"
+    #: We build and maintain it, from a context under `images/` (SPEC 5.3e
+    #: requirement 2). `ge-minimal` and `ge-verifier` today. Ours to patch, and
+    #: the only origin for which "rebuild it" is a plan rather than a request.
+    PLATFORM = "platform"
+    #: Built on demand from a contributor's MCP selection (SPEC 5.4, ticket
+    #: 018). Ephemeral in principle and cached by build-spec digest in
+    #: practice, so it is rebuildable like `platform` but nobody curates it:
+    #: the fix for a bad one is to rebuild from the spec, not to patch bytes.
+    COMPOSED = "composed"
+
+
 class RegistryComponent(BaseModel):
     """A published, versioned, content-hashed component.
 

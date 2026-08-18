@@ -153,7 +153,7 @@ from ge_api.services.bundles import (
 )
 from ge_api.services.images import ResolvedImage, resolve_image
 from ge_api.services.results import ingest_job_result, read_trial_results
-from ge_core.models.catalog import ComponentKind
+from ge_core.models.catalog import ComponentKind, ImageOrigin
 from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
@@ -293,6 +293,10 @@ class DatasetIngestReport:
     dry_run: bool = False
     #: One entry per distinct image reference the corpus declares (SPEC 5.3e).
     images: dict[str, ResolvedImage] = field(default_factory=dict)
+    #: How many image rows this run attributed to the corpus that brought them
+    #: (SPEC 5.3e). Zero on a re-run, because an existing attribution names the
+    #: manifest version that *introduced* the image and is never overwritten.
+    images_attributed: int = 0
     #: The build context component, when the dataset root carried one.
     build_context_component_id: UUID | None = None
     build_context_digest: str | None = None
@@ -524,6 +528,11 @@ async def ingest_dataset(
         )
         images = ImageCache(
             session,
+            # A corpus ingest brings images it did not build and cannot rebuild
+            # -- re-running the conversion is the only path back to those bytes
+            # (SPEC 5.3e). Stated rather than inferred: `registry_host IS NULL`
+            # would have classified `ge-minimal` as imported too.
+            origin=ImageOrigin.IMPORTED,
             build_context_component_id=(
                 component.component_id if component is not None else None
             ),
@@ -593,6 +602,14 @@ async def ingest_dataset(
         dataset_row = await _upsert_dataset(session, dataset, entries, report)
         report.dataset_id = dataset_row.dataset_id
         report.content_hash = dataset_row.content_hash
+        if images is not None:
+            # Only now does the corpus have an id to attribute images to. The
+            # grader is why this matters: no task declares it, so
+            # `task_environment_images` cannot answer "what does this suite
+            # need" and this FK is the only edge that reaches it.
+            report.images_attributed = await images.attribute_to_dataset(
+                dataset_row.dataset_id
+            )
 
     report.elapsed_seconds = time.monotonic() - started
     return report
@@ -830,10 +847,20 @@ class ImageCache:
         self,
         session: AsyncSession,
         *,
+        origin: ImageOrigin,
         build_context_component_id: UUID | None = None,
         enabled: bool = True,
     ) -> None:
+        """*origin* is required and has no default, deliberately.
+
+        Every row this cache writes states where its image came from, and the
+        only way to guarantee that is to leave no way to not say. Corpus ingest
+        passes `imported`; 018's composed-image builder will pass `composed`; a
+        platform-image registrar passes `platform`. A new call site that has
+        not thought about it does not construct.
+        """
         self._session = session
+        self._origin = origin
         self._build_context_component_id = build_context_component_id
         self._enabled = enabled
         self._rows: dict[str, EnvironmentImage | None] = {}
@@ -878,6 +905,7 @@ class ImageCache:
                 resolved_digest=resolved.resolved_digest,
                 digest_source=resolved.digest_source,
                 size_bytes=resolved.size_bytes,
+                image_origin=self._origin,
                 build_context_component_id=self._build_context_component_id,
                 resolved_on_host=resolved.resolved_on_host,
                 resolution_error=resolved.resolution_error,
@@ -895,6 +923,37 @@ class ImageCache:
 
         self._rows[reference] = row
         return row
+
+    async def attribute_to_dataset(self, dataset_id: UUID) -> int:
+        """Record which corpus manifest brought these images in.
+
+        **A post-pass rather than a constructor argument, because the dataset
+        row does not exist yet when images are interned.** `ingest_dataset`
+        writes images before the task loop (so every task can link to a row
+        that is already there) and upserts the dataset after it (because
+        `task_count` and `content_hash` describe what actually landed). Moving
+        the upsert earlier would fix the ordering and change a function three
+        other tickets are editing; five lines here does not.
+
+        Only `imported` rows are attributed, and an existing attribution is
+        never overwritten: this FK records the manifest version that
+        *introduced* the image, so a second corpus naming the same image does
+        not get to claim it. Returns the number of rows attributed.
+        """
+        image_ids = [row.image_id for row in self._rows.values() if row is not None]
+        if not self._enabled or not image_ids:
+            return 0
+        result = await self._session.execute(
+            sa.update(EnvironmentImage)
+            .where(
+                EnvironmentImage.image_id.in_(image_ids),
+                EnvironmentImage.image_origin == ImageOrigin.IMPORTED,
+                EnvironmentImage.imported_from_dataset_id.is_(None),
+            )
+            .values(imported_from_dataset_id=dataset_id)
+        )
+        await self._session.flush()
+        return result.rowcount or 0
 
 
 def _declared_images(task_dir: Path) -> list[tuple[str, str]]:

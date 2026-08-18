@@ -40,7 +40,7 @@ from ge_api.services.image_contract import (
     certify_image,
     record_contract_check,
 )
-from ge_core.models.catalog import ContractVerbStatus
+from ge_core.models.catalog import ContractVerbStatus, ImageOrigin
 
 APEX_IMAGE = "apex-agents-env:0.2.0"
 MINIMAL_IMAGE = "ge-minimal:0.1.0"
@@ -396,7 +396,7 @@ async def test_recording_derives_contract_ok_and_writes_one_row_per_verb(
     report = _report_from(_passing_records())
     report.resolved = None
 
-    image_id = await record_contract_check(session, report)
+    image_id = await record_contract_check(session, report, origin=ImageOrigin.PLATFORM)
 
     image = await session.get(EnvironmentImage, image_id)
     assert image.contract_ok is True
@@ -434,7 +434,7 @@ async def test_a_failing_image_is_recorded_and_is_not_certified(session) -> None
     records.append(_record("collect_reporting", "failed", "SILENT FAILURE"))
     report = _report_from(records, reference=APEX_IMAGE)
 
-    image_id = await record_contract_check(session, report)
+    image_id = await record_contract_check(session, report, origin=ImageOrigin.PLATFORM)
 
     image = await session.get(EnvironmentImage, image_id)
     assert image.contract_ok is False
@@ -459,6 +459,7 @@ async def test_the_database_refuses_a_certified_row_with_no_check_behind_it(
                 reference="ge-liar:0.1.0",
                 repository="ge-liar",
                 tag="0.1.0",
+                image_origin=ImageOrigin.PLATFORM,
                 contract_ok=True,
             )
         )
@@ -471,7 +472,10 @@ async def test_an_unchecked_image_is_neither_certified_nor_failed(session) -> No
     the apex corpus "failed" on that basis would be a claim nobody measured.
     """
     image = EnvironmentImage(
-        reference="ge-unchecked:0.1.0", repository="ge-unchecked", tag="0.1.0"
+        reference="ge-unchecked:0.1.0",
+        repository="ge-unchecked",
+        tag="0.1.0",
+        image_origin=ImageOrigin.PLATFORM,
     )
     session.add(image)
     await session.flush()
@@ -492,11 +496,16 @@ async def test_rechecking_replaces_the_previous_run(session) -> None:
         + [_record("collect_reporting", "failed", "SILENT FAILURE")],
         reference="ge-fixed:0.1.0",
     )
-    image_id = await record_contract_check(session, failing)
+    image_id = await record_contract_check(
+        session, failing, origin=ImageOrigin.PLATFORM
+    )
 
     passing = _report_from(_passing_records(), reference="ge-fixed:0.1.0")
     passing.checked_at = datetime.now(UTC)
-    assert await record_contract_check(session, passing) == image_id
+    assert (
+        await record_contract_check(session, passing, origin=ImageOrigin.PLATFORM)
+        == image_id
+    )
 
     rows = (
         await session.scalars(
@@ -515,7 +524,7 @@ async def test_a_check_that_never_ran_is_not_recorded(session) -> None:
     report.error = "docker is not on PATH"
 
     with pytest.raises(ContractCheckError, match="did not run"):
-        await record_contract_check(session, report)
+        await record_contract_check(session, report, origin=ImageOrigin.PLATFORM)
 
 
 async def test_recording_reuses_the_row_the_ingest_already_wrote(session) -> None:
@@ -529,6 +538,7 @@ async def test_recording_reuses_the_row_the_ingest_already_wrote(session) -> Non
         reference="ge-known:0.1.0",
         repository="ge-known",
         tag="0.1.0",
+        image_origin=ImageOrigin.PLATFORM,
         resolved_digest=None,
     )
     session.add(existing)
@@ -537,7 +547,10 @@ async def test_recording_reuses_the_row_the_ingest_already_wrote(session) -> Non
     report = _report_from(_passing_records(), reference="ge-known:0.1.0")
     report.resolved = None
 
-    assert await record_contract_check(session, report) == existing.image_id
+    assert (
+        await record_contract_check(session, report, origin=ImageOrigin.PLATFORM)
+        == existing.image_id
+    )
 
 
 # --------------------------------------------------------------------------

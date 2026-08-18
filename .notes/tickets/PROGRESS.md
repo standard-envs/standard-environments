@@ -45,7 +45,7 @@ Order is dependency order. `003` is closed by the manifest refresh above.
 | 014 | one task through our queue | TODO |
 | 015 | **P0 exit** — apex task end to end | TODO |
 | 016 | judge failure hardening | TODO |
-| 017 | image origin | TODO |
+| 017 | image origin | DONE (`image_origin` NOT NULL no default + corpus FK; backfill 4 imported / 1 platform; 668 tests) |
 | 018 | composed image builder | TODO |
 | 019 | test suite + CI | PARTIAL (CI + gate done; web tests outstanding) |
 

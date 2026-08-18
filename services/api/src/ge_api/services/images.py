@@ -54,8 +54,13 @@ import logging
 import shutil
 import socket
 from dataclasses import dataclass
+from uuid import UUID
 
-from ge_core.models.catalog import ImageDigestSource
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import EnvironmentImage
+from ge_core.models.catalog import ImageDigestSource, ImageOrigin
 
 logger = logging.getLogger(__name__)
 
@@ -217,3 +222,59 @@ async def resolve_image(reference: str) -> ResolvedImage:
         resolved.resolution_error = "docker returned no digest or image id"
 
     return resolved
+
+
+# ---------------------------------------------------------------------------
+# origin queries (SPEC 5.3e)
+#
+# The two questions `image_origin` exists to answer, written down as queries
+# rather than left as an invitation to grep. Both were unanswerable before the
+# column: the first because nothing tied an image to the corpus that brought
+# it, the second because nothing said which images we can rebuild.
+# ---------------------------------------------------------------------------
+
+
+async def images_for_dataset(
+    session: AsyncSession, dataset_id: UUID
+) -> list[EnvironmentImage]:
+    """Every image a corpus brought in -- "what must I ship to run this suite".
+
+    **The attribution FK is the only edge that answers this, not a shortcut
+    around a better one.** The obvious route is `tasks -> task_environment_images
+    -> environment_images`, and it fails twice: nothing in the schema relates a
+    task to the dataset that indexed it, and the apex *grader* is declared by no
+    task at all (it is interned via `extra_images`, because separate-verifier
+    mode builds it per task from `tests/`). A join through the task links would
+    return an answer that is confidently short by exactly the image that grades
+    everything.
+    """
+    return list(
+        await session.scalars(
+            sa.select(EnvironmentImage)
+            .where(EnvironmentImage.imported_from_dataset_id == dataset_id)
+            .order_by(EnvironmentImage.reference, EnvironmentImage.resolved_digest)
+        )
+    )
+
+
+async def patchable_images(session: AsyncSession) -> list[EnvironmentImage]:
+    """The images we can rebuild -- "which are ours to patch when a CVE lands".
+
+    `platform` and `composed`, and they are patchable for different reasons
+    worth keeping straight: a platform image is rebuilt from a context under
+    `images/` that we maintain, while a composed one is rebuilt from the MCP
+    build spec that produced it. Everything absent from this list is
+    `imported`, where the response to a CVE is a conversation with whoever
+    produced the bytes rather than a build.
+    """
+    return list(
+        await session.scalars(
+            sa.select(EnvironmentImage)
+            .where(
+                EnvironmentImage.image_origin.in_(
+                    (ImageOrigin.PLATFORM, ImageOrigin.COMPOSED)
+                )
+            )
+            .order_by(EnvironmentImage.reference)
+        )
+    )

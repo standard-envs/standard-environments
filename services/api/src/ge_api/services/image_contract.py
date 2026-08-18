@@ -82,7 +82,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import EnvironmentImage, EnvironmentImageContractCheck
 from ge_api.services.images import ResolvedImage, parse_reference, resolve_image
-from ge_core.models.catalog import ContractVerbStatus
+from ge_core.models.catalog import ContractVerbStatus, ImageOrigin
 
 logger = logging.getLogger(__name__)
 
@@ -901,6 +901,8 @@ async def _list_mcp_servers(
 async def record_contract_check(
     session: AsyncSession,
     report: ContractReport,
+    *,
+    origin: ImageOrigin | None,
 ) -> UUID:
     """Persist the verdict against the image row, creating it if it is new.
 
@@ -910,6 +912,19 @@ async def record_contract_check(
     could claim otherwise -- the value comes from the checks, and the database's
     own CHECK constraint refuses a certified row with no timestamp or version
     behind it.
+
+    **`origin` is the opposite case: it cannot be derived here at all.** A
+    checker sees an image reference and some behaviour; nothing in either says
+    whether the bytes came from a corpus conversion, from `images/`, or from an
+    MCP composition. So it is a required keyword with no default, and `None` is
+    a legal value meaning *"I am not prepared to state one"* -- which is honest
+    for a caller certifying an image that is already indexed, and an error for
+    one that would have to create the row. Certification is a capability
+    verdict; it does not get to invent lineage as a side effect.
+
+    An origin that contradicts what is already recorded raises rather than
+    silently winning or silently losing. One of the two is wrong, and which one
+    is not this function's call to make.
     """
     if report.error is not None and not report.verbs:
         raise ContractCheckError(
@@ -936,6 +951,13 @@ async def record_contract_check(
         )
     )
     if image is None:
+        if origin is None:
+            raise ContractCheckError(
+                f"{report.reference} is not in the index, so recording this "
+                "check would create its row -- and a row cannot be created "
+                "without stating where the image came from. Pass an origin "
+                "(`--origin imported|platform|composed`), or `--no-record`."
+            )
         image = EnvironmentImage(
             reference=resolved.reference,
             repository=resolved.repository,
@@ -944,11 +966,19 @@ async def record_contract_check(
             resolved_digest=resolved.resolved_digest,
             digest_source=resolved.digest_source,
             size_bytes=resolved.size_bytes,
+            image_origin=origin,
             resolved_on_host=resolved.resolved_on_host,
             resolution_error=resolved.resolution_error,
         )
         session.add(image)
         await session.flush()
+    elif origin is not None and image.image_origin is not origin:
+        raise ContractCheckError(
+            f"{report.reference} is recorded as {image.image_origin.value} and "
+            f"you said {origin.value}. Lineage is not a checker's to rewrite: "
+            "fix the caller, or fix the row, but do not let a capability check "
+            "decide whose image this is."
+        )
 
     image.contract_version = report.contract_version
     image.contract_checked_at = report.checked_at
