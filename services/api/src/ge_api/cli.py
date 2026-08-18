@@ -42,7 +42,7 @@ from uuid import UUID
 import sqlalchemy as sa
 
 from ge_api.db.session import dispose_engine, session_scope
-from ge_api.db.tables import Task, User
+from ge_api.db.tables import Task, User, ValidityGateResult
 from ge_api.services.bundles import BundleError
 from ge_api.services.credential_import import import_credentials
 from ge_api.services.credentials import (
@@ -246,7 +246,28 @@ def build_parser() -> argparse.ArgumentParser:
             "worker has to be running for anything to happen."
         ),
     )
-    gate.add_argument("task_id", help="tasks.task_id to gate.")
+    gate.add_argument(
+        "task_id",
+        nargs="?",
+        help="tasks.task_id to gate. Omit with --all to gate the whole corpus.",
+    )
+    gate.add_argument(
+        "--all",
+        action="store_true",
+        help=(
+            "Queue the nop rung for every task that has never been checked. "
+            "481 of 485 gate rows are unchecked, which is the only reason the "
+            "UI carries a client-side derivation SPEC forbids. The nop rung is "
+            "free -- it short-circuits before the judge when no answer file "
+            "exists -- so this costs nothing until a task earns the oracle "
+            "rung by passing it."
+        ),
+    )
+    gate.add_argument(
+        "--limit",
+        type=int,
+        help="With --all, queue at most this many. For proving the path first.",
+    )
     gate.add_argument(
         "--estimated-usd",
         type=float,
@@ -871,7 +892,73 @@ async def _run_job(args: argparse.Namespace) -> int:
     return 1 if report.failed else 0
 
 
+async def _run_gate_all(args: argparse.Namespace) -> int:
+    """Queue the nop rung for every task that has never been checked.
+
+    481 of 485 `validity_gate_results` rows are unchecked, and that is the only
+    reason the UI carries `deriveGateFromTrials` -- a client-side derivation
+    `GateOutcome`'s own docstring forbids. The honest fix is to make the server
+    rows real and delete the derivation, which is what this exists for.
+
+    Only the free rung is queued. `record_gate_result` chains the oracle rung
+    itself once a nop comes back clean, so a task that fails nop never reaches
+    anything that spends. Queuing the whole corpus therefore costs nothing up
+    front, which is what makes "gate everything" a reasonable default rather
+    than a budget decision.
+
+    Queues only -- a worker has to be running for any of it to happen. Printing
+    a count of queued jobs and calling the corpus gated would be the same class
+    of overclaim as a digest report saying 480 checks when 24 ran.
+    """
+    settings = get_settings()
+    queued = refused = 0
+    async with session_scope() as session:
+        principal = await _ensure_user(session, args.as_user)
+        rows = (
+            await session.execute(
+                sa.select(Task)
+                .outerjoin(
+                    ValidityGateResult,
+                    ValidityGateResult.task_id == Task.task_id,
+                )
+                .where(ValidityGateResult.checked_at.is_(None))
+                .order_by(Task.name)
+                .limit(args.limit)
+            )
+        ).scalars()
+        meter = build_cost_meter(settings)
+        for task in rows:
+            try:
+                await enqueue_gate_run(
+                    session,
+                    task,
+                    meter=meter,
+                    bundle_root=settings.bundle_root,
+                    submitted_by=principal.user_id,
+                    estimated_usd=args.estimated_usd,
+                    environment=settings.runner.environment.value,
+                )
+                queued += 1
+            except (GateRunRefused, SpendRefused, *CREDENTIAL_ERRORS) as exc:
+                # One task's refusal is not the run's. A corpus where some
+                # bundles are missing should gate the rest, and say how many it
+                # could not.
+                refused += 1
+                print(f"  refused {task.name}: {exc}", file=sys.stderr)
+
+    print(f"queued  {queued} nop rungs")
+    if refused:
+        print(f"refused {refused}")
+    print("a worker must be running for these to execute")
+    return 0 if queued else 1
+
+
 async def _run_gate(args: argparse.Namespace) -> int:
+    if args.all:
+        return await _run_gate_all(args)
+    if not args.task_id:
+        print("error: give a task_id, or --all", file=sys.stderr)
+        return 2
     settings = get_settings()
     async with session_scope() as session:
         principal = await _ensure_user(session, args.as_user)
