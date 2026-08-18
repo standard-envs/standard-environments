@@ -186,7 +186,10 @@ function inspectBytes(bytes, exactSecrets) {
       kind: "binary",
       exactMatch,
       shapeOrKeyMatch: false,
-      complete: exactMatch,
+      // Finding a registered value proves the file is affected, but it does
+      // not make the opaque remainder inspectable. Positive binary matches
+      // therefore remain affected *and* unknown/quarantine-required.
+      complete: false,
       remediated: null,
     });
   }
@@ -520,27 +523,26 @@ function safePath(path, exactSecrets) {
   return { path: redacted ? null : path, pathRedacted: redacted };
 }
 
-export function publishRemediation(staging, destination) {
-  let reserved = false;
+export function publishRemediation(
+  staging,
+  destination,
+  { afterReservation = null } = {},
+) {
+  const lock = join(dirname(destination), `.${basename(destination)}.ge-publish-lock`);
+  let locked = false;
   try {
-    // mkdir is the no-clobber publication boundary: unlike rename(2), it never
-    // replaces an empty directory that appeared after preflight.
-    mkdirSync(destination, { mode: 0o700 });
-    reserved = true;
-    writeFileSync(
-      join(destination, INCOMPLETE_REMEDIATION_MARKER),
-      "remediation publication is incomplete\n",
-      { flag: "wx", mode: 0o600 },
-    );
-    for (const entry of readdirSync(staging)) {
-      renameSync(join(staging, entry), join(destination, entry));
+    // The exclusive sibling lock serializes every remediation publisher for
+    // this destination. The final rename exposes the complete tree in one
+    // operation; no reader can observe progressively moved top-level entries.
+    mkdirSync(lock, { mode: 0o700 });
+    locked = true;
+    if (afterReservation !== null) afterReservation();
+    if (existsSync(destination)) {
+      throw new Error("--copy-to destination appeared during publication");
     }
-    rmSync(join(destination, INCOMPLETE_REMEDIATION_MARKER));
-    rmSync(staging, { recursive: true });
-    reserved = false;
-  } catch (error) {
-    if (reserved) rmSync(destination, { recursive: true, force: true });
-    throw error;
+    renameSync(staging, destination);
+  } finally {
+    if (locked) rmSync(lock, { recursive: true, force: true });
   }
 }
 

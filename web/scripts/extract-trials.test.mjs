@@ -13,10 +13,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   containsExactSecret,
+  isSensitiveKey,
   redactArtifact,
   redactSecrets,
 } from "../src/lib/credential-patterns.mjs";
@@ -29,6 +30,7 @@ const JWT =
   ".SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c";
 const REFRESH = "rt_live_9f8e7d6c5b4a32100987654321abcdef";
 const ACCOUNT = "acct_884412_not_a_real_one";
+const TRIAL_UUID = "8f5ab23e-70c1-4b2a-a419-e53c475f6b31";
 const AUDIT_SCRIPT = join(process.cwd(), "scripts", "audit-artifacts.mjs");
 
 function encodeJson(value, depth) {
@@ -64,8 +66,15 @@ function tarArchive(entries) {
   return Buffer.concat(parts);
 }
 
-function writeTrial(jobDir) {
-  const trialDir = join(jobDir, "widget__ABC123");
+function writeTrial(
+  jobDir,
+  {
+    trialDirectory = "widget__ABC123",
+    trialName = "widget__ABC123",
+    trialId = TRIAL_UUID,
+  } = {},
+) {
+  const trialDir = join(jobDir, trialDirectory);
   mkdirSync(join(trialDir, "agent"), { recursive: true });
   mkdirSync(join(trialDir, "verifier"), { recursive: true });
 
@@ -112,6 +121,20 @@ function writeTrial(jobDir) {
               },
             },
             score: 1.01,
+            credential_fields: {
+              api_key: "k7",
+              vendor_api_key: "opaque-vendor-api-key",
+              password: "opaque-password",
+              database_password: "opaque-database-password",
+              secret: "opaque-secret",
+              signing_secret: "opaque-signing-secret",
+              authorization: "opaque-authorization",
+              cookie: "opaque-cookie",
+              AWS_SECRET_ACCESS_KEY: "opaque-aws-secret",
+              aws_session_token: "opaque-aws-session",
+              azure_client_secret: "opaque-azure-secret",
+              google_application_credentials: "opaque-google-credentials",
+            },
           },
         },
       ],
@@ -121,7 +144,8 @@ function writeTrial(jobDir) {
   writeFileSync(
     join(trialDir, "result.json"),
     JSON.stringify({
-      trial_name: "widget__ABC123",
+      id: trialId,
+      trial_name: trialName,
       task_name: "acme/widget",
       task_checksum: "abc123",
       started_at: "2026-08-18T12:00:00Z",
@@ -142,7 +166,7 @@ describe("trial extraction credential boundary", () => {
 
     extract([jobDir], { outputRoot: outDir });
 
-    const bytes = readFileSync(join(outDir, "trials", "widget__abc123.json"), "utf8");
+    const bytes = readFileSync(join(outDir, "trials", `${TRIAL_UUID}.json`), "utf8");
     expect(bytes).not.toContain(JWT);
     expect(bytes).not.toContain(REFRESH);
     expect(bytes).not.toContain(ACCOUNT);
@@ -150,6 +174,21 @@ describe("trial extraction credential boundary", () => {
     expect(bytes).not.toContain("renewable-prefix");
     expect(bytes).not.toContain("opaque-array-refresh");
     expect(bytes).not.toContain("opaque-nested-refresh");
+    for (const sensitiveValue of [
+      "opaque-vendor-api-key",
+      "opaque-password",
+      "opaque-database-password",
+      "opaque-secret",
+      "opaque-signing-secret",
+      "opaque-authorization",
+      "opaque-cookie",
+      "opaque-aws-secret",
+      "opaque-aws-session",
+      "opaque-azure-secret",
+      "opaque-google-credentials",
+    ]) {
+      expect(bytes).not.toContain(sensitiveValue);
+    }
     expect(bytes).toContain("redacted:jwt");
     expect(bytes).toContain("redacted:keyed-secret");
 
@@ -157,11 +196,62 @@ describe("trial extraction credential boundary", () => {
     const step = stored.trajectory.steps[0];
     expect(step.tool_calls[0].arguments.retry_count).toBe(101);
     expect(step.extra.score).toBe(1.01);
+    expect(step.extra.credential_fields.api_key).toBe("«redacted:keyed-secret»");
     expect(step.extra.nested.token_containers.refresh_token).toEqual([
       "«redacted:keyed-secret»",
       { value: "«redacted:keyed-secret»", retry_count: 101 },
     ]);
     expect(stored.reward.reward).toBe(1.0);
+  });
+
+  it("never publishes or prints a raw trial-derived identifier", () => {
+    const root = mkdtempSync(join(tmpdir(), "ge-extract-unsafe-id-"));
+    const jobDir = join(root, "job");
+    const outDir = join(root, "out");
+    const rawId = "opaque_trial_identifier_4f72c9a8";
+    writeTrial(jobDir, {
+      trialDirectory: rawId,
+      trialName: rawId,
+      trialId: rawId,
+    });
+    const trajectoryPath = join(jobDir, rawId, "agent", "trajectory.json");
+    const trajectory = JSON.parse(readFileSync(trajectoryPath, "utf8"));
+    trajectory.raw_trial_id = rawId;
+    writeFileSync(trajectoryPath, JSON.stringify(trajectory));
+    const brokenDir = join(jobDir, `${rawId}-broken`, "agent");
+    mkdirSync(brokenDir, { recursive: true });
+    writeFileSync(join(brokenDir, "trajectory.json"), "{");
+    const output = [];
+    const log = vi.spyOn(console, "log").mockImplementation((...values) => {
+      output.push(values.join(" "));
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation((...values) => {
+      output.push(values.join(" "));
+    });
+
+    try {
+      extract([jobDir], { outputRoot: outDir });
+    } finally {
+      log.mockRestore();
+      warn.mockRestore();
+    }
+
+    const manifestText = readFileSync(join(outDir, "manifest.json"), "utf8");
+    const verdictText = readFileSync(join(outDir, "verdicts.json"), "utf8");
+    const manifest = JSON.parse(manifestText);
+    const filenames = readdirSync(join(outDir, "trials"));
+    expect(manifest[0].id).toMatch(/^trial-[0-9a-f]{32}$/);
+    expect(manifest[0].trialName).toBe(manifest[0].id);
+    expect(filenames).toEqual([`${manifest[0].id}.json`]);
+    for (const surface of [
+      manifestText,
+      verdictText,
+      output.join("\n"),
+      filenames.join("\n"),
+      readFileSync(join(outDir, "trials", filenames[0]), "utf8"),
+    ]) {
+      expect(surface).not.toContain(rawId);
+    }
   });
 
   it("runs exact composite values before token-shape replacement", () => {
@@ -185,6 +275,45 @@ describe("trial extraction credential boundary", () => {
       expect(redactSecrets(encoded, [authJson])).toContain("redacted:exact-secret");
       expect(redactSecrets(encoded, [authJson])).not.toContain(REFRESH);
       expect(containsExactSecret(encoded, [authJson])).toBe(true);
+    }
+  });
+
+  it("uses JSON types for exact composites and the shared sensitive-key policy", () => {
+    for (const [registered, numeric] of [
+      [true, 1],
+      [false, 0],
+    ]) {
+      const typedSecret = JSON.stringify({ enabled: registered, access_token: JWT });
+      expect(redactArtifact({ access_token: JWT, enabled: registered }, [typedSecret])).toBe(
+        "«redacted:exact-secret»",
+      );
+      expect(redactArtifact({ access_token: JWT, enabled: numeric }, [typedSecret])).not.toBe(
+        "«redacted:exact-secret»",
+      );
+      expect(
+        containsExactSecret({ access_token: JWT, enabled: numeric }, [typedSecret]),
+      ).toBe(false);
+    }
+
+    for (const key of [
+      "api_key",
+      "vendor_api_key",
+      "password",
+      "database-password",
+      "secret",
+      "signing_secret",
+      "Authorization",
+      "Cookie",
+      "Set-Cookie",
+      "AWS_SECRET_ACCESS_KEY",
+      "aws_session_token",
+      "azure_client_secret",
+      "google_application_credentials",
+    ]) {
+      expect(isSensitiveKey(key), key).toBe(true);
+    }
+    for (const key of ["password_policy", "secretary", "api_keyboard", "token_count"]) {
+      expect(isSensitiveKey(key), key).toBe(false);
     }
   });
 
@@ -497,6 +626,33 @@ describe("trial extraction credential boundary", () => {
     });
   });
 
+  it("keeps exact-matching standalone and archived binary data unknown", () => {
+    const root = mkdtempSync(join(tmpdir(), "ge-audit-binary-exact-"));
+    const standalone = join(root, "attachment.bin");
+    const archived = join(root, "attachment.tar.gz");
+    const opaque = "opaque_binary_secret_4f72c9a8";
+    const binary = Buffer.concat([Buffer.from(opaque), Buffer.from([0, 1, 2, 3])]);
+    writeFileSync(standalone, binary);
+    writeFileSync(
+      archived,
+      gzipSync(tarArchive([{ name: "attachment.bin", content: binary }])),
+    );
+
+    const report = auditArtifactPaths([standalone, archived], {
+      exactSecrets: [opaque],
+    });
+
+    expect(report).toMatchObject({ affectedFiles: 2, unknownFiles: 2, cleanFiles: 0 });
+    for (const file of report.files) {
+      expect(file).toMatchObject({
+        exactMatch: true,
+        affected: true,
+        status: "unknown",
+        inspectionComplete: false,
+      });
+    }
+  });
+
   it("fails closed and retains matches in directory bodies and tar padding", () => {
     const root = mkdtempSync(join(tmpdir(), "ge-audit-archive-padding-"));
     const opaque = "opaque_tar_padding_secret_4f72c9a8";
@@ -754,6 +910,68 @@ describe("trial extraction credential boundary", () => {
     expect(readdirSync(destination)).toEqual([]);
     expect(readFileSync(join(staging, "trial.json"), "utf8")).toBe(
       JSON.stringify({ score: 1.0 }),
+    );
+  });
+
+  it("publishes atomically and refuses a post-reservation destination collision", () => {
+    const root = mkdtempSync(join(tmpdir(), "ge-audit-post-reservation-race-"));
+    const staging = join(root, ".ge-remediation-stage");
+    const destination = join(root, "copy");
+    mkdirSync(staging);
+    writeFileSync(join(staging, "one.json"), JSON.stringify({ score: 1.0 }));
+
+    expect(() =>
+      publishRemediation(staging, destination, {
+        afterReservation() {
+          expect(existsSync(destination)).toBe(false);
+          mkdirSync(destination);
+        },
+      }),
+    ).toThrow(/appeared during publication/);
+
+    expect(readdirSync(destination)).toEqual([]);
+    expect(readFileSync(join(staging, "one.json"), "utf8")).toBe(
+      JSON.stringify({ score: 1.0 }),
+    );
+    expect(
+      readdirSync(root).some((name) => name.endsWith(".ge-publish-lock")),
+    ).toBe(false);
+
+    const secondStaging = join(root, ".ge-remediation-stage-2");
+    const complete = join(root, "complete-copy");
+    mkdirSync(secondStaging);
+    writeFileSync(join(secondStaging, "two.json"), JSON.stringify({ score: 2.0 }));
+    publishRemediation(secondStaging, complete, {
+      afterReservation() {
+        expect(existsSync(complete)).toBe(false);
+      },
+    });
+    expect(readFileSync(join(complete, "two.json"), "utf8")).toBe(
+      JSON.stringify({ score: 2.0 }),
+    );
+    expect(existsSync(secondStaging)).toBe(false);
+  });
+
+  it("serializes concurrent publishers before the atomic rename", () => {
+    const root = mkdtempSync(join(tmpdir(), "ge-audit-concurrent-publishers-"));
+    const firstStaging = join(root, ".ge-remediation-first");
+    const secondStaging = join(root, ".ge-remediation-second");
+    const destination = join(root, "copy");
+    mkdirSync(firstStaging);
+    mkdirSync(secondStaging);
+    writeFileSync(join(firstStaging, "winner.json"), JSON.stringify({ score: 1.0 }));
+    writeFileSync(join(secondStaging, "loser.json"), JSON.stringify({ score: 2.0 }));
+
+    publishRemediation(firstStaging, destination, {
+      afterReservation() {
+        expect(() => publishRemediation(secondStaging, destination)).toThrow();
+        expect(existsSync(destination)).toBe(false);
+      },
+    });
+
+    expect(readdirSync(destination)).toEqual(["winner.json"]);
+    expect(readFileSync(join(secondStaging, "loser.json"), "utf8")).toBe(
+      JSON.stringify({ score: 2.0 }),
     );
   });
 

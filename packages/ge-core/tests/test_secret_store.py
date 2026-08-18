@@ -37,6 +37,7 @@ from ge_core.scrubber import (
     credential_shape_in,
     fingerprint,
     hint,
+    is_sensitive_key,
     scrub,
 )
 
@@ -209,6 +210,50 @@ def test_a_parsed_registered_composite_is_masked_before_recursion() -> None:
     assert Scrubber([FAKE_CODEX_AUTH_JSON]).scrub_composite(parsed) == (
         "[redacted:credential]"
     )
+
+
+def test_composite_matching_uses_json_types_not_python_numeric_equality() -> None:
+    access_token = json.loads(FAKE_CODEX_AUTH_JSON)["tokens"]["access_token"]
+    for registered, numeric in ((True, 1), (False, 0)):
+        secret = json.dumps(
+            {
+                "enabled": registered,
+                "tokens": {"access_token": access_token},
+            }
+        )
+        scrubber = Scrubber([secret])
+
+        assert scrubber.scrub_composite(json.loads(secret)) == "[redacted:credential]"
+        assert (
+            scrubber.scrub_composite(
+                {"tokens": {"access_token": access_token}, "enabled": numeric}
+            )
+            is None
+        )
+
+
+def test_sensitive_key_policy_covers_common_and_cloud_credentials() -> None:
+    for key in (
+        "api_key",
+        "vendor_api_key",
+        "password",
+        "database-password",
+        "secret",
+        "signing_secret",
+        "Authorization",
+        "Cookie",
+        "Set-Cookie",
+        "AWS_SECRET_ACCESS_KEY",
+        "aws_session_token",
+        "azure_client_secret",
+        "google_application_credentials",
+    ):
+        assert is_sensitive_key(key), key
+        value = f"opaque-value-for-{key}"
+        assert value not in scrub(json.dumps({key: value}))
+
+    for ordinary in ("password_policy", "secretary", "api_keyboard", "token_count"):
+        assert not is_sensitive_key(ordinary), ordinary
 
 
 def test_registered_composites_are_masked_through_repeated_encoding() -> None:

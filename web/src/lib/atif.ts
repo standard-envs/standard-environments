@@ -148,24 +148,23 @@ export function isFailureContent(content: string): boolean {
  * stopping it — and a task authored to `curl` an API with an inline key is an
  * ordinary way for one to land in `tool_calls.arguments`.
  *
- * Every pattern requires a long, high-entropy tail. Nothing here can match a
- * short value: SPEC's own floor is ~8 characters and the shortest tail below
- * is 16.
+ * Free-standing token patterns require a long vendor-specific tail. JSON
+ * string leaves under a shared sensitive-key policy are masked whole even
+ * when short; the structural key supplies the evidence that entropy cannot.
  */
 export { CREDENTIAL_PATTERNS, redactSecrets } from "./credential-patterns.mjs";
 
 import {
-  CREDENTIAL_PATTERNS as PATTERNS,
   redactArtifact,
   redactSecrets,
 } from "./credential-patterns.mjs";
 
 /** True when redaction would change the text. For the "contains a credential" badge. */
 export function containsSecret(text: string): boolean {
-  return PATTERNS.some(({ pattern }: { pattern: RegExp }) => {
-    pattern.lastIndex = 0;
-    return pattern.test(text);
-  });
+  // Keyed patterns consult the shared key policy in their replacement
+  // callback, so testing the broad JSON-shaped regex directly would badge
+  // every ordinary object field as a credential.
+  return redactSecrets(text) !== text;
 }
 
 /* ─────────────────────────────────────────────────────────────────────────

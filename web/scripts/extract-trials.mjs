@@ -27,31 +27,44 @@
 
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { redactArtifact } from "../src/lib/credential-patterns.mjs";
+import {
+  isSafeExactSecret,
+  redactArtifact,
+} from "../src/lib/credential-patterns.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const OUT_TRIALS = join(ROOT, "public", "trials");
 const OUT_MANIFEST = join(ROOT, "src", "data", "real", "manifest.json");
 const OUT_VERDICTS = join(ROOT, "src", "data", "real", "verdicts.json");
 
-function readJson(path) {
+function readJson(path, artifactKind) {
   if (!existsSync(path)) return null;
   try {
     return JSON.parse(readFileSync(path, "utf8"));
-  } catch (error) {
+  } catch {
     // A trial still being written has a truncated trajectory.json. That is a
     // real state (§8.4i tails a *running* trial), not a reason to abort the run.
-    console.warn(`  ! unparseable, skipped: ${path} (${error.message})`);
+    // The path includes Harbor's untrusted trial identifier, so it must never
+    // be echoed while reporting the skip.
+    console.warn(`  ! unparseable ${artifactKind}; content ignored`);
     return null;
   }
 }
 
-/** Stable id from the Harbor trial name, so re-extraction is idempotent. */
-function trialId(trialName) {
-  return `${trialName.replace(/[^a-zA-Z0-9_-]/g, "-")}`.toLowerCase();
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function stableDigest(...parts) {
+  return createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 32);
+}
+
+/** Publish only a validated UUID or a one-way stable identifier. */
+function trialId(result, entryName, jobName) {
+  const harborId = result?.id;
+  if (typeof harborId === "string" && UUID.test(harborId)) return harborId.toLowerCase();
+  return `trial-${stableDigest(jobName, harborId ?? null, result?.trial_name ?? null, entryName)}`;
 }
 
 function collect(jobDir) {
@@ -59,26 +72,42 @@ function collect(jobDir) {
   for (const entry of readdirSync(jobDir, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
     const dir = join(jobDir, entry.name);
-    const trajectory = readJson(join(dir, "agent", "trajectory.json"));
+    const trajectory = readJson(join(dir, "agent", "trajectory.json"), "trajectory");
     if (!trajectory) continue;
 
-    const result = readJson(join(dir, "result.json"));
-    const reward = readJson(join(dir, "verifier", "reward.json"));
-    const rewardDetails = readJson(join(dir, "verifier", "reward-details.json"));
+    const result = readJson(join(dir, "result.json"), "result");
+    const reward = readJson(join(dir, "verifier", "reward.json"), "reward");
+    const rewardDetails = readJson(
+      join(dir, "verifier", "reward-details.json"),
+      "reward details",
+    );
 
-    const name = result?.trial_name ?? entry.name;
+    const sourceJobIdentity = resolve(jobDir);
+    const id = trialId(result, entry.name, sourceJobIdentity);
+    const exactIdentifiers = [result?.id, result?.trial_name, entry.name].filter(
+      (candidate) =>
+        typeof candidate === "string" &&
+        candidate !== id &&
+        isSafeExactSecret(candidate),
+    );
     records.push({
-      id: trialId(name),
-      trialName: name,
-      taskName: result?.task_name ?? null,
-      taskChecksum: result?.task_checksum ?? null,
-      jobName: basename(jobDir),
-      startedAt: result?.started_at ?? trajectory.steps?.[0]?.timestamp ?? null,
-      finishedAt: result?.finished_at ?? null,
-      exceptionType: result?.exception_info?.exception_type ?? null,
-      trajectory,
-      reward,
-      rewardDetails,
+      exactIdentifiers,
+      record: {
+        id,
+        // Harbor's trial_name and directory name are untrusted identifiers.
+        // The stable published id is the only representation allowed into
+        // stored or served output.
+        trialName: id,
+        taskName: result?.task_name ?? null,
+        taskChecksum: result?.task_checksum ?? null,
+        jobName: `job-${stableDigest(sourceJobIdentity)}`,
+        startedAt: result?.started_at ?? trajectory.steps?.[0]?.timestamp ?? null,
+        finishedAt: result?.finished_at ?? null,
+        exceptionType: result?.exception_info?.exception_type ?? null,
+        trajectory,
+        reward,
+        rewardDetails,
+      },
     });
   }
   return records;
@@ -120,9 +149,9 @@ export function extract(jobDirs, { outputRoot = null } = {}) {
    */
   const verdicts = {};
 
-  for (const jobDir of jobDirs) {
-    console.log(`job ${basename(jobDir)}`);
-    for (const record of collect(jobDir)) {
+  for (const [jobIndex, jobDir] of jobDirs.entries()) {
+    console.log(`job ${jobIndex + 1}`);
+    for (const { exactIdentifiers, record } of collect(jobDir)) {
       // Redact BEFORE measuring and writing, not at render time.
       //
       // The viewer masks credentials when it draws them, which is why its
@@ -137,7 +166,7 @@ export function extract(jobDirs, { outputRoot = null } = {}) {
       // so a JSON-key pattern never matches and the renewable token survives.
       // The structured pass sees raw string leaves, preserves keys/numbers,
       // and still scans every free-text value.
-      const redactedRecord = redactArtifact(record);
+      const redactedRecord = redactArtifact(record, exactIdentifiers);
       const json = JSON.stringify(redactedRecord);
       if (json.length > maxBytes) {
         console.log(

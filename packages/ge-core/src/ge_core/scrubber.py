@@ -37,6 +37,7 @@ import hashlib
 import json
 import re
 from collections.abc import Iterable
+from importlib.resources import files
 from typing import Any
 
 __all__ = [
@@ -105,35 +106,19 @@ SHAPES: tuple[tuple[str, re.Pattern[str]], ...] = (
 #: rubric describing an auth flow -- survives intact. Redacting a trajectory
 #: because it discusses authentication would make the artifact useless for the
 #: diagnostics that are the product.
-_SECRET_KEYS = (
-    "refresh_token",
-    "access_token",
-    "id_token",
-    "client_secret",
-    # Credential-adjacent identity from Codex auth.json. It cannot authenticate
-    # alone, but retaining it while masking the tokens leaves a needless link
-    # between a stored trajectory and a contributor's subscription account.
-    "account_id",
+_KEY_POLICY = json.loads(
+    files("ge_core").joinpath("sensitive-key-policy.json").read_text(encoding="utf-8")
 )
+_SECRET_KEYS = frozenset(_KEY_POLICY["exact"])
+_SECRET_KEY_SUFFIXES = tuple(_KEY_POLICY["suffixes"])
 
-KEY_SHAPES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
-    (
-        f"keyed-{key.replace('_', '-')}",
-        # `(?!\[redacted:)` keeps this pass off a value the shape pass has
-        # already masked. Without it, `"access_token": "[redacted:oauth-jwt]"`
-        # gets rewritten to `keyed-access-token` -- replacing the specific
-        # label with the generic one, which is exactly backwards. An existing
-        # test caught this, which is the second time tonight a suite has
-        # refused a change that made a message worse.
-        # `\\*"` accepts a plain quote as well as the backslash-escaped
-        # quotes found in JSON encoded once or several times. The value itself
-        # remains restricted to an opaque, unescaped token-sized string.
-        re.compile(
-            rf'((?:\\*"){key}(?:\\*")\s*:\s*(?:\\*"))'
-            rf'(?!\[redacted:)([^"\\]{{8,}})((?:\\*"))'
-        ),
-    )
-    for key in _SECRET_KEYS
+# Match a JSON-shaped string value broadly, then consult the shared policy in
+# the replacement callback. This keeps Python and JavaScript on one key list
+# without turning ordinary prose that mentions `password` into a redaction.
+KEY_SHAPE = re.compile(
+    r'((?:\\*")([^"\\]+)(?:\\*")\s*:\s*(?:\\*"))'
+    r'(?!\[redacted:)([^"\\]*)((?:\\*"))',
+    re.IGNORECASE,
 )
 
 
@@ -265,14 +250,29 @@ def scrub_keyed_value(key: str, value: str) -> str:
     substring replacement: it replaces the whole leaf, which is why it is safe
     for a value that would be dangerous as a global search term.
     """
-    if is_sensitive_key(key):
-        return f"[redacted:keyed-{key.replace('_', '-')}]"
+    if is_sensitive_key(key) and not re.fullmatch(r"\[redacted:[^\]]+\]", value):
+        label = _normalized_key(key).replace("_", "-")
+        return f"[redacted:keyed-{label}]"
     return value
+
+
+def _normalized_key(key: str) -> str:
+    """Normalize common environment/header separators for policy matching."""
+    return re.sub(r"[^a-z0-9]+", "_", key.casefold()).strip("_")
 
 
 def is_sensitive_key(key: str) -> bool:
     """Whether a structured value is credential material by field name."""
-    return key in _SECRET_KEYS
+    normalized = _normalized_key(key)
+    return normalized in _SECRET_KEYS or normalized.endswith(_SECRET_KEY_SUFFIXES)
+
+
+def _scrub_keyed_match(match: re.Match[str]) -> str:
+    key = match.group(2)
+    if not is_sensitive_key(key):
+        return match.group(0)
+    label = _normalized_key(key).replace("_", "-")
+    return f"{match.group(1)}[redacted:keyed-{label}]{match.group(4)}"
 
 
 def _encoded_secret_forms(secret: str, *, max_length: int) -> tuple[str, ...]:
@@ -301,6 +301,42 @@ def _encoded_secret_forms(secret: str, *, max_length: int) -> tuple[str, ...]:
         if len(encoded) <= max_length:
             forms.add(encoded)
     return tuple(sorted(forms, key=len, reverse=True))
+
+
+def _canonical_json(value: Any) -> str:
+    """Canonical JSON with booleans kept distinct from numeric 0/1.
+
+    Python's container equality treats ``True == 1`` and ``False == 0``.
+    Credential matching must use JSON's type system instead, while retaining
+    object-order independence and JavaScript's single numeric type.
+    """
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        if value.is_integer():
+            return str(int(value))
+        return json.dumps(value, ensure_ascii=False, allow_nan=False)
+    if isinstance(value, str):
+        return json.dumps(value, ensure_ascii=False)
+    if isinstance(value, list):
+        return f"[{','.join(_canonical_json(child) for child in value)}]"
+    if isinstance(value, dict):
+        if not all(isinstance(key, str) for key in value):
+            raise TypeError("JSON object keys must be strings")
+        fields = sorted(value.items())
+        return (
+            "{"
+            + ",".join(
+                f"{json.dumps(key, ensure_ascii=False)}:{_canonical_json(child)}"
+                for key, child in fields
+            )
+            + "}"
+        )
+    raise TypeError(f"unsupported JSON value: {type(value).__name__}")
 
 
 def scrub(text: str, secrets: Iterable[str] = ()) -> str:
@@ -344,8 +380,7 @@ def scrub(text: str, secrets: Iterable[str] = ()) -> str:
     # nor a shape could catch. Running after the shape pass is deliberate -- a
     # JWT under `"access_token"` is better labelled `oauth-jwt` than
     # `keyed-access-token`, and by the time we get here it already is.
-    for label, pattern in KEY_SHAPES:
-        masked = pattern.sub(rf"\1[redacted:{label}]\3", masked)
+    masked = KEY_SHAPE.sub(_scrub_keyed_match, masked)
     return masked
 
 
@@ -362,7 +397,7 @@ class Scrubber:
 
     def __init__(self, secrets: Iterable[str] = ()) -> None:
         self._secrets: list[str] = []
-        self._composites: list[tuple[dict[str, Any] | list[Any], str]] = []
+        self._composites: list[tuple[str, str]] = []
         for secret in secrets:
             self.register(secret)
 
@@ -376,7 +411,9 @@ class Scrubber:
             except json.JSONDecodeError:
                 return
             if isinstance(parsed, (dict, list)):
-                self._composites.append((parsed, f"[redacted:{shape_label(secret)}]"))
+                self._composites.append(
+                    (_canonical_json(parsed), f"[redacted:{shape_label(secret)}]")
+                )
 
     def __call__(self, text: str) -> str:
         return scrub(text, self._secrets)
@@ -390,8 +427,12 @@ class Scrubber:
         """
         if not isinstance(value, (dict, list)):
             return None
-        for parsed, marker in self._composites:
-            if isinstance(parsed, (dict, list)) and parsed == value:
+        try:
+            canonical = _canonical_json(value)
+        except (TypeError, ValueError):
+            return None
+        for registered, marker in self._composites:
+            if registered == canonical:
                 return marker
         return None
 

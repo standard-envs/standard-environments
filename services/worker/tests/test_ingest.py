@@ -140,6 +140,20 @@ async def test_structured_auth_material_is_scrubbed_before_the_jsonb_write(
                 {"value": "opaque-nested-account", "attempt": 101},
             ]
         },
+        "credential_fields": {
+            "api_key": "k7",
+            "vendor_api_key": "opaque-vendor-api-key",
+            "password": "opaque-password",
+            "database_password": "opaque-database-password",
+            "secret": "opaque-secret",
+            "signing_secret": "opaque-signing-secret",
+            "authorization": "opaque-authorization",
+            "cookie": "opaque-cookie",
+            "AWS_SECRET_ACCESS_KEY": "opaque-aws-secret",
+            "aws_session_token": "opaque-aws-session",
+            "azure_client_secret": "opaque-azure-secret",
+            "google_application_credentials": "opaque-google-credentials",
+        },
     }
 
     await ingest_trial_result(session, payload)
@@ -152,8 +166,25 @@ async def test_structured_auth_material_is_scrubbed_before_the_jsonb_write(
     assert "renewable-prefix" not in stored
     assert "opaque-array-account" not in stored
     assert "opaque-nested-account" not in stored
+    for sensitive_value in (
+        "opaque-vendor-api-key",
+        "opaque-password",
+        "opaque-database-password",
+        "opaque-secret",
+        "opaque-signing-secret",
+        "opaque-authorization",
+        "opaque-cookie",
+        "opaque-aws-secret",
+        "opaque-aws-session",
+        "opaque-azure-secret",
+        "opaque-google-credentials",
+    ):
+        assert sensitive_value not in stored
     assert trial.harbor_payload["debug"]["attempt"] == 101
     assert trial.harbor_payload["debug"]["score"] == pytest.approx(1.01)
+    assert trial.harbor_payload["debug"]["credential_fields"]["api_key"] == (
+        "[redacted:keyed-api-key]"
+    )
     assert trial.harbor_payload["debug"]["partial_shape"]["refresh_token"] == (
         "[redacted:keyed-refresh-token]"
     )

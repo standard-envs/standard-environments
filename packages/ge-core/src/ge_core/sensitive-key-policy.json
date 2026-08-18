@@ -1,0 +1,36 @@
+{
+  "exact": [
+    "access_token",
+    "account_id",
+    "api_key",
+    "authorization",
+    "aws_access_key_id",
+    "aws_secret_access_key",
+    "aws_session_token",
+    "azure_client_secret",
+    "azure_storage_connection_string",
+    "client_key",
+    "client_secret",
+    "cloudflare_api_token",
+    "connection_string",
+    "cookie",
+    "gcp_credentials",
+    "gcp_service_account_key",
+    "google_application_credentials",
+    "google_credentials",
+    "id_token",
+    "password",
+    "private_key",
+    "refresh_token",
+    "sas_token",
+    "secret",
+    "service_account_json",
+    "service_account_key",
+    "set_cookie"
+  ],
+  "suffixes": [
+    "_api_key",
+    "_password",
+    "_secret"
+  ]
+}

@@ -7,6 +7,41 @@
  * `ge.dev-identity`, and the same one that had the CLI writing `[ng]` while the
  * server read `[ge]`. A redaction list that drifts leaks the shape it forgot.
  */
+import sensitiveKeyPolicy from "../../../packages/ge-core/src/ge_core/sensitive-key-policy.json" with { type: "json" };
+
+const SENSITIVE_KEYS = new Set(sensitiveKeyPolicy.exact);
+const SENSITIVE_KEY_SUFFIXES = sensitiveKeyPolicy.suffixes;
+
+function normalizedKey(key) {
+  return key.toLocaleLowerCase("en-US").replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+}
+
+function isRedactionMarker(value) {
+  return /^(?:«redacted:[^»]+»|\[redacted:[^\]]+\])$/.test(value);
+}
+
+export function isSensitiveKey(key) {
+  const normalized = normalizedKey(key);
+  return (
+    SENSITIVE_KEYS.has(normalized) ||
+    SENSITIVE_KEY_SUFFIXES.some((suffix) => normalized.endsWith(suffix))
+  );
+}
+
+function keyRegex(key) {
+  return key
+    .split("_")
+    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+    .join("[-_\\s]+");
+}
+
+const EXACT_KEY_PATTERNS = sensitiveKeyPolicy.exact.map(keyRegex);
+const SUFFIX_KEY_PATTERNS = sensitiveKeyPolicy.suffixes.map(
+  (suffix) =>
+    `[A-Za-z0-9]+(?:[-_\\s]+[A-Za-z0-9]+)*[-_\\s]+${keyRegex(suffix.slice(1))}`,
+);
+const SENSITIVE_KEY_PATTERN = `(?:${[...EXACT_KEY_PATTERNS, ...SUFFIX_KEY_PATTERNS].join("|")})`;
+
 export const CREDENTIAL_PATTERNS = [
   { name: "anthropic", pattern: /\bsk-ant-[A-Za-z0-9_-]{16,}/g },
   { name: "openai", pattern: /\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}/g },
@@ -34,21 +69,12 @@ export const CREDENTIAL_PATTERNS = [
   // keeps the specific `jwt` label.
   {
     name: "keyed-secret",
-    pattern:
-      /((?:\\*")(?:refresh_token|access_token|id_token|client_secret|account_id)(?:\\*")\s*:\s*(?:\\*"))(?!«redacted:)([^"\\]{8,})((?:\\*"))/g,
+    pattern: new RegExp(
+      String.raw`((?:\\*")(${SENSITIVE_KEY_PATTERN})(?:\\*")\s*:\s*(?:\\*"))(?!«redacted:)([^"\\]*)((?:\\*"))`,
+      "gi",
+    ),
   },
 ];
-
-const SENSITIVE_KEYS = new Set([
-  "refresh_token",
-  "access_token",
-  "id_token",
-  "client_secret",
-  // A Codex auth.json carries this beside its renewable token. It is not an
-  // authentication factor by itself, but it is credential material and must
-  // not survive when the rest of that file is scrubbed.
-  "account_id",
-]);
 
 const MIN_EXACT_SECRET_LENGTH = 8;
 const MIN_EXACT_SECRET_VARIETY = 5;
@@ -125,10 +151,13 @@ export function redactSecrets(text, exactSecrets = []) {
   for (const { name, pattern } of CREDENTIAL_PATTERNS) {
     // Keyed patterns capture the surrounding `"key": "` and the closing quote,
     // so the replacement puts them back; shape patterns match the bare value.
-    out =
-      name === "keyed-secret"
-        ? out.replace(pattern, `$1\u00ab redacted:${name}\u00bb$3`.replace(" ", ""))
-        : out.replace(pattern, `\u00abredacted:${name}\u00bb`);
+    if (name === "keyed-secret") {
+      out = out.replace(pattern, (match, prefix, key, _value, suffix) =>
+        isSensitiveKey(key) ? `${prefix}«redacted:${name}»${suffix}` : match,
+      );
+    } else {
+      out = out.replace(pattern, `\u00abredacted:${name}\u00bb`);
+    }
   }
   return out;
 }
@@ -163,12 +192,14 @@ export function redactJsonText(text, exactSecrets = []) {
  * itself contains credential material.
  */
 export function redactArtifact(value, exactSecrets = [], key = null) {
-  const keyedContext = key !== null && SENSITIVE_KEYS.has(key);
+  const keyedContext = key !== null && isSensitiveKey(key);
   if (typeof value === "string") {
     // The key is stronger evidence than any substring pattern. Returning a
     // partial shape-redacted string here could retain the opaque renewable
     // portion of the same credential.
-    if (keyedContext) return "«redacted:keyed-secret»";
+    if (keyedContext) {
+      return isRedactionMarker(value) ? value : "«redacted:keyed-secret»";
+    }
     return redactSecrets(value, exactSecrets);
   }
   if (Array.isArray(value)) {
