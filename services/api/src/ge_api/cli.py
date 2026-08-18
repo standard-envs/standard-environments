@@ -892,7 +892,16 @@ async def _run_gate(args: argparse.Namespace) -> int:
                 ),
                 env=_parse_env(args.env),
             )
-        except (GateRunRefused, SpendRefused, *CREDENTIAL_ERRORS) as exc:
+        except (ValueError, GateRunRefused, SpendRefused, *CREDENTIAL_ERRORS) as exc:
+            # Roll back explicitly. `session_scope` is commit-on-success, and a
+            # bare `return` from inside `async with` is a *success* exit --
+            # `__aexit__(None, None, None)` runs the commit. So printing a
+            # refusal and returning would durably queue the very job we just
+            # refused: `enqueue_gate_run` adds and flushes the JobSubmission
+            # before the refusal is raised, a worker claims it, and it launches
+            # with none of the env that was rejected. The refusal has to undo
+            # the write, not merely stop describing it.
+            await session.rollback()
             print(f"error: {exc}", file=sys.stderr)
             return 2
 
@@ -933,7 +942,15 @@ async def _run_job_submit(args: argparse.Namespace) -> int:
                 estimated_usd=args.estimated_usd,
                 environment=settings.runner.environment.value,
             )
-        except (JobSubmissionRefused, SpendRefused, *CREDENTIAL_ERRORS) as exc:
+        except (
+            ValueError,
+            JobSubmissionRefused,
+            SpendRefused,
+            *CREDENTIAL_ERRORS,
+        ) as exc:
+            # See the gate handler above: a bare `return` inside `session_scope`
+            # commits, so a printed refusal would still queue the job.
+            await session.rollback()
             print(f"error: {exc}", file=sys.stderr)
             return 2
 

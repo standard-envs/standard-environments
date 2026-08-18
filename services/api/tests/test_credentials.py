@@ -1349,3 +1349,259 @@ async def test_the_gate_refuses_a_credential_in_its_env_too(
         )
 
     assert "register it in the vault" in str(excinfo.value)
+
+
+# ── the regressions the final review found ─────────────────────────────────
+
+
+async def test_composing_two_roles_does_not_annihilate_both_credentials(
+    session: AsyncSession, users: dict[str, str], secret_store
+) -> None:
+    """The severe one: a run could end with NO credential and still record BYO.
+
+    Each role's `unset` means "absent for me". Unioning them and handing the
+    union to the runner applies it one layer up, *after* the merged
+    environment. An R27 user with an OpenAI API key (agent) and a Codex
+    subscription (judge) got: judge vars set, popped by the agent's unset
+    in-loop, then `OPENAI_API_KEY` popped by the judge's unset at the end. The
+    child process received nothing, Harbor and rewardkit both failed on missing
+    auth, and `cost_attribution` still said `byo_api_key`.
+
+    Asserted through `apply`, which is what the runner actually calls — the
+    bug was invisible to any test that stopped at the composed `env`.
+    """
+    from ge_api.services.credentials import resolve_job_credentials
+
+    agent = await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.API_KEY,
+        label="openai key",
+        secret="sk-proj-" + "Lb4Rt8v" * 7,
+        salt=SALT,
+    )
+    judge = await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label="codex",
+        secret=FAKE_CODEX_AUTH_JSON,
+        salt=SALT,
+    )
+
+    material = await resolve_job_credentials(
+        session,
+        secret_store,
+        bindings={
+            CredentialRole.AGENT: agent.credential_id,
+            CredentialRole.JUDGE: judge.credential_id,
+        },
+        user_id=users["contributor"],
+    )
+    child = material.apply({"PATH": "/usr/bin"})
+
+    assert child["OPENAI_API_KEY"] == "sk-proj-" + "Lb4Rt8v" * 7
+    assert child["PATH"] == "/usr/bin"
+    # A variable a role set is never left in the composed unset list.
+    assert not (set(material.env) & material.unset)
+
+
+async def test_a_named_credential_is_reachable_when_selection_is_ambiguous(
+    client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
+) -> None:
+    """The escape hatch the 409 advertises has to actually work.
+
+    Selection used to run before the explicit id was read, so a user with two
+    credentials of one provider was told to name one explicitly — which is what
+    they had just done.
+    """
+    from ge_api.db.tables import JobSubmission
+
+    task = await _stored_task(session, users)
+    headers = as_user(users["contributor"])
+    first = await client.post("/settings/credentials", json=_body(), headers=headers)
+    await client.post(
+        "/settings/credentials",
+        json=_body(label="second", secret=FAKE_ANTHROPIC_KEY, kind="api_key"),
+        headers=headers,
+    )
+
+    ambiguous = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["claude-code"]},
+        headers=headers,
+    )
+    assert ambiguous.status_code == 409
+
+    named = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["claude-code"],
+            "credential_id": first.json()["credential_id"],
+        },
+        headers=headers,
+    )
+
+    assert named.status_code == 202, named.text
+    job = await session.get(JobSubmission, UUID(named.json()["job_id"]))
+    assert job is not None
+    assert (
+        str(job.credential_for(CredentialRole.AGENT)) == first.json()["credential_id"]
+    )
+
+
+async def test_a_same_provider_judge_does_not_make_the_agent_ambiguous(
+    client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
+) -> None:
+    """Judge exclusion applied only in the spendless branch, so two OpenAI
+    credentials — one bound to the judge — produced a false ambiguity on a job
+    whose credentials were in fact unambiguous."""
+    from ge_api.db.tables import JobSubmission
+
+    task = await _stored_task(session, users)
+    headers = as_user(users["contributor"])
+    judge = await client.post(
+        "/settings/credentials",
+        json=_body(provider="openai", label="codex", secret=FAKE_CODEX_AUTH_JSON),
+        headers=headers,
+    )
+    await client.post(
+        "/settings/credentials",
+        json=_body(
+            provider="openai",
+            label="openai key",
+            kind="api_key",
+            secret="sk-proj-" + "Lb4Rt8v" * 7,
+        ),
+        headers=headers,
+    )
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["codex"],
+            "judge_credential_id": judge.json()["credential_id"],
+        },
+        headers=headers,
+    )
+
+    assert response.status_code == 202, response.text
+    job = await session.get(JobSubmission, UUID(response.json()["job_id"]))
+    assert job is not None
+    agent_id = job.credential_for(CredentialRole.AGENT)
+    assert agent_id is not None
+    assert str(agent_id) != judge.json()["credential_id"]
+
+
+async def test_a_named_credential_without_a_submitter_is_refused(
+    session: AsyncSession, users: dict[str, str]
+) -> None:
+    """Silently dropping it meant the worker's guard could never fire.
+
+    The worker refuses a job that names a credential with no `submitted_by`.
+    Dropping the binding at submit time meant the row never carried one, so
+    that refusal was unreachable and the run went out platform-metered — the
+    invisible BYO downgrade the guard exists to stop.
+    """
+    from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
+    from ge_core.adapters.noop_meter import NoopCostMeter
+    from ge_core.config import MeterSettings
+
+    task = await _stored_task(session, users)
+
+    with pytest.raises(JobSubmissionRefused) as excinfo:
+        await submit_task_job(
+            session,
+            task,
+            meter=NoopCostMeter(MeterSettings()),
+            bundle_root=Path("/tmp/bundles"),
+            agents=["claude-code"],
+            credential_id=uuid4(),
+        )
+
+    assert "must name a submitter" in str(excinfo.value)
+
+
+async def test_the_env_channel_refuses_a_credential_under_an_innocent_name(
+    client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
+) -> None:
+    """The name guard alone was a hole with a lock on the door.
+
+    `{"MY_JUDGE_TOKEN": "<a whole auth.json>"}` passes the name check and the
+    database CHECK while storing plaintext in `job_env.value`, where it
+    survives in pg_dump and replicas — verbatim the argument used to justify
+    storing a credential *id* on the job rather than the credential.
+    """
+    task = await _stored_task(session, users)
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["claude-code"],
+            "env": {"MY_JUDGE_TOKEN": FAKE_CODEX_AUTH_JSON},
+        },
+        headers=as_user(users["contributor"]),
+    )
+
+    assert response.status_code == 409, response.text
+    assert "looks like a credential" in response.json()["detail"]
+    # The refused value is not echoed back either.
+    assert "refresh_token" not in response.text
+
+
+async def test_a_legitimate_selector_still_passes_the_value_check(
+    client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
+) -> None:
+    """A check that blocks ordinary use is a check somebody switches off."""
+    from ge_api.db.tables import JobSubmission
+
+    task = await _stored_task(session, users)
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["claude-code"],
+            "env": {"REWARDKIT_JUDGE": "codex", "RK_MODEL": "openai/gpt-5-mini"},
+        },
+        headers=as_user(users["contributor"]),
+    )
+
+    assert response.status_code == 202, response.text
+    job = await session.get(JobSubmission, UUID(response.json()["job_id"]))
+    assert job is not None
+    assert {row.name for row in job.env} == {"REWARDKIT_JUDGE", "RK_MODEL"}
+
+
+async def test_the_database_check_covers_every_live_provider_variable(
+    session: AsyncSession,
+) -> None:
+    """The migration froze a copy of `PROVIDER_ENV_SURFACE`; the model renders
+    the live one, and `alembic check` does not diff CHECK expressions.
+
+    So adding a provider variable would silently leave the newest one
+    unprotected at the database while every docstring still claimed "a raw
+    INSERT cannot put a credential here". This is the assertion that fails
+    instead.
+    """
+    from ge_core.models.credential import PROVIDER_ENV_SURFACE
+
+    expression = await session.scalar(
+        sa.text(
+            "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+            "WHERE conname = 'ck_job_env_not_a_credential'"
+        )
+    )
+
+    assert expression is not None, "the CHECK is missing entirely"
+    missing = [name for name in PROVIDER_ENV_SURFACE if f"'{name}'" not in expression]
+    assert missing == [], (
+        f"the frozen CHECK does not cover {missing}; add them in a new migration"
+    )

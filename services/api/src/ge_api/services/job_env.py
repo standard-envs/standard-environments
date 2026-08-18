@@ -11,21 +11,33 @@ channel for it at all: the runner's `extra_env` existed and nothing populated
 it from the queue, so a job could carry a judge credential and still not say
 what to use it for.
 
-**What it must never become.** A place to put a credential. The refusal here is
-the friendly half, raised where the caller can still fix it; `job_env` also
-carries a CHECK constraint refusing the same names, so a raw INSERT that
-bypasses the application cannot smuggle a token in either. Two enforcement
-points for one rule is right when one of them is the database.
+**What it must never become.** A place to put a credential.
+
+Two checks, because the first one alone was a hole with a lock on the door.
+The *name* check refuses `ANTHROPIC_API_KEY` and its eleven siblings, and the
+database refuses the same list with a CHECK constraint so a raw INSERT cannot
+bypass it. But `{"MY_JUDGE_TOKEN": "<a whole auth.json>"}` passes both while
+storing plaintext in `job_env.value`, where it survives in `pg_dump`, in a
+replica, and in anything that read the queue for debugging -- which is verbatim
+the argument `JobSubmission.credentials` uses to justify storing an id.
+
+So the *value* is checked too, by shape: `ge_core.scrubber`'s provider patterns
+are precise enough to catch a real token or an OAuth blob's JWTs and loose
+enough to pass every selector anyone would legitimately set. `REWARDKIT_JUDGE`,
+`openai/gpt-5-mini`, and a log level all sail through; `sk-ant-...` and an
+`auth.json` do not. The value check cannot be a database CHECK -- Postgres has
+no access to our pattern set -- so it is the one half that lives only in the
+application, and it is the half that would otherwise be trivially bypassed by
+renaming a variable.
 """
 
 from __future__ import annotations
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from ge_api.db.tables import JobEnv, JobSubmission
+from ge_api.db.tables import JobEnv
 from ge_core.models.credential import PROVIDER_ENV_SURFACE
+from ge_core.scrubber import credential_shape_in
 
-__all__ = ["JobEnvRefused", "write_job_env"]
+__all__ = ["JobEnvRefused", "build_job_env"]
 
 
 class JobEnvRefused(ValueError):
@@ -38,14 +50,32 @@ class JobEnvRefused(ValueError):
     """
 
 
-def write_job_env(
-    session: AsyncSession, job: JobSubmission, env: dict[str, str] | None
-) -> None:
-    """Attach *env* to *job*, refusing any name that could carry a credential."""
+def build_job_env(env: dict[str, str] | None) -> list[JobEnv]:
+    """Validate *env* and return the rows for it, refusing anything credential-shaped.
+
+    Returns rows rather than adding them, so a caller can hand them to
+    `JobSubmission(env=...)` before the insert. That matters more than it
+    looks: attaching to the relationship *after* the job has been flushed
+    triggers a lazy collection load, which raises `MissingGreenlet` under
+    asyncio -- so "validate, then construct" is the shape that is both correct
+    and one round trip instead of three.
+    """
+    rows: list[JobEnv] = []
     for name, value in (env or {}).items():
         if name in PROVIDER_ENV_SURFACE:
             raise JobEnvRefused(
                 f"{name} is a credential variable and cannot be set through the "
                 "job environment; register it in the vault instead"
             )
-        session.add(JobEnv(job_id=job.job_id, name=name, value=value))
+        shape = credential_shape_in(value)
+        if shape is not None:
+            # The name says selector and the value says token. Refused by shape
+            # rather than by name, because renaming the variable is the whole
+            # bypass. The offending value is deliberately not echoed.
+            raise JobEnvRefused(
+                f"the value of {name} looks like a credential ({shape}) and "
+                "cannot be set through the job environment; register it in the "
+                "vault instead"
+            )
+        rows.append(JobEnv(name=name, value=value))
+    return rows

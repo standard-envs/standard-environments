@@ -42,6 +42,7 @@ from ge_core.models.credential import (
     env_for,
     health_of,
 )
+from ge_core.models.market import CredentialSource
 from ge_core.ports.secrets import SecretNotFound, SecretStore
 from ge_core.scrubber import (
     CredentialTooShort,
@@ -196,6 +197,7 @@ async def select_credentials_for_job(
     *,
     user_id: str,
     agents: Sequence[str],
+    agent_credential_id: UUID | None = None,
     judge_credential_id: UUID | None = None,
 ) -> dict[CredentialRole, UserCredential]:
     """Which stored credentials this run should use, by role.
@@ -224,6 +226,15 @@ async def select_credentials_for_job(
       wrong-credential charge is a worse one, and 102 is where the rubric
       becomes readable.
 
+    **A named credential short-circuits selection for its role**, which is not
+    a convenience -- it is the difference between the escape hatch working and
+    not existing. Running selection first meant a user with two credentials of
+    one provider hit `CredentialSelectionAmbiguous` *before* their explicit id
+    was read, so the 409 told them to name one explicitly, which is exactly
+    what they had done. Worse, the same raise escaped the gate's oracle
+    chaining out through `JobService.poll`, rolling back a completed ingest and
+    re-polling into the identical crash forever.
+
     Both rules refuse ambiguity rather than picking. An empty dict is a real
     answer and the backwards-compatible one: no credentials means the run
     proceeds platform-metered exactly as it did before this ticket.
@@ -234,6 +245,13 @@ async def select_credentials_for_job(
         selected[CredentialRole.JUDGE] = await assert_usable_for_run(
             session, credential_id=judge_credential_id, user_id=user_id
         )
+    if agent_credential_id is not None:
+        selected[CredentialRole.AGENT] = await assert_usable_for_run(
+            session, credential_id=agent_credential_id, user_id=user_id
+        )
+        # Named, so there is nothing to select and nothing that can be
+        # ambiguous. Returning here is what keeps the escape hatch reachable.
+        return selected
 
     live = [
         credential
@@ -251,14 +269,23 @@ async def select_credentials_for_job(
             + "); submit one job per provider, or name a credential explicitly"
         )
 
+    # Whatever is already bound to the judge is not an agent candidate, in
+    # *either* branch. Applying this only to the spendless fallback meant a
+    # same-provider judge counted as an agent candidate and produced a false
+    # ambiguity -- refusing a job whose credentials were in fact unambiguous.
+    #
+    # Compared by `credential_id` rather than by `is`: object identity happens
+    # to hold inside one session's identity map and stops holding the moment
+    # either row is loaded through a different session, which is a bug that
+    # would surface only under concurrency.
+    judge = selected.get(CredentialRole.JUDGE)
+    judge_id = judge.credential_id if judge is not None else None
+    available = [c for c in live if c.credential_id != judge_id]
+
     if providers:
-        candidates = [c for c in live if c.provider in providers]
+        candidates = [c for c in available if c.provider in providers]
     elif set(agents) <= SPENDLESS_AGENTS:
-        # The gate's ladder. Exclude anything already bound to the judge role,
-        # so a two-credential user is not told their unambiguous agent choice
-        # is ambiguous.
-        judge = selected.get(CredentialRole.JUDGE)
-        candidates = [c for c in live if judge is None or c is not judge]
+        candidates = available
     else:
         return selected
 
@@ -272,6 +299,15 @@ async def select_credentials_for_job(
         )
     selected[CredentialRole.AGENT] = candidates[0]
     return selected
+
+
+#: Composition order: lower composes first, so the agent's variables win a
+#: collision. A role missing from this map composes before both, which is the
+#: safe default -- an unfamiliar role must not silently outrank the agent.
+_ROLE_COMPOSE_ORDER: dict[CredentialRole, int] = {
+    CredentialRole.JUDGE: 1,
+    CredentialRole.AGENT: 2,
+}
 
 
 async def resolve_job_credentials(
@@ -291,26 +327,45 @@ async def resolve_job_credentials(
     silently overwrote the agent's token would fail as "the model refused",
     which is the least diagnosable failure in the system.
 
-    Each role's `unset` list is applied as its own layer, so a judge asking for
-    `OPENAI_API_KEY` to be absent cannot strip a variable the agent then sets.
+    **A variable one role sets is never left in the composed `unset` list, and
+    getting that wrong annihilated both credentials.** Each role's `unset` says
+    "this must be absent *for me*"; unioning them and handing the union to the
+    runner applies it one layer up, *after* the merged environment, so an R27
+    user with an OpenAI API key (agent) and a Codex subscription (judge) got:
+    the judge's vars set, then popped by the agent's unset in-loop, then
+    `OPENAI_API_KEY` popped by the judge's unset at the end. The child process
+    received nothing at all, Harbor and rewardkit both failed on missing auth,
+    and `cost_attribution` still recorded `byo_api_key`. Subtracting the
+    composed keys is what makes the union safe to apply late.
 
-    The composed `source` is the agent's when there is one, because that is
-    whose credential paid for the *model spend* 013's column is about. Judge
-    spend is real and separately attributable, and 103 is where that lands --
-    recorded here as a known gap rather than papered over with a blend.
+    The composed `source` is the agent's when there is one and the judge's
+    otherwise -- a judge-only run (the gate's oracle rung) is still BYO, and
+    reporting `platform` for it would make it delivery-eligible. Judge spend
+    alongside agent spend is separately attributable and is 103's, recorded as
+    a known gap rather than papered over with a blend.
     """
     material = CredentialMaterial()
-    for role in (CredentialRole.JUDGE, CredentialRole.AGENT):
-        credential_id = bindings.get(role)
-        if credential_id is None:
-            continue
+    # Judge first so the agent wins any collision; any other role composes
+    # before both. Driven off `bindings` rather than a literal tuple, so a
+    # third role is an enum member and a row -- which is what this design
+    # promises and what a hardcoded pair would quietly break.
+    for role in sorted(bindings, key=_ROLE_COMPOSE_ORDER.__getitem__):
+        credential_id = bindings[role]
         resolved = await resolve_for_run(
             session, store, credential_id=credential_id, user_id=user_id, now=now
         )
+        env = resolved.apply(material.env)
+        # The agent's tier is the reported one; any other role only fills in
+        # when nothing has claimed it, so a judge-only run still reads BYO
+        # rather than falling through to `unknown` and delivery-eligible.
+        keep_source = (
+            role is CredentialRole.AGENT or material.source is CredentialSource.UNKNOWN
+        )
         material = CredentialMaterial(
-            env=resolved.apply(material.env),
-            unset=material.unset | resolved.unset,
-            source=resolved.source,
+            env=env,
+            # Anything a role actually set is not "must be absent" any more.
+            unset=(material.unset | resolved.unset) - set(env),
+            source=resolved.source if keep_source else material.source,
         )
     return material
 

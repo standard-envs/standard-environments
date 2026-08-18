@@ -1119,3 +1119,77 @@ async def test_a_job_naming_only_a_judge_still_resolves_it(
     spec = runner.submissions[0]
     assert spec.credential is not None
     assert spec.credential.env["CODEX_AUTH_JSON"] == blob
+
+
+async def test_a_judge_only_job_records_byo_and_scrubs(
+    session, users, worker_settings, tmp_path
+) -> None:
+    """The gate's oracle rung binds only a judge — all its spend IS the judge's.
+
+    Keying provenance on the AGENT role meant that job recorded PLATFORM or
+    UNKNOWN, built no scrubber for the submitter's secrets, and passed no
+    credential to ingest. A judge-only BYO run reading back as platform-metered
+    is the D14 inversion in its most likely form, because the gate is the path
+    most runs take.
+    """
+    from ge_api.db.tables import CostAttribution, Trial
+    from ge_api.services.credentials import register_credential
+    from ge_core.adapters.local_secrets import LocalFileSecretStore
+    from ge_core.models.market import CredentialSource, is_delivery_eligible
+
+    token = "sk-ant-oat01-" + "A9x_Kd3" * 8
+    store_ = LocalFileSecretStore(tmp_path / "secrets")
+    judge = await register_credential(
+        session,
+        store_,
+        user_id="dev-contributor",
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label="judge",
+        secret=token,
+        salt="test-salt",
+    )
+
+    trial = trial_result(reward=1.0)
+    trial["exception_info"] = {"exception_message": f"env dump: TOKEN={token}"}
+    runner = FakeRunner(result=job_result([trial]))
+    service = make_service(session, runner, worker_settings, secrets=store_)
+    job = await service.submit(
+        session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
+    )
+    await _bind(session, job, judge, CredentialRole.JUDGE)
+
+    await service.claim_and_launch(session)
+    runner.status_value = RunStatus.SUCCEEDED
+    await service.poll(session, job)
+
+    cost = await session.get(CostAttribution, UUID(trial["id"]))
+    assert cost is not None
+    assert cost.credential_source is CredentialSource.BYO_OAUTH
+    assert not is_delivery_eligible(cost.credential_source)
+    assert cost.credential_id == judge.credential_id
+    # And the scrubber was built from the submitter's secrets, not skipped.
+    row = await session.get(Trial, UUID(trial["id"]))
+    assert row is not None
+    assert token not in json.dumps(row.harbor_payload)
+
+
+async def test_the_queue_refuses_a_credential_shaped_env_value(
+    session, users, worker_settings
+) -> None:
+    """`store.enqueue` used to skip the checks and rely on the CHECK constraint.
+
+    That turns a fixable mistake into an IntegrityError nobody can read, and
+    the value-shape rule has no database half at all — Postgres cannot see our
+    pattern set — so this path had no protection whatsoever.
+    """
+    from ge_api.services.job_env import JobEnvRefused
+    from ge_worker import store as store_module
+
+    with pytest.raises(JobEnvRefused):
+        await store_module.enqueue(
+            session,
+            harbor_job_config={"jobs": []},
+            submitted_by="dev-contributor",
+            env={"HARMLESS_NAME": "sk-ant-api03-" + "Zq7Wm2p" * 8},
+        )

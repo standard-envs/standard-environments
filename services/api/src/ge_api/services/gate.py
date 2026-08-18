@@ -74,10 +74,13 @@ from ge_api.db.tables import (
     ValidityGateRun,
 )
 from ge_api.services.credentials import (
-    assert_usable_for_run,
+    CredentialForbidden,
+    CredentialNotFound,
+    CredentialSelectionAmbiguous,
+    CredentialUnusable,
     select_credentials_for_job,
 )
-from ge_api.services.job_env import JobEnvRefused, write_job_env
+from ge_api.services.job_env import JobEnvRefused, build_job_env
 from ge_core.harbor.scoring import NoMainScore, main_score
 from ge_core.models.credential import CredentialRole
 from ge_core.models.task import GateError, GateRung
@@ -326,27 +329,32 @@ async def enqueue_gate_run(
 
     await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=estimated_usd)
 
+    try:
+        env_rows = build_job_env(env)
+    except JobEnvRefused as exc:
+        raise GateRunRefused(str(exc)) from exc
+
     bindings: dict[CredentialRole, UUID] = {}
+    if submitted_by is None and (credential_id or judge_credential_id):
+        raise GateRunRefused(
+            "a gate run naming a credential must name a submitter to scope it to"
+        )
     if submitted_by is not None:
         selected = await select_credentials_for_job(
             session,
             user_id=submitted_by,
             agents=[rung.value],
+            agent_credential_id=credential_id,
             judge_credential_id=judge_credential_id,
         )
         bindings = {role: c.credential_id for role, c in selected.items()}
-    if credential_id is not None and submitted_by is not None:
-        # Mirrors `submit_task_job`. No caller passes a user-supplied value
-        # today, so this is latent -- which is exactly why it belongs here
-        # rather than in the first route that exposes the parameter and does
-        # not know that the worker's `resolve_for_run` was the only thing
-        # standing between it and cross-user credential use.
-        await assert_usable_for_run(
-            session, credential_id=credential_id, user_id=submitted_by
-        )
-        bindings[CredentialRole.AGENT] = credential_id
 
     job = JobSubmission(
+        credentials=[
+            JobCredential(role=role, credential_id=bound)
+            for role, bound in bindings.items()
+        ],
+        env=env_rows,
         kind=GATE_KIND,
         submitted_by=submitted_by,
         status=RunStatus.PENDING,
@@ -359,20 +367,6 @@ async def enqueue_gate_run(
     )
     session.add(job)
     await session.flush()
-
-    try:
-        write_job_env(session, job, env)
-    except JobEnvRefused as exc:
-        raise GateRunRefused(str(exc)) from exc
-    for role, bound in bindings.items():
-        session.add(JobCredential(job_id=job.job_id, role=role, credential_id=bound))
-    if bindings or env:
-        # Refresh so `job.credentials` is populated on the object we return.
-        # Without it the caller triggers a lazy load outside the async context
-        # and gets `MissingGreenlet` -- which reads like a driver bug and is
-        # actually "this relationship was never loaded".
-        await session.flush()
-        await session.refresh(job)
 
     session.add(
         ValidityGateRun(
@@ -510,6 +504,23 @@ async def record_gate_result(
             chain = False
             gate_error = GateError.HARNESS_ERROR
             gate_error_detail = f"oracle rung refused: {exc}"[:2000]
+        except (
+            CredentialSelectionAmbiguous,
+            CredentialNotFound,
+            CredentialForbidden,
+            CredentialUnusable,
+        ) as exc:
+            # **This runs inside `JobService.poll`.** Uncaught, a credential
+            # failure while chaining the oracle rung propagated out of
+            # `record_gate_result`, rolled back the scope that had just
+            # ingested the nop rung's results, and left the job to be re-polled
+            # into the identical crash forever -- a poison pill that costs the
+            # ingest every cycle. Treated exactly like the budget refusal: the
+            # ladder stops, the gate is void, and the reason is recorded where
+            # a contributor reads it.
+            chain = False
+            gate_error = GateError.HARNESS_ERROR
+            gate_error_detail = f"oracle rung has no usable credential: {exc}"[:2000]
 
     values["gate_error"] = gate_error
     values["gate_error_detail"] = gate_error_detail

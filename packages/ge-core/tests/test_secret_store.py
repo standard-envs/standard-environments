@@ -34,6 +34,7 @@ from ge_core.scrubber import (
     MIN_CREDENTIAL_LENGTH,
     CredentialTooShort,
     Scrubber,
+    credential_shape_in,
     fingerprint,
     hint,
     scrub,
@@ -364,13 +365,31 @@ def test_the_codex_access_token_is_never_set_because_it_breaks_the_judge() -> No
     assert "CODEX_ACCESS_TOKEN" not in composed
 
 
-def test_an_unparseable_codex_blob_is_still_usable() -> None:
-    """Best-effort on the access token; refusing would reject a working file."""
+def test_an_unparseable_codex_blob_is_passed_through_unread() -> None:
+    """We never parse the blob, so an unparseable one is not a special case.
+
+    This test used to assert `"CODEX_ACCESS_TOKEN" not in material.env` and was
+    renamed because that assertion became vacuous: `_codex_access_token` was
+    deleted (it set a variable that broke the judge), so the absence now holds
+    for a parseable blob, an unparseable one, and the empty string alike. It
+    could no longer distinguish the case it was named for.
+
+    What "still usable" means now is the stronger property: the blob travels
+    verbatim in every encoding its consumers read, and nothing in our code
+    inspects it. Harbor's codex agent is the only thing that parses it, so a
+    file we cannot read is still a file it might.
+    """
+    import base64
+
+    blob = "not json at all"
     material = env_for(
-        CredentialProvider.OPENAI, CredentialKind.OAUTH_SUBSCRIPTION, "x" * 40
+        CredentialProvider.OPENAI, CredentialKind.OAUTH_SUBSCRIPTION, blob
     )
-    assert "CODEX_ACCESS_TOKEN" not in material.env
-    assert material.env["CODEX_AUTH_JSON"] == "x" * 40
+
+    assert material.env["CODEX_AUTH_JSON"] == blob
+    assert base64.b64decode(material.env["CODEX_AUTH_JSON_B64"]).decode() == blob
+    # No derived variable: nothing here read the blob to produce one.
+    assert not any(v == blob for k, v in material.env.items() if "AUTH_JSON" not in k)
 
 
 def test_api_keys_map_to_their_provider_variables() -> None:
@@ -428,3 +447,22 @@ def test_every_byo_tier_is_ineligible_for_delivery() -> None:
     """
     for kind in CredentialKind:
         assert not is_delivery_eligible(credential_source_for(kind))
+
+
+def test_credential_shape_in_passes_selectors_and_catches_tokens() -> None:
+    """The value-side guard for the non-secret job env channel.
+
+    Precision matters in both directions here. Too loose and it refuses
+    `openai/gpt-5-mini`, a log level, or a file path -- and a check that blocks
+    ordinary use is a check somebody switches off. Too tight and renaming a
+    variable smuggles a token into a jsonb-adjacent column that survives in
+    `pg_dump`.
+    """
+    for benign in ("codex", "openai/gpt-5-mini", "INFO", "/tmp/out", "1", "true"):
+        assert credential_shape_in(benign) is None
+
+    assert credential_shape_in(FAKE_ANTHROPIC_KEY) == "anthropic-api-key"
+    assert credential_shape_in(FAKE_ANTHROPIC_OAUTH) == "anthropic-oauth"
+    # An auth.json is not itself token-shaped -- it is a JSON document -- but
+    # the JWTs inside it are, which is what makes pasting one detectable.
+    assert credential_shape_in(FAKE_CODEX_AUTH_JSON) == "oauth-jwt"

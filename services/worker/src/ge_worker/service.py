@@ -274,7 +274,7 @@ class JobService:
 
     async def _credential_provenance(
         self, session: AsyncSession, job: JobSubmission
-    ) -> tuple[CredentialSource, Callable[[str], str]]:
+    ) -> tuple[CredentialSource, Callable[[str], str], UUID | None]:
         """The tier this job ran under, and a scrubber for its artifacts.
 
         Two things from one lookup because they need the same row and the same
@@ -301,16 +301,24 @@ class JobService:
         credential is skipped by `live_secrets` and the run's own resolved
         secret is what covers it; see the ticket Review for the residual race.
         """
+        # **Any role, not just the agent.** The gate's oracle rung binds only a
+        # judge -- all of its spend *is* the judge's -- and keying on AGENT
+        # meant that job recorded PLATFORM or UNKNOWN, built no scrubber for
+        # the submitter's secrets, and passed no credential to ingest. A
+        # judge-only BYO run reading back as platform-metered is the D14
+        # inversion in its most likely form, because the gate is the path most
+        # runs take.
         agent_credential_id = job.credential_for(CredentialRole.AGENT)
-        if agent_credential_id is None or job.submitted_by is None:
+        provenance_id = agent_credential_id or job.credential_for(CredentialRole.JUDGE)
+        if provenance_id is None or job.submitted_by is None:
             source = (
                 CredentialSource.PLATFORM
                 if job.litellm_key
                 else CredentialSource.UNKNOWN
             )
-            return source, shape_scrub
+            return source, shape_scrub, None
 
-        credential = await session.get(UserCredential, agent_credential_id)
+        credential = await session.get(UserCredential, provenance_id)
         source = (
             credential_source_for(credential.kind)
             if credential is not None
@@ -322,7 +330,7 @@ class JobService:
             user_id=job.submitted_by,
             include_revoked=True,
         )
-        return source, (Scrubber(secrets) if secrets else shape_scrub)
+        return source, (Scrubber(secrets) if secrets else shape_scrub), provenance_id
 
     # -- poll ------------------------------------------------------------
 
@@ -378,14 +386,16 @@ class JobService:
             # in `_credential_source` reads a platform virtual key and records
             # PLATFORM, so a BYO trajectory becomes delivery-eligible -- the
             # exact inversion 013's migration exists to prevent.
-            credential_source, scrub = await self._credential_provenance(session, job)
+            credential_source, scrub, provenance_id = await self._credential_provenance(
+                session, job
+            )
             ingested = await ingest_job_result(
                 session,
                 job.job_id,
                 result,
                 submitted_by=job.submitted_by,
                 litellm_key=job.litellm_key,
-                credential_id=job.credential_for(CredentialRole.AGENT),
+                credential_id=provenance_id,
                 credential_source=credential_source,
                 scrub=scrub,
                 # A real `harbor run` omits `trial_results` from the job

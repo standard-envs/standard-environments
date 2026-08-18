@@ -36,7 +36,8 @@ from uuid import UUID, uuid4
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import JobCredential, JobEnv, JobSubmission
+from ge_api.db.tables import JobCredential, JobSubmission
+from ge_api.services.job_env import build_job_env
 from ge_core.models.credential import CredentialRole
 from ge_core.ports.runner import RunStatus
 
@@ -74,6 +75,14 @@ async def enqueue(
     credential, so this cannot become a plaintext side channel.
     """
     job = JobSubmission(
+        credentials=[
+            JobCredential(role=role, credential_id=credential_id)
+            for role, credential_id in (credentials or {}).items()
+        ],
+        # Through the shared validator, not a bare loop: this path used to skip
+        # the name and shape checks and rely on the database's CHECK, which
+        # turns a fixable mistake into an unreadable IntegrityError.
+        env=build_job_env(env),
         kind=kind,
         submitted_by=submitted_by,
         status=RunStatus.PENDING,
@@ -86,15 +95,6 @@ async def enqueue(
     session.add(job)
     await session.flush()
 
-    for role, credential_id in (credentials or {}).items():
-        session.add(
-            JobCredential(job_id=job.job_id, role=role, credential_id=credential_id)
-        )
-    for name, value in (env or {}).items():
-        session.add(JobEnv(job_id=job.job_id, name=name, value=value))
-    if credentials or env:
-        await session.flush()
-        await session.refresh(job)
     return job
 
 

@@ -48,6 +48,7 @@ __all__ = [
     "hint",
     "scrub",
     "shape_label",
+    "credential_shape_in",
 ]
 
 #: The floor SPEC 8.4j asks for ("must refuse to register a credential value
@@ -180,6 +181,28 @@ def shape_label(value: str) -> str:
         if pattern.fullmatch(value):
             return label
     return "credential"
+
+
+def credential_shape_in(value: str) -> str | None:
+    """The name of the credential shape *inside* `value`, or None.
+
+    `shape_label` asks "is this whole string a token"; this asks "does this
+    string contain one anywhere", which is the question an untrusted field
+    needs answered. An OAuth `auth.json` is not itself token-shaped -- it is a
+    JSON document -- but the JWTs inside it are, and pasting the document into
+    a field is exactly how a credential ends up somewhere it should not be.
+
+    Deliberately *not* an entropy heuristic. Shape patterns refuse
+    `sk-ant-...` and pass `openai/gpt-5-mini`, a log level, and a file path;
+    an entropy floor would refuse a digest, a UUID, and half the legitimate
+    configuration anyone would want to set. A precise check that misses an
+    unrecognised vendor format is better than a vague one that blocks ordinary
+    use, because the vague one gets switched off.
+    """
+    for label, pattern in SHAPES:
+        if pattern.search(value):
+            return label
+    return None
 
 
 def scrub(text: str, secrets: Iterable[str] = ()) -> str:
