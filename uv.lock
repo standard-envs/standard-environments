@@ -957,12 +957,12 @@ requires-dist = [
     { name = "fastapi", specifier = "==0.141.1" },
     { name = "ge-core", editable = "packages/ge-core" },
     { name = "pathspec", specifier = "==1.1.1" },
-    { name = "psycopg", extras = ["binary"], specifier = ">=3.2" },
+    { name = "psycopg", extras = ["binary"], specifier = "==3.3.4" },
     { name = "pydantic", specifier = "==2.13.4" },
     { name = "pydantic-settings", specifier = "==2.15.0" },
     { name = "python-multipart", specifier = "==0.0.32" },
-    { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.36" },
-    { name = "uvicorn", extras = ["standard"], specifier = ">=0.32" },
+    { name = "sqlalchemy", extras = ["asyncio"], specifier = "==2.0.52" },
+    { name = "uvicorn", extras = ["standard"], specifier = "==0.52.3" },
 ]
 
 [package.metadata.requires-dev]
@@ -1140,7 +1140,7 @@ requires-dist = [
     { name = "ge-core", editable = "packages/ge-core" },
     { name = "pydantic", specifier = "==2.13.4" },
     { name = "pydantic-settings", specifier = "==2.15.0" },
-    { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.36" },
+    { name = "sqlalchemy", extras = ["asyncio"], specifier = "==2.0.52" },
 ]
 
 [package.metadata.requires-dev]

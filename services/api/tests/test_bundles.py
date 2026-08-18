@@ -33,7 +33,7 @@ from ge_api.services.bundles import (
     ingest_bundle,
     parse_bundle,
 )
-from ge_api.testing import API_ROOT, as_user, write_bundle
+from ge_api.testing import API_ROOT, SHARED_TASK_BUNDLE_DIR, as_user, write_bundle
 from ge_core.ports.identity import Principal, Role
 
 CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
@@ -46,15 +46,37 @@ def test_parse_promotes_only_queryable_metadata(bundle_dir: Path) -> None:
     assert metadata.name == "widget"
     assert metadata.qualified_name == "acme/widget"
     assert metadata.difficulty == "medium"
-    assert metadata.domain == "office"
+    assert metadata.domain == "accounting"
     # Tags union `[metadata] tags` with `[task] keywords`, order preserved.
-    assert metadata.tags == ["widgets", "spreadsheets"]
+    assert metadata.tags == ["reconciliation", "spreadsheets"]
     assert metadata.task_format_version == "1.0"
     # Apps come from `[[environment.mcp_servers]]` -- the apps *are* the MCP
     # entries (D9), so there is no second list to keep in sync.
     assert metadata.app_slugs == ["sheets"]
     assert metadata.canary_present is True
     assert metadata.schema_valid is True
+
+
+def test_write_bundle_copies_the_checked_in_corpus(tmp_path: Path) -> None:
+    """Python tests and the web contract test share one real bundle tree."""
+    copied = write_bundle(tmp_path / "bundle", name="bookkeeping/q3-ledger-reconcile")
+
+    source_files = sorted(
+        path.relative_to(SHARED_TASK_BUNDLE_DIR)
+        for path in SHARED_TASK_BUNDLE_DIR.rglob("*")
+        if path.is_file()
+    )
+    assert source_files == [
+        Path("environment/Dockerfile"),
+        Path("instruction.md"),
+        Path("solution/solve.sh"),
+        Path("task.toml"),
+        Path("tests/test.sh"),
+    ]
+    for relative in source_files:
+        assert (copied / relative).read_bytes() == (
+            SHARED_TASK_BUNDLE_DIR / relative
+        ).read_bytes()
 
 
 def test_parse_rejects_a_bundle_with_no_task_toml(tmp_path: Path) -> None:
