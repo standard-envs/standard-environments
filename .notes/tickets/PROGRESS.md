@@ -33,7 +33,7 @@ Order is dependency order. `003` is closed by the manifest refresh above.
 | 002 | pin Harbor 0.21.0, digest conformance | DONE |
 | 003 | reconcile drifted corpus | DONE (Wave 0) |
 | 004 | trust manifest, spot-check sample | DONE |
-| 005 | **layers** — per-file CAS, shared bytes once | IN PROGRESS (store built: 480 tasks -> 11.32 GB, 15.0x) |
+| 005 | **layers** — per-file CAS, shared bytes once | DONE (480 -> 11.32 GB, 15.0x; 100 tasks hit the 5.31 GB floor exactly) |
 | 006 | full corpus ingest (480 rows) | TODO |
 | 007 | task visibility | DONE (private by default; predicate + trigger; 33 tests) |
 | 008 | fork lineage | DONE (folded into 007's migration `007a1b2c3d4e`) |

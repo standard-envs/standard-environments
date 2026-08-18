@@ -40,6 +40,31 @@ class ObjectStorage(Protocol):
         """Archive a directory and store it. Returns the archive's digest."""
         ...
 
+    async def put_dir_layered(self, source: Path) -> StoredObject:
+        """Store a directory as per-file blobs plus a manifest (SPEC 12, D23).
+
+        The returned digest addresses the *manifest*, so a bundle still has one
+        address. `size_bytes` is bytes NEWLY stored, not bundle size: the second
+        task sharing a world reports near zero, and summing the field across an
+        import gives the store's real growth rather than the corpus's logical
+        size.
+
+        Part of the port rather than one adapter's extra, because the cloud
+        implementation must answer it too -- and a caller that reaches past the
+        protocol to a concrete class is how a config change turns back into a
+        rewrite.
+        """
+        ...
+
+    async def materialise_dir(self, digest: str, target: Path) -> None:
+        """Rebuild a directory from a layer manifest.
+
+        Must round-trip: `archive_dir(materialised)` equals the archive of the
+        original, byte for byte. Without that, what a buyer receives depends on
+        how we happened to store it.
+        """
+        ...
+
     async def get_bytes(self, digest: str) -> bytes: ...
 
     async def extract_dir(self, digest: str, target: Path) -> None:

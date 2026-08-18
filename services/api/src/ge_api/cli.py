@@ -1,7 +1,15 @@
-"""`ge-ingest` -- load a Harbor dataset or job output into the index.
+"""`ge-ingest` -- the platform's operator CLI over the corpus and its images.
 
     ge-ingest dataset /path/to/harbor/apex-agents/tasks
     ge-ingest job     /path/to/jobs/2026-08-17__15-41-37
+    ge-ingest image check apex-agents-env:0.2.0
+
+Named for what it started as. `image check` (SPEC 5.3f, D16) lives here rather
+than in a third CLI because it operates on the same rows `dataset` writes --
+certification is a column on `environment_images`, not a separate concern -- and
+because `ng` is the *contributor's* CLI. The rule that keeps this coherent: this
+binary is what an operator runs against the index, `ng` is what a contributor
+runs against a task.
 
 A CLI rather than a one-off script because this is not a one-off: the corpus
 grows, jobs finish, and a job snapshotted mid-flight has to be re-read once its
@@ -24,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import logging
 import sys
 from pathlib import Path
@@ -32,6 +41,13 @@ import sqlalchemy as sa
 
 from ge_api.db.session import dispose_engine, session_scope
 from ge_api.db.tables import User
+from ge_api.services.image_contract import (
+    DEFAULT_MCP_TIMEOUT_SECONDS,
+    DEFAULT_TIMEOUT_SECONDS,
+    ContractCheckError,
+    certify_image,
+    record_contract_check,
+)
 from ge_api.services.ingest import (
     DatasetIngestReport,
     DigestMismatchError,
@@ -105,6 +121,17 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     dataset.add_argument(
+        "--no-layers",
+        action="store_true",
+        help=(
+            "Store one tarball per task instead of per-file content-addressed "
+            "layers (SPEC 12). Layers are the default: on this corpus they are "
+            "169.5 GB of logical content in 11.32 GB of store, because "
+            "effectively every byte of a bundle is world content it shares "
+            "with hundreds of other tasks."
+        ),
+    )
+    dataset.add_argument(
         "--verify-all",
         action="store_true",
         help=(
@@ -155,6 +182,84 @@ def build_parser() -> argparse.ArgumentParser:
         parents=[common],
         help="Ingest a Harbor job output directory (result.json + trial dirs).",
     )
+
+    # `image` is a group rather than a flat verb because ticket 018 adds
+    # `image compose` beside `image check`, and two sibling top-level verbs
+    # would have had to be renamed the moment the second arrived.
+    image = sub.add_parser(
+        "image", help="Environment base images: certify against the five-verb contract."
+    )
+    image_sub = image.add_subparsers(dest="image_command", required=True)
+    check = image_sub.add_parser(
+        "check",
+        help="Certify one image against the five-verb contract (SPEC 5.3f, D16).",
+        description=(
+            "Exercise each of `entrypoint`, `stage`, `mcp`, `collect`, and "
+            "optional `import` inside the image and report one line per verb. "
+            "Exits 0 only when every mandatory verb passes."
+        ),
+    )
+    check.add_argument("reference", help="e.g. apex-agents-env:0.2.0")
+    check.add_argument(
+        "--state-root",
+        action="append",
+        default=[],
+        metavar="PATH",
+        help=(
+            "A directory `stage` populates and `collect` snapshots, e.g. "
+            "/filesystem. Read from the image's own manifest when it has one; "
+            "pass these for an image that does not, or `stage`'s release half "
+            "and the MCP probes cannot be exercised. Repeatable."
+        ),
+    )
+    check.add_argument(
+        "--mcp-server",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help=(
+            "Probe this server with a real MCP initialize handshake. Defaults "
+            "to whatever the image advertises. Repeatable."
+        ),
+    )
+    check.add_argument(
+        "--skip-mcp",
+        action="store_true",
+        help=(
+            "Do not start any MCP server. A fast loop for 'did I break a verb', "
+            "never a certification: the run reports `mcp: skipped` and exits "
+            "non-zero."
+        ),
+    )
+    check.add_argument(
+        "--timeout",
+        type=float,
+        default=DEFAULT_TIMEOUT_SECONDS,
+        help=(
+            "Seconds for the whole in-container probe (default: "
+            f"{DEFAULT_TIMEOUT_SECONDS:.0f})."
+        ),
+    )
+    check.add_argument(
+        "--mcp-timeout",
+        type=float,
+        default=DEFAULT_MCP_TIMEOUT_SECONDS,
+        help=(
+            "Seconds to wait for one server's initialize reply (default: "
+            f"{DEFAULT_MCP_TIMEOUT_SECONDS:.0f})."
+        ),
+    )
+    check.add_argument(
+        "--no-record",
+        action="store_true",
+        help="Print the report without writing it to environment_images.",
+    )
+    check.add_argument(
+        "--json",
+        action="store_true",
+        dest="as_json",
+        help="Emit the report as JSON instead of the per-verb lines.",
+    )
     return parser
 
 
@@ -197,6 +302,7 @@ async def _run_dataset(args: argparse.Namespace) -> int:
                 allow_digest_drift=args.allow_digest_drift,
                 verify_all=args.verify_all,
                 sample_seed=args.sample_seed,
+                layered=not args.no_layers,
                 extra_images=args.extra_image,
             )
         except DigestMismatchError as exc:
@@ -206,6 +312,60 @@ async def _run_dataset(args: argparse.Namespace) -> int:
             return 2
     _print_dataset_report(report)
     return 1 if report.failed else 0
+
+
+async def _run_image_check(args: argparse.Namespace) -> int:
+    """Certify one image, print the verdict, then record it.
+
+    Printed before the database is touched, on purpose. The report is the
+    finding; a Postgres that is not running should not be able to swallow it.
+    """
+    report = await certify_image(
+        args.reference,
+        mcp_servers=args.mcp_server,
+        state_roots=args.state_root,
+        skip_mcp=args.skip_mcp,
+        timeout=args.timeout,
+        mcp_timeout=args.mcp_timeout,
+    )
+
+    if args.as_json:
+        print(
+            json.dumps(
+                {
+                    "reference": report.reference,
+                    "contract_version": report.contract_version,
+                    "contract_ok": report.contract_ok,
+                    "manifest_source": report.manifest_source,
+                    "checked_at": report.checked_at.isoformat(),
+                    "advertised_mcp_servers": list(report.advertised_mcp_servers),
+                    "error": report.error,
+                    "verbs": [
+                        {
+                            "verb": verb.verb,
+                            "status": verb.status.value,
+                            "path": verb.path,
+                            "detail": verb.detail,
+                        }
+                        for verb in report.verbs
+                    ],
+                },
+                indent=2,
+            )
+        )
+    else:
+        print()
+        print(report.render())
+
+    if not args.no_record:
+        try:
+            async with session_scope() as session:
+                await record_contract_check(session, report)
+        except ContractCheckError as exc:
+            print(f"\nnot recorded: {exc}", file=sys.stderr)
+            return 2
+
+    return 0 if report.contract_ok else 1
 
 
 async def _run_job(args: argparse.Namespace) -> int:
@@ -346,6 +506,8 @@ async def _main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "dataset":
             return await _run_dataset(args)
+        if args.command == "image":
+            return await _run_image_check(args)
         return await _run_job(args)
     except IngestError as exc:
         print(f"error: {exc}", file=sys.stderr)

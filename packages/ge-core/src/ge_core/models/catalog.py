@@ -206,3 +206,32 @@ class RegistryComponent(BaseModel):
     @property
     def qualified_name(self) -> str:
         return f"{self.org}/{self.name}"
+
+
+class ContractVerbStatus(StrEnum):
+    """One verb's verdict from a five-verb contract check (SPEC 5.3f, D16).
+
+    Five values rather than a boolean, because a reviewer's next action differs
+    for each and collapsing them would lose exactly the distinction that makes
+    the check worth running.
+
+    `missing` and `failed` in particular must not be one label. A missing verb
+    means an image was never built to this contract, and the fix is a build. A
+    failed verb means the executable is there and does the wrong thing, which is
+    the more dangerous case: the image looks certifiable and produces tasks that
+    grade empty. That is not hypothetical -- `apex-collect` in
+    `apex-agents-env:0.2.0` exits 0 and writes nothing when it cannot reach its
+    declared output path.
+    """
+
+    #: Exercised, and behaved as the contract requires.
+    OK = "ok"
+    #: No executable at the declared or discovered path.
+    MISSING = "missing"
+    #: Present, and did the wrong thing when run.
+    FAILED = "failed"
+    #: Deliberately not exercised (`--skip-mcp`). Never a pass: a run that
+    #: skipped a mandatory verb has not certified the image.
+    SKIPPED = "skipped"
+    #: Not implemented, and allowed not to be. Only ever `import`.
+    ABSENT = "absent"

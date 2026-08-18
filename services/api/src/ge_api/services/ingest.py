@@ -459,6 +459,7 @@ async def ingest_dataset(
     allow_digest_drift: bool = False,
     verify_all: bool = False,
     sample_seed: int = 0,
+    layered: bool = True,
     on_progress: Callable[[DatasetIngestReport], None] | None = None,
 ) -> DatasetIngestReport:
     """Index every task in a Harbor dataset directory.
@@ -556,6 +557,7 @@ async def ingest_dataset(
             images=images,
             allow_digest_drift=allow_digest_drift,
             verify_digest=(index - 1) in sample,
+            layered=layered,
         )
         report.outcomes.append(outcome)
         report.bytes_stored += outcome.size_bytes
@@ -608,6 +610,7 @@ async def _ingest_one_task(
     images: ImageCache | None,
     allow_digest_drift: bool = False,
     verify_digest: bool = True,
+    layered: bool = True,
 ) -> TaskOutcome:
     """Index one task, verifying its digest only when it is in the sample.
 
@@ -667,7 +670,9 @@ async def _ingest_one_task(
         return outcome
 
     try:
-        result = await ingest_bundle(session, storage, principal, task_dir)
+        result = await ingest_bundle(
+            session, storage, principal, task_dir, layered=layered
+        )
     except BundleError as exc:
         outcome.status = "unparseable"
         outcome.detail = str(exc)

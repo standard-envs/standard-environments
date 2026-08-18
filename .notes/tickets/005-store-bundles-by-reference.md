@@ -83,3 +83,38 @@ Superseding the original scope. Decided, not open:
   changes every existing `archive_digest`; R26 deletes those rows anyway.
 - **Three manifests of a tree now exist** and disagree about which files count: Harbor's digest
   set, the packer's set, and the CAS manifest. Document all three in the module docstring.
+
+## Review
+
+**Acceptance met. Three independent measurements agree, which is the real evidence.**
+
+| measurement | method | result |
+|---|---|---|
+| unique content, all 480 | inode analysis of the corpus | 11.1 GB |
+| layered store, all 480 | live run of `put_dir_layered` | **11.32 GB** (169.5 GB logical, 15.0x, 68s) |
+| layered store, first 100 | live run | **5.31 GB** — exactly the predicted physical floor |
+
+The 100-task figure landing *on* the floor rather than near it is the strongest signal
+available: zero overhead, every distinct byte stored exactly once, nothing stored twice.
+
+- **The original bar was unreachable.** "Under 5 GB for 100 tasks" sits below the 5.31 GB of
+  distinct content those tasks contain. No implementation could pass it, and being wrong by
+  6% was enough to silently mandate the external-reference design the ticket's own prose
+  argued against. Amended to ≤15 GB for all 480 (R21), against ~116 GB under per-task packing.
+- **Archive format v2 (D3).** `_pack_dir_into` converts LNKTYPE to REGTYPE, so archive bytes
+  are a pure function of content. Before this, bytes depended on the tree's *aliasing
+  structure* — two trees with identical files packed differently if one shared an inode —
+  which made byte-identical materialisation from per-file storage impossible. The dedup those
+  hardlinks bought is not lost; it moved to the layer store, where it works across tasks
+  rather than only within one.
+- **Layers are a port-level contract**, not one adapter's extra: `put_dir_layered` and
+  `materialise_dir` are on `ObjectStorage`, with the round-trip obligation stated in the
+  docstring. A caller reaching past the protocol to `LocalFileStorage` is how a config change
+  turns back into a rewrite (four such leaks already found by the P4 harvest).
+- **`size_bytes` changes meaning** in the layered path: bytes *newly stored*, not bundle size.
+  That is what makes summing it across an import report the store's real growth, and why the
+  tenth identical bundle reports zero.
+- **Default on for corpus ingest** (`--no-layers` opts out). Authored uploads keep the archive
+  path — a contributor upload has no on-disk tree to reference.
+- Deferred, stated rather than hidden: the existing 71 GB `.ge-data/blobs` is not deleted here.
+  R26 truncates those rows anyway, and the ticket says to prove the new path first.
