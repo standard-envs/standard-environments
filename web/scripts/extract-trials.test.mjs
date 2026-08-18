@@ -6,6 +6,8 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
+  renameSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -271,6 +273,67 @@ describe("trial extraction credential boundary", () => {
     expect(JSON.stringify(stored.trajectory.source_identity.nested)).toContain(stored.id);
   });
 
+  it("normalizes lexical and canonical identities when a job root is a symlink", () => {
+    const root = mkdtempSync(join(tmpdir(), "ge-extract-source-symlink-"));
+    const physicalJob = join(root, "physical-job-sensitive-name");
+    const jobAlias = join(root, "job-alias-sensitive-name");
+    const outDir = join(root, "out");
+    const rawId = "opaque_trial_symlink_identity_4f72c9a8";
+    writeTrial(physicalJob, {
+      trialDirectory: rawId,
+      trialName: rawId,
+      trialId: rawId,
+    });
+    symlinkSync(physicalJob, jobAlias);
+    const lexicalTrial = join(jobAlias, rawId);
+    const canonicalJob = realpathSync(jobAlias);
+    const canonicalTrial = realpathSync(lexicalTrial);
+    const trajectoryPath = join(physicalJob, rawId, "agent", "trajectory.json");
+    const trajectory = JSON.parse(readFileSync(trajectoryPath, "utf8"));
+    trajectory.source_paths = {
+      lexical_job: jobAlias,
+      canonical_job: canonicalJob,
+      lexical_trial: lexicalTrial,
+      canonical_trial: canonicalTrial,
+      log: `opened ${canonicalTrial}/agent/trajectory.json`,
+    };
+    writeFileSync(trajectoryPath, JSON.stringify(trajectory));
+    const resultPath = join(physicalJob, rawId, "result.json");
+    const result = JSON.parse(readFileSync(resultPath, "utf8"));
+    result.task_name = `task loaded from ${canonicalJob}`;
+    writeFileSync(resultPath, JSON.stringify(result));
+    writeFileSync(
+      join(physicalJob, rawId, "verifier", "reward-details.json"),
+      JSON.stringify({ reason: `graded ${canonicalTrial}` }),
+    );
+    const output = [];
+    const log = vi.spyOn(console, "log").mockImplementation((...values) => {
+      output.push(values.join(" "));
+    });
+
+    try {
+      extract([jobAlias], { outputRoot: outDir });
+    } finally {
+      log.mockRestore();
+    }
+
+    const manifestText = readFileSync(join(outDir, "manifest.json"), "utf8");
+    const verdictText = readFileSync(join(outDir, "verdicts.json"), "utf8");
+    const [trialFile] = readdirSync(join(outDir, "trials"));
+    const trialText = readFileSync(join(outDir, "trials", trialFile), "utf8");
+    for (const surface of [trialText, manifestText, verdictText, output.join("\n")]) {
+      for (const sourceIdentity of [
+        jobAlias,
+        canonicalJob,
+        lexicalTrial,
+        canonicalTrial,
+      ]) {
+        expect(surface).not.toContain(sourceIdentity);
+      }
+      expect(surface).not.toContain(rawId);
+    }
+  });
+
   it("runs exact composite values before token-shape replacement", () => {
     const authJson = JSON.stringify({
       tokens: { access_token: JWT, refresh_token: REFRESH, account_id: ACCOUNT },
@@ -341,6 +404,26 @@ describe("trial extraction credential boundary", () => {
     }
     const unicodeKey = String.raw`{\"github\u005ftoken\":\"opaque-renewable-material-4f72c9a8\"}`;
     expect(redactSecrets(unicodeKey)).not.toContain("opaque-renewable-material-4f72c9a8");
+
+    // Contract: decode JSON Unicode escapes, fold ASCII A-Z only, then turn
+    // every non-ASCII/non-alphanumeric run into one underscore. Python uses
+    // the same rule; neither runtime may apply its own Unicode case folding.
+    for (const [literal, escaped] of [
+      ["paßword", String.raw`pa\u00dfword`],
+      ["ſecret", String.raw`\u017fecret`],
+    ]) {
+      expect(isSensitiveKey(literal)).toBe(false);
+      expect(isSensitiveKey(escaped)).toBe(false);
+    }
+  });
+
+  it("redacts the Bearer scheme with ASCII-case-insensitive matching", () => {
+    const token = "m".repeat(40);
+    for (const scheme of ["Bearer", "bearer", "bEaReR", "BEARER"]) {
+      const scrubbed = redactSecrets(`Authorization: ${scheme} ${token}`);
+      expect(scrubbed).not.toContain(token);
+      expect(scrubbed).toContain("redacted:bearer");
+    }
   });
 
   it("finds exact composites beyond four JSON encoding layers without a depth cap", () => {
@@ -1039,6 +1122,33 @@ describe("trial extraction credential boundary", () => {
     expect(existsSync(join(staging, "trial.json"))).toBe(true);
     const report = auditArtifactPaths([destination]);
     expect(report.unknownFiles).toBe(1);
+  });
+
+  it("never follows a destination swapped to a victim symlink after reservation", () => {
+    const root = mkdtempSync(join(tmpdir(), "ge-audit-reservation-symlink-swap-"));
+    const staging = join(root, ".ge-remediation-stage");
+    const destination = join(root, "copy");
+    const displaced = join(root, "displaced-reservation");
+    const victim = join(root, "victim");
+    mkdirSync(staging);
+    mkdirSync(victim);
+    writeFileSync(join(staging, "trial.json"), JSON.stringify({ score: 1.0 }));
+    writeFileSync(join(victim, "keep.txt"), "victim bytes");
+
+    expect(() =>
+      publishRemediation(staging, destination, {
+        afterReservation() {
+          renameSync(destination, displaced);
+          symlinkSync(victim, destination);
+        },
+      }),
+    ).toThrow();
+
+    expect(readdirSync(victim)).toEqual(["keep.txt"]);
+    expect(readFileSync(join(victim, "keep.txt"), "utf8")).toBe("victim bytes");
+    expect(existsSync(join(victim, "trial.json"))).toBe(false);
+    expect(existsSync(join(staging, "trial.json"))).toBe(true);
+    expect(existsSync(join(displaced, ".ge-remediation-incomplete"))).toBe(true);
   });
 
   it("never certifies an incomplete remediation publication as clean", () => {

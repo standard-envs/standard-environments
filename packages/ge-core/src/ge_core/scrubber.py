@@ -90,6 +90,11 @@ _KEY_POLICY = json.loads(
 )
 _SECRET_KEYS = frozenset(_KEY_POLICY["exact"])
 _SECRET_KEY_SUFFIXES = tuple(_KEY_POLICY["suffixes"])
+_KEY_NORMALIZATION_CONTRACT = (
+    "decode-json-unicode-escapes;ascii-lower;non-ascii-delimiters"
+)
+if _KEY_POLICY.get("key_normalization") != _KEY_NORMALIZATION_CONTRACT:
+    raise RuntimeError("unsupported sensitive-key normalization contract")
 
 #: Token shapes we recognise without being told, newest-specific first.
 #:
@@ -248,7 +253,7 @@ _UNICODE_ESCAPE = re.compile(r"\\u([0-9a-fA-F]{4})")
 
 
 def _normalized_key(key: str) -> str:
-    """Decode JSON Unicode escapes, then normalize separators for matching."""
+    """Apply the shared, runtime-independent ASCII key contract."""
     decoded = key
     # A key can itself be embedded in repeatedly encoded JSON. Every pass must
     # consume an escape, so this deterministic bound terminates without a
@@ -260,7 +265,10 @@ def _normalized_key(key: str) -> str:
         if updated == decoded:
             break
         decoded = updated
-    return re.sub(r"[^a-z0-9]+", "_", decoded.casefold()).strip("_")
+    ascii_lowered = re.sub(
+        r"[A-Z]", lambda match: chr(ord(match.group(0)) + 32), decoded
+    )
+    return re.sub(r"[^a-z0-9]+", "_", ascii_lowered).strip("_")
 
 
 def is_sensitive_key(key: str) -> bool:

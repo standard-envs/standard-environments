@@ -26,7 +26,14 @@
  */
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -114,15 +121,20 @@ function collect(jobDir) {
     );
 
     const sourceJobIdentity = resolve(jobDir);
-    const id = trialId(result, entry.name, sourceJobIdentity);
-    const safeJobIdentity = `job-${stableDigest(sourceJobIdentity)}`;
+    const canonicalJobIdentity = realpathSync(sourceJobIdentity);
+    const id = trialId(result, entry.name, canonicalJobIdentity);
+    const safeJobIdentity = `job-${stableDigest(canonicalJobIdentity)}`;
     const sourceTrialIdentity = resolve(dir);
+    const canonicalTrialIdentity = realpathSync(sourceTrialIdentity);
     const replacements = [
+      { source: canonicalTrialIdentity, replacement: `${safeJobIdentity}/${id}` },
       { source: sourceTrialIdentity, replacement: `${safeJobIdentity}/${id}` },
+      { source: canonicalJobIdentity, replacement: safeJobIdentity },
       { source: sourceJobIdentity, replacement: safeJobIdentity },
       { source: result?.trial_name, replacement: id },
       { source: result?.id, replacement: id },
       { source: entry.name, replacement: id },
+      { source: basename(canonicalJobIdentity), replacement: safeJobIdentity },
       { source: basename(sourceJobIdentity), replacement: safeJobIdentity },
     ]
       .filter(({ source }) => typeof source === "string" && source.length > 0)

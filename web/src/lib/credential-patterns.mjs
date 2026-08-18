@@ -11,6 +11,11 @@ import sensitiveKeyPolicy from "../../../packages/ge-core/src/ge_core/sensitive-
 
 const SENSITIVE_KEYS = new Set(sensitiveKeyPolicy.exact);
 const SENSITIVE_KEY_SUFFIXES = sensitiveKeyPolicy.suffixes;
+const KEY_NORMALIZATION_CONTRACT =
+  "decode-json-unicode-escapes;ascii-lower;non-ascii-delimiters";
+if (sensitiveKeyPolicy.key_normalization !== KEY_NORMALIZATION_CONTRACT) {
+  throw new Error("unsupported sensitive-key normalization contract");
+}
 
 function normalizedKey(key) {
   let decoded = key;
@@ -25,7 +30,7 @@ function normalizedKey(key) {
     decoded = updated;
   }
   return decoded
-    .toLocaleLowerCase("en-US")
+    .replace(/[A-Z]/g, (character) => character.toLowerCase())
     .replace(/[^a-z0-9]+/g, "_")
     .replace(/^_+|_+$/g, "");
 }

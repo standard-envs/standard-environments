@@ -18,12 +18,14 @@
 
 import {
   chmodSync,
+  closeSync,
   constants,
-  copyFileSync,
   existsSync,
+  fchmodSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
   readdirSync,
   realpathSync,
@@ -532,16 +534,53 @@ export function publishRemediation(
   destination,
   { beforeReservation = null, afterReservation = null } = {},
 ) {
-  function copyTreeNoClobber(source, target) {
+  function directoryIdentity(path) {
+    const info = lstatSync(path);
+    if (info.isSymbolicLink() || !info.isDirectory()) {
+      throw new Error("remediation reservation is no longer a real directory");
+    }
+    return { dev: info.dev, ino: info.ino, canonical: realpathSync(path) };
+  }
+
+  function assertDirectoryIdentity(path, expected) {
+    const actual = directoryIdentity(path);
+    if (
+      actual.dev !== expected.dev ||
+      actual.ino !== expected.ino ||
+      actual.canonical !== expected.canonical
+    ) {
+      throw new Error("remediation reservation identity changed during publication");
+    }
+  }
+
+  function copyTreeNoClobber(source, target, targetIdentity) {
+    assertDirectoryIdentity(target, targetIdentity);
     for (const entry of readdirSync(source, { withFileTypes: true })) {
+      assertDirectoryIdentity(target, targetIdentity);
       const sourceEntry = join(source, entry.name);
       const targetEntry = join(target, entry.name);
       if (entry.isDirectory()) {
         mkdirSync(targetEntry, { mode: statSync(sourceEntry).mode & 0o777 });
-        copyTreeNoClobber(sourceEntry, targetEntry);
+        const childIdentity = directoryIdentity(targetEntry);
+        copyTreeNoClobber(sourceEntry, targetEntry, childIdentity);
+        assertDirectoryIdentity(target, targetIdentity);
       } else if (entry.isFile()) {
-        copyFileSync(sourceEntry, targetEntry, constants.COPYFILE_EXCL);
-        chmodSync(targetEntry, statSync(sourceEntry).mode & 0o777);
+        const mode = statSync(sourceEntry).mode & 0o777;
+        const targetFile = openSync(
+          targetEntry,
+          constants.O_WRONLY |
+            constants.O_CREAT |
+            constants.O_EXCL |
+            constants.O_NOFOLLOW,
+          mode,
+        );
+        try {
+          writeFileSync(targetFile, readFileSync(sourceEntry));
+          fchmodSync(targetFile, mode);
+        } finally {
+          closeSync(targetFile);
+        }
+        assertDirectoryIdentity(target, targetIdentity);
       } else {
         throw new Error("unsupported staged remediation entry");
       }
@@ -554,12 +593,21 @@ export function publishRemediation(
   // another directory. The marker makes every partial/crashed tree unknown to
   // inventory, and exclusive per-entry copies refuse races inside our claim.
   mkdirSync(destination, { mode: 0o700 });
+  const destinationIdentity = directoryIdentity(destination);
   const marker = join(destination, INCOMPLETE_REMEDIATION_MARKER);
+  assertDirectoryIdentity(destination, destinationIdentity);
   writeFileSync(marker, "publication incomplete\n", { flag: "wx", mode: 0o600 });
+  assertDirectoryIdentity(destination, destinationIdentity);
   if (afterReservation !== null) afterReservation();
-  copyTreeNoClobber(staging, destination);
-  rmSync(staging, { recursive: true });
+  // Every fallible write is bracketed by a lexical, canonical, and inode
+  // identity check. Node has no portable openat/dirfd-relative creation API;
+  // this repeated no-symlink boundary is therefore the fail-closed contract.
+  assertDirectoryIdentity(destination, destinationIdentity);
+  copyTreeNoClobber(staging, destination, destinationIdentity);
+  assertDirectoryIdentity(destination, destinationIdentity);
   unlinkSync(marker);
+  assertDirectoryIdentity(destination, destinationIdentity);
+  rmSync(staging, { recursive: true });
 }
 
 export function auditArtifactPaths(

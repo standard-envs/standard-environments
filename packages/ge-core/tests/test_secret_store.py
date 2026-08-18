@@ -571,6 +571,14 @@ def test_shared_provider_shape_policy_covers_non_oauth_credentials() -> None:
         assert f"[redacted:{expected}]" in scrub(value)
 
 
+def test_bearer_scheme_is_ascii_case_insensitive() -> None:
+    token = "m" * 40
+    for scheme in ("Bearer", "bearer", "bEaReR", "BEARER"):
+        artifact = f"Authorization: {scheme} {token}"
+        assert token not in scrub(artifact)
+        assert "[redacted:bearer]" in scrub(artifact)
+
+
 # --- key-shaped redaction (ticket 020) ------------------------------------
 #
 # The shape pass masks what *looks* like a credential. An opaque refresh token
@@ -653,6 +661,19 @@ def test_key_policy_decodes_unicode_escapes_and_covers_provider_aliases() -> Non
         masked = scrub(artifact)
         assert opaque not in masked, key
         assert "[redacted:keyed-" in masked
+
+
+def test_key_normalization_is_ascii_only_for_literal_and_escaped_unicode() -> None:
+    from ge_core.scrubber import is_sensitive_key
+
+    # This is the same explicit contract asserted in the JavaScript suite:
+    # JSON escapes decode, ASCII A-Z folds, and non-ASCII characters delimit.
+    for literal, escaped in (
+        ("paßword", r"pa\u00dfword"),
+        ("ſecret", r"\u017fecret"),
+    ):
+        assert not is_sensitive_key(literal)
+        assert not is_sensitive_key(escaped)
 
 
 def test_key_redaction_does_not_eat_ordinary_prose() -> None:
