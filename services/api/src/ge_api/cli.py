@@ -43,6 +43,14 @@ import sqlalchemy as sa
 from ge_api.db.session import dispose_engine, session_scope
 from ge_api.db.tables import Task, User
 from ge_api.services.gate import GateRunRefused, enqueue_gate_run
+from ge_api.services.image_compose import (
+    DEFAULT_BUILD_TIMEOUT_SECONDS,
+    DEFAULT_CATALOG_ROOT,
+    ComposeError,
+    compose_image,
+    format_selection,
+    record_composition,
+)
 from ge_api.services.image_contract import (
     DEFAULT_MCP_TIMEOUT_SECONDS,
     DEFAULT_TIMEOUT_SECONDS,
@@ -50,6 +58,7 @@ from ge_api.services.image_contract import (
     certify_image,
     record_contract_check,
 )
+from ge_api.services.image_spec import SpecError
 from ge_api.services.ingest import (
     DatasetIngestReport,
     DigestMismatchError,
@@ -312,6 +321,90 @@ def build_parser() -> argparse.ArgumentParser:
         dest="as_json",
         help="Emit the report as JSON instead of the per-verb lines.",
     )
+
+    compose = image_sub.add_parser(
+        "compose",
+        help="Build a composed agent image from an MCP selection (SPEC 8.4c, 018).",
+        description=(
+            "Resolve a build spec, build the image if it is not already "
+            "cached, certify it against the five-verb contract, and record it "
+            "with image_origin = composed. The build-spec digest is the cache "
+            "key: the same selection resolves to the same tag, and the second "
+            "run never invokes `docker build`."
+        ),
+    )
+    compose.add_argument(
+        "--spec",
+        type=Path,
+        required=True,
+        help=(
+            "TOML build spec: `base`, optional `system_packages`, and [[mcp]] entries."
+        ),
+    )
+    compose.add_argument(
+        "--catalog",
+        type=Path,
+        default=DEFAULT_CATALOG_ROOT,
+        help=(
+            "Directory of selectable MCP components, one per subdirectory "
+            f"(default: {DEFAULT_CATALOG_ROOT})."
+        ),
+    )
+    compose.add_argument(
+        "--rebuild",
+        action="store_true",
+        help=(
+            "Build even when the tag already exists. For proving a build is "
+            "reproducible, never for routine use -- the cache hit is the point."
+        ),
+    )
+    compose.add_argument(
+        "--no-certify",
+        action="store_true",
+        help=(
+            "Build without running the five-verb contract check. Leaves the "
+            "spec `pending`, which is never usable: an uncertified composed "
+            "image is exactly the thing 012 exists to refuse."
+        ),
+    )
+    compose.add_argument(
+        "--timeout",
+        type=float,
+        default=DEFAULT_BUILD_TIMEOUT_SECONDS,
+        help=(
+            "Seconds for `docker build` "
+            f"(default: {DEFAULT_BUILD_TIMEOUT_SECONDS:.0f})."
+        ),
+    )
+    compose.add_argument(
+        "--mcp-timeout",
+        type=float,
+        default=DEFAULT_MCP_TIMEOUT_SECONDS,
+        help=(
+            "Seconds to wait for one server's initialize reply during "
+            f"certification (default: {DEFAULT_MCP_TIMEOUT_SECONDS:.0f})."
+        ),
+    )
+    compose.add_argument(
+        "--as-user",
+        default=None,
+        help=(
+            "user_id to record as the spec's author. `composed` is the only "
+            "origin with a contributor behind it (R32), so this is the field a "
+            "visibility rule will read. Omit for a platform-side composition."
+        ),
+    )
+    compose.add_argument(
+        "--no-record",
+        action="store_true",
+        help="Print the result without writing image_build_specs.",
+    )
+    compose.add_argument(
+        "--json",
+        action="store_true",
+        dest="as_json",
+        help="Emit the result as JSON instead of the report lines.",
+    )
     return parser
 
 
@@ -422,6 +515,74 @@ async def _run_image_check(args: argparse.Namespace) -> int:
             return 2
 
     return 0 if report.contract_ok else 1
+
+
+async def _run_image_compose(args: argparse.Namespace) -> int:
+    """Build one composed image from a selection, certify it, and record it.
+
+    Exit codes carry the distinction the whole ticket turns on: 0 for a usable
+    image, 1 for one that built and failed certification -- a *build* failure
+    with evidence to read -- and 2 for a spec or an environment that never got
+    as far as producing an image.
+    """
+    try:
+        result = await compose_image(
+            args.spec,
+            catalog_root=args.catalog,
+            rebuild=args.rebuild,
+            build_timeout=args.timeout,
+            certify=not args.no_certify,
+            mcp_timeout=args.mcp_timeout,
+        )
+    except (SpecError, ComposeError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    if args.as_json:
+        print(
+            json.dumps(
+                {
+                    "spec_digest": result.spec.digest,
+                    "schema": result.spec.preimage()["schema"],
+                    "tag": result.tag,
+                    "base_reference": result.spec.base_reference,
+                    "base_digest": result.spec.base_digest,
+                    "mcp_servers": list(result.spec.mcp_names),
+                    "system_packages": list(result.spec.system_packages),
+                    "cache_hit": result.cache_hit,
+                    "image_digest": result.image_digest,
+                    "size_bytes": result.size_bytes,
+                    "status": result.status.value,
+                    "contract_ok": (
+                        result.report.contract_ok if result.report else None
+                    ),
+                    "error": result.error,
+                    "elapsed_seconds": round(result.elapsed_seconds, 2),
+                },
+                indent=2,
+            )
+        )
+    else:
+        print()
+        print(result.render())
+        if result.spec.mcps:
+            print("\nselection:")
+            print(format_selection(result.spec))
+        print(f"\nelapsed            {result.elapsed_seconds:.1f}s")
+
+    if not args.no_record:
+        async with session_scope() as session:
+            author = None
+            if args.as_user:
+                author = (await _ensure_user(session, args.as_user)).user_id
+            try:
+                spec_id = await record_composition(session, result, author_id=author)
+            except ContractCheckError as exc:
+                print(f"\nnot recorded: {exc}", file=sys.stderr)
+                return 2
+        print(f"build spec row     {spec_id}")
+
+    return 0 if result.usable else 1
 
 
 async def _run_job(args: argparse.Namespace) -> int:
@@ -604,6 +765,8 @@ async def _main(argv: list[str] | None = None) -> int:
         if args.command == "dataset":
             return await _run_dataset(args)
         if args.command == "image":
+            if args.image_command == "compose":
+                return await _run_image_compose(args)
             return await _run_image_check(args)
         if args.command == "gate":
             return await _run_gate(args)

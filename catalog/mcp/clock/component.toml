@@ -1,0 +1,26 @@
+# The `clock` MCP server. See ../README.md for the descriptor format.
+name = "clock"
+version = "0.1.0"
+description = "Reads the wall clock and records every reading under its own state root."
+
+# Rendered into /opt/ge/mcp/clock/run. `-u` is not optional: without unbuffered
+# stdio the JSON-RPC reply sits in Python's output buffer and the client sees a
+# server that started and then said nothing, which is indistinguishable from a
+# deadlock and is exactly what the contract checker's mcp probe fails on.
+run = "python3 -u server.py"
+
+# `ge-roots` unions this with every other installed server's roots, which is how
+# `ge-stage` and `ge-collect` stay independent of the MCP selection.
+roots = ["/.ge_state/clock"]
+
+# Nothing to install: the base already has python3. A component that needs a
+# virtualenv per server is a component that has absorbed something belonging in
+# the base -- that is how apex reached 8.9 GB across eleven venvs.
+system_packages = []
+install = []
+
+[env]
+# Harbor's `[[environment.mcp_servers]]` entries carry no `env` field
+# (harbor.models.task.config.MCPServerConfig), which is the entire reason
+# `ge-mcp` sources this file before exec'ing `run`.
+CLOCK_STATE_ROOT = "/.ge_state/clock"

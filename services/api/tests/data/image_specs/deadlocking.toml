@@ -1,0 +1,9 @@
+# Resolved against `../mcp_catalog`, not the real catalog. Its one server starts
+# and then says nothing, so the composed image builds cleanly and fails
+# certification -- which is the case that has to be a *build* failure with the
+# image still on disk to inspect.
+base = "ge-minimal:0.1.0"
+
+[[mcp]]
+name = "deadlocking"
+version = "0.1.0"

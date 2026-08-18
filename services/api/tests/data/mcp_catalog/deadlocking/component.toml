@@ -1,0 +1,22 @@
+# A test-only component that builds cleanly and cannot be certified.
+#
+# It lives here rather than in `catalog/mcp/` deliberately: the real catalog is
+# what a contributor picks from, and a server that never answers has no business
+# being offered. What it is for is the case the ticket says must not be papered
+# over -- "a composed image failing contract certification is not recorded as
+# usable" -- and that case needs an image that genuinely fails.
+#
+# It fails the way the contract was written to catch. `ge-mcp deadlocking`
+# starts a process that exits 0 never and says nothing, so "the process did not
+# exit non-zero" passes and the `initialize` handshake times out. That is the
+# flaky-race class SPEC 5.3f names: a server that starts and then deadlocks
+# lets the agent begin against a world nothing is serving.
+name = "deadlocking"
+version = "0.1.0"
+description = "Starts, answers nothing. Exists to fail certification on purpose."
+
+run = "sleep 3600"
+
+roots = ["/.ge_state/deadlocking"]
+system_packages = []
+install = []

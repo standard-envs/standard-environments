@@ -1,0 +1,21 @@
+# The acceptance fixture (ticket 018): a two-MCP composed image.
+#
+#   uv run python -m ge_api.cli image compose --spec services/api/tests/data/image_specs/two-mcp.toml
+#
+# `base` names an image, not a Dockerfile. The five verbs come from the base
+# (D16, SPEC 5.3f) and composition only adds `mcp <name>` handlers, so this file
+# never says anything about `entrypoint`, `stage`, `collect`, or `import`.
+base = "ge-minimal:0.1.0"
+
+# Nothing to install: both components run on the python3 the base already has.
+# A composed image whose apt list grows with its selection is a base that has
+# absorbed something belonging in a layer.
+system_packages = []
+
+[[mcp]]
+name = "clock"
+version = "0.1.0"
+
+[[mcp]]
+name = "notes"
+version = "0.1.0"

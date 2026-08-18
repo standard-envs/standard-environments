@@ -1,0 +1,22 @@
+# The same selection as `two-mcp.toml`, written differently on purpose: the
+# top-level keys are in the other order, the servers are listed in the other
+# order, and each server's keys are reversed.
+#
+# It must produce the *same* build-spec digest. A selection is a set, so a cache
+# keyed on the order somebody clicked would build identical images twice -- which
+# is the failure content addressing exists to prevent, and the acceptance
+# criterion this file is the evidence for.
+#
+# (The top-level keys stay above the `[[mcp]]` tables because TOML says a bare
+# key after a table header belongs to that table. That is a property of the
+# input format, not of the digest.)
+system_packages = []
+base = "ge-minimal:0.1.0"
+
+[[mcp]]
+version = "0.1.0"
+name = "notes"
+
+[[mcp]]
+version = "0.1.0"
+name = "clock"

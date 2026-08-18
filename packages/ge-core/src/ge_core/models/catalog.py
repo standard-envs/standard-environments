@@ -225,6 +225,48 @@ class ImageOrigin(StrEnum):
     COMPOSED = "composed"
 
 
+class ImageBuildStatus(StrEnum):
+    """How far a composed image's build got (ticket 018).
+
+    Three values rather than a boolean because "we have not built it yet" and
+    "we built it and it failed certification" call for opposite next actions,
+    and flattening them would make a spec that has never been attempted
+    indistinguishable from one that is known bad.
+
+    **`built` is the only value that means usable.** A composed image that
+    fails the five-verb contract check (SPEC 5.3f) lands on `failed` with the
+    image row still recorded and `contract_ok = false` on it -- the evidence is
+    kept, and the spec is not marked usable. That is a build failure, not a
+    task failure.
+    """
+
+    #: Resolved and recorded; no image yet.
+    PENDING = "pending"
+    #: Built and certified against the five-verb contract.
+    BUILT = "built"
+    #: The build or the certification failed. See `build_error`.
+    FAILED = "failed"
+
+
+class McpSourceKind(StrEnum):
+    """Where one MCP component's content comes from (R4, R28).
+
+    R4 says MCPs are chosen from a selector *or* added by GitHub address, and
+    R28 spells the second out: a user gives a git repo plus any credentials it
+    needs, we clone it and build it into their image. Two kinds, therefore, and
+    they pin differently -- which is the only reason this is an enum rather
+    than a URL.
+    """
+
+    #: A component vendored in this repo's `catalog/mcp/<name>/`, pinned by a
+    #: content digest over its tree. The selector's source.
+    CATALOG = "catalog"
+    #: A git repository pinned by commit SHA. The GitHub-address source. The
+    #: commit *is* the content pin, so no separate digest is taken -- and that
+    #: is what lets a cache lookup answer without cloning anything.
+    GIT = "git"
+
+
 class RegistryComponent(BaseModel):
     """A published, versioned, content-hashed component.
 

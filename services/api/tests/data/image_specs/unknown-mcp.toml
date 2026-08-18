@@ -1,0 +1,10 @@
+# Names a server nobody publishes. Resolution must fail with the available
+# names listed, and must fail *before* anything is built -- the whole point of
+# resolving with no side effects.
+base = "ge-minimal:0.1.0"
+
+[[mcp]]
+name = "clock"
+
+[[mcp]]
+name = "definitely-not-published"

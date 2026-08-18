@@ -36,8 +36,10 @@ from ge_api.db.base import Base, Timestamp, created_at, digest_check, pg_enum
 from ge_core.models.catalog import (
     ComponentKind,
     ContractVerbStatus,
+    ImageBuildStatus,
     ImageDigestSource,
     ImageOrigin,
+    McpSourceKind,
     McpTransport,
     SecurityReviewState,
 )
@@ -588,3 +590,193 @@ class EnvironmentImageContractCheck(Base):
     verb_path: Mapped[str | None] = mapped_column(sa.Text)
     detail: Mapped[str | None] = mapped_column(sa.Text)
     checked_at: Mapped[datetime] = created_at()
+
+
+class ImageBuildSpec(Base):
+    """A composed image's requirement, as data, addressed by its content (018).
+
+    A task's agent image used to be a hand-written Dockerfile: apex's is one
+    file, eleven MCP servers baked in, 5.42 GB. That does not survive contact
+    with the product -- a contributor who picks three MCPs should not wait on a
+    human, and we should not accumulate one bespoke image per author. This row
+    is what makes the build a *function of the selection* instead.
+
+    **`spec_digest` is the identity and the cache key.** It is the sha256 of a
+    canonical serialization of the selection (`services/image_spec.py`), and
+    `tag` is derived from it. Two contributors selecting the same MCPs on the
+    same base resolve to the same digest, so the second build is a lookup. The
+    alternative is image count growing with task count, which is ticket 005's
+    storage mistake one layer up.
+
+    **Category B, no jsonb.** `system_packages` is a `text[]` for the same
+    reason `AppDefinition.install_lines` is: an ordered opaque scalar list that
+    is only ever read back whole and rendered into a Dockerfile in order.
+    Nothing queries into it. The MCP selection is the opposite case -- "which
+    specs pin this component" is a real question with a real answer -- so it is
+    a child table.
+
+    **R32 lives in `is_shareable`, and it is a generated column on purpose.** A
+    composed image stays private until its author publishes it *and* the
+    submission clears security review -- both conditions, never either. The
+    review itself is P3 and undesigned, so nothing here implements it; what is
+    implemented is that publication alone cannot make an image shareable. As a
+    stored generated column the rule is not something an application path can
+    forget, a backfill can bypass, or a `psql` session can set by hand: the only
+    way to flip it is to satisfy both halves.
+    """
+
+    __tablename__ = "image_build_specs"
+    __table_args__ = (
+        digest_check("spec_digest"),
+        digest_check("base_digest"),
+        # A spec cannot claim it built something and not say what. The reverse
+        # is deliberately allowed: a `failed` spec keeps its image row, because
+        # a composed image that fails certification is evidence and deleting it
+        # would leave the reviewer with a status and nothing to read.
+        sa.CheckConstraint(
+            "status <> 'built' OR built_image_id IS NOT NULL",
+            name="built_spec_has_an_image",
+        ),
+        # Publishing an image that was never built is not a state anything
+        # should be able to reach; it would put a row one review away from
+        # shareable with no bytes behind it.
+        sa.CheckConstraint(
+            "published_at IS NULL OR status = 'built'",
+            name="only_a_built_spec_is_published",
+        ),
+    )
+
+    spec_id: Mapped[UUID] = mapped_column(
+        sa.Uuid, primary_key=True, server_default=sa.func.gen_random_uuid()
+    )
+    #: `sha256:<hex>` over the canonical serialization of the selection. Unique:
+    #: the same selection is the same spec, and a second row for it would mean
+    #: the cache had two answers.
+    spec_digest: Mapped[str] = mapped_column(sa.Text, nullable=False, unique=True)
+    #: Which serialization produced the digest. Stored rather than assumed, so a
+    #: digest taken under schema 1 does not read as one taken under schema 2.
+    schema_version: Mapped[str] = mapped_column(sa.Text, nullable=False)
+
+    #: What the spec named, e.g. `ge-minimal:0.1.0` ...
+    base_reference: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: ... and the bytes it meant. Inside the digest preimage, so rebuilding the
+    #: base changes the spec digest -- which is the correct and expensive
+    #: answer, and the only one that is not the mutable-tag failure SPEC 5.3e
+    #: exists to prevent, one layer up.
+    base_digest: Mapped[str | None] = mapped_column(sa.Text)
+    #: `ge-composed:<first 32 hex of spec_digest>`. Derived, stored so a query
+    #: can find the image without re-deriving the truncation rule -- and never
+    #: parsed back into a digest, so changing the rule cannot break lookups.
+    tag: Mapped[str] = mapped_column(sa.Text, nullable=False, index=True)
+    #: apt packages, unioned across the selection and sorted. See the class
+    #: docstring for why this is an array rather than a table.
+    system_packages: Mapped[list[str]] = mapped_column(
+        ARRAY(sa.Text), nullable=False, server_default="{}"
+    )
+
+    status: Mapped[ImageBuildStatus] = mapped_column(
+        pg_enum(ImageBuildStatus, "image_build_status"),
+        nullable=False,
+        default=ImageBuildStatus.PENDING,
+        index=True,
+    )
+    #: The image this spec produced. Points at a row that may well have
+    #: `contract_ok = false` -- see `built_spec_has_an_image`.
+    built_image_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("environment_images.image_id", ondelete="SET NULL"),
+        index=True,
+    )
+    #: Why `status` is `failed`, in the words the builder or the certifier used.
+    build_error: Mapped[str | None] = mapped_column(sa.Text)
+
+    #: The contributor whose selection this is. NULL for a platform-side
+    #: composition; `composed` is the only origin with a person behind it,
+    #: which is why R32 has anything to say about it at all.
+    author_id: Mapped[str | None] = mapped_column(
+        sa.Text, sa.ForeignKey("users.user_id", ondelete="SET NULL"), index=True
+    )
+    #: Half of R32. The author's own act.
+    published_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    #: The other half. Reuses the SPEC 5.4 vocabulary rather than minting a
+    #: second one: `task_scoped` is a terminal, legal state for an image built
+    #: into one contributor's own container, and `approved` is the price of
+    #: becoming available to everyone else.
+    review_state: Mapped[SecurityReviewState] = mapped_column(
+        pg_enum(SecurityReviewState, "security_review_state"),
+        nullable=False,
+        default=SecurityReviewState.TASK_SCOPED,
+        index=True,
+    )
+    #: R32, enforced by Postgres rather than by whoever remembers it.
+    is_shareable: Mapped[bool] = mapped_column(
+        sa.Boolean,
+        sa.Computed(
+            "published_at IS NOT NULL AND review_state = 'approved'", persisted=True
+        ),
+        nullable=False,
+        index=True,
+    )
+
+    created_at: Mapped[datetime] = created_at()
+    built_at: Mapped[datetime | None] = mapped_column(Timestamp)
+
+
+class ImageBuildSpecMcp(Base):
+    """One MCP server in a build spec's selection, pinned to its source.
+
+    A child table rather than an array because it is queried from this
+    direction and the question is operational: *which composed images pin this
+    component at this commit* is what a CVE in a contributor's MCP turns into,
+    and it is a `WHERE`, not a `->>`.
+
+    **`position` is the layer order, and it is derived, not chosen.** The
+    builder sorts the selection by name before rendering the Dockerfile, so the
+    same set of MCPs always produces the same layer sequence and docker's cache
+    can reuse the prefix. Storing the position makes the built image's layout
+    reconstructable from the row rather than only from re-running the sort.
+
+    **Two source kinds, pinned differently, and both pin completely** (R4, R28).
+    A catalog component is pinned by a content digest over its tree; a git
+    component by a 40-character commit. Neither pin requires fetching anything,
+    which is what lets `compose` answer "already built" from the digest without
+    a clone.
+    """
+
+    __tablename__ = "image_build_spec_mcps"
+    __table_args__ = (
+        digest_check("content_digest"),
+        sa.UniqueConstraint("spec_id", "position"),
+        # A pin that does not pin is worse than no pin: it would let two
+        # different byte sets share one spec digest, which is the one thing
+        # content addressing exists to prevent.
+        sa.CheckConstraint(
+            "(source_kind = 'catalog' AND source_path IS NOT NULL "
+            " AND content_digest IS NOT NULL) "
+            "OR (source_kind = 'git' AND source_repo IS NOT NULL "
+            " AND source_commit IS NOT NULL)",
+            name="source_is_fully_pinned",
+        ),
+    )
+
+    spec_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("image_build_specs.spec_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    #: The `mcp <name>` token, and the directory under `/opt/ge/mcp`. Part of
+    #: the primary key: one name is one directory, so selecting it twice is not
+    #: a richer selection, it is an overwrite.
+    name: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    position: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    version: Mapped[str | None] = mapped_column(sa.Text)
+    source_kind: Mapped[McpSourceKind] = mapped_column(
+        pg_enum(McpSourceKind, "mcp_source_kind"), nullable=False, index=True
+    )
+    #: CATALOG: the component directory, and the digest of its tree.
+    source_path: Mapped[str | None] = mapped_column(sa.Text)
+    content_digest: Mapped[str | None] = mapped_column(sa.Text)
+    #: GIT: the clone, the commit, and the subdirectory inside it (R28).
+    source_repo: Mapped[str | None] = mapped_column(sa.Text, index=True)
+    source_commit: Mapped[str | None] = mapped_column(sa.Text)
+    source_subdir: Mapped[str | None] = mapped_column(sa.Text)

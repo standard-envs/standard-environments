@@ -1,0 +1,18 @@
+# The `notes` MCP server. See ../README.md for the descriptor format.
+name = "notes"
+version = "0.1.0"
+description = "A tiny note store the agent writes to, under its own state root."
+
+run = "python3 -u server.py"
+
+# A second state root, distinct from clock's. Two components declaring two roots
+# is what makes `ge-roots`'s union observable rather than asserted: a composed
+# image carrying both must snapshot both, and `ge-collect` learns that from the
+# drop-in files rather than from a hardcoded list the way `apex-collect` does.
+roots = ["/.ge_state/notes"]
+
+system_packages = []
+install = []
+
+[env]
+NOTES_STATE_ROOT = "/.ge_state/notes"

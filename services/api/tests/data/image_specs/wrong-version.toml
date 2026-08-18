@@ -1,0 +1,7 @@
+# Pins a version the catalog component does not carry. A pin that silently
+# resolves to whatever is there is not a pin.
+base = "ge-minimal:0.1.0"
+
+[[mcp]]
+name = "clock"
+version = "9.9.9"

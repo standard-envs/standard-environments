@@ -1,0 +1,8 @@
+# One server rather than two. Its digest must differ from `two-mcp.toml`'s, and
+# building it after the two-MCP image demonstrates the layer-prefix reuse: base
+# and `clock` are shared layers, so this build re-runs almost nothing.
+base = "ge-minimal:0.1.0"
+
+[[mcp]]
+name = "clock"
+version = "0.1.0"
