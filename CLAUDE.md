@@ -47,3 +47,16 @@ Backlog and state: `.notes/tickets/`, with `PROGRESS.md` as the source of truth.
 9. **Fan out independent tickets to agents.** Tickets whose `depends_on` do not overlap should
    run as concurrent agents, not sequentially in the foreground. One agent per ticket, each
    owning its own files per the collision matrix in `.notes/tickets/questions/collisions.md`.
+
+10. **Every agent gets its own test database.** Set `GE_API_TEST_DATABASE_URL` to a database
+    name unique to your work — `postgresql+asyncpg://ge:ge@localhost:5432/ge_test_<ticket>` —
+    before running the suite. `ge_api.testing.test_database_url` already reads it.
+
+    Why it is not optional: the suite drops and recreates schema, so two agents testing at the
+    same moment corrupt each other's fixture setup. That produces `DeadlockDetected` and
+    missing-relation errors attributed to whatever change happened to be in flight, which is
+    worse than a slow test run — it generates confident, specific, wrong bug reports. It has
+    already happened twice (SPEC §11 R31, amended).
+
+    Corollary: **before attributing a red test to a specific change, re-run it in isolation.**
+    A single failure in a shared checkout is not evidence about any particular file.
