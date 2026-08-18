@@ -239,3 +239,24 @@ unaffected (one job, one service container).
 - **Branch protection** remains a human step: it needs repo admin, and the
   workflow triggers on `main` while the repo default branch is still `master`
   (D11).
+
+## Review — the two red tests (integrator)
+
+Both failures had **one cause, and the tests were right**: the suite hardcoded
+`STORAGE_KEY = "ng.dev-identity"` while ticket 011's R30 rename had moved the store's key to
+`ge.dev-identity`. The test wrote to one key and the store read another, so hydration found
+nothing and `getItem` returned null. Not a bad test — a genuine cross-agent regression, caught
+by a suite that had existed for about twenty minutes.
+
+Fix: `STORAGE_KEY` is now **exported from the store and imported by the test** rather than
+restated. The duplicated literal was the defect; correcting the copy would have left the next
+rename free to break it again. 148/148 pass.
+
+Worth recording that this is the same bug 011 fixed on the backend — the CLI wrote `[ng]` while
+`bundles.PROFILE_TABLE` read `[ge]`, so every scaffolded bundle recorded `profile_version =
+NULL`. Same failure, different layer: two string literals that must agree, with nothing
+enforcing it. No type checker sees that.
+
+Not a defect, checked and cleared: the `stored.role in PRESETS` guard looked suspicious because
+the hydration fixture uses role `"admin"`, but `Role = "contributor" | "lab" | "admin"` and
+`PRESETS` is `Record<Role, Identity>`, so `admin` is a valid key and the guard is correct.

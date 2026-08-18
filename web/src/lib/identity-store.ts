@@ -10,7 +10,13 @@ import type { Identity, Role } from "@/contracts";
  * change through the normal store path.
  */
 
-const STORAGE_KEY = "ge.dev-identity";
+/**
+ * Exported so tests read the key rather than restating it. A duplicated string
+ * literal is exactly what broke here: the `ng` -> `ge` rename (R30) moved this
+ * value and the test kept asserting against the old one, so hydration looked
+ * broken when only the key had drifted.
+ */
+export const STORAGE_KEY = "ge.dev-identity";
 
 export const PRESETS: Record<Role, Identity> = {
   contributor: {

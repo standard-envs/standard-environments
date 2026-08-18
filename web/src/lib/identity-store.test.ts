@@ -9,7 +9,8 @@ import type { Identity } from "@/contracts";
  */
 type Store = typeof import("./identity-store");
 
-const STORAGE_KEY = "ng.dev-identity";
+// Imported, never restated -- see the note on the export.
+const { STORAGE_KEY } = await import("./identity-store");
 
 async function freshStore(): Promise<Store> {
   vi.resetModules();
