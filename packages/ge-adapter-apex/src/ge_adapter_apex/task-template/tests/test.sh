@@ -5,9 +5,21 @@
 #   reward      - 1.0 only if every criterion passed    (APEX "Pass@1")
 set -uo pipefail
 
-verifier_log_dir="${GE_VERIFIER_LOG_DIR:-/logs/verifier}"
-rewardkit_tests_dir="${GE_REWARDKIT_TESTS_DIR:-/tests}"
-rewardkit_workspace="${GE_REWARDKIT_WORKSPACE:-/app}"
+verifier_log_dir="/logs/verifier"
+rewardkit_tests_dir="/tests"
+rewardkit_workspace="/app"
+codex_home="/root/.codex"
+if [ "$#" -ne 0 ]; then
+    if [ "$#" -ne 5 ] || [ "$1" != "--ge-test-paths" ]; then
+        echo "invalid verifier invocation" >&2
+        exit 1
+    fi
+    verifier_log_dir="$2"
+    rewardkit_tests_dir="$3"
+    rewardkit_workspace="$4"
+    codex_home="$5"
+    shift 5
+fi
 reward_file="${verifier_log_dir}/reward.json"
 
 # These switches are deliberately created inside the verifier container, not
@@ -29,25 +41,31 @@ else
 fi
 
 # RewardKit's Codex judge uses the CLI's ordinary ChatGPT login cache. Seed it
-# from the vault material only when no cache exists: Codex refreshes tokens in
-# this file during a long run, and overwriting it would restore a stale access
-# token. A hard-link publication is atomic and refuses to replace a cache that
-# appeared after the initial check.
+# from the selected vault material only when no cache exists. If a cache is
+# already present, require an exact match: silently preferring a refreshed or
+# shared cache could charge the wrong subscription. Shared-cache refresh
+# topologies are therefore unsupported and fail closed rather than overwriting
+# either credential. A hard-link publication atomically refuses replacement.
 #
 # Any seeding failure is an intentional void: exit before RewardKit and leave
 # no reward.json. Harbor must record a verifier exception, not turn broken
 # judge authentication into a model score of zero.
-codex_home="${CODEX_HOME:-${HOME:-/tmp}/.codex}"
 codex_auth_file="${codex_home}/auth.json"
-if [ ! -f "$codex_auth_file" ]; then
-    codex_auth="${CODEX_AUTH_JSON:-}"
-    if [ -z "$codex_auth" ] && [ -n "${CODEX_AUTH_JSON_B64:-}" ]; then
-        if ! codex_auth="$(printf '%s' "$CODEX_AUTH_JSON_B64" | base64 --decode)"; then
-            echo "could not decode Codex subscription credential" >&2
+codex_auth="${CODEX_AUTH_JSON:-}"
+if [ -z "$codex_auth" ] && [ -n "${CODEX_AUTH_JSON_B64:-}" ]; then
+    if ! codex_auth="$(printf '%s' "$CODEX_AUTH_JSON_B64" | base64 --decode)"; then
+        echo "could not decode Codex subscription credential" >&2
+        exit 1
+    fi
+fi
+if [ -n "$codex_auth" ]; then
+    if [ -e "$codex_auth_file" ] || [ -L "$codex_auth_file" ]; then
+        if [ ! -f "$codex_auth_file" ] || [ -L "$codex_auth_file" ] || \
+           ! printf '%s' "$codex_auth" | cmp -s - "$codex_auth_file"; then
+            echo "Codex subscription cache does not match selected credential" >&2
             exit 1
         fi
-    fi
-    if [ -n "$codex_auth" ]; then
+    else
         previous_umask="$(umask)"
         umask 077
         if ! mkdir -p "$codex_home" || ! chmod 700 "$codex_home"; then
@@ -60,7 +78,10 @@ if [ ! -f "$codex_auth_file" ]; then
                 rm -f -- "$codex_auth_tmp"
             fi
         }
-        trap cleanup_codex_auth_tmp EXIT
+        ignore_codex_auth_cleanup_failure() {
+            cleanup_codex_auth_tmp || :
+        }
+        trap ignore_codex_auth_cleanup_failure EXIT
         trap 'exit 1' HUP INT TERM
         if ! codex_auth_tmp="$(mktemp "${codex_home}/.auth.json.XXXXXX")"; then
             echo "could not create Codex subscription cache staging file" >&2
@@ -91,12 +112,13 @@ PY
             exit 1
         fi
         if ! ln "$codex_auth_tmp" "$codex_auth_file" 2>/dev/null; then
-            # Another process won the no-clobber publication race. Its cache is
-            # authoritative; never replace a file Codex may already refresh.
-            test -f "$codex_auth_file" || {
-                echo "could not publish Codex subscription credential" >&2
+            # Another process won the no-clobber publication race. It is safe
+            # to share only if it published the exact selected credential.
+            if [ ! -f "$codex_auth_file" ] || [ -L "$codex_auth_file" ] || \
+               ! cmp -s "$codex_auth_tmp" "$codex_auth_file"; then
+                echo "Codex subscription cache does not match selected credential" >&2
                 exit 1
-            }
+            fi
         else
             # The link is visible atomically, but the directory entry is not
             # durable until its containing directory is synced as well. If
@@ -121,11 +143,15 @@ PY
                 exit 1
             fi
         fi
-        if ! cleanup_codex_auth_tmp; then
+        if cleanup_codex_auth_tmp; then
+            codex_auth_tmp=""
+        else
+            # Both names are private mode-0600 links to the same inode inside
+            # the fixed mode-0700 cache directory. A failed unlink creates no
+            # additional reader, so warn and retry from the EXIT trap without
+            # voiding an otherwise valid judge run.
             echo "could not remove Codex subscription cache staging file" >&2
-            exit 1
         fi
-        codex_auth_tmp=""
         umask "$previous_umask"
     fi
 fi

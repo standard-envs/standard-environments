@@ -100,13 +100,31 @@ exit 2
     logs = tmp_path / "logs"
     env = {
         "PATH": f"{bin_dir}:/usr/bin:/bin",
-        "CODEX_HOME": str(codex_home),
-        "GE_VERIFIER_LOG_DIR": str(logs),
-        "GE_REWARDKIT_TESTS_DIR": str(task_dir / "tests"),
-        "GE_REWARDKIT_WORKSPACE": str(tmp_path / "workspace"),
         **verifier_env,
+        # Production-name overrides are hostile inputs. Pytest paths travel
+        # only through the explicit argv mode built below.
+        "GE_VERIFIER_LOG_DIR": str(tmp_path / "ignored-logs"),
+        "GE_REWARDKIT_TESTS_DIR": str(tmp_path / "ignored-tests"),
+        "GE_REWARDKIT_WORKSPACE": str(tmp_path / "ignored-workspace"),
+        "CODEX_HOME": str(tmp_path / "ignored-codex-home"),
+        "GE_TEST_VERIFIER_LOG_DIR": str(logs),
+        "GE_TEST_REWARDKIT_TESTS_DIR": str(task_dir / "tests"),
+        "GE_TEST_REWARDKIT_WORKSPACE": str(tmp_path / "workspace"),
+        "GE_TEST_CODEX_HOME": str(codex_home),
     }
     return env, codex_home / "auth.json"
+
+
+def _verifier_harness_command(task_dir: Path, env: dict[str, str]) -> list[str]:
+    """Use the shell's explicit argv-only pytest mode; production gets no args."""
+    return [
+        str(task_dir / "tests" / "test.sh"),
+        "--ge-test-paths",
+        env["GE_TEST_VERIFIER_LOG_DIR"],
+        env["GE_TEST_REWARDKIT_TESTS_DIR"],
+        env["GE_TEST_REWARDKIT_WORKSPACE"],
+        env["GE_TEST_CODEX_HOME"],
+    ]
 
 
 def test_rendered_verifier_pins_the_approved_judge_executables(
@@ -134,13 +152,57 @@ def test_rendered_verifier_pins_the_approved_judge_executables(
     )
 
 
+def test_rendered_verifier_uses_fixed_production_paths_and_argv_only_test_mode(
+    tmp_path: Path,
+) -> None:
+    task_dir = _render_apex_task(tmp_path)
+    script = (task_dir / "tests" / "test.sh").read_text()
+
+    assert 'verifier_log_dir="/logs/verifier"' in script
+    assert 'rewardkit_tests_dir="/tests"' in script
+    assert 'rewardkit_workspace="/app"' in script
+    assert 'codex_home="/root/.codex"' in script
+    assert "--ge-test-paths" in script
+    for name in (
+        "GE_VERIFIER_LOG_DIR",
+        "GE_REWARDKIT_TESTS_DIR",
+        "GE_REWARDKIT_WORKSPACE",
+        "CODEX_HOME",
+    ):
+        assert f"${{{name}" not in script
+
+
+def test_verifier_harness_ignores_production_path_environment_overrides(
+    tmp_path: Path,
+) -> None:
+    task_dir = _render_apex_task(tmp_path)
+    env, _ = _verifier_harness_env(tmp_path, task_dir, {})
+
+    result = subprocess.run(
+        _verifier_harness_command(task_dir, env),
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    for name in (
+        "GE_VERIFIER_LOG_DIR",
+        "GE_REWARDKIT_TESTS_DIR",
+        "GE_REWARDKIT_WORKSPACE",
+        "CODEX_HOME",
+    ):
+        assert not Path(env[name]).exists()
+
+
 def _run_verifier_harness(
     tmp_path: Path, task_dir: Path, verifier_env: dict[str, str]
 ) -> Path:
     """Run the rendered shell harness with a deterministic RewardKit stand-in."""
     env, auth_file = _verifier_harness_env(tmp_path, task_dir, verifier_env)
     result = subprocess.run(
-        [str(task_dir / "tests" / "test.sh")],
+        _verifier_harness_command(task_dir, env),
         env=env,
         text=True,
         capture_output=True,
@@ -149,7 +211,7 @@ def _run_verifier_harness(
     assert result.returncode == 0, result.stderr
     assert (
         json.loads(
-            Path(env["GE_VERIFIER_LOG_DIR"]).joinpath("reward.json").read_text()
+            Path(env["GE_TEST_VERIFIER_LOG_DIR"]).joinpath("reward.json").read_text()
         )["reward"]
         == 1.0
     )
@@ -280,7 +342,7 @@ def test_verifier_harness_forces_only_the_present_oauth_path(
     env["GE_TEST_REWARDKIT_ENV"] = str(marker)
 
     result = subprocess.run(
-        [str(task_dir / "tests" / "test.sh")],
+        _verifier_harness_command(task_dir, env),
         env=env,
         text=True,
         capture_output=True,
@@ -331,7 +393,7 @@ def test_rendered_verifier_receives_only_the_selected_judge_credential(
     assert "CODEX_AUTH_JSON_PATH" in agent_env
 
 
-def test_verifier_harness_never_overwrites_a_refreshed_codex_cache(
+def test_verifier_harness_refuses_a_preexisting_different_codex_cache(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     task_dir = _render_apex_task(tmp_path)
@@ -345,10 +407,85 @@ def test_verifier_harness_never_overwrites_a_refreshed_codex_cache(
     auth_file.parent.mkdir()
     auth_file.write_text('{"tokens":{"access_token":"refreshed"}}')
     auth_file.chmod(0o600)
+    called = tmp_path / "rewardkit-called"
+    verifier_env["GE_TEST_REWARDKIT_CALLED"] = str(called)
 
-    published = _run_verifier_harness(tmp_path, task_dir, verifier_env)
+    env, _ = _verifier_harness_env(
+        tmp_path, task_dir, verifier_env, codex_home=auth_file.parent
+    )
+    result = subprocess.run(
+        _verifier_harness_command(task_dir, env),
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
 
-    assert published.read_text() == '{"tokens":{"access_token":"refreshed"}}'
+    assert result.returncode != 0
+    assert "does not match selected credential" in result.stderr
+    assert auth_file.read_text() == '{"tokens":{"access_token":"refreshed"}}'
+    assert not called.exists()
+
+
+def test_verifier_harness_accepts_an_exact_preexisting_codex_cache(
+    tmp_path: Path,
+) -> None:
+    task_dir = _render_apex_task(tmp_path)
+    blob = '{"tokens":{"access_token":"selected"}}'
+    codex_home = tmp_path / "codex-home"
+    codex_home.mkdir(mode=0o700)
+    auth_file = codex_home / "auth.json"
+    auth_file.write_text(blob)
+    auth_file.chmod(0o600)
+    env, _ = _verifier_harness_env(
+        tmp_path,
+        task_dir,
+        {"CODEX_AUTH_JSON": blob},
+        codex_home=codex_home,
+    )
+
+    result = subprocess.run(
+        _verifier_harness_command(task_dir, env),
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert auth_file.read_text() == blob
+
+
+def test_verifier_harness_cleanup_failure_does_not_void_a_private_published_cache(
+    tmp_path: Path,
+) -> None:
+    task_dir = _render_apex_task(tmp_path)
+    env, auth_file = _verifier_harness_env(
+        tmp_path,
+        task_dir,
+        {"CODEX_AUTH_JSON": '{"tokens":{"access_token":"complete"}}'},
+    )
+    bin_dir = Path(env["PATH"].split(":", 1)[0])
+    failed_rm = bin_dir / "rm"
+    failed_rm.write_text("#!/bin/sh\nexit 9\n")
+    failed_rm.chmod(0o755)
+
+    result = subprocess.run(
+        _verifier_harness_command(task_dir, env),
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert auth_file.exists()
+    assert stat.S_IMODE(auth_file.stat().st_mode) == 0o600
+    assert "could not remove Codex subscription cache staging file" in result.stderr
+    staged = list(auth_file.parent.glob(".auth.json.*"))
+    assert len(staged) == 1
+    assert staged[0].samefile(auth_file)
+    assert stat.S_IMODE(staged[0].stat().st_mode) == 0o600
 
 
 def test_verifier_harness_restores_the_callers_umask_after_cache_seeding(
@@ -364,7 +501,13 @@ def test_verifier_harness_restores_the_callers_umask_after_cache_seeding(
     env["GE_TEST_REWARDKIT_CALLED"] = str(marker)
 
     result = subprocess.run(
-        ["/bin/sh", "-c", f"umask 0027; exec {task_dir / 'tests' / 'test.sh'}"],
+        [
+            "/bin/sh",
+            "-c",
+            'umask 0027; exec "$@"',
+            "verifier-umask-wrapper",
+            *_verifier_harness_command(task_dir, env),
+        ],
         env=env,
         text=True,
         capture_output=True,
@@ -428,7 +571,7 @@ exec {real_python} "$@"
     failed.chmod(0o755)
 
     result = subprocess.run(
-        [str(task_dir / "tests" / "test.sh")],
+        _verifier_harness_command(task_dir, env),
         env=env,
         text=True,
         capture_output=True,
@@ -439,7 +582,7 @@ exec {real_python} "$@"
     assert expected_error in result.stderr
     assert not auth_file.exists()
     assert list(auth_file.parent.glob(".auth.json.*")) == []
-    assert not Path(env["GE_VERIFIER_LOG_DIR"]).joinpath("reward.json").exists()
+    assert not Path(env["GE_TEST_VERIFIER_LOG_DIR"]).joinpath("reward.json").exists()
 
 
 def test_concurrent_verifiers_publish_one_complete_cache_without_clobbering(
@@ -488,7 +631,7 @@ exec /bin/ln "$@"
         )
         processes.append(
             subprocess.Popen(
-                [str(task_dir / "tests" / "test.sh")],
+                _verifier_harness_command(task_dir, env),
                 env=env,
                 text=True,
                 stdout=subprocess.PIPE,
@@ -498,7 +641,11 @@ exec /bin/ln "$@"
 
     results = [process.communicate(timeout=20) for process in processes]
 
-    assert all(process.returncode == 0 for process in processes), results
+    assert sorted(process.returncode for process in processes) == [0, 1], results
+    assert (
+        sum("does not match selected credential" in stderr for _, stderr in results)
+        == 1
+    )
     assert auth_file is not None
     assert auth_file.read_text() in blobs
     assert stat.S_IMODE(auth_file.stat().st_mode) == 0o600
