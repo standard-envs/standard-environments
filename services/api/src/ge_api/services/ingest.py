@@ -156,10 +156,11 @@ from math import ceil
 from pathlib import Path
 from random import Random
 from tempfile import TemporaryDirectory
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
@@ -1190,7 +1191,7 @@ class ImageCache:
             .values(imported_from_dataset_id=dataset_id)
         )
         await self._session.flush()
-        return getattr(result, "rowcount", 0) or 0
+        return cast(CursorResult[Any], result).rowcount or 0
 
 
 def _declared_images(task_dir: Path) -> list[tuple[str, str]]:
