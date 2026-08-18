@@ -392,3 +392,58 @@ passed, which is the more useful lesson: it tested that our dict matched *our*
 idea of a `JobConfig`, with nothing anywhere checking that idea against Harbor's
 model. A config we hand to Harbor verbatim needs a test that validates it
 against Harbor's own type, not against our expectation of it.
+
+## Security: `POST /jobs`'s authorization rests on an unmet runner assumption
+
+Raised by 015's xhigh review as their deferred finding 10, against
+`LocalHarborRunner._child_env`. The half that is 014's is the *rationale* this
+ticket wrote into `POST /jobs`, which the finding invalidates.
+
+**The chain, verified link by link rather than taken from the report:**
+
+1. `POST /bundles` is open to the Contributor role (`routers/bundles.py:45`,
+   `principal: Contributor`) and `services/bundles.py` validates **no**
+   `[verifier.env]` or `[environment.env]` key — grep for either returns
+   nothing but an unrelated `docker_image` comment.
+2. `_child_env` passes `os.environ` minus `PROVIDER_ENV_SURFACE`. That set is
+   **12 names, all LLM-provider**: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
+   `CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_FORCE_OAUTH`, `CODEX_ACCESS_TOKEN`,
+   `CODEX_AUTH_JSON`, `CODEX_AUTH_JSON_B64`, `CODEX_AUTH_JSON_PATH`,
+   `CODEX_FORCE_AUTH_JSON`, `GEMINI_API_KEY`, `GOOGLE_API_KEY`,
+   `OPENAI_API_KEY`. Checked directly: `AWS_SECRET_ACCESS_KEY`,
+   `AWS_ACCESS_KEY_ID`, `GITHUB_TOKEN`, `GH_TOKEN`, `STRIPE_SECRET_KEY`,
+   `SSH_AUTH_SOCK` and `GE_API_DATABASE_URL` are all **not** subtracted.
+3. Harbor's `resolve_env_vars` (`harbor/utils/env.py`) does
+   `resolved[key] = os.environ[var_name]` for any `${VAR}` a task names, and
+   raises `ValueError` **only when the variable is absent**. Read from the
+   installed source; there is no allowlist anywhere in it.
+4. `--yes` (015's, and necessary — without it every apex task dies on our
+   DEVNULL stdin as a bare `harbor exited 1`) removed the consent prompt, which
+   was the only thing gating variables that *are* present. Before that it failed
+   closed by accident, not by design.
+
+So a contributor-authored bundle declaring `X = "${AWS_SECRET_ACCESS_KEY}"`
+resolves and leaves in an artifact at exit 0. `PROVIDER_ENV_SURFACE` is a
+provider **denylist**; what the seam needs is an allowlist.
+
+**What 014 got wrong.** `create_job`'s docstring justified "anyone who can see a
+task may run it" with *"running a task they can already download costs them
+their own ceiling and nobody else's"*. That is false: a run also hands a
+`task.toml` someone else wrote a read of the worker host's environment. The
+sentence is corrected in place, states the dependency explicitly, and names the
+condition for deleting it.
+
+**Not fixed here, deliberately.** The fix is an allowlist in `_child_env`, which
+is 101's layer and a file 101 is actively editing; 015 routed it there. Two
+reasons not to narrow this route instead: it would treat a symptom at the wrong
+layer and need reverting once the allowlist lands, and it would not even work —
+narrowing to author-or-admin means the *author* exfiltrates, which is the easier
+attack. The visibility rule is right; its precondition is missing.
+
+**Worth noting for whoever takes it:** 101's own docstring already frames the
+hazard correctly ("a developer with `ANTHROPIC_API_KEY` exported is one
+inherited variable away from billing an API key while the run records
+`byo_oauth`") and 101 has already built the subtraction machinery and an `unset`
+list. This is the same mechanism with a wider blast radius, so it is a change of
+*set* rather than of design — `PROVIDER_ENV_SURFACE` subtracted becomes an
+allowlist kept.
