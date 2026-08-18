@@ -6,8 +6,17 @@ stack; P1 makes authoring real. Everything is carved from `../../../../studio/.n
 every ticket cites the sections it implements, and where the spec does not cover something
 the ticket says so under `## Spec gap` rather than designing it quietly.
 
-Numbered in dependency order — 101 can start immediately, and nothing depends on a higher
-number. `depends_on` may reference P0 tickets (001–019).
+Numbered in dependency order; `depends_on` may reference P0 tickets (001–019).
+
+## P1 exit criterion
+
+P1 is not complete when the backend primitives and corresponding screens merely exist. It exits
+when one contributor can use the browser to edit a real Harbor bundle, select credentials and
+apps, launch the run through the real API and durable worker, watch live progress, read
+server-authoritative verifier results, and mint the corrected bundle as a new content digest.
+Fixtures and statically extracted trajectories remain valuable conformance inputs, but they do not
+satisfy this criterion. The entire path must run through the same API seams a deployed contributor
+will use.
 
 **Scope change, 113–115:** MCP and app selection moved into this wave from P3. The reasoning
 is that you cannot author a task unless you have your tools, which makes tool selection a
@@ -34,8 +43,9 @@ did *not* move.
 | [114](114-bring-your-own-mcp.md) | Bring your own MCP server — private to your own tasks, no review | 113 | M |
 | [115](115-seed-the-app-catalog.md) | Seed the app catalog — a launch set worth selecting from | 012, 113 | L |
 
-Three can start on day one, given the P0 tickets they name have landed: **101** (no
-dependencies at all), **108** (007, 010), and **110** (010).
+The current parallel frontier is **102** and **103** (101 is DONE), **108** (007 and 010 are
+DONE), and **110** (010 is DONE). Keep these as separate lanes: runnable-roster and eligibility,
+bundle authoring, and diagnostics storage do not need to serialize behind one another.
 
 Fifteen tickets is over the eight-to-fourteen target this wave was scoped to. The overage is
 the three added by the scope change, and 115 is the one that could arguably fold into 113 —
@@ -150,35 +160,34 @@ before it was off P1's path entirely.
 
 ## Critical path
 
-Two chains now co-dominate, and they are independent of each other:
+Two chains co-dominate, and their landed prerequisites no longer block them:
 
 ```
-A (run path)        101 ──▶ 102 ──▶ 104 ──▶ 105 ──▶ 106
-                     L       M       M       L       M
+A (run path)        101✓ ──▶ 102 ──▶ 104 ──▶ 105 ──▶ 106
 
-B (tools + authoring)   018* ──▶ 113 ──▶ 115
-                    108 ──┘  L      L      L        (*P0)
+B (tools + authoring)   018✓ ──▶ 113 ──▶ 115
+                       108 ──┘
 ```
 
-**Chain A: 104 is the pivot and 101 is the schedule risk.** Live trajectory (105), the
-authoring gate (107), and the hint ladder (111) all block on 104, which blocks on 102, which
-blocks on the credential vault. The vault is an L with a security surface and it is the first
-thing in the wave; if it slips, most of chain A slips with it.
+**Chain A: 104 is the pivot; 102 is the current blocker.** Live trajectory (105), the authoring
+gate (107), and the hint ladder (111) need a real browser-to-API run. Ticket 101's credential
+vault and two-role injection path are DONE, so the next risk is allowing 102's roster work to
+grow into another provider registry instead of deriving Harbor's declarations.
 
-**Chain B is new and carries the softer estimate.** 113 cannot start until 018 lands, so a P0
-ticket that was previously parallel is now on P1's critical path — worth telling whoever owns
-018. And 115 is the wave's largest unknown: §5.3 says the catalog research pass was needed
-*before* P1 and it has not happened, so "research, then integrate N apps" is an L only if the
-research does not eliminate most candidates on licensing or seedability. If it does, 115
-becomes a programme and the wave should hear about it rather than absorb it.
+**Chain B carries the softer estimate.** The content-addressed image builder (018) is DONE, so
+108 can establish the bundle write path while catalog research proceeds. Ticket 115 remains the
+wave's largest product unknown: licensing and seedability may turn "integrate N apps" from one L
+into a continuing curation programme. Report that outcome rather than hiding it inside 113.
 
-Two useful properties of the shape:
+Two useful properties of the current shape:
 
-- **108 unblocks both halves of authoring.** It feeds 109 (forking) and 113 (tool selection),
-  and it depends only on landed P0 work, so it should start on day one alongside 101.
-- **110 should land early.** It is the store 111 and 112 both write into, and building it
-  after either would mean two features inventing their own persistence and a third pass to
-  reconcile them. It depends only on 010.
+- **108 and 110 start independently now.** 108 unblocks forking and tool selection; 110 is the
+  single store 111 and 112 must share. Serializing either behind the run-path chain wastes the
+  dependency graph.
+- **102 and 103 can run beside them.** 102 advances the launch path; 103 closes delivery
+  eligibility. Neither needs the bundle editor or diagnostics schema.
+- **The P1 exit is an integrated browser path.** Completing each lane separately is necessary
+  but insufficient; the final acceptance must exercise their real seams together.
 
 **105 carries the largest technical unknown.** Its estimate assumes one live projector per
 agent; that requirement is a discovery this wave made, not something the spec anticipated

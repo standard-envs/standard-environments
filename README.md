@@ -26,18 +26,22 @@ images/verifier/    platform verifier image: rewardkit + ge-criteria + heavy dep
 catalog/            app catalog definitions (open-source apps + their MCP servers)
 ```
 
-## Local-first, cloud-ready
+## Local-first, cloud-seamed
 
-Everything runs locally with Docker. The move to GCP is a config change, not a
-rewrite, because all infrastructure sits behind ports in `ge_core.ports`:
+Everything runs locally with Docker. Infrastructure sits behind ports in `ge_core.ports`, so the
+move to GCP has defined replacement seams rather than requiring application-wide rewrites. The
+cloud adapters are not implemented yet: identity, storage, queue, secrets, metering, distributed
+runner durability, cancellation, and tenant isolation remain P4 engineering work, not config-only
+switches.
 
 | Port | Local (now) | Cloud (later) |
 |---|---|---|
 | `ObjectStorage` | filesystem, sha256-addressed | GCS |
 | `IdentityProvider` | dev header stub (no auth per D2) | OIDC |
-| `JobRunner` | `harbor run --env docker` | `harbor run --env gke` |
+| `JobRunner` | `harbor run --env docker` | GKE-aware runner lifecycle |
 | `CostMeter` | noop | LiteLLM virtual keys |
 | `JobQueue` | in-memory | Cloud Tasks |
+| `SecretStore` | mode-0600 files | Secret Manager / KMS |
 
 **Rule:** application code imports protocols from `ge_core.ports`, never a concrete
 adapter. `ge_core.adapters.factory` is the single wiring point. Violating this is

@@ -7,44 +7,44 @@ estimate: M
 ---
 
 ## Context
-The authoring loop this wave exists to build is *author → run → watch → fix*. The middle step
-has no front door. The durable job service is real — `JobService.submit`
-(`services/worker/src/ge_worker/service.py:75`) checks the ceiling, `store.enqueue`
-(`services/worker/src/ge_worker/store.py:53`) persists the job, `claim_and_launch` (`:111`)
-hands it to Harbor, and `resume` (`:259`) survives a restart. But nothing HTTP-facing calls
-any of it: `main.py:102-107` mounts health, bundles, tasks, trials, review, and catalog, and
-no `runs` router exists. The workbench's own comment says as much —
-`web/src/app/(app)/tasks/[id]/workbench.tsx:55`: "Stands in for POST /tasks/{id}/trials."
+The authoring loop this wave exists to build is *author → run → watch → fix*. Ticket 014 has
+already shipped the durable HTTP front door that this ticket originally assumed was absent:
+`POST /jobs` queues a stored task, `GET /jobs/{job_id}` reports durable status, the worker hands
+it to Harbor, and restart recovery adopts the same child process. The credential work in 101
+subsequently added explicit agent and judge roles plus validated per-job non-secret environment
+rows.
 
-So this ticket is the seam, not the machinery. It is small in code and load-bearing in
-sequence: 105, 107, and 111 all need a run they can point at.
+The remaining gap is reach, not another API vocabulary. The workbench still uses an in-memory
+`startRun`, and the existing job status does not expose trial ids or cancellation. Building a
+parallel `/runs` resource now would violate the project's one-way-to-do-each-thing rule and make
+every later stream and diagnostic choose between two identifiers.
+
+So this ticket connects the browser to the existing job seam and completes the two missing job
+operations. It is small in backend code and load-bearing in sequence: 105, 107, and 111 all need
+a real job they can point at.
 
 ## Scope
 In:
-- `POST /tasks/{task_id}/runs` — body carries agent, model, and optionally a rung (111) or
-  gate mode (107). It builds a Harbor `JobConfig` for the task's stored bundle, resolves the
-  caller's credential per 102, runs the pre-flight ceiling check, and enqueues through
-  `JobService.submit`. Returns the job id immediately; this is not a synchronous run.
-- `GET /runs/{job_id}` — status, plus the trial ids once they exist, so a client can poll
-  before the stream in 105 exists and after it drops.
-- `POST /runs/{job_id}/cancel` — `JobRunner.cancel` already exists
-  (`packages/ge-core/src/ge_core/ports/runner.py`, `local_runner.py:203`) and is unreachable.
-  A run a contributor cannot stop is a bill they cannot stop.
-- **Refusal reaches the person.** `SpendRefused` (`ports/meter.py:141`) must surface as a
-  402/409 carrying `CeilingDecision.reason` verbatim — the reason string exists precisely
-  because "over budget" with no number is a support ticket (meter.py:99).
-- Credential injection and tier recording, per 101/103: the resolved env map goes into
-  `JobSpec.extra_env` and the tier is written to the trial's `credential_source`. A run
-  launched with no credential and no balance is refused before the queue, not after.
-- Cost estimation before submit. `estimated_usd` is already a parameter of
-  `JobService.submit` and is currently whatever the caller passes. Give it one honest
-  implementation — even a crude tokens×rate estimate — because the ceiling check is
-  meaningless against a hardcoded zero, and §8.7 item 4 makes refusing beforehand ours.
-- Web: `startRun` becomes a real mutation through `web/src/data/client.ts`, with the run's
-  status polled through TanStack Query. The module contract does not change; the host's
-  data layer does.
-- Visibility: a run may only be launched against a task the caller can see (007). The check
-  is in the query layer, not the route.
+- Keep `POST /jobs` as the single submission contract. Extend its request only where 102's
+  derived roster or 103's eligibility rule requires it; do not add `/tasks/{id}/runs`.
+- Extend `GET /jobs/{job_id}` with trial ids once they exist, so a client can poll before the
+  stream in 105 exists and recover after it drops.
+- Add `POST /jobs/{job_id}/cancel`. `JobRunner.cancel` already exists and is unreachable; a run
+  a contributor cannot stop is a bill they cannot stop.
+- **Refusal reaches the person.** Preserve the existing 402/409 behavior and carry
+  `CeilingDecision.reason` verbatim — "over budget" with no number is a support ticket.
+- Credential injection and tier recording, per 101/103: the selected agent and judge credential
+  ids use `job_credentials`; validated selectors use `job_env`; the resulting tier lands on the
+  trial. No secret may travel through `job_env` or a generic JSON object.
+- Cost estimation before submit. `estimated_usd` is currently caller-supplied. Give it one honest
+  implementation — even a crude tokens×rate estimate — because a ceiling check against a
+  caller-chosen zero is not a ceiling.
+- Web: `startRun` becomes a real `POST /jobs` mutation through `web/src/data/client.ts`, with
+  `GET /jobs/{id}` polled through TanStack Query. Remove the fixture mutation for this path; the
+  module contract remains unchanged because the host data layer owns the seam.
+- Visibility: preserve 014's existing query-layer check. A run may only launch against a task the
+  caller can see, and an invisible task stays 404 rather than becoming a second authorization
+  vocabulary.
 
 Not in:
 - Live output (105). This ticket ends at "a job id exists and its status is queryable".
@@ -55,26 +55,29 @@ Not in:
 
 ## Acceptance
 ```
-uv run pytest services/api/tests/test_runs.py services/worker/tests/test_durability.py -q
+uv run pytest services/api/tests/test_jobs_api.py services/worker/tests/test_durability.py -q
+cd web && pnpm exec vitest run src/data/client.test.ts src/data/hooks.test.tsx
 ```
 passes, including:
-- `test_launch_enqueues_and_returns_job_id` — 202 with a job id, and one row in
-  `job_submissions`.
+- `test_launch_enqueues_and_returns_job_id` — the existing `POST /jobs` returns 202 with a job id
+  and creates one `job_submissions` row.
 - `test_over_ceiling_is_refused_before_enqueue` — the response carries the reason string and
-  `job_submissions` is empty. Assert the table, not just the status code: a refusal that
-  still queues is the failure mode worth a test.
+  `job_submissions` is empty. Assert the table, not just the status code.
 - `test_cancel_stops_a_running_job`.
-- `test_run_on_an_invisible_task_is_404` — not 403. A private task the caller cannot see
-  must not be confirmed to exist (007).
-- `test_credential_tier_lands_on_the_trial` — a BYO-launched run produces a trial with
-  `credential_source = byo_subscription`.
+- `test_job_status_includes_trial_ids_after_ingest`.
+- `test_run_on_an_invisible_task_is_404` — not 403.
+- `test_credential_tier_lands_on_the_trial` — a BYO-launched run records the applicable
+  `credential_source` value from the shared enum, not a ticket-local spelling.
+- The web tests assert `startRun` issues HTTP to `POST /jobs`, polls `GET /jobs/{id}`, and no
+  longer mutates the fixture store for this path.
 
 ```
 uv run python -m ge_worker.main &
-curl -s -XPOST -H 'X-Dev-User: dev-contributor' localhost:8000/tasks/$TASK/runs \
-  -d '{"agent":"oracle","model":null}' | jq -r .job_id
+curl -s -XPOST -H 'X-Dev-User: dev-contributor' localhost:8000/jobs \
+  -H 'content-type: application/json' \
+  -d '{"task_id":"'$TASK'","agents":["oracle"]}' | jq -r .job_id
 ```
-returns a job id; polling `GET /runs/{id}` reaches `succeeded`, and
+returns a job id; polling `GET /jobs/{id}` reaches `succeeded`, names the resulting trial id, and
 `psql -U ge -d ge -c "select count(*) from trials where job_id = '<id>'"` returns 1.
 
 Re-running against the same task produces a second job, not an error — authoring iterates.

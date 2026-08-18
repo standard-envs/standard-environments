@@ -6,16 +6,25 @@ for status, `CLAUDE.md` for the rules and the principal's standing intuitions, a
 
 ## Immediately actionable — no decisions needed
 
-1. **020 — scrub credentials at ingest.** A confirmed leak: the served `/trials/<id>.json`
-   carries a raw token, and `scrubber.py` is dead code with no production caller. The UI masks
-   at render time only and says so honestly. Also fix the ordering defect at `scrubber.py:188`.
-2. **021 — run the gate server-side.** 481 of 484 `validity_gate_results` rows have never been
-   checked, which is the only reason the UI carries `deriveGateFromTrials`, a derivation the
-   spec forbids. nop is free, so most of this costs nothing. Delete the derivation after.
-3. **Reclaim ~70 GB.** `.ge-data/blobs` is 82 GB against a layered package of 11.33 GB — the
+1. **022 — allowlist the environment inherited by Harbor jobs.** This is the security boundary
+   020 cannot provide: a contributor controls `task.toml`, while `_child_env` currently passes
+   every host variable except the provider denylist. A bundle can interpolate an unrelated host
+   secret and use it before artifact scrubbing runs. Land 022 before broader contributed-bundle
+   or scale runs.
+2. **Close 020 — scrub credentials before storage.** `07b7921` and `b05d43e` wire scrubbing into
+   production ingest and static extraction, and the full suite is green on the preceding
+   snapshot. It is not DONE until the ticket records acceptance against stored bytes, decides
+   what happens to historical unsafe artifacts, and carries an independent xhigh review.
+3. **Finish 021 — authoritative server gate rows.** `108757b` adds a batch path that queues the
+   free nop rung. Run workers against a bounded sample first, then the corpus; record which tasks
+   earn a paid oracle before spending. Delete `deriveGateFromTrials` only after the rows are real
+   and the acceptance query is green.
+4. **Finish the two original P0 gaps.** 016 judge-failure hardening is mandatory before any scale
+   run; 011 still owes the CLI loop against the pinned real Harbor rather than only wrapper tests.
+5. **Reclaim ~70 GB.** `.ge-data/blobs` is 82 GB against a layered package of 11.33 GB — the
    pre-layers tarballs are still there. 005 deferred this until the new path was proven; it is
    proven. Verify every live `archive_digest` resolves BEFORE deleting anything.
-4. **Commit atomicity.** `20ce19f` does not build standalone (call site changed without the
+6. **Commit atomicity.** `20ce19f` does not build standalone (call site changed without the
    def). Harmless now, but per-commit bisectability is gone for that stretch. Decide whether
    this repo cares; if it does, the shared-checkout habit is what to change.
 

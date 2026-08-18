@@ -47,7 +47,22 @@ Order is dependency order. `003` is closed by the manifest refresh above.
 | 016 | judge failure hardening | TODO |
 | 017 | image origin | DONE (`image_origin` NOT NULL no default + corpus FK; backfill 4 imported / 1 platform; 668 tests) |
 | 018 | composed image builder | DONE (build spec content-addressed; `image compose` builds+certifies; cache hit proven, same image digest; composed 45 MB vs apex 5.42 GB; E2E `harbor run` reward 1.0; 746 tests + 8 docker) |
-| 019 | test suite + CI | PARTIAL (CI + gate done; web tests outstanding) |
+| 019 | test suite + CI | DONE (Python + web unit suites run under `make check`; 2-test Playwright path runs in CI; ticket records 411 current web tests and the full review history) |
+
+P0 is **17/19 complete**. The two open tickets are 011 (real Harbor CLI conformance) and
+016 (judge-failure hardening, required before any scale run).
+
+## Safety and correctness follow-ups
+
+These were discovered by the real-run and UI passes after the original P0 list was carved.
+Implementation alone does not close a row: acceptance evidence and an independent xhigh review
+still apply.
+
+| id | title | status |
+|---|---|---|
+| 020 | scrub credentials before stored artifacts are written | IN PROGRESS (`07b7921`, `b05d43e`; production ingest and static extraction paths changed, full `make check` green on the preceding snapshot; ticket still needs acceptance evidence, historical-artifact disposition, and independent review) |
+| 021 | populate authoritative server gate rows and delete the client derivation | IN PROGRESS (`108757b` adds the batch nop-enqueue path; workers still need to populate the rows, the UI derivation still exists, and acceptance/review are outstanding) |
+| 022 | allowlist the environment inherited by untrusted Harbor jobs | TODO (confirmed host-environment exposure; must land before broader contributed-bundle or scale runs) |
 
 ## Standing rule (principal, 2026-08-17)
 
@@ -64,18 +79,18 @@ so the frontier check sees them.
 
 | id | title | status |
 |----|-------|--------|
-| 101 | credential vault + the user section (main user, no auth; consumed as env vars) | IN PROGRESS |
-| 015 | real run: clone a task, nop + oracle, one claude-code Sonnet 5 trial, codex judge, all on OAuth | DONE (fork `cw134-aditi-01-t015`; nop **0.0** free, oracle **1.0** on a codex OAuth judge 8/8, claude-code on **claude-sonnet-5** reward **0.0** / mean_score **0.667** 5/8, 1m38s, 0 exceptions, no USD billed. Real trajectory (ATIF-v1.7) at `.ge-data/runs/e43bef36-…/…/agent/trajectory.json`; trial row `000b47d3-08d6-4288-9c28-232065a5758c`. Re-verified against 101's vault on HEAD: the vault cannot complete an apex ladder yet — one credential per job when a trial needs two, and the Codex mapping sets `CODEX_ACCESS_TOKEN`, which makes rewardkit attempt an access-token login a ChatGPT subscription rejects. Both raised with 101, neither worked around) |
+| 101 | credential vault + the user section (main user, no auth; consumed as env vars) | DONE (two independent maximum-rigour reviews; 20 findings fixed; one credential per agent/judge role; provider inheritance stripped; expiry and revocation surfaced; 863 Python + 411 web tests and a clean build recorded in the ticket) |
+| 015 | real run: clone a task, nop + oracle, one claude-code Sonnet 5 trial, codex judge, all on OAuth | DONE (fork `cw134-aditi-01-t015`; nop **0.0** free, oracle **1.0** on a codex OAuth judge 8/8, claude-code on **claude-sonnet-5** reward **0.0** / mean_score **0.667** 5/8, 1m38s, 0 exceptions, no USD billed. Real trajectory (ATIF-v1.7) at `.ge-data/runs/e43bef36-…/…/agent/trajectory.json`; trial row `000b47d3-08d6-4288-9c28-232065a5758c`. Re-verification exposed the singular-credential and Codex access-token defects; 101 subsequently closed both rather than working around them.) |
 | ui  | trajectory viewer, verifier/gate ladder, failure modes, hinting rungs | DONE (411 web tests, build exit 0 under pipefail; all 7 review findings fixed — incl. the gate that read `passing` on an unmeasured nop rung; provenance strip names the missing **input**, not the missing feature; badge reads "credential in artifact" because masking is render-only — see 020) |
 
 The ordering logic, so it is not re-litigated: the vault is what turns "we read a token off
 disk" into "a user has credentials", 015 is what produces a real trajectory rather than a
 fixture, and the UI is what makes it legible. Each is useless without the other two.
 
-Downstream once these land: 102 (which models a user may run, derived from what they stored),
-103 (`credential_source` eligibility now that a run can record something better than
-`unknown`), 104 (launch a run from the platform), 105 (live trajectory stream), 106 (verifier
-phase and criterion results).
+The demo wave is landed. Its run-path frontier is now 102 (derive the runnable roster) and 103
+(enforce `credential_source` eligibility), followed by 104 (launch from the real web/API seam),
+105 (live trajectory stream), and 106 (verifier phase and criterion results). Independently,
+108 and 110 can proceed now; see `p1/README.md` for the parallel lanes.
 
 ## Known risks accepted by ruling
 
@@ -87,12 +102,12 @@ phase and criterion results).
   `down_revision = e7a2c8b41f36` and be rebased at merge. With one shared tree
   there is no merge step: each new migration file adds a head immediately and
   `test_exactly_one_alembic_head` goes red for every agent at once. Current
-  chain is `e7a2c8b41f36 -> 009 -> 007 -> 012 -> 017 -> 010a -> 010b -> 013`,
-  rebased in place as each landed. Whoever adds the next migration chains onto
-  the current head rather than the pre-wave one. It bit again in 013: 013 and
-  018 both declared `010b1c2d3e4f`, two heads, and every database-backed test
-  errored at fixture setup rather than failing with anything that named the
-  cause. 018 was rebased onto 013.
+  chain is `e7a2c8b41f36 -> 009 -> 007 -> 012 -> 017 -> 010a -> 010b -> 013 -> 018 -> 101a -> 101b`,
+  with `101b2c3d4e5f` as the single head. Whoever adds the next migration chains onto that
+  current head rather than the pre-wave one. It bit again in 013: 013 and 018 both initially
+  declared `010b1c2d3e4f`, two heads, and every database-backed test errored at fixture setup
+  rather than failing with anything that named the cause. 018 was rebased onto 013 before
+  101a and 101b extended the chain.
 
 - **Harbor conformance does not run on CI (found in 006, owner: 002).**
   `pytest.importorskip("harbor")` cannot detect the real Harbor's absence:

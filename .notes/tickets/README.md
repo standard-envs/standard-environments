@@ -33,6 +33,21 @@ number.
 
 Five can start on day one with no dependencies: **001, 007, 009, 012, 019**.
 
+## Post-wave safety and correctness follow-ups
+
+Real runs and the first UI pass exposed three issues after the original P0 list was carved. They
+stay in this directory because they protect the execution foundation rather than adding P1
+product scope.
+
+| id | title | depends on | est |
+|----|-------|------------|-----|
+| [020](020-scrub-credentials-at-ingest.md) | Scrub credentials before artifacts are stored | 101 | M |
+| [021](021-run-the-gate-server-side.md) | Populate authoritative gate rows and remove client derivation | 010 | M |
+| [022](022-allowlist-runner-environment.md) | Allowlist the host environment inherited by untrusted jobs | 101 | M |
+
+020 is defence in depth after execution. 022 is the execution boundary and therefore blocks
+broader contributed-bundle and scale runs even if 020 is complete.
+
 ## Definition of done — applies to every ticket
 
 A ticket is not done when its acceptance block passes. It is done when all four hold:
