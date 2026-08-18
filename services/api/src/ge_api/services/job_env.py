@@ -15,15 +15,15 @@ what to use it for.
 credential. A value inherited by the host-side Harbor process can control its
 executable search, dynamic loader, shell, Docker daemon, proxy, trust store, or
 credential-file lookup. That cannot be secured with a list of names somebody
-remembered. The shared allowlist therefore accepts exactly `REWARDKIT_JUDGE`
-and `REWARDKIT_MODEL`; the runner repeats it at the final process boundary so a raw
-INSERT cannot become host process control.
+remembered. The shared registry therefore accepts only reviewed name/value
+pairs for `REWARDKIT_JUDGE` and `REWARDKIT_MODEL`; the runner repeats it at the
+final process boundary so a raw INSERT cannot become host process control.
 
-The value is checked independently by shape. A token smuggled under either
-allowed selector would otherwise survive in `pg_dump`, replicas, and queue
-debugging. `ge_core.scrubber` catches those known shapes without ever echoing
-the value. A future general task/container environment requires a separate
-transport that is not inherited by the Harbor bootstrap process.
+Values are exact too. Shape detection cannot identify an opaque secret, so an
+arbitrary string under an allowed name is still a plaintext side channel. The
+shared registry freezes the pinned RewardKit agents and the one model proven by
+the real transport seam. A future general task/container environment requires
+a separate transport that is not inherited by the Harbor bootstrap process.
 """
 
 from __future__ import annotations
@@ -31,8 +31,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from ge_api.db.tables import JobEnv
-from ge_core.models.job_env import JOB_ENV_SELECTOR_NAMES
-from ge_core.scrubber import credential_shape_in
+from ge_core.models.job_env import (
+    JOB_ENV_SELECTOR_NAMES,
+    JOB_ENV_SELECTOR_VALUES,
+    is_approved_job_env_selector,
+)
 
 __all__ = ["JobEnvRefused", "build_job_env"]
 
@@ -59,21 +62,17 @@ def build_job_env(env: Mapping[str, str] | None) -> list[JobEnv]:
     """
     rows: list[JobEnv] = []
     for name, value in (env or {}).items():
-        shape = credential_shape_in(value)
-        if shape is not None:
-            # The name says selector and the value says token. Refused by shape
-            # rather than by name, because renaming the variable is the whole
-            # bypass. The offending value is deliberately not echoed.
-            raise JobEnvRefused(
-                f"the value of {name} looks like a credential ({shape}) and "
-                "cannot be set through the job environment; register it in the "
-                "vault instead"
-            )
         if name not in JOB_ENV_SELECTOR_NAMES:
             raise JobEnvRefused(
                 f"{name} is not a supported non-secret job selector; allowed "
                 f"selectors: {', '.join(sorted(JOB_ENV_SELECTOR_NAMES))}; "
                 "if it is a credential, register it in the vault instead"
+            )
+        if not is_approved_job_env_selector(name, value):
+            approved = ", ".join(sorted(JOB_ENV_SELECTOR_VALUES[name]))
+            raise JobEnvRefused(
+                f"the value of {name} is not an approved selector; approved "
+                f"values: {approved}; credentials belong in the vault"
             )
         rows.append(JobEnv(name=name, value=value))
     return rows

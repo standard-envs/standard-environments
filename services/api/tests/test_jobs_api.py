@@ -31,6 +31,10 @@ from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 
 CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
+_PRIVATE_KEY_BODY = "g" * 40
+_PRIVATE_KEY = (
+    f"-----BEGIN PRIVATE KEY-----\n{_PRIVATE_KEY_BODY}\n-----END PRIVATE KEY-----"
+)
 
 
 @pytest.fixture
@@ -118,6 +122,44 @@ async def test_explicit_non_secret_environment_is_preserved(
     row = await session.get(JobEnv, (job_id, "REWARDKIT_JUDGE"))
     assert row is not None
     assert row.value == "codex"
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("REWARDKIT_MODEL", "ghp_" + "c" * 36),
+        ("REWARDKIT_MODEL", "AKIAIOSFODNN7EXAMPLE"),
+        ("REWARDKIT_MODEL", "Bearer " + "f" * 40),
+        ("REWARDKIT_MODEL", _PRIVATE_KEY),
+        ("REWARDKIT_MODEL", "opaque-renewable-material-4f72c9a8"),
+        ("REWARDKIT_JUDGE", "anthropic/claude-sonnet-4-6"),
+    ],
+)
+async def test_unapproved_selector_values_are_never_persisted(
+    client, api_app, session, users, task, tmp_path, name, value
+) -> None:
+    from ge_api.db.tables import JobEnv
+
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["nop"],
+            "env": {name: value},
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert name in response.json()["detail"]
+    assert value not in response.text
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count()).select_from(JobEnv).where(JobEnv.value == value)
+        )
+        == 0
+    )
 
 
 async def test_secret_named_environment_is_refused_without_echoing_its_value(

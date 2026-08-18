@@ -50,10 +50,10 @@ class JobEnv(Base):
     carry a judge credential and still not say what to use it for.
 
     The database CHECK is defense in depth for known LLM-provider names at
-    rest. Application validation allows exactly `REWARDKIT_JUDGE` and
-    `REWARDKIT_MODEL`, and the runner repeats that exact rule before process launch.
-    A raw insert can therefore create a bad queue row but cannot turn it into
-    an environment visible to Harbor.
+    rest. Application validation allows only the shared registry's exact
+    selector name/value pairs, and the runner repeats that rule before process
+    launch. A raw insert can therefore create a bad queue row but cannot turn
+    it into an environment visible to Harbor.
     """
 
     __tablename__ = "job_env"

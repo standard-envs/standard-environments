@@ -239,9 +239,8 @@ class JobSubmitRequest(BaseModel):
     #: `Missing credentials` failure, which is why it is a first-class field
     #: rather than something to discover.
     judge_credential_id: UUID | None = None
-    #: Reviewed per-job selectors: `REWARDKIT_JUDGE` and `REWARDKIT_MODEL` only.
-    #: Every other name and token-shaped value is refused; credentials belong
-    #: in the vault.
+    #: Reviewed per-job selectors. Only exact shared-registry name/value pairs
+    #: are accepted; credentials and arbitrary strings belong elsewhere.
     env: dict[str, str] = Field(default_factory=dict)
 
 

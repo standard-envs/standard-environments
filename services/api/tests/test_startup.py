@@ -17,7 +17,11 @@ async def test_api_only_process_starts_without_harbor(
         "GE_RUNNER__HARBOR_BIN", str(tmp_path / "not-installed" / "harbor")
     )
     get_settings.cache_clear()
-    app = create_app(ApiSettings(s3_endpoint_url=None))
-
-    async with lifespan(app):
-        assert isinstance(app.state.services.runner, LocalHarborRunner)
+    try:
+        app = create_app(ApiSettings(s3_endpoint_url=None))
+        async with lifespan(app):
+            assert isinstance(app.state.services.runner, LocalHarborRunner)
+    finally:
+        # Do not leak a Settings object pointing at tmp_path into a later test
+        # when collection order or randomization changes.
+        get_settings.cache_clear()

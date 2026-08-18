@@ -31,6 +31,11 @@ from ge_core.models.credential import (
 from ge_core.models.market import CredentialSource
 from ge_core.ports.runner import JobRunner, JobSpec, RunStatus
 
+_PRIVATE_KEY_BODY = "g" * 40
+_PRIVATE_KEY = (
+    f"-----BEGIN PRIVATE KEY-----\n{_PRIVATE_KEY_BODY}\n-----END PRIVATE KEY-----"
+)
+
 
 def _spec(**overrides) -> JobSpec:
     base = {
@@ -391,13 +396,13 @@ def test_explicit_safe_job_env_still_reaches_harbor(tmp_path: Path) -> None:
         _spec(
             extra_env={
                 "REWARDKIT_JUDGE": "codex",
-                "REWARDKIT_MODEL": "openai/gpt-5-mini",
+                "REWARDKIT_MODEL": "gpt-5.2",
             }
         )
     )
 
     assert env["REWARDKIT_JUDGE"] == "codex"
-    assert env["REWARDKIT_MODEL"] == "openai/gpt-5-mini"
+    assert env["REWARDKIT_MODEL"] == "gpt-5.2"
 
 
 def test_allowed_model_selector_is_consumed_by_pinned_rewardkit(
@@ -412,7 +417,7 @@ def test_allowed_model_selector_is_consumed_by_pinned_rewardkit(
         _spec(
             extra_env={
                 "REWARDKIT_JUDGE": "codex",
-                "REWARDKIT_MODEL": "openai/gpt-5-mini",
+                "REWARDKIT_MODEL": "gpt-5.2",
             }
         )
     )
@@ -424,7 +429,7 @@ def test_allowed_model_selector_is_consumed_by_pinned_rewardkit(
     )
 
     assert isinstance(judge, AgentJudge)
-    assert judge.model == "openai/gpt-5-mini"
+    assert judge.model == "gpt-5.2"
 
 
 @pytest.mark.parametrize(
@@ -534,14 +539,24 @@ def test_extra_env_cannot_bypass_the_vault_with_a_provider_variable(
     assert "sk-ant-chosen-secret" not in str(excinfo.value)
 
 
-def test_extra_env_cannot_smuggle_a_credential_under_an_allowed_selector(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("REWARDKIT_MODEL", "ghp_" + "c" * 36),
+        ("REWARDKIT_MODEL", "AKIAIOSFODNN7EXAMPLE"),
+        ("REWARDKIT_MODEL", "Bearer " + "f" * 40),
+        ("REWARDKIT_MODEL", _PRIVATE_KEY),
+        ("REWARDKIT_MODEL", "opaque-renewable-material-4f72c9a8"),
+        ("REWARDKIT_JUDGE", "anthropic/claude-sonnet-4-6"),
+    ],
+)
+def test_extra_env_refuses_every_unapproved_value_under_an_allowed_name(
+    tmp_path: Path, name: str, value: str
 ) -> None:
     runner = LocalHarborRunner(tmp_path, harbor_bin="true")
-    value = "sk-ant-api03-" + "Zq7Wm2p" * 8
 
-    with pytest.raises(ValueError, match="REWARDKIT_JUDGE") as excinfo:
-        runner._child_env(_spec(extra_env={"REWARDKIT_JUDGE": value}))
+    with pytest.raises(ValueError, match=name) as excinfo:
+        runner._child_env(_spec(extra_env={name: value}))
 
     assert value not in str(excinfo.value)
 

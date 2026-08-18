@@ -4,17 +4,17 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import tomllib
 from pathlib import Path
 from uuid import uuid4
 
 import pytest
 from harbor.utils.env import resolve_env_vars
-from rewardkit.models import AgentJudge
-from rewardkit.runner import _build_judge_from_toml
 
 from ge_adapter_apex.adapter import AdapterConfig, ApexAdapter, WorldSource
 from ge_core.adapters.local_runner import LocalHarborRunner
+from ge_core.models.job_env import JOB_ENV_SELECTOR_VALUES
 from ge_core.ports.runner import JobSpec
 
 
@@ -67,13 +67,28 @@ def test_rendered_verifier_transports_model_selector_to_pinned_rewardkit(
     rubric = tomllib.loads((task_dir / "tests" / "rubric" / "rubric.toml").read_text())
     selectors = {
         "REWARDKIT_JUDGE": "codex",
-        "REWARDKIT_MODEL": "openai/gpt-5-mini",
+        "REWARDKIT_MODEL": "gpt-5.2",
+    }
+    referenced = {
+        match.group(1)
+        for value in task_config["verifier"]["env"].values()
+        if (match := re.fullmatch(r"\$\{([^}:]+)(?::-[^}]*)?\}", value))
     }
 
-    # Start without either selector, then use the same runner boundary that a
-    # submitted job crosses to populate Harbor's host environment.
-    for name in selectors:
+    # Start without any provider/selector value referenced by the task. Tests
+    # must not read a developer's real API key merely because it was exported
+    # in the shell running pytest.
+    for name in referenced:
         monkeypatch.delenv(name, raising=False)
+    # RewardKit imports LiteLLM, whose default is a mutable remote model-map
+    # fetch during import. Force its pinned local backup before importing it.
+    monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "true")
+    from rewardkit.agents import get_agent, known_agents
+    from rewardkit.models import AgentJudge
+    from rewardkit.runner import _build_judge_from_toml
+
+    assert JOB_ENV_SELECTOR_VALUES["REWARDKIT_JUDGE"] == known_agents()
+    assert JOB_ENV_SELECTOR_VALUES["REWARDKIT_MODEL"] == frozenset({"gpt-5.2"})
     runner = LocalHarborRunner(tmp_path / "runs", harbor_bin="true")
     child_env = runner._child_env(
         JobSpec(
@@ -89,8 +104,8 @@ def test_rendered_verifier_transports_model_selector_to_pinned_rewardkit(
     # verifier container. Rebuild that container environment from the resolved
     # values so RewardKit cannot accidentally inherit the host selectors.
     verifier_env = resolve_env_vars(task_config["verifier"]["env"])
-    for name in selectors:
-        monkeypatch.delenv(name)
+    for name in referenced:
+        monkeypatch.delenv(name, raising=False)
     for name, value in verifier_env.items():
         monkeypatch.setenv(name, value)
 
@@ -98,4 +113,9 @@ def test_rendered_verifier_transports_model_selector_to_pinned_rewardkit(
 
     assert isinstance(judge, AgentJudge)
     assert judge.model == selectors["REWARDKIT_MODEL"]
+    # RewardKit 0.1.7's Codex backend passes the selected model through without
+    # the provider prefix that Codex itself does not accept.
+    assert get_agent(judge.agent).model_args(judge.model) == ["-m", "gpt-5.2"]
     assert os.environ["REWARDKIT_MODEL"] == selectors["REWARDKIT_MODEL"]
+    assert os.environ["ANTHROPIC_API_KEY"] == ""
+    assert os.environ["OPENAI_API_KEY"] == ""

@@ -304,8 +304,8 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="NAME=VALUE",
         help=(
-            "Per-job selector, repeatable. Only REWARDKIT_JUDGE and REWARDKIT_MODEL "
-            "are accepted; credentials belong in the vault."
+            "Per-job selector, repeatable. Approved pairs: REWARDKIT_JUDGE="
+            "codex|claude-code and REWARDKIT_MODEL=gpt-5.2."
         ),
     )
     gate.add_argument(
@@ -391,8 +391,8 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="NAME=VALUE",
         help=(
-            "Per-job selector, repeatable. Only REWARDKIT_JUDGE and REWARDKIT_MODEL "
-            "are accepted; credentials belong in the vault."
+            "Per-job selector, repeatable. Approved pairs: REWARDKIT_JUDGE="
+            "codex|claude-code and REWARDKIT_MODEL=gpt-5.2."
         ),
     )
     submit.add_argument(
@@ -1158,7 +1158,7 @@ def _parse_env(pairs: list[str] | None) -> dict[str, str]:
     """`NAME=VALUE` strings into a mapping, refusing anything malformed.
 
     Split on the first `=` only, because a value may legitimately contain one
-    (`REWARDKIT_JUDGE=openai/gpt-5-mini` does not, but a base64 blob would --
+    (`REWARDKIT_MODEL=gpt-5.2` does not, but a base64 blob would --
     and the whole point of this channel is that a blob does *not* belong in
     it, which the database enforces separately).
     """

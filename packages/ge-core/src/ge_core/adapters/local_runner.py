@@ -41,9 +41,8 @@ from uuid import UUID
 
 import yaml
 
-from ge_core.models.job_env import JOB_ENV_SELECTOR_NAMES
+from ge_core.models.job_env import is_approved_job_env_selector
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
-from ge_core.scrubber import credential_shape_in
 
 _HANDLE_FILE = "handle.json"
 _CONFIG_FILE = "job.yaml"
@@ -137,13 +136,13 @@ class LocalHarborRunner:
         name and exits before task execution, without ever receiving its value.
 
         `extra_env` is the intentional selector channel persisted as `job_env`.
-        It is not merged arbitrarily: only `REWARDKIT_JUDGE` and
-        `REWARDKIT_MODEL`
-        have reviewed host-side consumers. The API checks that surface and this
-        last boundary repeats it so direct `JobSpec` construction or a raw
-        queue insert cannot turn PATH, loader, shell, Docker, proxy, TLS, home,
-        or credential-file variables into host process control. Provider
-        variables enter only through layers 3 and 4.
+        It is not merged arbitrarily: only the exact name/value pairs in the
+        shared RewardKit selector registry have reviewed consumers. The API
+        checks that surface and this last boundary repeats it so direct
+        `JobSpec` construction or a raw queue insert cannot turn PATH, loader,
+        shell, Docker, proxy, TLS, home, credential-file variables, or opaque
+        credential text into host process control. Provider variables enter
+        only through layers 3 and 4.
 
         The order of what follows is then the ordinary rule: the credential
         goes last and its `unset` list runs after that, so a subscription run
@@ -153,8 +152,7 @@ class LocalHarborRunner:
         refused = sorted(
             name
             for name, value in spec.extra_env.items()
-            if name not in JOB_ENV_SELECTOR_NAMES
-            or credential_shape_in(value) is not None
+            if not is_approved_job_env_selector(name, value)
         )
         if refused:
             names = ", ".join(refused)

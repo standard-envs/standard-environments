@@ -1675,7 +1675,7 @@ async def test_the_env_channel_refuses_a_credential_under_an_innocent_name(
     )
 
     assert response.status_code == 409, response.text
-    assert "looks like a credential" in response.json()["detail"]
+    assert "not a supported non-secret job selector" in response.json()["detail"]
     # The refused value is not echoed back either.
     assert "refresh_token" not in response.text
 
@@ -1695,7 +1695,7 @@ async def test_a_legitimate_selector_still_passes_the_value_check(
             "agents": ["claude-code"],
             "env": {
                 "REWARDKIT_JUDGE": "codex",
-                "REWARDKIT_MODEL": "openai/gpt-5-mini",
+                "REWARDKIT_MODEL": "gpt-5.2",
             },
         },
         headers=as_user(users["contributor"]),
@@ -1704,9 +1704,9 @@ async def test_a_legitimate_selector_still_passes_the_value_check(
     assert response.status_code == 202, response.text
     job = await session.get(JobSubmission, UUID(response.json()["job_id"]))
     assert job is not None
-    assert {row.name for row in job.env} == {
-        "REWARDKIT_JUDGE",
-        "REWARDKIT_MODEL",
+    assert {row.name: row.value for row in job.env} == {
+        "REWARDKIT_JUDGE": "codex",
+        "REWARDKIT_MODEL": "gpt-5.2",
     }
 
 
