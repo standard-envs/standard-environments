@@ -41,16 +41,17 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import JobSubmission, Task
+from ge_api.db.tables import JobCredential, JobEnv, JobSubmission, Task
 from ge_api.services.credentials import (
     assert_usable_for_run,
-    select_credential_for_agents,
+    select_credentials_for_job,
 )
 from ge_api.services.gate import (
     bundle_path,
     digest_from_bundle_path,
     materialise_bundle,
 )
+from ge_core.models.credential import PROVIDER_ENV_SURFACE, CredentialRole
 from ge_core.ports.meter import CostMeter, enforce_ceiling
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
@@ -135,6 +136,8 @@ async def submit_task_job(
     max_attempts: int = 3,
     litellm_key: str | None = None,
     credential_id: UUID | None = None,
+    judge_credential_id: UUID | None = None,
+    env: dict[str, str] | None = None,
 ) -> JobSubmission:
     """Queue one Harbor run against one stored task version.
 
@@ -168,18 +171,24 @@ async def submit_task_job(
 
     await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=estimated_usd)
 
-    if credential_id is None and submitted_by is not None:
-        selected = await select_credential_for_agents(
-            session, user_id=submitted_by, agents=agents
+    bindings: dict[CredentialRole, UUID] = {}
+    if submitted_by is not None:
+        selected = await select_credentials_for_job(
+            session,
+            user_id=submitted_by,
+            agents=agents,
+            judge_credential_id=judge_credential_id,
         )
-        credential_id = selected.credential_id if selected else None
-    elif credential_id is not None and submitted_by is not None:
-        # Ownership and health are checked before the row exists, so a job that
-        # cannot use the credential it names is refused while the caller is
-        # still there -- the same reason the ceiling is checked here.
-        await assert_usable_for_run(
-            session, credential_id=credential_id, user_id=submitted_by
-        )
+        bindings = {role: c.credential_id for role, c in selected.items()}
+        if credential_id is not None:
+            # An explicitly named agent credential overrides selection, and is
+            # checked before the row exists -- a job that cannot use the
+            # credential it names is refused while the caller is still there,
+            # the same reason the ceiling is checked here.
+            await assert_usable_for_run(
+                session, credential_id=credential_id, user_id=submitted_by
+            )
+            bindings[CredentialRole.AGENT] = credential_id
 
     job = JobSubmission(
         kind=HARBOR_RUN_KIND,
@@ -191,12 +200,33 @@ async def submit_task_job(
         ),
         estimated_usd=estimated_usd,
         litellm_key=litellm_key,
-        credential_id=credential_id,
         max_attempts=max_attempts,
     )
     session.add(job)
     await session.flush()
-    logger.info("queued job %s for task %s agents=%s", job.job_id, task.task_id, agents)
+
+    for role, bound in bindings.items():
+        session.add(JobCredential(job_id=job.job_id, role=role, credential_id=bound))
+    for name, value in (env or {}).items():
+        # The database refuses a credential name here; this is the friendlier
+        # half of the same rule, raised where the caller can still fix it.
+        if name in PROVIDER_ENV_SURFACE:
+            raise JobSubmissionRefused(
+                f"{name} is a credential variable and cannot be set through the "
+                "job environment; register it in the vault instead"
+            )
+        session.add(JobEnv(job_id=job.job_id, name=name, value=value))
+    if bindings or env:
+        await session.flush()
+        await session.refresh(job)
+
+    logger.info(
+        "queued job %s for task %s agents=%s credentials=%s",
+        job.job_id,
+        task.task_id,
+        agents,
+        sorted(role.value for role in bindings),
+    )
     return job
 
 

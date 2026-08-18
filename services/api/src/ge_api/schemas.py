@@ -223,6 +223,19 @@ class JobSubmitRequest(BaseModel):
     #: Naming an id is how a contributor with several says which subscription
     #: this run should bill.
     credential_id: UUID | None = None
+    #: The credential the verifier's *judge* authenticates with (R24, R27).
+    #:
+    #: **Never auto-selected, only named.** It is the rubric that picks the
+    #: judge model, and we do not parse rubrics -- guessing "their other
+    #: credential" would bill a subscription the submitter never pointed at
+    #: this run. Omitting it on a judged task is what produces rewardkit's
+    #: `Missing credentials` failure, which is why it is a first-class field
+    #: rather than something to discover.
+    judge_credential_id: UUID | None = None
+    #: Non-secret per-job environment, for selectors like `REWARDKIT_JUDGE`.
+    #: A credential variable here is refused by the database and by the
+    #: service -- credentials belong in the vault.
+    env: dict[str, str] = Field(default_factory=dict)
 
 
 class JobSubmissionRead(BaseModel):

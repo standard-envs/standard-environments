@@ -43,7 +43,7 @@ from ge_api.services.credentials import (
     CredentialNotFound,
     CredentialUnusable,
     live_secrets,
-    resolve_for_run,
+    resolve_job_credentials,
 )
 from ge_api.services.gate import (
     GATE_KIND,
@@ -52,7 +52,7 @@ from ge_api.services.gate import (
 )
 from ge_api.services.jobs import prepare_task_job
 from ge_core.adapters.factory import Services
-from ge_core.models.credential import credential_source_for
+from ge_core.models.credential import CredentialRole, credential_source_for
 from ge_core.models.market import CredentialSource
 from ge_core.ports.meter import enforce_ceiling
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
@@ -171,10 +171,10 @@ class JobService:
         # long as the job waited. The vault is the only path to it: reading
         # `~/.codex/auth.json` from the runner would ignore whose job this is
         # and record provenance that is a guess (SPEC 5.3c, ticket 101).
-        credential = None
-        if job.credential_id is not None and job.submitted_by is None:
+        bindings = {b.role: b.credential_id for b in job.credentials}
+        if bindings and job.submitted_by is None:
             # Every other credential failure in this block nacks with a reason;
-            # this one used to fall through the `and` and launch the job
+            # this one used to fall through an `and` and launch the job
             # uncredentialed, which is an invisible downgrade to a
             # platform-metered run for a job that asked for BYO. A credential is
             # scoped to a user, so a job naming one without naming a submitter
@@ -190,12 +190,18 @@ class JobService:
             )
             return job
 
-        if job.credential_id is not None and job.submitted_by is not None:
+        credential = None
+        if bindings and job.submitted_by is not None:
             try:
-                credential = await resolve_for_run(
+                # Every role, composed into one environment. A trial needs two:
+                # the agent drives the harness and the verifier's judge
+                # authenticates separately (R24). Resolved *here*, one step
+                # before the subprocess -- not at enqueue, where the plaintext
+                # would sit in a row for as long as the job waited.
+                credential = await resolve_job_credentials(
                     session,
                     self._services.secrets,
-                    credential_id=job.credential_id,
+                    bindings=bindings,
                     user_id=job.submitted_by,
                 )
             except (CredentialUnusable, CredentialForbidden, CredentialNotFound) as exc:
@@ -217,6 +223,9 @@ class JobService:
             environment=job.environment,
             submitted_by=job.submitted_by,
             litellm_key=job.litellm_key,
+            # Non-secret selectors like `REWARDKIT_JUDGE`. The database refuses
+            # a credential name here, so this channel cannot smuggle one.
+            extra_env={row.name: row.value for row in job.env},
             credential=credential,
         )
         try:
@@ -292,7 +301,8 @@ class JobService:
         credential is skipped by `live_secrets` and the run's own resolved
         secret is what covers it; see the ticket Review for the residual race.
         """
-        if job.credential_id is None or job.submitted_by is None:
+        agent_credential_id = job.credential_for(CredentialRole.AGENT)
+        if agent_credential_id is None or job.submitted_by is None:
             source = (
                 CredentialSource.PLATFORM
                 if job.litellm_key
@@ -300,7 +310,7 @@ class JobService:
             )
             return source, shape_scrub
 
-        credential = await session.get(UserCredential, job.credential_id)
+        credential = await session.get(UserCredential, agent_credential_id)
         source = (
             credential_source_for(credential.kind)
             if credential is not None
@@ -375,7 +385,7 @@ class JobService:
                 result,
                 submitted_by=job.submitted_by,
                 litellm_key=job.litellm_key,
-                credential_id=job.credential_id,
+                credential_id=job.credential_for(CredentialRole.AGENT),
                 credential_source=credential_source,
                 scrub=scrub,
                 # A real `harbor run` omits `trial_results` from the job

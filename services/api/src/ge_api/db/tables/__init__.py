@@ -47,7 +47,7 @@ from ge_api.db.tables.identity import (
     User,
     UserCapability,
 )
-from ge_api.db.tables.jobs import JobSubmission
+from ge_api.db.tables.jobs import JobCredential, JobEnv, JobSubmission
 from ge_api.db.tables.ledger import (
     LEDGER_APPEND_ONLY_TRIGGER,
     CostAttribution,
@@ -99,6 +99,8 @@ __all__ = [
     "ImageBuildSpec",
     "ImageBuildSpecMcp",
     "Job",
+    "JobCredential",
+    "JobEnv",
     "JobSubmission",
     "LedgerEntry",
     "Listing",

@@ -65,6 +65,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
+    JobCredential,
     JobSubmission,
     Task,
     Trial,
@@ -74,9 +75,10 @@ from ge_api.db.tables import (
 )
 from ge_api.services.credentials import (
     assert_usable_for_run,
-    select_credential_for_agents,
+    select_credentials_for_job,
 )
 from ge_core.harbor.scoring import NoMainScore, main_score
+from ge_core.models.credential import CredentialRole
 from ge_core.models.task import GateError, GateRung
 from ge_core.ports.meter import CostMeter, SpendRefused, enforce_ceiling
 from ge_core.ports.runner import RunStatus
@@ -266,6 +268,7 @@ async def enqueue_gate_run(
     max_attempts: int = 3,
     rung: GateRung = GateRung.NOP,
     credential_id: UUID | None = None,
+    judge_credential_id: UUID | None = None,
 ) -> JobSubmission:
     """Queue one rung of the gate ladder for one task version.
 
@@ -314,12 +317,16 @@ async def enqueue_gate_run(
 
     await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=estimated_usd)
 
-    if credential_id is None and submitted_by is not None:
-        selected = await select_credential_for_agents(
-            session, user_id=submitted_by, agents=[rung.value]
+    bindings: dict[CredentialRole, UUID] = {}
+    if submitted_by is not None:
+        selected = await select_credentials_for_job(
+            session,
+            user_id=submitted_by,
+            agents=[rung.value],
+            judge_credential_id=judge_credential_id,
         )
-        credential_id = selected.credential_id if selected else None
-    elif credential_id is not None and submitted_by is not None:
+        bindings = {role: c.credential_id for role, c in selected.items()}
+    if credential_id is not None and submitted_by is not None:
         # Mirrors `submit_task_job`. No caller passes a user-supplied value
         # today, so this is latent -- which is exactly why it belongs here
         # rather than in the first route that exposes the parameter and does
@@ -328,6 +335,7 @@ async def enqueue_gate_run(
         await assert_usable_for_run(
             session, credential_id=credential_id, user_id=submitted_by
         )
+        bindings[CredentialRole.AGENT] = credential_id
 
     job = JobSubmission(
         kind=GATE_KIND,
@@ -338,11 +346,20 @@ async def enqueue_gate_run(
             bundle_path(bundle_root, task.archive_digest), rung
         ),
         estimated_usd=estimated_usd,
-        credential_id=credential_id,
         max_attempts=max_attempts,
     )
     session.add(job)
     await session.flush()
+
+    for role, bound in bindings.items():
+        session.add(JobCredential(job_id=job.job_id, role=role, credential_id=bound))
+    if bindings:
+        # Refresh so `job.credentials` is populated on the object we return.
+        # Without it the caller triggers a lazy load outside the async context
+        # and gets `MissingGreenlet` -- which reads like a driver bug and is
+        # actually "this relationship was never loaded".
+        await session.flush()
+        await session.refresh(job)
 
     session.add(
         ValidityGateRun(
@@ -572,13 +589,14 @@ async def _enqueue_oracle_rung(
         environment=nop_job.environment,
         max_attempts=nop_job.max_attempts,
         rung=GateRung.ORACLE,
-        # Carried from the nop job rather than re-selected. The oracle rung is
-        # the one that actually invokes the judge, and it must bill the same
-        # credential the contributor started the ladder on -- re-running
-        # selection here could land on a different one if they registered
+        # Carried from the nop job rather than re-selected, both roles. The
+        # oracle rung is the one that actually invokes the judge, and it must
+        # bill the same credentials the contributor started the ladder on --
+        # re-running selection could land elsewhere if they registered
         # something in between, and the two rungs of one gate would then have
         # different provenance.
-        credential_id=nop_job.credential_id,
+        credential_id=nop_job.credential_for(CredentialRole.AGENT),
+        judge_credential_id=nop_job.credential_for(CredentialRole.JUDGE),
     )
 
 

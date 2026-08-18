@@ -126,6 +126,8 @@ async def create_job(
             bundle_root=services.settings.bundle_root,
             agents=body.agents,
             credential_id=body.credential_id,
+            judge_credential_id=body.judge_credential_id,
+            env=body.env,
             models=body.models,
             n_attempts=body.n_attempts,
             submitted_by=principal.user_id,

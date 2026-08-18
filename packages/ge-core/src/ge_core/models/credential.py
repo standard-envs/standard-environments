@@ -55,6 +55,7 @@ __all__ = [
     "CredentialMaterial",
     "CredentialNotMaterialisable",
     "CredentialProvider",
+    "CredentialRole",
     "credential_source_for",
     "env_for",
     "health_of",
@@ -74,6 +75,36 @@ class CredentialProvider(StrEnum):
     ANTHROPIC = "anthropic"
     OPENAI = "openai"
     GOOGLE = "google"
+
+
+class CredentialRole(StrEnum):
+    """What a credential is doing *in one run* (ticket 101, R24, R27).
+
+    **A trial needs two credentials, not one, and that is the corpus's shape
+    rather than an edge case.** Every apex task is judged: the agent
+    authenticates to drive the harness, and then rewardkit invokes the rubric's
+    judge, which authenticates separately and often to a different provider.
+    R24 is the same fact stated as policy -- users hold both an Anthropic
+    credential (Claude only via claude-code) and a Codex one (which can drive
+    any model, and is what the judge runs on).
+
+    A single `credential_id` on a job therefore cannot express a run. Verified
+    by running one: the agent authenticated fine, then rewardkit fell through
+    to the rubric's default `openai/gpt-5-mini` and died on
+    `Missing credentials ... OPENAI_API_KEY`, because nothing carried the
+    second one.
+
+    Two members rather than an open-ended list because two is what a Harbor
+    trial actually has. A third arrives as an enum member and a row, not as a
+    schema redesign -- which is the point of making this a role rather than a
+    pair of columns.
+    """
+
+    #: Drives the harness. Determined by the agent name (`AGENT_PROVIDER`).
+    AGENT = "agent"
+    #: Runs the verifier's judge. Never inferable from the agent, because it is
+    #: the *rubric* that names the judge model.
+    JUDGE = "judge"
 
 
 class CredentialKind(StrEnum):

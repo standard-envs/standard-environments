@@ -185,6 +185,54 @@ scrubber JSON-*escaped* text while the store held the raw secret, so a Codex
 the two JWTs were masked incidentally by shape. Exact values run before shape
 patterns, longest first, labelled by shape.
 
+### A trial needs two credentials, and one column could not say so
+
+Found by 015 running its ladder against the vault from a shell with no
+credential environment at all — so anything that authenticated did so through
+the vault, which is the only way this was ever going to surface.
+
+The agent's material arrived intact (`seeded codex login cache from
+CODEX_AUTH_JSON`), then rewardkit fell through to the rubric's default
+`openai/gpt-5-mini` and died on `Missing credentials … OPENAI_API_KEY`. **Every
+apex task is judged**: the agent authenticates to drive the harness, and the
+verifier's judge authenticates separately, usually to a different provider.
+R24 is the same fact stated as policy — users hold both an Anthropic credential
+and a Codex one *because* the judge runs on the second. A singular
+`job_submissions.credential_id` therefore could not express a run.
+
+So the column became `job_credentials(job_id, role, credential_id)` with
+`(job_id, role)` as the primary key — moved, not duplicated, because a singular
+column beside a join table is two sources of truth for one fact and the one the
+next author writes is a coin flip. Two roles because two is what a trial has;
+a third is an enum member and a row, not a redesign.
+
+The other half of the same failure was that `REWARDKIT_JUDGE=codex` is a
+*selector*, not a secret, and there was no per-job channel for it at all — the
+runner's `extra_env` existed and nothing populated it from the queue. That is
+now `job_env`, and **the no-jsonb rule caught the first draft**: I wrote it as
+an `extra_env` jsonb column and `test_category_b_tables_have_no_jsonb` refused
+it, correctly — `world_settings` was a jsonb god-object that arrived one
+convenient column at a time, and a per-job env blob is precisely that first
+column. As real rows it also carries a CHECK refusing every name in
+`PROVIDER_ENV_SURFACE`, so a raw INSERT bypassing the application still cannot
+put a token there. The jsonb version could only have promised that.
+
+**A judge credential is never auto-selected, only named.** The rubric picks the
+judge model and we do not parse rubrics; guessing "their other credential"
+would bill a subscription the submitter never pointed at this run.
+
+### Breaking change to every existing runbook
+
+`PROVIDER_ENV_SURFACE` is now stripped from the inherited environment
+unconditionally, which is right and which **silently invalidated 015's
+documented run recipe**. Exporting `CODEX_AUTH_JSON_B64` in the worker shell no
+longer reaches the child, and anyone following that writeup would have got a
+void oracle rung with no obvious reason. It fails in the quiet direction, so it
+is worth stating plainly: **shell exports are no longer how a run
+authenticates.** The vault is, or an explicit `extra_env` entry for anything
+that is not a credential. 015's ticket has been corrected to mark its exports
+as a historical record of the first run rather than instructions.
+
 ### Deferred, with reasons
 
 1. **Automatic token refresh is not built.** SPEC §5.3c does not say whether we
@@ -218,7 +266,14 @@ patterns, longest first, labelled by shape.
    which provider an unknown agent authenticates against, and being wrong writes
    `byo_oauth` for a run that authenticated off something else.
 
-4. **`services/api/openapi.json` still needs one regeneration at integration.**
+4. **Judge spend has no attribution of its own.** `cost_attribution` records
+   one `credential_id`, and `resolve_job_credentials` reports the *agent's*
+   source because that is whose credential paid for the model spend 013's
+   column is about. A judged trial also spends on the judge's credential, and
+   attributing that is 103's — recorded here as a known gap rather than papered
+   over with a blended value that would be wrong in both directions.
+
+5. **`services/api/openapi.json` still needs one regeneration at integration.**
    It was stale before this ticket and the tree carries other agents' unlanded
    routes, so regenerating here would sweep their contract into this commit.
 

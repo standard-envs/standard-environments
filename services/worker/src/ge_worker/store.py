@@ -28,6 +28,7 @@ pretending otherwise.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
@@ -35,7 +36,8 @@ from uuid import UUID, uuid4
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import JobSubmission
+from ge_api.db.tables import JobCredential, JobEnv, JobSubmission
+from ge_core.models.credential import CredentialRole
 from ge_core.ports.runner import RunStatus
 
 DEFAULT_KIND = "harbor_run"
@@ -59,10 +61,18 @@ async def enqueue(
     kind: str = DEFAULT_KIND,
     estimated_usd: float | None = None,
     litellm_key: str | None = None,
-    credential_id: UUID | None = None,
+    credentials: Mapping[CredentialRole, UUID] | None = None,
+    env: Mapping[str, str] | None = None,
     max_attempts: int = 3,
 ) -> JobSubmission:
-    """Accept a job. It is durable the moment this commits."""
+    """Accept a job. It is durable the moment this commits.
+
+    `credentials` is a mapping because a trial needs two: the agent drives the
+    harness and the verifier's judge authenticates separately, usually to a
+    different provider (R24). `env` carries non-secret selectors like
+    `REWARDKIT_JUDGE`; the database refuses any name that could be a
+    credential, so this cannot become a plaintext side channel.
+    """
     job = JobSubmission(
         kind=kind,
         submitted_by=submitted_by,
@@ -71,11 +81,20 @@ async def enqueue(
         harbor_job_config=harbor_job_config,
         estimated_usd=estimated_usd,
         litellm_key=litellm_key,
-        credential_id=credential_id,
         max_attempts=max_attempts,
     )
     session.add(job)
     await session.flush()
+
+    for role, credential_id in (credentials or {}).items():
+        session.add(
+            JobCredential(job_id=job.job_id, role=role, credential_id=credential_id)
+        )
+    for name, value in (env or {}).items():
+        session.add(JobEnv(job_id=job.job_id, name=name, value=value))
+    if credentials or env:
+        await session.flush()
+        await session.refresh(job)
     return job
 
 

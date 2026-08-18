@@ -34,7 +34,11 @@ from harbor_fixtures import job_result, trial_result
 
 from ge_api.db.tables import Job, JobSubmission, Trial
 from ge_core.config import Settings
-from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.credential import (
+    CredentialKind,
+    CredentialProvider,
+    CredentialRole,
+)
 from ge_core.ports.meter import CeilingDecision, SpendRefused
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
 from ge_worker import store
@@ -113,6 +117,25 @@ class RefusingMeter:
 
     async def total_spend(self, **kwargs) -> float:  # pragma: no cover -- unused
         return 0.0
+
+
+async def _bind(session, job, credential, role=CredentialRole.AGENT):
+    """Bind a credential to a job in the given role.
+
+    A helper rather than a hand-set column: a job's credentials live in
+    `job_credentials` because a trial needs two, and a test that writes the
+    binding the same way the service does is the only kind that would notice if
+    the service stopped writing it.
+    """
+    from ge_api.db.tables import JobCredential
+
+    session.add(
+        JobCredential(
+            job_id=job.job_id, role=role, credential_id=credential.credential_id
+        )
+    )
+    await session.flush()
+    await session.refresh(job)
 
 
 @pytest.fixture
@@ -593,8 +616,7 @@ async def test_agent_env_is_composed_from_the_users_credential(
     # `submit_task_job` is, and `test_submitting_a_job_attaches_the_stored_credential`
     # in the API suite is what proves the real path attaches it. This test is
     # about what `_child_env` composes once a job carries one.
-    job.credential_id = credential.credential_id
-    await session.flush()
+    await _bind(session, job, credential)
 
     await service.claim_and_launch(session)
 
@@ -643,8 +665,7 @@ async def test_an_unusable_credential_nacks_the_job_with_the_reason(
     job = await service.submit(
         session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
     )
-    job.credential_id = credential.credential_id
-    await session.flush()
+    await _bind(session, job, credential)
 
     await service.claim_and_launch(session)
 
@@ -683,8 +704,7 @@ async def test_a_credential_without_a_submitter_is_refused_not_downgraded(
 
     service = make_service(session, runner, worker_settings, secrets=store_)
     job = await service.submit(session, {"jobs": [{"name": "acme/widget"}]})
-    job.credential_id = credential.credential_id
-    await session.flush()
+    await _bind(session, job, credential)
 
     await service.claim_and_launch(session)
 
@@ -730,8 +750,7 @@ async def test_ingest_records_the_tier_we_injected_not_one_it_infers(
     # A platform virtual key present *and* a BYO credential: the case where the
     # old inference silently produced the wrong, dangerous answer.
     job.litellm_key = "sk-litellm-virtual-key"
-    job.credential_id = credential.credential_id
-    await session.flush()
+    await _bind(session, job, credential)
 
     await service.claim_and_launch(session)
     finished.status_value = RunStatus.SUCCEEDED
@@ -781,8 +800,7 @@ async def test_ingest_scrubs_the_submitters_credential_out_of_the_payload(
     job = await service.submit(
         session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
     )
-    job.credential_id = credential.credential_id
-    await session.flush()
+    await _bind(session, job, credential)
 
     await service.claim_and_launch(session)
     finished.status_value = RunStatus.SUCCEEDED
@@ -933,8 +951,7 @@ async def test_a_json_escaped_composite_secret_is_masked_at_ingest(
     job = await service.submit(
         session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
     )
-    job.credential_id = credential.credential_id
-    await session.flush()
+    await _bind(session, job, credential)
     await service.claim_and_launch(session)
     runner.status_value = RunStatus.SUCCEEDED
     await service.poll(session, job)
@@ -980,8 +997,7 @@ async def test_revoking_mid_run_does_not_unmask_the_artifacts(
     job = await service.submit(
         session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
     )
-    job.credential_id = credential.credential_id
-    await session.flush()
+    await _bind(session, job, credential)
     await service.claim_and_launch(session)
 
     await revoke_credential(
@@ -999,3 +1015,107 @@ async def test_revoking_mid_run_does_not_unmask_the_artifacts(
     # Shape catches it even once the material is destroyed, which is the
     # backstop the `include_revoked` lookup is layered on top of.
     assert token not in json.dumps(row.harbor_payload)
+
+
+async def test_the_launch_environment_carries_both_roles_and_the_selector(
+    session, users, worker_settings, tmp_path
+) -> None:
+    """End to end, what 015's failing oracle rung needed and did not get.
+
+    Agent material, judge material, and the selector that tells rewardkit which
+    judge to run — all three in one child environment, resolved one step before
+    the subprocess.
+    """
+    from ge_api.db.tables import JobEnv
+    from ge_api.services.credentials import register_credential
+    from ge_core.adapters.local_runner import LocalHarborRunner
+    from ge_core.adapters.local_secrets import LocalFileSecretStore
+
+    token = "sk-ant-oat01-" + "A9x_Kd3" * 8
+    blob = '{"auth_mode": "chatgpt", "tokens": {"access_token": "abcdefghij"}}'
+    store_ = LocalFileSecretStore(tmp_path / "secrets")
+    agent = await register_credential(
+        session,
+        store_,
+        user_id="dev-contributor",
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label="claude",
+        secret=token,
+        salt="test-salt",
+    )
+    judge = await register_credential(
+        session,
+        store_,
+        user_id="dev-contributor",
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label="codex",
+        secret=blob,
+        salt="test-salt",
+    )
+
+    runner = FakeRunner()
+    service = make_service(session, runner, worker_settings, secrets=store_)
+    job = await service.submit(
+        session,
+        {"jobs": [{"name": "acme/widget"}], "agents": [{"name": "claude-code"}]},
+        submitted_by="dev-contributor",
+    )
+    await _bind(session, job, agent, CredentialRole.AGENT)
+    await _bind(session, job, judge, CredentialRole.JUDGE)
+    session.add(JobEnv(job_id=job.job_id, name="REWARDKIT_JUDGE", value="codex"))
+    await session.flush()
+    await session.refresh(job)
+
+    await service.claim_and_launch(session)
+
+    spec = runner.submissions[0]
+    env = LocalHarborRunner(tmp_path / "work", harbor_bin="true")._child_env(
+        spec, tmp_path / "work" / str(spec.job_id)
+    )
+    # The agent half.
+    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == token
+    assert env["CLAUDE_FORCE_OAUTH"] == "1"
+    assert "ANTHROPIC_API_KEY" not in env
+    # The judge half — the part that was missing when rewardkit died on
+    # `Missing credentials … OPENAI_API_KEY`.
+    assert env["CODEX_AUTH_JSON"] == blob
+    assert env["CODEX_AUTH_JSON_B64"]
+    assert Path(env["CODEX_AUTH_JSON_PATH"]).read_text() == blob
+    # And the selector that says which judge to run with it.
+    assert env["REWARDKIT_JUDGE"] == "codex"
+
+
+async def test_a_job_naming_only_a_judge_still_resolves_it(
+    session, users, worker_settings, tmp_path
+) -> None:
+    """The gate's oracle rung: no agent spend, all the spend in the verifier."""
+    from ge_api.services.credentials import register_credential
+    from ge_core.adapters.local_secrets import LocalFileSecretStore
+
+    blob = '{"auth_mode": "chatgpt", "tokens": {"access_token": "abcdefghij"}}'
+    store_ = LocalFileSecretStore(tmp_path / "secrets")
+    judge = await register_credential(
+        session,
+        store_,
+        user_id="dev-contributor",
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label="codex",
+        secret=blob,
+        salt="test-salt",
+    )
+
+    runner = FakeRunner()
+    service = make_service(session, runner, worker_settings, secrets=store_)
+    job = await service.submit(
+        session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
+    )
+    await _bind(session, job, judge, CredentialRole.JUDGE)
+
+    await service.claim_and_launch(session)
+
+    spec = runner.submissions[0]
+    assert spec.credential is not None
+    assert spec.credential.env["CODEX_AUTH_JSON"] == blob

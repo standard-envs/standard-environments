@@ -265,6 +265,27 @@ def build_parser() -> argparse.ArgumentParser:
     # this flag that user could not gate anything (found running 015 against
     # the vault).
     gate.add_argument(
+        "--judge-credential-id",
+        default=None,
+        help=(
+            "Credential the verifier's judge authenticates with. Never "
+            "auto-selected: the rubric picks the judge model and we do not "
+            "parse rubrics, so guessing would bill a subscription the "
+            "submitter never pointed at this run."
+        ),
+    )
+    gate.add_argument(
+        "--env",
+        action="append",
+        default=None,
+        metavar="NAME=VALUE",
+        help=(
+            "Non-secret per-job environment, repeatable. For selectors like "
+            "REWARDKIT_JUDGE=codex. Credential variables are refused -- those "
+            "belong in the vault."
+        ),
+    )
+    gate.add_argument(
         "--credential-id",
         default=None,
         help=(
@@ -329,6 +350,27 @@ def build_parser() -> argparse.ArgumentParser:
             "Pre-flight spend estimate handed to CostMeter.check_ceiling "
             "(default: 0.25). Not zero: an estimate of zero always clears the "
             "ceiling, which would make the SPEC 5.5 refusal ceremonial."
+        ),
+    )
+    submit.add_argument(
+        "--judge-credential-id",
+        default=None,
+        help=(
+            "Credential the verifier's judge authenticates with. Never "
+            "auto-selected: the rubric picks the judge model and we do not "
+            "parse rubrics, so guessing would bill a subscription the "
+            "submitter never pointed at this run."
+        ),
+    )
+    submit.add_argument(
+        "--env",
+        action="append",
+        default=None,
+        metavar="NAME=VALUE",
+        help=(
+            "Non-secret per-job environment, repeatable. For selectors like "
+            "REWARDKIT_JUDGE=codex. Credential variables are refused -- those "
+            "belong in the vault."
         ),
     )
     submit.add_argument(
@@ -845,6 +887,9 @@ async def _run_gate(args: argparse.Namespace) -> int:
                 estimated_usd=args.estimated_usd,
                 environment=settings.runner.environment.value,
                 credential_id=UUID(args.credential_id) if args.credential_id else None,
+                judge_credential_id=(
+                    UUID(args.judge_credential_id) if args.judge_credential_id else None
+                ),
             )
         except (GateRunRefused, SpendRefused, *CREDENTIAL_ERRORS) as exc:
             print(f"error: {exc}", file=sys.stderr)
@@ -853,7 +898,8 @@ async def _run_gate(args: argparse.Namespace) -> int:
     print(f"queued gate run   {job.job_id}")
     print(f"task              {task.qualified_name} v{task.version} ({task.task_id})")
     print(f"digest            {task.digest}")
-    print(f"credential        {job.credential_id or 'none (platform-metered)'}")
+    bound = {b.role.value: b.credential_id for b in job.credentials}
+    print(f"credentials       {bound or 'none (platform-metered)'}")
     print(f"estimated         ${args.estimated_usd:.2f}")
     print("\nrun a worker to execute it: uv run python -m ge_worker.main")
     return 0
@@ -984,6 +1030,23 @@ async def _run_credentials_import(args: argparse.Namespace) -> int:
     # run that would have used it will now fail, and a green exit would hide
     # that behind a wall of successful lines.
     return 2 if report.refused else 0
+
+
+def _parse_env(pairs: list[str] | None) -> dict[str, str]:
+    """`NAME=VALUE` strings into a mapping, refusing anything malformed.
+
+    Split on the first `=` only, because a value may legitimately contain one
+    (`REWARDKIT_JUDGE=openai/gpt-5-mini` does not, but a base64 blob would --
+    and the whole point of this channel is that a blob does *not* belong in
+    it, which the database enforces separately).
+    """
+    parsed: dict[str, str] = {}
+    for pair in pairs or []:
+        name, sep, value = pair.partition("=")
+        if not sep or not name:
+            raise ValueError(f"--env expects NAME=VALUE, got {pair!r}")
+        parsed[name] = value
+    return parsed
 
 
 async def _run_credentials_gc(args: argparse.Namespace) -> int:

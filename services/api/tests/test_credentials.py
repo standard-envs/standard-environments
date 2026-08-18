@@ -33,7 +33,11 @@ from ge_api.services.credentials import (
 )
 from ge_api.testing import as_user
 from ge_core.adapters.local_secrets import LocalFileSecretStore
-from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.credential import (
+    CredentialKind,
+    CredentialProvider,
+    CredentialRole,
+)
 from ge_core.models.market import CredentialSource, is_delivery_eligible
 from ge_core.ports.secrets import SecretNotFound
 
@@ -601,8 +605,8 @@ async def test_submitting_a_job_attaches_the_stored_credential(
     assert response.status_code == 202, response.text
     job = await session.get(JobSubmission, UUID(response.json()["job_id"]))
     assert job is not None
-    assert job.credential_id is not None
-    stored = await session.get(UserCredential, job.credential_id)
+    assert job.credential_for(CredentialRole.AGENT) is not None
+    stored = await session.get(UserCredential, job.credential_for(CredentialRole.AGENT))
     assert stored is not None
     assert stored.user_id == users["contributor"]
     assert stored.provider is CredentialProvider.ANTHROPIC
@@ -629,7 +633,7 @@ async def test_a_job_from_a_user_with_no_credential_stays_platform_metered(
 
     job = await session.get(JobSubmission, UUID(response.json()["job_id"]))
     assert job is not None
-    assert job.credential_id is None
+    assert job.credential_for(CredentialRole.AGENT) is None
 
 
 async def test_the_agent_decides_which_provider_is_selected(
@@ -659,7 +663,7 @@ async def test_the_agent_decides_which_provider_is_selected(
 
     job = await session.get(JobSubmission, UUID(response.json()["job_id"]))
     assert job is not None
-    stored = await session.get(UserCredential, job.credential_id)
+    stored = await session.get(UserCredential, job.credential_for(CredentialRole.AGENT))
     assert stored is not None
     assert stored.provider is CredentialProvider.OPENAI
 
@@ -778,7 +782,7 @@ async def test_the_gate_attaches_a_credential_because_the_judge_spends(
         submitted_by=users["contributor"],
     )
 
-    assert job.credential_id is not None
+    assert job.credential_for(CredentialRole.AGENT) is not None
 
 
 # ── health ─────────────────────────────────────────────────────────────────
@@ -948,7 +952,7 @@ async def test_an_unmapped_agent_selects_nothing_rather_than_guessing(
 
     job = await session.get(JobSubmission, UUID(response.json()["job_id"]))
     assert job is not None
-    assert job.credential_id is None
+    assert job.credential_for(CredentialRole.AGENT) is None
 
 
 async def test_a_spendless_agent_still_gets_the_single_credential(
@@ -974,7 +978,7 @@ async def test_a_spendless_agent_still_gets_the_single_credential(
 
     job = await session.get(JobSubmission, UUID(response.json()["job_id"]))
     assert job is not None
-    assert job.credential_id is not None
+    assert job.credential_for(CredentialRole.AGENT) is not None
 
 
 async def test_an_unknown_credential_id_is_a_404_not_a_500(
@@ -1068,3 +1072,223 @@ async def test_the_sweep_deletes_material_no_row_references(
     # And the referenced one is untouched — this refuses to delete anything it
     # cannot account for, so a bug that empties the query cannot shred a store.
     assert await secret_store.get(kept.secret_ref) == FAKE_ANTHROPIC_OAUTH
+
+
+# ── two credentials per run: the gap 015 found by running the ladder ───────
+#
+# One credential per job cannot express a Harbor trial. Every apex task is
+# judged: the agent authenticates to drive the harness, then rewardkit invokes
+# the rubric's judge, which authenticates separately and usually to a different
+# provider. The first vault-driven oracle rung proved it — the agent's material
+# arrived intact, then rewardkit died on `Missing credentials … OPENAI_API_KEY`.
+
+
+async def test_a_job_can_carry_both_an_agent_and_a_judge_credential(
+    client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
+) -> None:
+    """The shape R24 implies: Claude drives the agent, Codex drives the judge."""
+    from ge_api.db.tables import JobSubmission
+
+    task = await _stored_task(session, users)
+    headers = as_user(users["contributor"])
+    await client.post("/settings/credentials", json=_body(), headers=headers)
+    judge = await client.post(
+        "/settings/credentials",
+        json=_body(provider="openai", label="codex", secret=FAKE_CODEX_AUTH_JSON),
+        headers=headers,
+    )
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["claude-code"],
+            "judge_credential_id": judge.json()["credential_id"],
+        },
+        headers=headers,
+    )
+
+    assert response.status_code == 202, response.text
+    job = await session.get(JobSubmission, UUID(response.json()["job_id"]))
+    assert job is not None
+    agent_id = job.credential_for(CredentialRole.AGENT)
+    judge_id = job.credential_for(CredentialRole.JUDGE)
+    assert agent_id is not None and judge_id is not None
+    assert agent_id != judge_id
+
+    agent_credential = await session.get(UserCredential, agent_id)
+    judge_credential = await session.get(UserCredential, judge_id)
+    assert agent_credential.provider is CredentialProvider.ANTHROPIC
+    assert judge_credential.provider is CredentialProvider.OPENAI
+
+
+async def test_a_judge_credential_is_never_auto_selected(
+    client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
+) -> None:
+    """The rubric picks the judge model and we do not parse rubrics.
+
+    Guessing "their other credential" would bill a subscription the submitter
+    never pointed at this run. Missing it produces a named failure instead.
+    """
+    from ge_api.db.tables import JobSubmission
+
+    task = await _stored_task(session, users)
+    headers = as_user(users["contributor"])
+    await client.post("/settings/credentials", json=_body(), headers=headers)
+    await client.post(
+        "/settings/credentials",
+        json=_body(provider="openai", label="codex", secret=FAKE_CODEX_AUTH_JSON),
+        headers=headers,
+    )
+
+    response = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["claude-code"]},
+        headers=headers,
+    )
+
+    job = await session.get(JobSubmission, UUID(response.json()["job_id"]))
+    assert job is not None
+    assert job.credential_for(CredentialRole.AGENT) is not None
+    assert job.credential_for(CredentialRole.JUDGE) is None
+
+
+async def test_both_roles_compose_into_one_environment(
+    session: AsyncSession, users: dict[str, str], secret_store
+) -> None:
+    """Two credentials, one child environment, agent last on collision.
+
+    The roles usually touch disjoint variables — an Anthropic agent sets
+    `CLAUDE_*`, a Codex judge sets `CODEX_*` — but nothing guarantees it, and
+    when they collide the agent must win: a judge silently overwriting the
+    agent's token fails as "the model refused", the least diagnosable failure
+    in the system.
+    """
+    from ge_api.services.credentials import resolve_job_credentials
+
+    agent = await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label="claude",
+        secret=FAKE_ANTHROPIC_OAUTH,
+        salt=SALT,
+    )
+    judge = await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label="codex",
+        secret=FAKE_CODEX_AUTH_JSON,
+        salt=SALT,
+    )
+
+    material = await resolve_job_credentials(
+        session,
+        secret_store,
+        bindings={
+            CredentialRole.AGENT: agent.credential_id,
+            CredentialRole.JUDGE: judge.credential_id,
+        },
+        user_id=users["contributor"],
+    )
+
+    # Both halves present: this is what the failing oracle rung was missing.
+    assert material.env["CLAUDE_CODE_OAUTH_TOKEN"] == FAKE_ANTHROPIC_OAUTH
+    assert material.env["CODEX_AUTH_JSON"] == FAKE_CODEX_AUTH_JSON
+    assert material.env["CODEX_AUTH_JSON_B64"]
+    # Each role's `unset` applied as its own layer, so the judge cannot strip a
+    # variable the agent then sets.
+    assert "ANTHROPIC_API_KEY" not in material.env
+    assert "OPENAI_API_KEY" not in material.env
+    # Provenance follows the agent — whose credential paid for the model spend
+    # 013's column is about. Judge spend is 103's to attribute.
+    assert material.source is CredentialSource.BYO_OAUTH
+
+
+async def test_the_job_env_channel_carries_a_selector(
+    client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
+) -> None:
+    """`REWARDKIT_JUDGE=codex` is a selector, not a secret.
+
+    A job could carry a judge credential and still not say what to use it for;
+    the runner's `extra_env` existed and nothing populated it from the queue.
+    """
+    from ge_api.db.tables import JobSubmission
+
+    task = await _stored_task(session, users)
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["claude-code"],
+            "env": {"REWARDKIT_JUDGE": "codex"},
+        },
+        headers=as_user(users["contributor"]),
+    )
+
+    assert response.status_code == 202, response.text
+    job = await session.get(JobSubmission, UUID(response.json()["job_id"]))
+    assert job is not None
+    assert {row.name: row.value for row in job.env} == {"REWARDKIT_JUDGE": "codex"}
+
+
+async def test_the_env_channel_refuses_a_credential_variable(
+    client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
+) -> None:
+    """The channel must not become the back door `credential_id` avoided.
+
+    Refused by the service with a message naming the vault, and independently
+    by a CHECK constraint — so a raw INSERT that bypasses the application still
+    cannot put a token here.
+    """
+    task = await _stored_task(session, users)
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["claude-code"],
+            "env": {"ANTHROPIC_API_KEY": FAKE_ANTHROPIC_KEY},
+        },
+        headers=as_user(users["contributor"]),
+    )
+
+    assert response.status_code == 409, response.text
+    assert "register it in the vault" in response.json()["detail"]
+    # And the secret did not travel into the error either.
+    assert FAKE_ANTHROPIC_KEY not in response.text
+
+
+async def test_the_database_refuses_a_credential_variable_directly(
+    session: AsyncSession, users: dict[str, str]
+) -> None:
+    """The CHECK, not the service. A promise in a docstring is not a property."""
+    import sqlalchemy.exc
+
+    from ge_api.db.tables import JobEnv
+
+    task = await _stored_task(session, users)
+    from ge_api.services.jobs import submit_task_job
+    from ge_core.adapters.noop_meter import NoopCostMeter
+    from ge_core.config import MeterSettings
+
+    job = await submit_task_job(
+        session,
+        task,
+        meter=NoopCostMeter(MeterSettings()),
+        bundle_root=Path("/tmp/bundles"),
+        agents=["claude-code"],
+        submitted_by=users["contributor"],
+    )
+
+    session.add(
+        JobEnv(job_id=job.job_id, name="CLAUDE_CODE_OAUTH_TOKEN", value="smuggled")
+    )
+    with pytest.raises(sqlalchemy.exc.IntegrityError):
+        await session.flush()

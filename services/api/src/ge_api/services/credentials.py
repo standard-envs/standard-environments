@@ -22,7 +22,7 @@ artifact of every run it touches, not just the run that used it.
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
@@ -38,6 +38,7 @@ from ge_core.models.credential import (
     CredentialMaterial,
     CredentialNotMaterialisable,
     CredentialProvider,
+    CredentialRole,
     env_for,
     health_of,
 )
@@ -56,7 +57,8 @@ __all__ = [
     "assert_usable_for_run",
     "CredentialConflict",
     "CredentialSelectionAmbiguous",
-    "select_credential_for_agents",
+    "resolve_job_credentials",
+    "select_credentials_for_job",
     "credential_health",
     "unusable_reason",
     "CredentialForbidden",
@@ -164,69 +166,6 @@ def credential_health(
     )
 
 
-async def select_credential_for_agents(
-    session: AsyncSession, *, user_id: str, agents: Sequence[str]
-) -> UserCredential | None:
-    """Which stored credential this run should use, or None for platform-metered.
-
-    **Auto-selection exists because the alternative is a vault nobody uses.**
-    A contributor who has stored one subscription and submits a `claude-code`
-    run should not have to paste a UUID to get the thing they registered; a
-    submission path that requires one is a submission path that keeps running
-    platform-metered while the vault sits full.
-
-    Two rules, in order:
-
-    1. If the named agents resolve to exactly one provider (`AGENT_PROVIDER`),
-       take that provider's live runnable credential.
-    2. If every named agent is in `SPENDLESS_AGENTS`, fall back to the user's
-       single live runnable credential. This is what makes the gate's oracle
-       rung work, where the spend is the *judge's* rather than the agent's and
-       no agent name can tell us whose it is.
-
-    Anything else -- an agent we cannot place -- selects nothing. "The user has
-    only one credential, so use it" is a guess about which provider an unknown
-    agent authenticates against, and being wrong writes a `byo_oauth` row for a
-    run that actually authenticated off something else.
-
-    Both rules refuse ambiguity rather than picking. `None` is a real answer
-    and the backwards-compatible one: no credential means the run proceeds
-    platform-metered exactly as it did before this ticket, which is what keeps
-    every existing caller working.
-    """
-    live = [
-        credential
-        for credential in await list_credentials(session, user_id=user_id)
-        if credential_health(credential) in RUNNABLE_HEALTH
-    ]
-    if not live:
-        return None
-
-    providers = {AGENT_PROVIDER[agent] for agent in agents if agent in AGENT_PROVIDER}
-    if len(providers) > 1:
-        raise CredentialSelectionAmbiguous(
-            "this job names agents needing more than one provider ("
-            + ", ".join(sorted(p.value for p in providers))
-            + "); submit one job per provider, or name a credential explicitly"
-        )
-
-    if providers:
-        candidates = [c for c in live if c.provider in providers]
-    elif set(agents) <= SPENDLESS_AGENTS:
-        candidates = list(live)
-    else:
-        return None
-    if not candidates:
-        return None
-    if len(candidates) > 1:
-        raise CredentialSelectionAmbiguous(
-            "more than one stored credential could run this job ("
-            + ", ".join(sorted(repr(c.label) for c in candidates))
-            + "); name one explicitly with credential_id"
-        )
-    return candidates[0]
-
-
 async def assert_usable_for_run(
     session: AsyncSession, *, credential_id: UUID, user_id: str
 ) -> UserCredential:
@@ -250,6 +189,130 @@ async def assert_usable_for_run(
     if health not in RUNNABLE_HEALTH:
         raise CredentialUnusable(unusable_reason(credential, health))
     return credential
+
+
+async def select_credentials_for_job(
+    session: AsyncSession,
+    *,
+    user_id: str,
+    agents: Sequence[str],
+    judge_credential_id: UUID | None = None,
+) -> dict[CredentialRole, UserCredential]:
+    """Which stored credentials this run should use, by role.
+
+    **Auto-selection exists because the alternative is a vault nobody uses.** A
+    contributor who has stored one subscription and submits a `claude-code` run
+    should not have to paste a UUID to get the thing they registered.
+
+    The two roles are selected on completely different evidence, and conflating
+    them is what made the first version of this unable to run the corpus:
+
+    * **agent** -- determined by the agent name (`AGENT_PROVIDER`). If the
+      named agents resolve to exactly one provider, take that provider's live
+      runnable credential. If every agent is in `SPENDLESS_AGENTS`, fall back
+      to the user's single live credential -- that is the gate's ladder, where
+      the spend is the judge's. An agent we cannot place selects nothing:
+      "they only have one credential, so use it" is a guess about which
+      provider an unknown agent authenticates against, and being wrong writes
+      `byo_oauth` for a run that authenticated off something else.
+
+    * **judge** -- **never inferred, only named.** It is the *rubric* that
+      picks the judge model, and we do not parse rubrics. Guessing "their other
+      credential" would bill a subscription the submitter never pointed at this
+      run. A run that needs a judge credential and has none fails inside
+      rewardkit with `Missing credentials`, which is a bad failure -- but a
+      wrong-credential charge is a worse one, and 102 is where the rubric
+      becomes readable.
+
+    Both rules refuse ambiguity rather than picking. An empty dict is a real
+    answer and the backwards-compatible one: no credentials means the run
+    proceeds platform-metered exactly as it did before this ticket.
+    """
+    selected: dict[CredentialRole, UserCredential] = {}
+
+    if judge_credential_id is not None:
+        selected[CredentialRole.JUDGE] = await assert_usable_for_run(
+            session, credential_id=judge_credential_id, user_id=user_id
+        )
+
+    live = [
+        credential
+        for credential in await list_credentials(session, user_id=user_id)
+        if credential_health(credential) in RUNNABLE_HEALTH
+    ]
+    if not live:
+        return selected
+
+    providers = {AGENT_PROVIDER[agent] for agent in agents if agent in AGENT_PROVIDER}
+    if len(providers) > 1:
+        raise CredentialSelectionAmbiguous(
+            "this job names agents needing more than one provider ("
+            + ", ".join(sorted(p.value for p in providers))
+            + "); submit one job per provider, or name a credential explicitly"
+        )
+
+    if providers:
+        candidates = [c for c in live if c.provider in providers]
+    elif set(agents) <= SPENDLESS_AGENTS:
+        # The gate's ladder. Exclude anything already bound to the judge role,
+        # so a two-credential user is not told their unambiguous agent choice
+        # is ambiguous.
+        judge = selected.get(CredentialRole.JUDGE)
+        candidates = [c for c in live if judge is None or c is not judge]
+    else:
+        return selected
+
+    if not candidates:
+        return selected
+    if len(candidates) > 1:
+        raise CredentialSelectionAmbiguous(
+            "more than one stored credential could run this job ("
+            + ", ".join(sorted(repr(c.label) for c in candidates))
+            + "); name one explicitly with credential_id"
+        )
+    selected[CredentialRole.AGENT] = candidates[0]
+    return selected
+
+
+async def resolve_job_credentials(
+    session: AsyncSession,
+    store: SecretStore,
+    *,
+    bindings: Mapping[CredentialRole, UUID],
+    user_id: str,
+    now: datetime | None = None,
+) -> CredentialMaterial:
+    """Every role's credential, composed into one environment for the child.
+
+    **Order is agent-last, deliberately.** The two roles usually touch disjoint
+    variables -- an Anthropic agent sets `CLAUDE_*`, a Codex judge sets
+    `CODEX_*` -- but nothing guarantees that, and when they collide the agent
+    is the one whose authentication the run visibly depends on. A judge that
+    silently overwrote the agent's token would fail as "the model refused",
+    which is the least diagnosable failure in the system.
+
+    Each role's `unset` list is applied as its own layer, so a judge asking for
+    `OPENAI_API_KEY` to be absent cannot strip a variable the agent then sets.
+
+    The composed `source` is the agent's when there is one, because that is
+    whose credential paid for the *model spend* 013's column is about. Judge
+    spend is real and separately attributable, and 103 is where that lands --
+    recorded here as a known gap rather than papered over with a blend.
+    """
+    material = CredentialMaterial()
+    for role in (CredentialRole.JUDGE, CredentialRole.AGENT):
+        credential_id = bindings.get(role)
+        if credential_id is None:
+            continue
+        resolved = await resolve_for_run(
+            session, store, credential_id=credential_id, user_id=user_id, now=now
+        )
+        material = CredentialMaterial(
+            env=resolved.apply(material.env),
+            unset=material.unset | resolved.unset,
+            source=resolved.source,
+        )
+    return material
 
 
 async def register_credential(

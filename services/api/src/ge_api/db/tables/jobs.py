@@ -34,10 +34,81 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from ge_api.db.base import Base, Timestamp, created_at, pg_enum
+from ge_core.models.credential import PROVIDER_ENV_SURFACE, CredentialRole
 from ge_core.ports.runner import RunStatus
+
+
+class JobEnv(Base):
+    """One non-secret environment variable for one job (ticket 101).
+
+    `REWARDKIT_JUDGE=codex` selects *which* judge runs -- a selector, not a
+    secret -- and there was no per-job channel for it at all: the runner's
+    `extra_env` existed and nothing populated it from the queue, so a job could
+    carry a judge credential and still not say what to use it for.
+
+    **The CHECK constraint is the point.** Refusing every name in
+    `PROVIDER_ENV_SURFACE` at the database means a raw INSERT that bypasses the
+    application still cannot put a credential here. Application-level
+    validation would have been a promise; this is a property.
+    """
+
+    __tablename__ = "job_env"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "name NOT IN ("
+            + ", ".join(f"'{name}'" for name in sorted(PROVIDER_ENV_SURFACE))
+            + ")",
+            name="not_a_credential",
+        ),
+    )
+
+    job_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("job_submissions.job_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    name: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    value: Mapped[str] = mapped_column(sa.Text, nullable=False)
+
+    job: Mapped[JobSubmission] = relationship(back_populates="env")
+
+
+class JobCredential(Base):
+    """One credential bound to one job, in one role (ticket 101).
+
+    Primary-keyed on `(job_id, role)`, so a job holds at most one credential
+    per role. That is the honest cardinality of a Harbor trial -- one harness,
+    one judge -- rather than a limit being imposed: the constraint is what
+    makes "which credential drove the agent?" answerable with a lookup instead
+    of a convention about ordering.
+    """
+
+    __tablename__ = "job_credentials"
+
+    job_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("job_submissions.job_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    role: Mapped[CredentialRole] = mapped_column(
+        pg_enum(CredentialRole, "credential_role"), primary_key=True
+    )
+    #: CASCADE here and only here. `cost_attribution` keeps its own nullable
+    #: reference so a finished trial's provenance survives its credential
+    #: (D14); losing this link on a *queued* job costs a re-submit, and
+    #: blocking a user erasure to preserve it would be the wrong trade.
+    credential_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("user_credentials.credential_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    created_at: Mapped[datetime] = created_at()
+
+    job: Mapped[JobSubmission] = relationship(back_populates="credentials")
 
 
 class JobSubmission(Base):
@@ -112,19 +183,39 @@ class JobSubmission(Base):
     estimated_usd: Mapped[float | None] = mapped_column(sa.Float)
     #: The per-run virtual key model traffic was routed through (D10).
     litellm_key: Mapped[str | None] = mapped_column(sa.Text)
-    #: Which vault credential this run should authenticate with (ticket 101).
-    #: NULL means platform-metered, and `litellm_key` is what pays.
+    #: Non-secret per-job environment (ticket 101).
     #:
-    #: **A reference, resolved at launch rather than at enqueue.** Storing the
-    #: materialised environment on the queue row would put an OAuth token in a
-    #: `jsonb` column that survives in `pg_dump`, in a replica, and in whatever
-    #: read the queue for debugging -- for as long as the job sat waiting. The
-    #: id costs one lookup in the worker and keeps the plaintext's lifetime the
-    #: length of a subprocess launch.
-    credential_id: Mapped[UUID | None] = mapped_column(
-        sa.Uuid,
-        sa.ForeignKey("user_credentials.credential_id", ondelete="SET NULL"),
+    #: Rows rather than a jsonb column, and the rule caught the first draft:
+    #: `world_settings` was a jsonb god-object that arrived one convenient
+    #: column at a time, and a per-job `extra_env` blob is that first column.
+    #: Real rows also make the safety property a CHECK rather than a promise.
+    env: Mapped[list[JobEnv]] = relationship(
+        back_populates="job", cascade="all, delete-orphan", lazy="selectin"
     )
+
+    #: The credentials this run authenticates with, one per role.
+    #:
+    #: A relationship rather than a column because a trial needs two: the agent
+    #: drives the harness and the verifier's judge authenticates separately,
+    #: usually to a different provider (R24). `selectin` so the worker's launch
+    #: path costs one extra query per job rather than one per role.
+    credentials: Mapped[list[JobCredential]] = relationship(
+        back_populates="job",
+        cascade="all, delete-orphan",
+        lazy="selectin",
+    )
+
+    def credential_for(self, role: CredentialRole) -> UUID | None:
+        """The credential id bound to *role*, or None.
+
+        A method rather than two properties so adding a role stays an enum
+        member and a row -- which is the whole reason this is modelled as a
+        role instead of a pair of nullable columns.
+        """
+        for binding in self.credentials:
+            if binding.role is role:
+                return binding.credential_id
+        return None
 
     last_error: Mapped[str | None] = mapped_column(sa.Text)
     submitted_at: Mapped[datetime] = created_at()
