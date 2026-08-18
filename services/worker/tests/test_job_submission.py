@@ -386,16 +386,90 @@ def test_the_bundle_path_encoding_round_trips() -> None:
     assert digest_from_bundle_path(Path("/bundles/sha256-notahexdigest")) is None
 
 
-def test_models_are_omitted_rather_than_sent_empty(ingested_task) -> None:
-    """An empty fan-out dimension is a different statement from silence.
+def test_the_model_rides_on_the_agent_not_beside_it(ingested_task) -> None:
+    """`JobConfig` has no `models` field, and pydantic drops what it does not know.
 
-    nop and oracle drive no model at all; sending `models: []` would ask Harbor
-    to fan out across nothing, which is not what a deterministic rung means.
+    A top-level `models` list therefore asks for a model and gets silence: the
+    run succeeds on whatever the agent's CLI defaults to, and `result.json`
+    reports `agent_info.model_info = null`. That is how ticket 015's first
+    claude-code trial ran. The model belongs on `AgentConfig.model_name`.
     """
     config = task_job_config(Path("/bundles"), ingested_task, agents=["nop"])
     assert "models" not in config
+    assert config["agents"] == [{"name": "nop"}]
 
     with_models = task_job_config(
-        Path("/bundles"), ingested_task, agents=["oracle"], models=["openai/gpt-5-mini"]
+        Path("/bundles"),
+        ingested_task,
+        agents=["claude-code"],
+        models=["claude-sonnet-5"],
     )
-    assert with_models["models"] == [{"name": "openai/gpt-5-mini"}]
+    assert "models" not in with_models
+    assert with_models["agents"] == [
+        {"name": "claude-code", "model_name": "claude-sonnet-5"}
+    ]
+
+
+def test_agents_times_models_is_one_entry_per_pair(ingested_task) -> None:
+    """The matrix is ours to express; fanning out across it stays Harbor's.
+
+    Mirrors what `harbor run -a X -a Y -m A -m B` builds itself, so a job
+    submitted through us and the same job typed at Harbor's CLI are the same
+    run (D11).
+    """
+    config = task_job_config(
+        Path("/bundles"),
+        ingested_task,
+        agents=["claude-code", "codex"],
+        models=["claude-sonnet-5", "gpt-5.2"],
+    )
+
+    assert config["agents"] == [
+        {"name": "claude-code", "model_name": "claude-sonnet-5"},
+        {"name": "claude-code", "model_name": "gpt-5.2"},
+        {"name": "codex", "model_name": "claude-sonnet-5"},
+        {"name": "codex", "model_name": "gpt-5.2"},
+    ]
+
+
+#: Guard on a module the *real* Harbor owns, never on the `harbor` name alone:
+#: `harbor-rewardkit` ships `harbor.cli` into the same namespace package, so
+#: `import harbor` succeeds with the real Harbor absent and the skip never
+#: fires. Same reasoning and same constant as `test_bundles.py`.
+HARBOR_JOB_CONFIG = "harbor.models.job.config"
+
+
+def test_the_config_survives_harbors_own_parser(ingested_task) -> None:
+    """The one test that would have caught the `models` defect.
+
+    Every other test in this file checks our dict against *our* idea of a
+    `JobConfig`, which is how a top-level `models` key survived a green suite:
+    pydantic drops unknown fields rather than rejecting them, so asking for a
+    model that way parsed cleanly, reported success, and ran whatever the
+    agent's CLI defaults to. 015 paid for that discovery with a real trial.
+
+    So this asserts round-trip through Harbor's actual type rather than
+    equality with a literal: the model must still be there after Harbor has
+    read the config, which is the only place the claim can be checked. A
+    config we hand to Harbor verbatim needs validating against Harbor's model,
+    not against our expectation of it.
+    """
+    pytest.importorskip(HARBOR_JOB_CONFIG, reason="harbor not installed")
+    from harbor.models.job.config import JobConfig
+
+    config = task_job_config(
+        Path("/bundles"),
+        ingested_task,
+        agents=["claude-code"],
+        models=["claude-sonnet-5"],
+    )
+    parsed = JobConfig.model_validate(config)
+
+    assert [(a.name, a.model_name) for a in parsed.agents] == [
+        ("claude-code", "claude-sonnet-5")
+    ]
+    # And the shape that failed: a top-level `models` key is not a field, so it
+    # vanishes silently on the way in. Asserted so nobody reintroduces it.
+    assert not hasattr(parsed, "models")
+    dropped = JobConfig.model_validate({**config, "models": [{"name": "gpt-5-mini"}]})
+    assert not hasattr(dropped, "models")

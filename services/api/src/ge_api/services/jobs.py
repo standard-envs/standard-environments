@@ -83,23 +83,36 @@ def task_job_config(
     are absent because `LocalHarborRunner` pins both, and setting them here
     would be a second place the output path is decided.
 
-    `models` is omitted entirely when empty rather than sent as `[]`. `nop` and
-    `oracle` drive no model at all, and an empty list is a different statement
-    from silence -- one of them is a fan-out dimension with no members, which is
-    not what a deterministic rung means.
+    **The model is a field on the agent, not a fan-out list beside it.**
+    `JobConfig` has `agents`, `datasets` and `tasks` and no `models`
+    (`harbor/models/job/config.py`), so a top-level `models` key is *ignored* --
+    pydantic drops unknown fields rather than rejecting them, which means
+    asking for a model this way is a no-op that reports success. Ticket 015
+    found it the expensive way: a run submitted with `--model claude-sonnet-5`
+    came back with `agent_info.model_info = null`, having quietly used whatever
+    the agent's CLI defaults to. The model lives on `AgentConfig.model_name`,
+    and agents x models is expanded here into one agent entry per pair --
+    exactly what Harbor's own CLI does with `-a` and `-m`
+    (`harbor/cli/jobs.py`, `if model_names is not None`). Fanning out is still
+    Harbor's: what we hand it is the matrix, not a loop.
+
+    Models are omitted entirely when empty rather than sent as `null` per
+    agent. `nop` and `oracle` drive no model at all.
 
     The path is the materialised one, which does not exist yet. That is
     deliberate: it is a pure function of the archive digest, so the config is
     complete at enqueue time and the worker rebuilds the bytes at claim time.
     """
-    config: dict[str, Any] = {
+    entries: list[dict[str, Any]] = (
+        [{"name": agent, "model_name": model} for agent in agents for model in models]
+        if models
+        else [{"name": agent} for agent in agents]
+    )
+    return {
         "n_attempts": n_attempts,
-        "agents": [{"name": agent} for agent in agents],
+        "agents": entries,
         "tasks": [{"path": str(bundle_path(bundle_root, task.archive_digest or ""))}],
     }
-    if models:
-        config["models"] = [{"name": model} for model in models]
-    return config
 
 
 async def submit_task_job(
