@@ -472,3 +472,68 @@ def test_credential_shape_in_passes_selectors_and_catches_tokens() -> None:
     # An auth.json is not itself token-shaped -- it is a JSON document -- but
     # the JWTs inside it are, which is what makes pasting one detectable.
     assert credential_shape_in(FAKE_CODEX_AUTH_JSON) == "oauth-jwt"
+
+
+# --- key-shaped redaction (ticket 020) ------------------------------------
+#
+# The shape pass masks what *looks* like a credential. An opaque refresh token
+# looks like nothing -- `rt_live_9f8e…` is one vendor's convention, not a
+# standard -- so no pattern can catch it without also redacting half of every
+# legitimate payload. What it does have is a NAME: it arrives under a key that
+# says what it is.
+
+_REAL_JWT = (
+    "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9"
+    ".eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4ifQ"
+    ".SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
+)
+_REFRESH = "rt_live_9f8e7d6c5b4a32100987654321abcdef"
+
+
+def test_a_refresh_token_is_masked_by_its_key_not_its_shape() -> None:
+    """The long-lived half of a codex blob, which no pattern can recognise.
+
+    This is the dangerous one: an access token expires within the hour, a
+    refresh token mints new ones until someone revokes it. The shape pass
+    masked the JWT and left this beside it verbatim.
+    """
+    import json
+
+    from ge_core.scrubber import scrub
+
+    blob = json.dumps(
+        {"tokens": {"access_token": _REAL_JWT, "refresh_token": _REFRESH}}
+    )
+    masked = scrub(f"the agent echoed its environment: {blob}")
+
+    assert _REAL_JWT not in masked, "the shape pass already covered this"
+    assert _REFRESH not in masked, "an opaque refresh token has a key, not a shape"
+
+
+def test_key_redaction_survives_whitespace_and_nesting() -> None:
+    """Pretty-printed and deeply nested payloads are the normal case.
+
+    An agent echoing `cat auth.json` produces indented JSON, and Harbor wraps
+    tool results several levels deep before anything reaches an artifact.
+    """
+    import json
+
+    from ge_core.scrubber import scrub
+
+    nested = json.dumps(
+        {"result": {"stdout": {"tokens": {"refresh_token": _REFRESH}}}}, indent=2
+    )
+    assert _REFRESH not in scrub(nested)
+
+
+def test_key_redaction_does_not_eat_ordinary_prose() -> None:
+    """The failure mode to avoid: redacting text that merely mentions a key.
+
+    A trajectory that discusses `refresh_token` -- an agent reading vendor docs,
+    a rubric describing an auth flow -- must survive intact. Only a value bound
+    to the key by JSON syntax is a secret.
+    """
+    from ge_core.scrubber import scrub
+
+    prose = "The API returns a refresh_token which you exchange for an access token."
+    assert scrub(prose) == prose

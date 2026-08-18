@@ -84,6 +84,39 @@ SHAPES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ),
 )
 
+#: Keys whose JSON *value* is a secret regardless of what it looks like.
+#:
+#: The shape table above asks "does this look like a credential". That question
+#: has no answer for an opaque token: `rt_live_9f8e...` is one vendor's
+#: convention, not a standard, and a pattern loose enough to catch it would
+#: redact half of every legitimate payload. But it is not shapeless -- it
+#: arrives under a key that says what it is.
+#:
+#: This matters more than the JWT beside it. An access token expires within the
+#: hour; a refresh token mints new ones until someone revokes it, so it is the
+#: half worth having and the half the shape pass silently left behind.
+#:
+#: Bound to JSON syntax (`"key": "value"`) rather than to the bare word, so
+#: prose that merely mentions `refresh_token` -- an agent reading vendor docs, a
+#: rubric describing an auth flow -- survives intact. Redacting a trajectory
+#: because it discusses authentication would make the artifact useless for the
+#: diagnostics that are the product.
+_SECRET_KEYS = ("refresh_token", "access_token", "id_token", "client_secret")
+
+KEY_SHAPES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
+    (
+        f"keyed-{key.replace('_', '-')}",
+        # `(?!\[redacted:)` keeps this pass off a value the shape pass has
+        # already masked. Without it, `"access_token": "[redacted:oauth-jwt]"`
+        # gets rewritten to `keyed-access-token` -- replacing the specific
+        # label with the generic one, which is exactly backwards. An existing
+        # test caught this, which is the second time tonight a suite has
+        # refused a change that made a message worse.
+        re.compile(rf'("{key}"\s*:\s*")(?!\[redacted:)([^"\\]{{8,}})(")'),
+    )
+    for key in _SECRET_KEYS
+)
+
 
 class CredentialTooShort(ValueError):
     """A value too short or too uniform to be scrubbed safely.
@@ -235,6 +268,12 @@ def scrub(text: str, secrets: Iterable[str] = ()) -> str:
         masked = masked.replace(secret, f"[redacted:{shape_label(secret)}]")
     for label, pattern in SHAPES:
         masked = pattern.sub(f"[redacted:{label}]", masked)
+    # Keyed values last: they are the fallback for what neither an exact value
+    # nor a shape could catch. Running after the shape pass is deliberate -- a
+    # JWT under `"access_token"` is better labelled `oauth-jwt` than
+    # `keyed-access-token`, and by the time we get here it already is.
+    for label, pattern in KEY_SHAPES:
+        masked = pattern.sub(rf"\1[redacted:{label}]\3", masked)
     return masked
 
 
