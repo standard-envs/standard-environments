@@ -330,17 +330,32 @@ describe("credentials never reach the screen", () => {
     expect(screen.getAllByText(/«redacted:anthropic»/).length).toBeGreaterThan(0);
   });
 
-  it("badges the step so the redaction is visible, not silent", () => {
+  it("badges the step so the leak is visible, not silent", () => {
     renderViewer({
       ...CODEX,
       steps: [{ step_id: 1, source: "agent", message: `token ${SECRET}` }],
     });
-    expect(screen.getByText("credential redacted")).toBeInTheDocument();
+    expect(screen.getByText("credential in artifact")).toBeInTheDocument();
+  });
+
+  it("does not claim the stored artifact was scrubbed, because it was not", () => {
+    // Redaction here is render-time only — `scripts/extract-trials.mjs` writes
+    // the trajectory verbatim and the served JSON still carries the token. A
+    // badge reading "credential redacted" would tell a reader the artifact is
+    // clean, which is the opposite of the actionable fact.
+    renderViewer({
+      ...CODEX,
+      steps: [{ step_id: 1, source: "agent", message: `token ${SECRET}` }],
+    });
+    const badge = screen.getByText("credential in artifact");
+    expect(badge).toHaveAttribute("title", expect.stringContaining("masked in this view only"));
+    expect(badge).toHaveAttribute("title", expect.stringContaining("artifact on disk is unchanged"));
+    expect(screen.queryByText("credential redacted")).not.toBeInTheDocument();
   });
 
   it("leaves a clean real trajectory unbadged", () => {
     renderViewer(CODEX);
-    expect(screen.queryByText("credential redacted")).not.toBeInTheDocument();
+    expect(screen.queryByText("credential in artifact")).not.toBeInTheDocument();
   });
 });
 

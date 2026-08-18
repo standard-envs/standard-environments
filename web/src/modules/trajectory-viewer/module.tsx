@@ -499,9 +499,18 @@ function Step({
               <Chip tone="warn">stalled {formatDuration(step.gapBeforeMs)} before this</Chip>
             ) : null}
             {step.isRepeat ? <Chip tone="warn">repeat</Chip> : null}
+            {/* Reports the FINDING, not the UI's behaviour. "credential
+                redacted" would read as "this artifact is clean" — it is not.
+                Redaction here is render-time only; the stored trajectory is
+                written verbatim and still serves the raw token. Saying so
+                turns a cosmetic note into the actionable fact: something
+                upstream leaked a credential into an artifact. */}
             {step.redacted ? (
-              <Chip tone="err" title="Credential-shaped text was replaced before render (SPEC §8.4j).">
-                credential redacted
+              <Chip
+                tone="err"
+                title="This step's stored trajectory contains credential-shaped text. It is masked in this view only — the artifact on disk is unchanged, and scrubbing it at ingest is upstream work (SPEC §8.4j)."
+              >
+                credential in artifact
               </Chip>
             ) : null}
           </div>
