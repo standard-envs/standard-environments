@@ -23,10 +23,11 @@ me every trial that scored below 0.5 on accuracy" a query instead of a scan.
 from __future__ import annotations
 
 from datetime import datetime
+from enum import StrEnum
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from ge_core.models.common import Digest
 
@@ -76,6 +77,37 @@ class TrialRecord(BaseModel):
         return self.exception_type is None and self.finished_at is not None
 
 
+class RewardStatus(StrEnum):
+    """Whether a reward dimension is a measurement or a grading failure."""
+
+    SCORED = "scored"
+    ERRORED = "errored"
+
+
+def validate_reward_outcome(
+    *,
+    status: RewardStatus,
+    value: float | None,
+    error: str | None,
+    attempts: int | None,
+    kind: str | None,
+) -> None:
+    """Keep Python-valid reward outcomes identical to the database CHECK."""
+    if attempts is not None and attempts < 0:
+        raise ValueError("reward attempts must be non-negative")
+    if status is RewardStatus.SCORED:
+        if value is None or error is not None or kind is not None:
+            raise ValueError("a scored reward requires value and forbids error/kind")
+    elif (
+        value is not None
+        or not error
+        or not error.strip()
+        or not kind
+        or not kind.strip()
+    ):
+        raise ValueError("an errored reward requires error/kind and forbids value")
+
+
 class TrialReward(BaseModel):
     """One entry of `VerifierResult.rewards`, flattened into a row.
 
@@ -87,4 +119,26 @@ class TrialReward(BaseModel):
 
     trial_id: UUID  # -> TrialRecord.trial_id
     dimension: str
-    value: float
+    value: float | None = None
+    status: RewardStatus = RewardStatus.SCORED
+    error: str | None = None
+    attempts: int | None = None
+    kind: str | None = None
+
+    @field_validator("attempts", mode="before")
+    @classmethod
+    def _attempts_are_integers(cls, value: Any) -> Any:
+        if isinstance(value, bool):
+            raise ValueError("reward attempts must be an integer, not bool")
+        return value
+
+    @model_validator(mode="after")
+    def _outcome_is_consistent(self) -> TrialReward:
+        validate_reward_outcome(
+            status=self.status,
+            value=self.value,
+            error=self.error,
+            attempts=self.attempts,
+            kind=self.kind,
+        )
+        return self

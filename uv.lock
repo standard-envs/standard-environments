@@ -1034,9 +1034,10 @@ dev = [
 
 [[package]]
 name = "ge-criteria"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "packages/ge-criteria" }
 dependencies = [
+    { name = "ge-core" },
     { name = "harbor-rewardkit" },
 ]
 
@@ -1090,6 +1091,7 @@ dev = [
 requires-dist = [
     { name = "asyncpg", marker = "extra == 'database'", specifier = "==0.31.0" },
     { name = "duckdb", marker = "extra == 'database'", specifier = "==1.5.5" },
+    { name = "ge-core", editable = "packages/ge-core" },
     { name = "ge-criteria", extras = ["spreadsheet", "documents", "database", "structured"], marker = "extra == 'all'", editable = "packages/ge-criteria" },
     { name = "harbor-rewardkit", specifier = "==0.1.7" },
     { name = "icalendar", marker = "extra == 'structured'", specifier = "==7.2.2" },

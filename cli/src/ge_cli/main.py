@@ -10,20 +10,21 @@ from __future__ import annotations
 
 import json
 import shutil
-import tempfile
 from pathlib import Path
 
 import typer
 
-from ge_cli import _harbor, _profile
+from ge_cli import _gate, _harbor, _profile
+from ge_cli._gate import LocalGate, RungResult
 from ge_cli._profile import Finding
+from ge_core.harbor.pin import PinUnreadable, pinned_harbor_version
 
 app = typer.Typer(
     name="ge",
     help=(
         "The general-environments CLI -- a thin wrapper over `harbor`.\n\n"
         "Adds the ge task profile, the submission validity gate, and grading "
-        "via rewardkit + ge-criteria. Everything else shells out to harbor, so "
+        "via resilient ge-rewardkit. Everything else shells out to harbor, so "
         "a ge task stays runnable by stock `harbor run`."
     ),
     no_args_is_help=True,
@@ -141,11 +142,15 @@ def task_init(
     if not shared_verifier:
         _profile.write_verifier_dockerfile(task_dir, verifier_image=verifier_image)
 
-    # harbor's template seeds a pytest stub that rewardkit does not use, and
-    # leaving it behind makes the tests/ directory read as two grading systems.
-    stub = task_dir / "tests" / "test_outputs.py"
-    if stub.is_file() and "def test_outputs" in stub.read_text(encoding="utf-8"):
-        stub.unlink()
+    # There used to be a cleanup here for a `tests/test_outputs.py` pytest stub.
+    # It was dead: harbor 0.21.0 keeps that file at
+    # `cli/template-task/pytest-tests/test_outputs.py`, and `harbor task init`
+    # does not copy `pytest-tests/` into a scaffolded task at all -- verified by
+    # listing both the template and a fresh scaffold. Deleting a file that is
+    # never there is not harmless: it tells the next reader that harbor emits
+    # two grading systems, and they will design around a problem that does not
+    # exist. If a future harbor does ship it, the loop test's scaffold assertions
+    # are where that shows up.
 
     typer.secho(f"\nInitialised {task_dir}", fg=typer.colors.GREEN)
     typer.echo("  ge profile: " + ("added" if added else "already present, left alone"))
@@ -160,10 +165,12 @@ def task_init(
     typer.echo("  2. Write your criteria in tests/criteria.py")
     if not shared_verifier:
         typer.secho(
-            "  3. Declare every file the criteria grade in task.toml:\n"
+            "  3. Fill in the `artifacts = []` at the TOP of task.toml with\n"
+            "     every file the criteria grade:\n"
             '       artifacts = [{ source = "/app/your-output.csv" }]\n'
             "     A separate verifier sees only copied artifacts -- without this\n"
-            "     the workspace is empty and everything scores 0.0.",
+            "     the workspace is empty and everything scores 0.0. It has to be\n"
+            "     the top-level key; a copy inside a table is not read.",
             fg=typer.colors.YELLOW,
         )
     typer.echo(f"\nThen: ge task validate {task_dir}")
@@ -186,6 +193,14 @@ def task_validate(
     quality_model: str = typer.Option(
         "claude-sonnet-4-6", "--quality-model", help="Model for the quality check."
     ),
+    as_json: bool = typer.Option(
+        False,
+        "--json",
+        help=(
+            "Emit only the gate result as JSON, in the shape the API stores. "
+            "Suppresses the human-readable report so CI can parse stdout."
+        ),
+    ),
 ) -> None:
     """Run the SPEC 3.4 validity gate.
 
@@ -197,7 +212,15 @@ def task_validate(
     4. Schema-valid task.toml and ge profile files.
     5. LLM quality check, delegated to `harbor check`.
 
-    Exits non-zero if any check fails, so CI can gate submission on it.
+    Checks 1 and 2 run as a **ladder**, exactly as ticket 010 runs them
+    server-side: nop is free, oracle costs a judge call on any task with a
+    rubric, and a task nop already scored is one there is no point paying to
+    grade. So oracle runs only behind a clean nop.
+
+    Exits non-zero if any check that ran fails, so CI can gate submission on it.
+    A check `--skip-run` or `--skip-quality` opted out of is not a check that
+    failed -- but it is also not one that passed, and `--json`'s `outcome`
+    reports that honestly (see `LocalGate.satisfied`).
     """
     task_dir = task_dir.resolve()
     if not task_dir.is_dir():
@@ -206,87 +229,105 @@ def task_validate(
         )
         raise typer.Exit(code=2)
 
-    typer.echo(f"Validating {task_dir}")
-    passed = True
+    if not as_json:
+        typer.echo(f"Validating {task_dir}")
 
-    passed &= _report("Structure", _profile.check_structure(task_dir))
-    passed &= _report("Profile", _profile.check_profile(task_dir))
-    passed &= _report("Canary", [_profile.check_canary(task_dir)])
+    structure = _profile.check_structure(task_dir)
+    profile = _profile.check_profile(task_dir)
+    canary = _profile.check_canary(task_dir)
 
-    if skip_run:
-        typer.secho(
-            "\nSkipped: nop and oracle runs (--skip-run)", fg=typer.colors.YELLOW
-        )
+    gate = LocalGate(
+        canary_present=canary.ok,
+        schema_valid=all(f.ok for f in (*structure, *profile)),
+        skipped=frozenset(
+            name for name, off in (("runs", skip_run), ("quality", skip_quality)) if off
+        ),
+    )
+
+    if not as_json:
+        _report("Structure", structure)
+        _report("Profile", profile)
+        _report("Canary", [canary])
+
+    if not skip_run:
+        gate.nop, gate.oracle, gate.checked_at = _gate.run_ladder(task_dir)
+    if not skip_quality:
+        quality = _gate_quality(task_dir, quality_model)
+        gate.quality_check_passed = quality.ok
+        gate.quality_check_notes = quality.detail
     else:
-        passed &= _report("Reward bounds", _gate_runs(task_dir))
+        gate.quality_check_notes = "skipped (--skip-quality); not established"
 
-    if skip_quality:
-        typer.secho(
-            "\nSkipped: LLM quality check (--skip-quality)", fg=typer.colors.YELLOW
-        )
+    if as_json:
+        typer.echo(json.dumps(gate.document(), indent=2))
     else:
-        passed &= _report("Quality", [_gate_quality(task_dir, quality_model)])
+        _render_gate(gate, skip_run=skip_run, skip_quality=skip_quality)
 
-    if passed:
-        typer.secho(
-            "\nAll checks passed -- task is submittable.", fg=typer.colors.GREEN
-        )
-    else:
-        typer.secho("\nValidity gate FAILED.", fg=typer.colors.RED, err=True)
+    if not gate.satisfied:
         raise typer.Exit(code=1)
 
 
-def _gate_runs(task_dir: Path) -> list[Finding]:
-    """Check the two reward bounds: nop scores 0.0 and oracle scores 1.0.
+def _render_gate(gate: LocalGate, *, skip_run: bool, skip_quality: bool) -> None:
+    """Print the gate's verdict in the four SPEC 8.4b outcomes.
 
-    These are the checks that actually establish a task is well-formed. A task
-    where nop scores above zero is rewarding something other than the work, and
-    one where oracle scores below one has a rubric nobody can satisfy.
+    The old rendering printed `PASS`/`FAIL` beside each rung, which collapsed
+    three unrelated defects into one red mark -- and rendered a *void* rung, one
+    that produced no trustworthy complete reward, as `run failed: ...`, which reads to
+    anyone scanning output as a score of zero. Each outcome now names the defect
+    (SPEC 8.4b, R9): what is wrong, not that something is.
     """
-    findings = []
-    for agent, want, meaning in (
-        ("nop", 0.0, "a task doing nothing must not pass"),
-        ("oracle", 1.0, "the reference solution must pass"),
-    ):
-        try:
-            score = _score_with_agent(task_dir, agent)
-        except Exception as exc:  # noqa: BLE001 -- report any failure as a finding
-            findings.append(
-                Finding(f"{agent} scores {want}", False, f"run failed: {exc}")
-            )
-            continue
-        findings.append(
-            Finding(
-                f"{agent} scores {want}",
-                score == want,
-                f"scored {score} ({meaning})",
-            )
+    typer.echo("\nReward bounds")
+    if skip_run:
+        typer.secho("  SKIP  nop and oracle runs (--skip-run)", fg=typer.colors.YELLOW)
+    else:
+        for rung in (gate.nop, gate.oracle):
+            typer.echo(f"  {_rung_line(rung)}")
+
+    typer.echo("\nQuality")
+    if skip_quality:
+        typer.secho(
+            "  SKIP  LLM quality check (--skip-quality) -- not established, "
+            "so the outcome below cannot be `passing`",
+            fg=typer.colors.YELLOW,
         )
-    return findings
+    else:
+        colour = typer.colors.GREEN if gate.quality_check_passed else typer.colors.RED
+        typer.secho(f"  harbor check: {gate.quality_check_notes}", fg=colour)
+
+    outcome = gate.outcome
+    # Coloured by `satisfied`, not by `outcome`, so the colour agrees with the
+    # exit code. A green `checks_failed` looks odd for exactly one second and
+    # then reads correctly: the rungs are clean and only a skipped check keeps
+    # it from `passing`. A red line above an exit code of 0 never reads
+    # correctly.
+    colour = typer.colors.GREEN if gate.satisfied else typer.colors.RED
+    typer.echo("")
+    typer.secho(f"{outcome.value}: {gate.meaning}", fg=colour, bold=True)
+    if gate.gate_error is not None:
+        typer.secho(
+            f"  cause: {gate.gate_error.value} -- {gate.gate_error_detail}",
+            fg=typer.colors.RED,
+        )
+    if gate.satisfied and not gate.passed:
+        typer.secho(
+            "Every check that ran is clean; the skipped ones are why this is "
+            "not `passing`.",
+            fg=typer.colors.YELLOW,
+        )
 
 
-def _score_with_agent(task_dir: Path, agent: str) -> float:
-    """Run one trial with *agent* in a throwaway jobs dir and return its reward."""
-    with tempfile.TemporaryDirectory(prefix=f"ge-gate-{agent}-") as tmp:
-        jobs_dir = Path(tmp)
-        result = _harbor.harbor(
-            "run",
-            "--path",
-            str(task_dir),
-            "--agent",
-            agent,
-            "--jobs-dir",
-            str(jobs_dir),
-            "--n-attempts",
-            "1",
-            capture=True,
+def _rung_line(rung: RungResult) -> str:
+    """One rung, said in a way that distinguishes a zero from a non-answer."""
+    target = _gate.RUNG_TARGETS[rung.rung]
+    if not rung.ran:
+        return f"----  {rung.rung.value}: not run (the ladder stopped below it)"
+    if not rung.answered:
+        return (
+            f"VOID  {rung.rung.value}: no trustworthy complete reward "
+            f"({rung.error.value if rung.error else 'unknown'})"
         )
-        try:
-            rewards = _harbor.read_reward(jobs_dir)
-        except FileNotFoundError as exc:
-            tail = (result.stderr or result.stdout or "").strip().splitlines()[-5:]
-            raise RuntimeError(f"{exc}; harbor output: {' / '.join(tail)}") from exc
-        return _harbor.main_score(rewards)
+    verdict = "ok" if rung.reward == target else f"expected {target}"
+    return f"{rung.reward:>4.2f}  {rung.rung.value}: {verdict}"
 
 
 def _gate_quality(task_dir: Path, model: str) -> Finding:
@@ -346,21 +387,45 @@ def run(
     if result.returncode != 0:
         raise typer.Exit(code=result.returncode)
 
+    trial_dir = _harbor.resolve_trial_dir(jobs_dir)
+    reward_errors = _harbor.read_reward_errors(jobs_dir, trial_dir=trial_dir)
     try:
-        rewards = _harbor.read_reward(jobs_dir)
+        rewards = _harbor.read_reward(jobs_dir, trial_dir=trial_dir)
     except FileNotFoundError:
+        if reward_errors:
+            rewards = {}
+        else:
+            typer.secho(
+                "error: run is void -- no trustworthy complete reward was produced "
+                "(reward.json is missing).",
+                fg=typer.colors.RED,
+                err=True,
+            )
+            raise typer.Exit(code=1) from None
+    except _harbor.EmptyRewardFile as exc:
+        if reward_errors:
+            rewards = {}
+        else:
+            typer.secho(
+                f"error: run is void -- reward.json is untrustworthy: {exc}",
+                fg=typer.colors.RED,
+                err=True,
+            )
+            raise typer.Exit(code=1) from None
+    except _harbor.InvalidRewardFile as exc:
         typer.secho(
-            "warning: run finished but no reward.json was produced.",
-            fg=typer.colors.YELLOW,
+            f"error: run is void -- reward.json is untrustworthy: {exc}",
+            fg=typer.colors.RED,
             err=True,
         )
-        return
+        raise typer.Exit(code=1) from None
 
     summary = {
         "task": str(task),
         "agent": agent,
         "model": model,
         "rewards": rewards,
+        "reward_errors": reward_errors,
     }
     sidecar = jobs_dir / "ge-summary.json"
     sidecar.write_text(json.dumps(summary, indent=2), encoding="utf-8")
@@ -369,6 +434,19 @@ def run(
     for name, value in sorted(rewards.items()):
         typer.echo(f"  {value:>6.4f}  {name}")
     typer.secho(f"\nWrote {sidecar}", fg=typer.colors.GREEN)
+    if reward_errors:
+        typer.secho(
+            "error: run is void -- no trustworthy complete reward was produced; "
+            "see reward_errors in the summary.",
+            fg=typer.colors.RED,
+            err=True,
+        )
+        for dimension, outcome in sorted(reward_errors.items()):
+            typer.echo(
+                f"  {dimension}: {outcome.get('error', 'unknown verifier error')}",
+                err=True,
+            )
+        raise typer.Exit(code=1)
 
 
 # --- ge grade ----------------------------------------------------------------
@@ -386,11 +464,12 @@ def grade(
         None, "--output", "-o", help="Where to write reward.json."
     ),
 ) -> None:
-    """Grade a workspace with rewardkit.
+    """Grade a workspace with ticket 016's resilient Rewardkit runner.
 
     This is also what a generated `tests/test.sh` calls in-container. Inside the
-    platform verifier image it runs the preinstalled `rewardkit` with no network
-    access; outside it, it falls back to `uvx`.
+    platform verifier image it runs preinstalled `ge-rewardkit` with no network
+    access. Terminal judge dimensions are written to `reward-errors.json`
+    without erasing successful programmatic rewards.
     """
     if not tests.is_dir():
         typer.secho(f"error: {tests} is not a directory", fg=typer.colors.RED, err=True)
@@ -460,11 +539,18 @@ def criteria_list(
 
 @app.command("doctor")
 def doctor() -> None:
-    """Report which external tools `ge` can find, and their versions."""
-    rows = []
+    """Report which external tools `ge` can find, and their versions.
+
+    Harbor is checked against the pin, not merely found. Repo rule 1 pins it
+    exactly because `tasks.digest` reimplements Harbor's content-digest
+    algorithm (ticket 002): a Harbor that is not the pinned one can change that
+    algorithm and stop trials resolving to tasks *with no error anywhere*. So
+    "harbor is installed" is not the useful answer -- "harbor is the one we
+    conform to" is.
+    """
+    rows = [_check_harbor_version()]
     for tool, args in (
-        ("harbor", ["--version"]),
-        ("rewardkit", ["--help"]),
+        ("ge-rewardkit", ["--help"]),
         ("docker", ["--version"]),
     ):
         path = shutil.which(tool)
@@ -472,19 +558,47 @@ def doctor() -> None:
             rows.append(Finding(tool, False, "not on PATH"))
             continue
         detail = path
-        if tool != "rewardkit":
-            import subprocess
+        import subprocess
 
-            out = subprocess.run([path, *args], capture_output=True, text=True)
-            detail = (
-                (out.stdout or out.stderr).strip().splitlines()[0]
-                if out.stdout or out.stderr
-                else path
-            )
+        out = subprocess.run([path, *args], capture_output=True, text=True)
+        detail = (
+            (out.stdout or out.stderr).strip().splitlines()[0]
+            if out.stdout or out.stderr
+            else path
+        )
         rows.append(Finding(tool, True, detail))
 
     if not _report("Tools", rows):
         raise typer.Exit(code=1)
+
+
+def _check_harbor_version() -> Finding:
+    """`harbor`'s version on PATH, against the pin ge-core declares."""
+    try:
+        pin = pinned_harbor_version()
+    except PinUnreadable as exc:
+        return Finding("harbor", False, f"cannot read the pin: {exc}")
+
+    path = shutil.which("harbor")
+    if path is None:
+        return Finding("harbor", False, f"not on PATH (pinned at {pin})")
+
+    import subprocess
+
+    out = subprocess.run([path, "--version"], capture_output=True, text=True)
+    found = (out.stdout or out.stderr).strip().splitlines()
+    installed = found[0].strip() if found else ""
+    # `harbor --version` prints a bare version on 0.21.0, but a prefixed form
+    # is the more common CLI convention and costs one line to tolerate.
+    installed = installed.rsplit(" ", 1)[-1] if installed else ""
+    if installed == pin:
+        return Finding("harbor", True, f"{installed} at {path} (matches the pin)")
+    return Finding(
+        "harbor",
+        False,
+        f"{installed or 'unknown'} at {path}, but ge-core pins harbor=={pin}; "
+        "our task digest reimplements Harbor's and drifts silently",
+    )
 
 
 if __name__ == "__main__":

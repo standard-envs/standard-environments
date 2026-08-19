@@ -1,0 +1,10 @@
+[judge]
+judge = "openai/gpt-5-mini"
+files = ["/app/example-evidence.txt"]
+timeout = 5
+
+[[criterion]]
+id = "example-judge"
+name = "example_judge"
+description = "The example evidence is present."
+type = "binary"

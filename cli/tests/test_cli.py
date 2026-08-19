@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -57,6 +60,225 @@ def test_grade_rejects_a_non_directory(tmp_path):
     assert result.exit_code == 2
 
 
+def test_grade_uses_resilient_runner_and_preserves_judge_error_sidecar(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """A terminal judge error may coexist with a successful numeric dimension."""
+    scripts = tmp_path / "bin"
+    scripts.mkdir()
+    resilient = scripts / "ge-rewardkit"
+    resilient.write_text(
+        f"#!{sys.executable}\n"
+        "import json, sys\n"
+        "from pathlib import Path\n"
+        "args = sys.argv[1:]\n"
+        "output = Path(args[args.index('--output') + 1])\n"
+        "output.write_text(json.dumps({'programmatic': 1.0}))\n"
+        "output.with_name('reward-errors.json').write_text(json.dumps({\n"
+        "    'judged': {\n"
+        "        'status': 'errored',\n"
+        "        'kind': 'llm',\n"
+        "        'error': 'judge unavailable',\n"
+        "        'attempts': 3,\n"
+        "    }\n"
+        "}))\n"
+    )
+    resilient.chmod(0o755)
+    # If the CLI regresses to plain rewardkit, this decoy makes the test fail
+    # rather than accidentally resolving a globally installed binary.
+    plain = scripts / "rewardkit"
+    plain.write_text("#!/bin/sh\nexit 99\n")
+    plain.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{scripts}{os.pathsep}{os.environ.get('PATH', '')}")
+
+    tests = tmp_path / "tests"
+    workspace = tmp_path / "workspace"
+    tests.mkdir()
+    workspace.mkdir()
+    output = tmp_path / "reward.json"
+    result = runner.invoke(
+        app,
+        [
+            "grade",
+            str(tests),
+            "--workspace",
+            str(workspace),
+            "--output",
+            str(output),
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(output.read_text()) == {"programmatic": 1.0}
+    errors = json.loads((tmp_path / "reward-errors.json").read_text())
+    assert errors["judged"]["status"] == "errored"
+    assert errors["judged"]["attempts"] == 3
+
+
+def _fake_run_artifacts(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    reward_text: str | None,
+    reward_errors_text: str | None = None,
+) -> None:
+    def fake(*args: str, **_kwargs):
+        jobs_dir = Path(args[args.index("--jobs-dir") + 1])
+        trial = jobs_dir / "job" / "demo__trial"
+        verifier = trial / "verifier"
+        verifier.mkdir(parents=True)
+        if reward_text is not None:
+            (verifier / "reward.json").write_text(reward_text)
+        if reward_errors_text is not None:
+            (verifier / "reward-errors.json").write_text(reward_errors_text)
+        (trial / "result.json").write_text(json.dumps({"exception_info": None}))
+        # Real Harbor writes this job-level document after the trial. It must
+        # not become the sidecar collector's trial directory.
+        (trial.parent / "result.json").write_text(json.dumps({"stats": {}}))
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr(_harbor, "harbor", fake)
+
+
+def test_run_records_terminal_dimensions_and_exits_nonzero(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    _fake_run_artifacts(
+        monkeypatch,
+        reward_text=json.dumps({"programmatic": 1.0}),
+        reward_errors_text=json.dumps(
+            {
+                "judged": {
+                    "status": "errored",
+                    "kind": "llm",
+                    "error": "judge unavailable",
+                    "attempts": 3,
+                }
+            }
+        ),
+    )
+    jobs = tmp_path / "runs"
+
+    result = runner.invoke(
+        app, ["run", "--task", str(tmp_path), "--jobs-dir", str(jobs)]
+    )
+
+    assert result.exit_code == 1
+    assert "no trustworthy complete reward" in result.output
+    summary = json.loads((jobs / "ge-summary.json").read_text())
+    assert summary["rewards"] == {"programmatic": 1.0}
+    assert summary["reward_errors"]["judged"]["attempts"] == 3
+
+
+@pytest.mark.parametrize("reward_text", ["{}", None], ids=["empty", "missing"])
+def test_run_all_errored_grade_writes_structured_summary_before_exiting(
+    reward_text: str | None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    _fake_run_artifacts(
+        monkeypatch,
+        reward_text=reward_text,
+        reward_errors_text=json.dumps(
+            {
+                "programmatic": {
+                    "status": "errored",
+                    "kind": "programmatic",
+                    "error": "criterion dependency unavailable",
+                    "attempts": 1,
+                }
+            }
+        ),
+    )
+    jobs = tmp_path / "runs"
+
+    result = runner.invoke(
+        app, ["run", "--task", str(tmp_path), "--jobs-dir", str(jobs)]
+    )
+
+    assert result.exit_code == 1
+    assert "see reward_errors in the summary" in result.output
+    assert "reward.json is untrustworthy" not in result.output
+    summary = json.loads((jobs / "ge-summary.json").read_text())
+    assert summary["rewards"] == {}
+    assert summary["reward_errors"]["programmatic"]["kind"] == "programmatic"
+
+
+@pytest.mark.parametrize("reward_text", ["{not-json", '{"reward": "bad"}'])
+def test_run_does_not_tolerate_malformed_reward_because_a_sidecar_exists(
+    reward_text: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    _fake_run_artifacts(
+        monkeypatch,
+        reward_text=reward_text,
+        reward_errors_text=json.dumps(
+            {
+                "judged": {
+                    "status": "errored",
+                    "kind": "llm",
+                    "error": "judge unavailable",
+                    "attempts": 3,
+                }
+            }
+        ),
+    )
+    jobs = tmp_path / "runs"
+
+    result = runner.invoke(
+        app, ["run", "--task", str(tmp_path), "--jobs-dir", str(jobs)]
+    )
+
+    assert result.exit_code == 1
+    assert "reward.json is untrustworthy" in result.output
+    assert not (jobs / "ge-summary.json").exists()
+
+
+def test_run_malformed_sidecar_is_a_verifier_error_and_exits_nonzero(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    _fake_run_artifacts(
+        monkeypatch,
+        reward_text=json.dumps({"programmatic": 1.0}),
+        reward_errors_text="{not-json",
+    )
+    jobs = tmp_path / "runs"
+
+    result = runner.invoke(
+        app, ["run", "--task", str(tmp_path), "--jobs-dir", str(jobs)]
+    )
+
+    assert result.exit_code == 1
+    summary = json.loads((jobs / "ge-summary.json").read_text())
+    verifier = summary["reward_errors"]["__verifier__"]
+    assert verifier["kind"] == "verifier"
+    assert "malformed" in verifier["error"]
+
+
+@pytest.mark.parametrize(
+    "reward",
+    [
+        {"reward": 1.0, "note": "invalid"},
+        {},
+    ],
+    ids=["mixed-invalid-value", "empty-object"],
+)
+def test_run_invalid_reward_has_diagnostic_not_traceback(
+    reward: object, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    _fake_run_artifacts(
+        monkeypatch,
+        reward_text=json.dumps(reward),
+    )
+
+    result = runner.invoke(
+        app,
+        ["run", "--task", str(tmp_path), "--jobs-dir", str(tmp_path / "runs")],
+    )
+
+    assert result.exit_code == 1
+    assert "reward.json is untrustworthy" in result.output
+    assert "Traceback" not in result.output
+
+
 # --- reward plumbing ---------------------------------------------------------
 
 
@@ -83,16 +305,73 @@ def test_read_reward_prefers_the_most_recent(tmp_path: Path):
     assert _harbor.read_reward(tmp_path) == {"reward": 0.9}
 
 
+def test_run_does_not_mix_older_reward_with_newer_error_only_trial(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    def fake(*args: str, **_kwargs):
+        jobs = Path(args[args.index("--jobs-dir") + 1])
+        old = jobs / "job" / "old__trial"
+        old_verifier = old / "verifier"
+        old_verifier.mkdir(parents=True)
+        (old_verifier / "reward.json").write_text(json.dumps({"reward": 1.0}))
+        old_result = old / "result.json"
+        old_result.write_text(json.dumps({"exception_info": None}))
+        os.utime(old_result, (1, 1))
+
+        new = jobs / "job" / "new__trial"
+        new_verifier = new / "verifier"
+        new_verifier.mkdir(parents=True)
+        (new_verifier / "reward-errors.json").write_text(
+            json.dumps(
+                {
+                    "judged": {
+                        "status": "errored",
+                        "kind": "llm",
+                        "error": "new trial judge unavailable",
+                        "attempts": 3,
+                    }
+                }
+            )
+        )
+        new_result = new / "result.json"
+        new_result.write_text(json.dumps({"exception_info": None}))
+        os.utime(new_result, (2, 2))
+        # A job-level result is newest overall but is not itself a trial.
+        job_result = new.parent / "result.json"
+        job_result.write_text(json.dumps({"stats": {}}))
+        os.utime(job_result, (3, 3))
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr(_harbor, "harbor", fake)
+    jobs = tmp_path / "runs"
+
+    result = runner.invoke(
+        app, ["run", "--task", str(tmp_path), "--jobs-dir", str(jobs)]
+    )
+
+    assert result.exit_code == 1
+    summary = json.loads((jobs / "ge-summary.json").read_text())
+    assert summary["rewards"] == {}
+    assert summary["reward_errors"]["judged"]["error"].startswith("new trial")
+
+
 def test_read_reward_raises_when_absent(tmp_path: Path):
     with pytest.raises(FileNotFoundError):
         _harbor.read_reward(tmp_path)
 
 
-def test_read_reward_skips_non_numeric_values(tmp_path: Path):
+def test_read_reward_rejects_a_mixed_numeric_and_invalid_map(tmp_path: Path):
     (tmp_path / "reward.json").write_text(
         json.dumps({"reward": 1.0, "note": "not a score"})
     )
-    assert _harbor.read_reward(tmp_path) == {"reward": 1.0}
+    with pytest.raises(_harbor.InvalidRewardFile, match="note"):
+        _harbor.read_reward(tmp_path)
+
+
+def test_read_reward_rejects_an_empty_object(tmp_path: Path):
+    (tmp_path / "reward.json").write_text("{}")
+    with pytest.raises(_harbor.InvalidRewardFile, match="contains no rewards"):
+        _harbor.read_reward(tmp_path)
 
 
 @pytest.mark.parametrize(

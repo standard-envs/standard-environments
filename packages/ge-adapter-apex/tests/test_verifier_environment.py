@@ -76,7 +76,7 @@ def _verifier_harness_env(
     """Build a hermetic shell environment with a deterministic RewardKit stand-in."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
-    rewardkit = bin_dir / "rewardkit"
+    rewardkit = bin_dir / "ge-rewardkit"
     rewardkit.write_text(
         """#!/bin/sh
 if [ -n "${GE_TEST_REWARDKIT_CALLED:-}" ]; then
@@ -163,40 +163,62 @@ def _verifier_harness_command(task_dir: Path, env: dict[str, str]) -> list[str]:
 def test_rendered_verifier_pins_the_approved_judge_executables(
     tmp_path: Path,
 ) -> None:
-    """The generated image carries both CLIs used by approved RewardKit judges."""
+    """The generated verifier inherits the exact CLIs from the platform image."""
     task_dir = _render_apex_task(tmp_path)
-    dockerfile = (task_dir / "tests" / "Dockerfile").read_text()
+    task_dockerfile = (task_dir / "tests" / "Dockerfile").read_text()
+    platform_dockerfile = (
+        Path(__file__).parents[3] / "images" / "verifier" / "Dockerfile"
+    ).read_text()
 
+    assert "FROM ge-verifier:0.3.0" in task_dockerfile
     assert (
         "node:24.14.0-trixie-slim@sha256:"
-        "8c8f12cedb96c3b59642cf30d713943c2b223990c9919b96a141681f62e6e292" in dockerfile
+        "8c8f12cedb96c3b59642cf30d713943c2b223990c9919b96a141681f62e6e292"
+        in platform_dockerfile
     )
-    assert "COPY --from=node-runtime /usr/local/ /usr/local/" not in dockerfile
     assert (
-        "COPY --from=node-runtime /usr/local/bin/node /usr/local/bin/node" in dockerfile
+        "python:3.13-slim@sha256:"
+        "ffb752e139c0a19692a43af8d8523b274222dd68eebad5d583b45c2201c6e30a"
+        in platform_dockerfile
+    )
+    assert "COPY --from=node-runtime /usr/local/ /usr/local/" not in platform_dockerfile
+    assert (
+        "COPY --from=node-runtime /usr/local/bin/node /usr/local/bin/node"
+        in platform_dockerfile
     )
     assert (
         "COPY --from=node-runtime /usr/local/lib/node_modules/npm "
-        "/usr/local/lib/node_modules/npm" in dockerfile
+        "/usr/local/lib/node_modules/npm" in platform_dockerfile
     )
     assert (
-        "ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm" in dockerfile
+        "ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm"
+        in platform_dockerfile
     )
     assert (
-        "ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx" in dockerfile
+        "ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx"
+        in platform_dockerfile
     )
-    assert 'test "$(node --version)" = "v24.14.0"' in dockerfile
-    assert 'test "$(npm --version)" = "11.9.0"' in dockerfile
-    assert "apt-get install" not in dockerfile
-    assert "ARG CODEX_CLI_VERSION=0.147.0" in dockerfile
-    assert "ARG CLAUDE_CODE_VERSION=2.1.234" in dockerfile
-    assert '"@openai/codex@${CODEX_CLI_VERSION}"' in dockerfile
-    assert '"@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"' in dockerfile
-    assert 'test "$(codex --version)" = "codex-cli ${CODEX_CLI_VERSION}"' in dockerfile
+    assert 'test "$(node --version)" = "v24.14.0"' in platform_dockerfile
+    assert 'test "$(npm --version)" = "11.9.0"' in platform_dockerfile
+    assert "ARG CODEX_CLI_VERSION=0.147.0" in platform_dockerfile
+    assert "ARG CLAUDE_CODE_VERSION=2.1.234" in platform_dockerfile
+    assert '"duckdb==1.5.5"' in platform_dockerfile
+    assert '"jsonpath-ng==1.8.0"' in platform_dockerfile
+    assert '"icalendar==7.2.2"' in platform_dockerfile
+    assert '"@openai/codex@${CODEX_CLI_VERSION}"' in platform_dockerfile
+    assert '"@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"' in platform_dockerfile
+    assert (
+        'test "$(codex --version)" = "codex-cli ${CODEX_CLI_VERSION}"'
+        in platform_dockerfile
+    )
     assert (
         'test "$(claude --version)" = "${CLAUDE_CODE_VERSION} (Claude Code)"'
-        in dockerfile
+        in platform_dockerfile
     )
+    assert "ge-rewardkit --help > /dev/null" in platform_dockerfile
+    verifier_script = (task_dir / "tests" / "test.sh").read_text()
+    assert 'ge-rewardkit "$rewardkit_tests_dir"' in verifier_script
+    assert '\nrewardkit "$rewardkit_tests_dir"' not in verifier_script
 
 
 def test_rendered_verifier_uses_fixed_production_paths_without_an_argv_test_mode(

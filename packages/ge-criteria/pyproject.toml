@@ -1,14 +1,18 @@
 [project]
 name = "ge-criteria"
-version = "0.1.0"
+version = "0.2.0"
 description = "Domain criteria for general-environments: rewardkit-compatible @criterion functions for spreadsheets, documents, databases, and structured output."
 readme = "README.md"
 requires-python = ">=3.12"
 # rewardkit supplies the @criterion decorator and the registry these functions
 # register into. It is a hard dependency: without it there is nothing to import.
 dependencies = [
+    "ge-core",
     "harbor-rewardkit==0.1.7",
 ]
+
+[project.scripts]
+ge-rewardkit = "ge_criteria.__main__:main"
 
 [project.optional-dependencies]
 # Grouped so a task that only grades spreadsheets does not pull a PDF stack.

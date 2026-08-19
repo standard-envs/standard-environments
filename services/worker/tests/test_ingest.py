@@ -38,6 +38,7 @@ from ge_api.db.tables import (
     Trial,
     TrialReward,
 )
+from ge_api.services.results import _scrubbed
 from ge_core.models.market import CredentialSource, is_delivery_eligible
 from ge_core.ports.runner import RunStatus
 from ge_core.scrubber import Scrubber
@@ -194,6 +195,28 @@ async def test_structured_auth_material_is_scrubbed_before_the_jsonb_write(
     ]
 
 
+def test_scrubbed_collision_keys_are_order_independent() -> None:
+    first = "sk-proj-" + "FirstCredential9" * 2
+    second = "sk-proj-" + "SecondCredential8" * 2
+    existing_marker = "[redacted:credential-key-1]"
+    forward = _scrubbed(
+        {first: "first", existing_marker: "safe", second: "second"}, Scrubber()
+    )
+    reverse = _scrubbed(
+        {second: "second", existing_marker: "safe", first: "first"}, Scrubber()
+    )
+
+    assert forward == reverse
+    assert forward == {
+        existing_marker: "safe",
+        "[redacted:credential-key-2]": "first",
+        "[redacted:credential-key-3]": "second",
+    }
+    rendered = json.dumps(forward)
+    assert first not in rendered
+    assert second not in rendered
+
+
 async def test_every_served_trial_string_comes_from_the_scrubbed_mapping(
     session, users, client
 ) -> None:
@@ -316,6 +339,37 @@ async def test_rewards_are_flattened_into_queryable_rows(session, users) -> None
     assert len(low) == 1
 
 
+async def test_errored_judge_dimension_is_stored_without_a_false_zero(
+    session, users
+) -> None:
+    payload = trial_result(
+        verifier_result={"rewards": {"programmatic": 1.0}},
+        _ge_reward_errors={
+            "judged": {
+                "status": "errored",
+                "kind": "llm",
+                "error": "RateLimitError: provider overloaded",
+                "attempts": 3,
+            }
+        },
+    )
+
+    await ingest_trial_result(session, payload)
+
+    rows = {
+        row.dimension: row
+        for row in await session.scalars(
+            sa.select(TrialReward).where(TrialReward.trial_id == payload["id"])
+        )
+    }
+    assert rows["programmatic"].status == "scored"
+    assert rows["programmatic"].value == 1.0
+    assert rows["judged"].status == "errored"
+    assert rows["judged"].value is None
+    assert rows["judged"].attempts == 3
+    assert "overloaded" in rows["judged"].error
+
+
 async def test_multi_step_rewards_are_namespaced_by_step(session, users) -> None:
     """Two steps scoring the same dimension must not collide into one row."""
     payload = trial_result(
@@ -348,6 +402,48 @@ async def test_multi_step_rewards_are_namespaced_by_step(session, users) -> None
     trial = await session.get(Trial, payload["id"])
     assert trial.n_input_tokens == 600
     assert trial.cost_usd == pytest.approx(0.10)
+
+
+async def test_duplicate_and_unnamed_step_rewards_use_stable_ordinals(
+    session, users
+) -> None:
+    payload = trial_result(
+        verifier_result=None,
+        agent_result=None,
+        step_results=[
+            {"verifier_result": {"rewards": {"quality": 0.1}}},
+            {"verifier_result": {"rewards": {"quality": 0.2}}},
+            {
+                "step_name": "review",
+                "verifier_result": {"rewards": {"quality": 0.3}},
+            },
+            {
+                "step_name": "review",
+                "verifier_result": {"rewards": {"quality": 0.4}},
+            },
+        ],
+    )
+
+    await ingest_trial_result(session, payload)
+    await ingest_trial_result(session, payload)
+
+    rows = dict(
+        (
+            await session.execute(
+                sa.select(TrialReward.dimension, TrialReward.value).where(
+                    TrialReward.trial_id == payload["id"]
+                )
+            )
+        )
+        .tuples()
+        .all()
+    )
+    assert rows == {
+        "step[1]/quality": 0.1,
+        "step[2]/quality": 0.2,
+        "review[3]/quality": 0.3,
+        "review[4]/quality": 0.4,
+    }
 
 
 async def test_unmeasured_totals_stay_null(session, users) -> None:
@@ -675,6 +771,153 @@ async def test_reads_trials_from_disk_when_the_document_omits_them(
     assert await session.scalar(sa.select(sa.func.count()).select_from(Trial)) == 2
 
 
+async def test_reward_error_sidecar_reaches_trial_rewards(
+    session, users, submission, tmp_path
+) -> None:
+    payload = trial_result(verifier_result={"rewards": {"programmatic": 1.0}})
+    output = write_job_output(tmp_path / "job", [payload])
+    trial_dir = output / payload["trial_name"] / "verifier"
+    trial_dir.mkdir()
+    (trial_dir / "reward-errors.json").write_text(
+        json.dumps(
+            {
+                "judged": {
+                    "status": "errored",
+                    "kind": "llm",
+                    "error": "judge timed out",
+                    "attempts": 3,
+                }
+            }
+        )
+    )
+    document = json.loads((output / "result.json").read_text())
+
+    await ingest_job_result(session, submission.job_id, document, output_dir=output)
+
+    errored = await session.scalar(
+        sa.select(TrialReward).where(TrialReward.dimension == "judged")
+    )
+    assert errored is not None
+    assert errored.status == "errored"
+    assert errored.value is None
+    assert errored.attempts == 3
+    assert errored.kind == "llm"
+
+
+async def test_untrusted_reward_error_kind_is_not_persisted(session, users) -> None:
+    secret_kind = "sk-proj-" + "SensitiveKind9" * 2
+    payload = trial_result(
+        verifier_result={"rewards": {}},
+        _ge_reward_errors={
+            "judged": {
+                "status": "errored",
+                "kind": secret_kind,
+                "error": "future verifier category",
+            }
+        },
+    )
+
+    await ingest_trial_result(session, payload)
+
+    row = await session.scalar(
+        sa.select(TrialReward).where(TrialReward.dimension == "judged")
+    )
+    assert row is not None
+    assert row.kind == "unknown"
+    assert secret_kind not in json.dumps(
+        (await session.get(Trial, payload["id"])).harbor_payload
+    )
+
+
+async def test_multi_step_reward_error_sidecars_are_namespaced(
+    session, users, submission, tmp_path
+) -> None:
+    payload = trial_result(
+        verifier_result={"rewards": {"programmatic": 1.0}},
+        step_results=[
+            {
+                "step_name": "analyze",
+                "verifier_result": {"rewards": {"programmatic": 0.5}},
+            }
+        ],
+    )
+    output = write_job_output(tmp_path / "job", [payload])
+    verifier_dir = output / payload["trial_name"] / "steps/analyze/verifier"
+    verifier_dir.mkdir(parents=True)
+    (verifier_dir / "reward-errors.json").write_text(
+        json.dumps(
+            {
+                "judged": {
+                    "status": "errored",
+                    "error": "provider overloaded",
+                    "attempts": 3,
+                }
+            }
+        )
+    )
+    document = json.loads((output / "result.json").read_text())
+
+    await ingest_job_result(session, submission.job_id, document, output_dir=output)
+
+    rows = {row.dimension: row for row in await session.scalars(sa.select(TrialReward))}
+    assert rows["analyze/programmatic"].value == 0.5
+    assert rows["analyze/judged"].status == "errored"
+    assert rows["analyze/judged"].attempts == 3
+    assert rows["analyze/judged"].kind == "unknown"
+
+
+async def test_malformed_reward_error_sidecar_persists_verifier_error(
+    session, users, submission, tmp_path
+) -> None:
+    payload = trial_result(verifier_result={"rewards": {"programmatic": 1.0}})
+    output = write_job_output(tmp_path / "job", [payload])
+    verifier_dir = output / payload["trial_name"] / "verifier"
+    verifier_dir.mkdir()
+    (verifier_dir / "reward-errors.json").write_text("{not-json")
+    document = json.loads((output / "result.json").read_text())
+
+    await ingest_job_result(session, submission.job_id, document, output_dir=output)
+
+    row = await session.scalar(
+        sa.select(TrialReward).where(TrialReward.dimension == "__verifier__")
+    )
+    assert row is not None
+    assert row.status == "errored"
+    assert row.value is None
+    assert row.error == "reward-errors.json is present but unreadable or malformed"
+    assert row.kind == "verifier"
+
+
+async def test_unreadable_reward_error_sidecar_persists_verifier_error(
+    session, users, submission, tmp_path, monkeypatch
+) -> None:
+    payload = trial_result(verifier_result={"rewards": {"programmatic": 1.0}})
+    output = write_job_output(tmp_path / "job", [payload])
+    verifier_dir = output / payload["trial_name"] / "verifier"
+    verifier_dir.mkdir()
+    sidecar = verifier_dir / "reward-errors.json"
+    sidecar.write_text("{}")
+    document = json.loads((output / "result.json").read_text())
+    original_read_text = Path.read_text
+
+    def denied(path: Path, *args, **kwargs):
+        if path == sidecar:
+            raise PermissionError("sidecar mode denies verifier reader")
+        return original_read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", denied)
+    await ingest_job_result(session, submission.job_id, document, output_dir=output)
+
+    row = await session.scalar(
+        sa.select(TrialReward).where(TrialReward.dimension == "__verifier__")
+    )
+    assert row is not None
+    assert row.status == "errored"
+    assert row.value is None
+    assert row.error == "reward-errors.json is present but unreadable or malformed"
+    assert row.kind == "verifier"
+
+
 async def test_disk_trials_resolve_through_their_lock_files(
     session, users, submission, tmp_path, indexed_task
 ) -> None:
@@ -704,7 +947,36 @@ async def test_a_corrupt_trial_file_does_not_sink_the_job(
     )
 
     assert summary.n_trials == 1
+    assert summary.n_unreadable == 1
+    assert summary.n_quarantined == 0
     assert await session.scalar(sa.select(sa.func.count()).select_from(Trial)) == 1
+
+
+async def test_refused_trial_is_quarantined_without_rolling_back_siblings(
+    session, users, submission
+) -> None:
+    valid = trial_result(verifier_result={"rewards": {"quality": 1.0}})
+    refused = trial_result(
+        verifier_result={
+            "rewards": {
+                "sk-proj-" + "FirstCredential9" * 2: 0.2,
+                "sk-proj-" + "SecondCredential8" * 2: 0.8,
+            }
+        }
+    )
+
+    summary = await ingest_job_result(
+        session, submission.job_id, job_result([valid, refused])
+    )
+
+    assert summary.n_trials == 1
+    assert summary.n_quarantined == 1
+    assert str(summary.quarantined[0].trial_id) == refused["id"]
+    assert summary.quarantined[0].reason == "reward-dimension-collision"
+    assert await session.get(Trial, valid["id"]) is not None
+    assert await session.get(Trial, refused["id"]) is None
+    rewards = list(await session.scalars(sa.select(TrialReward)))
+    assert [(row.dimension, row.value) for row in rewards] == [("quality", 1.0)]
 
 
 async def test_a_missing_output_directory_is_not_an_error(

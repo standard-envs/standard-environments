@@ -159,14 +159,13 @@ fi
 
 mkdir -p "$verifier_log_dir"
 
-rewardkit "$rewardkit_tests_dir" \
+ge-rewardkit "$rewardkit_tests_dir" \
     --workspace "$rewardkit_workspace" \
     --output "$reward_file"
 status=$?
 
 if [ ! -s "$reward_file" ]; then
-    echo "rewardkit produced no reward.json (exit ${status})" >&2
-    echo '{"reward": 0.0, "mean_score": 0.0, "rubric": 0.0}' > "$reward_file"
+    echo "ge-rewardkit produced no reward.json (exit ${status})" >&2
     exit 1
 fi
 

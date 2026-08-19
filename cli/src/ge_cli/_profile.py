@@ -21,7 +21,7 @@ PROFILE_VERSION = "1"
 
 #: The default platform verifier image (SPEC 5.2a). Pinned, never floating:
 #: a task graded by :latest is a task whose grade cannot be reproduced.
-DEFAULT_VERIFIER_IMAGE = "ge-verifier:0.1.0"
+DEFAULT_VERIFIER_IMAGE = "ge-verifier:0.3.0"
 
 REQUIRED_FILES = ("task.toml", "instruction.md")
 REQUIRED_DIRS = ("environment", "solution", "tests")
@@ -120,8 +120,14 @@ def profile_block(
             "",
             "# A separate verifier sees only copied artifacts, never live container",
             "# state (SPEC 5.2a). List every file the criteria grade, or they will",
-            "# all score 0.0 against an empty workspace.",
-            '# artifacts = [{ source = "/app/output.csv" }]',
+            "# all score 0.0 against an empty workspace. Harbor's own template",
+            "# already emits an empty `artifacts = []` at the TOP of this file --",
+            "# fill *that* in:",
+            '#     artifacts = [{ source = "/app/output.csv" }]',
+            "# Do not add the key here. This block is appended after the last",
+            "# table, so a key written at this point lands inside",
+            "# [verifier.environment], where neither harbor nor `ge task validate`",
+            "# looks for it -- and the task grades an empty workspace anyway.",
             "",
         ]
     return "\n".join(lines)
@@ -160,7 +166,7 @@ def write_verifier_dockerfile(
     """Write tests/Dockerfile, which is how a task selects the platform image.
 
     Harbor builds the separate verifier container from ``tests/`` as the build
-    context, so basing that build on the platform image is what gets rewardkit,
+    context, so basing that build on the platform image is what gets ge-rewardkit,
     ge-criteria, and every grading dependency into the container -- with no
     install step at grading time.
     """
@@ -168,7 +174,7 @@ def write_verifier_dockerfile(
     tests.mkdir(exist_ok=True)
     (tests / "Dockerfile").write_text(
         "# Harbor builds the verifier container from tests/ as the build context.\n"
-        "# Basing it on the platform verifier image means rewardkit, ge-criteria,\n"
+        "# Basing it on the platform verifier image means ge-rewardkit, ge-criteria,\n"
         "# and every grading dependency are already present, so verification runs\n"
         "# with zero network installs (SPEC D13 / 5.2a).\n"
         "#\n"
@@ -183,19 +189,18 @@ def write_verifier_dockerfile(
 def write_test_sh(task_dir: Path) -> None:
     """Write the one-line tests/test.sh the platform image expects.
 
-    Rewardkit's documented default is `uvx --with harbor-rewardkit rewardkit
-    /tests`, which installs at grading time. Inside the platform image the
-    binary is already there, so the install is both unnecessary and fatal under
-    `network_mode = "no-network"`.
+    The platform image already contains ticket 016's resilient `ge-rewardkit`,
+    so grading needs neither a runtime install nor plain Rewardkit's unsafe
+    task-group failure boundary.
     """
     tests = task_dir / "tests"
     tests.mkdir(exist_ok=True)
     script = tests / "test.sh"
     script.write_text(
         "#!/bin/bash\n"
-        "# rewardkit and ge-criteria are preinstalled in the platform verifier\n"
+        "# ge-rewardkit and ge-criteria are preinstalled in the platform verifier\n"
         "# image, so this needs no network. See images/verifier/README.md.\n"
-        "exec rewardkit /tests\n",
+        "exec ge-rewardkit /tests\n",
         encoding="utf-8",
     )
     script.chmod(0o755)

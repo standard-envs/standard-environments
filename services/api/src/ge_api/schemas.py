@@ -23,7 +23,14 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, RootModel
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    RootModel,
+    field_validator,
+    model_validator,
+)
 
 from ge_core.models.catalog import ComponentKind, McpTransport, SecurityReviewState
 from ge_core.models.credential import (
@@ -39,6 +46,7 @@ from ge_core.models.task import (
     TaskProvenance,
     TaskVisibility,
 )
+from ge_core.models.trial import RewardStatus, validate_reward_outcome
 from ge_core.ports.identity import Capability, Role
 
 
@@ -366,7 +374,29 @@ class BundleIngestResponse(BaseModel):
 
 class TrialRewardRead(ORMModel):
     dimension: str
-    value: float
+    value: float | None
+    status: RewardStatus
+    error: str | None
+    attempts: int | None
+    kind: str | None
+
+    @field_validator("attempts", mode="before")
+    @classmethod
+    def _attempts_are_integers(cls, value: object) -> object:
+        if isinstance(value, bool):
+            raise ValueError("reward attempts must be an integer, not bool")
+        return value
+
+    @model_validator(mode="after")
+    def _outcome_is_consistent(self) -> TrialRewardRead:
+        validate_reward_outcome(
+            status=self.status,
+            value=self.value,
+            error=self.error,
+            attempts=self.attempts,
+            kind=self.kind,
+        )
+        return self
 
 
 class TrialRead(ORMModel):

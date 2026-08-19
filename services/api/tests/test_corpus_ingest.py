@@ -713,8 +713,11 @@ async def test_conflicting_top_level_and_step_dimension_is_rejected(
     ]
     result_path.write_text(json.dumps(result))
 
-    with pytest.raises(ValueError, match="conflicting values"):
-        await ingest_job(session, bundle_storage, ADMIN, job_dir)
+    report = await ingest_job(session, bundle_storage, ADMIN, job_dir)
+
+    assert report.failed == 1
+    assert report.rewards_written == 0
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Trial)) == 0
 
 
 async def test_distinct_reward_dimensions_that_redact_identically_are_rejected(
@@ -731,9 +734,21 @@ async def test_distinct_reward_dimensions_that_redact_identically_are_rejected(
             "sk-proj-" + "SecondCredential8" * 2: 0.8,
         },
     )
+    write_trial(
+        job_dir,
+        trial_name="beta__bbb",
+        task_name="beta",
+        task_digest="sha256:" + "c" * 64,
+        rewards={"quality": 1.0},
+    )
 
-    with pytest.raises(ValueError, match="dimensions collide"):
-        await ingest_job(session, bundle_storage, ADMIN, job_dir)
+    report = await ingest_job(session, bundle_storage, ADMIN, job_dir)
+
+    assert report.ingested == 1
+    assert report.failed == 1
+    assert report.rewards_written == 1
+    trials = list(await session.scalars(sa.select(Trial)))
+    assert [trial.trial_name for trial in trials] == ["beta__bbb"]
 
 
 async def test_job_re_ingest_is_idempotent_and_refreshes_stats(

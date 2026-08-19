@@ -1615,6 +1615,15 @@
         "title": "ReviewState",
         "type": "string"
       },
+      "RewardStatus": {
+        "description": "Whether a reward dimension is a measurement or a grading failure.",
+        "enum": [
+          "scored",
+          "errored"
+        ],
+        "title": "RewardStatus",
+        "type": "string"
+      },
       "Role": {
         "description": "The three identities of SPEC 6.2.\n\nrl-studio had 7 role types across 3 scopes plus arbitrary subroles, driving\n9 parallel page trees. Everything finer-grained than these three is a\nCapability instead.",
         "enum": [
@@ -2846,18 +2855,65 @@
       },
       "TrialRewardRead": {
         "properties": {
+          "attempts": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attempts"
+          },
           "dimension": {
             "title": "Dimension",
             "type": "string"
           },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "status": {
+            "$ref": "#/components/schemas/RewardStatus"
+          },
           "value": {
-            "title": "Value",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
           }
         },
         "required": [
           "dimension",
-          "value"
+          "value",
+          "status",
+          "error",
+          "attempts",
+          "kind"
         ],
         "title": "TrialRewardRead",
         "type": "object"

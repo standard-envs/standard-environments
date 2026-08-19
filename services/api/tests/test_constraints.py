@@ -40,6 +40,8 @@ from ge_api.db.tables import (
     RegistryComponent,
     Rfq,
     Task,
+    Trial,
+    TrialReward,
 )
 from ge_core.models.catalog import ComponentKind, McpTransport, SecurityReviewState
 from ge_core.models.market import LedgerEntryKind, LicenseKind
@@ -66,6 +68,30 @@ async def rejects(session, *, match: str | None = None):
         return
     await savepoint.rollback()
     raise AssertionError("expected the database to reject this write")
+
+
+async def test_errored_reward_requires_nonblank_error_in_database(session) -> None:
+    trial = Trial(
+        trial_id=uuid4(),
+        trial_name="blank-error-probe",
+        task_name="acme/probe",
+        agent_name="nop",
+        harbor_payload={},
+    )
+    session.add(trial)
+    await session.flush()
+
+    async with rejects(session, match="outcome_shape"):
+        session.add(
+            TrialReward(
+                trial_id=trial.trial_id,
+                dimension="judged",
+                value=None,
+                status="errored",
+                error="   ",
+                kind="llm",
+            )
+        )
 
 
 # --------------------------------------------------------------------------

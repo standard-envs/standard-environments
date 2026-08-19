@@ -287,17 +287,38 @@ function redactArtifactPrepared(value, prepared, key = null) {
   if (value !== null && typeof value === "object") {
     if (parsedExactSecret(value, prepared)) return "«redacted:exact-secret»";
     const scrubbed = [];
-    const safeKeys = new Set();
-    let index = 0;
-    for (const [childKey, child] of Object.entries(value)) {
-      index += 1;
-      let safeKey = redactPrepared(childKey, prepared);
-      let collision = index;
-      while (safeKeys.has(safeKey)) {
-        safeKey = `«redacted:credential-key-${collision}»`;
-        collision += 1;
-      }
-      safeKeys.add(safeKey);
+    const entries = Object.entries(value).map(([childKey, child]) => ({
+      childKey,
+      child,
+      safeKey: redactPrepared(childKey, prepared),
+    }));
+    const groups = new Map();
+    for (const entry of entries) {
+      const keys = groups.get(entry.safeKey) ?? [];
+      keys.push(entry.childKey);
+      groups.set(entry.safeKey, keys);
+    }
+    const occupiedKeys = new Set(groups.keys());
+    const collidingEntries = entries
+      .filter(({ safeKey }) => groups.get(safeKey).length > 1)
+      .sort((left, right) => {
+        const safeOrder = compareCodePoints(String(left.safeKey), String(right.safeKey));
+        return safeOrder || compareCodePoints(left.childKey, right.childKey);
+      });
+    const collisionNames = new Map();
+    let nextRank = 1;
+    for (const entry of collidingEntries) {
+      let candidate;
+      do {
+        candidate = `«redacted:credential-key-${nextRank}»`;
+        nextRank += 1;
+      } while (occupiedKeys.has(candidate));
+      collisionNames.set(entry, candidate);
+      occupiedKeys.add(candidate);
+    }
+    for (const entry of entries) {
+      const { childKey, child, safeKey: preparedKey } = entry;
+      const safeKey = collisionNames.get(entry) ?? preparedKey;
       scrubbed.push([
         safeKey,
         redactArtifactPrepared(child, prepared, keyedContext ? key : childKey),

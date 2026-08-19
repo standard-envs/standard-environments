@@ -324,6 +324,62 @@ async def test_void_gate_run_records_exceptions_not_zero(
     assert gate.oracle_reward is None
 
 
+async def test_present_empty_reward_map_is_verifier_failed_not_missing(
+    session, gated_task, bundle_storage, worker_settings, tmp_path
+) -> None:
+    """A present but empty verifier result is untrustworthy, not absent."""
+    empty = rung_trial("nop", None, verifier_result={"rewards": {}})
+    runner = FakeRunner(nop=job_result([empty]))
+
+    gate = await run_gate(
+        session,
+        gated_task,
+        runner,
+        worker_settings,
+        bundle_storage=bundle_storage,
+        bundle_root=tmp_path / "bundles",
+    )
+
+    assert gate is not None
+    assert gate.nop_reward is None
+    assert gate.nop_exceptions == 1
+    assert gate.gate_error is GateError.VERIFIER_FAILED
+    assert "no trustworthy complete reward" in (gate.gate_error_detail or "")
+
+
+async def test_malformed_sidecar_is_verifier_failed_after_ingestion(
+    session, gated_task, bundle_storage, worker_settings, tmp_path
+) -> None:
+    """The collector's reserved dimension must retain verifier taxonomy."""
+    oracle = rung_trial("oracle", None)
+    oracle["verifier_result"] = {"rewards": {"programmatic": 1.0}}
+    oracle["_ge_reward_errors"] = {
+        "__verifier__": {
+            "status": "errored",
+            "kind": "verifier",
+            "error": "reward-errors.json is present but unreadable or malformed",
+            "attempts": 0,
+        }
+    }
+    runner = FakeRunner(nop=rung_job_result("nop", 0.0), oracle=job_result([oracle]))
+
+    gate = await run_gate(
+        session,
+        gated_task,
+        runner,
+        worker_settings,
+        bundle_storage=bundle_storage,
+        bundle_root=tmp_path / "bundles",
+    )
+
+    assert gate is not None
+    assert gate.oracle_reward is None
+    assert gate.oracle_exceptions == 1
+    assert gate.gate_error is GateError.VERIFIER_FAILED
+    assert "__verifier__" in (gate.gate_error_detail or "")
+    assert gate.outcome is GateOutcome.VOID
+
+
 # --------------------------------------------------------------------------
 # the ladder -- a failed nop must never reach the paid rung
 # --------------------------------------------------------------------------
@@ -506,6 +562,145 @@ async def test_a_thrown_rung_is_recorded_by_its_cause(
     assert gate.gate_error is GateError.IMAGE_UNRESOLVABLE
     assert "ImagePullError" in (gate.gate_error_detail or "")
     assert gate.outcome is GateOutcome.VOID
+
+
+async def test_an_errored_judge_dimension_voids_the_rung_without_a_false_zero(
+    session, gated_task, bundle_storage, worker_settings, tmp_path
+) -> None:
+    oracle = rung_trial("oracle", None)
+    oracle["verifier_result"] = {"rewards": {"programmatic": 1.0}}
+    oracle["_ge_reward_errors"] = {
+        "reward": {
+            "status": "errored",
+            "kind": "aggregate",
+            "error": "depends on errored dimension(s): rubric",
+            "attempts": 3,
+        },
+        "rubric": {
+            "status": "errored",
+            "kind": "llm",
+            "error": "RateLimitError: provider overloaded",
+            "attempts": 3,
+        },
+    }
+    runner = FakeRunner(nop=rung_job_result("nop", 0.0), oracle=job_result([oracle]))
+
+    gate = await run_gate(
+        session,
+        gated_task,
+        runner,
+        worker_settings,
+        bundle_storage=bundle_storage,
+        bundle_root=tmp_path / "bundles",
+    )
+
+    assert gate is not None
+    assert gate.oracle_reward is None
+    assert gate.oracle_exceptions == 1
+    assert gate.gate_error is GateError.JUDGE_UNAVAILABLE
+    assert "reward errored after 3 attempt" in (gate.gate_error_detail or "")
+    assert gate.outcome is GateOutcome.VOID
+
+
+async def test_a_reserved_verifier_error_maps_to_verifier_failed_not_judge(
+    session, gated_task, bundle_storage, worker_settings, tmp_path
+) -> None:
+    oracle = rung_trial("oracle", None)
+    oracle["verifier_result"] = {"rewards": {"stale-programmatic": 1.0}}
+    oracle["_ge_reward_errors"] = {
+        "__verifier__": {
+            "status": "errored",
+            "kind": "verifier",
+            "error": "reward-errors.json is present but unreadable or malformed",
+            "attempts": 0,
+        }
+    }
+    runner = FakeRunner(nop=rung_job_result("nop", 0.0), oracle=job_result([oracle]))
+
+    gate = await run_gate(
+        session,
+        gated_task,
+        runner,
+        worker_settings,
+        bundle_storage=bundle_storage,
+        bundle_root=tmp_path / "bundles",
+    )
+
+    assert gate is not None
+    assert gate.oracle_reward is None
+    assert gate.oracle_exceptions == 1
+    assert gate.gate_error is GateError.VERIFIER_FAILED
+    assert "__verifier__" in (gate.gate_error_detail or "")
+    assert gate.outcome is GateOutcome.VOID
+
+
+async def test_mixed_judge_and_verifier_errors_fail_closed_to_verifier(
+    session, gated_task, bundle_storage, worker_settings, tmp_path
+) -> None:
+    oracle = rung_trial("oracle", None)
+    oracle["verifier_result"] = {"rewards": {"stale-programmatic": 1.0}}
+    oracle["_ge_reward_errors"] = {
+        "a-judge": {
+            "status": "errored",
+            "kind": "llm",
+            "error": "judge unavailable",
+            "attempts": 3,
+        },
+        "z-verifier": {
+            "status": "errored",
+            "kind": "programmatic",
+            "error": "programmatic verifier crashed",
+            "attempts": 0,
+        },
+    }
+    runner = FakeRunner(nop=rung_job_result("nop", 0.0), oracle=job_result([oracle]))
+
+    gate = await run_gate(
+        session,
+        gated_task,
+        runner,
+        worker_settings,
+        bundle_storage=bundle_storage,
+        bundle_root=tmp_path / "bundles",
+    )
+
+    assert gate is not None
+    assert gate.gate_error is GateError.VERIFIER_FAILED
+    assert "z-verifier" in (gate.gate_error_detail or "")
+
+
+async def test_multiple_judge_errors_choose_a_deterministic_dimension(
+    session, gated_task, bundle_storage, worker_settings, tmp_path
+) -> None:
+    oracle = rung_trial("oracle", None)
+    oracle["_ge_reward_errors"] = {
+        "z-last": {
+            "status": "errored",
+            "kind": "llm",
+            "error": "provider overloaded",
+            "attempts": 2,
+        },
+        "a-first": {
+            "status": "errored",
+            "kind": "llm",
+            "error": "provider overloaded",
+            "attempts": 2,
+        },
+    }
+    runner = FakeRunner(nop=rung_job_result("nop", 0.0), oracle=job_result([oracle]))
+
+    gate = await run_gate(
+        session,
+        gated_task,
+        runner,
+        worker_settings,
+        bundle_storage=bundle_storage,
+        bundle_root=tmp_path / "bundles",
+    )
+
+    assert gate is not None
+    assert gate.gate_error is GateError.JUDGE_UNAVAILABLE
+    assert "dimension a-first errored" in (gate.gate_error_detail or "")
 
 
 async def test_a_rung_that_never_ran_is_not_a_score(

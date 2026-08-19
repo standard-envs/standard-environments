@@ -14,4 +14,4 @@ ARCHIVE=/tmp/ge_final.tar.gz
 [ -s "$ARCHIVE" ] || { echo "no collected archive at $ARCHIVE" >&2; exit 1; }
 tar xzf "$ARCHIVE" -C /app
 cd /app
-exec rewardkit /tests
+exec ge-rewardkit /tests
