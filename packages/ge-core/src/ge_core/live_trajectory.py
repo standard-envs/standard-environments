@@ -68,6 +68,7 @@ class LiveStepBatch(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    stream_ref: str | None = None
     cursor: LiveTailCursor
     steps: list[dict[str, Any]]
     last_step_id: int
@@ -165,6 +166,10 @@ def append_step(trial_dir: Path, step: dict[str, Any]) -> None:
 
 def append_step_batch(trial_dir: Path, batch: LiveStepBatch) -> None:
     """Durably append steps and the offset that produced them as one record."""
+    if batch.stream_ref is not None:
+        _, stream_trial = parse_stream_ref(batch.stream_ref)
+        if stream_trial != trial_dir.name:
+            raise ValueError("live batch identity does not match trial directory")
     if any(
         len(json.dumps(step, ensure_ascii=False, separators=(",", ":")).encode())
         > _MAX_STEP_BYTES
