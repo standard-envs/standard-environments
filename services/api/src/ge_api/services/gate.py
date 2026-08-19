@@ -243,7 +243,13 @@ def _rmtree(path: Path) -> None:
     shutil.rmtree(path, ignore_errors=True)
 
 
-async def enqueue_gate_run(
+@dataclass(frozen=True, slots=True)
+class GateEnqueueResult:
+    job: JobSubmission
+    created: bool
+
+
+async def enqueue_gate_run_idempotent(
     session: AsyncSession,
     task: Task,
     *,
@@ -257,7 +263,9 @@ async def enqueue_gate_run(
     credential_id: UUID | None = None,
     judge_credential_id: UUID | None = None,
     env: dict[str, str] | None = None,
-) -> JobSubmission:
+    oracle_authorized: bool = True,
+    predecessor_job_id: UUID | None = None,
+) -> GateEnqueueResult:
     """Queue one rung of the gate ladder for one task version.
 
     Defaults to `nop`, which is the entry point: a caller asking for "a gate
@@ -305,12 +313,35 @@ async def enqueue_gate_run(
     credential gets a platform-metered gate exactly as before, which is what
     keeps every existing caller and test working unchanged.
     """
+    locked_task = (
+        await session.execute(
+            sa.select(Task).where(Task.task_id == task.task_id).with_for_update()
+        )
+    ).scalar_one_or_none()
+    if locked_task is None:
+        raise GateRunRefused("task no longer exists")
+    task = locked_task
     if not task.archive_digest:
         raise GateRunRefused(
             f"task {task.task_id} has no archive_digest; there is no bundle to gate"
         )
 
-    await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=estimated_usd)
+    active_query = (
+        sa.select(JobSubmission, ValidityGateRun)
+        .join(ValidityGateRun, ValidityGateRun.job_id == JobSubmission.job_id)
+        .where(
+            ValidityGateRun.task_id == task.task_id,
+            JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
+        )
+        .order_by(JobSubmission.submitted_at.desc())
+    )
+    if predecessor_job_id is not None:
+        active_query = active_query.where(JobSubmission.job_id != predecessor_job_id)
+    active = list((await session.execute(active_query)).all())
+    if rung is GateRung.NOP:
+        for job, active_run in active:
+            if active_run.rung is GateRung.ORACLE:
+                return GateEnqueueResult(job=job, created=False)
 
     try:
         env_rows = build_job_env(env)
@@ -331,6 +362,38 @@ async def enqueue_gate_run(
             judge_credential_id=judge_credential_id,
         )
         bindings = {role: c.credential_id for role, c in selected.items()}
+
+    requested_env = {row.name: row.value for row in env_rows}
+    for active_job, active_run in active:
+        differences: list[str] = []
+        if active_run.rung is not rung:
+            differences.append("rung")
+        if active_run.oracle_authorized != oracle_authorized:
+            differences.append("oracle_authorized")
+        if active_job.submitted_by != submitted_by:
+            differences.append("submitted_by")
+        if active_job.environment != environment:
+            differences.append("environment")
+        if (active_job.estimated_usd or 0.0) != estimated_usd:
+            differences.append("estimated_usd")
+        if active_job.max_attempts != max_attempts:
+            differences.append("max_attempts")
+        active_bindings = {
+            binding.role: binding.credential_id for binding in active_job.credentials
+        }
+        if active_bindings != bindings:
+            differences.append("credential_ids")
+        active_env = {row.name: row.value for row in active_job.env}
+        if active_env != requested_env:
+            differences.append("env")
+        if not differences:
+            return GateEnqueueResult(job=active_job, created=False)
+        raise GateRunRefused(
+            f"active gate job {active_job.job_id} has incompatible intent: "
+            + ", ".join(differences)
+        )
+
+    await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=estimated_usd)
 
     job = JobSubmission(
         credentials=[
@@ -357,11 +420,21 @@ async def enqueue_gate_run(
             task_id=task.task_id,
             digest=task.digest,
             rung=rung,
+            oracle_authorized=oracle_authorized,
         )
     )
     await session.flush()
     logger.info("queued %s rung %s for task %s", rung.value, job.job_id, task.task_id)
-    return job
+    return GateEnqueueResult(job=job, created=True)
+
+
+async def enqueue_gate_run(
+    session: AsyncSession,
+    task: Task,
+    **kwargs: Any,
+) -> JobSubmission:
+    """Compatibility wrapper for callers that only need the queue row."""
+    return (await enqueue_gate_run_idempotent(session, task, **kwargs)).job
 
 
 async def prepare_gate_run(
@@ -475,7 +548,7 @@ async def record_gate_result(
         values["oracle_exceptions"] = None
 
     gate_error, gate_error_detail = _rung_failure(rungs, ran, run_status, run_error)
-    chain = _should_climb(run.rung, rungs, gate_error)
+    chain = run.oracle_authorized and _should_climb(run.rung, rungs, gate_error)
 
     if chain and meter is not None and job is not None:
         try:
@@ -615,6 +688,8 @@ async def _enqueue_oracle_rung(
         # Carried too: a ladder whose oracle rung selects a different judge
         # from the one the contributor chose is not the same gate.
         env={row.name: row.value for row in nop_job.env},
+        oracle_authorized=True,
+        predecessor_job_id=nop_job.job_id,
     )
 
 

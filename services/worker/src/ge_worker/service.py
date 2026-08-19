@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import JobSubmission, UserCredential
@@ -605,12 +606,31 @@ class JobService:
                     touched += 1
             touched += await store.reclaim_expired(session)
 
-            for _ in range(self._settings.max_launches_per_tick):
+            # Serialize capacity calculation and claims across worker
+            # processes. The database name scopes the lock so isolated test
+            # databases and deployments on one Postgres cluster do not block
+            # one another. Commit immediately after launching to release the
+            # transaction lock before runner polling can take time.
+            await session.execute(
+                sa.text(
+                    "SELECT pg_advisory_xact_lock("
+                    "hashtext(current_database()), :lock_key)"
+                ),
+                {"lock_key": 0x474521},
+            )
+            running = await store.adopt_running(session, kinds=self._settings.kinds)
+            capacity = max(0, self._settings.max_running_jobs - len(running))
+            launch_count = min(self._settings.max_launches_per_tick, capacity)
+            for _ in range(launch_count):
                 claimed = await self.claim_and_launch(session)
                 if claimed is None:
                     break
                 touched += 1
 
+            await session.commit()
+
+            # Include the jobs launched above, while retaining adoption of
+            # durable RUNNING rows from before this worker/tick.
             running = await store.adopt_running(session, kinds=self._settings.kinds)
             for job in running:
                 await self.poll(session, job)

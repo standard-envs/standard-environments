@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -42,6 +43,10 @@ class WorkerSettings(BaseSettings):
     #: take the host down. Throughput comes from more workers, not a bigger
     #: batch.
     max_launches_per_tick: int = 4
+    #: Deployment-wide capacity for this database and configured kind pool.
+    #: Workers serialize count-and-claim through a database advisory lock;
+    #: without it, the per-tick bound merely ramps toward an unbounded total.
+    max_running_jobs: int = Field(default=4, gt=0)
     #: Attempts at the *job* level -- launching Harbor, collecting its output.
     #: Retries of individual trials are Harbor's (`max_retries`), and adding a
     #: second retry policy here would multiply with theirs.

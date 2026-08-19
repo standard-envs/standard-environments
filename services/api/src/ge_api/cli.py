@@ -35,6 +35,7 @@ import argparse
 import asyncio
 import json
 import logging
+import math
 import sys
 from pathlib import Path
 from uuid import UUID
@@ -43,7 +44,13 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.session import dispose_engine, session_scope
-from ge_api.db.tables import Task, User, ValidityGateResult
+from ge_api.db.tables import (
+    JobSubmission,
+    Task,
+    User,
+    ValidityGateResult,
+    ValidityGateRun,
+)
 from ge_api.services.bundles import BundleError
 from ge_api.services.credential_import import import_credentials
 from ge_api.services.credentials import (
@@ -57,7 +64,11 @@ from ge_api.services.credentials import (
     list_credentials,
 )
 from ge_api.services.forks import ForkRefused, fork_task
-from ge_api.services.gate import NOP_AGENT, GateRunRefused, enqueue_gate_run
+from ge_api.services.gate import (
+    NOP_AGENT,
+    GateRunRefused,
+    enqueue_gate_run_idempotent,
+)
 from ge_api.services.image_compose import (
     DEFAULT_BUILD_TIMEOUT_SECONDS,
     DEFAULT_CATALOG_ROOT,
@@ -94,6 +105,7 @@ from ge_core.models.job_env import JOB_ENV_SELECTOR_HELP, safe_job_env_selectors
 from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.meter import SpendRefused
+from ge_core.ports.runner import RunStatus
 
 #: Imports are platform actions, not contributions, so they are owned by an
 #: admin by default. `tasks.contributor_id` is a foreign key and something has
@@ -258,26 +270,40 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help=(
             "Queue the nop rung for every task that has never been checked. "
-            "481 of 485 gate rows are unchecked, which is the only reason the "
-            "UI carries a client-side derivation SPEC forbids. The nop rung is "
-            "free -- it short-circuits before the judge when no answer file "
-            "exists -- so this costs nothing until a task earns the oracle "
-            "rung by passing it."
+            "The bounded batch stops after the free rung by default. Pass "
+            "--include-oracle with an explicit per-task estimate and invocation "
+            "cap to authorize paid oracle chaining."
         ),
     )
     gate.add_argument(
         "--limit",
         type=int,
-        help="With --all, queue at most this many. For proving the path first.",
+        help="Required with --all; queue at most this positive bounded chunk.",
+    )
+    gate.add_argument("--org", help="With --all, restrict to one exact task org.")
+    gate.add_argument(
+        "--original-only",
+        action="store_true",
+        help="With --all, exclude forks (forked_from_digest must be NULL).",
+    )
+    gate.add_argument(
+        "--include-oracle",
+        action="store_true",
+        help="Authorize clean nop rungs in this batch to enqueue the paid oracle rung.",
+    )
+    gate.add_argument(
+        "--max-oracle-usd",
+        type=float,
+        help="Required with --include-oracle: worst-case cap for this invocation.",
     )
     gate.add_argument(
         "--estimated-usd",
         type=float,
         default=0.25,
         help=(
-            "Pre-flight spend estimate handed to CostMeter.check_ceiling "
-            "(default: 0.25). Not zero: an estimate of zero always clears the "
-            "ceiling, which would make the SPEC 5.5 refusal ceremonial."
+            "Per-task pre-flight estimate (default: 0.25). With a nop-only "
+            "--all batch the stored estimate is zero; with --include-oracle it "
+            "must be positive and is multiplied by the candidate count."
         ),
     )
     # The same flag `job-submit` carries, and for a sharper reason: the oracle
@@ -886,6 +912,37 @@ async def _run_job(args: argparse.Namespace) -> int:
     return 1 if report.failed else 0
 
 
+def _validate_gate_batch(
+    args: argparse.Namespace,
+) -> tuple[UUID | None, UUID | None, dict[str, str]]:
+    if args.limit is None or args.limit <= 0:
+        raise ValueError("--all requires a positive --limit")
+    if args.include_oracle:
+        if (
+            args.max_oracle_usd is None
+            or not math.isfinite(args.max_oracle_usd)
+            or args.max_oracle_usd <= 0
+        ):
+            raise ValueError("--include-oracle requires a positive --max-oracle-usd")
+        if not math.isfinite(args.estimated_usd) or args.estimated_usd <= 0:
+            raise ValueError("--include-oracle requires a positive --estimated-usd")
+    agent = UUID(args.credential_id) if args.credential_id else None
+    judge = UUID(args.judge_credential_id) if args.judge_credential_id else None
+    return agent, judge, _parse_env(args.env)
+
+
+def _enforce_gate_batch_cap(candidate_count: int, args: argparse.Namespace) -> None:
+    if not args.include_oracle:
+        return
+    worst_case = candidate_count * args.estimated_usd
+    if worst_case > args.max_oracle_usd:
+        safe = math.floor(args.max_oracle_usd / args.estimated_usd)
+        raise ValueError(
+            f"{candidate_count} candidates could cost ${worst_case:.2f}; "
+            f"cap is ${args.max_oracle_usd:.2f}; use --limit {safe} or lower"
+        )
+
+
 async def _run_gate_all(args: argparse.Namespace) -> int:
     """Queue the nop rung for every task that has never been checked.
 
@@ -894,45 +951,87 @@ async def _run_gate_all(args: argparse.Namespace) -> int:
     `GateOutcome`'s own docstring forbids. The honest fix is to make the server
     rows real and delete the derivation, which is what this exists for.
 
-    Only the free rung is queued. `record_gate_result` chains the oracle rung
-    itself once a nop comes back clean, so a task that fails nop never reaches
-    anything that spends. Queuing the whole corpus therefore costs nothing up
-    front, which is what makes "gate everything" a reasonable default rather
-    than a budget decision.
+    Only the free rung is authorized by default. Paid oracle chaining requires
+    `--include-oracle`, a positive estimate, and an invocation cap checked
+    against every candidate before the first insert.
 
     Queues only -- a worker has to be running for any of it to happen. Printing
     a count of queued jobs and calling the corpus gated would be the same class
     of overclaim as a digest report saying 480 checks when 24 ran.
     """
+    try:
+        credential_id, judge_credential_id, env = _validate_gate_batch(args)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
     settings = get_settings()
-    queued = refused = 0
+    queued = refused = active = 0
     async with session_scope() as session:
         principal = await _ensure_user(session, args.as_user)
-        rows = (
-            await session.execute(
-                sa.select(Task)
-                .outerjoin(
-                    ValidityGateResult,
-                    ValidityGateResult.task_id == Task.task_id,
-                )
-                .where(ValidityGateResult.checked_at.is_(None))
-                .order_by(Task.name)
-                .limit(args.limit)
+        active_ladder = sa.exists(
+            sa.select(1)
+            .select_from(ValidityGateRun)
+            .join(JobSubmission, JobSubmission.job_id == ValidityGateRun.job_id)
+            .where(
+                ValidityGateRun.task_id == Task.task_id,
+                JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
             )
-        ).scalars()
+        )
+        base = (
+            sa.select(Task)
+            .outerjoin(ValidityGateResult, ValidityGateResult.task_id == Task.task_id)
+            .where(ValidityGateResult.checked_at.is_(None))
+        )
+        if args.org:
+            base = base.where(Task.org == args.org)
+        if args.original_only:
+            base = base.where(Task.forked_from_digest.is_(None))
+        active = int(
+            (
+                await session.execute(
+                    sa.select(sa.func.count()).select_from(
+                        base.where(active_ladder).subquery()
+                    )
+                )
+            ).scalar_one()
+        )
+        rows = list(
+            (
+                await session.execute(
+                    base.where(~active_ladder)
+                    .order_by(Task.org, Task.name)
+                    .limit(args.limit)
+                    .with_for_update(of=Task, skip_locked=True)
+                )
+            ).scalars()
+        )
+        try:
+            _enforce_gate_batch_cap(len(rows), args)
+        except ValueError as exc:
+            await session.rollback()
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
         meter = build_cost_meter(settings)
         for task in rows:
             try:
-                await enqueue_gate_run(
+                result = await enqueue_gate_run_idempotent(
                     session,
                     task,
                     meter=meter,
                     bundle_root=settings.bundle_root,
                     submitted_by=principal.user_id,
-                    estimated_usd=args.estimated_usd,
+                    estimated_usd=args.estimated_usd if args.include_oracle else 0.0,
                     environment=settings.runner.environment.value,
+                    credential_id=credential_id,
+                    judge_credential_id=judge_credential_id,
+                    env=env,
+                    oracle_authorized=args.include_oracle,
                 )
-                queued += 1
+                if result.created:
+                    queued += 1
+                else:
+                    active += 1
             except (GateRunRefused, SpendRefused, *CREDENTIAL_ERRORS) as exc:
                 # One task's refusal is not the run's. A corpus where some
                 # bundles are missing should gate the rest, and say how many it
@@ -943,8 +1042,10 @@ async def _run_gate_all(args: argparse.Namespace) -> int:
     print(f"queued  {queued} nop rungs")
     if refused:
         print(f"refused {refused}")
+    if active:
+        print(f"active  {active} ladders skipped or reused")
     print("a worker must be running for these to execute")
-    return 0 if queued else 1
+    return 0 if queued or active else 1
 
 
 async def _run_gate(args: argparse.Namespace) -> int:
@@ -967,7 +1068,7 @@ async def _run_gate(args: argparse.Namespace) -> int:
             print(f"error: no task {args.task_id}", file=sys.stderr)
             return 2
         try:
-            job = await enqueue_gate_run(
+            enqueue = await enqueue_gate_run_idempotent(
                 session,
                 task,
                 meter=build_cost_meter(settings),
@@ -981,6 +1082,7 @@ async def _run_gate(args: argparse.Namespace) -> int:
                 ),
                 env=_parse_env(args.env),
             )
+            job = enqueue.job
         except (ValueError, GateRunRefused, SpendRefused, *CREDENTIAL_ERRORS) as exc:
             # Roll back explicitly. `session_scope` is commit-on-success, and a
             # bare `return` from inside `async with` is a *success* exit --
@@ -994,7 +1096,7 @@ async def _run_gate(args: argparse.Namespace) -> int:
             print(f"error: {exc}", file=sys.stderr)
             return 2
 
-    print(f"queued gate run   {job.job_id}")
+    print(f"{'queued' if enqueue.created else 'reused'} gate run   {job.job_id}")
     print(f"task              {task.qualified_name} v{task.version} ({task.task_id})")
     print(f"digest            {task.digest}")
     bound = {b.role.value: b.credential_id for b in job.credentials}

@@ -21,6 +21,7 @@ Harbor rather than us.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -31,6 +32,7 @@ from uuid import UUID
 import pytest
 import sqlalchemy as sa
 from harbor_fixtures import job_result, trial_result
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables import Job, JobEnv, JobSubmission, Trial
 from ge_core.config import Settings
@@ -430,6 +432,64 @@ async def test_two_workers_do_not_claim_the_same_job(
     second = await store.claim(session)
     assert first is not None
     assert second is None
+
+
+async def test_repeated_ticks_never_exceed_global_running_capacity(
+    session, users, runner, worker_settings
+) -> None:
+    settings = worker_settings.model_copy(
+        update={"max_launches_per_tick": 4, "max_running_jobs": 2}
+    )
+    service = make_service(session, runner, settings)
+    for _ in range(5):
+        await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+
+    await service.tick()
+    await service.tick()
+    assert len(runner.submissions) == 2
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count()).where(JobSubmission.status == RunStatus.RUNNING)
+        )
+        == 2
+    )
+
+    runner.status_value = RunStatus.SUCCEEDED
+    await service.tick()
+    runner.status_value = RunStatus.RUNNING
+    await service.tick()
+    assert len(runner.submissions) == 4
+
+
+async def test_concurrent_workers_serialize_running_capacity(engine, runner) -> None:
+    from ge_core.adapters.factory import build_services
+
+    settings = WorkerSettings(max_launches_per_tick=4, max_running_jobs=2)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    services = replace(build_services(Settings()), runner=runner)
+    workers = [JobService(factory, services, settings) for _ in range(2)]
+    job_ids = []
+    async with factory() as session:
+        for _ in range(5):
+            job = await store.enqueue(session, harbor_job_config={"jobs": []})
+            job_ids.append(job.job_id)
+        await session.commit()
+
+    try:
+        await asyncio.gather(*(worker.tick() for worker in workers))
+        async with factory() as session:
+            running = await session.scalar(
+                sa.select(sa.func.count()).where(
+                    JobSubmission.status == RunStatus.RUNNING
+                )
+            )
+        assert running == 2
+        assert len(runner.submissions) == 2
+    finally:
+        async with engine.begin() as connection:
+            await connection.execute(
+                sa.delete(JobSubmission).where(JobSubmission.job_id.in_(job_ids))
+            )
 
 
 # --------------------------------------------------------------------------
