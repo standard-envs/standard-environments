@@ -11,6 +11,7 @@ settings  the per-user credential vault (SPEC 5.3c, 8.4j)
 """
 
 from ge_api.routers import (
+    agents,
     bundles,
     catalog,
     health,
@@ -22,6 +23,7 @@ from ge_api.routers import (
 )
 
 __all__ = [
+    "agents",
     "bundles",
     "catalog",
     "health",

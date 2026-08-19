@@ -25,8 +25,8 @@ export interface Identity {
 /**
  * Providers we can reason about. Deliberately not "everything Harbor's agent
  * roster can reach": a member here is a claim that we know which env vars
- * satisfy it and what its terms permit (ticket 102 adds the `unknown` state
- * for the rest).
+ * satisfy it and what its terms permit. Ticket 102 keeps the rest visible but
+ * unavailable rather than inventing an `unknown` credential provider.
  */
 export type CredentialProvider = "anthropic" | "openai" | "google";
 
@@ -93,6 +93,29 @@ export interface CredentialDraft {
  * contributor retype the same thing.
  */
 export const MIN_CREDENTIAL_LENGTH = 8;
+
+/* ── Native Harbor agents (ticket 102) ────────────────────────────────── */
+
+export interface AgentModelCatalog {
+  /** Harbor 0.21 exposes no authoritative selectable-model registry.
+   *  `runtime_default` means omitting a model is supported, not that the
+   *  historical names in trial rows are choices. */
+  readonly state: "runtime_default" | "unknown";
+  readonly choices: readonly string[];
+}
+
+export interface AgentRosterEntry {
+  readonly name: string;
+  readonly state: "available" | "unavailable";
+  readonly credentialProvider?: CredentialProvider;
+  readonly credentialKinds: readonly CredentialKind[];
+  readonly satisfyingCredentialId?: string;
+  readonly satisfyingCredentialSource?: CredentialSource;
+  /** Server-authored and rendered verbatim; unavailable agents are visible
+   *  because hiding one makes the remedy impossible to discover. */
+  readonly reason?: string;
+  readonly modelCatalog: AgentModelCatalog;
+}
 
 /* ── Tasks ────────────────────────────────────────────────────────────── */
 

@@ -24,10 +24,15 @@ export const queryKeys = {
   transcript: (trialId: string) => ["trial", trialId, "transcript"] as const,
   grade: (trialId: string) => ["trial", trialId, "grade"] as const,
   credentials: () => ["credentials"] as const,
+  agents: () => ["agents"] as const,
 };
 
 export function useTaskList() {
   return useQuery({ queryKey: queryKeys.taskList(), queryFn: api.fetchTaskList });
+}
+
+export function useAgentRoster() {
+  return useQuery({ queryKey: queryKeys.agents(), queryFn: api.fetchAgentRoster });
 }
 
 export interface NavigationIntents {

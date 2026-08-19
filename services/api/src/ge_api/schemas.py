@@ -32,6 +32,7 @@ from pydantic import (
     model_validator,
 )
 
+from ge_core.models.agent_roster import AgentAvailability, ModelCatalogState
 from ge_core.models.catalog import ComponentKind, McpTransport, SecurityReviewState
 from ge_core.models.credential import (
     CredentialHealth,
@@ -685,6 +686,37 @@ class UserCredentialRead(ORMModel):
     last_used_at: datetime | None
     expires_at: datetime | None
     revoked_at: datetime | None
+
+
+# --------------------------------------------------------------------------
+# native Harbor agent roster
+# --------------------------------------------------------------------------
+
+
+class AgentModelCatalogRead(BaseModel):
+    """Honest model choice state from the pinned runtime.
+
+    Harbor 0.21 has no authoritative model catalog.  ``runtime_default`` means
+    the agent declares a fixed provider and accepts an omitted model; it does
+    not turn historical trial model names into choices.  ``unknown`` is the
+    fail-closed state for provider-selectable or unloadable agents.
+    """
+
+    state: ModelCatalogState
+    choices: list[str]
+
+
+class AgentRosterRead(BaseModel):
+    """One native agent resolved against the caller's credential metadata."""
+
+    name: str
+    state: AgentAvailability
+    credential_provider: CredentialProvider | None
+    credential_kinds: list[CredentialKind]
+    satisfying_credential_id: UUID | None
+    satisfying_credential_source: CredentialSource | None
+    reason: str | None
+    model_catalog: AgentModelCatalogRead
 
 
 # --------------------------------------------------------------------------

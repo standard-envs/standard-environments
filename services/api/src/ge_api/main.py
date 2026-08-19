@@ -28,6 +28,7 @@ from fastapi.routing import APIRoute
 from ge_api.db.session import dispose_engine, get_sessionmaker
 from ge_api.deps import build_bundle_storage
 from ge_api.routers import (
+    agents,
     bundles,
     catalog,
     health,
@@ -150,6 +151,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.add_exception_handler(RequestValidationError, _validation_error_without_echo)
 
     app.include_router(health.router)
+    app.include_router(agents.router)
     app.include_router(bundles.router)
     app.include_router(tasks.router)
     app.include_router(trials.router)

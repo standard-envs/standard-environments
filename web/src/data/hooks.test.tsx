@@ -4,7 +4,13 @@ import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import * as fixtures from "./fixtures";
-import { queryKeys, useTaskList, useWorkspace, type NavigationIntents } from "./hooks";
+import {
+  queryKeys,
+  useAgentRoster,
+  useTaskList,
+  useWorkspace,
+  type NavigationIntents,
+} from "./hooks";
 
 /**
  * `useWorkspace` is the host's data layer: five queries, six mutations, and
@@ -45,11 +51,25 @@ describe("queryKeys", () => {
     expect(queryKeys.trials("t1")).toEqual(["task", "t1", "trials"]);
     expect(queryKeys.transcript("r1")).toEqual(["trial", "r1", "transcript"]);
     expect(queryKeys.grade("r1")).toEqual(["trial", "r1", "grade"]);
+    expect(queryKeys.agents()).toEqual(["agents"]);
   });
 
   /** Invalidating the task must not blow away the criteria cache and vice versa. */
   it("keeps criteria under the task prefix so a task invalidation reaches it", () => {
     expect(queryKeys.criteria("t1").slice(0, 2)).toEqual(queryKeys.task("t1"));
+  });
+});
+
+describe("useAgentRoster", () => {
+  it("resolves independently from the workspace replay cache", async () => {
+    const { Wrapper } = wrapper();
+    const { result } = renderHook(() => useAgentRoster(), { wrapper: Wrapper });
+
+    expect(result.current.isPending).toBe(true);
+    await waitFor(() => expect(result.current.data).toBeDefined());
+    expect(result.current.data?.some((agent) => agent.state === "unavailable")).toBe(
+      true,
+    );
   });
 });
 

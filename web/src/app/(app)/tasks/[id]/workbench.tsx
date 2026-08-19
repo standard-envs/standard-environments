@@ -13,10 +13,11 @@ import { useRouter } from "next/navigation";
 import { useCallback, useMemo, useState } from "react";
 
 import { StateChip } from "@/components/state-chip";
+import { AgentSelector } from "@/components/agent-selector";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import type { GateCheck } from "@/contracts";
-import { useWorkspace } from "@/data/hooks";
+import { useAgentRoster, useWorkspace } from "@/data/hooks";
 import { workbenchLayout } from "@/data/layouts";
 import { useIdentity } from "@/lib/identity";
 import { cn } from "@/lib/utils";
@@ -26,6 +27,7 @@ export function Workbench({ taskId }: { taskId: string }) {
   const router = useRouter();
   const { capabilities } = useIdentity();
   const [activeTrial, setActiveTrial] = useState<string | undefined>(undefined);
+  const [chosenAgent, setChosenAgent] = useState<string>("");
 
   /**
    * Navigation intents. Modules express "open this" and the host decides it
@@ -46,6 +48,12 @@ export function Workbench({ taskId }: { taskId: string }) {
     activeTrial,
     intents,
   );
+  const agents = useAgentRoster();
+  const roster = agents.data ?? [];
+  const selectedAgent =
+    (chosenAgent && roster.some((agent) => agent.name === chosenAgent)
+      ? chosenAgent
+      : roster.find((agent) => agent.state === "available")?.name) ?? "";
 
   const task = resources.task;
   const trials = resources.trials ?? [];
@@ -81,6 +89,12 @@ export function Workbench({ taskId }: { taskId: string }) {
         <Chip>harbor {task.harborVersion}</Chip>
         <Chip title={task.digest}>{task.digest.slice(0, 13)}…</Chip>
         <div className="flex-1" />
+        <AgentSelector
+          agents={roster}
+          value={selectedAgent}
+          onChange={setChosenAgent}
+          isLoading={agents.isPending && agents.fetchStatus !== "idle"}
+        />
         <Button onClick={startRun} disabled={!latestTrial}>
           ▸ {activeTrial ? "Run again" : "Run"}
         </Button>
