@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import pytest
 
-from ge_api.cli import CREDENTIAL_ERRORS, build_parser
+from ge_api.cli import CREDENTIAL_ERRORS, _parse_env, build_parser
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
@@ -23,6 +23,7 @@ from ge_api.services.credentials import (
     CredentialSelectionAmbiguous,
     CredentialUnusable,
 )
+from ge_core.models.job_env import JOB_ENV_SELECTOR_HELP
 
 
 @pytest.mark.parametrize("command", ["gate", "job-submit"])
@@ -67,3 +68,24 @@ def test_every_credential_failure_a_submission_can_hit_is_caught() -> None:
         CredentialUnusable,
     }
     assert all(issubclass(error, Exception) for error in CREDENTIAL_ERRORS)
+
+
+@pytest.mark.parametrize("command", ["gate", "job-submit"])
+def test_selector_help_uses_the_shared_exact_contract(command: str, capsys) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        build_parser().parse_args([command, "--help"])
+
+    assert excinfo.value.code == 0
+    rendered = " ".join(capsys.readouterr().out.split())
+    assert " ".join(JOB_ENV_SELECTOR_HELP.split()) in rendered
+    assert "REWARDKIT_MODEL=gpt-5.2 requires REWARDKIT_JUDGE=codex" in rendered
+
+
+def test_malformed_selector_error_does_not_echo_the_supplied_text() -> None:
+    opaque = "opaque-secret-without-an-equals-sign"
+
+    with pytest.raises(ValueError) as excinfo:
+        _parse_env([opaque])
+
+    assert str(excinfo.value) == "--env expects NAME=VALUE"
+    assert opaque not in str(excinfo.value)

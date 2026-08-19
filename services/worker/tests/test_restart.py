@@ -80,17 +80,22 @@ _TICK = 0.05
 _STUB_HARBOR = """\
 import json, os, pathlib, sys, time, yaml
 
-config = yaml.safe_load(pathlib.Path("job.yaml").read_text())
+args = sys.argv[1:]
+config_path = pathlib.Path(args[args.index("-c") + 1])
+config = yaml.safe_load(config_path.read_text())
 out = pathlib.Path(config["jobs_dir"]) / config["job_name"]
 out.mkdir(parents=True, exist_ok=True)
 (out / "launched").write_text(str(os.getpid()))
 
-release = pathlib.Path(os.environ["GE_TEST_RELEASE"])
+# Test controls live beside this test-only stub. They are not production
+# per-job environment and never enter the host Harbor bootstrap process.
+controls = pathlib.Path(__file__).parent
+release = controls / "release"
 deadline = time.time() + 120
 while not release.exists() and time.time() < deadline:
     time.sleep(0.05)
 
-(out / "result.json").write_text(pathlib.Path(os.environ["GE_TEST_RESULT"]).read_text())
+(out / "result.json").write_text((controls / "result.json").read_text())
 """
 
 
@@ -299,8 +304,6 @@ async def test_a_killed_worker_adopts_the_same_harbor_process(
 
     harbor_bin = _write_stub_harbor(tmp_path)
     env = _worker_env(tmp_path, database_url, harbor_bin)
-    env["GE_TEST_RELEASE"] = str(release)
-    env["GE_TEST_RESULT"] = str(result_file)
 
     first = _start_worker(tmp_path, env, "worker-1")
     second: subprocess.Popen | None = None

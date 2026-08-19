@@ -31,6 +31,10 @@ from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 
 CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
+_PRIVATE_KEY_BODY = "g" * 40
+_PRIVATE_KEY = (
+    f"-----BEGIN PRIVATE KEY-----\n{_PRIVATE_KEY_BODY}\n-----END PRIVATE KEY-----"
+)
 
 
 @pytest.fixture
@@ -93,6 +97,279 @@ async def test_a_submitted_job_is_queued_and_answerable(
     )
     assert read_back.status_code == 200
     assert read_back.json()["job_id"] == body["job_id"]
+
+
+async def test_explicit_non_secret_environment_is_preserved(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """An intentional selector uses job_env, not the worker's ambient env."""
+    from ge_api.db.tables import JobEnv
+
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["nop"],
+            "estimated_usd": 0.0,
+            "env": {"REWARDKIT_JUDGE": "codex"},
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    job_id = response.json()["job_id"]
+    assert response.json()["env"] == {"REWARDKIT_JUDGE": "codex"}
+    row = await session.get(JobEnv, (job_id, "REWARDKIT_JUDGE"))
+    assert row is not None
+    assert row.value == "codex"
+
+
+async def test_claude_selector_is_accepted_and_returned(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["nop"],
+            "estimated_usd": 0.0,
+            "env": {"REWARDKIT_JUDGE": "claude-code"},
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    assert response.json()["env"] == {"REWARDKIT_JUDGE": "claude-code"}
+
+
+async def test_legacy_unapproved_environment_is_never_echoed_on_read(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """Rolling deploy reads remain safe until the data sweep has completed."""
+    from ge_api.db.tables import JobEnv
+
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    response = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"]},
+        headers=as_user("dev-contributor"),
+    )
+    assert response.status_code == 202, response.text
+    job_id = response.json()["job_id"]
+    opaque = "legacy-opaque-value-that-must-not-be-served"
+
+    # Recreate a pre-remediation row inside the fixture's rolled-back outer
+    # transaction.  Production head rejects it; this preserves coverage for a
+    # new API process briefly reading an old database during migration rollout.
+    await session.execute(
+        sa.text("ALTER TABLE job_env DROP CONSTRAINT ck_job_env_exact_selector")
+    )
+    session.add(JobEnv(job_id=job_id, name="LEGACY_SELECTOR", value=opaque))
+    await session.flush()
+
+    read_back = await client.get(f"/jobs/{job_id}", headers=as_user("dev-contributor"))
+
+    assert read_back.status_code == 200
+    assert read_back.json()["env"] == {}
+    assert read_back.json()["refused_env_names"] == ["LEGACY_SELECTOR"]
+    assert read_back.json()["refused_env_count"] == 1
+    assert opaque not in read_back.text
+
+
+async def test_api_persistence_reaches_the_worker_jobspec(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """HTTP -> job_env rows -> worker boundary, before Harbor consumes it."""
+    from datetime import UTC, datetime
+
+    from ge_core.ports.runner import RunHandle, RunStatus
+    from ge_worker.service import JobService
+    from ge_worker.settings import WorkerSettings
+
+    class CapturingRunner:
+        def __init__(self) -> None:
+            self.specs = []
+
+        async def submit(self, spec):
+            self.specs.append(spec)
+            return RunHandle(
+                job_id=spec.job_id,
+                status=RunStatus.RUNNING,
+                external_ref="captured",
+                started_at=datetime.now(UTC),
+            )
+
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["nop"],
+            "estimated_usd": 0.0,
+            "env": {
+                "REWARDKIT_JUDGE": "codex",
+                "REWARDKIT_MODEL": "gpt-5.2",
+            },
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert response.status_code == 202, response.text
+    runner = CapturingRunner()
+    services = replace(api_app.state.services, runner=runner)
+    worker = JobService(
+        lambda: session,
+        services,
+        WorkerSettings(lease_seconds=60, max_attempts=1),
+    )
+
+    await worker.claim_and_launch(session)
+
+    assert runner.specs[0].extra_env == {
+        "REWARDKIT_JUDGE": "codex",
+        "REWARDKIT_MODEL": "gpt-5.2",
+    }
+
+
+def test_openapi_selector_input_lists_only_complete_safe_variants(api_app) -> None:
+    schemas = api_app.openapi()["components"]["schemas"]
+    selector = schemas["JobEnvSelectors"]
+    union_name = selector["$ref"].rsplit("/", 1)[-1]
+    variants = {
+        reference["$ref"].rsplit("/", 1)[-1]
+        for reference in schemas[union_name]["anyOf"]
+    }
+
+    assert variants == {
+        "NoJobEnvSelectors",
+        "ClaudeJobEnvSelectors",
+        "CodexJobEnvSelectors",
+        "CodexModelJobEnvSelectors",
+    }
+    for name in variants:
+        assert schemas[name]["additionalProperties"] is False
+
+    read_schema = schemas["JobSubmissionRead"]
+    assert read_schema["properties"]["refused_env_names"]["items"] == {"type": "string"}
+    assert read_schema["properties"]["refused_env_count"]["minimum"] == 0
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        {"REWARDKIT_MODEL": "gpt-5.2"},
+        {
+            "REWARDKIT_JUDGE": "claude-code",
+            "REWARDKIT_MODEL": "gpt-5.2",
+        },
+    ],
+)
+async def test_model_selector_requires_codex_before_any_environment_is_persisted(
+    client, api_app, session, users, task, tmp_path, env
+) -> None:
+    from ge_api.db.tables import JobEnv
+
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    count = sa.select(sa.func.count()).select_from(JobEnv)
+    before = await session.scalar(count)
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["nop"],
+            "env": env,
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 422, response.text
+    assert "REWARDKIT_MODEL" in response.text
+    assert all(value not in response.text for value in env.values())
+    assert await session.scalar(count) == before
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("REWARDKIT_MODEL", "ghp_" + "c" * 36),
+        ("REWARDKIT_MODEL", "AKIAIOSFODNN7EXAMPLE"),
+        ("REWARDKIT_MODEL", "Bearer " + "f" * 40),
+        ("REWARDKIT_MODEL", _PRIVATE_KEY),
+        ("REWARDKIT_MODEL", "opaque-renewable-material-4f72c9a8"),
+        ("REWARDKIT_JUDGE", "anthropic/claude-sonnet-4-6"),
+    ],
+)
+async def test_unapproved_selector_values_are_never_persisted(
+    client, api_app, session, users, task, tmp_path, name, value
+) -> None:
+    from ge_api.db.tables import JobEnv
+
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["nop"],
+            "env": {name: value},
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 422, response.text
+    assert name in response.text
+    assert value not in response.text
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count()).select_from(JobEnv).where(JobEnv.value == value)
+        )
+        == 0
+    )
+
+
+async def test_secret_named_environment_is_refused_without_echoing_its_value(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """Intentional job_env is non-secret configuration, never a second vault."""
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    value = "short-opaque-password"
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["nop"],
+            "env": {"AWS_SECRET_ACCESS_KEY": value},
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 422, response.text
+    assert "AWS_SECRET_ACCESS_KEY" in response.text
+    assert value not in response.text
+
+
+@pytest.mark.parametrize("name", ["PATH", "PGPASSWORD", "HARMLESS_NAME"])
+async def test_non_selector_environment_is_refused_at_submission(
+    client, api_app, session, users, task, tmp_path, name
+) -> None:
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    value = "opaque-value-that-does-not-look-like-a-token"
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["nop"],
+            "env": {name: value},
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 422, response.text
+    assert name in response.text
+    assert value not in response.text
 
 
 async def test_a_job_over_the_ceiling_is_refused_with_402(

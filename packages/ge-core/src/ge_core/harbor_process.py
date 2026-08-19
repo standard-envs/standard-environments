@@ -1,0 +1,289 @@
+"""Launch Harbor with role-scoped credentials carried over a one-shot pipe.
+
+The worker must not put credentials in Harbor's ambient environment: task
+authors control ``[environment.env]`` and ``[verifier.env]`` interpolation.
+Putting values directly on ``--ae``/``--ve`` fixes that phase boundary but
+exposes the values in the process argv to every process running as the worker
+user. It also fails for large or newline-bearing Codex auth JSON near the OS
+argument-size limit. This wrapper keeps argv to owner-only file *paths*, reads
+and unlinks the short-lived channel files, then gives Harbor an in-memory YAML
+config through an inherited pipe. Harbor's own persisted ``config.json``
+applies its sensitive environment serializer, so it records placeholders
+rather than values.
+
+The worker OS account remains a trust boundary: another process running as
+that same account can inspect this process's memory or race to read an
+owner-only channel before unlink. Role isolation protects submitted tasks and
+containers; it is not intended to sandbox mutually hostile worker daemons
+sharing one Unix identity.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from ge_core.credential_channel import RoleCredentialChannel
+from ge_core.harbor_runtime import write_launch_intent
+
+_PROCESS_GROUP_GRACE_SECONDS = 5.0
+_PROCESS_WAIT_POLL_SECONDS = 0.1
+_FORWARDED_SIGNALS = (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)
+
+
+def _load_channel(path: Path | None) -> RoleCredentialChannel:
+    if path is None:
+        return RoleCredentialChannel()
+    try:
+        value = json.loads(path.read_text())
+    finally:
+        path.unlink(missing_ok=True)
+    return RoleCredentialChannel.from_payload(value)
+
+
+def _inject_channels(
+    config: dict[str, Any],
+    agent_channel: RoleCredentialChannel,
+    verifier_channel: RoleCredentialChannel,
+) -> None:
+    if agent_channel:
+        agents = config.get("agents")
+        if not isinstance(agents, list) or not agents:
+            raise ValueError("job config has no agent entries")
+        for agent in agents:
+            if not isinstance(agent, dict):
+                raise ValueError("job config agent is not a mapping")
+            existing = agent.setdefault("env", {})
+            if not isinstance(existing, dict):
+                raise ValueError("job config agent env is not a mapping")
+            for name in agent_channel.unset:
+                existing.pop(name, None)
+            existing.update(agent_channel.env)
+
+    if verifier_channel:
+        verifier = config.setdefault("verifier", {})
+        if not isinstance(verifier, dict):
+            raise ValueError("job config verifier is not a mapping")
+        existing_verifier_env = verifier.setdefault("env", {})
+        if not isinstance(existing_verifier_env, dict):
+            raise ValueError("job config verifier env is not a mapping")
+        for name in verifier_channel.unset:
+            existing_verifier_env.pop(name, None)
+        existing_verifier_env.update(verifier_channel.env)
+
+
+def _write_exit_code(path: Path, code: int) -> None:
+    staged = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    staged.write_text(str(code))
+    os.replace(staged, path)
+
+
+def _final_exit_code(
+    code: int, *, received_signal: int | None, child_exit_observed: bool
+) -> int:
+    """Make cancellation authoritative only until a real child exit is known."""
+    if received_signal is not None and not child_exit_observed:
+        return 128 + received_signal
+    return code
+
+
+def _poll_process(process: subprocess.Popen[bytes]) -> tuple[int | None, bool]:
+    """Poll once while making the signal-vs-exit ordering unambiguous."""
+    previous_mask = signal.pthread_sigmask(signal.SIG_BLOCK, _FORWARDED_SIGNALS)
+    try:
+        try:
+            code = process.wait(timeout=_PROCESS_WAIT_POLL_SECONDS)
+            signal_was_pending = not signal.sigpending().isdisjoint(_FORWARDED_SIGNALS)
+            return code, not signal_was_pending
+        except subprocess.TimeoutExpired:
+            return None, False
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
+
+
+def _signal_process_group(process: subprocess.Popen[bytes], signum: int) -> None:
+    """Signal Harbor and every child it started, never the supervisor itself."""
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        # Harbor is started as a session leader, so its pid remains the process
+        # group id even if the leader exits before one of its descendants.
+        os.killpg(process.pid, signum)
+
+
+def _process_group_exists(process: subprocess.Popen[bytes]) -> bool:
+    try:
+        os.killpg(process.pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _terminate_process_group(process: subprocess.Popen[bytes]) -> None:
+    """Give the complete Harbor group a bounded graceful shutdown, then kill."""
+    _signal_process_group(process, signal.SIGTERM)
+    deadline = time.monotonic() + _PROCESS_GROUP_GRACE_SECONDS
+    while _process_group_exists(process) and time.monotonic() < deadline:
+        remaining = deadline - time.monotonic()
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            process.wait(timeout=min(_PROCESS_WAIT_POLL_SECONDS, remaining))
+        if process.poll() is not None:
+            time.sleep(min(_PROCESS_WAIT_POLL_SECONDS, max(remaining, 0)))
+
+    if _process_group_exists(process):
+        _signal_process_group(process, signal.SIGKILL)
+    if process.poll() is None:
+        process.wait()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--harbor-bin", type=Path, required=True)
+    parser.add_argument("--config", type=Path, required=True)
+    parser.add_argument("--agent-channel", type=Path)
+    parser.add_argument("--verifier-channel", type=Path)
+    parser.add_argument("--runtime-config", type=Path, required=True)
+    parser.add_argument("--runtime-state", type=Path, required=True)
+    parser.add_argument("--runtime-id", required=True)
+    parser.add_argument("--log", type=Path, required=True)
+    parser.add_argument("--exit-code", type=Path, required=True)
+    args = parser.parse_args()
+
+    process: subprocess.Popen[bytes] | None = None
+    read_fd = -1
+    write_fd = -1
+
+    received_signal: int | None = None
+    child_exit_observed = False
+
+    def forward_signal(signum: int, _frame: object) -> None:
+        nonlocal received_signal
+        if received_signal is None:
+            received_signal = signum
+        if process is not None:
+            _signal_process_group(process, signum)
+
+    for forwarded in _FORWARDED_SIGNALS:
+        signal.signal(forwarded, forward_signal)
+
+    try:
+        config = yaml.safe_load(args.config.read_text())
+        if not isinstance(config, dict):
+            raise ValueError("job config is not a mapping")
+        agent_env = _load_channel(args.agent_channel)
+        verifier_env = _load_channel(args.verifier_channel)
+        _inject_channels(config, agent_env, verifier_env)
+        payload = yaml.safe_dump(config, sort_keys=True).encode()
+
+        read_fd, write_fd = os.pipe()
+        args.runtime_config.unlink(missing_ok=True)
+        args.runtime_config.symlink_to(f"/dev/fd/{read_fd}")
+        if received_signal is not None:
+            code = 128 + received_signal
+        else:
+            log = args.log.open("ab")
+            with log:
+                # Publish before Popen: after this boundary, a killed
+                # supervisor cannot prove whether the wrapper is merely
+                # delayed or already executing Harbor. The wrapper atomically
+                # replaces this intent with its kernel-backed identity.
+                write_launch_intent(args.runtime_state, args.runtime_id)
+                process = subprocess.Popen(
+                    [
+                        sys.executable,
+                        "-m",
+                        "ge_core.harbor_runtime",
+                        "--runtime-state",
+                        str(args.runtime_state),
+                        "--run-id",
+                        args.runtime_id,
+                        "--harbor-bin",
+                        str(args.harbor_bin),
+                        "--",
+                        "run",
+                        "-c",
+                        str(args.runtime_config),
+                        "--yes",
+                    ],
+                    stdin=subprocess.DEVNULL,
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                    pass_fds=(read_fd,),
+                    # Give Harbor its own group so launch failures can terminate
+                    # its complete child tree without signalling this supervisor.
+                    start_new_session=True,
+                )
+                if received_signal is not None:
+                    _signal_process_group(process, received_signal)
+                os.close(read_fd)
+                read_fd = -1
+                with os.fdopen(write_fd, "wb") as stream:
+                    write_fd = -1
+                    stream.write(payload)
+                # Keep the symlink until Harbor exits. A small payload fits in the
+                # pipe before Harbor is scheduled and does not prove it has opened
+                # the path; unlinking here raced its delayed config read.
+                while received_signal is None:
+                    # Establish an unambiguous boundary: a signal pending while
+                    # `wait` observes a real exit is delivered only after
+                    # `child_exit_observed` is set. A timeout unblocks first,
+                    # letting the handler record and forward cancellation.
+                    waited_code, child_exit_observed = _poll_process(process)
+                    if child_exit_observed:
+                        assert waited_code is not None
+                        code = waited_code
+                        break
+                if received_signal is not None and not child_exit_observed:
+                    _terminate_process_group(process)
+                    code = 128 + received_signal
+    except Exception as exc:  # noqa: BLE001 -- this is the durable process boundary
+        if process is not None:
+            _terminate_process_group(process)
+        if received_signal is not None:
+            code = 128 + received_signal
+        else:
+            # Never include exception text: parser and OS errors can echo the YAML
+            # payload or a credential-bearing value. The type is enough for the
+            # worker's durable "harbor exited" status and the focused tests.
+            with args.log.open("ab") as log:
+                message = (
+                    f"credential-safe Harbor launch failed: {type(exc).__name__}\n"
+                )
+                log.write(message.encode())
+            code = 1
+    finally:
+        if read_fd >= 0:
+            os.close(read_fd)
+        if write_fd >= 0:
+            os.close(write_fd)
+        args.runtime_config.unlink(missing_ok=True)
+        if args.agent_channel is not None:
+            args.agent_channel.unlink(missing_ok=True)
+        if args.verifier_channel is not None:
+            args.verifier_channel.unlink(missing_ok=True)
+
+    # A signal can arrive while an exception path is logging a launch failure,
+    # after that path already selected exit 1. Cancellation intent remains
+    # authoritative until a genuine child exit has been observed; a later
+    # signal must not rewrite that completed result.
+    code = _final_exit_code(
+        code,
+        received_signal=received_signal,
+        child_exit_observed=child_exit_observed,
+    )
+    _write_exit_code(args.exit_code, code)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

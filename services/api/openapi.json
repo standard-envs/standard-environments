@@ -402,6 +402,57 @@
         "title": "CatalogAppRead",
         "type": "object"
       },
+      "ClaudeJobEnvSelectors": {
+        "additionalProperties": false,
+        "properties": {
+          "REWARDKIT_JUDGE": {
+            "const": "claude-code",
+            "title": "Rewardkit Judge",
+            "type": "string"
+          }
+        },
+        "required": [
+          "REWARDKIT_JUDGE"
+        ],
+        "title": "ClaudeJobEnvSelectors",
+        "type": "object"
+      },
+      "CodexJobEnvSelectors": {
+        "additionalProperties": false,
+        "properties": {
+          "REWARDKIT_JUDGE": {
+            "const": "codex",
+            "title": "Rewardkit Judge",
+            "type": "string"
+          }
+        },
+        "required": [
+          "REWARDKIT_JUDGE"
+        ],
+        "title": "CodexJobEnvSelectors",
+        "type": "object"
+      },
+      "CodexModelJobEnvSelectors": {
+        "additionalProperties": false,
+        "properties": {
+          "REWARDKIT_JUDGE": {
+            "const": "codex",
+            "title": "Rewardkit Judge",
+            "type": "string"
+          },
+          "REWARDKIT_MODEL": {
+            "const": "gpt-5.2",
+            "title": "Rewardkit Model",
+            "type": "string"
+          }
+        },
+        "required": [
+          "REWARDKIT_JUDGE",
+          "REWARDKIT_MODEL"
+        ],
+        "title": "CodexModelJobEnvSelectors",
+        "type": "object"
+      },
       "ComponentCreate": {
         "properties": {
           "app_id": {
@@ -618,6 +669,19 @@
         "title": "ComponentRead",
         "type": "object"
       },
+      "CredentialHealth": {
+        "description": "Whether this credential will work right now, and if not, why not.\n\n**Derived on every read, never stored.** Two of these values change with\nnothing writing to the row -- a token expires by the clock, and an\n`unsupported` pair becomes usable the day somebody verifies that provider's\nterms and adds a mapping. A stored boolean would be stale in both\ndirections, and stale in the dangerous direction half the time.\n\n`unknown` is a real state and is deliberately not merged into `valid`. What\nwe store is an OAuth token with an expiry the *provider* controls; when we\nhave no `expires_at` -- a raw API key, or an OAuth bundle whose expiry we\ncould not read -- the honest answer is that we have not checked, not that\nit is fine. It is still offered for runs, because refusing every credential\nwe cannot date would refuse every API key.",
+        "enum": [
+          "valid",
+          "expiring_soon",
+          "expired",
+          "revoked",
+          "unsupported",
+          "unknown"
+        ],
+        "title": "CredentialHealth",
+        "type": "string"
+      },
       "CredentialIn": {
         "properties": {
           "description": {
@@ -651,6 +715,36 @@
         ],
         "title": "CredentialIn",
         "type": "object"
+      },
+      "CredentialKind": {
+        "description": "Which of the two credential paths this is (R24, R27).\n\nOAuth is the *primary* path, not the fallback: it is materially cheaper\nthan API billing for Gemini, Claude, and Codex, which is what makes the\nonboarding lever in D14 actually lower a barrier. R27 has users supplying\nboth, so this is a per-credential property rather than a per-user mode.",
+        "enum": [
+          "oauth_subscription",
+          "api_key"
+        ],
+        "title": "CredentialKind",
+        "type": "string"
+      },
+      "CredentialProvider": {
+        "description": "Whose credential this is.\n\nThe three providers SPEC 5.3c's licensing table names. Deliberately *not*\n\"every provider Harbor's agent roster can reach\": an entry here is a claim\nthat we know which env vars satisfy it and what its terms permit, and a\nprovider we cannot say that about must not be offerable (102's `unknown`\nstate).",
+        "enum": [
+          "anthropic",
+          "openai",
+          "google"
+        ],
+        "title": "CredentialProvider",
+        "type": "string"
+      },
+      "CredentialSource": {
+        "description": "Whose credential paid for a trial's model spend (SPEC 5.3c, D14).\n\nThe question this answers is not accounting, it is **eligibility**. \u00a75.3c\nlets a contributor authenticate with a subscription they already pay for so\nthe barrier to trying the platform is near zero; D14 then says the runs\nthat come back that way are for self-testing only. An RFQ delivery, a\ncatalog sample, or a benchmark number has to be platform-metered, because\nit is a claim we make to someone else about spend we did not observe\notherwise.\n\n**The tiers are OAuth-first, per R24.** OAuth is the primary credential\npath for both `codex` and `claude-code` -- it is materially cheaper than\nAPI keys for Gemini, Claude, and Codex -- and R27 has users supplying both\nan OAuth credential and provider keys for LiteLLM. So the BYO half splits\non *which of the two the run used*, not on some other axis; naming the\nsubscription tier `byo_oauth` rather than `byo_subscription` keeps the\nlabel pointing at the credential the run actually presented, which is the\nonly thing a recorded value can honestly claim.\n\n**`unknown` is a value, not a NULL.** Every trial this platform backfilled\nfrom Harbor's corpus output predates the concept, and Harbor's\n`result.json` does not record which credential paid -- so the honest answer\nis \"we do not know\", and it is ineligible. A NULL would say the same thing\nwhile letting every `WHERE credential_source <> 'platform'` filter silently\nmiss it, which is the direction of error that ships an unmetered trial as a\ndelivery. The default is therefore the safe answer rather than the common\none.",
+        "enum": [
+          "platform",
+          "byo_oauth",
+          "byo_api_key",
+          "unknown"
+        ],
+        "title": "CredentialSource",
+        "type": "string"
       },
       "DecisionCreate": {
         "properties": {
@@ -730,6 +824,9 @@
             "title": "Digest",
             "type": "string"
           },
+          "env": {
+            "$ref": "#/components/schemas/JobEnvSelectors"
+          },
           "estimated_usd": {
             "anyOf": [
               {
@@ -773,6 +870,21 @@
       "GateRunRequest": {
         "description": "Ask for a server-side validity gate run on one task version.\n\n`estimated_usd` is a required judgement, not a default of zero. The\npre-flight ceiling check is the only point at which spend can still be\nrefused (SPEC 5.5), and `check_ceiling` with an estimate of 0.0 always\nallows -- so a zero default would make the refusal ceremonial. Nullable\nmeans \"use the server's configured estimate for a two-rung gate\", which is\na real answer; zero would be a claim that the run is free.",
         "properties": {
+          "credential_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Id"
+          },
+          "env": {
+            "$ref": "#/components/schemas/JobEnvSelectors"
+          },
           "estimated_usd": {
             "anyOf": [
               {
@@ -784,6 +896,18 @@
               }
             ],
             "title": "Estimated Usd"
+          },
+          "judge_credential_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Judge Credential Id"
           }
         },
         "title": "GateRunRequest",
@@ -842,6 +966,236 @@
         "title": "HealthRead",
         "type": "object"
       },
+      "JobEnvSelectorVariant": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/NoJobEnvSelectors"
+          },
+          {
+            "$ref": "#/components/schemas/ClaudeJobEnvSelectors"
+          },
+          {
+            "$ref": "#/components/schemas/CodexModelJobEnvSelectors"
+          },
+          {
+            "$ref": "#/components/schemas/CodexJobEnvSelectors"
+          }
+        ]
+      },
+      "JobEnvSelectors": {
+        "$ref": "#/components/schemas/JobEnvSelectorVariant",
+        "description": "The four complete selector objects accepted by API and runner.",
+        "title": "JobEnvSelectors"
+      },
+      "JobSubmissionRead": {
+        "description": "A queued or running job. The *results* are on `/trials`.",
+        "properties": {
+          "attempts": {
+            "default": 0,
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "env": {
+            "$ref": "#/components/schemas/JobEnvSelectors"
+          },
+          "estimated_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Usd"
+          },
+          "external_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Ref"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "refused_env_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Refused Env Count",
+            "type": "integer"
+          },
+          "refused_env_names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Refused Env Names",
+            "type": "array"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "submitted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submitted At"
+          },
+          "submitted_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submitted By"
+          }
+        },
+        "required": [
+          "job_id",
+          "kind",
+          "status"
+        ],
+        "title": "JobSubmissionRead",
+        "type": "object"
+      },
+      "JobSubmitRequest": {
+        "description": "Ask for one Harbor run against one stored task version (SPEC 8.7).\n\n`agents` is Harbor's fan-out dimension and it stays a list here for exactly\nthat reason: a caller asking for two agents is asking Harbor for two trials,\nwhich is Harbor's concern, not a loop of ours (D11). Same for `models` and\n`n_attempts` -- they are passed through into the `JobConfig` untouched.\n\n`estimated_usd` is the same required judgement `GateRunRequest` describes:\n`check_ceiling` with an estimate of 0.0 always allows, so a zero default\nwould make the pre-flight refusal ceremonial. Null means \"use the server's\nconfigured estimate\", which is a real answer; zero is a claim the run is\nfree, and only a caller can know that.",
+        "properties": {
+          "agents": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Agents",
+            "type": "array"
+          },
+          "credential_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Id"
+          },
+          "env": {
+            "$ref": "#/components/schemas/JobEnvSelectors"
+          },
+          "estimated_usd": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Usd"
+          },
+          "judge_credential_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Judge Credential Id"
+          },
+          "models": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Models"
+          },
+          "n_attempts": {
+            "default": 1,
+            "minimum": 1.0,
+            "title": "N Attempts",
+            "type": "integer"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "agents"
+        ],
+        "title": "JobSubmitRequest",
+        "type": "object"
+      },
       "McpToolIn": {
         "properties": {
           "description": {
@@ -880,6 +1234,13 @@
         ],
         "title": "McpTransport",
         "type": "string"
+      },
+      "NoJobEnvSelectors": {
+        "additionalProperties": false,
+        "description": "The default: no per-job selector overrides.",
+        "properties": {},
+        "title": "NoJobEnvSelectors",
+        "type": "object"
       },
       "Page_CatalogAppRead_": {
         "properties": {
@@ -2501,6 +2862,156 @@
         "title": "TrialRewardRead",
         "type": "object"
       },
+      "UserCredentialCreate": {
+        "description": "Register one provider credential.\n\nNamed `UserCredential*` rather than `Credential*` because `CredentialIn`\nabove is a catalog app's *declaration* that it needs an env var -- a\ndifferent thing entirely, and the one collision worth spelling out.\n\n`secret` is write-only and appears in no response model in this file. That\nis checkable rather than promised: nothing named `secret` exists on\n`UserCredentialRead`, and a test asserts the registered value does not\nappear as a substring of any response body.",
+        "properties": {
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/CredentialKind"
+          },
+          "label": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/CredentialProvider"
+          },
+          "secret": {
+            "minLength": 1,
+            "title": "Secret",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "kind",
+          "label",
+          "secret"
+        ],
+        "title": "UserCredentialCreate",
+        "type": "object"
+      },
+      "UserCredentialRead": {
+        "description": "A credential, as the API is willing to describe it.\n\nMetadata only, by construction. `hint` is the few characters safe to show\n(`sk-ant-...4f2a`, or `auth.json` for a blob with no useful prefix) and\n`fingerprint` is a salted digest -- enough to tell two keys apart, not\nenough to use one. There is deliberately no field carrying the secret and\nno endpoint that would populate one.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "credential_id": {
+            "format": "uuid",
+            "title": "Credential Id",
+            "type": "string"
+          },
+          "credential_source": {
+            "$ref": "#/components/schemas/CredentialSource"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "fingerprint": {
+            "title": "Fingerprint",
+            "type": "string"
+          },
+          "health": {
+            "$ref": "#/components/schemas/CredentialHealth"
+          },
+          "hint": {
+            "title": "Hint",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/CredentialKind"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/CredentialProvider"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          },
+          "unusable_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unusable Reason"
+          },
+          "usable": {
+            "title": "Usable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "credential_id",
+          "provider",
+          "kind",
+          "label",
+          "fingerprint",
+          "hint",
+          "credential_source",
+          "health",
+          "usable",
+          "unusable_reason",
+          "created_at",
+          "last_used_at",
+          "expires_at",
+          "revoked_at"
+        ],
+        "title": "UserCredentialRead",
+        "type": "object"
+      },
       "ValidationError": {
         "properties": {
           "ctx": {
@@ -3350,6 +3861,126 @@
         ]
       }
     },
+    "/jobs": {
+      "post": {
+        "description": "Queue one job. It is durable the moment this returns.\n\n**Visibility decides who can run what**, rather than a second rule invented\nhere. A caller who cannot see a task gets the same 404 every other route\ngives them, so \"does not exist\" and \"is not yours\" stay indistinguishable\n(007) -- and a caller who *can* see it may run it. That is the deliberate\ndifference from `POST /tasks/{id}/gate`, which is author-or-admin: a gate\nrun writes a verdict onto someone else's task, and this writes trials that\nbelong to the person who asked for them.\n\nThe runner is the security boundary behind that rule (ticket 022). Harbor\nreceives a fixed bootstrap environment, then exact pairs from the reviewed\n`job_env` selector registry,\nthen only the platform/vault credential layers. A contributor-controlled\n`${VAR}` therefore cannot read AWS, GitHub, database, SSH-agent, or provider\nstate exported by the worker host; a required absent name fails Harbor's\npreflight before task execution. Narrowing this route to author-or-admin\nwould not provide that property -- the author is the easiest exfiltration\npath -- so the boundary remains at process launch where every task phase\nshares it.\n\nNothing is launched here. The worker claims the row, materialises the\nbundle, and starts Harbor -- see `ge_worker.service.claim_and_launch`.",
+        "operationId": "createJob",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JobSubmitRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobSubmissionRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Submit a Harbor run against a stored task",
+        "tags": [
+          "jobs"
+        ]
+      }
+    },
+    "/jobs/{job_id}": {
+      "get": {
+        "description": "Poll one job.\n\nSubmitter or admin. A job row carries `last_error` and the external\nreference to a running process, which are operational details about someone\nelse's spend rather than anything the catalog publishes.",
+        "operationId": "getJob",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobSubmissionRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "A submitted job's current state",
+        "tags": [
+          "jobs"
+        ]
+      }
+    },
     "/review/queue": {
       "get": {
         "description": "Throughput-optimized triage.\n\nOldest first, deliberately: a queue ordered newest-first grows a permanent\ntail of submissions nobody ever reaches.",
@@ -3769,6 +4400,248 @@
         "summary": "Return a changes-requested submission to draft",
         "tags": [
           "review"
+        ]
+      }
+    },
+    "/settings/credentials": {
+      "get": {
+        "description": "Metadata only. Not paginated, deliberately.\n\nEvery other list endpoint returns a `Page` because an unbounded array is a\ndenial of service with good intentions. This one is bounded by a human\ntyping credentials into a settings page -- OpenRouter-style, a handful --\nand paginating it would make the settings screen ask for page two of three\nkeys.",
+        "operationId": "listUserCredentials",
+        "parameters": [
+          {
+            "description": "Include revoked credentials. Kept so a past trial's provenance survives its credential, not so this list is a graveyard.",
+            "in": "query",
+            "name": "include_revoked",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Include revoked credentials. Kept so a past trial's provenance survives its credential, not so this list is a graveyard.",
+              "title": "Include Revoked",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/UserCredentialRead"
+                  },
+                  "title": "Response Listusercredentials",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List your own stored credentials",
+        "tags": [
+          "settings"
+        ]
+      },
+      "post": {
+        "description": "Register a credential against the caller. The response never echoes it.\n\nA short secret is a **422 naming the scrubber**, not a generic validation\nerror, because the reason is the useful part: SPEC 8.4j documents Harbor's\nscrubber corrupting every artifact containing a short credential's value,\nand a contributor told \"invalid credential\" would reasonably retype the\nsame thing.",
+        "operationId": "createUserCredential",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserCredentialCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserCredentialRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Store a provider credential",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/settings/credentials/{credential_id}": {
+      "delete": {
+        "description": "Destroy the material, keep the row.\n\n`DELETE` returns the revoked row rather than 204, because the row still\nexists -- a `cost_attribution` entry for a past trial has to stay joinable\nto it, or \"how was this trajectory produced?\" stops being answerable a year\nfrom now. Returning it is also how the client learns `revoked_at` without a\nsecond request.",
+        "operationId": "deleteUserCredential",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "credential_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Credential Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserCredentialRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revoke a credential",
+        "tags": [
+          "settings"
+        ]
+      },
+      "get": {
+        "description": "Metadata for one credential, owner only -- see the module docstring.",
+        "operationId": "getUserCredential",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "credential_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Credential Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserCredentialRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read one of your own credentials",
+        "tags": [
+          "settings"
         ]
       }
     },

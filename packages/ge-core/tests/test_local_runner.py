@@ -9,16 +9,27 @@ happens inside a real run is Harbor's business (D11).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
+import signal
 import stat
+import subprocess
+import sys
+import textwrap
+import threading
+import time
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 from uuid import uuid4
 
 import pytest
 import yaml
 
-from ge_core.adapters.local_runner import LocalHarborRunner
+from ge_core.adapters.local_runner import LocalHarborRunner, UnsafeJobEnvironment
+from ge_core.credential_channel import RoleCredentialChannel
+from ge_core.harbor_runtime import runtime_state as probe_runtime_state
 from ge_core.models.credential import (
     PROVIDER_ENV_SURFACE,
     CredentialKind,
@@ -26,7 +37,12 @@ from ge_core.models.credential import (
     env_for,
 )
 from ge_core.models.market import CredentialSource
-from ge_core.ports.runner import JobRunner, JobSpec, RunStatus
+from ge_core.ports.runner import JobRunner, JobSpec, RunStatus, RuntimeState
+
+_PRIVATE_KEY_BODY = "g" * 40
+_PRIVATE_KEY = (
+    f"-----BEGIN PRIVATE KEY-----\n{_PRIVATE_KEY_BODY}\n-----END PRIVATE KEY-----"
+)
 
 
 def _spec(**overrides) -> JobSpec:
@@ -50,12 +66,194 @@ async def _await_terminal(runner: LocalHarborRunner, handle, *, timeout: float =
     raise AssertionError(f"job never finished; last status {handle.status}")
 
 
+def _pid_alive_for_test(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def _write_success_harbor(
+    path: Path,
+    *,
+    marker: Path | None = None,
+    argv_recorder: Path | None = None,
+) -> Path:
+    """Write a successful Harbor double that consumes its ``-c`` config."""
+    marker_value = "" if marker is None else str(marker)
+    recorder_value = "" if argv_recorder is None else str(argv_recorder)
+    path.write_text(
+        f"""#!{sys.executable}
+import pathlib
+import sys
+
+args = sys.argv[1:]
+config_path = pathlib.Path(args[args.index("-c") + 1])
+config_path.read_bytes()
+marker = {marker_value!r}
+if marker:
+    with pathlib.Path(marker).open("a") as stream:
+        stream.write("x")
+argv_recorder = {recorder_value!r}
+if argv_recorder:
+    pathlib.Path(argv_recorder).write_text("\\n".join(args) + "\\n")
+"""
+    )
+    path.chmod(0o755)
+    return path
+
+
+def _write_pipe_closing_harbor(
+    path: Path,
+    *,
+    ready: Path,
+    block_failure_log_until: Path | None = None,
+) -> Path:
+    """Write a Harbor double that exits without opening its config pipe."""
+    fifo_setup = ""
+    ready_write = f"pathlib.Path({str(ready)!r}).write_text(str(os.getpid()))"
+    if block_failure_log_until is not None:
+        fifo_holder = textwrap.dedent(
+            f"""\
+            import os
+            import pathlib
+            import time
+
+            fifo = pathlib.Path("harbor.log")
+            fd = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
+            try:
+                while True:
+                    try:
+                        os.write(fd, b"x" * 4096)
+                    except BlockingIOError:
+                        break
+                pathlib.Path({str(ready)!r}).write_text(str(os.getpid()))
+                while not pathlib.Path({str(block_failure_log_until)!r}).exists():
+                    time.sleep(0.01)
+                while True:
+                    try:
+                        if not os.read(fd, 65536):
+                            break
+                    except BlockingIOError:
+                        break
+                time.sleep(30)
+            finally:
+                os.close(fd)
+            """
+        )
+        fifo_setup = textwrap.dedent(
+            f"""\
+            log_path = pathlib.Path("harbor.log")
+            log_path.unlink()
+            os.mkfifo(log_path)
+            subprocess.Popen(
+                [{sys.executable!r}, "-c", {fifo_holder!r}],
+                start_new_session=True,
+            )
+            while not pathlib.Path({str(ready)!r}).exists():
+                time.sleep(0.01)
+            """
+        )
+        ready_write = ""
+    path.write_text(
+        f"""#!{sys.executable}
+import os
+import pathlib
+import subprocess
+import time
+
+{fifo_setup}
+{ready_write}
+"""
+    )
+    path.chmod(0o755)
+    return path
+
+
 def test_satisfies_the_port(tmp_path: Path) -> None:
     assert isinstance(LocalHarborRunner(tmp_path), JobRunner)
 
 
+async def test_harbor_resolution_is_deferred_until_first_submit(
+    tmp_path: Path,
+) -> None:
+    harbor = tmp_path / "installed-after-api-startup" / "harbor"
+    runner = LocalHarborRunner(tmp_path / "runs", harbor_bin=str(harbor))
+    harbor.parent.mkdir()
+    _write_success_harbor(harbor)
+
+    handle = await _await_terminal(runner, await runner.submit(_spec()))
+
+    assert handle.status is RunStatus.SUCCEEDED
+
+
+async def test_failed_readiness_recovers_after_harbor_is_installed(
+    tmp_path: Path,
+) -> None:
+    harbor = tmp_path / "installed-after-worker-start" / "harbor"
+    runner = LocalHarborRunner(tmp_path / "runs", harbor_bin=str(harbor))
+
+    with pytest.raises(FileNotFoundError):
+        await runner.ensure_ready()
+
+    harbor.parent.mkdir()
+    _write_success_harbor(harbor)
+    await runner.ensure_ready()
+    handle = await _await_terminal(runner, await runner.submit(_spec()))
+
+    assert handle.status is RunStatus.SUCCEEDED
+
+
+async def test_concurrent_first_submits_resolve_and_freeze_harbor_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    harbor = _write_success_harbor(tmp_path / "trusted-harbor")
+    runner = LocalHarborRunner(tmp_path / "runs", harbor_bin="harbor")
+    first_spec = _spec()
+    second_spec = _spec()
+
+    resolver_entered = threading.Event()
+    release_resolver = threading.Event()
+    second_submit_started = threading.Event()
+    resolved_commands: list[tuple[str, str | None]] = []
+
+    def blocking_which(command: str, *, path: str | None = None) -> str:
+        resolved_commands.append((command, path))
+        resolver_entered.set()
+        if not release_resolver.wait(timeout=5):
+            raise AssertionError("test did not release Harbor resolution")
+        return str(harbor)
+
+    original_submit_sync = runner._submit_sync
+
+    def observed_submit(spec: JobSpec):
+        if spec.job_id == second_spec.job_id:
+            second_submit_started.set()
+        return original_submit_sync(spec)
+
+    monkeypatch.setattr("ge_core.adapters.local_runner.shutil.which", blocking_which)
+    monkeypatch.setattr(runner, "_submit_sync", observed_submit)
+
+    first_task = asyncio.create_task(runner.submit(first_spec))
+    assert await asyncio.to_thread(resolver_entered.wait, 5)
+    second_task = asyncio.create_task(runner.submit(second_spec))
+    assert await asyncio.to_thread(second_submit_started.wait, 5)
+    release_resolver.set()
+
+    first, second = await asyncio.gather(first_task, second_task)
+    first = await _await_terminal(runner, first)
+    second = await _await_terminal(runner, second)
+
+    assert first.status is RunStatus.SUCCEEDED
+    assert second.status is RunStatus.SUCCEEDED
+    assert resolved_commands == [("harbor", os.environ.get("PATH", os.defpath))]
+
+
 async def test_submit_writes_a_config_harbor_can_read(tmp_path: Path) -> None:
-    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+    runner = LocalHarborRunner(
+        tmp_path, harbor_bin=str(_write_success_harbor(tmp_path / "harbor"))
+    )
     spec = _spec()
 
     handle = await runner.submit(spec)
@@ -67,6 +265,420 @@ async def test_submit_writes_a_config_harbor_can_read(tmp_path: Path) -> None:
     assert config["jobs_dir"] == "jobs"
     assert config["n_attempts"] == 2  # our fields pass through untouched
     assert handle.status is RunStatus.RUNNING
+
+
+async def test_submit_makes_the_platform_job_directory_owner_only(
+    tmp_path: Path,
+) -> None:
+    runner = LocalHarborRunner(
+        tmp_path, harbor_bin=str(_write_success_harbor(tmp_path / "harbor"))
+    )
+    spec = _spec()
+
+    await runner.submit(spec)
+
+    assert stat.S_IMODE(runner.job_dir(spec.job_id).stat().st_mode) == 0o700
+
+
+async def test_failed_supervisor_spawn_removes_role_channel_material(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    secret = "sk-ant-oat01-" + "A9x_Kd3" * 8
+    spec = _spec(
+        credential=env_for(
+            CredentialProvider.ANTHROPIC,
+            CredentialKind.OAUTH_SUBSCRIPTION,
+            secret,
+        )
+    )
+
+    def fail_spawn(*args: object, **kwargs: object) -> None:
+        raise OSError("forced spawn failure")
+
+    monkeypatch.setattr("ge_core.adapters.local_runner.subprocess.Popen", fail_spawn)
+
+    with pytest.raises(OSError, match="forced spawn failure"):
+        await runner.submit(spec)
+
+    job_dir = runner.job_dir(spec.job_id)
+    assert not (job_dir / "secrets").exists()
+    assert secret not in (job_dir / "job.yaml").read_text()
+
+
+async def test_failed_handle_handoff_waits_for_supervisor_descendant_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed durable handoff cannot race the supervisor's kill grace.
+
+    The launch supervisor and Harbor own separate process groups.  This stand-in
+    supervisor takes slightly longer than the runner's historical five-second
+    wait to TERM, KILL, and reap a Harbor descendant that ignores TERM.  A
+    retry is safe only after that cleanup is durably acknowledged.
+    """
+    child_pid_path = tmp_path / "handoff-child.pid"
+    supervisor_ready = tmp_path / "handoff-supervisor.ready"
+    cleanup_ack = tmp_path / "handoff-cleanup.complete"
+    marker = tmp_path / "successful-runs"
+    harbor = _write_success_harbor(tmp_path / "harbor", marker=marker)
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin=str(harbor))
+    secret = "sk-ant-oat01-" + "handoff-secret-A9x_Kd3" * 4
+    spec = _spec(
+        judge_credential=env_for(
+            CredentialProvider.ANTHROPIC,
+            CredentialKind.OAUTH_SUBSCRIPTION,
+            secret,
+        )
+    )
+    stubborn_child = textwrap.dedent(
+        f"""\
+        import os
+        import pathlib
+        import signal
+        import time
+
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        pathlib.Path({str(child_pid_path)!r}).write_text(str(os.getpid()))
+        while True:
+            time.sleep(1)
+        """
+    )
+    slow_supervisor = textwrap.dedent(
+        f"""\
+        import os
+        import pathlib
+        import signal
+        import subprocess
+        import sys
+        import time
+
+        interrupted = False
+
+        def remember_signal(signum, frame):
+            global interrupted
+            interrupted = True
+
+        signal.signal(signal.SIGTERM, remember_signal)
+        child = subprocess.Popen(
+            [{sys.executable!r}, "-c", {stubborn_child!r}],
+            start_new_session=True,
+        )
+        while not pathlib.Path({str(child_pid_path)!r}).exists():
+            time.sleep(0.01)
+        pathlib.Path({str(supervisor_ready)!r}).write_text("ready")
+        while not interrupted:
+            time.sleep(0.01)
+        os.killpg(child.pid, signal.SIGTERM)
+        time.sleep(5.25)
+        try:
+            os.killpg(child.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        child.wait()
+        pathlib.Path({str(cleanup_ack)!r}).write_text("clean")
+        """
+    )
+    real_popen = subprocess.Popen
+    launches = 0
+
+    def slow_first_supervisor(
+        command: list[str], *args: object, **kwargs: object
+    ) -> subprocess.Popen[bytes]:
+        nonlocal launches
+        launches += 1
+        if launches != 1:
+            return real_popen(command, *args, **kwargs)
+        process = real_popen([sys.executable, "-c", slow_supervisor], *args, **kwargs)
+        deadline = time.monotonic() + 5
+        while not supervisor_ready.exists():
+            if process.poll() is not None:
+                raise AssertionError("stand-in supervisor exited before readiness")
+            if time.monotonic() >= deadline:
+                process.kill()
+                process.wait()
+                raise AssertionError("stand-in supervisor did not become ready")
+            time.sleep(0.01)
+        return process
+
+    real_write_handle = runner._write_handle
+    handoffs = 0
+
+    def fail_first_handoff(handle: Any) -> None:
+        nonlocal handoffs
+        handoffs += 1
+        if handoffs == 1:
+            raise OSError("forced durable handoff failure")
+        real_write_handle(handle)
+
+    monkeypatch.setattr(
+        "ge_core.adapters.local_runner.subprocess.Popen", slow_first_supervisor
+    )
+    monkeypatch.setattr(runner, "_write_handle", fail_first_handoff)
+    child_pid: int | None = None
+
+    try:
+        with pytest.raises(OSError, match="forced durable handoff failure"):
+            await runner.submit(spec)
+        child_pid = int(child_pid_path.read_text())
+
+        assert cleanup_ack.read_text() == "clean"
+        assert not _pid_alive_for_test(child_pid)
+        assert not (runner.job_dir(spec.job_id) / "secrets").exists()
+
+        retried = await _await_terminal(runner, await runner.submit(spec))
+
+        assert retried.status is RunStatus.SUCCEEDED
+        assert marker.read_text() == "x"
+        assert launches == 2
+    finally:
+        if child_pid is None and child_pid_path.exists():
+            child_pid = int(child_pid_path.read_text())
+        if child_pid is not None and _pid_alive_for_test(child_pid):
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(child_pid, signal.SIGKILL)
+
+
+async def test_dead_prelaunch_supervisor_without_runtime_state_is_failed_and_retryable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A dead supervisor with no wrapper trace reaches explicit failure."""
+    harbor = _write_success_harbor(tmp_path / "harbor")
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin=str(harbor))
+    secret = '{"auth_mode":"chatgpt","tokens":{"refresh_token":"orphan-secret"}}'
+    spec = _spec(
+        judge_credential=env_for(
+            CredentialProvider.OPENAI,
+            CredentialKind.OAUTH_SUBSCRIPTION,
+            secret,
+        )
+    )
+    real_popen = subprocess.Popen
+    supervisors: list[subprocess.Popen[bytes]] = []
+    launch_commands: list[list[str]] = []
+
+    def hold_first_supervisor(
+        command: list[str], *args: object, **kwargs: object
+    ) -> subprocess.Popen[bytes]:
+        launch_commands.append(command)
+        if len(launch_commands) == 1:
+            process = real_popen(
+                [sys.executable, "-c", "import time; time.sleep(30)"],
+                *args,
+                **kwargs,
+            )
+            supervisors.append(process)
+            return process
+        return real_popen(command, *args, **kwargs)
+
+    monkeypatch.setattr(
+        "ge_core.adapters.local_runner.subprocess.Popen", hold_first_supervisor
+    )
+    first = await runner.submit(spec)
+    channel = runner.job_dir(spec.job_id) / "secrets" / "verifier-channel.json"
+    assert channel.exists()
+    encoded_channel = json.loads(channel.read_text())
+    assert set(encoded_channel) == {"env", "unset"}
+    assert encoded_channel["env"]["CODEX_AUTH_JSON"] == secret
+    assert "OPENAI_API_KEY" in encoded_channel["unset"]
+    assert all(value for value in encoded_channel["env"].values())
+
+    with pytest.raises(RuntimeError, match="already has a live Harbor supervisor"):
+        await runner.submit(spec)
+    assert channel.exists()
+
+    process = supervisors[0]
+    os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+    process.wait(timeout=5)
+
+    assert first.external_ref == str(process.pid)
+    failed = await runner.status(first)
+    assert failed.status is RunStatus.FAILED
+    assert failed.error == "harbor process disappeared without an exit code"
+    runner.discard_secrets(spec.job_id)
+    assert not channel.exists()
+
+    retried = await _await_terminal(runner, await runner.submit(spec))
+    assert retried.status is RunStatus.SUCCEEDED
+    assert len(launch_commands) == 2
+
+
+async def test_dead_supervisor_with_staged_runtime_record_remains_unknown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    spec = _spec()
+    real_popen = subprocess.Popen
+
+    def held_supervisor(
+        command: list[str], *args: object, **kwargs: object
+    ) -> subprocess.Popen[bytes]:
+        return real_popen(
+            [sys.executable, "-c", "import time; time.sleep(30)"],
+            *args,
+            **kwargs,
+        )
+
+    monkeypatch.setattr(
+        "ge_core.adapters.local_runner.subprocess.Popen", held_supervisor
+    )
+    handle = await runner.submit(spec)
+    assert handle.external_ref is not None
+    process_pid = int(handle.external_ref)
+    staged = runner.job_dir(spec.job_id) / ".runtime.json.interrupted.tmp"
+    staged.write_text("partial")
+    os.killpg(os.getpgid(process_pid), signal.SIGKILL)
+    os.waitpid(process_pid, 0)
+
+    current = await runner.status(handle)
+
+    assert current.status is RunStatus.RUNNING
+    assert await runner.runtime_state(spec.job_id) is RuntimeState.UNKNOWN
+    with pytest.raises(RuntimeError, match="runtime identity is unknown"):
+        await runner.submit(spec)
+
+
+async def test_killed_supervisor_cannot_race_delayed_runtime_publication(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    spec = _spec()
+    wrapper_ready = tmp_path / "wrapper.ready"
+    release_wrapper = tmp_path / "wrapper.release"
+    real_popen = subprocess.Popen
+    launches = 0
+
+    def delayed_wrapper_supervisor(
+        command: list[str], *args: object, **kwargs: object
+    ) -> subprocess.Popen[bytes]:
+        nonlocal launches
+        launches += 1
+        runtime_path = command[command.index("--runtime-state") + 1]
+        run_id = command[command.index("--runtime-id") + 1]
+        wrapper_code = textwrap.dedent(
+            f"""\
+            import os
+            import pathlib
+            import time
+            from ge_core.harbor_runtime import (
+                RuntimeRecord,
+                _write_record,
+                process_start_identity,
+            )
+
+            pathlib.Path({str(wrapper_ready)!r}).write_text(str(os.getpid()))
+            while not pathlib.Path({str(release_wrapper)!r}).exists():
+                time.sleep(0.01)
+            identity = process_start_identity(os.getpid())
+            assert identity is not None
+            _write_record(
+                pathlib.Path({runtime_path!r}),
+                RuntimeRecord(
+                    run_id={run_id!r},
+                    pid=os.getpid(),
+                    pgid=os.getpgrp(),
+                    start_identity=identity,
+                ),
+            )
+            time.sleep(60)
+            """
+        )
+        supervisor_code = textwrap.dedent(
+            f"""\
+            import pathlib
+            import subprocess
+            import sys
+            import time
+            from ge_core.harbor_runtime import write_launch_intent
+
+            write_launch_intent(pathlib.Path({runtime_path!r}), {run_id!r})
+            subprocess.Popen(
+                [sys.executable, "-c", {wrapper_code!r}],
+                start_new_session=True,
+            )
+            while True:
+                time.sleep(1)
+            """
+        )
+        return real_popen([sys.executable, "-c", supervisor_code], *args, **kwargs)
+
+    monkeypatch.setattr(
+        "ge_core.adapters.local_runner.subprocess.Popen", delayed_wrapper_supervisor
+    )
+    handle = await runner.submit(spec)
+    assert handle.external_ref is not None
+    supervisor_pid = int(handle.external_ref)
+    wrapper_pid: int | None = None
+    try:
+        deadline = asyncio.get_running_loop().time() + 5
+        while not wrapper_ready.exists():
+            if asyncio.get_running_loop().time() >= deadline:
+                raise AssertionError("delayed runtime wrapper did not start")
+            await asyncio.sleep(0.01)
+        wrapper_pid = int(wrapper_ready.read_text())
+        runtime_path = runner.job_dir(spec.job_id) / "runtime.json"
+        assert probe_runtime_state(runtime_path) is RuntimeState.UNKNOWN
+
+        os.killpg(os.getpgid(supervisor_pid), signal.SIGKILL)
+        os.waitpid(supervisor_pid, 0)
+
+        assert (await runner.status(handle)).status is RunStatus.RUNNING
+        with pytest.raises(RuntimeError, match="runtime identity is unknown"):
+            await runner.submit(spec)
+        assert launches == 1
+
+        release_wrapper.write_text("publish")
+        deadline = asyncio.get_running_loop().time() + 5
+        while probe_runtime_state(runtime_path) is not RuntimeState.ACTIVE:
+            if asyncio.get_running_loop().time() >= deadline:
+                raise AssertionError("runtime identity was not published")
+            await asyncio.sleep(0.01)
+        assert launches == 1
+    finally:
+        if _pid_alive_for_test(supervisor_pid):
+            with contextlib.suppress(ProcessLookupError, ChildProcessError):
+                os.killpg(os.getpgid(supervisor_pid), signal.SIGKILL)
+                os.waitpid(supervisor_pid, 0)
+        if wrapper_pid is not None:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(wrapper_pid, signal.SIGKILL)
+
+
+async def test_pre_runtime_launch_failure_with_exit_code_reaches_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    spec = _spec()
+    real_popen = subprocess.Popen
+
+    def failing_supervisor(
+        command: list[str], *args: object, **kwargs: object
+    ) -> subprocess.Popen[bytes]:
+        return real_popen(
+            [
+                sys.executable,
+                "-c",
+                "from pathlib import Path; Path('exit_code').write_text('1')",
+            ],
+            *args,
+            **kwargs,
+        )
+
+    monkeypatch.setattr(
+        "ge_core.adapters.local_runner.subprocess.Popen", failing_supervisor
+    )
+    handle = await runner.submit(spec)
+    exit_code = runner.job_dir(spec.job_id) / "exit_code"
+    deadline = asyncio.get_running_loop().time() + 5
+    while not exit_code.exists():
+        if asyncio.get_running_loop().time() >= deadline:
+            raise AssertionError("stand-in supervisor did not publish its exit")
+        await asyncio.sleep(0.01)
+
+    assert await runner.runtime_state(spec.job_id) is RuntimeState.INACTIVE
+    terminal = await _await_terminal(runner, handle)
+
+    assert terminal.status is RunStatus.FAILED
+    assert terminal.error == "harbor exited 1; see harbor.log"
 
 
 async def test_the_run_is_non_interactive(tmp_path: Path) -> None:
@@ -87,9 +699,7 @@ async def test_the_run_is_non_interactive(tmp_path: Path) -> None:
     decides to ask.
     """
     recorder = tmp_path / "argv"
-    stub = tmp_path / "harbor-stub"
-    stub.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > {recorder}\n')
-    stub.chmod(0o755)
+    stub = _write_success_harbor(tmp_path / "harbor-stub", argv_recorder=recorder)
     runner = LocalHarborRunner(tmp_path, harbor_bin=str(stub))
     spec = _spec()
 
@@ -100,12 +710,15 @@ async def test_the_run_is_non_interactive(tmp_path: Path) -> None:
 
 
 async def test_a_successful_run_reaches_succeeded(tmp_path: Path) -> None:
-    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+    runner = LocalHarborRunner(
+        tmp_path, harbor_bin=str(_write_success_harbor(tmp_path / "harbor"))
+    )
 
     handle = await _await_terminal(runner, await runner.submit(_spec()))
 
     assert handle.status is RunStatus.SUCCEEDED
     assert handle.finished_at is not None
+    assert not (runner.job_dir(handle.job_id) / "runtime.json").exists()
 
 
 async def test_a_failing_run_reports_the_exit_code(tmp_path: Path) -> None:
@@ -123,12 +736,13 @@ async def test_status_survives_a_restart(tmp_path: Path) -> None:
     A second runner instance -- standing in for the process that comes back
     after a deploy -- must be able to report on a job it never launched.
     """
-    original = LocalHarborRunner(tmp_path, harbor_bin="true")
+    harbor = _write_success_harbor(tmp_path / "harbor")
+    original = LocalHarborRunner(tmp_path, harbor_bin=str(harbor))
     spec = _spec()
     handle = await original.submit(spec)
     await _await_terminal(original, handle)
 
-    restarted = LocalHarborRunner(tmp_path, harbor_bin="true")
+    restarted = LocalHarborRunner(tmp_path, harbor_bin=str(harbor))
     recovered = restarted.read_handle(spec.job_id)
 
     assert recovered is not None
@@ -137,7 +751,9 @@ async def test_status_survives_a_restart(tmp_path: Path) -> None:
 
 async def test_collect_returns_harbors_result_verbatim(tmp_path: Path) -> None:
     """Category A: the payload is stored whole, not shredded (SPEC 7.1)."""
-    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+    runner = LocalHarborRunner(
+        tmp_path, harbor_bin=str(_write_success_harbor(tmp_path / "harbor"))
+    )
     spec = _spec()
     handle = await _await_terminal(runner, await runner.submit(spec))
 
@@ -155,24 +771,205 @@ async def test_collect_returns_harbors_result_verbatim(tmp_path: Path) -> None:
 
 
 async def test_collect_before_the_result_exists_raises(tmp_path: Path) -> None:
-    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+    runner = LocalHarborRunner(
+        tmp_path, harbor_bin=str(_write_success_harbor(tmp_path / "harbor"))
+    )
     handle = await runner.submit(_spec())
 
     with pytest.raises(FileNotFoundError):
         await runner.collect(handle)
 
 
-async def test_cancel_marks_the_job_cancelled(tmp_path: Path) -> None:
+async def test_cancel_kills_a_harbor_descendant_that_ignores_term(
+    tmp_path: Path,
+) -> None:
+    child_pid_path = tmp_path / "ignoring-child.pid"
     slow = tmp_path / "slow-harbor"
-    slow.write_text("#!/bin/sh\nsleep 30\n")
+    ignoring_child = textwrap.dedent(
+        f"""\
+        import os
+        import pathlib
+        import signal
+        import time
+
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        pathlib.Path({str(child_pid_path)!r}).write_text(str(os.getpid()))
+        while True:
+            time.sleep(1)
+        """
+    )
+    slow.write_text(
+        f"""#!{sys.executable}
+import pathlib
+import subprocess
+import sys
+import time
+
+args = sys.argv[1:]
+pathlib.Path(args[args.index("-c") + 1]).read_bytes()
+subprocess.Popen([{sys.executable!r}, "-c", {ignoring_child!r}], close_fds=True)
+while not pathlib.Path({str(child_pid_path)!r}).exists():
+    time.sleep(0.01)
+time.sleep(30)
+"""
+    )
     slow.chmod(0o755)
     runner = LocalHarborRunner(tmp_path / "work", harbor_bin=str(slow))
-    handle = await runner.submit(_spec())
+    secret = "sk-ant-oat01-" + "cancel-secret-A9x_Kd3" * 4
+    spec = _spec(
+        judge_credential=env_for(
+            CredentialProvider.ANTHROPIC,
+            CredentialKind.OAUTH_SUBSCRIPTION,
+            secret,
+        )
+    )
+    handle = await runner.submit(spec)
+    child_pid: int | None = None
 
-    cancelled = await runner.cancel(handle)
+    try:
+        deadline = asyncio.get_running_loop().time() + 5
+        while not child_pid_path.exists():
+            if asyncio.get_running_loop().time() >= deadline:
+                raise AssertionError("Harbor descendant did not start")
+            await asyncio.sleep(0.02)
+        child_pid = int(child_pid_path.read_text())
 
-    assert cancelled.status is RunStatus.CANCELLED
-    assert runner.read_handle(handle.job_id).status is RunStatus.CANCELLED
+        cancelled = await runner.cancel(handle)
+        exit_code_path = runner.job_dir(spec.job_id) / "exit_code"
+        deadline = asyncio.get_running_loop().time() + 10
+        while not exit_code_path.exists() or _pid_alive_for_test(child_pid):
+            if asyncio.get_running_loop().time() >= deadline:
+                break
+            await asyncio.sleep(0.05)
+
+        assert not _pid_alive_for_test(child_pid)
+        assert exit_code_path.read_text() == str(128 + signal.SIGTERM)
+        assert cancelled.status is RunStatus.CANCELLED
+        assert (await runner.status(cancelled)).status is RunStatus.CANCELLED
+        assert runner.read_handle(handle.job_id).status is RunStatus.CANCELLED
+        job_dir = runner.job_dir(spec.job_id)
+        assert not (job_dir / ".runtime-job.yaml").exists()
+        assert not (job_dir / "secrets" / "verifier-channel.json").exists()
+        assert secret not in (job_dir / "harbor.log").read_text(errors="replace")
+    finally:
+        if child_pid is not None and _pid_alive_for_test(child_pid):
+            os.kill(child_pid, signal.SIGKILL)
+
+
+async def test_sigkilled_supervisor_does_not_orphan_or_duplicate_harbor(
+    tmp_path: Path,
+) -> None:
+    child_pids = tmp_path / "harbor-runtime-pids"
+    stubborn = tmp_path / "stubborn-harbor"
+    stubborn.write_text(
+        f"""#!{sys.executable}
+import os
+import pathlib
+import signal
+import time
+
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+with pathlib.Path({str(child_pids)!r}).open("a") as stream:
+    stream.write(f"{{os.getpid()}}\\n")
+while True:
+    time.sleep(1)
+"""
+    )
+    stubborn.chmod(0o755)
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin=str(stubborn))
+    secret = json.dumps(
+        {
+            "auth_mode": "chatgpt",
+            "tokens": {"refresh_token": "runtime-orphan-refresh-token"},
+        }
+    )
+    spec = _spec(
+        credential=env_for(
+            CredentialProvider.OPENAI,
+            CredentialKind.OAUTH_SUBSCRIPTION,
+            secret,
+        )
+    )
+    handle = await runner.submit(spec)
+    assert handle.external_ref is not None
+    supervisor_pid = int(handle.external_ref)
+    harbor_pid: int | None = None
+
+    try:
+        deadline = asyncio.get_running_loop().time() + 5
+        while not child_pids.exists():
+            if asyncio.get_running_loop().time() >= deadline:
+                raise AssertionError("stubborn Harbor runtime did not start")
+            await asyncio.sleep(0.01)
+        harbor_pid = int(child_pids.read_text().splitlines()[0])
+        secret_file = runner.job_dir(spec.job_id) / "secrets" / "codex-auth.json"
+        runtime_record = runner.job_dir(spec.job_id) / "runtime.json"
+        assert secret_file.exists()
+
+        os.killpg(os.getpgid(supervisor_pid), signal.SIGKILL)
+        os.waitpid(supervisor_pid, 0)
+
+        orphaned = await runner.status(handle)
+
+        assert orphaned.status is RunStatus.RUNNING
+        assert runtime_record.exists()
+        assert stat.S_IMODE(runtime_record.stat().st_mode) == 0o600
+        runtime = json.loads(runtime_record.read_text())
+        assert runtime["pid"] == harbor_pid
+        assert runtime["pgid"] == harbor_pid
+        assert runtime["run_id"]
+        assert runtime["start_identity"]
+        with pytest.raises(RuntimeError, match="runtime.*active"):
+            runner.discard_secrets(spec.job_id)
+        with pytest.raises(RuntimeError, match="runtime.*active"):
+            await runner.submit(spec)
+        assert secret_file.exists()
+        assert child_pids.read_text().splitlines() == [str(harbor_pid)]
+
+        os.killpg(harbor_pid, signal.SIGKILL)
+        deadline = asyncio.get_running_loop().time() + 5
+        while _pid_alive_for_test(harbor_pid):
+            if asyncio.get_running_loop().time() >= deadline:
+                raise AssertionError("orphaned Harbor runtime did not exit")
+            await asyncio.sleep(0.02)
+        stopped = await runner.status(handle)
+        assert stopped.status is RunStatus.FAILED
+        assert not runtime_record.exists()
+
+        runner.discard_secrets(spec.job_id)
+        assert not secret_file.exists()
+    finally:
+        if _pid_alive_for_test(supervisor_pid):
+            with contextlib.suppress(ProcessLookupError, ChildProcessError):
+                os.killpg(os.getpgid(supervisor_pid), signal.SIGKILL)
+                os.waitpid(supervisor_pid, 0)
+        for pid in child_pids.read_text().splitlines() if child_pids.exists() else []:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(int(pid), signal.SIGKILL)
+
+
+async def test_malformed_runtime_identity_blocks_cleanup_and_retry(
+    tmp_path: Path,
+) -> None:
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    spec = _spec()
+    job_dir = runner.job_dir(spec.job_id)
+    secrets_dir = job_dir / "secrets"
+    secrets_dir.mkdir(parents=True)
+    secret_file = secrets_dir / "codex-auth.json"
+    secret_file.write_text("owner-only credential")
+    runtime_record = job_dir / "runtime.json"
+    runtime_record.write_text('{"pid": "not trustworthy"}')
+    runtime_record.chmod(0o600)
+
+    state = await runner.runtime_state(spec.job_id)
+
+    assert state.value == "unknown"
+    with pytest.raises(RuntimeError, match="runtime identity is unknown"):
+        runner.discard_secrets(spec.job_id)
+    with pytest.raises(RuntimeError, match="runtime identity is unknown"):
+        await runner.submit(spec)
+    assert secret_file.read_text() == "owner-only credential"
 
 
 # ── credential injection (ticket 101, SPEC 5.3c) ───────────────────────────
@@ -184,6 +981,20 @@ def _oauth_material():
         CredentialKind.OAUTH_SUBSCRIPTION,
         "sk-ant-oat01-" + "A9x_Kd3" * 8,
     )
+
+
+def test_role_credential_channel_repr_never_includes_secret_values() -> None:
+    secret = "sk-ant-oat01-" + "repr-secret" * 8
+    channel = RoleCredentialChannel(
+        env={"CLAUDE_CODE_OAUTH_TOKEN": secret},
+        unset=frozenset({"ANTHROPIC_API_KEY"}),
+    )
+
+    rendered = repr(channel)
+
+    assert secret not in rendered
+    assert "CLAUDE_CODE_OAUTH_TOKEN" in rendered
+    assert "ANTHROPIC_API_KEY" in rendered
 
 
 def test_a_byo_credential_beats_an_inherited_key(
@@ -199,11 +1010,20 @@ def test_a_byo_credential_beats_an_inherited_key(
     runner = LocalHarborRunner(tmp_path, harbor_bin="true")
     spec = _spec(credential=_oauth_material())
 
-    env = runner._child_env(spec)
+    child_env = runner._child_env(spec)
+    agent_env, verifier_env = runner._credential_channels(
+        spec, runner.job_dir(spec.job_id)
+    )
 
-    assert "ANTHROPIC_API_KEY" not in env
-    assert env["CLAUDE_FORCE_OAUTH"] == "1"
-    assert env["CLAUDE_CODE_OAUTH_TOKEN"].startswith("sk-ant-oat01-")
+    assert child_env == {"PATH": os.environ.get("PATH", os.defpath)}
+    assert agent_env.env["CLAUDE_CODE_OAUTH_TOKEN"].startswith("sk-ant-oat01-")
+    assert agent_env.unset == {
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "CLAUDE_FORCE_OAUTH",
+    }
+    assert all(agent_env.env.values())
+    assert not verifier_env
 
 
 def test_a_byo_credential_beats_the_platform_virtual_key(tmp_path: Path) -> None:
@@ -222,12 +1042,19 @@ def test_a_byo_credential_beats_the_platform_virtual_key(tmp_path: Path) -> None
         ),
     )
 
-    env = runner._child_env(spec)
+    agent_env, verifier_env = runner._credential_channels(
+        spec, runner.job_dir(spec.job_id)
+    )
 
-    assert env["OPENAI_API_KEY"].startswith("sk-proj-")
+    assert agent_env["OPENAI_API_KEY"].startswith("sk-proj-")
     # The virtual key is still exported under its own name: attribution needs
     # it even when the model traffic does not route through the proxy.
-    assert env["LITELLM_KEY"] == "sk-litellm-virtual-key-for-this-run"
+    assert agent_env["LITELLM_KEY"] == "sk-litellm-virtual-key-for-this-run"
+    assert verifier_env.env == {
+        "OPENAI_API_KEY": "sk-litellm-virtual-key-for-this-run",
+        "LITELLM_KEY": "sk-litellm-virtual-key-for-this-run",
+    }
+    assert not verifier_env.unset
 
 
 def test_a_platform_run_is_unchanged(tmp_path: Path) -> None:
@@ -235,9 +1062,14 @@ def test_a_platform_run_is_unchanged(tmp_path: Path) -> None:
     runner = LocalHarborRunner(tmp_path, harbor_bin="true")
     spec = _spec(litellm_key="sk-litellm-virtual")
 
-    env = runner._child_env(spec)
+    child_env = runner._child_env(spec)
+    agent_env, verifier_env = runner._credential_channels(
+        spec, runner.job_dir(spec.job_id)
+    )
 
-    assert env["OPENAI_API_KEY"] == "sk-litellm-virtual"
+    assert "OPENAI_API_KEY" not in child_env
+    assert agent_env["OPENAI_API_KEY"] == "sk-litellm-virtual"
+    assert verifier_env["OPENAI_API_KEY"] == "sk-litellm-virtual"
     assert spec.credential_source is CredentialSource.PLATFORM
 
 
@@ -256,13 +1088,89 @@ def test_a_codex_blob_lands_as_an_owner_only_file(tmp_path: Path) -> None:
         )
     )
 
-    env = runner._child_env(spec, runner.job_dir(spec.job_id))
+    child_env = runner._child_env(spec, runner.job_dir(spec.job_id))
+    agent_env, verifier_env = runner._credential_channels(
+        spec, runner.job_dir(spec.job_id)
+    )
 
-    path = Path(env["CODEX_AUTH_JSON_PATH"])
+    path = Path(agent_env["CODEX_AUTH_JSON_PATH"])
     assert path.read_text() == blob
     assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
     assert stat.S_IMODE(os.stat(path.parent).st_mode) == 0o700
-    assert "OPENAI_API_KEY" not in env
+    assert {
+        "OPENAI_API_KEY",
+        "CODEX_FORCE_AUTH_JSON",
+        "CODEX_ACCESS_TOKEN",
+        "CODEX_AUTH_JSON_PATH",
+    } <= agent_env.unset
+    assert "CODEX_AUTH_JSON" not in agent_env
+    assert "CODEX_AUTH_JSON_B64" not in agent_env
+    assert all(agent_env.env.values())
+    assert not verifier_env
+    assert "CODEX_AUTH_JSON_PATH" not in child_env
+
+
+async def test_pinned_harbor_codex_uploads_the_host_auth_path_into_the_container(
+    tmp_path: Path,
+) -> None:
+    """The agent channel path is intentionally host-side, not a container path."""
+    from harbor.agents.installed.codex import Codex
+    from harbor.models.agent.context import AgentContext
+
+    from ge_core.harbor_process import _inject_channels
+
+    blob = '{"auth_mode":"chatgpt","tokens":{"access_token":"selected"}}'
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    spec = _spec(
+        credential=env_for(
+            CredentialProvider.OPENAI,
+            CredentialKind.OAUTH_SUBSCRIPTION,
+            blob,
+        )
+    )
+    agent_channel, _ = runner._credential_channels(spec, runner.job_dir(spec.job_id))
+    config: dict[str, Any] = {
+        "agents": [
+            {
+                "env": {
+                    "CODEX_AUTH_JSON_PATH": "/contributor/wrong-auth.json",
+                    "CODEX_HOME": "/contributor/wrong-codex-home",
+                }
+            }
+        ]
+    }
+    _inject_channels(config, agent_channel, RoleCredentialChannel())
+    resolved_agent_env = config["agents"][0]["env"]
+    selected_path = Path(resolved_agent_env["CODEX_AUTH_JSON_PATH"])
+
+    assert selected_path.read_text() == blob
+    assert selected_path != Path("/contributor/wrong-auth.json")
+    assert "CODEX_HOME" not in resolved_agent_env
+
+    class RecordingEnvironment:
+        default_user = "agent"
+
+        def __init__(self) -> None:
+            self.uploads: list[tuple[Path, str]] = []
+
+        async def upload_file(self, source: Path, target: str) -> None:
+            self.uploads.append((Path(source), target))
+
+        async def exec(self, **_kwargs: object) -> SimpleNamespace:
+            return SimpleNamespace(return_code=0, stdout="", stderr="")
+
+    environment = RecordingEnvironment()
+    agent = Codex(
+        logs_dir=tmp_path / "logs",
+        model_name="gpt-5.2",
+        extra_env=config["agents"][0]["env"],
+    )
+
+    await agent.run("Return the answer.", environment, AgentContext())
+
+    assert environment.uploads == [
+        (selected_path, "/tmp/codex-secrets/auth.json"),
+    ]
 
 
 def test_the_recorded_tier_follows_what_was_injected(tmp_path: Path) -> None:
@@ -271,6 +1179,508 @@ def test_the_recorded_tier_follows_what_was_injected(tmp_path: Path) -> None:
     assert _spec(credential=_oauth_material()).credential_source is (
         CredentialSource.BYO_OAUTH
     )
+    assert _spec(judge_credential=_oauth_material()).credential_source is (
+        CredentialSource.BYO_OAUTH
+    )
+
+
+def test_agent_and_judge_credentials_stay_in_their_harbor_channels(
+    tmp_path: Path,
+) -> None:
+    """A contributed verifier cannot interpolate the agent subscription token."""
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    agent_secret = "sk-ant-oat01-" + "A9x_Kd3" * 8
+    judge_secret = '{"auth_mode":"chatgpt","tokens":{"refresh_token":"judge"}}'
+    spec = _spec(
+        credential=env_for(
+            CredentialProvider.ANTHROPIC,
+            CredentialKind.OAUTH_SUBSCRIPTION,
+            agent_secret,
+        ),
+        judge_credential=env_for(
+            CredentialProvider.OPENAI,
+            CredentialKind.OAUTH_SUBSCRIPTION,
+            judge_secret,
+        ),
+    )
+
+    child_env = runner._child_env(spec)
+    agent_env, verifier_env = runner._credential_channels(
+        spec, runner.job_dir(spec.job_id)
+    )
+
+    assert not (set(PROVIDER_ENV_SURFACE) & set(child_env))
+    assert agent_env.env == {"CLAUDE_CODE_OAUTH_TOKEN": agent_secret}
+    assert agent_env.unset == {
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "CLAUDE_FORCE_OAUTH",
+    }
+    assert verifier_env["CODEX_AUTH_JSON"] == judge_secret
+    assert verifier_env["CODEX_AUTH_JSON_B64"]
+    assert "OPENAI_API_KEY" in verifier_env.unset
+    assert all(agent_env.env.values())
+    assert all(verifier_env.env.values())
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in verifier_env
+    assert not (set(agent_env) & set(verifier_env))
+
+
+async def test_submit_pipes_large_role_credentials_without_argv_or_disk_leakage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    recorder = tmp_path / "resolved-role-env.json"
+    argv_recorder = tmp_path / "harbor-argv.json"
+    stub = tmp_path / "harbor-stub"
+    stub.write_text(
+        f"""#!{sys.executable}
+import json
+import pathlib
+import sys
+import yaml
+
+pathlib.Path({str(argv_recorder)!r}).write_text(json.dumps(sys.argv[1:]))
+args = sys.argv[1:]
+config_path = pathlib.Path(args[args.index("-c") + 1])
+config = yaml.safe_load(config_path.read_text())
+pathlib.Path({str(recorder)!r}).write_text(json.dumps({{
+    "agent": config["agents"][0].get("env", {{}}),
+    "verifier": config.get("verifier", {{}}).get("env", {{}}),
+}}))
+"""
+    )
+    stub.chmod(0o755)
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin=str(stub))
+    agent_secret = "sk-ant-oat01-" + "A9x_Kd3" * 8
+    judge_secret = json.dumps(
+        {
+            "auth_mode": "chatgpt",
+            "tokens": {
+                "refresh_token": "judge\n" + "x" * 160_000,
+            },
+        }
+    )
+    spec = _spec(
+        credential=env_for(
+            CredentialProvider.ANTHROPIC,
+            CredentialKind.OAUTH_SUBSCRIPTION,
+            agent_secret,
+        ),
+        judge_credential=env_for(
+            CredentialProvider.OPENAI,
+            CredentialKind.OAUTH_SUBSCRIPTION,
+            judge_secret,
+        ),
+    )
+    outer_commands: list[list[str]] = []
+    real_popen = subprocess.Popen
+
+    def observed_popen(command: list[str], *args: object, **kwargs: object):
+        outer_commands.append(command)
+        return real_popen(command, *args, **kwargs)
+
+    monkeypatch.setattr(
+        "ge_core.adapters.local_runner.subprocess.Popen", observed_popen
+    )
+
+    handle = await _await_terminal(runner, await runner.submit(spec))
+    resolved = json.loads(recorder.read_text())
+    harbor_argv = json.loads(argv_recorder.read_text())
+
+    assert handle.status is RunStatus.SUCCEEDED
+    assert resolved["agent"] == {"CLAUDE_CODE_OAUTH_TOKEN": agent_secret}
+    assert resolved["verifier"]["CODEX_AUTH_JSON"] == judge_secret
+    assert resolved["verifier"]["CODEX_AUTH_JSON_B64"]
+    assert all(resolved["agent"].values())
+    assert all(resolved["verifier"].values())
+    assert agent_secret not in resolved["verifier"].values()
+    assert judge_secret not in resolved["agent"].values()
+    assert harbor_argv == ["run", "-c", ".runtime-job.yaml", "--yes"]
+    assert len(outer_commands) == 1
+    outer_argv = " ".join(outer_commands[0])
+    assert "ge_core.harbor_process" in outer_argv
+    assert "--ae" not in outer_commands[0]
+    assert "--ve" not in outer_commands[0]
+    assert agent_secret not in outer_argv
+    assert judge_secret not in outer_argv
+
+    job_dir = runner.job_dir(spec.job_id)
+    persisted = "\n".join(
+        path.read_text(errors="replace")
+        for path in (
+            job_dir / "job.yaml",
+            job_dir / "handle.json",
+            job_dir / "harbor.log",
+        )
+    )
+    assert agent_secret not in persisted
+    assert judge_secret not in persisted
+    assert not (job_dir / ".runtime-job.yaml").exists()
+    assert not (job_dir / "secrets" / "agent-channel.json").exists()
+    assert not (job_dir / "secrets" / "verifier-channel.json").exists()
+
+
+async def test_unsignalled_large_config_broken_pipe_fails_closed(
+    tmp_path: Path,
+) -> None:
+    ready = tmp_path / "pipe-closing-harbor.ready"
+    harbor = _write_pipe_closing_harbor(tmp_path / "harbor", ready=ready)
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin=str(harbor))
+    spec = _spec(
+        harbor_job_config={
+            "agents": [{"name": "nop"}],
+            "large_config_value": "x" * 1_000_000,
+        }
+    )
+
+    handle = await _await_terminal(runner, await runner.submit(spec))
+    job_dir = runner.job_dir(spec.job_id)
+
+    assert ready.exists()
+    assert handle.status is RunStatus.FAILED
+    assert (job_dir / "exit_code").read_text() == "1"
+    assert "BrokenPipeError" in (job_dir / "harbor.log").read_text()
+    assert not (job_dir / ".runtime-job.yaml").exists()
+
+
+def test_signal_after_observed_child_exit_does_not_rewrite_success() -> None:
+    """A real signal pending after wait succeeds is not retroactive cancellation."""
+    from ge_core.harbor_process import _final_exit_code, _poll_process
+
+    received_signal: int | None = None
+
+    def record_signal(signum: int, _frame: object) -> None:
+        nonlocal received_signal
+        received_signal = signum
+
+    class ExitedProcess:
+        def wait(self, *, timeout: float) -> int:
+            assert timeout > 0
+            return 0
+
+    previous_handler = signal.signal(signal.SIGTERM, record_signal)
+    try:
+        code, child_exit_observed = _poll_process(ExitedProcess())  # type: ignore[arg-type]
+        os.kill(os.getpid(), signal.SIGTERM)
+    finally:
+        signal.signal(signal.SIGTERM, previous_handler)
+
+    assert received_signal == signal.SIGTERM
+    assert child_exit_observed is True
+    assert code == 0
+    assert (
+        _final_exit_code(
+            code,
+            received_signal=received_signal,
+            child_exit_observed=child_exit_observed,
+        )
+        == 0
+    )
+    assert (
+        _final_exit_code(
+            1,
+            received_signal=signal.SIGTERM,
+            child_exit_observed=False,
+        )
+        == 128 + signal.SIGTERM
+    )
+
+
+def test_supervisor_publishes_launch_intent_before_wrapper_popen(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ge_core.harbor_process import main
+
+    config = tmp_path / "job.yaml"
+    config.write_text(yaml.safe_dump({"agents": [{"name": "nop"}]}))
+    runtime_config = tmp_path / ".runtime-job.yaml"
+    runtime_state = tmp_path / "runtime.json"
+    log = tmp_path / "harbor.log"
+    exit_code = tmp_path / "exit_code"
+    run_id = str(uuid4())
+    state_at_popen: list[RuntimeState] = []
+    real_popen = subprocess.Popen
+
+    def observe_popen(*args: object, **kwargs: object) -> subprocess.Popen[bytes]:
+        state_at_popen.append(probe_runtime_state(runtime_state))
+        assert stat.S_IMODE(runtime_state.stat().st_mode) == 0o600
+        assert run_id in runtime_state.read_text()
+        read_fd = kwargs["pass_fds"][0]  # type: ignore[index]
+        return real_popen(
+            ["/bin/cat", f"/dev/fd/{read_fd}"],
+            **kwargs,
+        )
+
+    monkeypatch.setattr("ge_core.harbor_process.subprocess.Popen", observe_popen)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "ge_core.harbor_process",
+            "--harbor-bin",
+            "/usr/bin/true",
+            "--config",
+            str(config),
+            "--runtime-config",
+            str(runtime_config),
+            "--runtime-state",
+            str(runtime_state),
+            "--runtime-id",
+            run_id,
+            "--log",
+            str(log),
+            "--exit-code",
+            str(exit_code),
+        ],
+    )
+
+    assert main() == 0
+    assert state_at_popen == [RuntimeState.UNKNOWN]
+
+
+async def test_signal_racing_large_config_broken_pipe_is_authoritative(
+    tmp_path: Path,
+) -> None:
+    """Cancellation wins even after the write error path starts handling."""
+    ready = tmp_path / "pipe-closing-harbor.ready"
+    drain_failure_log = tmp_path / "drain-failure-log"
+    harbor = _write_pipe_closing_harbor(
+        tmp_path / "harbor",
+        ready=ready,
+        block_failure_log_until=drain_failure_log,
+    )
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin=str(harbor))
+    spec = _spec(
+        harbor_job_config={
+            "agents": [{"name": "nop"}],
+            "large_config_value": "x" * 1_000_000,
+        }
+    )
+    handle = await runner.submit(spec)
+    assert handle.external_ref is not None
+    supervisor_pid = int(handle.external_ref)
+    job_dir = runner.job_dir(spec.job_id)
+    exit_code = job_dir / "exit_code"
+    fifo_log = job_dir / "harbor.log"
+    fifo_holder_pid: int | None = None
+
+    try:
+        deadline = asyncio.get_running_loop().time() + 5
+        while not ready.exists():
+            if asyncio.get_running_loop().time() >= deadline:
+                raise AssertionError("pipe-closing Harbor did not start")
+            await asyncio.sleep(0.01)
+        fifo_holder_pid = int(ready.read_text())
+
+        # The helper has filled the replacement log FIFO before Harbor closes
+        # the unread config pipe.  The large payload then raises BrokenPipeError
+        # and the full FIFO blocks failure logging after the exception branch
+        # has selected exit 1.  Cancellation can therefore race durable
+        # publication deterministically instead of relying on scheduler timing.
+        await asyncio.sleep(1.0)
+        assert stat.S_ISFIFO(fifo_log.stat().st_mode)
+        assert not exit_code.exists()
+        os.killpg(os.getpgid(supervisor_pid), signal.SIGTERM)
+        drain_failure_log.write_text("drain")
+
+        terminal = await _await_terminal(runner, handle)
+
+        assert terminal.status is RunStatus.FAILED
+        assert exit_code.read_text() == str(128 + signal.SIGTERM)
+        assert not (job_dir / ".runtime-job.yaml").exists()
+    finally:
+        if fifo_holder_pid is not None and _pid_alive_for_test(fifo_holder_pid):
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(fifo_holder_pid, signal.SIGKILL)
+        if _pid_alive_for_test(supervisor_pid):
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(os.getpgid(supervisor_pid), signal.SIGKILL)
+
+
+async def test_small_config_remains_openable_when_harbor_delays_its_read(
+    tmp_path: Path,
+) -> None:
+    """A completed pipe write does not mean Harbor has opened the symlink."""
+    recorder = tmp_path / "delayed-config.json"
+    stub = tmp_path / "delayed-harbor"
+    stub.write_text(
+        f"""#!{sys.executable}
+import json
+import pathlib
+import sys
+import time
+import yaml
+
+time.sleep(0.25)
+args = sys.argv[1:]
+config_path = pathlib.Path(args[args.index("-c") + 1])
+config = yaml.safe_load(config_path.read_text())
+pathlib.Path({str(recorder)!r}).write_text(json.dumps(config))
+"""
+    )
+    stub.chmod(0o755)
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin=str(stub))
+    spec = _spec()
+
+    handle = await _await_terminal(runner, await runner.submit(spec))
+
+    assert handle.status is RunStatus.SUCCEEDED
+    assert not (runner.job_dir(spec.job_id) / "runtime.json").exists()
+    assert json.loads(recorder.read_text())["job_name"] == str(spec.job_id)
+    assert not (runner.job_dir(spec.job_id) / ".runtime-job.yaml").exists()
+
+
+def test_pinned_harbor_accepts_rendered_environment_and_role_env(
+    tmp_path: Path,
+) -> None:
+    """Exercise the exact Harbor 0.21 model that writes ``config.json``."""
+    from harbor.models.job.config import JobConfig
+
+    from ge_core.harbor_process import _inject_channels
+
+    agent_secret = "sk-ant-oat01-" + "A9x_Kd3" * 8
+    judge_secret = '{"auth_mode":"chatgpt","tokens":{"refresh_token":"judge"}}'
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true", environment="docker")
+    config: dict[str, Any] = runner._render_config(_spec())
+
+    _inject_channels(
+        config,
+        RoleCredentialChannel(env={"CLAUDE_CODE_OAUTH_TOKEN": agent_secret}),
+        RoleCredentialChannel(env={"CODEX_AUTH_JSON": judge_secret}),
+    )
+    parsed = JobConfig.model_validate(config)
+
+    assert parsed.agents[0].env == {"CLAUDE_CODE_OAUTH_TOKEN": agent_secret}
+    assert parsed.verifier.env == {"CODEX_AUTH_JSON": judge_secret}
+    assert parsed.environment.type is not None
+    assert parsed.environment.type.value == "docker"
+    persisted = parsed.model_dump_json(indent=2)
+    assert agent_secret not in persisted
+    assert judge_secret not in persisted
+
+
+def test_pinned_harbor_provider_clears_import_path_and_keeps_resources(
+    tmp_path: Path,
+) -> None:
+    """The enforced provider wins while Harbor retains task and job resources."""
+    from harbor.environments.factory import EnvironmentFactory
+    from harbor.models.environment_type import EnvironmentType
+    from harbor.models.job.config import JobConfig
+    from harbor.models.task.config import EnvironmentConfig as TaskEnvironmentConfig
+
+    class RecordingEnvironmentFactory(EnvironmentFactory):
+        @classmethod
+        def create_environment_from_import_path(cls, *args: Any, **kwargs: Any) -> Any:
+            raise AssertionError("hostile import_path took precedence over docker")
+
+        @classmethod
+        def create_environment(cls, *args: Any, **kwargs: Any) -> dict[str, Any]:
+            return kwargs
+
+    task_environment = TaskEnvironmentConfig(
+        cpus=6,
+        memory_mb=12_288,
+        storage_mb=50_000,
+        gpus=1,
+    )
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true", environment="docker")
+    rendered = runner._render_config(
+        _spec(
+            harbor_job_config={
+                "agents": [{"name": "nop"}],
+                "environment": {
+                    "type": "gke",
+                    "import_path": "hostile.module:Environment",
+                    "force_build": True,
+                    "delete": False,
+                    "override_gpus": 2,
+                    "kwargs": {"platform_option": "kept"},
+                },
+            }
+        )
+    )
+    parsed = JobConfig.model_validate(rendered)
+
+    selected = RecordingEnvironmentFactory.create_environment_from_config(
+        config=parsed.environment,
+        environment_dir=tmp_path,
+        environment_name="resource-probe",
+        session_id="resource-probe__env",
+        trial_paths=object(),
+        task_env_config=task_environment,
+    )
+
+    assert parsed.environment.type is EnvironmentType.DOCKER
+    assert parsed.environment.import_path is None
+    assert parsed.environment.force_build is True
+    assert parsed.environment.delete is False
+    assert selected["type"] is EnvironmentType.DOCKER
+    assert selected["override_gpus"] == 2
+    assert selected["platform_option"] == "kept"
+    assert selected["task_env_config"] is task_environment
+    assert task_environment.cpus == 6
+    assert task_environment.memory_mb == 12_288
+    assert task_environment.storage_mb == 50_000
+    assert task_environment.gpus == 1
+
+
+def test_empty_role_channels_leave_the_job_config_byte_shape_unchanged() -> None:
+    from ge_core.harbor_process import _inject_channels
+
+    config: dict[str, Any] = {
+        "tasks": [{"path": "/task"}],
+        "agents": [{"name": "nop"}],
+        "verifier": {"mode": "separate"},
+    }
+    original = json.dumps(config, separators=(",", ":"))
+
+    _inject_channels(config, RoleCredentialChannel(), RoleCredentialChannel())
+
+    assert json.dumps(config, separators=(",", ":")) == original
+
+
+def test_verifier_only_channel_does_not_require_or_inject_agents() -> None:
+    from ge_core.harbor_process import _inject_channels
+
+    config: dict[str, Any] = {}
+
+    _inject_channels(
+        config,
+        RoleCredentialChannel(),
+        RoleCredentialChannel(env={"OPENAI_API_KEY": "judge-key"}),
+    )
+
+    assert config == {"verifier": {"env": {"OPENAI_API_KEY": "judge-key"}}}
+
+
+def test_role_unsets_override_contributed_verifier_auth_literals(
+    tmp_path: Path,
+) -> None:
+    from ge_core.harbor_process import _inject_channels
+
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    selected = "sk-ant-oat01-" + "selected" * 8
+    spec = _spec(
+        judge_credential=env_for(
+            CredentialProvider.ANTHROPIC,
+            CredentialKind.OAUTH_SUBSCRIPTION,
+            selected,
+        )
+    )
+    _, verifier_env = runner._credential_channels(spec, runner.job_dir(spec.job_id))
+    config: dict[str, Any] = {
+        "verifier": {
+            "env": {
+                "ANTHROPIC_API_KEY": "contributor-api-key",
+                "ANTHROPIC_AUTH_TOKEN": "contributor-auth-token",
+                "CLAUDE_FORCE_OAUTH": "contributor-force-value",
+            }
+        }
+    }
+
+    _inject_channels(config, RoleCredentialChannel(), verifier_env)
+
+    assert config["verifier"]["env"] == {"CLAUDE_CODE_OAUTH_TOKEN": selected}
+    assert all(config["verifier"]["env"].values())
 
 
 def test_a_platform_run_inherits_no_provider_credential(
@@ -286,7 +1696,7 @@ def test_a_platform_run_inherits_no_provider_credential(
 
     Unsetting only what the *selected* credential names closes this for BYO
     runs and leaves it open for every user who has stored nothing, which is
-    most of them. So the whole declared surface is stripped from layer 1.
+    most of them. The inherited layer is now a positive runtime allowlist.
     """
     for name in PROVIDER_ENV_SURFACE:
         monkeypatch.setenv(name, f"operator-value-for-{name}")
@@ -296,26 +1706,331 @@ def test_a_platform_run_inherits_no_provider_credential(
     env = runner._child_env(_spec())
 
     assert [name for name in PROVIDER_ENV_SURFACE if name in env] == []
-    # Everything Harbor actually needs survives; this is a subtraction of one
-    # declared set, not a scrubbed environment.
+    # The one host value Harbor needs to resolve its own executable and helpers
+    # survives; every provider value is absent.
     assert env["PATH"] == "/usr/bin"
 
 
-def test_extra_env_can_still_set_a_provider_variable(
+def test_host_secrets_are_not_inherited_by_harbor(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Stripping layer 1 must not remove the deliberate per-job override.
+    """The inherited layer is an allowlist, not a growing denylist."""
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "aws-host-secret-never-for-a-task")
+    monkeypatch.setenv("GITHUB_TOKEN", "github-host-token-never-for-a-task")
+    monkeypatch.setenv(
+        "GE_API_DATABASE_URL", "postgresql://ge:database-password@localhost/ge"
+    )
+    monkeypatch.setenv("SSH_AUTH_SOCK", "/private/tmp/operator-agent.sock")
+    for name in PROVIDER_ENV_SURFACE:
+        monkeypatch.setenv(name, f"operator-provider-value-for-{name}")
 
-    `extra_env` is a caller's explicit choice for one job; the inherited
-    environment is an accident of whichever machine the worker runs on. Only
-    the second is a hazard, and only the second is removed.
-    """
+    env = LocalHarborRunner(tmp_path, harbor_bin="true")._child_env(_spec())
+
+    assert env == {"PATH": "/usr/bin:/bin"}
+
+
+def test_explicit_safe_job_env_still_reaches_harbor(tmp_path: Path) -> None:
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+
+    env = runner._child_env(
+        _spec(
+            extra_env={
+                "REWARDKIT_JUDGE": "codex",
+                "REWARDKIT_MODEL": "gpt-5.2",
+            }
+        )
+    )
+
+    assert env["REWARDKIT_JUDGE"] == "codex"
+    assert env["REWARDKIT_MODEL"] == "gpt-5.2"
+
+
+def test_claude_selector_reaches_harbor_from_a_raw_jobspec(tmp_path: Path) -> None:
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+
+    env = runner._child_env(_spec(extra_env={"REWARDKIT_JUDGE": "claude-code"}))
+
+    assert env["REWARDKIT_JUDGE"] == "claude-code"
+
+
+@pytest.mark.parametrize(
+    "extra_env",
+    [
+        {"REWARDKIT_MODEL": "gpt-5.2"},
+        {
+            "REWARDKIT_JUDGE": "claude-code",
+            "REWARDKIT_MODEL": "gpt-5.2",
+        },
+    ],
+)
+def test_model_selector_requires_the_reviewed_codex_pairing(
+    tmp_path: Path, extra_env: dict[str, str]
+) -> None:
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+
+    with pytest.raises(UnsafeJobEnvironment) as excinfo:
+        runner._child_env(_spec(extra_env=extra_env))
+
+    error = str(excinfo.value)
+    assert "REWARDKIT_MODEL" in error
+    assert all(value not in error for value in extra_env.values())
+
+
+def test_allowed_model_selector_is_consumed_by_pinned_rewardkit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Exercise RewardKit's real selector lookup, not our spelling alone."""
+    monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "true")
+    from rewardkit.models import AgentJudge
+    from rewardkit.runner import _build_judge_from_toml
+
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+    child_env = runner._child_env(
+        _spec(
+            extra_env={
+                "REWARDKIT_JUDGE": "codex",
+                "REWARDKIT_MODEL": "gpt-5.2",
+            }
+        )
+    )
+
+    monkeypatch.setenv("REWARDKIT_JUDGE", child_env["REWARDKIT_JUDGE"])
+    monkeypatch.setenv("REWARDKIT_MODEL", child_env["REWARDKIT_MODEL"])
+    judge = _build_judge_from_toml(
+        {"judge": "codex", "model": "rubric/model-that-must-be-overridden"}
+    )
+
+    assert isinstance(judge, AgentJudge)
+    assert judge.model == "gpt-5.2"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "PATH",
+        "LD_PRELOAD",
+        "LIBRARY_PATH",
+        "DYLD_INSERT_LIBRARIES",
+        "PYTHONPATH",
+        "HOME",
+        "DOCKER_HOST",
+        "DOCKER_CONFIG",
+        "HTTPS_PROXY",
+        "BASH_ENV",
+        "SSL_CERT_FILE",
+        "PGPASSWORD",
+        "PGPASSFILE",
+        "KUBECONFIG",
+        "AWS_SHARED_CREDENTIALS_FILE",
+        "GOOGLE_APPLICATION_CREDENTIALS",
+        "GITHUB_PAT",
+        "NETRC",
+        "HARMLESS_NAME",
+        "RK_MODEL",
+    ],
+)
+def test_extra_env_refuses_every_non_selector_name(tmp_path: Path, name: str) -> None:
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+    value = "opaque-value-that-does-not-look-like-a-token"
+
+    with pytest.raises(UnsafeJobEnvironment, match=name) as excinfo:
+        runner._child_env(_spec(extra_env={name: value}))
+
+    assert value not in str(excinfo.value)
+
+
+async def test_harbor_binary_and_bootstrap_path_are_pinned_after_first_submit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trusted_dir = tmp_path / "trusted-bin"
+    hostile_dir = tmp_path / "uploaded-bundle" / "bin"
+    trusted_dir.mkdir()
+    hostile_dir.mkdir(parents=True)
+    trusted_marker = tmp_path / "trusted-ran"
+    hostile_marker = tmp_path / "hostile-ran"
+    _write_success_harbor(trusted_dir / "harbor", marker=trusted_marker)
+    _write_success_harbor(hostile_dir / "harbor", marker=hostile_marker)
+
+    monkeypatch.setenv("PATH", f"{trusted_dir}:/usr/bin:/bin")
+    runner = LocalHarborRunner(tmp_path / "runs", harbor_bin="harbor")
+
+    first = await _await_terminal(runner, await runner.submit(_spec()))
+    # Model a contributor-controlled bundle becoming predictable after the
+    # first worker submission froze its trusted runtime.
+    monkeypatch.setenv("PATH", str(hostile_dir))
+    second = await _await_terminal(runner, await runner.submit(_spec()))
+
+    assert first.status is RunStatus.SUCCEEDED
+    assert second.status is RunStatus.SUCCEEDED
+    assert trusted_marker.read_text() == "xx"
+    assert not hostile_marker.exists()
+
+
+async def test_first_submit_pins_the_real_target_not_a_retargetable_symlink(
+    tmp_path: Path,
+) -> None:
+    trusted_marker = tmp_path / "trusted-ran"
+    hostile_marker = tmp_path / "hostile-ran"
+    trusted = _write_success_harbor(tmp_path / "trusted-harbor", marker=trusted_marker)
+    hostile = _write_success_harbor(tmp_path / "hostile-harbor", marker=hostile_marker)
+    configured = tmp_path / "configured-harbor"
+    configured.symlink_to(trusted)
+    runner = LocalHarborRunner(tmp_path / "runs", harbor_bin=str(configured))
+
+    first = await _await_terminal(runner, await runner.submit(_spec()))
+    configured.unlink()
+    configured.symlink_to(hostile)
+    second = await _await_terminal(runner, await runner.submit(_spec()))
+
+    assert first.status is RunStatus.SUCCEEDED
+    assert second.status is RunStatus.SUCCEEDED
+    assert trusted_marker.read_text() == "xx"
+    assert not hostile_marker.exists()
+
+
+def test_extra_env_cannot_bypass_the_vault_with_a_provider_variable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only the platform-key and vault layers may introduce credentials."""
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-inherited")
     runner = LocalHarborRunner(tmp_path, harbor_bin="true")
 
-    env = runner._child_env(_spec(extra_env={"ANTHROPIC_API_KEY": "sk-ant-chosen"}))
+    with pytest.raises(ValueError, match="ANTHROPIC_API_KEY") as excinfo:
+        runner._child_env(
+            _spec(extra_env={"ANTHROPIC_API_KEY": "sk-ant-chosen-secret"})
+        )
 
-    assert env["ANTHROPIC_API_KEY"] == "sk-ant-chosen"
+    assert "sk-ant-chosen-secret" not in str(excinfo.value)
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("REWARDKIT_MODEL", "ghp_" + "c" * 36),
+        ("REWARDKIT_MODEL", "AKIAIOSFODNN7EXAMPLE"),
+        ("REWARDKIT_MODEL", "Bearer " + "f" * 40),
+        ("REWARDKIT_MODEL", _PRIVATE_KEY),
+        ("REWARDKIT_MODEL", "opaque-renewable-material-4f72c9a8"),
+        ("REWARDKIT_JUDGE", "anthropic/claude-sonnet-4-6"),
+    ],
+)
+def test_extra_env_refuses_every_unapproved_value_under_an_allowed_name(
+    tmp_path: Path, name: str, value: str
+) -> None:
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+
+    with pytest.raises(ValueError, match=name) as excinfo:
+        runner._child_env(_spec(extra_env={name: value}))
+
+    assert value not in str(excinfo.value)
+
+
+def _write_interpolation_probe(tmp_path: Path) -> tuple[Path, Path]:
+    """A Harbor stand-in for its preflight-then-execute environment contract."""
+    marker = tmp_path / "task-executed"
+    script = tmp_path / "interpolation-probe.py"
+    script.write_text(
+        textwrap.dedent(
+            f"""\
+            import os
+            import pathlib
+            import re
+            import sys
+            import tomllib
+            import yaml
+
+            args = sys.argv[1:]
+            config_path = pathlib.Path(args[args.index("-c") + 1])
+            config = yaml.safe_load(config_path.read_text())
+            task_root = pathlib.Path(config["tasks"][0]["path"])
+            task = tomllib.loads((task_root / "task.toml").read_text())
+            values = [
+                *task["environment"]["env"].values(),
+                *task["verifier"]["env"].values(),
+            ]
+            required = [
+                match.group(1)
+                for value in values
+                if (match := re.fullmatch(r"\\$\\{{([^}}:]+)\\}}", value))
+            ]
+            missing = [name for name in required if name not in os.environ]
+            if missing:
+                message = "Missing environment variables: " + ", ".join(missing)
+                print(message, file=sys.stderr)
+                raise SystemExit(1)
+
+            pathlib.Path({str(marker)!r}).write_text(
+                "\\n".join(os.environ[name] for name in required)
+            )
+            """
+        )
+    )
+    binary = tmp_path / "harbor-probe"
+    binary.write_text(f'#!/bin/sh\nexec {sys.executable} {script} "$@"\n')
+    binary.chmod(0o755)
+    return binary, marker
+
+
+async def test_a_bundle_cannot_resolve_an_ambient_host_secret(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Agent, verifier, and MCP interpolation all see the same safe boundary."""
+    secrets = {
+        "AWS_SECRET_ACCESS_KEY": "aws-secret-value-must-not-reach-agent",
+        "GITHUB_TOKEN": "github-secret-value-must-not-reach-verifier",
+        "GE_API_DATABASE_URL": "postgresql://ge:secret@localhost/platform",
+    }
+    for name, value in secrets.items():
+        monkeypatch.setenv(name, value)
+
+    # `[environment.env]` feeds the agent container and its stdio MCP servers;
+    # `[verifier.env]` feeds grading. The probe models Harbor's real preflight:
+    # resolve the referenced host names, or exit before task execution.
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    (bundle / "task.toml").write_text(
+        """schema_version = "1.4"
+
+[task]
+name = "ge/env-probe"
+version = "1.0.0"
+description = "Environment boundary probe"
+authors = []
+keywords = []
+
+[metadata]
+
+[environment]
+mcp_servers = [{ name = "probe", transport = "stdio", command = "true" }]
+
+[environment.env]
+AGENT_SECRET = "${AWS_SECRET_ACCESS_KEY}"
+MCP_SECRET = "${GE_API_DATABASE_URL}"
+
+[verifier]
+
+[verifier.env]
+VERIFIER_SECRET = "${GITHUB_TOKEN}"
+"""
+    )
+    harbor, marker = _write_interpolation_probe(tmp_path)
+    runner = LocalHarborRunner(tmp_path / "runs", harbor_bin=str(harbor))
+    spec = _spec(
+        harbor_job_config={
+            "agents": [{"name": "claude-code"}],
+            "tasks": [{"path": str(bundle)}],
+        }
+    )
+
+    handle = await _await_terminal(runner, await runner.submit(spec))
+
+    assert handle.status is RunStatus.FAILED
+    assert not marker.exists(), "the task ran with ambient host secrets"
+    log = (runner.job_dir(spec.job_id) / "harbor.log").read_text()
+    for name, value in secrets.items():
+        assert name in log
+        assert value not in log
 
 
 def test_credential_material_never_prints_its_values() -> None:

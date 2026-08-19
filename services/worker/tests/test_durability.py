@@ -32,7 +32,7 @@ import pytest
 import sqlalchemy as sa
 from harbor_fixtures import job_result, trial_result
 
-from ge_api.db.tables import Job, JobSubmission, Trial
+from ge_api.db.tables import Job, JobEnv, JobSubmission, Trial
 from ge_core.config import Settings
 from ge_core.models.credential import (
     CredentialKind,
@@ -275,6 +275,122 @@ async def test_a_launch_failure_returns_the_job_to_the_queue(
     assert job.attempts == 1
 
 
+async def test_missing_harbor_does_not_claim_and_recovers_after_install(
+    session, users, worker_settings, tmp_path
+) -> None:
+    """Worker infrastructure outages must not consume durable job attempts."""
+    from ge_core.adapters.local_runner import LocalHarborRunner
+
+    harbor = tmp_path / "late-install" / "harbor"
+    local_runner = LocalHarborRunner(tmp_path / "runs", harbor_bin=str(harbor))
+    service = make_service(session, local_runner, worker_settings)
+    job = await service.submit(
+        session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
+    )
+
+    assert await service.claim_and_launch(session) is None
+    await session.refresh(job)
+    assert job.status is RunStatus.PENDING
+    assert job.attempts == 0
+    assert job.lease_token is None
+
+    harbor.parent.mkdir()
+    harbor.write_text('#!/bin/sh\ncat "$3" >/dev/null\n')
+    harbor.chmod(0o755)
+    launched = await service.claim_and_launch(session)
+
+    assert launched is job
+    assert job.status is RunStatus.RUNNING
+    assert job.attempts == 1
+    assert job.lease_token is not None
+
+
+async def test_runner_unavailable_warning_is_rate_limited_without_delaying_recovery(
+    session, users, runner, worker_settings, monkeypatch
+) -> None:
+    """Readiness is probed every poll, while an outage emits one bounded warning."""
+
+    class TemporarilyUnavailableRunner(FakeRunner):
+        def __init__(self) -> None:
+            super().__init__()
+            self.ready = False
+            self.readiness_checks = 0
+
+        async def ensure_ready(self) -> None:
+            self.readiness_checks += 1
+            if not self.ready:
+                raise FileNotFoundError("harbor is not installed")
+
+    unavailable = TemporarilyUnavailableRunner()
+    service = make_service(session, unavailable, worker_settings)
+    job = await service.submit(
+        session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
+    )
+
+    warnings: list[tuple[str, object]] = []
+    monkeypatch.setattr(
+        "ge_worker.service.logger.warning",
+        lambda message, value: warnings.append((message, value)),
+    )
+    assert await service.claim_and_launch(session) is None
+    assert await service.claim_and_launch(session) is None
+    assert await service.claim_and_launch(session) is None
+
+    assert unavailable.readiness_checks == 3
+    assert len(warnings) == 1
+    assert warnings[0][0] == "runner unavailable; leaving queue untouched: %s"
+    assert str(warnings[0][1]) == "harbor is not installed"
+    await session.refresh(job)
+    assert job.status is RunStatus.PENDING
+    assert job.attempts == 0
+
+    unavailable.ready = True
+    launched = await service.claim_and_launch(session)
+
+    assert launched is job
+    assert unavailable.readiness_checks == 4
+    assert job.status is RunStatus.RUNNING
+    assert job.attempts == 1
+
+
+async def test_defensively_refused_selector_is_failed_without_blocking_queue(
+    session, users, runner, worker_settings, monkeypatch
+) -> None:
+    """The claim guard remains fail-closed behind the database invariant."""
+    service = make_service(session, runner, worker_settings)
+    legacy = await service.submit(
+        session, {"jobs": [{"name": "acme/legacy"}]}, submitted_by="dev-contributor"
+    )
+    legacy.available_at -= timedelta(seconds=1)
+    legacy.submitted_at -= timedelta(seconds=1)
+    session.add(JobEnv(job_id=legacy.job_id, name="REWARDKIT_JUDGE", value="codex"))
+    await session.flush()
+    current = await service.submit(
+        session, {"jobs": [{"name": "acme/current"}]}, submitted_by="dev-contributor"
+    )
+    original_refusal = store.refused_job_env_selector_names
+
+    def refuse_one_mapping(env):
+        if env == {"REWARDKIT_JUDGE": "codex"}:
+            return frozenset({"REWARDKIT_JUDGE"})
+        return original_refusal(env)
+
+    monkeypatch.setattr(store, "refused_job_env_selector_names", refuse_one_mapping)
+
+    launched = await service.claim_and_launch(session)
+
+    assert launched is current
+    await session.refresh(legacy)
+    assert legacy.status is RunStatus.FAILED
+    assert legacy.attempts == 0
+    assert legacy.started_at is None
+    assert legacy.finished_at is not None
+    assert legacy.lease_token is None
+    assert "REWARDKIT_JUDGE" in legacy.last_error
+    assert "codex" not in legacy.last_error
+    assert [spec.job_id for spec in runner.submissions] == [current.job_id]
+
+
 async def test_a_launch_that_keeps_failing_eventually_gives_up(
     session, users, runner, worker_settings
 ) -> None:
@@ -395,6 +511,33 @@ async def test_an_expired_lease_returns_the_job_to_the_queue(
     await session.refresh(job)
     assert job.status is RunStatus.PENDING
     assert job.lease_token is None
+
+
+@pytest.mark.parametrize("runtime_state", ["active", "unknown"])
+async def test_expired_lease_does_not_relaunch_a_residual_runtime(
+    session, users, worker_settings, runtime_state
+) -> None:
+    """A stale worker lease is not proof that Harbor stopped spending."""
+
+    class ResidualRuntimeRunner(FakeRunner):
+        async def runtime_state(self, job_id: UUID) -> str:
+            return runtime_state
+
+    runner = ResidualRuntimeRunner()
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+    attempts = job.attempts
+    job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    await session.flush()
+
+    await service.tick()
+
+    await session.refresh(job)
+    assert job.status is RunStatus.RUNNING
+    assert job.attempts == attempts
+    assert len(runner.submissions) == 1
+    assert job.lease_expires_at > datetime.now(UTC)
 
 
 async def test_an_exhausted_job_fails_instead_of_looping(
@@ -577,13 +720,14 @@ async def test_agent_env_is_composed_from_the_users_credential(
     This is the whole vault, end to end, in one assertion: a row in
     `user_credentials`, a `credential_id` on the queued job, resolution one
     step before the subprocess, and an environment that matches what Harbor's
-    `claude_code` agent actually reads (`CLAUDE_FORCE_OAUTH` +
-    `CLAUDE_CODE_OAUTH_TOKEN`, api key dropped -- claude_code.py:1588).
+    `claude_code` agent actually reads (`CLAUDE_CODE_OAUTH_TOKEN`, with its API
+    key absent -- claude_code.py:1607).
 
     The inherited `ANTHROPIC_API_KEY` is deliberate. A developer with one
     exported is the realistic case, and before the credential got its own layer
-    in `_child_env` it would have won on dictionary order -- producing a run
-    billed to an API key while `credential_source` recorded `byo_oauth`.
+    in the agent role channel it would have won on dictionary order --
+    producing a run billed to an API key while `credential_source` recorded
+    `byo_oauth`.
     """
     from ge_api.services.credentials import register_credential
     from ge_core.adapters.local_runner import LocalHarborRunner
@@ -615,7 +759,7 @@ async def test_agent_env_is_composed_from_the_users_credential(
     # takes a raw Harbor config and is not the vault-aware entrypoint --
     # `submit_task_job` is, and `test_submitting_a_job_attaches_the_stored_credential`
     # in the API suite is what proves the real path attaches it. This test is
-    # about what `_child_env` composes once a job carries one.
+    # about what the agent channel composes once a job carries one.
     await _bind(session, job, credential)
 
     await service.claim_and_launch(session)
@@ -624,10 +768,16 @@ async def test_agent_env_is_composed_from_the_users_credential(
     spec = runner.submissions[0]
     assert spec.credential_source is CredentialSource.BYO_OAUTH
 
-    env = LocalHarborRunner(tmp_path / "work", harbor_bin="true")._child_env(spec)
-    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == token
-    assert env["CLAUDE_FORCE_OAUTH"] == "1"
-    assert "ANTHROPIC_API_KEY" not in env
+    local_runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    child_env = local_runner._child_env(spec)
+    agent_env, verifier_env = local_runner._credential_channels(
+        spec, local_runner.job_dir(spec.job_id)
+    )
+    assert agent_env["CLAUDE_CODE_OAUTH_TOKEN"] == token
+    assert {"CLAUDE_FORCE_OAUTH", "ANTHROPIC_API_KEY"} <= agent_env.unset
+    assert all(agent_env.env.values())
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in verifier_env
+    assert token not in child_env.values()
 
 
 async def test_an_unusable_credential_nacks_the_job_with_the_reason(
@@ -1042,7 +1192,7 @@ async def test_revoking_mid_run_does_not_unmask_the_artifacts(
 
 
 async def test_the_launch_environment_carries_both_roles_and_the_selector(
-    session, users, worker_settings, tmp_path
+    session, users, worker_settings, tmp_path, monkeypatch
 ) -> None:
     """End to end, what 015's failing oracle rung needed and did not get.
 
@@ -1057,6 +1207,11 @@ async def test_the_launch_environment_carries_both_roles_and_the_selector(
 
     token = "sk-ant-oat01-" + "A9x_Kd3" * 8
     blob = '{"auth_mode": "chatgpt", "tokens": {"access_token": "abcdefghij"}}'
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "ambient-aws-secret")
+    monkeypatch.setenv("GITHUB_TOKEN", "ambient-github-secret")
+    monkeypatch.setenv(
+        "GE_API_DATABASE_URL", "postgresql://ge:ambient-password@localhost/ge"
+    )
     store_ = LocalFileSecretStore(tmp_path / "secrets")
     agent = await register_credential(
         session,
@@ -1095,20 +1250,33 @@ async def test_the_launch_environment_carries_both_roles_and_the_selector(
     await service.claim_and_launch(session)
 
     spec = runner.submissions[0]
-    env = LocalHarborRunner(tmp_path / "work", harbor_bin="true")._child_env(
+    local_runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    child_env = local_runner._child_env(spec, tmp_path / "work" / str(spec.job_id))
+    agent_env, verifier_env = local_runner._credential_channels(
         spec, tmp_path / "work" / str(spec.job_id)
     )
     # The agent half.
-    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == token
-    assert env["CLAUDE_FORCE_OAUTH"] == "1"
-    assert "ANTHROPIC_API_KEY" not in env
+    assert agent_env["CLAUDE_CODE_OAUTH_TOKEN"] == token
+    assert {"CLAUDE_FORCE_OAUTH", "ANTHROPIC_API_KEY"} <= agent_env.unset
+    assert all(agent_env.env.values())
     # The judge half — the part that was missing when rewardkit died on
     # `Missing credentials … OPENAI_API_KEY`.
-    assert env["CODEX_AUTH_JSON"] == blob
-    assert env["CODEX_AUTH_JSON_B64"]
-    assert Path(env["CODEX_AUTH_JSON_PATH"]).read_text() == blob
+    assert verifier_env["CODEX_AUTH_JSON"] == blob
+    assert verifier_env["CODEX_AUTH_JSON_B64"]
+    assert {
+        "CODEX_FORCE_AUTH_JSON",
+        "CODEX_AUTH_JSON_PATH",
+    } <= verifier_env.unset
+    assert all(verifier_env.env.values())
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in verifier_env
     # And the selector that says which judge to run with it.
-    assert env["REWARDKIT_JUDGE"] == "codex"
+    assert child_env["REWARDKIT_JUDGE"] == "codex"
+    # Nothing else from the worker host crosses the same process boundary.
+    assert "AWS_SECRET_ACCESS_KEY" not in child_env
+    assert "GITHUB_TOKEN" not in child_env
+    assert "GE_API_DATABASE_URL" not in child_env
+    assert token not in child_env.values()
+    assert blob not in child_env.values()
 
 
 async def test_a_job_naming_only_a_judge_still_resolves_it(
@@ -1141,8 +1309,9 @@ async def test_a_job_naming_only_a_judge_still_resolves_it(
     await service.claim_and_launch(session)
 
     spec = runner.submissions[0]
-    assert spec.credential is not None
-    assert spec.credential.env["CODEX_AUTH_JSON"] == blob
+    assert spec.credential is None
+    assert spec.judge_credential is not None
+    assert spec.judge_credential.env["CODEX_AUTH_JSON"] == blob
 
 
 async def test_a_judge_only_job_records_byo_and_scrubs(
@@ -1215,7 +1384,7 @@ async def test_the_queue_refuses_a_credential_shaped_env_value(
             session,
             harbor_job_config={"jobs": []},
             submitted_by="dev-contributor",
-            env={"HARMLESS_NAME": "sk-ant-api03-" + "Zq7Wm2p" * 8},
+            env={"REWARDKIT_JUDGE": "sk-ant-api03-" + "Zq7Wm2p" * 8},
         )
 
 
@@ -1248,3 +1417,30 @@ async def test_giving_up_on_a_launch_destroys_the_credential_material(
     await session.refresh(job)
     assert job.status is RunStatus.FAILED
     assert job.job_id in runner.discarded
+
+
+async def test_cleanup_deferral_preserves_the_original_launch_error(
+    session, users, worker_settings
+) -> None:
+    cleanup_secret = "cleanup-secret-value-must-not-persist"
+
+    class CleanupRefusingRunner(FakeRunner):
+        def discard_secrets(self, job_id: UUID) -> None:
+            raise RuntimeError(cleanup_secret)
+
+    runner = CleanupRefusingRunner()
+    runner.submit_error = RuntimeError("original safe launch failure")
+    service = make_service(session, runner, worker_settings)
+    job = await service.submit(
+        session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
+    )
+
+    await service.claim_and_launch(session)
+
+    await session.refresh(job)
+    assert job.status is RunStatus.RUNNING
+    assert job.last_error == (
+        "RuntimeError: original safe launch failure; "
+        "runtime cleanup deferred: shutdown is not proven"
+    )
+    assert cleanup_secret not in job.last_error

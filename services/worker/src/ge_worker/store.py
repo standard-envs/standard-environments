@@ -36,9 +36,10 @@ from uuid import UUID, uuid4
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import JobCredential, JobSubmission
+from ge_api.db.tables import JobCredential, JobEnv, JobSubmission
 from ge_api.services.job_env import build_job_env
 from ge_core.models.credential import CredentialRole
+from ge_core.models.job_env import refused_job_env_selector_names
 from ge_core.ports.runner import RunStatus
 
 DEFAULT_KIND = "harbor_run"
@@ -70,9 +71,10 @@ async def enqueue(
 
     `credentials` is a mapping because a trial needs two: the agent drives the
     harness and the verifier's judge authenticates separately, usually to a
-    different provider (R24). `env` carries non-secret selectors like
-    `REWARDKIT_JUDGE`; the database refuses any name that could be a
-    credential, so this cannot become a plaintext side channel.
+    different provider (R24). `env` carries only `REWARDKIT_JUDGE` and
+    `REWARDKIT_MODEL`; the shared service refuses every name/value pair outside
+    the pinned registry, so this cannot become a plaintext or host-process-control
+    channel.
     """
     job = JobSubmission(
         credentials=[
@@ -109,33 +111,66 @@ async def claim(
     Oldest-available first, so a job that has been waiting cannot be starved by
     a steady arrival of new ones.
     """
-    now = datetime.now(UTC)
-    conditions = [
-        JobSubmission.status == RunStatus.PENDING,
-        JobSubmission.available_at <= now,
-    ]
-    if kinds:
-        conditions.append(JobSubmission.kind.in_(kinds))
+    while True:
+        now = datetime.now(UTC)
+        conditions = [
+            JobSubmission.status == RunStatus.PENDING,
+            JobSubmission.available_at <= now,
+        ]
+        if kinds:
+            conditions.append(JobSubmission.kind.in_(kinds))
 
-    candidate = await session.scalar(
-        sa.select(JobSubmission)
-        .where(sa.and_(*conditions))
-        .order_by(JobSubmission.available_at.asc(), JobSubmission.submitted_at.asc())
-        .limit(1)
-        # SKIP LOCKED: another worker mid-claim on this row means take the next
-        # one, not wait. Without it, N workers serialize on the queue head.
-        .with_for_update(skip_locked=True)
-    )
-    if candidate is None:
-        return None
+        candidate = await session.scalar(
+            sa.select(JobSubmission)
+            .where(sa.and_(*conditions))
+            .order_by(
+                JobSubmission.available_at.asc(), JobSubmission.submitted_at.asc()
+            )
+            .limit(1)
+            # SKIP LOCKED: another worker mid-claim on this row means take the next
+            # one, not wait. Without it, N workers serialize on the queue head.
+            .with_for_update(skip_locked=True)
+        )
+        if candidate is None:
+            return None
 
-    candidate.status = RunStatus.RUNNING
-    candidate.lease_token = uuid4()
-    candidate.lease_expires_at = now + timedelta(seconds=lease_seconds)
-    candidate.attempts += 1
-    candidate.started_at = candidate.started_at or now
-    await session.flush()
-    return candidate
+        # Query the rows directly rather than trusting an already-populated ORM
+        # relationship. A raw insert in this same process can otherwise leave
+        # the identity-map collection stale and bypass this final queue check.
+        selector_rows = (
+            await session.execute(
+                sa.select(JobEnv.name, JobEnv.value).where(
+                    JobEnv.job_id == candidate.job_id
+                )
+            )
+        ).tuples()
+        selector_env = {name: value for name, value in selector_rows}
+        refused = sorted(refused_job_env_selector_names(selector_env))
+        if refused:
+            # Historical queue rows can predate the current exact selector
+            # registry. They are user-invalid, not transient runner failures:
+            # terminally refuse them while the row is still unclaimed so a
+            # deploy does not consume every attempt retrying the same input.
+            # Names are operational metadata; values may be credentials and
+            # must never enter this diagnostic.
+            candidate.status = RunStatus.FAILED
+            candidate.finished_at = now
+            candidate.last_error = (
+                "job environment refused before launch; unsupported selector "
+                f"name(s): {', '.join(refused)}"
+            )
+            await session.flush()
+            # Do not let one legacy row block the next valid queued job during
+            # this worker tick.
+            continue
+
+        candidate.status = RunStatus.RUNNING
+        candidate.lease_token = uuid4()
+        candidate.lease_expires_at = now + timedelta(seconds=lease_seconds)
+        candidate.attempts += 1
+        candidate.started_at = candidate.started_at or now
+        await session.flush()
+        return candidate
 
 
 async def expiring_leases(

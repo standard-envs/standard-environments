@@ -15,17 +15,17 @@ the credential, pass the right env vars into the run" (SPEC 5.3c). The mapping
 below cites the source for every variable it sets:
 
     harbor/agents/installed/claude_code.py:49    api_key_envs
-    harbor/agents/installed/claude_code.py:1588  CLAUDE_FORCE_OAUTH
+    harbor/agents/installed/claude_code.py:1607  OAuth token precedence
     harbor/agents/installed/codex.py:1301        CODEX_AUTH_JSON_PATH / _FORCE_
     apex-agents/<task>/task.toml [verifier.env]  CODEX_AUTH_JSON_B64, ...
     rewardkit/agents.py:218-225                  the codex judge's login branch
 
-**Materialisation also says what to *unset*.** Setting `CLAUDE_CODE_OAUTH_TOKEN`
-is not sufficient: Harbor's `claude_code` keeps `ANTHROPIC_API_KEY` by default
-and only drops it when `CLAUDE_FORCE_OAUTH` is truthy, so a subscription run in
-a shell that happens to export an API key would quietly bill the key instead of
-the subscription -- and record the wrong `credential_source` for it. An
-inherited variable is exactly as dangerous as a wrong one, which is why
+**Materialisation also says what to *unset*.** Harbor's `claude_code` prefers
+an API key when both it and `CLAUDE_CODE_OAUTH_TOKEN` are present, so an OAuth
+run must remove `ANTHROPIC_API_KEY`. It must not use `CLAUDE_FORCE_OAUTH=1` to
+do that: Harbor treats every `*AUTH*` value as scrub material, and the one-byte
+value corrupts every digit 1 in captured result files. An inherited variable
+is exactly as dangerous as a wrong one, which is why
 `CredentialMaterial` carries `unset` beside `env` rather than trusting
 dictionary order.
 
@@ -225,8 +225,8 @@ def conflicting_variables(
 
     **Some role pairs cannot be composed at all, and composing them anyway is
     how a run silently authenticates on the wrong credential.** An Anthropic
-    OAuth agent requires `ANTHROPIC_API_KEY` absent (`CLAUDE_FORCE_OAUTH`
-    drops it, claude_code.py:1588); an Anthropic API-key judge requires it
+    OAuth agent requires `ANTHROPIC_API_KEY` absent; an Anthropic API-key judge
+    requires it
     present. There is no environment satisfying both, so any composition is a
     choice about which role loses -- made silently, discovered as "the model
     refused", and billed to whichever credential happened to survive.
@@ -323,9 +323,12 @@ class CredentialMaterial(BaseModel):
 
 #: Every variable any mapping below touches, set or unset.
 #:
-#: Exported so the runner and the tests can assert on the *whole* surface --
-#: "no `ANTHROPIC_API_KEY` in the child env" is only a meaningful claim if the
-#: set of variables credentials can reach is written down somewhere.
+#: Exported so the runner and tests can assert on the *whole* reviewed surface.
+#: The Harbor process ambient environment is already a positive allowlist; this
+#: set does not strip it. Instead, each selected role carries the applicable
+#: names from ``CredentialMaterial.unset`` so the supervisor can delete hostile
+#: contributor literals before applying that role's values. Force flags stay on
+#: the surface, but no mapping emits their dangerous one-byte values.
 PROVIDER_ENV_SURFACE: frozenset[str] = frozenset(
     {
         "ANTHROPIC_API_KEY",
@@ -343,6 +346,10 @@ PROVIDER_ENV_SURFACE: frozenset[str] = frozenset(
         # -- so it is on the surface and in every OpenAI `unset` list below,
         # and the runner is the only thing allowed to set it.
         "CODEX_AUTH_JSON_PATH",
+        # Codex honors this process variable when locating its login cache. A
+        # contributor-controlled value can redirect either the Harbor agent or
+        # RewardKit judge away from the cache selected for this job.
+        "CODEX_HOME",
         "GOOGLE_API_KEY",
         "GEMINI_API_KEY",
     }
@@ -365,15 +372,19 @@ def env_for(
 
     match (provider, kind):
         case (CredentialProvider.ANTHROPIC, CredentialKind.OAUTH_SUBSCRIPTION):
-            # claude_code.py:1588-1633 -- CLAUDE_FORCE_OAUTH drops the API key
-            # so the CLI authenticates with the subscription token. Without the
-            # flag the token is ignored and the API key bills instead.
+            # claude_code.py:1607-1633 uses the OAuth token when its model
+            # connection has no API key. The runner provides that condition by
+            # removing both Anthropic key names. Do not emit FORCE_OAUTH=1:
+            # Harbor scrubs the short AUTH value from every result artifact.
             return CredentialMaterial(
-                env={
-                    "CLAUDE_CODE_OAUTH_TOKEN": secret,
-                    "CLAUDE_FORCE_OAUTH": "1",
-                },
-                unset=frozenset({"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"}),
+                env={"CLAUDE_CODE_OAUTH_TOKEN": secret},
+                unset=frozenset(
+                    {
+                        "ANTHROPIC_API_KEY",
+                        "ANTHROPIC_AUTH_TOKEN",
+                        "CLAUDE_FORCE_OAUTH",
+                    }
+                ),
                 source=source,
             )
 
@@ -425,7 +436,6 @@ def env_for(
             env = {
                 "CODEX_AUTH_JSON": secret,
                 "CODEX_AUTH_JSON_B64": base64.b64encode(secret.encode()).decode(),
-                "CODEX_FORCE_AUTH_JSON": "1",
             }
             return CredentialMaterial(
                 env=env,
@@ -436,7 +446,9 @@ def env_for(
                 unset=frozenset(
                     {
                         "OPENAI_API_KEY",
+                        "CODEX_FORCE_AUTH_JSON",
                         "CODEX_AUTH_JSON_PATH",
+                        "CODEX_HOME",
                         "CODEX_ACCESS_TOKEN",
                     }
                 ),
@@ -453,6 +465,7 @@ def env_for(
                         "CODEX_AUTH_JSON_B64",
                         "CODEX_ACCESS_TOKEN",
                         "CODEX_AUTH_JSON_PATH",
+                        "CODEX_HOME",
                     }
                 ),
                 source=source,

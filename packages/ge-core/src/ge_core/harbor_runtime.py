@@ -1,0 +1,247 @@
+"""Durable identity and liveness for the local Harbor process group.
+
+The launch supervisor and Harbor deliberately live in separate sessions.  A
+SIGKILLed supervisor therefore cannot be the only process identity we persist:
+Harbor may still be spending after the supervisor pid is gone.  The tiny
+``main`` below runs as Harbor's session leader, publishes its kernel start
+identity before ``exec``, and keeps the same pid/pgid across that exec.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import stat
+import subprocess
+import sys
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from uuid import UUID
+
+from ge_core.ports.runner import RuntimeState
+
+_SYSTEM_POPEN = subprocess.Popen
+
+
+@dataclass(frozen=True, slots=True)
+class RuntimeRecord:
+    run_id: str
+    pid: int
+    pgid: int
+    start_identity: str
+
+
+def process_start_identity(pid: int) -> str | None:
+    """Return a kernel-backed identity that changes when a pid is reused."""
+    if pid <= 0:
+        return None
+    if sys.platform.startswith("linux"):
+        try:
+            stat_text = Path(f"/proc/{pid}/stat").read_text()
+            # comm is parenthesised and may contain spaces or right parens. The
+            # final right paren is the only safe boundary before field 3.
+            fields_after_comm = stat_text[stat_text.rfind(")") + 2 :].split()
+            start_ticks = fields_after_comm[19]  # proc_pid_stat(5), field 22
+            boot_id = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+        except (OSError, UnicodeError, IndexError, ValueError):
+            return None
+        if not start_ticks or not boot_id:
+            return None
+        return f"linux:{boot_id}:{start_ticks}"
+
+    if sys.platform == "darwin":
+        ps = Path("/bin/ps")
+        if not ps.exists():
+            ps = Path("/usr/bin/ps")
+        try:
+            process = _SYSTEM_POPEN(
+                [str(ps), "-o", "lstart=", "-p", str(pid)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
+            )
+            stdout, _ = process.communicate(timeout=5)
+        except (OSError, UnicodeError, ValueError):
+            return None
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+            return None
+        started = stdout.strip()
+        if process.returncode != 0 or not started or "\n" in started:
+            return None
+        return f"darwin:{started}"
+
+    return None
+
+
+def _write_payload(path: Path, payload: dict[str, object], run_id: str) -> None:
+    """Atomically publish one owner-only, fsynced runtime state payload."""
+    staged = path.with_name(f".{path.name}.{run_id}.tmp")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    flags |= getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(staged, flags, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            fd = -1
+            json.dump(payload, stream, sort_keys=True)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(staged, path)
+        directory_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+        directory_fd = os.open(path.parent, directory_flags)
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+    except BaseException:
+        staged.unlink(missing_ok=True)
+        raise
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+
+def write_launch_intent(path: Path, run_id: str) -> None:
+    """Publish the pre-Popen boundary that makes an interrupted launch unknown."""
+    canonical_run_id = str(UUID(run_id))
+    _write_payload(
+        path,
+        {"run_id": canonical_run_id, "status": "launching"},
+        canonical_run_id,
+    )
+
+
+def _write_record(path: Path, record: RuntimeRecord) -> None:
+    """Atomically replace launch intent with the durable runtime identity."""
+    _write_payload(path, asdict(record), record.run_id)
+
+
+def read_runtime_record(path: Path) -> RuntimeRecord:
+    """Read and strictly validate a trusted local runtime record."""
+    if path.is_symlink():
+        raise ValueError("runtime record is a symlink")
+    mode = stat.S_IMODE(path.stat().st_mode)
+    if mode != 0o600:
+        raise ValueError("runtime record is not owner-only")
+    value = json.loads(path.read_text())
+    if not isinstance(value, dict) or set(value) != {
+        "run_id",
+        "pid",
+        "pgid",
+        "start_identity",
+    }:
+        raise ValueError("runtime record has an invalid shape")
+    run_id = value["run_id"]
+    pid = value["pid"]
+    pgid = value["pgid"]
+    start_identity = value["start_identity"]
+    if not isinstance(run_id, str):
+        raise ValueError("runtime run id is invalid")
+    UUID(run_id)
+    if (
+        isinstance(pid, bool)
+        or not isinstance(pid, int)
+        or isinstance(pgid, bool)
+        or not isinstance(pgid, int)
+        or pid <= 0
+        or pgid != pid
+    ):
+        raise ValueError("runtime process identity is invalid")
+    if not isinstance(start_identity, str) or not start_identity.strip():
+        raise ValueError("runtime start identity is invalid")
+    return RuntimeRecord(
+        run_id=run_id,
+        pid=pid,
+        pgid=pgid,
+        start_identity=start_identity,
+    )
+
+
+def runtime_state(path: Path) -> RuntimeState:
+    """Prove the recorded group active/inactive, or fail closed as unknown."""
+    if not path.exists() and not path.is_symlink():
+        return RuntimeState.INACTIVE
+    try:
+        record = read_runtime_record(path)
+    except (OSError, UnicodeError, ValueError):
+        return RuntimeState.UNKNOWN
+
+    try:
+        os.killpg(record.pgid, 0)
+    except ProcessLookupError:
+        return RuntimeState.INACTIVE
+    except (PermissionError, OSError):
+        return RuntimeState.UNKNOWN
+
+    current_identity = process_start_identity(record.pid)
+    if current_identity is None:
+        try:
+            os.kill(record.pid, 0)
+        except ProcessLookupError:
+            # The recorded leader exited, but another member still keeps its
+            # process group alive. There is no PID identity left to mismatch;
+            # the group itself is authoritative evidence of active work.
+            return RuntimeState.ACTIVE
+        except (PermissionError, OSError):
+            return RuntimeState.UNKNOWN
+        return RuntimeState.UNKNOWN
+    if current_identity != record.start_identity:
+        return RuntimeState.UNKNOWN
+    return RuntimeState.ACTIVE
+
+
+def signal_runtime(path: Path, signum: int) -> bool:
+    """Signal only the exact recorded process identity, never a reused pgid."""
+    try:
+        record = read_runtime_record(path)
+    except (OSError, UnicodeError, ValueError):
+        return False
+    current_identity = process_start_identity(record.pid)
+    if current_identity is None or current_identity != record.start_identity:
+        return False
+    try:
+        os.killpg(record.pgid, signum)
+    except (ProcessLookupError, PermissionError, OSError):
+        return False
+    return True
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--runtime-state", type=Path, required=True)
+    parser.add_argument("--run-id", required=True)
+    parser.add_argument("--harbor-bin", type=Path, required=True)
+    parser.add_argument("harbor_args", nargs=argparse.REMAINDER)
+    args = parser.parse_args()
+
+    run_id = str(UUID(args.run_id))
+    pid = os.getpid()
+    pgid = os.getpgrp()
+    if pid != pgid:
+        raise RuntimeError("Harbor runtime wrapper is not its session leader")
+    identity = process_start_identity(pid)
+    if identity is None:
+        raise RuntimeError("could not capture Harbor process start identity")
+    _write_record(
+        args.runtime_state,
+        RuntimeRecord(
+            run_id=run_id,
+            pid=pid,
+            pgid=pgid,
+            start_identity=identity,
+        ),
+    )
+
+    harbor_args = list(args.harbor_args)
+    if harbor_args[:1] == ["--"]:
+        harbor_args.pop(0)
+    os.execv(str(args.harbor_bin), [str(args.harbor_bin), *harbor_args])
+    raise AssertionError("os.execv returned")  # pragma: no cover
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

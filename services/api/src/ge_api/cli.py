@@ -90,6 +90,7 @@ from ge_core.adapters.factory import (
 )
 from ge_core.config import get_settings
 from ge_core.models.catalog import ImageOrigin
+from ge_core.models.job_env import JOB_ENV_SELECTOR_HELP, safe_job_env_selectors
 from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.meter import SpendRefused
@@ -303,11 +304,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         default=None,
         metavar="NAME=VALUE",
-        help=(
-            "Non-secret per-job environment, repeatable. For selectors like "
-            "REWARDKIT_JUDGE=codex. Credential variables are refused -- those "
-            "belong in the vault."
-        ),
+        help=JOB_ENV_SELECTOR_HELP,
     )
     gate.add_argument(
         "--credential-id",
@@ -391,11 +388,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         default=None,
         metavar="NAME=VALUE",
-        help=(
-            "Non-secret per-job environment, repeatable. For selectors like "
-            "REWARDKIT_JUDGE=codex. Credential variables are refused -- those "
-            "belong in the vault."
-        ),
+        help=JOB_ENV_SELECTOR_HELP,
     )
     submit.add_argument(
         "--credential-id",
@@ -1006,6 +999,8 @@ async def _run_gate(args: argparse.Namespace) -> int:
     print(f"digest            {task.digest}")
     bound = {b.role.value: b.credential_id for b in job.credentials}
     print(f"credentials       {bound or 'none (platform-metered)'}")
+    selectors = safe_job_env_selectors({row.name: row.value for row in job.env})
+    print(f"selectors         {selectors or 'none'}")
     print(f"estimated         ${args.estimated_usd:.2f}")
     print("\nrun a worker to execute it: uv run python -m ge_worker.main")
     return 0
@@ -1062,6 +1057,8 @@ async def _run_job_submit(args: argparse.Namespace) -> int:
     print(f"agents            {', '.join(agents)}")
     if args.models:
         print(f"models            {', '.join(args.models)}")
+    selectors = safe_job_env_selectors({row.name: row.value for row in job.env})
+    print(f"selectors         {selectors or 'none'}")
     print(f"estimated         ${args.estimated_usd:.2f}")
     print("\nrun a worker to execute it: uv run python -m ge_worker.main")
     return 0
@@ -1160,7 +1157,7 @@ def _parse_env(pairs: list[str] | None) -> dict[str, str]:
     """`NAME=VALUE` strings into a mapping, refusing anything malformed.
 
     Split on the first `=` only, because a value may legitimately contain one
-    (`REWARDKIT_JUDGE=openai/gpt-5-mini` does not, but a base64 blob would --
+    (`REWARDKIT_MODEL=gpt-5.2` does not, but a base64 blob would --
     and the whole point of this channel is that a blob does *not* belong in
     it, which the database enforces separately).
     """
@@ -1168,7 +1165,9 @@ def _parse_env(pairs: list[str] | None) -> dict[str, str]:
     for pair in pairs or []:
         name, sep, value = pair.partition("=")
         if not sep or not name:
-            raise ValueError(f"--env expects NAME=VALUE, got {pair!r}")
+            # The malformed text is untrusted and may itself be a credential.
+            # Report the contract, never the supplied bytes.
+            raise ValueError("--env expects NAME=VALUE")
         parsed[name] = value
     return parsed
 

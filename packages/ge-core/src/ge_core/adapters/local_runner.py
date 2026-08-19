@@ -1,4 +1,4 @@
-"""Local Harbor runner -- shells out to `harbor run -c <job.yaml> --env docker`.
+"""Local Harbor runner -- launches ``harbor run`` through a durable supervisor.
 
 The whole adapter exists to make a subprocess survivable. `harbor run` is a
 process; if our server restarts, the job must not be lost with the connection
@@ -33,15 +33,20 @@ import os
 import shutil
 import signal
 import subprocess
+import sys
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import yaml
 
-from ge_core.models.credential import PROVIDER_ENV_SURFACE
-from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
+from ge_core.credential_channel import RoleCredentialChannel
+from ge_core.harbor_runtime import read_runtime_record, signal_runtime
+from ge_core.harbor_runtime import runtime_state as probe_runtime_state
+from ge_core.models.job_env import refused_job_env_selector_names
+from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
 
 _HANDLE_FILE = "handle.json"
 _CONFIG_FILE = "job.yaml"
@@ -49,6 +54,18 @@ _EXIT_CODE_FILE = "exit_code"
 _LOG_FILE = "harbor.log"
 _JOBS_SUBDIR = "jobs"
 _SECRETS_SUBDIR = "secrets"
+_AGENT_CHANNEL_FILE = "agent-channel.json"
+_VERIFIER_CHANNEL_FILE = "verifier-channel.json"
+_RUNTIME_CONFIG_FILE = ".runtime-job.yaml"
+_RUNTIME_STATE_FILE = "runtime.json"
+
+
+class UnsafeJobEnvironment(ValueError):
+    """An explicit per-job entry outside the reviewed selector surface."""
+
+
+class UnsafeRuntimeState(RuntimeError):
+    """The previous Harbor runtime is active or cannot be disproved."""
 
 
 class LocalHarborRunner:
@@ -64,9 +81,46 @@ class LocalHarborRunner:
     ) -> None:
         self._work_dir = Path(work_dir)
         self._work_dir.mkdir(parents=True, exist_ok=True)
-        self._harbor_bin = harbor_bin
+        # Harbor is optional in the API/control-plane process. Resolve it on
+        # the first submission, then freeze both its real path and the
+        # platform-owned bootstrap PATH for every later job. The lock makes
+        # "once" true even when a worker submits concurrently on two threads.
+        self._configured_harbor_bin = harbor_bin
+        self._harbor_bin: str | None = None
+        self._bootstrap_env: dict[str, str] | None = None
+        self._runtime_lock = threading.Lock()
         self._environment = environment
         self._n_concurrent_trials = n_concurrent_trials
+
+    def _runtime(self) -> tuple[str, dict[str, str]]:
+        """Resolve and freeze the trusted Harbor bootstrap exactly once."""
+        if self._harbor_bin is None or self._bootstrap_env is None:
+            with self._runtime_lock:
+                if self._harbor_bin is None or self._bootstrap_env is None:
+                    bootstrap_path = os.environ.get("PATH", os.defpath)
+                    resolved = shutil.which(
+                        self._configured_harbor_bin, path=bootstrap_path
+                    )
+                    if resolved is None:
+                        raise FileNotFoundError(
+                            "configured Harbor executable not found: "
+                            f"{self._configured_harbor_bin}"
+                        )
+                    # Assign only after both values are complete. A failed
+                    # resolution leaves no half-initialized runtime to reuse.
+                    self._harbor_bin = str(Path(resolved).resolve(strict=True))
+                    self._bootstrap_env = {"PATH": bootstrap_path}
+        return self._harbor_bin, dict(self._bootstrap_env)
+
+    async def ensure_ready(self) -> None:
+        """Resolve the runtime without launching or consuming a queued job.
+
+        API-only processes never call this method, so constructing the shared
+        services container remains lazy. The worker calls it before claiming a
+        lease; a missing optional executable therefore applies backpressure to
+        the queue instead of spending each durable job's attempt budget.
+        """
+        await asyncio.to_thread(self._runtime)
 
     # -- paths -----------------------------------------------------------
 
@@ -77,68 +131,180 @@ class LocalHarborRunner:
         """Where Harbor writes `result.json`: `<jobs_dir>/<job_name>`."""
         return self.job_dir(job_id) / _JOBS_SUBDIR / str(job_id)
 
+    def _runtime_state_sync(self, job_id: UUID) -> RuntimeState:
+        job_dir = self.job_dir(job_id)
+        # The trusted supervisor publishes this only after its Harbor group is
+        # fully reaped. It also covers failures before the runtime wrapper was
+        # spawned, when no runtime record can exist and the supervisor may be
+        # an unreaped zombie that still answers `kill(pid, 0)`.
+        if (job_dir / _EXIT_CODE_FILE).exists():
+            return RuntimeState.INACTIVE
+        runtime_path = job_dir / _RUNTIME_STATE_FILE
+        record_exists = runtime_path.exists() or runtime_path.is_symlink()
+        if record_exists:
+            # The runtime group is the spend/credential boundary. Once its
+            # valid record proves that group gone, a still-unreaped supervisor
+            # must not hold the job RUNNING; `_status_sync` separately waits
+            # for its durable exit marker or live pid below.
+            return probe_runtime_state(runtime_path)
+        elif any(job_dir.glob(f".{_RUNTIME_STATE_FILE}.*.tmp")):
+            # A killed write-before-exec wrapper may leave only its staged
+            # record. It never reached Harbor if publication did not complete,
+            # but that fact is not recoverable from an untrusted partial file.
+            return RuntimeState.UNKNOWN
+
+        handle_path = self._handle_path(job_id)
+        if handle_path.exists():
+            try:
+                handle = self.read_handle(job_id)
+            except Exception:  # noqa: BLE001 -- malformed state fails closed
+                return RuntimeState.UNKNOWN
+            if (
+                handle is not None
+                and handle.status is RunStatus.RUNNING
+                and handle.external_ref is not None
+            ):
+                try:
+                    supervisor_pid = int(handle.external_ref)
+                except ValueError:
+                    return RuntimeState.UNKNOWN
+                if _pid_alive(supervisor_pid):
+                    return RuntimeState.ACTIVE
+                # With no published or staged runtime record, this supervisor
+                # died before the write-before-exec boundary. `_status_sync`
+                # can now consume a durable exit code or record the existing
+                # explicit disappeared-process failure.
+
+        return RuntimeState.INACTIVE
+
+    def _retire_completed_runtime_record(self, job_id: UUID) -> None:
+        """Remove a valid stale record after the durable exit boundary."""
+        runtime_path = self.job_dir(job_id) / _RUNTIME_STATE_FILE
+        if not runtime_path.exists() and not runtime_path.is_symlink():
+            return
+        try:
+            read_runtime_record(runtime_path)
+        except (OSError, UnicodeError, ValueError):
+            return
+        runtime_path.unlink(missing_ok=True)
+
+    async def runtime_state(self, job_id: UUID) -> RuntimeState:
+        """Return durable runtime liveness without trusting the supervisor pid."""
+        return await asyncio.to_thread(self._runtime_state_sync, job_id)
+
+    def _prepare_runtime_for_submit(self, job_id: UUID) -> Path:
+        state = self._runtime_state_sync(job_id)
+        if state is RuntimeState.ACTIVE:
+            runtime_path = self.job_dir(job_id) / _RUNTIME_STATE_FILE
+            if not runtime_path.exists() and not runtime_path.is_symlink():
+                raise UnsafeRuntimeState(
+                    f"job {job_id} already has a live Harbor supervisor"
+                )
+            raise UnsafeRuntimeState(f"job {job_id} runtime is active")
+        if state is RuntimeState.UNKNOWN:
+            raise UnsafeRuntimeState(f"job {job_id} runtime identity is unknown")
+        path = self.job_dir(job_id) / _RUNTIME_STATE_FILE
+        path.unlink(missing_ok=True)
+        return path.resolve()
+
     # -- submit ----------------------------------------------------------
 
     def _render_config(self, spec: JobSpec) -> dict[str, Any]:
         config = dict(spec.harbor_job_config)
         config["job_name"] = str(spec.job_id)
         config["jobs_dir"] = _JOBS_SUBDIR
+        environment = dict(config.get("environment") or {})
+        environment["type"] = spec.environment or self._environment
+        environment["import_path"] = None
+        config["environment"] = environment
         if self._n_concurrent_trials is not None:
             config.setdefault("n_concurrent_trials", self._n_concurrent_trials)
         return config
 
     def _child_env(self, spec: JobSpec, job_dir: Path | None = None) -> dict[str, str]:
-        """The environment `harbor run` inherits, in four ordered layers.
+        """The non-secret environment inherited by the Harbor process.
 
-            1. our own environment, MINUS every provider variable
-            2. spec.extra_env       -- per-job overrides the caller chose
-            3. spec.litellm_key     -- the platform virtual key (D10)
-            4. spec.credential      -- the submitter's BYO credential (5.3c)
+        1. the frozen platform bootstrap environment
+        2. spec.extra_env       -- the two reviewed selector values
 
-        **Layer 1 subtracts, and that subtraction is the whole vault.** Harbor's
-        agents read the ambient environment, so anything a provider variable is
-        set to in the process that runs the worker is a credential the run will
-        use. An operator with `ANTHROPIC_API_KEY` exported, or a machine where
-        `CODEX_FORCE_AUTH_JSON=1` points Harbor at `~/.codex/auth.json`, hands
-        every job on that host the operator's own subscription -- while
-        `credential_source` records `platform` or `unknown`, because nothing
-        about our bookkeeping noticed. Unsetting only what the *selected*
-        credential names closes that for BYO runs and leaves it wide open for
-        the default case, which is every user who has stored nothing.
+        **Layer 1 is fixed, not inherited-host-minus-a-denylist.** Harbor
+        resolves `${VAR}` in contributor-controlled agent/MCP, verifier, and
+        solution environment stanzas directly from this process environment.
+        A denylist protects only names somebody remembered; an allowlist makes
+        AWS, GitHub, database, SSH-agent, platform, and provider secrets absent
+        by default. Harbor then reports a missing interpolation by variable
+        name and exits before task execution, without ever receiving its value.
 
-        So `PROVIDER_ENV_SURFACE` -- the declared set of every variable any
-        credential mapping touches -- is removed wholesale before anything is
-        layered back on. After that the only way a provider variable reaches a
-        child is `extra_env` (a deliberate per-job override), the platform
-        virtual key, or the vault. That is what makes "the vault is the only
-        path a run reads a credential through" true rather than aspirational.
+        `extra_env` is the intentional selector channel persisted as `job_env`.
+        It is not merged arbitrarily: only the exact name/value pairs in the
+        shared RewardKit selector registry have reviewed consumers. The API
+        checks that surface and this last boundary repeats it so direct
+        `JobSpec` construction or a raw queue insert cannot turn PATH, loader,
+        shell, Docker, proxy, TLS, home, credential-file variables, or opaque
+        credential text into host process control. Provider variables enter
+        only through the role-scoped channels below.
 
-        The order of what follows is then the ordinary rule: the credential
-        goes last and its `unset` list runs after that, so a subscription run
-        cannot carry an API key that some earlier layer set.
+        Provider credentials are deliberately absent here. Harbor resolves
+        contributor-controlled ``[environment.env]`` and ``[verifier.env]``
+        from this process environment, so putting either role here lets a task
+        copy an agent token into its verifier or a judge token into its agent.
+        `_credential_channels` delivers them through Harbor's distinct
+        agent/verifier configuration instead.
         """
-        env = {
-            name: value
-            for name, value in os.environ.items()
-            if name not in PROVIDER_ENV_SURFACE
-        }
+        _, env = self._runtime()
+        refused = sorted(refused_job_env_selector_names(spec.extra_env))
+        if refused:
+            names = ", ".join(refused)
+            raise UnsafeJobEnvironment(
+                f"job environment contains unsupported or credential-bearing "
+                f"entries: {names}; use a reviewed selector or register "
+                "credentials in the vault"
+            )
         env.update(spec.extra_env)
-        if spec.litellm_key:
-            # Model traffic routes through the proxy under a per-run virtual
-            # key, which is what makes attribution accurate rather than
-            # estimated (SPEC 5.5).
-            env["OPENAI_API_KEY"] = spec.litellm_key
-            env["LITELLM_KEY"] = spec.litellm_key
-        if spec.credential is not None:
-            env = spec.credential.apply(env)
-            if job_dir is not None:
-                env = self._materialise_credential_files(env, job_dir)
         return env
 
-    def _materialise_credential_files(
+    def _credential_channels(
+        self, spec: JobSpec, job_dir: Path
+    ) -> tuple[RoleCredentialChannel, RoleCredentialChannel]:
+        """Return Harbor agent/verifier overrides without an ambient secret.
+
+        A platform virtual key is scoped to the run and may serve both phases.
+        A BYO role then applies only to its own phase, including its `unset`
+        requirements, so an agent subscription never reaches the verifier and
+        a judge credential never reaches the contributed agent container.
+        Unsets travel beside values in the private channel. The supervisor
+        removes those contributed task-level keys before applying this role's
+        values, so absence is real and no empty credential-shaped value enters
+        Harbor's persisted config, scrubber, or downstream consumer.
+        """
+        platform_env = (
+            {
+                "OPENAI_API_KEY": spec.litellm_key,
+                "LITELLM_KEY": spec.litellm_key,
+            }
+            if spec.litellm_key
+            else {}
+        )
+        agent_env = dict(platform_env)
+        verifier_env = dict(platform_env)
+        agent_unset: frozenset[str] = frozenset()
+        verifier_unset: frozenset[str] = frozenset()
+        if spec.credential is not None:
+            agent_env = spec.credential.apply(agent_env)
+            agent_unset = spec.credential.unset
+            agent_env = self._materialise_agent_credential_files(agent_env, job_dir)
+        if spec.judge_credential is not None:
+            verifier_env = spec.judge_credential.apply(verifier_env)
+            verifier_unset = spec.judge_credential.unset
+        return (
+            RoleCredentialChannel(env=agent_env, unset=agent_unset),
+            RoleCredentialChannel(env=verifier_env, unset=verifier_unset),
+        )
+
+    def _materialise_agent_credential_files(
         self, env: dict[str, str], job_dir: Path
     ) -> dict[str, str]:
-        """Write the credential files Harbor reads from disk rather than env.
+        """Write files required by an agent-side credential.
 
         Exactly one exists today and it is not optional: Harbor's `codex` agent
         takes its OAuth credential as a *file*, resolved from
@@ -176,15 +342,46 @@ class LocalHarborRunner:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(blob)
         composed = dict(env)
+        # The codex agent consumes the owner-only file. Do not also expose the
+        # raw or base64 bundle as agent variables when the narrower path is
+        # sufficient. The verifier receives its own role's inline material.
+        composed.pop("CODEX_AUTH_JSON", None)
+        composed.pop("CODEX_AUTH_JSON_B64", None)
         composed["CODEX_AUTH_JSON_PATH"] = str(path)
         return composed
+
+    @staticmethod
+    def _write_channel(path: Path, channel: RoleCredentialChannel) -> Path | None:
+        """Stage one owner-only role contract for the launch supervisor.
+
+        The supervisor reads and unlinks this before Harbor starts. Values and
+        deletion names do not enter argv, ambient environment, ``job.yaml``,
+        or the log.
+        """
+        if not channel:
+            return None
+        path.parent.mkdir(parents=True, exist_ok=True)
+        os.chmod(path.parent, 0o700)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+        flags |= getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(path, flags, 0o600)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(channel.to_payload(), handle)
+                handle.flush()
+                os.fsync(handle.fileno())
+        except BaseException:
+            path.unlink(missing_ok=True)
+            raise
+        return path
 
     def discard_secrets(self, job_id: UUID) -> None:
         """Destroy any credential material materialised for *job_id*.
 
-        Called by the worker when a job reaches a terminal state. Idempotent
-        and never raises: this runs on the finish path, and a job whose results
-        are in hand must not be marked failed because a file was already gone.
+        Called by the worker when a job reaches a terminal state. Idempotent,
+        but deliberately refuses while Harbor is active or its identity is
+        unknown: deleting a credential is not cleanup if an orphan still needs
+        it, and a terminal transition would permit a duplicate retry.
 
         The failure this exists to prevent is quiet accumulation. Nothing else
         removes `LocalHarborRunner`'s job directories -- `grep -rn rmtree` finds
@@ -193,19 +390,95 @@ class LocalHarborRunner:
         and the docstring above would be asserting a lifetime nobody
         implemented.
         """
+        state = self._runtime_state_sync(job_id)
+        if state is RuntimeState.ACTIVE:
+            raise UnsafeRuntimeState(f"job {job_id} runtime is active")
+        if state is RuntimeState.UNKNOWN:
+            raise UnsafeRuntimeState(f"job {job_id} runtime identity is unknown")
         secrets_dir = self.job_dir(job_id) / _SECRETS_SUBDIR
         if not secrets_dir.exists():
             return
         with contextlib.suppress(OSError):
             shutil.rmtree(secrets_dir)
 
+    def _discard_orphaned_secrets_before_submit(self, job_id: UUID) -> None:
+        """Detach stale launch material without racing a live supervisor.
+
+        The durable queue serializes claims for one job, so a second submit is
+        a retry after the previous lease was reclaimed, never a concurrent
+        launch. A hard kill can nevertheless leave the fixed-name role channel
+        files behind before the supervisor consumes them. Their ``O_EXCL``
+        creation would then turn the first real retry into another failed
+        attempt.
+
+        Refuse if the persisted supervisor is still alive. Otherwise atomically
+        rename the exact job-local secrets directory before deleting it, so new
+        channels never overlap cleanup. Stale bytes are neither opened nor
+        included in an error.
+        """
+        secrets_dir = self.job_dir(job_id) / _SECRETS_SUBDIR
+        if not secrets_dir.exists() and not secrets_dir.is_symlink():
+            return
+
+        handle = self.read_handle(job_id)
+        if (
+            handle is not None
+            and handle.status is RunStatus.RUNNING
+            and handle.external_ref is not None
+        ):
+            try:
+                supervisor_pid = int(handle.external_ref)
+            except ValueError as exc:
+                raise RuntimeError(
+                    f"job {job_id} has an unreadable live supervisor reference"
+                ) from exc
+            if _pid_alive(supervisor_pid):
+                raise RuntimeError(f"job {job_id} already has a live Harbor supervisor")
+
+        orphan = secrets_dir.with_name(f".{_SECRETS_SUBDIR}.orphan-{uuid4().hex}")
+        os.replace(secrets_dir, orphan)
+        try:
+            if orphan.is_symlink() or not orphan.is_dir():
+                orphan.unlink()
+            else:
+                shutil.rmtree(orphan)
+        except BaseException:
+            # Preserve the original name when cleanup itself fails. The next
+            # retry can make the same safe decision instead of accumulating an
+            # untracked credential directory under a quarantine name.
+            with contextlib.suppress(OSError):
+                os.replace(orphan, secrets_dir)
+            raise
+
     def _submit_sync(self, spec: JobSpec) -> RunHandle:
+        # Freeze the executable and bootstrap environment before reading any
+        # contributor-controlled job fields. Neither resolution input comes
+        # from `spec`, and later ambient PATH changes cannot alter this runner.
+        harbor_bin, _ = self._runtime()
         job_dir = self.job_dir(spec.job_id)
-        job_dir.mkdir(parents=True, exist_ok=True)
+        runtime_state_path = self._prepare_runtime_for_submit(spec.job_id)
+        self._discard_orphaned_secrets_before_submit(spec.job_id)
+        job_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        # An existing retry directory may have been created under a permissive
+        # umask by an older worker. Tighten it before job.yaml, runtime links,
+        # or role-channel material can appear beneath it.
+        os.chmod(job_dir, 0o700)
         (job_dir / _CONFIG_FILE).write_text(
             yaml.safe_dump(self._render_config(spec), sort_keys=True)
         )
         (job_dir / _EXIT_CODE_FILE).unlink(missing_ok=True)
+        try:
+            agent_env, verifier_env = self._credential_channels(spec, job_dir)
+            secrets_dir = job_dir / _SECRETS_SUBDIR
+            agent_channel = self._write_channel(
+                secrets_dir / _AGENT_CHANNEL_FILE, agent_env
+            )
+            verifier_channel = self._write_channel(
+                secrets_dir / _VERIFIER_CHANNEL_FILE, verifier_env
+            )
+        except BaseException:
+            self.discard_secrets(spec.job_id)
+            raise
 
         # `--yes` because there is nobody at this terminal. A task whose
         # `[environment.env]`, `[verifier.env]` or -- under the oracle agent --
@@ -236,34 +509,69 @@ class LocalHarborRunner:
         # `${VAR:-}` carries a default, so it is never "missing" -- which is
         # why the prompt, not the error, was the only gate here, and why
         # finding 10 in ticket 015 asks for an allowlist rather than a prompt.
-        command = (
-            f"{_shell_quote(self._harbor_bin)} run "
-            f"-c {_shell_quote(_CONFIG_FILE)} "
-            f"--env {_shell_quote(spec.environment or self._environment)} "
-            f"--yes "
-            f">> {_shell_quote(_LOG_FILE)} 2>&1; "
-            f"echo $? > {_shell_quote(_EXIT_CODE_FILE)}"
-        )
-        process = subprocess.Popen(  # noqa: S602 -- command is built from quoted parts
-            ["/bin/sh", "-c", command],
-            cwd=job_dir,
-            env=self._child_env(spec, job_dir),
-            # Own session: the job outlives the API process that started it.
-            start_new_session=True,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+        process: subprocess.Popen[bytes] | None = None
+        try:
+            command = [
+                sys.executable,
+                "-m",
+                "ge_core.harbor_process",
+                "--harbor-bin",
+                harbor_bin,
+                "--config",
+                _CONFIG_FILE,
+                "--runtime-config",
+                _RUNTIME_CONFIG_FILE,
+                "--runtime-state",
+                str(runtime_state_path),
+                "--runtime-id",
+                str(uuid4()),
+                "--log",
+                _LOG_FILE,
+                "--exit-code",
+                _EXIT_CODE_FILE,
+            ]
+            if agent_channel is not None:
+                command.extend(("--agent-channel", str(agent_channel)))
+            if verifier_channel is not None:
+                command.extend(("--verifier-channel", str(verifier_channel)))
+            process = subprocess.Popen(
+                command,
+                cwd=job_dir,
+                env=self._child_env(spec, job_dir),
+                # Own session: the job outlives the API process that started it.
+                start_new_session=True,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
 
-        handle = RunHandle(
-            job_id=spec.job_id,
-            status=RunStatus.RUNNING,
-            external_ref=str(process.pid),
-            output_dir=self._harbor_output_dir(spec.job_id),
-            started_at=datetime.now(UTC),
-        )
-        self._write_handle(handle)
-        return handle
+            handle = RunHandle(
+                job_id=spec.job_id,
+                status=RunStatus.RUNNING,
+                external_ref=str(process.pid),
+                output_dir=self._harbor_output_dir(spec.job_id),
+                started_at=datetime.now(UTC),
+            )
+            self._write_handle(handle)
+            return handle
+        except BaseException:
+            # No durable handle means the worker will retry. Do not leave a
+            # supervisor (or its Harbor child) spending in the background, and
+            # do not leave fixed-name channel files that make every retry fail.
+            if process is not None:
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.killpg(os.getpgid(process.pid), signal.SIGTERM)
+                # The trusted supervisor owns Harbor's separate process group.
+                # Its TERM path is the acknowledgement protocol: it gives the
+                # whole Harbor tree a bounded grace period, SIGKILLs survivors,
+                # reaps the leader, removes transient credential material, and
+                # durably publishes the signal exit code before exiting.  Do
+                # not put the same timeout around this wait and kill the
+                # supervisor at its deadline; that can orphan Harbor's group
+                # immediately before the supervisor performs its final KILL.
+                process.wait()
+            self.discard_secrets(spec.job_id)
+            raise
 
     async def submit(self, spec: JobSpec) -> RunHandle:
         return await asyncio.to_thread(self._submit_sync, spec)
@@ -285,21 +593,34 @@ class LocalHarborRunner:
 
     def _status_sync(self, handle: RunHandle) -> RunHandle:
         persisted = self.read_handle(handle.job_id) or handle
-        if persisted.status in (
-            RunStatus.SUCCEEDED,
-            RunStatus.FAILED,
-            RunStatus.CANCELLED,
-        ):
-            return persisted
-
         exit_code_path = self.job_dir(handle.job_id) / _EXIT_CODE_FILE
         if exit_code_path.exists():
+            # The trusted supervisor writes this only after its Harbor group
+            # has been reaped. It is stronger evidence than a supervisor PID,
+            # which may still be a zombie until its parent reaps it.
+            if persisted.status is RunStatus.CANCELLED:
+                self._retire_completed_runtime_record(handle.job_id)
+                return persisted
             code = _read_exit_code(exit_code_path)
             persisted.status = RunStatus.SUCCEEDED if code == 0 else RunStatus.FAILED
             persisted.finished_at = datetime.now(UTC)
             if code != 0:
                 persisted.error = f"harbor exited {code}; see {_LOG_FILE}"
             self._write_handle(persisted)
+            self._retire_completed_runtime_record(handle.job_id)
+            return persisted
+
+        runtime_state = self._runtime_state_sync(handle.job_id)
+        if runtime_state in (RuntimeState.ACTIVE, RuntimeState.UNKNOWN):
+            return persisted.model_copy(
+                update={"status": RunStatus.RUNNING, "finished_at": None, "error": None}
+            )
+        if persisted.status in (
+            RunStatus.SUCCEEDED,
+            RunStatus.FAILED,
+            RunStatus.CANCELLED,
+        ):
+            self._retire_completed_runtime_record(handle.job_id)
             return persisted
 
         if persisted.external_ref and _pid_alive(int(persisted.external_ref)):
@@ -313,6 +634,7 @@ class LocalHarborRunner:
         persisted.finished_at = datetime.now(UTC)
         persisted.error = "harbor process disappeared without an exit code"
         self._write_handle(persisted)
+        self._retire_completed_runtime_record(handle.job_id)
         return persisted
 
     async def status(self, handle: RunHandle) -> RunHandle:
@@ -329,6 +651,13 @@ class LocalHarborRunner:
             # be idempotent.
             with contextlib.suppress(ProcessLookupError, PermissionError, ValueError):
                 os.killpg(os.getpgid(int(persisted.external_ref)), signal.SIGTERM)
+        # The supervisor may already be gone while its separately-sessioned
+        # Harbor runtime remains. The durable record is safe to signal only
+        # after its kernel start identity matches; a stale/reused pgid is left
+        # untouched and status remains nonterminal/fail-closed.
+        signal_runtime(
+            self.job_dir(handle.job_id) / _RUNTIME_STATE_FILE, signal.SIGTERM
+        )
         persisted.status = RunStatus.CANCELLED
         persisted.finished_at = datetime.now(UTC)
         self._write_handle(persisted)
@@ -369,7 +698,3 @@ def _read_exit_code(path: Path) -> int:
         return int(text)
     except ValueError:
         return 1
-
-
-def _shell_quote(value: str) -> str:
-    return "'" + value.replace("'", "'\\''") + "'"

@@ -20,9 +20,10 @@ adding pagination to a shipped array response is a breaking change.
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, RootModel
 
 from ge_core.models.catalog import ComponentKind, McpTransport, SecurityReviewState
 from ge_core.models.credential import (
@@ -167,6 +168,52 @@ class TaskDetail(TaskRead):
     bundle_url: str | None = None
 
 
+class NoJobEnvSelectors(BaseModel):
+    """The default: no per-job selector overrides."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class ClaudeJobEnvSelectors(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    REWARDKIT_JUDGE: Literal["claude-code"]
+
+
+class CodexJobEnvSelectors(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    REWARDKIT_JUDGE: Literal["codex"]
+
+
+class CodexModelJobEnvSelectors(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    REWARDKIT_JUDGE: Literal["codex"]
+    REWARDKIT_MODEL: Literal["gpt-5.2"]
+
+
+type JobEnvSelectorVariant = (
+    NoJobEnvSelectors
+    | ClaudeJobEnvSelectors
+    | CodexModelJobEnvSelectors
+    | CodexJobEnvSelectors
+)
+
+
+class JobEnvSelectors(RootModel[JobEnvSelectorVariant]):
+    """The four complete selector objects accepted by API and runner."""
+
+    root: JobEnvSelectorVariant = Field(default_factory=NoJobEnvSelectors)
+
+    def as_mapping(self) -> dict[str, str]:
+        return self.root.model_dump(mode="json")
+
+    @classmethod
+    def from_mapping(cls, env: dict[str, str]) -> JobEnvSelectors:
+        return cls.model_validate(env)
+
+
 class GateRunRequest(BaseModel):
     """Ask for a server-side validity gate run on one task version.
 
@@ -185,7 +232,7 @@ class GateRunRequest(BaseModel):
     #: subscriptions could not gate a task at all over HTTP.
     credential_id: UUID | None = None
     judge_credential_id: UUID | None = None
-    env: dict[str, str] = Field(default_factory=dict)
+    env: JobEnvSelectors = Field(default_factory=JobEnvSelectors)
 
 
 class GateRunRead(BaseModel):
@@ -200,6 +247,7 @@ class GateRunRead(BaseModel):
     kind: str
     status: str
     estimated_usd: float | None = None
+    env: JobEnvSelectors = Field(default_factory=JobEnvSelectors)
 
 
 class JobSubmitRequest(BaseModel):
@@ -239,10 +287,9 @@ class JobSubmitRequest(BaseModel):
     #: `Missing credentials` failure, which is why it is a first-class field
     #: rather than something to discover.
     judge_credential_id: UUID | None = None
-    #: Non-secret per-job environment, for selectors like `REWARDKIT_JUDGE`.
-    #: A credential variable here is refused by the database and by the
-    #: service -- credentials belong in the vault.
-    env: dict[str, str] = Field(default_factory=dict)
+    #: Reviewed per-job selectors. Only exact shared-registry name/value pairs
+    #: are accepted; credentials and arbitrary strings belong elsewhere.
+    env: JobEnvSelectors = Field(default_factory=JobEnvSelectors)
 
 
 class JobSubmissionRead(BaseModel):
@@ -253,6 +300,12 @@ class JobSubmissionRead(BaseModel):
     status: str
     estimated_usd: float | None = None
     submitted_by: str | None = None
+    env: JobEnvSelectors = Field(default_factory=JobEnvSelectors)
+    #: Historical/raw-insert rows may predate the exact selector registry.
+    #: Values remain hidden because this channel may have been abused to store
+    #: credentials; names and count are enough to repair or re-submit the job.
+    refused_env_names: list[str] = Field(default_factory=list)
+    refused_env_count: int = Field(default=0, ge=0)
     #: Populated once the worker has launched Harbor: a pid locally, a GKE job
     #: name in cloud. Its presence is what distinguishes "queued" from
     #: "running somewhere we can find again".

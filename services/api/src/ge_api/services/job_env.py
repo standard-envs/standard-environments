@@ -1,4 +1,4 @@
-"""Non-secret per-job environment (ticket 101).
+"""The two reviewed per-job environment selectors (tickets 101 and 022).
 
 Its own module for a boring but load-bearing reason: `jobs.py` already imports
 from `gate.py`, so the rule cannot live in either without a cycle -- and it has
@@ -11,24 +11,19 @@ channel for it at all: the runner's `extra_env` existed and nothing populated
 it from the queue, so a job could carry a judge credential and still not say
 what to use it for.
 
-**What it must never become.** A place to put a credential.
+**What it must never become.** A general task environment or a place to put a
+credential. A value inherited by the host-side Harbor process can control its
+executable search, dynamic loader, shell, Docker daemon, proxy, trust store, or
+credential-file lookup. That cannot be secured with a list of names somebody
+remembered. The shared registry therefore accepts only reviewed name/value
+pairs for `REWARDKIT_JUDGE` and `REWARDKIT_MODEL`; the runner repeats it at the
+final process boundary so a raw INSERT cannot become host process control.
 
-Two checks, because the first one alone was a hole with a lock on the door.
-The *name* check refuses `ANTHROPIC_API_KEY` and its eleven siblings, and the
-database refuses the same list with a CHECK constraint so a raw INSERT cannot
-bypass it. But `{"MY_JUDGE_TOKEN": "<a whole auth.json>"}` passes both while
-storing plaintext in `job_env.value`, where it survives in `pg_dump`, in a
-replica, and in anything that read the queue for debugging -- which is verbatim
-the argument `JobSubmission.credentials` uses to justify storing an id.
-
-So the *value* is checked too, by shape: `ge_core.scrubber`'s provider patterns
-are precise enough to catch a real token or an OAuth blob's JWTs and loose
-enough to pass every selector anyone would legitimately set. `REWARDKIT_JUDGE`,
-`openai/gpt-5-mini`, and a log level all sail through; `sk-ant-...` and an
-`auth.json` do not. The value check cannot be a database CHECK -- Postgres has
-no access to our pattern set -- so it is the one half that lives only in the
-application, and it is the half that would otherwise be trivially bypassed by
-renaming a variable.
+Values are exact too. Shape detection cannot identify an opaque secret, so an
+arbitrary string under an allowed name is still a plaintext side channel. The
+shared registry freezes the pinned RewardKit agents and the one model proven by
+the real transport seam. A future general task/container environment requires
+a separate transport that is not inherited by the Harbor bootstrap process.
 """
 
 from __future__ import annotations
@@ -36,14 +31,18 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from ge_api.db.tables import JobEnv
-from ge_core.models.credential import PROVIDER_ENV_SURFACE
-from ge_core.scrubber import credential_shape_in
+from ge_core.models.job_env import (
+    JOB_ENV_SELECTOR_NAMES,
+    JOB_ENV_SELECTOR_VALUES,
+    is_approved_job_env_selector,
+    refused_job_env_selector_names,
+)
 
 __all__ = ["JobEnvRefused", "build_job_env"]
 
 
 class JobEnvRefused(ValueError):
-    """A job environment entry that is a credential in disguise.
+    """A job environment entry outside the reviewed selector surface.
 
     A `ValueError` rather than a submission-specific type so both queueing
     verbs can wrap it in their own refusal -- `JobSubmissionRefused` and
@@ -53,7 +52,7 @@ class JobEnvRefused(ValueError):
 
 
 def build_job_env(env: Mapping[str, str] | None) -> list[JobEnv]:
-    """Validate *env* and return the rows for it, refusing anything credential-shaped.
+    """Validate *env* and return rows for the two reviewed selectors.
 
     Returns rows rather than adding them, so a caller can hand them to
     `JobSubmission(env=...)` before the insert. That matters more than it
@@ -62,22 +61,31 @@ def build_job_env(env: Mapping[str, str] | None) -> list[JobEnv]:
     asyncio -- so "validate, then construct" is the shape that is both correct
     and one round trip instead of three.
     """
+    selector_env = env or {}
+    refused = refused_job_env_selector_names(selector_env)
+    if refused and all(
+        is_approved_job_env_selector(name, value)
+        for name, value in selector_env.items()
+    ):
+        names = ", ".join(sorted(refused))
+        raise JobEnvRefused(
+            "job environment contains an unsupported selector combination: "
+            f"{names}; REWARDKIT_MODEL requires REWARDKIT_JUDGE=codex"
+        )
+
     rows: list[JobEnv] = []
-    for name, value in (env or {}).items():
-        if name in PROVIDER_ENV_SURFACE:
+    for name, value in selector_env.items():
+        if name not in JOB_ENV_SELECTOR_NAMES:
             raise JobEnvRefused(
-                f"{name} is a credential variable and cannot be set through the "
-                "job environment; register it in the vault instead"
+                f"{name} is not a supported non-secret job selector; allowed "
+                f"selectors: {', '.join(sorted(JOB_ENV_SELECTOR_NAMES))}; "
+                "if it is a credential, register it in the vault instead"
             )
-        shape = credential_shape_in(value)
-        if shape is not None:
-            # The name says selector and the value says token. Refused by shape
-            # rather than by name, because renaming the variable is the whole
-            # bypass. The offending value is deliberately not echoed.
+        if not is_approved_job_env_selector(name, value):
+            approved = ", ".join(sorted(JOB_ENV_SELECTOR_VALUES[name]))
             raise JobEnvRefused(
-                f"the value of {name} looks like a credential ({shape}) and "
-                "cannot be set through the job environment; register it in the "
-                "vault instead"
+                f"the value of {name} is not an approved selector; approved "
+                f"values: {approved}; credentials belong in the vault"
             )
         rows.append(JobEnv(name=name, value=value))
     return rows

@@ -71,6 +71,17 @@ def test_factory_builds_the_local_adapters(local_settings: Settings) -> None:
     assert isinstance(services.meter, NoopCostMeter)
 
 
+def test_factory_does_not_require_optional_harbor_at_startup(tmp_path: Path) -> None:
+    settings = Settings(
+        data_dir=tmp_path,
+        runner={"harbor_bin": str(tmp_path / "not-installed" / "harbor")},
+    )
+
+    services = build_services(settings)
+
+    assert isinstance(services.runner, LocalHarborRunner)
+
+
 def test_every_adapter_satisfies_its_port(local_settings: Settings) -> None:
     services = build_services(local_settings)
 

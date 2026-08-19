@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -53,10 +54,14 @@ from ge_api.services.gate import (
 )
 from ge_api.services.jobs import prepare_task_job
 from ge_core.adapters.factory import Services
-from ge_core.models.credential import CredentialRole, credential_source_for
+from ge_core.models.credential import (
+    CredentialMaterial,
+    CredentialRole,
+    credential_source_for,
+)
 from ge_core.models.market import CredentialSource
 from ge_core.ports.meter import enforce_ceiling
-from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
+from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
 from ge_core.scrubber import Scrubber
 from ge_core.scrubber import scrub as shape_scrub
 from ge_worker import store
@@ -64,6 +69,8 @@ from ge_worker.ingest import IngestSummary, ingest_job_result
 from ge_worker.settings import WorkerSettings
 
 logger = logging.getLogger(__name__)
+
+_RUNNER_UNAVAILABLE_WARNING_INTERVAL_SECONDS = 60.0
 
 
 @dataclass(slots=True)
@@ -88,6 +95,7 @@ class JobService:
         self._sessionmaker = sessionmaker
         self._services = services
         self._settings = settings
+        self._last_runner_unavailable_warning_at: float | None = None
 
     # -- submit ----------------------------------------------------------
 
@@ -133,6 +141,31 @@ class JobService:
         else can fail. That ordering is the durability guarantee: a crash one
         instruction later leaves a job we can still find.
         """
+        ensure_ready = getattr(self._services.runner, "ensure_ready", None)
+        if ensure_ready is not None:
+            try:
+                await ensure_ready()
+            except OSError as exc:
+                # Runtime availability is a worker property, not a job failure.
+                # Claiming before this check would consume attempts across the
+                # entire durable queue during an installation or rollout gap.
+                now = time.monotonic()
+                last_warning = self._last_runner_unavailable_warning_at
+                if (
+                    last_warning is None
+                    or now - last_warning
+                    >= _RUNNER_UNAVAILABLE_WARNING_INTERVAL_SECONDS
+                ):
+                    logger.warning(
+                        "runner unavailable; leaving queue untouched: %s", exc
+                    )
+                    self._last_runner_unavailable_warning_at = now
+                return None
+            else:
+                # A later outage deserves an immediate first warning rather
+                # than inheriting the previous outage's suppression window.
+                self._last_runner_unavailable_warning_at = None
+
         job = await store.claim(
             session,
             kinds=self._settings.kinds,
@@ -190,15 +223,14 @@ class JobService:
             )
             return job
 
-        credential = None
+        credentials: dict[CredentialRole, CredentialMaterial] = {}
         if bindings and job.submitted_by is not None:
             try:
-                # Every role, composed into one environment. A trial needs two:
-                # the agent drives the harness and the verifier's judge
-                # authenticates separately (R24). Resolved *here*, one step
-                # before the subprocess -- not at enqueue, where the plaintext
-                # would sit in a row for as long as the job waited.
-                credential = await resolve_job_credentials(
+                # Resolve each role separately: the agent drives the harness
+                # and the verifier's judge authenticates independently (R24).
+                # Resolved *here*, one step before the subprocess -- not at
+                # enqueue, where plaintext would sit in a row while queued.
+                credentials = await resolve_job_credentials(
                     session,
                     self._services.secrets,
                     bindings=bindings,
@@ -211,9 +243,8 @@ class JobService:
                 CredentialRolesConflict,
             ) as exc:
                 # A nack rather than a crash, and the message is the reason:
-                # "expired", "revoked", "no verified mapping", "these two
-                # cannot run together" are four different things a contributor
-                # fixes four different ways.
+                # "expired", "revoked", and "no verified mapping" are
+                # different things a contributor fixes in different ways.
                 logger.warning("credential unusable for job %s: %s", job.job_id, exc)
                 await self._nack(session, job, error=f"credential unusable: {exc}")
                 return job
@@ -224,10 +255,12 @@ class JobService:
             environment=job.environment,
             submitted_by=job.submitted_by,
             litellm_key=job.litellm_key,
-            # Non-secret selectors like `REWARDKIT_JUDGE`. The database refuses
-            # a credential name here, so this channel cannot smuggle one.
+            # Non-secret selectors like `REWARDKIT_JUDGE`. Submission validates
+            # exact registered pairs, and the runner repeats the check at the
+            # process boundary so even a raw insert cannot smuggle a credential.
             extra_env={row.name: row.value for row in job.env},
-            credential=credential,
+            credential=credentials.get(CredentialRole.AGENT),
+            judge_credential=credentials.get(CredentialRole.JUDGE),
         )
         try:
             handle = await self._services.runner.submit(spec)
@@ -267,16 +300,22 @@ class JobService:
         still has a launch left.
         """
         terminal = job.attempts + 1 >= job.max_attempts
+        if terminal and not self._discard_run_secrets(job):
+            job.last_error = (
+                f"{error}; runtime cleanup deferred: shutdown is not proven"
+            )
+            await store.heartbeat(
+                session, job, lease_seconds=self._settings.lease_seconds
+            )
+            return
         await store.nack(
             session,
             job,
             error=error,
             retry_in_seconds=self._settings.retry_backoff_seconds,
         )
-        if terminal:
-            self._discard_run_secrets(job)
 
-    def _discard_run_secrets(self, job: JobSubmission) -> None:
+    def _discard_run_secrets(self, job: JobSubmission) -> bool:
         """Destroy credential material this job's runner wrote to disk.
 
         Guarded by `hasattr` rather than by an isinstance check: `discard_secrets`
@@ -288,11 +327,29 @@ class JobService:
         """
         discard = getattr(self._services.runner, "discard_secrets", None)
         if discard is None:
-            return
+            return True
         try:
             discard(job.job_id)
         except Exception:  # noqa: BLE001 -- cleanup must not fail a finished job
             logger.warning("could not discard run secrets for %s", job.job_id)
+            return False
+        return True
+
+    async def _runtime_may_be_live(self, job: JobSubmission) -> bool:
+        """Fail closed when a durable local runtime is active or unprovable."""
+        probe = getattr(self._services.runner, "runtime_state", None)
+        if probe is None:
+            return False
+        try:
+            state = await probe(job.job_id)
+        except Exception:  # noqa: BLE001 -- inability to prove stopped is live
+            logger.warning("could not prove runtime shutdown for %s", job.job_id)
+            return True
+        if state == RuntimeState.INACTIVE:
+            return False
+        if state not in (RuntimeState.ACTIVE, RuntimeState.UNKNOWN):
+            logger.warning("runner returned unknown runtime state for %s", job.job_id)
+        return True
 
     async def _credential_provenance(
         self, session: AsyncSession, job: JobSubmission
@@ -388,10 +445,18 @@ class JobService:
 
         # Terminal, whichever way it went: the credential material we wrote for
         # Harbor has no further reader. Destroying it here is what makes
-        # `_materialise_credential_files`' claimed lifetime real -- nothing else
+        # `_materialise_agent_credential_files`' claimed lifetime real -- nothing else
         # removes a runner job directory, so without this every codex run would
         # leave a live OAuth bundle on disk forever.
-        self._discard_run_secrets(job)
+        if not self._discard_run_secrets(job):
+            await store.heartbeat(
+                session, job, lease_seconds=self._settings.lease_seconds
+            )
+            return PollOutcome(
+                job_id=job.job_id,
+                status=RunStatus.RUNNING,
+                error="runtime cleanup deferred; shutdown is not proven",
+            )
 
         if current.status is RunStatus.CANCELLED:
             await store.ack(session, job, status=RunStatus.CANCELLED)
@@ -523,8 +588,19 @@ class JobService:
             # bundle on disk permanently -- the same accumulation `poll` closes
             # on the ordinary path.
             for job in await store.expiring_leases(session):
-                if job.attempts >= job.max_attempts:
-                    self._discard_run_secrets(job)
+                if await self._runtime_may_be_live(job):
+                    await store.heartbeat(
+                        session, job, lease_seconds=self._settings.lease_seconds
+                    )
+                    touched += 1
+                    continue
+                if job.attempts >= job.max_attempts and not self._discard_run_secrets(
+                    job
+                ):
+                    await store.heartbeat(
+                        session, job, lease_seconds=self._settings.lease_seconds
+                    )
+                    touched += 1
             touched += await store.reclaim_expired(session)
 
             for _ in range(self._settings.max_launches_per_tick):

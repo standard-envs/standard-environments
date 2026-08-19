@@ -37,31 +37,30 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from ge_api.db.base import Base, Timestamp, created_at, pg_enum
-from ge_core.models.credential import PROVIDER_ENV_SURFACE, CredentialRole
+from ge_core.models.credential import CredentialRole
 from ge_core.ports.runner import RunStatus
 
 
 class JobEnv(Base):
-    """One non-secret environment variable for one job (ticket 101).
+    """One reviewed environment selector for one job (tickets 101 and 022).
 
     `REWARDKIT_JUDGE=codex` selects *which* judge runs -- a selector, not a
     secret -- and there was no per-job channel for it at all: the runner's
     `extra_env` existed and nothing populated it from the queue, so a job could
     carry a judge credential and still not say what to use it for.
 
-    **The CHECK constraint is the point.** Refusing every name in
-    `PROVIDER_ENV_SURFACE` at the database means a raw INSERT that bypasses the
-    application still cannot put a credential here. Application-level
-    validation would have been a promise; this is a property.
+    The database CHECK admits only the shared registry's exact selector
+    name/value pairs.  A deferred database trigger separately validates the
+    complete mapping (``REWARDKIT_MODEL`` requires the Codex judge), while the
+    application and runner repeat both rules before process launch.
     """
 
     __tablename__ = "job_env"
     __table_args__ = (
         sa.CheckConstraint(
-            "name NOT IN ("
-            + ", ".join(f"'{name}'" for name in sorted(PROVIDER_ENV_SURFACE))
-            + ")",
-            name="not_a_credential",
+            "(name = 'REWARDKIT_JUDGE' AND value IN ('claude-code', 'codex')) "
+            "OR (name = 'REWARDKIT_MODEL' AND value = 'gpt-5.2')",
+            name="exact_selector",
         ),
     )
 
@@ -183,7 +182,7 @@ class JobSubmission(Base):
     estimated_usd: Mapped[float | None] = mapped_column(sa.Float)
     #: The per-run virtual key model traffic was routed through (D10).
     litellm_key: Mapped[str | None] = mapped_column(sa.Text)
-    #: Non-secret per-job environment (ticket 101).
+    #: Reviewed per-job environment selectors (tickets 101 and 022).
     #:
     #: Rows rather than a jsonb column, and the rule caught the first draft:
     #: `world_settings` was a jsonb god-object that arrived one convenient

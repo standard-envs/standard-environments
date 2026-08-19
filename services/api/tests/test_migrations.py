@@ -15,6 +15,12 @@ that will be deployed.
 
 from __future__ import annotations
 
+import time
+from concurrent.futures import ThreadPoolExecutor
+from queue import Queue
+from uuid import uuid4
+
+import pytest
 import sqlalchemy as sa
 from alembic import command
 from alembic.config import Config
@@ -72,6 +78,308 @@ def test_schema_matches_models(migrated_database: str) -> None:
     which is precisely the failure this test exists to catch.
     """
     command.check(_alembic_config(migrated_database))
+
+
+def test_job_env_security_sweep_and_database_policy(migrated_database: str) -> None:
+    """Historical plaintext is removed and cannot be reintroduced by raw SQL.
+
+    This deliberately seeds the schema *before* the remediation migration.  The
+    old name-only CHECK admitted arbitrary values under innocent names and also
+    admitted incomplete RewardKit selector combinations.  The migration must
+    preserve every complete reviewed mapping, delete every unsafe mapping as a
+    unit, and fail queued work without ever copying a value into diagnostics.
+    """
+    config = _alembic_config(migrated_database)
+    sync_url = migrated_database.replace("+asyncpg", "+psycopg")
+    parent_revision = "101b2c3d4e5f"
+    engine = sa.create_engine(sync_url)
+
+    valid = {
+        "empty": {},
+        "claude": {"REWARDKIT_JUDGE": "claude-code"},
+        "codex": {"REWARDKIT_JUDGE": "codex"},
+        "codex_model": {
+            "REWARDKIT_JUDGE": "codex",
+            "REWARDKIT_MODEL": "gpt-5.2",
+        },
+    }
+    unsafe = {
+        "opaque": {"LEGACY_SELECTOR": "plaintext-must-disappear"},
+        "bad_value": {"REWARDKIT_JUDGE": "plaintext-under-approved-name"},
+        "model_only": {"REWARDKIT_MODEL": "gpt-5.2"},
+        "wrong_pair": {
+            "REWARDKIT_JUDGE": "claude-code",
+            "REWARDKIT_MODEL": "gpt-5.2",
+        },
+        # The whole mapping must go.  Keeping the reviewed row would silently
+        # turn a refused historical request into a different valid request.
+        "mixed": {
+            "REWARDKIT_JUDGE": "codex",
+            "MY_TOKEN": "another-plaintext-value",
+        },
+    }
+    ids = {name: uuid4() for name in (*valid, *unsafe, "running_unsafe")}
+
+    try:
+        command.downgrade(config, parent_revision)
+        with engine.begin() as connection:
+            for name, job_id in ids.items():
+                status = "running" if name == "running_unsafe" else "pending"
+                connection.execute(
+                    sa.text(
+                        "INSERT INTO job_submissions "
+                        "(job_id, status, harbor_job_config, last_error) "
+                        "VALUES (:job_id, CAST(:status AS run_status), '{}'::jsonb, "
+                        ":last_error)"
+                    ),
+                    {
+                        "job_id": job_id,
+                        "status": status,
+                        "last_error": "existing-running-diagnostic"
+                        if status == "running"
+                        else None,
+                    },
+                )
+            mappings = {
+                **valid,
+                **unsafe,
+                "running_unsafe": {"ORPHANED_ENV": "running-plaintext-value"},
+            }
+            for name, mapping in mappings.items():
+                for selector_name, value in mapping.items():
+                    connection.execute(
+                        sa.text(
+                            "INSERT INTO job_env (job_id, name, value) "
+                            "VALUES (:job_id, :name, :value)"
+                        ),
+                        {"job_id": ids[name], "name": selector_name, "value": value},
+                    )
+
+        command.upgrade(config, "head")
+
+        with engine.connect() as connection:
+            for name, mapping in valid.items():
+                rows = connection.execute(
+                    sa.text(
+                        "SELECT name, value FROM job_env WHERE job_id = :job_id "
+                        "ORDER BY name"
+                    ),
+                    {"job_id": ids[name]},
+                ).all()
+                assert rows == sorted(mapping.items())
+                job = connection.execute(
+                    sa.text(
+                        "SELECT status::text, last_error, finished_at FROM "
+                        "job_submissions WHERE job_id = :job_id"
+                    ),
+                    {"job_id": ids[name]},
+                ).one()
+                assert job == ("pending", None, None)
+
+            for name, mapping in unsafe.items():
+                assert (
+                    connection.scalar(
+                        sa.text("SELECT count(*) FROM job_env WHERE job_id = :job_id"),
+                        {"job_id": ids[name]},
+                    )
+                    == 0
+                )
+                status, diagnostic, finished_at = connection.execute(
+                    sa.text(
+                        "SELECT status::text, last_error, finished_at FROM "
+                        "job_submissions WHERE job_id = :job_id"
+                    ),
+                    {"job_id": ids[name]},
+                ).one()
+                assert status == "failed"
+                assert finished_at is not None
+                assert diagnostic == (
+                    "unsupported historical job environment removed; "
+                    f"selector row count: {len(mapping)}; selector name(s): "
+                    + ", ".join(sorted(mapping))
+                )
+                for value in mapping.values():
+                    assert value not in diagnostic
+
+            assert (
+                connection.scalar(
+                    sa.text("SELECT count(*) FROM job_env WHERE job_id = :job_id"),
+                    {"job_id": ids["running_unsafe"]},
+                )
+                == 0
+            )
+            running = connection.execute(
+                sa.text(
+                    "SELECT status::text, last_error, finished_at FROM "
+                    "job_submissions WHERE job_id = :job_id"
+                ),
+                {"job_id": ids["running_unsafe"]},
+            ).one()
+            assert running == ("running", "existing-running-diagnostic", None)
+
+        # The exact row policy rejects both unknown names and opaque values
+        # smuggled under a reviewed name.
+        for selector_name, value in (
+            ("MY_TOKEN", "opaque"),
+            ("REWARDKIT_JUDGE", "not-a-reviewed-judge"),
+            ("REWARDKIT_MODEL", "not-a-reviewed-model"),
+        ):
+            with pytest.raises(sa.exc.IntegrityError), engine.begin() as connection:
+                connection.execute(
+                    sa.text(
+                        "INSERT INTO job_env (job_id, name, value) "
+                        "VALUES (:job_id, :name, :value)"
+                    ),
+                    {
+                        "job_id": ids["empty"],
+                        "name": selector_name,
+                        "value": value,
+                    },
+                )
+
+        # Row-level validation is insufficient: the model selector is reviewed
+        # only with the Codex judge.  The deferred database constraint validates
+        # the complete mapping at commit while allowing either insertion order.
+        with pytest.raises(sa.exc.IntegrityError), engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "INSERT INTO job_env (job_id, name, value) "
+                    "VALUES (:job_id, 'REWARDKIT_MODEL', 'gpt-5.2')"
+                ),
+                {"job_id": ids["empty"]},
+            )
+
+        with pytest.raises(sa.exc.IntegrityError), engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "INSERT INTO job_env (job_id, name, value) "
+                    "VALUES (:job_id, 'REWARDKIT_MODEL', 'gpt-5.2')"
+                ),
+                {"job_id": ids["claude"]},
+            )
+
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "INSERT INTO job_env (job_id, name, value) VALUES "
+                    "(:job_id, 'REWARDKIT_MODEL', 'gpt-5.2'), "
+                    "(:job_id, 'REWARDKIT_JUDGE', 'codex')"
+                ),
+                {"job_id": ids["empty"]},
+            )
+    finally:
+        # A failed assertion must not strand the session database behind head.
+        command.upgrade(config, "head")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("DELETE FROM job_submissions WHERE job_id = :job_id"),
+                [{"job_id": job_id} for job_id in ids.values()],
+            )
+        engine.dispose()
+
+
+def test_job_env_mapping_policy_serializes_concurrent_changes(
+    migrated_database: str,
+) -> None:
+    """Concurrent valid-looking row changes cannot write-skew the mapping."""
+    sync_url = migrated_database.replace("+asyncpg", "+psycopg")
+    engine = sa.create_engine(sync_url)
+    job_id = uuid4()
+    blocker = engine.connect()
+    blocker_transaction = None
+
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "INSERT INTO job_submissions "
+                    "(job_id, status, harbor_job_config) "
+                    "VALUES (:job_id, 'pending'::run_status, '{}'::jsonb)"
+                ),
+                {"job_id": job_id},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO job_env (job_id, name, value) "
+                    "VALUES (:job_id, 'REWARDKIT_JUDGE', 'codex')"
+                ),
+                {"job_id": job_id},
+            )
+
+        blocker_transaction = blocker.begin()
+        blocker.execute(
+            sa.text(
+                "INSERT INTO job_env (job_id, name, value) "
+                "VALUES (:job_id, 'REWARDKIT_MODEL', 'gpt-5.2')"
+            ),
+            {"job_id": job_id},
+        )
+
+        competing_pid: Queue[int] = Queue()
+
+        def delete_judge() -> None:
+            with engine.connect() as connection:
+                transaction = connection.begin()
+                competing_pid.put(connection.scalar(sa.text("SELECT pg_backend_pid()")))
+                try:
+                    connection.execute(
+                        sa.text(
+                            "DELETE FROM job_env "
+                            "WHERE job_id = :job_id "
+                            "AND name = 'REWARDKIT_JUDGE'"
+                        ),
+                        {"job_id": job_id},
+                    )
+                    transaction.commit()
+                except BaseException:
+                    transaction.rollback()
+                    raise
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(delete_judge)
+            pid = competing_pid.get(timeout=2)
+            deadline = time.monotonic() + 2
+            wait_event_type = None
+            while time.monotonic() < deadline:
+                with engine.connect() as observer:
+                    wait_event_type = observer.scalar(
+                        sa.text(
+                            "SELECT wait_event_type FROM pg_stat_activity "
+                            "WHERE pid = :pid"
+                        ),
+                        {"pid": pid},
+                    )
+                if wait_event_type == "Lock":
+                    break
+                time.sleep(0.01)
+            assert wait_event_type == "Lock"
+
+            blocker_transaction.commit()
+            blocker_transaction = None
+            with pytest.raises(sa.exc.IntegrityError):
+                future.result(timeout=2)
+
+        with engine.connect() as connection:
+            assert connection.execute(
+                sa.text(
+                    "SELECT name, value FROM job_env WHERE job_id = :job_id "
+                    "ORDER BY name"
+                ),
+                {"job_id": job_id},
+            ).all() == [
+                ("REWARDKIT_JUDGE", "codex"),
+                ("REWARDKIT_MODEL", "gpt-5.2"),
+            ]
+    finally:
+        if blocker_transaction is not None:
+            blocker_transaction.rollback()
+        blocker.close()
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("DELETE FROM job_submissions WHERE job_id = :job_id"),
+                {"job_id": job_id},
+            )
+        engine.dispose()
 
 
 async def test_expected_tables_exist(session) -> None:
