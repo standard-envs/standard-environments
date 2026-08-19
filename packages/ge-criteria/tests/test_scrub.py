@@ -118,6 +118,8 @@ def test_redaction_file_rejects_path_swap_after_open_without_leaking_values(
 def test_redaction_file_reads_validated_descriptor_without_reopening_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    for key in scrub_module._PROVIDER_VALUE_KEYS:
+        monkeypatch.delenv(key, raising=False)
     secret = "descriptor-redaction-value-663301"
     source = tmp_path / "redactions.json"
     source.write_text(json.dumps([secret]))
