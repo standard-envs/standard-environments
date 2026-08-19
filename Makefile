@@ -27,7 +27,7 @@ install-hooks:
 			exit 1; \
 		}
 	git config core.hooksPath .githooks
-	@echo "installed .githooks/pre-push (runs make check before every push)"
+	@echo "installed .githooks/pre-push (runs make contracts check before every push)"
 
 test: test-py test-web test-e2e
 
