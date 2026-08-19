@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 import json
+import os
 from importlib.resources import files
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from ge_core.scrubber import scrub as platform_scrub
 from ge_core.scrubber import scrub_keyed_value
+from ge_criteria import _scrub as scrub_module
 from ge_criteria._scrub import load_redaction_values, scrub_text, scrub_value
 
 
@@ -67,6 +71,120 @@ def test_redaction_file_must_be_private_and_credential_shaped(tmp_path) -> None:
     source.write_text(json.dumps(["1"]))
     with pytest.raises(ValueError, match="credential-shaped"):
         load_redaction_values(source)
+
+
+def test_redaction_file_rejects_symlink_without_leaking_value(tmp_path) -> None:
+    secret = "symlinked-redaction-value-884412"
+    target = tmp_path / "target.json"
+    target.write_text(json.dumps([secret]))
+    target.chmod(0o600)
+    source = tmp_path / "redactions.json"
+    source.symlink_to(target)
+
+    with pytest.raises(ValueError, match="readable regular file") as error:
+        load_redaction_values(source)
+
+    assert secret not in str(error.value)
+
+
+def test_redaction_file_rejects_path_swap_after_open_without_leaking_values(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    opened_secret = "opened-redaction-value-884412"
+    replacement_secret = "replacement-redaction-value-775523"
+    source = tmp_path / "redactions.json"
+    source.write_text(json.dumps([opened_secret]))
+    source.chmod(0o600)
+    replacement = tmp_path / "replacement.json"
+    replacement.write_text(json.dumps([replacement_secret]))
+    replacement.chmod(0o600)
+    real_open = os.open
+
+    def open_then_replace(path, flags):
+        descriptor = real_open(path, flags)
+        replacement.replace(source)
+        return descriptor
+
+    monkeypatch.setattr(scrub_module.os, "open", open_then_replace)
+
+    with pytest.raises(ValueError, match="changed while opening") as error:
+        load_redaction_values(source)
+
+    message = str(error.value)
+    assert opened_secret not in message
+    assert replacement_secret not in message
+
+
+def test_redaction_file_reads_validated_descriptor_without_reopening_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    secret = "descriptor-redaction-value-663301"
+    source = tmp_path / "redactions.json"
+    source.write_text(json.dumps([secret]))
+    source.chmod(0o600)
+    original_read_text = Path.read_text
+
+    def reject_path_reopen(path: Path, *args, **kwargs):
+        if path == source:
+            raise AssertionError("validated redaction path was reopened")
+        return original_read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", reject_path_reopen)
+
+    assert load_redaction_values(source) == (secret,)
+
+
+def test_redaction_file_rejects_oversize_payload_without_leaking_value(
+    tmp_path,
+) -> None:
+    secret_prefix = "oversize-redaction-value-884412"
+    source = tmp_path / "redactions.json"
+    source.write_text(json.dumps([secret_prefix + ("x" * 1024 * 1024)]))
+    source.chmod(0o600)
+
+    with pytest.raises(ValueError, match="too large") as error:
+        load_redaction_values(source)
+
+    assert secret_prefix not in str(error.value)
+
+
+def test_redaction_file_rejects_foreign_owner_without_leaking_value(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    secret = "foreign-owner-redaction-value-552190"
+    source = tmp_path / "redactions.json"
+    source.write_text(json.dumps([secret]))
+    source.chmod(0o600)
+    real_fstat = os.fstat
+
+    def foreign_owner(descriptor: int) -> SimpleNamespace:
+        metadata = real_fstat(descriptor)
+        return SimpleNamespace(
+            st_mode=metadata.st_mode,
+            st_uid=os.getuid() + 1,
+            st_size=metadata.st_size,
+            st_dev=metadata.st_dev,
+            st_ino=metadata.st_ino,
+        )
+
+    monkeypatch.setattr(scrub_module.os, "fstat", foreign_owner)
+
+    with pytest.raises(PermissionError, match="current user") as error:
+        load_redaction_values(source)
+
+    assert secret not in str(error.value)
+
+
+def test_redaction_file_invalid_json_error_does_not_echo_value(tmp_path: Path) -> None:
+    secret = "malformed-redaction-value-441089"
+    source = tmp_path / "redactions.json"
+    source.write_text(f'["{secret}"')
+    source.chmod(0o600)
+
+    with pytest.raises(ValueError, match="not valid JSON") as error:
+        load_redaction_values(source)
+
+    assert secret not in str(error.value)
 
 
 def test_only_safe_provider_environment_values_become_exact_redactions(

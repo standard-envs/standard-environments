@@ -24,6 +24,7 @@ from ge_core.scrubber import Scrubber, is_sensitive_key, scrub, scrub_keyed_valu
 REDACTION_FILE_ENV = "GE_REWARDKIT_REDACTION_FILE"
 MIN_CREDENTIAL_LENGTH = 8
 MIN_DISTINCT_CHARACTERS = 5
+_MAX_REDACTION_FILE_BYTES = 1024 * 1024
 _PROVIDER_VALUE_KEYS = (
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
@@ -80,6 +81,56 @@ def scrub_value(
     return walk(value, key)
 
 
+def _read_redaction_payload(source: Path) -> Any:
+    """Read one bounded owner-private file through its validated descriptor."""
+    descriptor = -1
+    try:
+        no_follow = getattr(os, "O_NOFOLLOW", None)
+        if no_follow is None:
+            raise ValueError("verifier redaction source cannot be opened safely")
+        flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | no_follow
+        try:
+            descriptor = os.open(source, flags)
+        except OSError as exc:
+            raise ValueError(
+                "verifier redaction source must be a readable regular file"
+            ) from exc
+
+        metadata = os.fstat(descriptor)
+        if not stat.S_ISREG(metadata.st_mode):
+            raise ValueError(
+                "verifier redaction source must be a readable regular file"
+            )
+        if metadata.st_uid != os.getuid():
+            raise PermissionError(
+                "verifier redaction source must be owned by the current user"
+            )
+        if stat.S_IMODE(metadata.st_mode) != 0o600:
+            raise PermissionError("verifier redaction source must have mode 0600")
+        if metadata.st_size > _MAX_REDACTION_FILE_BYTES:
+            raise ValueError("verifier redaction source is too large")
+
+        try:
+            current = source.lstat()
+        except OSError as exc:
+            raise ValueError("verifier redaction source changed while opening") from exc
+        if (current.st_dev, current.st_ino) != (metadata.st_dev, metadata.st_ino):
+            raise ValueError("verifier redaction source changed while opening")
+
+        with os.fdopen(descriptor, "rb") as stream:
+            descriptor = -1
+            encoded = stream.read(_MAX_REDACTION_FILE_BYTES + 1)
+        if len(encoded) > _MAX_REDACTION_FILE_BYTES:
+            raise ValueError("verifier redaction source is too large")
+        try:
+            return json.loads(encoded)
+        except (UnicodeError, json.JSONDecodeError) as exc:
+            raise ValueError("verifier redaction source is not valid JSON") from exc
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
+
+
 def load_redaction_values(path: str | Path | None = None) -> tuple[str, ...]:
     """Load safe exact provider values without ever echoing them.
 
@@ -96,12 +147,7 @@ def load_redaction_values(path: str | Path | None = None) -> tuple[str, ...]:
     if not configured:
         return tuple(dict.fromkeys(values))
     source = Path(configured)
-    metadata = source.stat()
-    if not stat.S_ISREG(metadata.st_mode):
-        raise ValueError("verifier redaction source must be a regular file")
-    if metadata.st_mode & 0o077:
-        raise PermissionError("verifier redaction source must have mode 0600")
-    payload = json.loads(source.read_text())
+    payload = _read_redaction_payload(source)
     if not isinstance(payload, list) or not all(
         isinstance(item, str) for item in payload
     ):
