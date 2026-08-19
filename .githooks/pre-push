@@ -4,6 +4,27 @@ set -eu
 repo_root=$(git rev-parse --show-toplevel)
 cd "$repo_root"
 
+# The native migration suite owns its database for the duration of the gate.
+# Serialize hooks across worktrees from this clone so two pushes cannot race
+# destructive upgrade/downgrade tests against the same default database.
+git_common_dir=$(git rev-parse --path-format=absolute --git-common-dir)
+lock_id=$(printf '%s' "$git_common_dir" | cksum | awk '{print $1}')
+# `/tmp` is shared by terminal, GUI, and agent-launched processes on macOS;
+# `$TMPDIR` is per-login-session and would permit two different locks.
+lock_dir="/tmp/ge-prepush-${lock_id}.lock"
+if ! mkdir "$lock_dir" 2>/dev/null; then
+  echo "pre-push: another full verification gate is already running for this clone" >&2
+  echo "pre-push: lock: $lock_dir" >&2
+  exit 1
+fi
+cleanup() {
+  rmdir "$lock_dir" 2>/dev/null || :
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 # Parallel worktrees must not silently reuse another branch's Next server.
 # Reserve an available loopback port for this invocation and require
 # Playwright to launch the checkout under test.
@@ -13,5 +34,5 @@ if [ -z "${PLAYWRIGHT_PORT:-}" ]; then
 fi
 export PLAYWRIGHT_REUSE_EXISTING_SERVER=0
 
-echo "pre-push: running the full local verification gate (make check; browser port $PLAYWRIGHT_PORT)"
-exec make check
+echo "pre-push: running the full local verification gate (make contracts check; browser port $PLAYWRIGHT_PORT)"
+make contracts check

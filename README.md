@@ -18,7 +18,8 @@ Install the repository hooks once per clone:
 make install-hooks
 ```
 
-The pre-push hook runs the full `make check` gate: Python tests against the native
+The pre-push hook serializes concurrent pushes from this clone, then runs the full
+`make contracts check` gate: generated contracts, Python tests against the native
 PostgreSQL test database, web unit tests, the production Playwright path, lint, and
 type checks. GitHub CI stays short and independent: it verifies locked dependencies,
 generated OpenAPI, a single Alembic head, formatting, lint, and types on clean Linux.

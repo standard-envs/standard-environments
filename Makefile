@@ -8,10 +8,24 @@ check: lint test
 contracts:
 	uv lock --check
 	uv run python services/api/scripts/export_openapi.py --check
-	@test "$$(cd services/api && uv run alembic heads | wc -l | tr -d ' ')" = "1" || \
-		(echo "expected exactly one Alembic head" >&2; exit 1)
+	@heads="$$(cd services/api && uv run alembic heads)" || { \
+		status=$$?; \
+		echo "alembic heads failed (exit $$status)" >&2; \
+		exit $$status; \
+	}; \
+		count="$$(printf '%s\n' "$$heads" | awk 'NF { count++ } END { print count + 0 }')"; \
+		test "$$count" = "1" || { \
+			echo "expected exactly one Alembic head, found $$count" >&2; \
+			printf '%s\n' "$$heads" >&2; \
+			exit 1; \
+		}
 
 install-hooks:
+	@existing="$$(git config --get core.hooksPath || true)"; \
+		test -z "$$existing" -o "$$existing" = ".githooks" || { \
+			echo "refusing to replace existing core.hooksPath=$$existing" >&2; \
+			exit 1; \
+		}
 	git config core.hooksPath .githooks
 	@echo "installed .githooks/pre-push (runs make check before every push)"
 

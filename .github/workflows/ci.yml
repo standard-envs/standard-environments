@@ -32,4 +32,7 @@ jobs:
       # via .githooks/pre-push. CI stays intentionally fast and independently
       # verifies reproducible dependencies, generated contracts, migration
       # topology, types, and formatting on a clean Linux checkout.
-      - run: make contracts lint
+      - name: Fast contracts and static checks
+        run: |
+          echo "::notice::Full tests run in the repository pre-push hook; Docker-marked suites remain explicit via 'make test-docker'"
+          make contracts lint
