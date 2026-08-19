@@ -1,10 +1,9 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import type { GateEvidence, RealTrialRecord, TaskTrials } from "@/contracts";
+import type { GateResult, RealTrialRecord, TaskTrials } from "@/contracts";
 import claudeCodeSample from "@/data/real/sample-claude-code.json";
 import codexSample from "@/data/real/sample-codex.json";
-import gates from "@/data/real/gates.json";
 
 import type { ModuleCapabilities } from "../types";
 import HintLadder from "./module";
@@ -28,21 +27,34 @@ const REAL_PAIR: TaskTrials = {
   })),
 };
 
-function evidenceFor(taskName: string): GateEvidence {
-  const task = gates.tasks.find((t) => t.taskName === taskName);
-  return { taskName, runs: (task?.runs ?? []) as GateEvidence["runs"] };
-}
+const PASS_GATE: GateResult = {
+  taskId: "0ddecafb-c12f-4a5f-bc19-e8b75a43720c",
+  digest: "a".repeat(64),
+  nopReward: 0,
+  oracleReward: 1,
+  nopExceptions: 0,
+  oracleExceptions: 0,
+  canaryPresent: true,
+  schemaValid: true,
+  qualityCheckPassed: true,
+  qualityCheckNotes: null,
+  gateError: null,
+  gateErrorDetail: null,
+  checkedAt: "2026-08-18T12:00:00Z",
+  outcome: "passing",
+  passed: true,
+};
 
 function renderLadder(
   taskTrials: TaskTrials,
-  gateEvidence: GateEvidence,
+  validityGate: GateResult | null,
   overrides: Partial<HintLadderConfig> = {},
 ) {
   return render(
     <HintLadder
       instanceId="hl"
       config={hintLadderConfigSchema.parse(overrides) as HintLadderConfig}
-      data={{ taskTrials, gateEvidence }}
+      data={{ taskTrials, validityGate }}
       actions={{}}
       capabilities={CAPS}
     />,
@@ -51,7 +63,7 @@ function renderLadder(
 
 describe("the ladder", () => {
   it("renders all five rungs with the oracle first", () => {
-    renderLadder(REAL_PAIR, evidenceFor(TASK));
+    renderLadder(REAL_PAIR, null);
     const rungs = screen.getAllByRole("listitem");
     expect(rungs).toHaveLength(5);
     expect(rungs[0]).toHaveTextContent("Oracle");
@@ -60,7 +72,7 @@ describe("the ladder", () => {
   });
 
   it("fills L0 from the task's ordinary trials, which are unhinted by definition", () => {
-    renderLadder(REAL_PAIR, evidenceFor(TASK));
+    renderLadder(REAL_PAIR, null);
     const l0 = screen.getAllByRole("listitem")[1];
     // The real pair: codex 1.00, claude-code 0.00 aggregate.
     expect(l0).toHaveTextContent("codex 1.00");
@@ -70,19 +82,19 @@ describe("the ladder", () => {
   it("marks every rung with no evidence as not run, rather than drawing an imagined curve", () => {
     // This task has trials but no nop/oracle gate run, so four of five rungs
     // are genuinely unmeasured: the oracle plus L1–L3. Only L0 has data.
-    renderLadder(REAL_PAIR, evidenceFor(TASK));
+    renderLadder(REAL_PAIR, null);
     expect(screen.getAllByText("not run")).toHaveLength(4);
   });
 
   it("withholds a shape and says why when no sweep has been run", () => {
-    renderLadder(REAL_PAIR, evidenceFor(TASK));
+    renderLadder(REAL_PAIR, null);
     expect(screen.getByText("insufficient data")).toBeInTheDocument();
     expect(screen.getByText("pending")).toBeInTheDocument();
   });
 
   it("flags L0 as below the statistical floor at n=2", () => {
     // SPEC §8.4e sets n ≥ 3 as a hard requirement. Two agents is not a curve.
-    renderLadder(REAL_PAIR, evidenceFor(TASK));
+    renderLadder(REAL_PAIR, null);
     expect(screen.getByText("below n≥3")).toBeInTheDocument();
   });
 });
@@ -91,7 +103,7 @@ describe("real oracle evidence", () => {
   it("shows a passing oracle rung when the task has one", () => {
     renderLadder(
       { taskName: "apex-agents/world425-jcf-01", trials: [] },
-      evidenceFor("apex-agents/world425-jcf-01"),
+      PASS_GATE,
     );
     const oracle = screen.getAllByRole("listitem")[0];
     expect(oracle).toHaveTextContent("1.00");
@@ -101,19 +113,24 @@ describe("real oracle evidence", () => {
   it("shows a voided oracle run as void, not as a zero", () => {
     renderLadder(
       { taskName: "apex-agents/world246-es-02", trials: [] },
-      evidenceFor("apex-agents/world246-es-02"),
+      {
+        ...PASS_GATE,
+        outcome: "void",
+        passed: false,
+        oracleReward: 1,
+        oracleExceptions: 1,
+        gateError: "reward_file_missing",
+      },
     );
     const oracle = screen.getAllByRole("listitem")[0];
     expect(oracle).toHaveTextContent("oracle void");
-    // …and the void is excluded from the mean, which stays 1.00.
-    expect(oracle).toHaveTextContent("1.00");
-    expect(oracle).toHaveTextContent("1 void");
+    expect(oracle).not.toHaveTextContent("1.00");
   });
 
   it("blocks on an oracle below 1.0, whatever L0 did", () => {
     renderLadder(
       { taskName: "t", trials: [] },
-      { taskName: "t", runs: [{ rung: "oracle", reward: 0.5, exceptionType: null, startedAt: "x", finishedAt: null }] },
+      { ...PASS_GATE, outcome: "oracle_below_one", passed: false, oracleReward: 0.5 },
     );
     expect(screen.getByText("oracle below one")).toBeInTheDocument();
     expect(screen.getByText("blocker")).toBeInTheDocument();
@@ -122,26 +139,26 @@ describe("real oracle evidence", () => {
 
 describe("the recorded scalars and provenance", () => {
   it("reports rung-at-first-pass and L2 variance", () => {
-    renderLadder(REAL_PAIR, evidenceFor("apex-agents/world425-jcf-01"));
+    renderLadder(REAL_PAIR, PASS_GATE);
     expect(screen.getByText("rung at first pass")).toBeInTheDocument();
     expect(screen.getByText("cross-agent variance @ L2")).toBeInTheDocument();
   });
 
   it("can hide the scalars", () => {
-    renderLadder(REAL_PAIR, evidenceFor(TASK), { showScalars: false });
+    renderLadder(REAL_PAIR, null, { showScalars: false });
     expect(screen.queryByText("rung at first pass")).not.toBeInTheDocument();
   });
 
   it("states the provenance disclaimer the spec requires", () => {
     // SPEC §8.4e: "Do not attribute this to Tencent anywhere."
-    renderLadder(REAL_PAIR, evidenceFor(TASK));
+    renderLadder(REAL_PAIR, null);
     // Matched on a contiguous fragment: the sentence emphasises "not" in its
     // own element, so a regex spanning it finds nothing.
     expect(screen.getByText(/a Tencent methodology/i)).toBeInTheDocument();
   });
 
   it("renders an empty task without throwing", () => {
-    renderLadder({ taskName: "t", trials: [] }, { taskName: "t", runs: [] });
+    renderLadder({ taskName: "t", trials: [] }, null);
     expect(screen.getByText("insufficient data")).toBeInTheDocument();
     expect(screen.getAllByText("not run")).toHaveLength(5);
   });
@@ -149,14 +166,14 @@ describe("the recorded scalars and provenance", () => {
 
 describe("provenance is stated, not implied", () => {
   it("names what is measured and what input is missing", () => {
-    renderLadder(REAL_PAIR, evidenceFor("apex-agents/world425-jcf-01"));
+    renderLadder(REAL_PAIR, PASS_GATE);
     expect(screen.getByText("partly measured")).toBeInTheDocument();
     expect(screen.getByText(/oracle, L0 from real trials/)).toBeInTheDocument();
     expect(screen.getByText(/awaiting a hint sweep for L1, L2, L3/)).toBeInTheDocument();
   });
 
   it("says nothing is measured when no rung has data", () => {
-    renderLadder({ taskName: "t", trials: [] }, { taskName: "t", runs: [] });
+    renderLadder({ taskName: "t", trials: [] }, null);
     expect(screen.getByText("not measured")).toBeInTheDocument();
     expect(screen.getByText(/awaiting a hint sweep for oracle, L0, L1, L2, L3/)).toBeInTheDocument();
   });

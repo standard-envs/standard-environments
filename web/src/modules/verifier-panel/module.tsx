@@ -18,9 +18,9 @@ import { useState } from "react";
 import { Chip, Glyph } from "@/components/ui/chip";
 import { Provenance } from "@/components/ui/provenance";
 import {
-  deriveGateFromTrials,
   deriveVerdict,
   GATE_OUTCOME_TONE,
+  presentGate,
   type DerivedCriterion,
   type DerivedDimension,
   type GateRung,
@@ -30,14 +30,14 @@ import { cn } from "@/lib/utils";
 import type { ModuleProps } from "../types";
 import type { VerifierPanelConfig } from "./manifest";
 
-type Props = ModuleProps<VerifierPanelConfig, "verifier" | "gateEvidence", never>;
+type Props = ModuleProps<VerifierPanelConfig, "verifier" | "validityGate", never>;
 
 export default function VerifierPanel({ config, data }: Props) {
   const verdict = deriveVerdict(data.verifier.reward, data.verifier.rewardDetails);
-  const gate = deriveGateFromTrials(data.gateEvidence.taskName, data.gateEvidence.runs);
+  const gate = presentGate(data.validityGate);
   const voided = data.verifier.reward === null && data.verifier.exceptionType !== null;
 
-  const gateRan = gate.outcome !== "not_run";
+  const gateRan = gate.outcome !== null && gate.outcome !== "not_run";
 
   return (
     <div>
@@ -45,7 +45,7 @@ export default function VerifierPanel({ config, data }: Props) {
         state={verdict.hasDetails && gateRan ? "measured" : verdict.hasDetails ? "partial" : "awaiting"}
         measured={
           verdict.hasDetails
-            ? `reward-details.json · ${verdict.criteriaCount} criteria${gateRan ? " · real nop/oracle trials" : ""}`
+            ? `reward-details.json · ${verdict.criteriaCount} criteria${gateRan ? " · server validity-gate row" : ""}`
             : undefined
         }
         awaiting={
@@ -106,7 +106,9 @@ export default function VerifierPanel({ config, data }: Props) {
         <section className="border-b border-border-soft px-3.5 py-3">
           <div className="flex items-center gap-2">
             <h3 className="section-label">validity gate</h3>
-            <Chip tone={GATE_OUTCOME_TONE[gate.outcome]}>{gate.outcome.replace(/_/g, " ")}</Chip>
+            <Chip tone={gate.outcome === null ? "neutral" : GATE_OUTCOME_TONE[gate.outcome]}>
+              {gate.outcome === null ? "unavailable" : gate.outcome.replace(/_/g, " ")}
+            </Chip>
           </div>
 
           <ol className="mt-2.5">

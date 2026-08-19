@@ -23,7 +23,7 @@ export const failureModesManifest = defineModule({
   // Deliberately NOT `verifier`: this instrument's whole premise is that one
   // trial cannot separate a weak model from a broken task. Requiring the
   // task-wide spread makes that structural rather than a convention.
-  requires: ["taskTrials", "gateEvidence"],
+  requires: ["taskTrials", "validityGate"],
   writes: [],
   load: () => import("./module"),
 });

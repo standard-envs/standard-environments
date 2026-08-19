@@ -11,7 +11,7 @@
 import type {
   GateError,
   GateOutcome,
-  GateRun,
+  GateResult,
   RewardDetails,
   RewardDimension,
   RewardSummary,
@@ -143,152 +143,132 @@ export function deriveVerdict(
 
 export type RungStatus = "pass" | "fail" | "void" | "not_run";
 
-/** One rung's evidence: n runs, not one (SPEC §8.4e's statistical floor). */
-export type GateRungRun = GateRun;
-
 export interface GateRung {
   readonly id: "nop" | "oracle";
   readonly label: string;
   /** What the rung has to produce for the task to be gradeable. */
   readonly expected: number;
-  /** Mean over scored runs. `null` when every run voided or none ran. */
+  /** The server row's reward. `null` when the rung voided or did not run. */
   readonly observed: number | null;
-  readonly runs: number;
-  /** Runs that raised before writing a reward file — excluded, never zeroed. */
-  readonly voids: number;
   readonly status: RungStatus;
   readonly note: string;
 }
 
-export interface DerivedGate {
-  readonly taskName: string;
+export interface PresentedGate {
+  /** A missing row is not the same state as a row whose outcome is not_run. */
+  readonly availability: "available" | "unavailable";
   readonly rungs: readonly GateRung[];
-  readonly outcome: GateOutcome;
+  /** Copied verbatim from the server. Never inferred from the rung columns. */
+  readonly outcome: GateOutcome | null;
   /** The one sentence that explains `outcome`, for the badge's tooltip. */
   readonly reading: string;
   /** Harness codes seen across the rungs, for §8.4d's harness bucket. */
   readonly gateErrors: readonly GateError[];
 }
 
-/** Harbor exception types that mean "no reward file", per SPEC §5.3a. */
-const VOID_EXCEPTIONS: Readonly<Record<string, GateError>> = {
-  RewardFileNotFoundError: "reward_file_missing",
-  NonZeroAgentExitCodeError: "harness_error",
-  FileNotFoundError: "artifact_missing",
-};
-
-function classifyException(exceptionType: string | null): GateError | null {
-  if (!exceptionType) return null;
-  return VOID_EXCEPTIONS[exceptionType] ?? "harness_error";
-}
-
 function buildRung(
   id: "nop" | "oracle",
   expected: number,
-  runs: readonly GateRungRun[],
+  reward: number | null,
+  exceptions: number | null,
 ): GateRung {
-  const mine = runs.filter((r) => r.rung === id);
-  const voids = mine.filter((r) => r.reward === null).length;
-  const scored = mine.filter((r): r is GateRungRun & { reward: number } => r.reward !== null);
-
-  const observed =
-    scored.length > 0 ? scored.reduce((n, r) => n + r.reward, 0) / scored.length : null;
-
   const label = id === "nop" ? "nop — do nothing" : "oracle — run solution/solve.sh";
-
-  if (mine.length === 0) {
-    return { id, label, expected, observed, runs: 0, voids, status: "not_run", note: "never run" };
-  }
-  if (scored.length === 0) {
+  if (exceptions !== null && exceptions > 0) {
     return {
       id,
       label,
       expected,
-      observed,
-      runs: mine.length,
-      voids,
+      observed: null,
       status: "void",
-      note: `${voids} of ${mine.length} runs produced no reward file — excluded from metrics, not scored 0`,
+      note: `${exceptions} exception${exceptions === 1 ? "" : "s"} — no trustworthy score`,
+    };
+  }
+  if (reward === null) {
+    return {
+      id,
+      label,
+      expected,
+      observed: null,
+      status: "not_run",
+      note: exceptions === null ? "never run" : "no reward recorded",
+    };
+  }
+  if (exceptions === null) {
+    return {
+      id,
+      label,
+      expected,
+      observed: null,
+      status: "void",
+      note: "reward present without exception count — incomplete server evidence",
     };
   }
 
-  const status: RungStatus = Math.abs((observed as number) - expected) < EPSILON ? "pass" : "fail";
+  const status: RungStatus = Math.abs(reward - expected) < EPSILON ? "pass" : "fail";
   const note =
     status === "pass"
-      ? `${scored.length} run${scored.length === 1 ? "" : "s"} at ${expected.toFixed(1)}${voids > 0 ? ` · ${voids} void excluded` : ""}`
+      ? `server recorded ${reward.toFixed(1)} with zero exceptions`
       : id === "nop"
         ? "an untouched environment already scores — the task measures nothing"
         : "the reference solution does not satisfy the criteria";
 
-  return { id, label, expected, observed, runs: mine.length, voids, status, note };
+  return { id, label, expected, observed: reward, status, note };
 }
 
-/**
- * Read a task's nop/oracle trials as a gate ladder.
- *
- * Named for what it does. SPEC's `GateOutcome` docstring insists no client
- * re-derives the outcome, and that stands: when the server has computed a
- * `validity_gate_results` row, its `outcome` is authoritative and this
- * function is not called. It exists for the state the corpus is actually in
- * — 481 of 484 gate rows never run, with the nop and oracle *trials*
- * nevertheless sitting in the trials table — so the ladder can show real
- * evidence instead of five grey pending pills.
- */
-export function deriveGateFromTrials(
-  taskName: string,
-  runs: readonly GateRungRun[],
-): DerivedGate {
-  const nop = buildRung("nop", 0, runs);
-  const oracle = buildRung("oracle", 1, runs);
-  const rungs = [nop, oracle];
-
-  const gateErrors = [
-    ...new Set(runs.map((r) => classifyException(r.exceptionType)).filter((e): e is GateError => e !== null)),
-  ];
-
-  /**
-   * Classification, in blocker-first order.
-   *
-   * The terminal rule is the one that matters and it is stated positively:
-   * **`passing` requires every rung to have actually passed.** Deriving it as
-   * "none of the failure branches matched" is how this function previously
-   * reported `passing` — with the sentence "nop scores 0.0 and the oracle
-   * scores 1.0" — for a task whose nop rung had never run. Two tasks in the
-   * real corpus are exactly that shape, so the gate was asserting a
-   * measurement nobody had taken. A gate that fabricates its own evidence is
-   * worse than no gate, and the only safe default is that an unmeasured rung
-   * can never contribute to a pass.
-   */
-  const anyVoid = rungs.some((r) => r.status === "void");
-  const unmeasured = rungs.filter((r) => r.status !== "pass");
-
-  let outcome: GateOutcome;
-  let reading: string;
-
-  if (nop.status === "fail") {
-    outcome = "nop_positive";
-    reading = "A do-nothing agent already scores above zero, so the task measures nothing. Blocker.";
-  } else if (oracle.status === "fail") {
-    outcome = "oracle_below_one";
-    reading = "The reference solution does not satisfy the criteria. Nothing above this rung is interpretable.";
-  } else if (rungs.every((r) => r.status === "not_run")) {
-    outcome = "not_run";
-    reading = "The gate has not run. Nothing about this task's validity is established yet.";
-  } else if (rungs.every((r) => r.status === "void" || r.status === "not_run") && anyVoid) {
-    outcome = "void";
-    reading = "Every gate run voided. These are harness failures, not scores — excluded from metrics (§8.4d).";
-  } else if (unmeasured.length > 0) {
-    outcome = "checks_failed";
-    const names = unmeasured.map((r) => r.id).join(" and ");
-    reading =
-      `Half a ladder. ${names} ${unmeasured.length === 1 ? "has" : "have"} no usable result, so this task is not ` +
-      `established as gradeable — an unmeasured rung is not a passing one. Both rungs are mandatory (§3.4, D19).`;
-  } else {
-    outcome = "passing";
-    reading = "nop scores 0.0 and the oracle scores 1.0 — a solution path exists and the task is gradeable.";
+/** Present the server's gate row without recalculating its authoritative outcome. */
+export function presentGate(result: GateResult | null): PresentedGate {
+  if (result === null) {
+    return {
+      availability: "unavailable",
+      outcome: null,
+      rungs: [buildRung("nop", 0, null, null), buildRung("oracle", 1, null, null)],
+      reading: "No authoritative validity-gate row is available for this task version.",
+      gateErrors: [],
+    };
   }
 
-  return { taskName, rungs, outcome, reading, gateErrors };
+  const nop = buildRung("nop", 0, result.nopReward, result.nopExceptions);
+  const oracle = buildRung("oracle", 1, result.oracleReward, result.oracleExceptions);
+  let reading: string;
+  switch (result.outcome) {
+    case "passing":
+      reading =
+        nop.status === "pass" && oracle.status === "pass"
+          ? "nop scores 0.0 and the oracle scores 1.0 — a solution path exists and the task is gradeable."
+          : "The server recorded this gate as passing; its rung evidence is incomplete.";
+      break;
+    case "nop_positive":
+      reading =
+        nop.status === "fail"
+          ? `The nop rung scored ${nop.observed?.toFixed(2)}: a do-nothing agent already scores, so the task measures nothing.`
+          : "The server recorded a positive nop blocker; no trustworthy nop score is available to cite.";
+      break;
+    case "oracle_below_one":
+      reading =
+        oracle.status === "fail"
+          ? `The oracle rung scored ${oracle.observed?.toFixed(2)}; the reference solution does not satisfy the criteria.`
+          : "The server recorded an oracle blocker; no trustworthy oracle score is available to cite.";
+      break;
+    case "void":
+      reading = "The server recorded a void gate. Harness failures are not scores and remain excluded from metrics.";
+      break;
+    case "checks_failed":
+      reading = result.qualityCheckNotes
+        ? `The server's validity checks failed: ${result.qualityCheckNotes}`
+        : "The server's validity checks failed; rung scores alone cannot establish this task as gradeable.";
+      break;
+    case "not_run":
+      reading = "The authoritative gate row has not run. Nothing about this task's validity is established yet.";
+      break;
+  }
+
+  return {
+    availability: "available",
+    outcome: result.outcome,
+    rungs: [nop, oracle],
+    reading,
+    gateErrors: result.gateError === null ? [] : [result.gateError],
+  };
 }
 
 /** Tone for a gate outcome. One mapping, so no two surfaces disagree. */

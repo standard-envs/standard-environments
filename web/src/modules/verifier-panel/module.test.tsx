@@ -2,10 +2,9 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
-import type { GateEvidence, RealTrialRecord, VerifierArtifacts } from "@/contracts";
+import type { GateResult, RealTrialRecord, VerifierArtifacts } from "@/contracts";
 import claudeCodeSample from "@/data/real/sample-claude-code.json";
 import codexSample from "@/data/real/sample-codex.json";
-import gates from "@/data/real/gates.json";
 
 import type { ModuleCapabilities } from "../types";
 import VerifierPanel from "./module";
@@ -25,28 +24,41 @@ function artifactsOf(record: RealTrialRecord): VerifierArtifacts {
   };
 }
 
-function evidenceFor(taskName: string): GateEvidence {
-  const task = gates.tasks.find((t) => t.taskName === taskName);
-  return { taskName, runs: (task?.runs ?? []) as GateEvidence["runs"] };
-}
+const PASS_GATE: GateResult = {
+  taskId: "0ddecafb-c12f-4a5f-bc19-e8b75a43720c",
+  digest: "a".repeat(64),
+  nopReward: 0,
+  oracleReward: 1,
+  nopExceptions: 0,
+  oracleExceptions: 0,
+  canaryPresent: true,
+  schemaValid: true,
+  qualityCheckPassed: true,
+  qualityCheckNotes: null,
+  gateError: null,
+  gateErrorDetail: null,
+  checkedAt: "2026-08-18T12:00:00Z",
+  outcome: "passing",
+  passed: true,
+};
 
 function renderPanel(
   verifier: VerifierArtifacts,
-  gateEvidence: GateEvidence,
+  validityGate: GateResult | null,
   overrides: Partial<VerifierPanelConfig> = {},
 ) {
   return render(
     <VerifierPanel
       instanceId="vp"
       config={verifierPanelConfigSchema.parse(overrides) as VerifierPanelConfig}
-      data={{ verifier, gateEvidence }}
+      data={{ verifier, validityGate }}
       actions={{}}
       capabilities={CAPS}
     />,
   );
 }
 
-const NO_GATE: GateEvidence = { taskName: "t", runs: [] };
+const NO_GATE = null;
 
 describe("the headline score", () => {
   it("shows the real aggregate for a passing run", () => {
@@ -133,7 +145,7 @@ describe("criteria", () => {
 
 describe("the gate ladder", () => {
   it("renders real nop and oracle rungs as passing", () => {
-    renderPanel(artifactsOf(CODEX), evidenceFor("ge/gate-probe"));
+    renderPanel(artifactsOf(CODEX), PASS_GATE);
     expect(screen.getByText("passing")).toBeInTheDocument();
     expect(screen.getByText(/nop — do nothing/)).toBeInTheDocument();
     expect(screen.getByText(/oracle — run solution/)).toBeInTheDocument();
@@ -148,12 +160,27 @@ describe("the gate ladder", () => {
   });
 
   it("surfaces the harness code behind a voided gate run", () => {
-    renderPanel(artifactsOf(CODEX), evidenceFor("apex-agents/world425-jrf-01"));
+    renderPanel(artifactsOf(CODEX), {
+      ...PASS_GATE,
+      outcome: "void",
+      passed: false,
+      oracleReward: null,
+      oracleExceptions: 1,
+      gateError: "reward_file_missing",
+    });
     expect(screen.getByText("reward file missing")).toBeInTheDocument();
+    const oracle = screen.getByText(/oracle — run solution/).closest("li");
+    expect(oracle).toHaveTextContent("—");
+    expect(oracle).not.toHaveTextContent("0.00");
   });
 
   it("names ge/nop-positive as the blocker it is", () => {
-    renderPanel(artifactsOf(CODEX), evidenceFor("ge/nop-positive"));
+    renderPanel(artifactsOf(CODEX), {
+      ...PASS_GATE,
+      outcome: "nop_positive",
+      passed: false,
+      nopReward: 1,
+    });
     expect(screen.getByText("nop positive")).toBeInTheDocument();
     // Said twice on purpose: once as the rung's note, once as the gate's
     // overall reading. Both are the right place for it.
@@ -161,7 +188,7 @@ describe("the gate ladder", () => {
   });
 
   it("can be hidden when the gate is shown elsewhere on screen", () => {
-    renderPanel(artifactsOf(CODEX), evidenceFor("ge/gate-probe"), { showGate: false });
+    renderPanel(artifactsOf(CODEX), PASS_GATE, { showGate: false });
     expect(screen.queryByText("validity gate")).not.toBeInTheDocument();
   });
 });

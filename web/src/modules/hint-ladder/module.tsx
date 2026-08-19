@@ -27,20 +27,24 @@ import {
   type HintRun,
   type RungInput,
 } from "@/lib/hint-ladder";
-import { deriveGateFromTrials, deriveVerdict } from "@/lib/verifier";
+import { deriveVerdict, presentGate } from "@/lib/verifier";
 import { cn } from "@/lib/utils";
 
 import type { ModuleProps } from "../types";
 import type { HintLadderConfig } from "./manifest";
 
-type Props = ModuleProps<HintLadderConfig, "taskTrials" | "gateEvidence", never>;
+type Props = ModuleProps<HintLadderConfig, "taskTrials" | "validityGate", never>;
 
 export default function HintLadder({ config, data }: Props) {
   const curve = useMemo(() => {
-    // The oracle rung comes from the task's real oracle trials…
-    const oracle: HintRun[] = data.gateEvidence.runs
-      .filter((run) => run.rung === "oracle")
-      .map((run) => ({ agent: "oracle", model: null, score: run.reward }));
+    const gate = presentGate(data.validityGate);
+    const oracleRung = gate.rungs.find((r) => r.id === "oracle");
+    // A gate row has one authoritative oracle aggregate. Never turn it back
+    // into a history of synthetic runs.
+    const oracle: HintRun[] =
+      oracleRung !== undefined && oracleRung.status !== "not_run"
+        ? [{ agent: "oracle", model: null, score: oracleRung.observed }]
+        : [];
 
     // …and L0 from its ordinary graded trials, which are unhinted by
     // definition. Hints "are never part of the instruction" (§8.4e), so a
@@ -58,13 +62,11 @@ export default function HintLadder({ config, data }: Props) {
     // The baseline check is the EMPTY environment — the gate's nop rung — not
     // L0. `undefined` when nop never ran, because "unknown" and "no" are
     // different answers and only one of them is safe to render as a blocker.
-    const nop = deriveGateFromTrials(data.gateEvidence.taskName, data.gateEvidence.runs).rungs.find(
-      (r) => r.id === "nop",
-    );
+    const nop = gate.rungs.find((r) => r.id === "nop");
     const baselinePasses = nop?.status === "fail" ? true : nop?.status === "pass" ? false : undefined;
 
     return deriveHintCurve(input, { baselinePasses });
-  }, [data.gateEvidence, data.taskTrials]);
+  }, [data.validityGate, data.taskTrials]);
 
   const ran = curve.rungs.filter((r) => r.ran);
   const notRun = curve.rungs.filter((r) => !r.ran);

@@ -25,7 +25,7 @@ export const verifierPanelManifest = defineModule({
   // Two resources, two scopes: the verdict is this trial's, the gate is the
   // task's. A panel that showed one as the other would be the exact confusion
   // SPEC §8.4b's R9 exists to prevent.
-  requires: ["verifier", "gateEvidence"],
+  requires: ["verifier", "validityGate"],
   writes: [],
   load: () => import("./module"),
 });

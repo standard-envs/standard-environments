@@ -35,6 +35,7 @@ const JWT =
 const REFRESH = "rt_live_9f8e7d6c5b4a32100987654321abcdef";
 const ACCOUNT = "acct_884412_not_a_real_one";
 const TRIAL_UUID = "8f5ab23e-70c1-4b2a-a419-e53c475f6b31";
+const TASK_DIGEST = `sha256:${"b".repeat(64)}`;
 const AUDIT_SCRIPT = join(process.cwd(), "scripts", "audit-artifacts.mjs");
 const TEMP_ROOTS = [];
 
@@ -170,6 +171,10 @@ function writeTrial(
       exception_info: null,
     }),
   );
+  writeFileSync(
+    join(trialDir, "lock.json"),
+    JSON.stringify({ schema_version: 2, task: { name: "widget", digest: TASK_DIGEST } }),
+  );
   writeFileSync(join(trialDir, "verifier", "reward.json"), JSON.stringify({ reward: 1.0 }));
   return authJson;
 }
@@ -219,6 +224,10 @@ describe("trial extraction credential boundary", () => {
       { value: "«redacted:keyed-secret»", retry_count: 101 },
     ]);
     expect(stored.reward.reward).toBe(1.0);
+    expect(stored.taskDigest).toBe(TASK_DIGEST);
+    expect(JSON.parse(readFileSync(join(outDir, "manifest.json"), "utf8"))[0].taskDigest).toBe(
+      TASK_DIGEST,
+    );
   });
 
   it("never publishes or prints a raw trial-derived identifier", () => {

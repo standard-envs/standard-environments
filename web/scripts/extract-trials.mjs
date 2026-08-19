@@ -62,6 +62,7 @@ function readJson(path, artifactKind) {
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const TASK_DIGEST = /^sha256:[0-9a-f]{64}$/;
 
 function stableDigest(...parts) {
   return createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 32);
@@ -153,6 +154,7 @@ function collect(jobDir) {
     if (!trajectory) continue;
 
     const result = readJson(join(dir, "result.json"), "result");
+    const lock = readJson(join(dir, "lock.json"), "lock");
     const reward = readJson(join(dir, "verifier", "reward.json"), "reward");
     const rewardDetails = readJson(
       join(dir, "verifier", "reward-details.json"),
@@ -192,6 +194,11 @@ function collect(jobDir) {
       trialName: id,
       taskName: result?.task_name ?? null,
       taskChecksum: result?.task_checksum ?? null,
+      taskId: validUuid(result?.task_id),
+      taskDigest:
+        typeof lock?.task?.digest === "string" && TASK_DIGEST.test(lock.task.digest)
+          ? lock.task.digest
+          : null,
       jobName: safeJobIdentity,
       startedAt: result?.started_at ?? trajectory.steps?.[0]?.timestamp ?? null,
       finishedAt: result?.finished_at ?? null,
@@ -286,6 +293,9 @@ export function extract(jobDirs, { outputRoot = null } = {}) {
       verdicts[record.id] = {
         trialId: record.id,
         taskName: redactedRecord.taskName,
+        taskChecksum: redactedRecord.taskChecksum,
+        taskId: redactedRecord.taskId,
+        taskDigest: redactedRecord.taskDigest,
         agent: redactedRecord.trajectory.agent?.name ?? "unknown",
         model: redactedRecord.trajectory.agent?.model_name ?? null,
         reward: redactedRecord.reward,
@@ -298,6 +308,8 @@ export function extract(jobDirs, { outputRoot = null } = {}) {
         id: record.id,
         trialName: redactedRecord.trialName,
         taskName: redactedRecord.taskName,
+        taskId: redactedRecord.taskId,
+        taskDigest: redactedRecord.taskDigest,
         jobName: redactedRecord.jobName,
         agent: redactedRecord.trajectory.agent?.name ?? "unknown",
         agentVersion: redactedRecord.trajectory.agent?.version ?? null,

@@ -17,8 +17,7 @@
  */
 
 import type {
-  GateEvidence,
-  GateRun,
+  GateResult,
   GradedTrial,
   RealTrialIndexEntry,
   RealTrialRecord,
@@ -31,11 +30,13 @@ import gatesJson from "./gates.json";
 import manifestJson from "./manifest.json";
 import verdictsJson from "./verdicts.json";
 
-export const TRIAL_INDEX = manifestJson as readonly RealTrialIndexEntry[];
+export const TRIAL_INDEX = manifestJson as unknown as readonly RealTrialIndexEntry[];
 
 interface VerdictEntry {
   readonly trialId: string;
   readonly taskName: string | null;
+  readonly taskId: string | null;
+  readonly taskDigest: string | null;
   readonly agent: string;
   readonly model: string | null;
   readonly reward: RewardSummary | null;
@@ -48,9 +49,8 @@ const VERDICTS = verdictsJson as unknown as Readonly<Record<string, VerdictEntry
 /**
  * Corpus-level facts worth stating on screen rather than hiding.
  *
- * `gateRowsNotRun` in particular: 481 of 484 `validity_gate_results` rows
- * have never been checked. A UI that silently rendered those as failures
- * would be reporting a problem that does not exist.
+ * `gateRowsNotRun` comes from the same validated rows as `gates`, rather than
+ * from a second aggregate query that could drift from the snapshot.
  */
 export const GATE_CORPUS = {
   extractedAt: gatesJson.extractedAt,
@@ -58,9 +58,9 @@ export const GATE_CORPUS = {
   gateRowsNotRun: gatesJson.gateRowsNotRun,
 } as const;
 
-const GATE_RUNS_BY_TASK = new Map<string, readonly GateRun[]>(
-  gatesJson.tasks.map((task) => [task.taskName, task.runs as readonly GateRun[]]),
-);
+const GATES = gatesJson.gates as readonly GateResult[];
+const GATES_BY_TASK_ID = new Map(GATES.map((gate) => [gate.taskId, gate]));
+const GATES_BY_DIGEST = new Map(GATES.map((gate) => [gate.digest, gate]));
 
 /* ── queries ──────────────────────────────────────────────────────────── */
 
@@ -72,46 +72,63 @@ export function getTrialEntry(trialId: string): RealTrialIndexEntry | undefined 
   return TRIAL_INDEX.find((entry) => entry.id === trialId);
 }
 
+/** Stable task-version identity; task names deliberately never participate. */
+export function taskVersionKey(entry: RealTrialIndexEntry): string {
+  return entry.taskId ?? entry.taskDigest ?? entry.taskChecksum ?? `unattributed:${entry.id}`;
+}
+
 export interface TaskGroup {
+  readonly key: string;
   readonly taskName: string;
+  readonly taskId: string | null;
+  readonly taskDigest: string | null;
   readonly trials: readonly RealTrialIndexEntry[];
-  /** Whether this task has nop/oracle evidence to build a gate ladder from. */
-  readonly hasGateEvidence: boolean;
+  readonly validityGate: GateResult | null;
 }
 
 /** Tasks, each with every trial we hold. The cross-model unit of §8.4d. */
 export function listTaskGroups(): readonly TaskGroup[] {
   const byTask = new Map<string, RealTrialIndexEntry[]>();
   for (const entry of TRIAL_INDEX) {
-    const key = entry.taskName ?? "(unattributed)";
+    const key = taskVersionKey(entry);
     const group = byTask.get(key) ?? [];
     group.push(entry);
     byTask.set(key, group);
   }
 
   return [...byTask.entries()]
-    .map(([taskName, trials]) => ({
-      taskName,
+    .map(([key, trials]) => ({
+      key,
+      taskName: trials[0]?.taskName ?? "(unattributed)",
+      taskId: trials[0]?.taskId ?? null,
+      taskDigest: trials[0]?.taskDigest ?? null,
       trials: [...trials].sort((a, b) => a.agent.localeCompare(b.agent)),
-      hasGateEvidence: GATE_RUNS_BY_TASK.has(taskName),
+      validityGate: validityGateFor(trials[0]?.taskId ?? null, trials[0]?.taskDigest ?? null),
     }))
     .sort((a, b) => a.taskName.localeCompare(b.taskName));
 }
 
-/**
- * The gate ladder's evidence for a task.
- *
- * An empty `runs` array is a real answer — most apex tasks have never had the
- * gate run against them — and the ladder renders it as `not_run` rather than
- * as a failure.
- */
-export function gateEvidenceFor(taskName: string): GateEvidence {
-  return { taskName, runs: GATE_RUNS_BY_TASK.get(taskName) ?? [] };
+/** Exact-version lookup. A name is display text and is never a join key. */
+export function validityGateFor(taskId: string | null, digest: string | null): GateResult | null {
+  if (taskId !== null && GATES_BY_TASK_ID.has(taskId)) return GATES_BY_TASK_ID.get(taskId) ?? null;
+  if (digest !== null && GATES_BY_DIGEST.has(digest)) return GATES_BY_DIGEST.get(digest) ?? null;
+  return null;
 }
 
-export function taskTrialsFor(taskName: string): TaskTrials {
+export function taskTrialsFor(
+  taskName: string,
+  taskId: string | null,
+  taskDigest: string | null,
+  fallbackTrialId: string,
+): TaskTrials {
   const trials: GradedTrial[] = Object.values(VERDICTS)
-    .filter((verdict) => verdict.taskName === taskName)
+    .filter((verdict) =>
+      taskId !== null
+        ? verdict.taskId === taskId
+        : taskDigest !== null
+          ? verdict.taskDigest === taskDigest
+          : verdict.trialId === fallbackTrialId,
+    )
     .map((verdict) => ({
       trialId: verdict.trialId,
       agent: verdict.agent,
