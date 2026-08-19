@@ -32,7 +32,11 @@ export function useTaskList() {
 }
 
 export function useAgentRoster() {
-  return useQuery({ queryKey: queryKeys.agents(), queryFn: api.fetchAgentRoster });
+  return useQuery({
+    queryKey: queryKeys.agents(),
+    queryFn: api.fetchAgentRoster,
+    select: (page) => page.items,
+  });
 }
 
 export interface NavigationIntents {

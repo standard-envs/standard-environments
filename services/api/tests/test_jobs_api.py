@@ -155,6 +155,44 @@ async def test_submission_uses_pinned_credential_mapping_when_harbor_is_absent(
     assert str(binding.credential_id) == created.json()["credential_id"]
 
 
+@pytest.mark.parametrize("explicit", [False, True])
+async def test_submission_binds_codex_credential_with_spendless_sibling(
+    client, api_app, session, task, tmp_path, explicit
+) -> None:
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openai",
+            "kind": "api_key",
+            "label": "codex api",
+            "secret": "sk-proj-" + "Nr6Wx3p" * 7,
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 201, created.text
+    credential_id = created.json()["credential_id"]
+    payload: dict[str, object] = {
+        "task_id": str(task.task_id),
+        "agents": ["nop", "codex"],
+    }
+    if explicit:
+        payload["credential_id"] = credential_id
+
+    response = await client.post(
+        "/jobs", json=payload, headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 202, response.text
+    binding = await session.scalar(
+        sa.select(JobCredential).where(
+            JobCredential.job_id == response.json()["job_id"]
+        )
+    )
+    assert binding is not None
+    assert str(binding.credential_id) == credential_id
+
+
 async def test_explicit_non_secret_environment_is_preserved(
     client, api_app, session, users, task, tmp_path
 ) -> None:

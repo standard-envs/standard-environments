@@ -117,6 +117,13 @@ export interface AgentRosterEntry {
   readonly modelCatalog: AgentModelCatalog;
 }
 
+export interface Page<T> {
+  readonly items: readonly T[];
+  readonly total: number;
+  readonly limit: number;
+  readonly offset: number;
+}
+
 /* ── Tasks ────────────────────────────────────────────────────────────── */
 
 export type TaskState =

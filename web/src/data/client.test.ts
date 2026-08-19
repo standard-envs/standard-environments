@@ -320,10 +320,16 @@ describe("fetchCriteria / fetchTrials", () => {
 });
 
 describe("fetchAgentRoster", () => {
-  it("returns available and unavailable agents with actionable reasons", async () => {
-    const roster = await client.fetchAgentRoster();
+  it("returns a bounded page with available and unavailable agents", async () => {
+    const page = await client.fetchAgentRoster();
+    const roster = page.items;
 
     expect(roster.length).toBeGreaterThan(0);
+    expect(page).toMatchObject({
+      total: roster.length,
+      limit: 50,
+      offset: 0,
+    });
     for (const agent of roster) {
       expect(() => agentRosterSchema.parse(agent)).not.toThrow();
       if (agent.state === "unavailable") expect(agent.reason).toBeTruthy();

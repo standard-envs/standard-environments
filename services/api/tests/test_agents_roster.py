@@ -36,7 +36,14 @@ async def test_no_credentials_keeps_only_credentialless_agents_available(
     response = await client.get("/agents", headers=as_user(users["contributor"]))
 
     assert response.status_code == 200, response.text
-    roster = response.json()
+    page = response.json()
+    roster = page["items"]
+    assert page == {
+        "items": roster,
+        "total": len(AgentFactory._AGENT_MAP),
+        "limit": 50,
+        "offset": 0,
+    }
     assert len(roster) == len(AgentFactory._AGENT_MAP)
     assert {entry["name"] for entry in roster} == {
         name.value for name in AgentFactory._AGENT_MAP
@@ -273,10 +280,10 @@ async def test_factory_import_failure_returns_the_pinned_api_roster(
         clear_native_agent_cache()
 
     assert response.status_code == 200, response.text
-    assert [entry["name"] for entry in response.json()] == list(
+    assert [entry["name"] for entry in response.json()["items"]] == list(
         HARBOR_0_21_NATIVE_AGENT_NAMES
     )
-    by_name = {entry["name"]: entry for entry in response.json()}
+    by_name = {entry["name"]: entry for entry in response.json()["items"]}
     assert by_name["nop"]["state"] == "available"
     assert by_name["codex"]["state"] == "unavailable"
     assert "must not reach the response" not in response.text
@@ -305,6 +312,47 @@ async def _register(
     return response.json()["credential_id"]
 
 
+async def test_roster_page_is_bounded_and_reports_the_unpaged_total(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    response = await client.get(
+        "/agents?limit=2&offset=1", headers=as_user(users["contributor"])
+    )
+
+    assert response.status_code == 200, response.text
+    page = response.json()
+    assert len(page["items"]) == 2
+    assert page["total"] == 38
+    assert page["limit"] == 2
+    assert page["offset"] == 1
+    assert [item["name"] for item in page["items"]] == ["nop", "acp"]
+
+    oversized = await client.get(
+        "/agents?limit=999", headers=as_user(users["contributor"])
+    )
+    assert oversized.status_code == 200, oversized.text
+    assert oversized.json()["limit"] == 200
+
+
+def test_agents_openapi_contract_is_a_page() -> None:
+    from ge_api.main import create_app
+
+    operation = create_app().openapi()["paths"]["/agents"]["get"]
+    schema_ref = operation["responses"]["200"]["content"]["application/json"]["schema"][
+        "$ref"
+    ]
+
+    assert schema_ref.endswith("/Page_AgentRosterRead_")
+    assert {
+        parameter["name"]
+        for parameter in operation["parameters"]
+        if parameter["in"] == "query"
+    } == {
+        "limit",
+        "offset",
+    }
+
+
 async def test_oauth_licensing_is_agent_specific_not_provider_wide(
     client: httpx.AsyncClient, users: dict[str, str]
 ) -> None:
@@ -326,7 +374,7 @@ async def test_oauth_licensing_is_agent_specific_not_provider_wide(
 
     response = await client.get("/agents", headers=as_user(users["contributor"]))
 
-    by_name = {entry["name"]: entry for entry in response.json()}
+    by_name = {entry["name"]: entry for entry in response.json()["items"]}
     assert by_name["codex"]["state"] == "available"
     assert by_name["codex"]["satisfying_credential_id"] == credential_id
     assert by_name["codex"]["satisfying_credential_source"] == "byo_oauth"
@@ -347,7 +395,7 @@ async def test_api_keys_only_satisfy_matching_declared_providers(
     )
 
     response = await client.get("/agents", headers=as_user(users["contributor"]))
-    by_name = {entry["name"]: entry for entry in response.json()}
+    by_name = {entry["name"]: entry for entry in response.json()["items"]}
 
     assert by_name["codex"]["state"] == "available"
     assert by_name["qwen-coder"]["state"] == "available"
@@ -376,7 +424,9 @@ async def test_multiple_satisfying_credentials_disable_without_silent_selection(
     )
 
     response = await client.get("/agents", headers=as_user(users["contributor"]))
-    claude = next(entry for entry in response.json() if entry["name"] == "claude-code")
+    claude = next(
+        entry for entry in response.json()["items"] if entry["name"] == "claude-code"
+    )
 
     assert claude["state"] == "unavailable"
     assert claude["satisfying_credential_id"] is None
@@ -431,6 +481,49 @@ async def test_mixed_mapped_and_unmapped_agents_refuse_instead_of_dropping_byo(
         )
 
     assert "sk-proj" not in str(excinfo.value)
+
+
+async def test_explicit_credential_ignores_spendless_siblings(
+    client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
+) -> None:
+    credential_id = await _register(
+        client,
+        users,
+        provider="openai",
+        kind="api_key",
+        label="openai explicit",
+        secret="sk-proj-" + "Kf6Vn2w" * 7,
+    )
+
+    selected = await select_credentials_for_job(
+        session,
+        user_id=users["contributor"],
+        agents=["nop", "codex"],
+        agent_credential_id=credential_id,
+    )
+
+    assert str(selected[CredentialRole.AGENT].credential_id) == credential_id
+
+
+async def test_automatic_credential_counts_spendless_siblings_as_satisfied(
+    client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
+) -> None:
+    credential_id = await _register(
+        client,
+        users,
+        provider="openai",
+        kind="api_key",
+        label="openai automatic",
+        secret="sk-proj-" + "Pw8Jc4m" * 7,
+    )
+
+    selected = await select_credentials_for_job(
+        session,
+        user_id=users["contributor"],
+        agents=["nop", "codex"],
+    )
+
+    assert str(selected[CredentialRole.AGENT].credential_id) == credential_id
 
 
 async def test_import_failed_agent_refuses_instead_of_dropping_byo(

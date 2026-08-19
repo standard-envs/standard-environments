@@ -60,12 +60,24 @@ def test_database_url() -> str:
     return os.environ.get("GE_API_TEST_DATABASE_URL", DEFAULT_TEST_DSN)
 
 
+def configure_test_database_url(url: str) -> None:
+    """Point settings at the isolated test database, even after early imports."""
+    from ge_api.settings import get_api_settings
+
+    os.environ["GE_API_DATABASE_URL"] = url
+    # ``ge_api.main`` creates its module-level app during test collection.  On
+    # a clean CI host that can cache the development default before this
+    # session fixture runs; invalidating here keeps migrations and later app
+    # construction on the explicit test database.
+    get_api_settings.cache_clear()
+
+
 @pytest.fixture(scope="session")
 def database_url() -> str:
     url = test_database_url()
     # Point the application at the same database, so anything constructing a
     # session from settings rather than from a fixture still lands here.
-    os.environ["GE_API_DATABASE_URL"] = url
+    configure_test_database_url(url)
     return url
 
 

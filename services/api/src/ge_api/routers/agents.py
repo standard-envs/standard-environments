@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+from typing import Annotated
 
-from ge_api.deps import CurrentUser, DbSession
-from ge_api.schemas import AgentRosterRead
+from fastapi import APIRouter, Query
+
+from ge_api.deps import ApiConfig, CurrentUser, DbSession
+from ge_api.schemas import AgentRosterRead, Page
 from ge_api.services.agents import list_agent_roster
 
 router = APIRouter(prefix="/agents", tags=["agents"])
@@ -13,10 +15,21 @@ router = APIRouter(prefix="/agents", tags=["agents"])
 
 @router.get(
     "",
-    response_model=list[AgentRosterRead],
+    response_model=Page[AgentRosterRead],
     summary="List native Harbor agents and caller-specific availability",
 )
 async def list_agents(
-    principal: CurrentUser, session: DbSession
-) -> list[AgentRosterRead]:
-    return await list_agent_roster(session, user_id=principal.user_id)
+    principal: CurrentUser,
+    session: DbSession,
+    settings: ApiConfig,
+    limit: Annotated[int, Query(ge=1)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> Page[AgentRosterRead]:
+    limit = min(limit, settings.max_page_size)
+    roster = await list_agent_roster(session, user_id=principal.user_id)
+    return Page(
+        items=roster[offset : offset + limit],
+        total=len(roster),
+        limit=limit,
+        offset=offset,
+    )

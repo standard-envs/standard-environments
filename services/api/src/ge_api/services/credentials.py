@@ -251,6 +251,8 @@ async def select_credentials_for_job(
         )
         if not set(agents) <= SPENDLESS_AGENTS:
             for agent in agents:
+                if agent in SPENDLESS_AGENTS:
+                    continue
                 try:
                     requirement = credential_requirement_for_agent(agent)
                 except AgentCredentialMappingUnavailable as exc:
@@ -279,8 +281,11 @@ async def select_credentials_for_job(
     if not live:
         return selected
 
+    credential_requiring_agents = [
+        agent for agent in agents if agent not in SPENDLESS_AGENTS
+    ]
     requirements = []
-    for agent in agents:
+    for agent in credential_requiring_agents:
         try:
             requirements.append(credential_requirement_for_agent(agent))
         except AgentCredentialMappingUnavailable as exc:
@@ -288,8 +293,10 @@ async def select_credentials_for_job(
     mapped = [requirement for requirement in requirements if requirement is not None]
     unmapped = [
         agent
-        for agent, requirement in zip(agents, requirements, strict=True)
-        if requirement is None and agent not in SPENDLESS_AGENTS
+        for agent, requirement in zip(
+            credential_requiring_agents, requirements, strict=True
+        )
+        if requirement is None
     ]
     if mapped and unmapped:
         raise CredentialUnusable(
@@ -317,7 +324,7 @@ async def select_credentials_for_job(
     judge_id = judge.credential_id if judge is not None else None
     available = [c for c in live if c.credential_id != judge_id]
 
-    if providers and len(mapped) == len(agents):
+    if providers and len(mapped) == len(credential_requiring_agents):
         accepted_kinds = set.intersection(*(set(kinds) for _, kinds in mapped))
         candidates = [
             c for c in available if c.provider in providers and c.kind in accepted_kinds

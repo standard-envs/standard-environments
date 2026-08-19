@@ -4,14 +4,14 @@ from pathlib import Path
 
 from ge_api.main import create_app, lifespan
 from ge_api.settings import ApiSettings
+from ge_api.testing import configure_test_database_url
 from ge_core.adapters.local_runner import LocalHarborRunner
+from ge_core.config import get_settings
 
 
 async def test_api_only_process_starts_without_harbor(
     tmp_path: Path, monkeypatch
 ) -> None:
-    from ge_core.config import get_settings
-
     monkeypatch.setenv("GE_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv(
         "GE_RUNNER__HARBOR_BIN", str(tmp_path / "not-installed" / "harbor")
@@ -25,3 +25,19 @@ async def test_api_only_process_starts_without_harbor(
         # Do not leak a Settings object pointing at tmp_path into a later test
         # when collection order or randomization changes.
         get_settings.cache_clear()
+
+
+def test_test_database_configuration_invalidates_preimported_settings(
+    monkeypatch,
+) -> None:
+    from ge_api.settings import get_api_settings
+
+    monkeypatch.setenv(
+        "GE_API_DATABASE_URL", "postgresql+asyncpg://ge:ge@localhost:5432/ge"
+    )
+    get_api_settings.cache_clear()
+    assert get_api_settings().database_url.endswith("/ge")
+
+    configure_test_database_url("postgresql+asyncpg://ge:ge@localhost:5432/ge_test_ci")
+
+    assert get_api_settings().database_url.endswith("/ge_test_ci")
