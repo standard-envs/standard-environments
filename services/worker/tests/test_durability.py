@@ -827,9 +827,9 @@ async def test_unknown_cancelled_reservation_remains_retryable_until_inactive(
             super().__init__()
             self.probes = 0
 
-        async def runtime_state(self, job_id: UUID) -> RuntimeState:
+        async def runtime_state(self, job_id: UUID) -> str:
             self.probes += 1
-            return RuntimeState.UNKNOWN if self.probes == 1 else RuntimeState.INACTIVE
+            return "unknown" if self.probes == 1 else "inactive"
 
     runner = EventuallyInactiveRunner()
     service = make_service(session, runner, worker_settings)
@@ -855,6 +855,43 @@ async def test_unknown_cancelled_reservation_remains_retryable_until_inactive(
     assert job.attempts == attempts
     assert runner.submissions == []
     assert runner.discarded == [job.job_id]
+
+
+@pytest.mark.parametrize(
+    ("runtime_state", "expected_status", "cancel_calls"),
+    [
+        ("active", RunStatus.CANCELLED, 1),
+        ("inactive", RunStatus.CANCELLED, 0),
+        ("unknown", RunStatus.RUNNING, 0),
+        ("invalid-runtime-state", RunStatus.RUNNING, 0),
+    ],
+)
+async def test_string_runtime_states_preserve_fail_closed_cancellation(
+    session, users, worker_settings, runtime_state, expected_status, cancel_calls
+) -> None:
+    class StringStateRunner(FakeRunner):
+        async def runtime_state(self, job_id: UUID) -> str:
+            return runtime_state
+
+    runner = StringStateRunner()
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+    assert job is not None
+    job.cancel_requested_at = datetime.now(UTC)
+    await session.flush()
+
+    outcome = await service.poll(session, job)
+
+    assert outcome.status is expected_status
+    assert len(runner.cancellations) == cancel_calls
+    assert len(runner.submissions) == 1
+    if runtime_state in ("unknown", "invalid-runtime-state"):
+        assert runner.discarded == []
+        assert job.lease_token is not None
+    else:
+        assert runner.discarded == [job.job_id]
+        assert job.lease_token is None
 
 
 @pytest.mark.parametrize("runtime_state", ["active", "unknown"])

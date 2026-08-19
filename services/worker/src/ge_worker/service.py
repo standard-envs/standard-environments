@@ -435,18 +435,15 @@ class JobService:
         if probe is None:
             return None
         try:
-            state = await probe(job.job_id)
+            raw_state = await probe(job.job_id)
         except Exception:  # noqa: BLE001 -- inability to prove stopped is live
             logger.warning("could not prove runtime shutdown for %s", job.job_id)
             return RuntimeState.UNKNOWN
-        if state not in (
-            RuntimeState.ACTIVE,
-            RuntimeState.INACTIVE,
-            RuntimeState.UNKNOWN,
-        ):
+        try:
+            return RuntimeState(raw_state)
+        except (TypeError, ValueError):
             logger.warning("runner returned unknown runtime state for %s", job.job_id)
             return RuntimeState.UNKNOWN
-        return state
 
     async def _finish_cancellation(
         self, session: AsyncSession, job: JobSubmission
