@@ -107,11 +107,10 @@ async def test_launch_enqueues_and_returns_job_id(
     assert read_back.json()["trial_ids"] == []
 
 
-@pytest.mark.parametrize("agent", ["nop", "oracle"])
-def test_model_free_agents_have_zero_platform_estimate(agent: str) -> None:
+def test_nop_has_zero_platform_estimate() -> None:
     assert (
         estimate_task_job_usd(
-            agents=[agent],
+            agents=["nop"],
             models=None,
             n_attempts=3,
             tokens_per_trial=100_000,
@@ -119,6 +118,16 @@ def test_model_free_agents_have_zero_platform_estimate(agent: str) -> None:
         )
         == 0.0
     )
+
+
+def test_oracle_estimate_accounts_for_its_paid_judge() -> None:
+    assert estimate_task_job_usd(
+        agents=["oracle"],
+        models=None,
+        n_attempts=3,
+        tokens_per_trial=100_000,
+        usd_per_million_tokens=15.0,
+    ) == pytest.approx(4.5)
 
 
 async def test_server_estimate_cannot_be_bypassed_with_caller_chosen_zero(
@@ -142,6 +151,29 @@ async def test_server_estimate_cannot_be_bypassed_with_caller_chosen_zero(
     job = await session.get(JobSubmission, response.json()["job_id"])
     assert job is not None
     assert job.estimated_usd == response.json()["estimated_usd"]
+
+
+async def test_oracle_paid_judge_is_refused_by_server_spend_ceiling(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """Credential-free oracle work is not mistaken for spend-free nop work."""
+    _with_meter(api_app, tmp_path, max_job_usd=0.01)
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["oracle"],
+            "estimated_usd": 0.0,
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 402, response.text
+    assert "exceeds the per-job ceiling" in response.json()["detail"]
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 0
+    )
 
 
 async def test_job_status_includes_trial_ids_after_ingest(
@@ -193,6 +225,9 @@ async def test_cancel_stops_a_running_job(
             return handle.model_copy(
                 update={"status": RunStatus.CANCELLED, "finished_at": datetime.now(UTC)}
             )
+
+        async def collect(self, handle: RunHandle) -> dict[str, object]:
+            raise FileNotFoundError("cancelled run wrote no aggregate")
 
         async def runtime_state(self, job_id) -> RuntimeState:
             return RuntimeState.ACTIVE

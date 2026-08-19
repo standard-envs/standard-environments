@@ -50,7 +50,6 @@ from ge_api.services.gate import (
     materialise_bundle,
 )
 from ge_api.services.job_env import JobEnvRefused, build_job_env
-from ge_core.models.agent_roster import CREDENTIALLESS_NATIVE_AGENTS
 from ge_core.models.credential import CredentialRole
 from ge_core.ports.meter import CostMeter, enforce_ceiling
 from ge_core.ports.runner import RunStatus
@@ -65,6 +64,10 @@ logger = logging.getLogger(__name__)
 HARBOR_RUN_KIND = "harbor_run"
 DEFAULT_JOB_ESTIMATED_TOKENS_PER_TRIAL = 100_000
 DEFAULT_JOB_BLENDED_USD_PER_MILLION_TOKENS = 15.0
+#: ``oracle`` needs no agent credential, but it still invokes a paid verifier.
+#: Credential-free and spend-free are different properties; only Harbor's nop
+#: agent is guaranteed to execute without a model call.
+ZERO_COST_NATIVE_AGENTS = frozenset({"nop"})
 
 
 class JobSubmissionRefused(RuntimeError):
@@ -92,9 +95,7 @@ def estimate_task_job_usd(
     it scales with the work Harbor will create: agents x models x attempts.
     """
     model_count = len(models) if models else 1
-    metered_agent_count = sum(
-        agent not in CREDENTIALLESS_NATIVE_AGENTS for agent in agents
-    )
+    metered_agent_count = sum(agent not in ZERO_COST_NATIVE_AGENTS for agent in agents)
     trial_count = metered_agent_count * model_count * n_attempts
     return round(
         trial_count * tokens_per_trial * usd_per_million_tokens / 1_000_000,

@@ -382,6 +382,10 @@ async def adopt_running(
     conditions = [
         JobSubmission.status == RunStatus.RUNNING,
         JobSubmission.external_ref.is_not(None),
+        # Once the dedicated lane starts cancellation it exclusively owns the
+        # row. A second worker may SKIP LOCKED there and otherwise observe the
+        # old committed version here, issuing a concurrent runner.cancel.
+        JobSubmission.cancellation_started_at.is_(None),
     ]
     if kinds:
         conditions.append(JobSubmission.kind.in_(kinds))

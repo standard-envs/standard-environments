@@ -1482,6 +1482,14 @@ def test_signal_after_observed_child_exit_does_not_rewrite_success() -> None:
         )
         == 128 + signal.SIGTERM
     )
+    assert (
+        _final_exit_code(
+            1,
+            received_signal=signal.SIGTERM,
+            child_exit_observed=True,
+        )
+        == 1
+    )
 
 
 def test_supervisor_publishes_launch_intent_before_wrapper_popen(

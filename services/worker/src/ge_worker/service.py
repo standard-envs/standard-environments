@@ -625,7 +625,11 @@ class JobService:
                     status=RunStatus.RUNNING,
                     error=f"cancellation failed: {type(exc).__name__}: {exc}",
                 )
-            if cancelled.status in (RunStatus.SUCCEEDED, RunStatus.FAILED):
+            if cancelled.status in (
+                RunStatus.SUCCEEDED,
+                RunStatus.FAILED,
+                RunStatus.CANCELLED,
+            ):
                 return await self._finish_terminal(session, job, handle, cancelled)
             if cancelled.status is not RunStatus.CANCELLED:
                 await store.heartbeat(
@@ -727,13 +731,10 @@ class JobService:
                 error="runtime cleanup deferred; shutdown is not proven",
             )
 
-        if current.status is RunStatus.CANCELLED:
-            await store.ack(session, job, status=RunStatus.CANCELLED)
-            return PollOutcome(job_id=job.job_id, status=RunStatus.CANCELLED)
-
-        # Succeeded or failed: either way Harbor may have written results, and
-        # a failed job's completed trials are still worth having. Ingest first,
-        # decide the job's fate second.
+        # Succeeded, failed, or cancelled: Harbor may have written results, and
+        # completed trials are still worth having (and may already be paid for).
+        # Ingest first, decide the job's fate second. A cancelled run with no
+        # aggregate remains a normal cancellation through the FileNotFound path.
         ingested: IngestSummary | None = None
         try:
             result = await self._services.runner.collect(handle)
@@ -782,7 +783,7 @@ class JobService:
                 job_id=job.job_id, status=RunStatus.FAILED, error=str(exc)
             )
 
-        if job.kind == GATE_KIND:
+        if job.kind == GATE_KIND and current.status is not RunStatus.CANCELLED:
             await record_gate_result(
                 session,
                 job.job_id,
@@ -895,7 +896,7 @@ class JobService:
             # no-handle requests remain eligible on the next tick so UNKNOWN
             # can eventually become INACTIVE without ever being relaunched.
             attempted_cancellations: set[UUID] = set()
-            for _ in range(100):
+            for _ in range(self._settings.max_cancellations_per_tick):
                 cancellation = await store.claim_cancellation(
                     session,
                     kinds=self._settings.kinds,
@@ -1029,6 +1030,13 @@ class JobService:
                 exclude_job_ids=attempted_cancellations,
             )
             for job in running:
+                if job.cancel_requested_at is not None:
+                    if (
+                        len(attempted_cancellations)
+                        >= self._settings.max_cancellations_per_tick
+                    ):
+                        continue
+                    attempted_cancellations.add(job.job_id)
                 await self.poll(session, job)
                 touched += 1
 

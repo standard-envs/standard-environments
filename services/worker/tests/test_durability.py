@@ -725,6 +725,75 @@ async def test_slow_launch_cancellation_is_attempted_only_once_in_the_tick(
             )
 
 
+async def test_cancellation_lane_excludes_concurrent_adoption(engine) -> None:
+    """A second worker cannot cancel a row while its lane owner holds the lock."""
+    from ge_core.adapters.factory import build_services
+
+    class BlockingCancelRunner(FakeRunner):
+        def __init__(self) -> None:
+            super().__init__()
+            self.collect_error = FileNotFoundError("cancelled run wrote no aggregate")
+            self.first_entered = asyncio.Event()
+            self.second_entered = asyncio.Event()
+            self.release = asyncio.Event()
+
+        async def cancel(self, handle: RunHandle) -> RunHandle:
+            self.cancellations.append(handle.job_id)
+            if len(self.cancellations) == 1:
+                self.first_entered.set()
+            else:
+                self.second_entered.set()
+            await self.release.wait()
+            return handle.model_copy(update={"status": RunStatus.CANCELLED})
+
+    runner = BlockingCancelRunner()
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    services = replace(build_services(Settings()), runner=runner)
+    settings = WorkerSettings(max_running_jobs=4)
+    workers = [JobService(factory, services, settings) for _ in range(2)]
+    job_id = uuid4()
+    now = datetime.now(UTC)
+    async with factory() as setup:
+        setup.add(
+            JobSubmission(
+                job_id=job_id,
+                status=RunStatus.RUNNING,
+                harbor_job_config={"jobs": []},
+                external_ref="4242",
+                attempts=1,
+                max_attempts=2,
+                lease_token=uuid4(),
+                lease_expires_at=now + timedelta(minutes=5),
+                cancel_requested_at=now,
+                cancellation_started_at=now,
+            )
+        )
+        await setup.commit()
+
+    first_tick = asyncio.create_task(workers[0].tick())
+    second_tick: asyncio.Task[int] | None = None
+    try:
+        await asyncio.wait_for(runner.first_entered.wait(), timeout=1)
+        second_tick = asyncio.create_task(workers[1].tick())
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(
+                asyncio.shield(runner.second_entered.wait()), timeout=0.25
+            )
+    finally:
+        runner.release.set()
+        await asyncio.gather(
+            first_tick,
+            *(task for task in (second_tick,) if task is not None),
+            return_exceptions=True,
+        )
+        async with engine.begin() as connection:
+            await connection.execute(
+                sa.delete(JobSubmission).where(JobSubmission.job_id == job_id)
+            )
+
+    assert runner.cancellations == [job_id]
+
+
 # --------------------------------------------------------------------------
 # restart
 # --------------------------------------------------------------------------
@@ -1073,6 +1142,39 @@ async def test_cancel_result_that_won_the_signal_race_is_ingested(
     assert job.status is RunStatus.SUCCEEDED
 
 
+async def test_cancelled_run_ingests_completed_paid_trials(
+    session, users, worker_settings
+) -> None:
+    """Cancellation keeps every completed trial Harbor made collectible."""
+
+    class PartiallyCompletedRunner(FakeRunner):
+        async def runtime_state(self, job_id: UUID) -> RuntimeState:
+            return RuntimeState.ACTIVE
+
+    runner = PartiallyCompletedRunner()
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+    assert job is not None
+    job.cancel_requested_at = datetime.now(UTC)
+    await session.flush()
+
+    outcome = await service.poll(session, job)
+
+    assert outcome.status is RunStatus.CANCELLED
+    assert job.status is RunStatus.CANCELLED
+    assert outcome.ingested is not None
+    assert outcome.ingested.n_trials == 1
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(Trial)
+            .where(Trial.job_id == job.job_id)
+        )
+        == 1
+    )
+
+
 async def test_cancel_defers_when_persisted_handle_cannot_be_rehydrated(
     session, users, worker_settings
 ) -> None:
@@ -1210,6 +1312,30 @@ async def test_tick_attempts_a_deferred_cancellation_only_once(
     assert job.status is RunStatus.RUNNING
     assert job.terminalization_attempts == 1
     assert len(runner.submissions) == 1
+
+
+async def test_tick_bounds_cancellation_work(session, users, worker_settings) -> None:
+    """A cancellation burst cannot monopolize one worker tick."""
+    runner = FakeRunner()
+    runner.collect_error = FileNotFoundError("cancelled run wrote no aggregate")
+    bounded = worker_settings.model_copy(update={"max_cancellations_per_tick": 2})
+    service = make_service(session, runner, bounded)
+    jobs: list[JobSubmission] = []
+    for _ in range(5):
+        await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+        job = await service.claim_and_launch(session)
+        assert job is not None
+        job.cancel_requested_at = datetime.now(UTC)
+        job.cancellation_started_at = datetime.now(UTC)
+        jobs.append(job)
+    await session.flush()
+
+    touched = await service.tick()
+
+    assert touched == 2
+    assert sum(job.status is RunStatus.CANCELLED for job in jobs) == 2
+    assert sum(job.status is RunStatus.RUNNING for job in jobs) == 3
+    assert len(runner.cancellations) == 2
 
 
 @pytest.mark.parametrize("runtime_state", ["active", "unknown"])
