@@ -12,6 +12,7 @@ import subprocess
 import tomllib
 from base64 import b64encode
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -70,6 +71,7 @@ def _verifier_harness_env(
     verifier_env: dict[str, str],
     *,
     codex_home: Path | None = None,
+    hostile_path_overrides: bool = True,
 ) -> tuple[dict[str, str], Path]:
     """Build a hermetic shell environment with a deterministic RewardKit stand-in."""
     bin_dir = tmp_path / "bin"
@@ -91,6 +93,9 @@ if [ -n "${GE_TEST_REWARDKIT_SIGNAL_PARENT:-}" ]; then
     sleep 1
     exit 97
 fi
+if [ -n "${GE_TEST_REWARDKIT_CODEX_HOME:-}" ]; then
+    printf '%s' "${CODEX_HOME-unset}" > "$GE_TEST_REWARDKIT_CODEX_HOME"
+fi
 while [ "$#" -gt 0 ]; do
     if [ "$1" = "--output" ]; then
         shift
@@ -105,15 +110,22 @@ exit 2
     rewardkit.chmod(0o755)
     codex_home = codex_home or tmp_path / "codex-home"
     logs = tmp_path / "logs"
+    hostile_paths = (
+        {
+            "GE_VERIFIER_LOG_DIR": str(tmp_path / "ignored-logs"),
+            "GE_REWARDKIT_TESTS_DIR": str(tmp_path / "ignored-tests"),
+            "GE_REWARDKIT_WORKSPACE": str(tmp_path / "ignored-workspace"),
+            "CODEX_HOME": str(tmp_path / "ignored-codex-home"),
+        }
+        if hostile_path_overrides
+        else {}
+    )
     env = {
         "PATH": f"{bin_dir}:/usr/bin:/bin",
         **verifier_env,
         # Production-name overrides are hostile inputs. Pytest paths travel
-        # only through the explicit argv mode built below.
-        "GE_VERIFIER_LOG_DIR": str(tmp_path / "ignored-logs"),
-        "GE_REWARDKIT_TESTS_DIR": str(tmp_path / "ignored-tests"),
-        "GE_REWARDKIT_WORKSPACE": str(tmp_path / "ignored-workspace"),
-        "CODEX_HOME": str(tmp_path / "ignored-codex-home"),
+        # only through the transformed test copy built below.
+        **hostile_paths,
         "GE_TEST_VERIFIER_LOG_DIR": str(logs),
         "GE_TEST_REWARDKIT_TESTS_DIR": str(task_dir / "tests"),
         "GE_TEST_REWARDKIT_WORKSPACE": str(tmp_path / "workspace"),
@@ -482,6 +494,58 @@ def test_rendered_verifier_receives_only_the_selected_judge_credential(
     assert "ANTHROPIC_AUTH_TOKEN" not in resolved
     assert agent_secret not in resolved.values()
     assert "CODEX_AUTH_JSON_PATH" in agent_env
+
+
+def test_openai_judge_channel_removes_contributed_codex_home_before_rewardkit(
+    tmp_path: Path,
+) -> None:
+    task_dir = _render_apex_task(tmp_path)
+    blob = '{"auth_mode":"chatgpt","tokens":{"access_token":"selected"}}'
+    runner = LocalHarborRunner(tmp_path / "runs", harbor_bin="true")
+    spec = JobSpec(
+        job_id=uuid4(),
+        harbor_job_config={"agents": [{"name": "claude-code"}]},
+        judge_credential=env_for(
+            CredentialProvider.OPENAI,
+            CredentialKind.OAUTH_SUBSCRIPTION,
+            blob,
+        ),
+        extra_env={
+            "REWARDKIT_JUDGE": "codex",
+            "REWARDKIT_MODEL": "gpt-5.2",
+        },
+    )
+    _, verifier_channel = runner._credential_channels(spec, runner.job_dir(spec.job_id))
+    from ge_core.credential_channel import RoleCredentialChannel
+    from ge_core.harbor_process import _inject_channels
+
+    config: dict[str, Any] = {
+        "verifier": {"env": {"CODEX_HOME": "/contributor/wrong-codex-home"}}
+    }
+    _inject_channels(config, RoleCredentialChannel(), verifier_channel)
+    resolved = config["verifier"]["env"]
+
+    assert "CODEX_HOME" not in resolved
+    env, auth_file = _verifier_harness_env(
+        tmp_path,
+        task_dir,
+        resolved,
+        hostile_path_overrides=False,
+    )
+    marker = tmp_path / "rewardkit-codex-home"
+    env["GE_TEST_REWARDKIT_CODEX_HOME"] = str(marker)
+
+    result = subprocess.run(
+        _verifier_harness_command(task_dir, env),
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert auth_file.read_text() == blob
+    assert marker.read_text() == "unset"
 
 
 def test_verifier_harness_refuses_a_preexisting_different_codex_cache(

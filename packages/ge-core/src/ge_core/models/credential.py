@@ -323,11 +323,12 @@ class CredentialMaterial(BaseModel):
 
 #: Every variable any mapping below touches, set or unset.
 #:
-#: Exported so the runner and the tests can assert on the *whole* surface --
-#: "no `ANTHROPIC_API_KEY` in the child env" is only a meaningful claim if the
-#: set of variables credentials can reach is written down somewhere. Force
-#: flags stay on this surface so ambient copies are stripped, but no mapping
-#: below emits their dangerous one-byte values.
+#: Exported so the runner and tests can assert on the *whole* reviewed surface.
+#: The Harbor process ambient environment is already a positive allowlist; this
+#: set does not strip it. Instead, each selected role carries the applicable
+#: names from ``CredentialMaterial.unset`` so the supervisor can delete hostile
+#: contributor literals before applying that role's values. Force flags stay on
+#: the surface, but no mapping emits their dangerous one-byte values.
 PROVIDER_ENV_SURFACE: frozenset[str] = frozenset(
     {
         "ANTHROPIC_API_KEY",
@@ -345,6 +346,10 @@ PROVIDER_ENV_SURFACE: frozenset[str] = frozenset(
         # -- so it is on the surface and in every OpenAI `unset` list below,
         # and the runner is the only thing allowed to set it.
         "CODEX_AUTH_JSON_PATH",
+        # Codex honors this process variable when locating its login cache. A
+        # contributor-controlled value can redirect either the Harbor agent or
+        # RewardKit judge away from the cache selected for this job.
+        "CODEX_HOME",
         "GOOGLE_API_KEY",
         "GEMINI_API_KEY",
     }
@@ -443,6 +448,7 @@ def env_for(
                         "OPENAI_API_KEY",
                         "CODEX_FORCE_AUTH_JSON",
                         "CODEX_AUTH_JSON_PATH",
+                        "CODEX_HOME",
                         "CODEX_ACCESS_TOKEN",
                     }
                 ),
@@ -459,6 +465,7 @@ def env_for(
                         "CODEX_AUTH_JSON_B64",
                         "CODEX_ACCESS_TOKEN",
                         "CODEX_AUTH_JSON_PATH",
+                        "CODEX_HOME",
                     }
                 ),
                 source=source,

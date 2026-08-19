@@ -148,8 +148,8 @@ PY
         else
             # Both names are private mode-0600 links to the same inode inside
             # the fixed mode-0700 cache directory. A failed unlink creates no
-            # additional reader, so warn and retry from the EXIT trap without
-            # voiding an otherwise valid judge run.
+            # additional reader. Warn and leave that safe hardlink in place;
+            # the cache-seeding traps are cleared below and do not retry it.
             echo "could not remove Codex subscription cache staging file" >&2
         fi
         umask "$previous_umask"

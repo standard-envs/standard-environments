@@ -651,6 +651,23 @@ def test_every_variable_a_mapping_touches_is_declared() -> None:
             assert material.unset <= PROVIDER_ENV_SURFACE
 
 
+@pytest.mark.parametrize("kind", list(CredentialKind))
+def test_openai_roles_delete_a_contributed_codex_home(kind: CredentialKind) -> None:
+    material = env_for(CredentialProvider.OPENAI, kind, "x" * 40)
+
+    assert "CODEX_HOME" in PROVIDER_ENV_SURFACE
+    assert "CODEX_HOME" in material.unset
+
+
+@pytest.mark.parametrize("kind", list(CredentialKind))
+def test_non_codex_roles_preserve_a_contributed_codex_home(
+    kind: CredentialKind,
+) -> None:
+    material = env_for(CredentialProvider.ANTHROPIC, kind, "x" * 40)
+
+    assert "CODEX_HOME" not in material.unset
+
+
 def test_every_byo_tier_is_ineligible_for_delivery() -> None:
     """D14, stated as a test rather than as prose in two files.
 

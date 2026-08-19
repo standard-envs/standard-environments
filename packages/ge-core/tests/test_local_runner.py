@@ -949,13 +949,22 @@ async def test_pinned_harbor_codex_uploads_the_host_auth_path_into_the_container
     )
     agent_channel, _ = runner._credential_channels(spec, runner.job_dir(spec.job_id))
     config: dict[str, Any] = {
-        "agents": [{"env": {"CODEX_AUTH_JSON_PATH": "/contributor/wrong-auth.json"}}]
+        "agents": [
+            {
+                "env": {
+                    "CODEX_AUTH_JSON_PATH": "/contributor/wrong-auth.json",
+                    "CODEX_HOME": "/contributor/wrong-codex-home",
+                }
+            }
+        ]
     }
     _inject_channels(config, agent_channel, RoleCredentialChannel())
-    selected_path = Path(config["agents"][0]["env"]["CODEX_AUTH_JSON_PATH"])
+    resolved_agent_env = config["agents"][0]["env"]
+    selected_path = Path(resolved_agent_env["CODEX_AUTH_JSON_PATH"])
 
     assert selected_path.read_text() == blob
     assert selected_path != Path("/contributor/wrong-auth.json")
+    assert "CODEX_HOME" not in resolved_agent_env
 
     class RecordingEnvironment:
         default_user = "agent"
