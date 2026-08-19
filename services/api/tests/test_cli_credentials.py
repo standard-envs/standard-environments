@@ -320,3 +320,109 @@ async def test_nop_batch_scope_and_selector_propagation(
             await connection.execute(
                 sa.text("DELETE FROM users WHERE user_id = :user"), {"user": user_id}
             )
+
+
+async def test_nop_batch_queues_unmeasured_gate_row_and_skips_clean_nop(
+    engine, database_url, monkeypatch, capsys
+) -> None:
+    user_id = f"batch-null-user-{uuid4()}"
+    org = f"batch-null-org-{uuid4()}"
+    unmeasured, clean_nop = uuid4(), uuid4()
+    digests = {
+        unmeasured: "sha256:" + "4" * 64,
+        clean_nop: "sha256:" + "5" * 64,
+    }
+    async with engine.begin() as connection:
+        await connection.execute(
+            sa.text(
+                "INSERT INTO users (user_id, role) VALUES (:user, 'contributor'::role)"
+            ),
+            {"user": user_id},
+        )
+        for task_id, name in ((unmeasured, "unmeasured"), (clean_nop, "clean-nop")):
+            await connection.execute(
+                sa.text(
+                    "INSERT INTO tasks (task_id, org, name, version, digest, "
+                    "archive_digest, state, contributor_id, title, domain) "
+                    "VALUES (:task, :org, :name, 1, :digest, :digest, "
+                    "'draft'::review_state, :user, :name, 'test')"
+                ),
+                {
+                    "task": task_id,
+                    "org": org,
+                    "name": name,
+                    "digest": digests[task_id],
+                    "user": user_id,
+                },
+            )
+        # Ingest creates this authoritative row before either gate rung has
+        # executed. Its nullable measurements must mean "queue nop", not SQL
+        # UNKNOWN that disappears behind a negated clean-nop predicate.
+        await connection.execute(
+            sa.text(
+                "INSERT INTO validity_gate_results (task_id, digest) "
+                "VALUES (:unmeasured, :unmeasured_digest), "
+                "(:clean_nop, :clean_nop_digest)"
+            ),
+            {
+                "unmeasured": unmeasured,
+                "unmeasured_digest": digests[unmeasured],
+                "clean_nop": clean_nop,
+                "clean_nop_digest": digests[clean_nop],
+            },
+        )
+        await connection.execute(
+            sa.text(
+                "UPDATE validity_gate_results SET nop_reward = 0.0, "
+                "nop_exceptions = 0 WHERE task_id = :task"
+            ),
+            {"task": clean_nop},
+        )
+
+    monkeypatch.setenv("GE_API_DATABASE_URL", database_url)
+    await dispose_engine()
+    args = build_parser().parse_args(
+        [
+            "gate",
+            "--all",
+            "--limit",
+            "10",
+            "--org",
+            org,
+            "--as-user",
+            user_id,
+        ]
+    )
+    try:
+        assert await _run_gate_all(args) == 0
+        async with engine.connect() as connection:
+            rows = list(
+                (
+                    await connection.execute(
+                        sa.text(
+                            "SELECT r.task_id, r.rung::text FROM validity_gate_runs r "
+                            "JOIN job_submissions j ON j.job_id = r.job_id "
+                            "WHERE j.submitted_by = :user"
+                        ),
+                        {"user": user_id},
+                    )
+                ).tuples()
+            )
+        assert rows == [(unmeasured, "nop")]
+        output = capsys.readouterr().out
+        assert "queued  1 gate rungs" in output
+        assert "awaiting 1 paid oracle authorizations" in output
+    finally:
+        await dispose_engine()
+        async with engine.begin() as connection:
+            await connection.execute(
+                sa.text("DELETE FROM job_submissions WHERE submitted_by = :user"),
+                {"user": user_id},
+            )
+            await connection.execute(
+                sa.text("DELETE FROM tasks WHERE task_id = ANY(:tasks)"),
+                {"tasks": [unmeasured, clean_nop]},
+            )
+            await connection.execute(
+                sa.text("DELETE FROM users WHERE user_id = :user"), {"user": user_id}
+            )

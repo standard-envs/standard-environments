@@ -1026,7 +1026,7 @@ async def _run_gate_all(args: argparse.Namespace) -> int:
                     )
                 ).scalar_one()
             )
-            base = base.where(~resumable_nop)
+            base = base.where(resumable_nop.is_not(True))
         rows = list(
             (
                 await session.execute(
