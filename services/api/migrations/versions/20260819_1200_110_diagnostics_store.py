@@ -153,6 +153,11 @@ def upgrade() -> None:
         "diagnostic_model_set_members",
         ["model_set_id"],
     )
+    op.create_index(
+        "ix_diagnostic_model_set_members_model_id",
+        "diagnostic_model_set_members",
+        ["model_id"],
+    )
 
     op.create_table(
         "hint_curve_runs",
@@ -216,6 +221,9 @@ def upgrade() -> None:
         sa.UniqueConstraint("run_id", "member_id", "agent_name", "rung"),
     )
     op.create_index("ix_hint_curve_points_run_id", "hint_curve_points", ["run_id"])
+    op.create_index(
+        "ix_hint_curve_points_member_id", "hint_curve_points", ["member_id"]
+    )
     op.create_table(
         "hint_curve_point_evidence",
         sa.Column(
@@ -248,6 +256,11 @@ def upgrade() -> None:
         "ix_hint_curve_point_evidence_run_id",
         "hint_curve_point_evidence",
         ["run_id"],
+    )
+    op.create_index(
+        "ix_hint_curve_point_evidence_trial_id",
+        "hint_curve_point_evidence",
+        ["trial_id"],
     )
     op.create_table(
         "hint_curve_summaries",
@@ -284,6 +297,9 @@ def upgrade() -> None:
     )
     op.create_index(
         "ix_hint_curve_summaries_run_id", "hint_curve_summaries", ["run_id"]
+    )
+    op.create_index(
+        "ix_hint_curve_summaries_member_id", "hint_curve_summaries", ["member_id"]
     )
 
     op.create_table(
@@ -446,6 +462,16 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("result_id", "trial_id"),
     )
+    op.create_index(
+        "ix_discrimination_evidence_trial_id",
+        "discrimination_evidence",
+        ["trial_id"],
+    )
+    op.create_index(
+        "ix_discrimination_evidence_member_id",
+        "discrimination_evidence",
+        ["member_id"],
+    )
 
     op.create_table(
         "gate_history",
@@ -539,6 +565,9 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.PrimaryKeyConstraint("history_rung_id", "trial_id"),
+    )
+    op.create_index(
+        "ix_gate_history_trials_trial_id", "gate_history_trials", ["trial_id"]
     )
 
     for table in ("calibration_points", "calibration_summaries"):
@@ -1273,7 +1302,11 @@ def upgrade() -> None:
                 WHERE history_id = target_history AND rung = 'oracle';
             SELECT count(*) INTO rung_error_count FROM gate_history_rungs
                 WHERE history_id = target_history AND gate_error IS NOT NULL;
-            IF parent_error IS NOT NULL OR rung_error_count > 0
+            IF rung_error_count > 0 AND parent_error IS NULL THEN
+                RAISE EXCEPTION 'rung gate error requires parent gate error'
+                    USING ERRCODE = 'check_violation';
+            END IF;
+            IF parent_error IS NOT NULL
                OR COALESCE(nop_exceptions, 0) <> 0
                OR COALESCE(oracle_exceptions, 0) <> 0 THEN
                 derived := 'void';

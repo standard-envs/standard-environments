@@ -190,6 +190,21 @@ async def test_diagnostics_schema_is_fully_normalized(session) -> None:
     )
     assert denormalized == []
 
+    indexes = set(
+        await session.scalars(
+            sa.text("SELECT indexname FROM pg_indexes WHERE schemaname = 'public'")
+        )
+    )
+    assert {
+        "ix_diagnostic_model_set_members_model_id",
+        "ix_hint_curve_points_member_id",
+        "ix_hint_curve_point_evidence_trial_id",
+        "ix_hint_curve_summaries_member_id",
+        "ix_discrimination_evidence_trial_id",
+        "ix_discrimination_evidence_member_id",
+        "ix_gate_history_trials_trial_id",
+    } <= indexes
+
 
 async def test_not_measured_is_distinguishable_from_zero(
     session, users, client
@@ -1016,6 +1031,50 @@ async def test_gate_history_rejects_stored_outcome_contradiction(
     await session.flush()
     savepoint = await session.begin_nested()
     with pytest.raises((IntegrityError, DBAPIError), match="contradicts evidence"):
+        await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
+    await savepoint.rollback()
+
+
+async def test_gate_history_rung_error_requires_parent_error(session, users) -> None:
+    savepoint = await session.begin_nested()
+    task = await _task(session, name="gate-rung-error", digest="sha256:" + "ab" * 32)
+    nop_job = await _gate_job(session, task, GateRung.NOP)
+    oracle_job = await _gate_job(session, task, GateRung.ORACLE)
+    history = GateHistory(
+        digest=task.digest,
+        task_id=task.task_id,
+        checked_at=datetime.now(UTC),
+        outcome=GateOutcome.PASSING,
+        canary_present=True,
+        schema_valid=True,
+        quality_check_passed=True,
+        n_rungs=2,
+    )
+    session.add(history)
+    await session.flush()
+    session.add_all(
+        [
+            GateHistoryRung(
+                history_id=history.history_id,
+                rung=GateRung.NOP,
+                job_id=nop_job.job_id,
+                reward=0.0,
+                exceptions=0,
+                gate_error=GateError.VERIFIER_FAILED,
+                n_trials=0,
+            ),
+            GateHistoryRung(
+                history_id=history.history_id,
+                rung=GateRung.ORACLE,
+                job_id=oracle_job.job_id,
+                reward=1.0,
+                exceptions=0,
+                n_trials=0,
+            ),
+        ]
+    )
+    await session.flush()
+    with pytest.raises((IntegrityError, DBAPIError), match="requires parent"):
         await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
     await savepoint.rollback()
 

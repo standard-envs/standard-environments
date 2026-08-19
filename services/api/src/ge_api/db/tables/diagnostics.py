@@ -78,6 +78,7 @@ class DiagnosticModelSetMember(Base):
         sa.Uuid,
         sa.ForeignKey("models.model_id", ondelete="RESTRICT"),
         nullable=False,
+        index=True,
     )
     ordinal: Mapped[int] = mapped_column(sa.Integer, nullable=False)
 
@@ -132,6 +133,7 @@ class HintCurvePoint(Base):
         sa.Uuid,
         sa.ForeignKey("diagnostic_model_set_members.member_id", ondelete="RESTRICT"),
         nullable=False,
+        index=True,
     )
     agent_name: Mapped[str] = mapped_column(sa.Text, nullable=False)
     rung: Mapped[HintRung] = mapped_column(
@@ -167,6 +169,7 @@ class HintCurvePointEvidence(Base):
         sa.Uuid,
         sa.ForeignKey("trials.trial_id", ondelete="RESTRICT"),
         primary_key=True,
+        index=True,
     )
     score: Mapped[float] = mapped_column(sa.Float, nullable=False)
 
@@ -197,6 +200,7 @@ class HintCurveSummary(Base):
         sa.Uuid,
         sa.ForeignKey("diagnostic_model_set_members.member_id", ondelete="RESTRICT"),
         nullable=False,
+        index=True,
     )
     curve_shape: Mapped[HintCurveShape] = mapped_column(
         pg_enum(HintCurveShape, "hint_curve_shape"), nullable=False
@@ -350,11 +354,13 @@ class DiscriminationEvidence(Base):
         sa.Uuid,
         sa.ForeignKey("trials.trial_id", ondelete="RESTRICT"),
         primary_key=True,
+        index=True,
     )
     member_id: Mapped[UUID] = mapped_column(
         sa.Uuid,
         sa.ForeignKey("diagnostic_model_set_members.member_id", ondelete="RESTRICT"),
         nullable=False,
+        index=True,
     )
     score: Mapped[float] = mapped_column(sa.Float, nullable=False)
 
@@ -455,4 +461,5 @@ class GateHistoryTrial(Base):
         sa.Uuid,
         sa.ForeignKey("trials.trial_id", ondelete="RESTRICT"),
         primary_key=True,
+        index=True,
     )
