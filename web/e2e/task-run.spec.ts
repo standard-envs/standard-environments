@@ -1,18 +1,50 @@
 import { expect, test } from "@playwright/test";
 
 /**
- * The core path: open a task, replay a cached run, read transcript and grade.
+ * The core path: open a task, launch a platform job, read transcript and grade.
  *
  * One caveat stated plainly, because a test that implies more than it proves
- * is worse than no test. This is explicitly a cached replay: the selected
- * agent's newest fixture trial is revealed, and no agent executes because
- * `src/data/client.ts` issues no mutation. What this suite proves is the front
- * end's whole replay path on fixture data. It proves nothing about execution.
+ * is worse than no test. The browser really issues POST /jobs and polls
+ * GET /jobs/{id}, but Playwright intercepts that API boundary and returns a
+ * finished job. This proves the web integration, not Harbor execution; the
+ * Python acceptance suite owns API-to-worker-to-runner behavior.
  */
 
 const TASK = "q3-ledger-reconcile";
 
 test("open a task, start a run, see the transcript and the grade", async ({ page }) => {
+  const apiRequests: Array<{ method: string; body: unknown; devUser: string | undefined }> = [];
+  await page.route("http://localhost:8000/jobs**", async (route) => {
+    const request = route.request();
+    const cors = {
+      "access-control-allow-origin": request.headers().origin ?? "*",
+      "access-control-allow-headers": "content-type,x-dev-user",
+      "access-control-allow-methods": "GET,POST,OPTIONS",
+      "content-type": "application/json",
+    };
+    if (request.method() === "OPTIONS") {
+      await route.fulfill({ status: 204, headers: cors });
+      return;
+    }
+    apiRequests.push({
+      method: request.method(),
+      body: request.postDataJSON() ?? null,
+      devUser: request.headers()["x-dev-user"],
+    });
+    const succeeded = request.method() === "GET";
+    await route.fulfill({
+      status: succeeded ? 200 : 202,
+      headers: cors,
+      body: JSON.stringify({
+        job_id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+        kind: "harbor_run",
+        status: succeeded ? "succeeded" : "pending",
+        estimated_usd: 1.5,
+        trial_ids: succeeded ? ["36af7554-ad7d-4141-b9bb-d31b12933aa0"] : [],
+      }),
+    });
+  });
+
   await page.goto("/tasks");
 
   // 1. the index
@@ -22,21 +54,29 @@ test("open a task, start a run, see the transcript and the grade", async ({ page
   // 2. the workbench, before any run
   await page.getByRole("link", { name: new RegExp(TASK) }).click();
   await expect(page).toHaveURL(/\/tasks\/tsk_q3_ledger_reconcile$/);
-  await expect(page.getByText("No cached run selected")).toBeVisible();
+  await expect(page.getByText("No run selected")).toBeVisible();
 
   // The authoring pane is modules, lazily loaded, projected by the host.
   await expect(
     page.getByText("Reconciled balance ties to the bank statement to the cent"),
   ).toBeVisible();
 
-  // 3. replay the selected agent's cached run
-  await page.getByRole("button", { name: "▸ Replay cached run" }).last().click();
+  // 3. launch the selected agent through the real HTTP client seam
+  await page.getByRole("button", { name: "▸ Run", exact: true }).last().click();
 
   // 4. the transcript renders
   await expect(page.getByRole("tab", { name: "Transcript" })).toBeVisible();
   await expect(page.getByText("environment ready")).toBeVisible();
   await expect(page.getByText("final answer")).toBeVisible();
   await expect(page.getByText("anthropic/claude-sonnet-4-5").first()).toBeVisible();
+  expect(apiRequests).toEqual([
+    {
+      method: "POST",
+      body: { task_id: "tsk_q3_ledger_reconcile", agents: ["claude-code"] },
+      devUser: "dev-contributor",
+    },
+    { method: "GET", body: null, devUser: "dev-contributor" },
+  ]);
 
   // A tool payload expands in place.
   await page.getByText("query_ledger").click();

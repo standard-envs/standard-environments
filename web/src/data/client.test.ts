@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { z } from "zod";
@@ -226,6 +226,10 @@ beforeEach(async () => {
   client = await freshClient();
 });
 
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
 describe("fetchTaskList", () => {
   it("returns rows that satisfy the TaskSummary contract", async () => {
     const list = await client.fetchTaskList();
@@ -379,6 +383,129 @@ describe("fetchTranscript / fetchGrade", () => {
   });
 });
 
+describe("platform jobs", () => {
+  it("starts a real run with POST /jobs and the selected agent", async () => {
+    const fetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          job_id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+          kind: "harbor_run",
+          status: "pending",
+          estimated_usd: 1.5,
+          trial_ids: [],
+        }),
+        { status: 202, headers: { "content-type": "application/json" } },
+      ),
+    );
+    vi.stubGlobal("fetch", fetch);
+
+    const job = await client.startRun({
+      taskId: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+      agent: "codex",
+      devUserId: "dev-contributor",
+    });
+
+    expect(job).toMatchObject({
+      id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+      status: "pending",
+      estimatedUsd: 1.5,
+      trialIds: [],
+    });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const [url, init] = fetch.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("http://localhost:8000/jobs");
+    expect(init.method).toBe("POST");
+    expect(init.headers).toMatchObject({
+      "content-type": "application/json",
+      "X-Dev-User": "dev-contributor",
+    });
+    expect(JSON.parse(init.body as string)).toEqual({
+      task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+      agents: ["codex"],
+    });
+  });
+
+  it("polls GET /jobs/{id} and preserves the resulting trial ids", async () => {
+    const fetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          job_id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+          kind: "harbor_run",
+          status: "succeeded",
+          estimated_usd: 1.5,
+          trial_ids: ["36af7554-ad7d-4141-b9bb-d31b12933aa0"],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    vi.stubGlobal("fetch", fetch);
+
+    const job = await client.fetchJob(
+      "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+      "dev-contributor",
+    );
+
+    expect(job.status).toBe("succeeded");
+    expect(job.trialIds).toEqual(["36af7554-ad7d-4141-b9bb-d31b12933aa0"]);
+    expect(fetch).toHaveBeenCalledWith(
+      "http://localhost:8000/jobs/7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+      expect.objectContaining({
+        method: "GET",
+        headers: { "X-Dev-User": "dev-contributor" },
+      }),
+    );
+  });
+
+  it("sends cancellation through the job-specific endpoint", async () => {
+    const fetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          job_id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+          kind: "harbor_run",
+          status: "running",
+          estimated_usd: 1.5,
+          trial_ids: [],
+        }),
+        { status: 202, headers: { "content-type": "application/json" } },
+      ),
+    );
+    vi.stubGlobal("fetch", fetch);
+
+    await client.cancelRun(
+      "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+      "dev-contributor",
+    );
+
+    expect(fetch).toHaveBeenCalledWith(
+      "http://localhost:8000/jobs/7db115b0-5575-4d8a-a6f1-dd2481988ceb/cancel",
+      {
+        method: "POST",
+        headers: { "X-Dev-User": "dev-contributor" },
+      },
+    );
+  });
+
+  it("surfaces the API's ceiling reason verbatim", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({ detail: "estimated $1.50 exceeds the remaining $0.40" }),
+          { status: 402, headers: { "content-type": "application/json" } },
+        ),
+      ),
+    );
+
+    await expect(
+      client.startRun({
+        taskId: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+        agent: "codex",
+        devUserId: "dev-contributor",
+      }),
+    ).rejects.toThrow("estimated $1.50 exceeds the remaining $0.40");
+  });
+});
+
 /* ── mutations ────────────────────────────────────────────────────────── */
 
 describe("task mutations", () => {
@@ -510,7 +637,7 @@ describe("ground truth", () => {
 /* ── the seam's honest edges ──────────────────────────────────────────── */
 
 describe("the fixture seam", () => {
-  it("issues no HTTP -- there is no server behind this client yet", async () => {
+  it("keeps the not-yet-migrated task and transcript reads on fixtures", async () => {
     const spy = vi.fn();
     vi.stubGlobal("fetch", spy);
 

@@ -18,12 +18,14 @@ from __future__ import annotations
 import builtins
 import json
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
 
-from ge_api.db.tables import JobCredential, JobSubmission
+from ge_api.db.tables import Job, JobCredential, JobSubmission, Trial
 from ge_api.services.bundles import ingest_bundle
 from ge_api.testing import as_user, write_bundle
 from ge_core.adapters.factory import build_services
@@ -31,6 +33,7 @@ from ge_core.adapters.noop_meter import NoopCostMeter
 from ge_core.config import MeterSettings, Settings
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
+from ge_core.ports.runner import RunHandle, RunStatus
 
 CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
 _PRIVATE_KEY_BODY = "g" * 40
@@ -67,7 +70,7 @@ def _with_meter(api_app, tmp_path: Path, *, max_job_usd: float | None) -> None:
     )
 
 
-async def test_a_submitted_job_is_queued_and_answerable(
+async def test_launch_enqueues_and_returns_job_id(
     client, api_app, session, users, task, tmp_path
 ) -> None:
     """202, a durable row, and a `GET` that reads it back.
@@ -99,6 +102,196 @@ async def test_a_submitted_job_is_queued_and_answerable(
     )
     assert read_back.status_code == 200
     assert read_back.json()["job_id"] == body["job_id"]
+    assert read_back.json()["trial_ids"] == []
+
+
+async def test_server_estimate_cannot_be_bypassed_with_caller_chosen_zero(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """The caller may raise the estimate, but cannot claim a paid run is free."""
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["codex"],
+            "estimated_usd": 0.0,
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    assert response.json()["estimated_usd"] > 0
+    job = await session.get(JobSubmission, response.json()["job_id"])
+    assert job is not None
+    assert job.estimated_usd == response.json()["estimated_usd"]
+
+
+async def test_job_status_includes_trial_ids_after_ingest(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    created = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"]},
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 202, created.text
+    job_id = created.json()["job_id"]
+    trial_id = uuid4()
+    session.add(Job(job_id=job_id, harbor_payload={}, n_total_trials=1))
+    session.add(
+        Trial(
+            trial_id=trial_id,
+            job_id=job_id,
+            trial_name="widget__ticket104",
+            task_name="acme/widget",
+            agent_name="nop",
+            harbor_payload={},
+        )
+    )
+    await session.flush()
+
+    response = await client.get(f"/jobs/{job_id}", headers=as_user("dev-contributor"))
+
+    assert response.status_code == 200, response.text
+    assert response.json()["trial_ids"] == [str(trial_id)]
+
+
+async def test_cancel_stops_a_running_job(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    class RecordingRunner:
+        def __init__(self) -> None:
+            self.cancelled: list[RunHandle] = []
+            self.discarded: list[object] = []
+
+        async def cancel(self, handle: RunHandle) -> RunHandle:
+            self.cancelled.append(handle)
+            return handle.model_copy(
+                update={"status": RunStatus.CANCELLED, "finished_at": datetime.now(UTC)}
+            )
+
+        async def status(self, handle: RunHandle) -> RunHandle:
+            return handle.model_copy(
+                update={"status": RunStatus.CANCELLED, "finished_at": datetime.now(UTC)}
+            )
+
+        def discard_secrets(self, job_id) -> None:
+            self.discarded.append(job_id)
+
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    created = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"]},
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 202, created.text
+    job = await session.get(JobSubmission, created.json()["job_id"])
+    assert job is not None
+    job.status = RunStatus.RUNNING
+    job.external_ref = "ticket-104-runtime"
+    job.output_dir = str(tmp_path / "jobs" / str(job.job_id))
+    job.lease_token = uuid4()
+    await session.flush()
+
+    runner = RecordingRunner()
+    api_app.state.services = replace(api_app.state.services, runner=runner)
+    response = await client.post(
+        f"/jobs/{job.job_id}/cancel", headers=as_user("dev-contributor")
+    )
+
+    # Cancellation is signalled synchronously, then the worker owns the
+    # durable terminal transition and credential cleanup on its next poll.
+    assert response.status_code == 202, response.text
+    assert response.json()["status"] == "running"
+    assert len(runner.cancelled) == 1
+    assert runner.cancelled[0].job_id == job.job_id
+    assert runner.cancelled[0].external_ref == "ticket-104-runtime"
+    await session.refresh(job)
+    assert job.status is RunStatus.RUNNING
+
+    # The worker observes the durable cancelled handle, performs its credential
+    # cleanup, and only then makes the database row terminal.
+    from ge_worker.service import JobService
+    from ge_worker.settings import WorkerSettings
+
+    worker = JobService(lambda: session, api_app.state.services, WorkerSettings())
+    outcome = await worker.poll(session, job)
+    assert outcome.status is RunStatus.CANCELLED
+    assert runner.discarded == [job.job_id]
+    assert job.status is RunStatus.CANCELLED
+    assert job.finished_at is not None
+
+
+async def test_cancel_removes_a_pending_job_before_any_runner_call(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    class RefusingRunner:
+        async def cancel(self, handle: RunHandle) -> RunHandle:
+            pytest.fail(f"pending job unexpectedly reached runner: {handle.job_id}")
+
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    created = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"]},
+        headers=as_user("dev-contributor"),
+    )
+    api_app.state.services = replace(api_app.state.services, runner=RefusingRunner())
+
+    cancelled = await client.post(
+        f"/jobs/{created.json()['job_id']}/cancel",
+        headers=as_user("dev-contributor"),
+    )
+
+    assert cancelled.status_code == 202, cancelled.text
+    assert cancelled.json()["status"] == "cancelled"
+    job = await session.get(JobSubmission, created.json()["job_id"])
+    assert job is not None
+    await session.refresh(job)
+    assert job.status is RunStatus.CANCELLED
+
+
+async def test_cancel_hides_someone_elses_job(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    created = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"]},
+        headers=as_user("dev-contributor"),
+    )
+
+    refused = await client.post(
+        f"/jobs/{created.json()['job_id']}/cancel",
+        headers=as_user("dev-reviewer"),
+    )
+
+    assert refused.status_code == 404
+    job = await session.get(JobSubmission, created.json()["job_id"])
+    assert job is not None
+    assert job.status is RunStatus.PENDING
+
+
+async def test_relaunching_the_same_task_creates_a_second_job(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    responses = [
+        await client.post(
+            "/jobs",
+            json={"task_id": str(task.task_id), "agents": ["nop"]},
+            headers=as_user("dev-contributor"),
+        )
+        for _ in range(2)
+    ]
+
+    assert all(response.status_code == 202 for response in responses)
+    assert responses[0].json()["job_id"] != responses[1].json()["job_id"]
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+    ) == 2
 
 
 async def test_submission_uses_pinned_credential_mapping_when_harbor_is_absent(
@@ -477,7 +670,7 @@ async def test_non_selector_environment_is_refused_at_submission(
     assert value not in response.text
 
 
-async def test_a_job_over_the_ceiling_is_refused_with_402(
+async def test_over_ceiling_is_refused_before_enqueue(
     client, api_app, session, users, task, tmp_path
 ) -> None:
     """`SpendRefused` reaches the caller, and nothing is enqueued.
@@ -494,7 +687,9 @@ async def test_a_job_over_the_ceiling_is_refused_with_402(
         headers=as_user("dev-contributor"),
     )
     assert response.status_code == 402, response.text
-    assert "exceeds the per-job ceiling" in response.json()["detail"]
+    assert response.json()["detail"] == (
+        "estimated $500.00 exceeds the per-job ceiling of $1.00"
+    )
 
     # The half that matters: a refusal that had enqueued would leave a job
     # somebody has to notice and cancel.
@@ -503,7 +698,7 @@ async def test_a_job_over_the_ceiling_is_refused_with_402(
     ) == 0
 
 
-async def test_a_caller_who_cannot_see_the_task_gets_404(
+async def test_run_on_an_invisible_task_is_404(
     client, api_app, session, users, task, tmp_path
 ) -> None:
     """Visibility decides, and it decides with the same 404 every other route

@@ -4,9 +4,11 @@ import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import * as fixtures from "./fixtures";
+import * as api from "./client";
 import {
   queryKeys,
   useAgentRoster,
+  usePlatformRun,
   useTaskList,
   useWorkspace,
   type NavigationIntents,
@@ -52,11 +54,60 @@ describe("queryKeys", () => {
     expect(queryKeys.transcript("r1")).toEqual(["trial", "r1", "transcript"]);
     expect(queryKeys.grade("r1")).toEqual(["trial", "r1", "grade"]);
     expect(queryKeys.agents()).toEqual(["agents"]);
+    expect(queryKeys.job("j1")).toEqual(["job", "j1"]);
   });
 
   /** Invalidating the task must not blow away the criteria cache and vice versa. */
   it("keeps criteria under the task prefix so a task invalidation reaches it", () => {
     expect(queryKeys.criteria("t1").slice(0, 2)).toEqual(queryKeys.task("t1"));
+  });
+});
+
+describe("usePlatformRun", () => {
+  it("starts through the client and polls the returned job until terminal", async () => {
+    const pending = {
+      id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+      kind: "harbor_run",
+      status: "pending" as const,
+      estimatedUsd: 1.5,
+      trialIds: [] as readonly string[],
+    };
+    const succeeded = {
+      ...pending,
+      status: "succeeded" as const,
+      trialIds: ["36af7554-ad7d-4141-b9bb-d31b12933aa0"],
+    };
+    const start = vi.spyOn(api, "startRun").mockResolvedValue(pending);
+    const fetchJob = vi
+      .spyOn(api, "fetchJob")
+      .mockResolvedValueOnce({ ...pending, status: "running" })
+      .mockResolvedValue(succeeded);
+    const { Wrapper } = wrapper();
+    const { result } = renderHook(
+      () => usePlatformRun(fixtures.TASK_ID, "dev-contributor"),
+      { wrapper: Wrapper },
+    );
+
+    await act(async () => {
+      await result.current.start("codex");
+    });
+
+    expect(start).toHaveBeenCalledWith(
+      {
+        taskId: fixtures.TASK_ID,
+        agent: "codex",
+        devUserId: "dev-contributor",
+      },
+      expect.any(Object),
+    );
+    await waitFor(
+      () => expect(result.current.job?.status).toBe("succeeded"),
+      { timeout: 2_500 },
+    );
+    expect(fetchJob).toHaveBeenCalledTimes(2);
+    expect(result.current.job?.trialIds).toEqual([
+      "36af7554-ad7d-4141-b9bb-d31b12933aa0",
+    ]);
   });
 });
 

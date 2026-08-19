@@ -2,11 +2,10 @@
  * The API seam.
  *
  * Every function here is the shape of an eventual `openapi-fetch` call
- * against the FastAPI server (SPEC §6.1, §7). Today they resolve fixtures
- * behind a small delay so loading states are real. Swapping in the generated
- * client is a change to this file only — the TanStack Query hooks, the host,
- * and every module stay untouched, because none of them know where data comes
- * from.
+ * against the FastAPI server (SPEC §6.1, §7). Task authoring reads still
+ * resolve fixtures behind a small delay; job launch/status are the first real
+ * HTTP slice. Swapping the remaining fixtures stays a change to this file only
+ * because the hooks, host, and modules do not know where data comes from.
  *
  * Mutations mutate the in-memory store so optimistic paths and invalidation
  * behave like the real thing.
@@ -26,10 +25,96 @@ import type {
 } from "@/contracts";
 
 import { MIN_CREDENTIAL_LENGTH } from "@/contracts";
+import { z } from "zod";
 
 import * as fixtures from "./fixtures";
 
 const LATENCY_MS = 120;
+const API_BASE_URL = (
+  process.env.NEXT_PUBLIC_GE_API_URL ?? "http://localhost:8000"
+).replace(/\/$/, "");
+
+export type PlatformJobStatus =
+  | "pending"
+  | "running"
+  | "succeeded"
+  | "failed"
+  | "cancelled";
+
+export interface PlatformJob {
+  readonly id: string;
+  readonly kind: string;
+  readonly status: PlatformJobStatus;
+  readonly estimatedUsd: number | null;
+  readonly trialIds: readonly string[];
+  readonly lastError?: string;
+}
+
+export interface StartRunInput {
+  readonly taskId: string;
+  readonly agent: string;
+  readonly devUserId: string;
+}
+
+const jobWireSchema = z.object({
+  job_id: z.string().uuid(),
+  kind: z.string().min(1),
+  status: z.enum(["pending", "running", "succeeded", "failed", "cancelled"]),
+  estimated_usd: z.number().nonnegative().nullable().default(null),
+  trial_ids: z.array(z.string().uuid()).default([]),
+  last_error: z.string().nullable().optional(),
+});
+
+async function jobRequest(path: string, init: RequestInit): Promise<PlatformJob> {
+  const response = await fetch(`${API_BASE_URL}${path}`, init);
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const detail =
+      payload &&
+      typeof payload === "object" &&
+      "detail" in payload &&
+      typeof payload.detail === "string"
+        ? payload.detail
+        : `Job request failed with HTTP ${response.status}`;
+    throw new Error(detail);
+  }
+  const wire = jobWireSchema.parse(payload);
+  return {
+    id: wire.job_id,
+    kind: wire.kind,
+    status: wire.status,
+    estimatedUsd: wire.estimated_usd,
+    trialIds: wire.trial_ids,
+    ...(wire.last_error ? { lastError: wire.last_error } : {}),
+  };
+}
+
+/** Launch one task/agent pair through the durable platform job seam. */
+export function startRun(input: StartRunInput): Promise<PlatformJob> {
+  return jobRequest("/jobs", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "X-Dev-User": input.devUserId,
+    },
+    body: JSON.stringify({ task_id: input.taskId, agents: [input.agent] }),
+  });
+}
+
+/** Read durable state; TanStack Query owns how often this is called. */
+export function fetchJob(jobId: string, devUserId: string): Promise<PlatformJob> {
+  return jobRequest(`/jobs/${jobId}`, {
+    method: "GET",
+    headers: { "X-Dev-User": devUserId },
+  });
+}
+
+export function cancelRun(jobId: string, devUserId: string): Promise<PlatformJob> {
+  return jobRequest(`/jobs/${jobId}/cancel`, {
+    method: "POST",
+    headers: { "X-Dev-User": devUserId },
+  });
+}
 
 function delay<T>(value: T): Promise<T> {
   return new Promise((resolve) => setTimeout(() => resolve(value), LATENCY_MS));

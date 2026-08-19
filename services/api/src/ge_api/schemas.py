@@ -297,11 +297,9 @@ class JobSubmitRequest(BaseModel):
     which is Harbor's concern, not a loop of ours (D11). Same for `models` and
     `n_attempts` -- they are passed through into the `JobConfig` untouched.
 
-    `estimated_usd` is the same required judgement `GateRunRequest` describes:
-    `check_ceiling` with an estimate of 0.0 always allows, so a zero default
-    would make the pre-flight refusal ceremonial. Null means "use the server's
-    configured estimate", which is a real answer; zero is a claim the run is
-    free, and only a caller can know that.
+    The server always computes a conservative fan-out estimate. A caller may
+    supply a larger `estimated_usd` when it knows this task will cost more, but
+    zero can never lower the server estimate and bypass the spend ceiling.
     """
 
     task_id: UUID
@@ -338,6 +336,9 @@ class JobSubmissionRead(BaseModel):
     kind: str
     status: str
     estimated_usd: float | None = None
+    #: Populated as ingestion commits trials. Polling this field bridges the
+    #: launch-to-result gap until ticket 105's live stream exists.
+    trial_ids: list[UUID] = Field(default_factory=list)
     submitted_by: str | None = None
     env: JobEnvSelectors = Field(default_factory=JobEnvSelectors)
     #: Historical/raw-insert rows may predate the exact selector registry.

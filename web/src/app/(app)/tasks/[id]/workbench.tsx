@@ -17,18 +17,18 @@ import { AgentSelector } from "@/components/agent-selector";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import type { GateCheck } from "@/contracts";
-import { useAgentRoster, useWorkspace } from "@/data/hooks";
+import { useAgentRoster, usePlatformRun, useWorkspace } from "@/data/hooks";
 import { workbenchLayout } from "@/data/layouts";
-import { latestCachedTrialForAgent } from "@/lib/cached-run";
 import { useIdentity } from "@/lib/identity";
 import { cn } from "@/lib/utils";
 import { ModuleHost } from "@/modules/host";
 
 export function Workbench({ taskId }: { taskId: string }) {
   const router = useRouter();
-  const { capabilities } = useIdentity();
-  const [activeTrial, setActiveTrial] = useState<string | undefined>(undefined);
+  const { capabilities, identity } = useIdentity();
   const [chosenAgent, setChosenAgent] = useState<string>("");
+  const run = usePlatformRun(taskId, identity.userId);
+  const activeTrial = run.job?.trialIds[0];
 
   /**
    * Navigation intents. Modules express "open this" and the host decides it
@@ -57,12 +57,12 @@ export function Workbench({ taskId }: { taskId: string }) {
       : roster.find((agent) => agent.state === "available")?.name) ?? "";
 
   const task = resources.task;
-  const trials = resources.trials ?? [];
-  const cachedTrial = latestCachedTrialForAgent(trials, selectedAgent);
-
+  const startPlatformRun = run.start;
   const startRun = useCallback(() => {
-    if (cachedTrial) setActiveTrial(cachedTrial.id);
-  }, [cachedTrial]);
+    if (selectedAgent) void startPlatformRun(selectedAgent).catch(() => undefined);
+  }, [selectedAgent, startPlatformRun]);
+
+  const runIsActive = run.job?.status === "pending" || run.job?.status === "running";
 
   const gatePassed = task?.gate.every((c) => c.status === "pass") ?? false;
 
@@ -94,9 +94,18 @@ export function Workbench({ taskId }: { taskId: string }) {
           onChange={setChosenAgent}
           isLoading={agents.isPending && agents.fetchStatus !== "idle"}
         />
-        <Button onClick={startRun} disabled={!cachedTrial}>
-          ▸ {activeTrial ? "Replay again" : "Replay cached run"}
+        <Button onClick={startRun} disabled={!selectedAgent || runIsActive || run.isStarting}>
+          ▸ {runIsActive || run.isStarting ? "Running…" : "Run"}
         </Button>
+        {runIsActive ? (
+          <Button
+            variant="danger"
+            onClick={() => void run.cancel().catch(() => undefined)}
+            disabled={run.isCancelling}
+          >
+            {run.isCancelling ? "Cancelling…" : "Cancel"}
+          </Button>
+        ) : null}
         <Button
           variant="primary"
           disabled={!gatePassed || !capabilities.canWrite}
@@ -148,7 +157,11 @@ export function Workbench({ taskId }: { taskId: string }) {
               }
             />
           ) : (
-            <EmptyRun onRun={startRun} disabled={!cachedTrial} />
+            <EmptyRun
+              onRun={startRun}
+              disabled={!selectedAgent || runIsActive || run.isStarting}
+              status={run.job?.status}
+            />
           )}
         </section>
       </div>
@@ -158,6 +171,7 @@ export function Workbench({ taskId }: { taskId: string }) {
           <GateIndicator key={check.id} check={check} />
         ))}
         <div className="flex-1" />
+        {run.error ? <span className="text-err">{run.error.message}</span> : null}
         <span>
           {gatePassed
             ? "all checks passed · ready to submit"
@@ -194,17 +208,28 @@ function GateIndicator({ check }: { check: GateCheck }) {
   );
 }
 
-function EmptyRun({ onRun, disabled }: { onRun: () => void; disabled: boolean }) {
+function EmptyRun({
+  onRun,
+  disabled,
+  status,
+}: {
+  onRun: () => void;
+  disabled: boolean;
+  status?: string;
+}) {
   return (
     <div className="grid flex-1 place-content-center justify-items-center gap-3 p-10 text-center text-faint">
       <div className="text-[26px] opacity-35">◈</div>
-      <h3 className="text-sm font-medium text-muted">No cached run selected</h3>
+      <h3 className="text-sm font-medium text-muted">
+        {status === "pending" || status === "running" ? "Run in progress" : "No run selected"}
+      </h3>
       <p className="max-w-[270px] text-[12.5px] leading-relaxed">
-        Select an available agent with a cached trial to inspect its transcript and
-        how your criteria score it.
+        {status === "pending" || status === "running"
+          ? "Harbor is running this task. Its trial will open when ingestion finishes."
+          : "Select an available agent to launch this task through Harbor."}
       </p>
       <Button onClick={onRun} disabled={disabled}>
-        ▸ Replay cached run
+        ▸ Run
       </Button>
     </div>
   );

@@ -35,6 +35,7 @@ Harbor is going to read it from anyway.
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -51,7 +52,7 @@ from ge_api.services.gate import (
 from ge_api.services.job_env import JobEnvRefused, build_job_env
 from ge_core.models.credential import CredentialRole
 from ge_core.ports.meter import CostMeter, enforce_ceiling
-from ge_core.ports.runner import RunStatus
+from ge_core.ports.runner import JobRunner, RunHandle, RunStatus
 from ge_core.ports.storage import ObjectStorage
 
 logger = logging.getLogger(__name__)
@@ -61,6 +62,8 @@ logger = logging.getLogger(__name__)
 #: so `ge_api` does not import the worker (`ge-worker` depends on `ge-api`, so
 #: the other direction is a cycle).
 HARBOR_RUN_KIND = "harbor_run"
+DEFAULT_JOB_ESTIMATED_TOKENS_PER_TRIAL = 100_000
+DEFAULT_JOB_BLENDED_USD_PER_MILLION_TOKENS = 15.0
 
 
 class JobSubmissionRefused(RuntimeError):
@@ -71,6 +74,72 @@ class JobSubmissionRefused(RuntimeError):
     failed later: a job that can never launch should be refused while the
     caller is still there to be told.
     """
+
+
+class JobCancellationRefused(RuntimeError):
+    """Cancellation cannot yet be aimed at a durable external runtime."""
+
+
+def estimate_task_job_usd(
+    *,
+    agents: list[str],
+    models: list[str] | None,
+    n_attempts: int,
+    tokens_per_trial: int,
+    usd_per_million_tokens: float,
+) -> float:
+    """Return a transparent estimate from Harbor's actual fan-out.
+
+    We do not yet have task/model history (ticket 110), so every trial uses one
+    blended token count and rate. It is crude, but unlike a caller-chosen zero
+    it scales with the work Harbor will create: agents x models x attempts.
+    """
+    model_count = len(models) if models else 1
+    trial_count = len(agents) * model_count * n_attempts
+    return round(
+        trial_count * tokens_per_trial * usd_per_million_tokens / 1_000_000,
+        6,
+    )
+
+
+async def request_job_cancellation(job: JobSubmission, *, runner: JobRunner) -> None:
+    """Signal cancellation without stealing terminal cleanup from the worker.
+
+    Pending work has no runtime and can become terminal immediately. A launched
+    job stays ``running`` in the durable row until the worker observes the
+    cancelled handle, proves runtime shutdown, destroys materialised credential
+    files, and acknowledges the lease. Marking it cancelled here would make
+    that cleanup unreachable.
+    """
+    if job.status in (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED):
+        return
+    if job.status is RunStatus.PENDING:
+        job.status = RunStatus.CANCELLED
+        job.finished_at = datetime.now(UTC)
+        job.lease_token = None
+        job.lease_expires_at = None
+        return
+    if job.external_ref is None:
+        # The worker has reserved capacity but has not yet published a handle.
+        # Pretending this is cancelled races a launch that cannot be addressed.
+        raise JobCancellationRefused(
+            "job is being launched and has no external reference yet; "
+            "retry cancellation"
+        )
+
+    cancelled = await runner.cancel(
+        RunHandle(
+            job_id=job.job_id,
+            status=RunStatus.RUNNING,
+            external_ref=job.external_ref,
+            output_dir=Path(job.output_dir) if job.output_dir else None,
+            started_at=job.started_at,
+        )
+    )
+    if cancelled.status is not RunStatus.CANCELLED:
+        raise JobCancellationRefused(
+            "runner did not confirm cancellation; the job remains active"
+        )
 
 
 def task_job_config(
@@ -129,7 +198,11 @@ async def submit_task_job(
     models: list[str] | None = None,
     n_attempts: int = 1,
     submitted_by: str | None = None,
-    estimated_usd: float = 0.0,
+    estimated_usd: float | None = None,
+    estimated_tokens_per_trial: int = DEFAULT_JOB_ESTIMATED_TOKENS_PER_TRIAL,
+    blended_usd_per_million_tokens: float = (
+        DEFAULT_JOB_BLENDED_USD_PER_MILLION_TOKENS
+    ),
     environment: str = "docker",
     max_attempts: int = 3,
     litellm_key: str | None = None,
@@ -167,6 +240,17 @@ async def submit_task_job(
             f"task {task.task_id} has no archive_digest; there is no bundle to run"
         )
 
+    server_estimate = estimate_task_job_usd(
+        agents=agents,
+        models=models,
+        n_attempts=n_attempts,
+        tokens_per_trial=estimated_tokens_per_trial,
+        usd_per_million_tokens=blended_usd_per_million_tokens,
+    )
+    # A caller may know that a particular task costs more. It may never claim
+    # less than the platform can derive from the requested fan-out, whatever
+    # API/CLI/service entrypoint reached this function.
+    estimated_usd = max(server_estimate, estimated_usd or 0.0)
     await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=estimated_usd)
 
     bindings: dict[CredentialRole, UUID] = {}

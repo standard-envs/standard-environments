@@ -1085,7 +1085,7 @@ async def test_a_credential_without_a_submitter_is_refused_not_downgraded(
     assert "no submitted_by" in (job.last_error or "")
 
 
-async def test_ingest_records_the_tier_we_injected_not_one_it_infers(
+async def test_credential_tier_lands_on_the_trial(
     session, users, worker_settings, tmp_path
 ) -> None:
     """A BYO trajectory must never read back as platform-metered.

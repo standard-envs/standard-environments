@@ -20,19 +20,19 @@ export const STORAGE_KEY = "ge.dev-identity";
 
 export const PRESETS: Record<Role, Identity> = {
   contributor: {
-    userId: "usr_dev_contributor",
+    userId: "dev-contributor",
     displayName: "Dev Contributor",
     role: "contributor",
     canReview: false,
   },
   lab: {
-    userId: "usr_dev_lab",
+    userId: "dev-lab",
     displayName: "Dev Lab",
     role: "lab",
     canReview: false,
   },
   admin: {
-    userId: "usr_dev_admin",
+    userId: "dev-admin",
     displayName: "Dev Admin",
     role: "admin",
     canReview: true,

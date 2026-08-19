@@ -9,7 +9,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 
 import type { CredentialDraft } from "@/contracts";
 import type { ActionEnvelope, ResourceEnvelope } from "@/modules/types";
@@ -25,7 +25,55 @@ export const queryKeys = {
   grade: (trialId: string) => ["trial", trialId, "grade"] as const,
   credentials: () => ["credentials"] as const,
   agents: () => ["agents"] as const,
+  job: (jobId: string) => ["job", jobId] as const,
 };
+
+const TERMINAL_JOB_STATUSES: ReadonlySet<api.PlatformJobStatus> = new Set([
+  "succeeded",
+  "failed",
+  "cancelled",
+]);
+
+/** Launch one run, then poll its durable job row until Harbor is terminal. */
+export function usePlatformRun(taskId: string, devUserId: string) {
+  const launch = useMutation({ mutationFn: api.startRun });
+  const launchedJobId = launch.data?.id;
+  const job = useQuery({
+    queryKey: queryKeys.job(launchedJobId ?? ""),
+    queryFn: () => api.fetchJob(launchedJobId as string, devUserId),
+    enabled: Boolean(launchedJobId),
+    refetchInterval: (query) => {
+      const current = query.state.data;
+      return current && TERMINAL_JOB_STATUSES.has(current.status) ? false : 1_000;
+    },
+  });
+  const cancelMutation = useMutation({
+    mutationFn: (jobId: string) => api.cancelRun(jobId, devUserId),
+    onSuccess: (cancelled) => {
+      void job.refetch();
+      return cancelled;
+    },
+  });
+
+  const launchAsync = launch.mutateAsync;
+  const start = useCallback(
+    (agent: string) => launchAsync({ taskId, agent, devUserId }),
+    [launchAsync, taskId, devUserId],
+  );
+  const cancelAsync = cancelMutation.mutateAsync;
+  const cancel = useCallback(async () => {
+    if (launchedJobId) await cancelAsync(launchedJobId);
+  }, [cancelAsync, launchedJobId]);
+
+  return {
+    job: job.data ?? launch.data,
+    start,
+    cancel,
+    isStarting: launch.isPending,
+    isCancelling: cancelMutation.isPending,
+    error: (launch.error ?? job.error ?? cancelMutation.error) as Error | null,
+  };
+}
 
 export function useTaskList() {
   return useQuery({ queryKey: queryKeys.taskList(), queryFn: api.fetchTaskList });

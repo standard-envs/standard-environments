@@ -192,6 +192,9 @@ async def test_a_submitted_task_is_materialised_run_and_ingested(
     )
     assert job.kind == HARBOR_RUN_KIND
     assert job.status is RunStatus.PENDING
+    # The service is the common API/CLI boundary: even this direct call cannot
+    # use its caller-supplied zero to make the ceiling ceremonial.
+    assert job.estimated_usd == pytest.approx(1.5)
     # Nothing has been unpacked yet: the path is a promise about content, and
     # the worker is what keeps it.
     expected = bundle_path(data_dir / "bundles", ingested_task.archive_digest)
