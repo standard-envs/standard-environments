@@ -1073,6 +1073,13 @@ async def test_referenced_validity_gate_run_identity_is_immutable(
         )
     await savepoint.rollback()
 
+    savepoint = await session.begin_nested()
+    with pytest.raises((IntegrityError, DBAPIError), match="foreign key"):
+        await session.execute(
+            sa.delete(ValidityGateRun).where(ValidityGateRun.job_id == job.job_id)
+        )
+    await savepoint.rollback()
+
 
 async def test_discrimination_run_requires_exactly_one_result(session, users) -> None:
     task = await _task(session, name="missing-result", digest="sha256:" + "b1" * 32)

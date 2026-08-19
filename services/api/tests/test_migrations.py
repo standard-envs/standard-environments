@@ -558,6 +558,52 @@ def test_diagnostic_model_identity_serializes_with_member_insertion(
         if blocker_transaction is not None:
             blocker_transaction.rollback()
         blocker.close()
+        with engine.begin() as connection:
+            # These rows are append-only in production. This test owns its
+            # synthetic UUIDs and temporarily disables only those two table
+            # triggers so the shared test database is left hermetic.
+            connection.execute(
+                sa.text(
+                    "ALTER TABLE diagnostic_model_set_members DISABLE TRIGGER "
+                    "trg_diagnostic_model_set_members_append_only"
+                )
+            )
+            connection.execute(
+                sa.text(
+                    "ALTER TABLE diagnostic_model_sets DISABLE TRIGGER "
+                    "trg_diagnostic_model_sets_append_only"
+                )
+            )
+            connection.execute(
+                sa.text(
+                    "DELETE FROM diagnostic_model_set_members "
+                    "WHERE member_id = :member_id"
+                ),
+                {"member_id": member_id},
+            )
+            connection.execute(
+                sa.text(
+                    "DELETE FROM diagnostic_model_sets "
+                    "WHERE model_set_id = :model_set_id"
+                ),
+                {"model_set_id": model_set_id},
+            )
+            connection.execute(
+                sa.text("DELETE FROM models WHERE model_id = :model_id"),
+                {"model_id": model_id},
+            )
+            connection.execute(
+                sa.text(
+                    "ALTER TABLE diagnostic_model_set_members ENABLE TRIGGER "
+                    "trg_diagnostic_model_set_members_append_only"
+                )
+            )
+            connection.execute(
+                sa.text(
+                    "ALTER TABLE diagnostic_model_sets ENABLE TRIGGER "
+                    "trg_diagnostic_model_sets_append_only"
+                )
+            )
         engine.dispose()
 
 

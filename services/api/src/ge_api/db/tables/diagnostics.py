@@ -394,6 +394,18 @@ class GateHistoryRung(Base):
     __tablename__ = "gate_history_rungs"
     __table_args__ = (
         sa.UniqueConstraint("history_id", "rung"),
+        sa.ForeignKeyConstraint(
+            ["job_id"],
+            ["job_submissions.job_id"],
+            name="fk_gate_history_rungs_job_submission",
+            ondelete="RESTRICT",
+        ),
+        sa.ForeignKeyConstraint(
+            ["job_id"],
+            ["validity_gate_runs.job_id"],
+            name="fk_gate_history_rungs_validity_gate_run",
+            ondelete="RESTRICT",
+        ),
         sa.CheckConstraint("exceptions >= 0", name="exceptions_non_negative"),
         sa.CheckConstraint(
             "gate_error IS NOT NULL OR gate_error_detail IS NULL",
@@ -419,7 +431,6 @@ class GateHistoryRung(Base):
     )
     job_id: Mapped[UUID] = mapped_column(
         sa.Uuid,
-        sa.ForeignKey("job_submissions.job_id", ondelete="RESTRICT"),
         nullable=False,
         index=True,
     )

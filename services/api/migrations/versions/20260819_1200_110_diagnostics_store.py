@@ -487,7 +487,6 @@ def upgrade() -> None:
         sa.Column(
             "job_id",
             sa.Uuid(),
-            sa.ForeignKey("job_submissions.job_id", ondelete="RESTRICT"),
             nullable=False,
         ),
         sa.Column("reward", sa.Float()),
@@ -507,6 +506,18 @@ def upgrade() -> None:
             name="gate_error_detail_requires_code",
         ),
         sa.PrimaryKeyConstraint("history_rung_id"),
+        sa.ForeignKeyConstraint(
+            ["job_id"],
+            ["job_submissions.job_id"],
+            name="fk_gate_history_rungs_job_submission",
+            ondelete="RESTRICT",
+        ),
+        sa.ForeignKeyConstraint(
+            ["job_id"],
+            ["validity_gate_runs.job_id"],
+            name="fk_gate_history_rungs_validity_gate_run",
+            ondelete="RESTRICT",
+        ),
         sa.UniqueConstraint("history_id", "rung"),
     )
     op.create_index(
