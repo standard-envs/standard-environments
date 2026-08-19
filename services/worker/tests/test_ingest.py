@@ -446,6 +446,89 @@ async def test_duplicate_and_unnamed_step_rewards_use_stable_ordinals(
     }
 
 
+async def test_reingest_without_reward_evidence_preserves_existing_rows(
+    session, users
+) -> None:
+    payload = trial_result(verifier_result={"rewards": {"quality": 0.8}})
+    await ingest_trial_result(session, payload)
+
+    stripped = dict(payload)
+    stripped.pop("verifier_result", None)
+    stripped.pop("step_results", None)
+    stripped.pop("_ge_reward_errors", None)
+    await ingest_trial_result(session, stripped)
+
+    rows = dict(
+        (
+            await session.execute(
+                sa.select(TrialReward.dimension, TrialReward.value).where(
+                    TrialReward.trial_id == payload["id"]
+                )
+            )
+        )
+        .tuples()
+        .all()
+    )
+    assert rows == {"quality": 0.8}
+
+
+async def test_explicit_reward_map_authoritatively_replaces_existing_rows(
+    session, users
+) -> None:
+    payload = trial_result(verifier_result={"rewards": {"quality": 0.8, "legacy": 0.4}})
+    await ingest_trial_result(session, payload)
+
+    updated = dict(payload)
+    updated["verifier_result"] = {"rewards": {"replacement": 0.25}}
+    updated.pop("step_results", None)
+    await ingest_trial_result(session, updated)
+
+    rows = dict(
+        (
+            await session.execute(
+                sa.select(TrialReward.dimension, TrialReward.value).where(
+                    TrialReward.trial_id == payload["id"]
+                )
+            )
+        )
+        .tuples()
+        .all()
+    )
+    assert rows == {"replacement": 0.25}
+
+
+async def test_scored_aggregate_ignores_its_same_named_dependent_error(
+    session, users, submission
+) -> None:
+    payload = trial_result(
+        verifier_result={"rewards": {"reward": 1.0, "programmatic": 1.0}},
+        _ge_reward_errors={
+            "reward": {
+                "status": "errored",
+                "kind": "aggregate",
+                "error": "depends on incomplete dimension(s): judged",
+                "attempts": 0,
+            },
+            "judged": {
+                "status": "errored",
+                "kind": "llm",
+                "error": "judge unavailable",
+                "attempts": 3,
+            },
+        },
+    )
+
+    summary = await ingest_job_result(session, submission.job_id, job_result([payload]))
+
+    assert summary.n_trials == 1
+    assert summary.n_quarantined == 0
+    rows = {row.dimension: row for row in await session.scalars(sa.select(TrialReward))}
+    assert rows["reward"].status == "scored"
+    assert rows["reward"].value == 1.0
+    assert rows["programmatic"].status == "scored"
+    assert rows["judged"].status == "errored"
+
+
 async def test_unmeasured_totals_stay_null(session, users) -> None:
     """None and 0 are different claims.
 

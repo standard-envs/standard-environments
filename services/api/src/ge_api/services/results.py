@@ -586,6 +586,7 @@ async def _ingest_rewards(
     """
     rewards: dict[str, dict[str, Any]] = {}
     raw_dimensions: dict[str, str] = {}
+    authoritative = False
 
     def numeric(value: Any) -> float:
         if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -607,11 +608,17 @@ async def _ingest_rewards(
         raw_dimensions[safe_dimension] = raw_dimension
         rewards[safe_dimension] = row
 
-    verifier_result = trial_result.get("verifier_result") or {}
+    verifier_result = trial_result.get("verifier_result")
+    if verifier_result is None:
+        verifier_result = {}
     if not isinstance(verifier_result, dict):
         raise ValueError("verifier_result must be an object")
-    root_rewards = verifier_result.get("rewards") or {}
-    if not isinstance(root_rewards, dict):
+    root_rewards = verifier_result.get("rewards")
+    if isinstance(root_rewards, dict):
+        authoritative = True
+    elif root_rewards is None:
+        root_rewards = {}
+    else:
         raise ValueError("verifier rewards must be an object")
     for dimension, value in root_rewards.items():
         add(
@@ -652,11 +659,17 @@ async def _ingest_rewards(
         namespaces.append(namespace)
 
     for step, step_name in zip(steps, namespaces, strict=True):
-        step_verifier = step.get("verifier_result") or {}
+        step_verifier = step.get("verifier_result")
+        if step_verifier is None:
+            step_verifier = {}
         if not isinstance(step_verifier, dict):
             raise ValueError("step verifier_result must be an object")
-        step_rewards = step_verifier.get("rewards") or {}
-        if not isinstance(step_rewards, dict):
+        step_rewards = step_verifier.get("rewards")
+        if isinstance(step_rewards, dict):
+            authoritative = True
+        elif step_rewards is None:
+            step_rewards = {}
+        else:
             raise ValueError("step verifier rewards must be an object")
         for dimension, value in step_rewards.items():
             name = f"{step_name}/{dimension}"
@@ -672,8 +685,12 @@ async def _ingest_rewards(
                 },
             )
 
-    error_outcomes = trial_result.get("_ge_reward_errors") or {}
-    if not isinstance(error_outcomes, dict):
+    error_outcomes = trial_result.get("_ge_reward_errors")
+    if isinstance(error_outcomes, dict):
+        authoritative = True
+    elif error_outcomes is None:
+        error_outcomes = {}
+    else:
         raise ValueError("reward error outcomes must be an object")
     for dimension, outcome in error_outcomes.items():
         if not isinstance(dimension, str) or not isinstance(outcome, dict):
@@ -689,6 +706,15 @@ async def _ingest_rewards(
         ):
             raise ValueError("reward error attempts must be non-negative integers")
         kind = normalize_reward_error_kind(outcome.get("kind"))
+        safe_dimension = scrub(dimension)
+        existing = rewards.get(safe_dimension)
+        if (
+            kind == "aggregate"
+            and raw_dimensions.get(safe_dimension) == dimension
+            and existing is not None
+            and existing["status"] == RewardStatus.SCORED.value
+        ):
+            continue
         add(
             dimension,
             {
@@ -701,9 +727,12 @@ async def _ingest_rewards(
             },
         )
 
-    # Replace rather than merge: a regrade produces a new authoritative reward
-    # map, and leaving a stale dimension behind would show a score the verifier
-    # no longer emits.
+    # Replace rather than merge only when a regrade produced an authoritative
+    # scored/error map. Partial Harbor payloads are also re-ingested after
+    # collection failures; absence there says nothing about prior grades and
+    # must not erase rows already stored from complete evidence.
+    if not authoritative:
+        return 0
     await session.execute(
         sa.delete(TrialReward).where(TrialReward.trial_id == trial_id)
     )
