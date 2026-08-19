@@ -258,6 +258,16 @@ async def test_cancel_intent_is_accepted_when_runner_signal_fails(
     )
 
     assert response.status_code == 202, response.text
+    assert response.json()["status"] == "running"
+    assert response.json()["cancel_requested_at"] is not None
+    read_back = await client.get(
+        f"/jobs/{job.job_id}", headers=as_user("dev-contributor")
+    )
+    assert read_back.status_code == 200, read_back.text
+    assert (
+        read_back.json()["cancel_requested_at"]
+        == response.json()["cancel_requested_at"]
+    )
     await session.refresh(job)
     assert job.status is RunStatus.RUNNING
     assert job.cancel_requested_at is not None
@@ -292,6 +302,8 @@ async def test_cancel_intent_is_accepted_when_runtime_probe_fails(
     )
 
     assert response.status_code == 202, response.text
+    assert response.json()["status"] == "running"
+    assert response.json()["cancel_requested_at"] is not None
     await session.refresh(job)
     assert job.status is RunStatus.RUNNING
     assert job.cancel_requested_at is not None
@@ -715,6 +727,10 @@ def test_openapi_selector_input_lists_only_complete_safe_variants(api_app) -> No
         assert schemas[name]["additionalProperties"] is False
 
     read_schema = schemas["JobSubmissionRead"]
+    assert read_schema["properties"]["cancel_requested_at"]["anyOf"][0] == {
+        "format": "date-time",
+        "type": "string",
+    }
     assert read_schema["properties"]["refused_env_names"]["items"] == {"type": "string"}
     assert read_schema["properties"]["refused_env_count"]["minimum"] == 0
 

@@ -335,6 +335,9 @@ class JobSubmissionRead(BaseModel):
     job_id: UUID
     kind: str
     status: str
+    #: Durable accepted intent. Status remains RUNNING until the worker proves
+    #: shutdown and completes credential cleanup.
+    cancel_requested_at: datetime | None = None
     estimated_usd: float | None = None
     #: Populated as ingestion commits trials. Polling this field bridges the
     #: launch-to-result gap until ticket 105's live stream exists.

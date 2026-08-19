@@ -469,17 +469,20 @@ describe("platform jobs", () => {
           status: "running",
           estimated_usd: 1.5,
           trial_ids: [],
+          cancel_requested_at: "2026-08-19T07:15:00Z",
         }),
         { status: 202, headers: { "content-type": "application/json" } },
       ),
     );
     vi.stubGlobal("fetch", fetch);
 
-    await client.cancelRun(
+    const cancelled = await client.cancelRun(
       "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
       "dev-contributor",
     );
 
+    expect(cancelled.status).toBe("running");
+    expect(cancelled.cancelRequestedAt).toBe("2026-08-19T07:15:00Z");
     expect(fetch).toHaveBeenCalledWith(
       "http://localhost:8000/jobs/7db115b0-5575-4d8a-a6f1-dd2481988ceb/cancel",
       {

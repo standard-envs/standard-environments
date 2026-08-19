@@ -1722,6 +1722,18 @@
             "title": "Attempts",
             "type": "integer"
           },
+          "cancel_requested_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancel Requested At"
+          },
           "env": {
             "$ref": "#/components/schemas/JobEnvSelectors"
           },

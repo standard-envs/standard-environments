@@ -69,6 +69,7 @@ describe("usePlatformRun", () => {
       id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
       kind: "harbor_run",
       status: "pending" as const,
+      cancelRequestedAt: null,
       estimatedUsd: 1.5,
       trialIds: [] as readonly string[],
     };

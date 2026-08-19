@@ -57,6 +57,7 @@ async def _read(session: DbSession, job: JobSubmission) -> JobSubmissionRead:
         job_id=job.job_id,
         kind=job.kind,
         status=str(job.status),
+        cancel_requested_at=job.cancel_requested_at,
         estimated_usd=job.estimated_usd,
         trial_ids=list(
             await session.scalars(
