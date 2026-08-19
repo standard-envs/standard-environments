@@ -926,6 +926,8 @@ def _validate_gate_batch(
             raise ValueError("--include-oracle requires a positive --max-oracle-usd")
         if not math.isfinite(args.estimated_usd) or args.estimated_usd <= 0:
             raise ValueError("--include-oracle requires a positive --estimated-usd")
+    elif args.max_oracle_usd is not None:
+        raise ValueError("--max-oracle-usd requires --include-oracle")
     agent = UUID(args.credential_id) if args.credential_id else None
     judge = UUID(args.judge_credential_id) if args.judge_credential_id else None
     return agent, judge, _parse_env(args.env)

@@ -143,6 +143,13 @@ def test_paid_batch_requires_positive_estimate_and_finite_cap() -> None:
             )
         )
 
+    with pytest.raises(ValueError, match="requires --include-oracle"):
+        _validate_gate_batch(
+            build_parser().parse_args(
+                ["gate", "--all", "--limit", "4", "--max-oracle-usd", "1.00"]
+            )
+        )
+
 
 def test_gate_batch_cap_refuses_all_before_enqueue_and_names_safe_limit() -> None:
     args = build_parser().parse_args(
