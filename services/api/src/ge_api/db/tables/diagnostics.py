@@ -145,12 +145,19 @@ class HintCurvePoint(Base):
 class HintCurvePointEvidence(Base):
     __tablename__ = "hint_curve_point_evidence"
     __table_args__ = (
+        sa.UniqueConstraint("run_id", "trial_id"),
         sa.CheckConstraint(
             "score NOT IN ('NaN'::float8, 'Infinity'::float8, '-Infinity'::float8)",
             name="score_finite",
         ),
     )
 
+    run_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("hint_curve_runs.run_id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
     point_id: Mapped[UUID] = mapped_column(
         sa.Uuid,
         sa.ForeignKey("hint_curve_points.point_id", ondelete="CASCADE"),

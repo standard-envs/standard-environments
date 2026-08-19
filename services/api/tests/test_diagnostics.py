@@ -137,7 +137,10 @@ async def _hint_curve(session, task: Task, *, score: float = 0.0) -> None:
     session.add_all(
         [
             HintCurvePointEvidence(
-                point_id=point.point_id, trial_id=trial.trial_id, score=score
+                run_id=run.run_id,
+                point_id=point.point_id,
+                trial_id=trial.trial_id,
+                score=score,
             )
             for trial in trials
         ]
@@ -487,7 +490,10 @@ async def test_hint_curve_evidence_cannot_cross_model_set_or_task(
     await session.flush()
     session.add(
         HintCurvePointEvidence(
-            point_id=point.point_id, trial_id=wrong_trial.trial_id, score=0.0
+            run_id=run.run_id,
+            point_id=point.point_id,
+            trial_id=wrong_trial.trial_id,
+            score=0.0,
         )
     )
     with pytest.raises((IntegrityError, DBAPIError), match="task digest"):
@@ -729,7 +735,10 @@ async def test_hint_evidence_requires_exact_agent_and_summary_member(
     savepoint = await session.begin_nested()
     session.add(
         HintCurvePointEvidence(
-            point_id=point.point_id, trial_id=trial.trial_id, score=0.0
+            run_id=run.run_id,
+            point_id=point.point_id,
+            trial_id=trial.trial_id,
+            score=0.0,
         )
     )
     with pytest.raises((IntegrityError, DBAPIError), match="task digest or model set"):
@@ -753,6 +762,43 @@ async def test_hint_evidence_requires_exact_agent_and_summary_member(
         )
     )
     with pytest.raises((IntegrityError, DBAPIError), match="summary member"):
+        await session.flush()
+    await savepoint.rollback()
+
+
+async def test_one_trial_cannot_evidence_two_hint_rungs(session, users) -> None:
+    task = await _task(session, name="hint-trial-once", digest="sha256:" + "01" * 32)
+    await _hint_curve(session, task)
+    run = await session.scalar(
+        sa.select(HintCurveRun).where(HintCurveRun.digest == task.digest)
+    )
+    first_evidence = await session.scalar(
+        sa.select(HintCurvePointEvidence).order_by(HintCurvePointEvidence.trial_id)
+    )
+    first_point = await session.scalar(sa.select(HintCurvePoint))
+    assert run is not None and first_evidence is not None and first_point is not None
+
+    savepoint = await session.begin_nested()
+    second_point = HintCurvePoint(
+        run_id=run.run_id,
+        member_id=first_point.member_id,
+        agent_name=first_point.agent_name,
+        rung=HintRung.L1,
+        n_runs=3,
+        aggregate_score=0.0,
+        aggregation_method="mean",
+    )
+    session.add(second_point)
+    await session.flush()
+    session.add(
+        HintCurvePointEvidence(
+            run_id=run.run_id,
+            point_id=second_point.point_id,
+            trial_id=first_evidence.trial_id,
+            score=0.0,
+        )
+    )
+    with pytest.raises((IntegrityError, DBAPIError), match="duplicate key"):
         await session.flush()
     await savepoint.rollback()
 

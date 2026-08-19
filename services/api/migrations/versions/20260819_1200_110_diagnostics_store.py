@@ -219,6 +219,12 @@ def upgrade() -> None:
     op.create_table(
         "hint_curve_point_evidence",
         sa.Column(
+            "run_id",
+            sa.Uuid(),
+            sa.ForeignKey("hint_curve_runs.run_id", ondelete="RESTRICT"),
+            nullable=False,
+        ),
+        sa.Column(
             "point_id",
             sa.Uuid(),
             sa.ForeignKey("hint_curve_points.point_id", ondelete="CASCADE"),
@@ -236,6 +242,12 @@ def upgrade() -> None:
             name="score_finite",
         ),
         sa.PrimaryKeyConstraint("point_id", "trial_id"),
+        sa.UniqueConstraint("run_id", "trial_id"),
+    )
+    op.create_index(
+        "ix_hint_curve_point_evidence_run_id",
+        "hint_curve_point_evidence",
+        ["run_id"],
     )
     op.create_table(
         "hint_curve_summaries",
@@ -1016,6 +1028,7 @@ def upgrade() -> None:
                  AND trial.model_id = member.model_id
                  AND trial.agent_name = point.agent_name
                 WHERE point.point_id = NEW.point_id
+                  AND point.run_id = NEW.run_id
             ) THEN
                 RAISE EXCEPTION 'hint curve evidence task digest or model set mismatch'
                     USING ERRCODE = 'foreign_key_violation';
