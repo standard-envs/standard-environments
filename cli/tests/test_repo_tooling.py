@@ -26,11 +26,16 @@ def test_pre_push_lock_rejects_overlap_and_recovers_stale_owner(tmp_path: Path):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     fake_make = bin_dir / "make"
-    fake_make.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    fake_make.write_text(
+        '#!/bin/sh\n[ -z "${GIT_DIR:-}${GIT_WORK_TREE:-}" ] || exit 99\nexit 0\n',
+        encoding="utf-8",
+    )
     fake_make.chmod(0o755)
     env = os.environ | {
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
         "PLAYWRIGHT_PORT": "32123",
+        "GIT_DIR": str(repo / ".git"),
+        "GIT_WORK_TREE": str(repo),
     }
     lock_file = repo / ".git" / "ge-prepush.lock"
 
@@ -89,6 +94,7 @@ def test_pre_push_shlock_follows_the_running_gate_after_hook_crash(tmp_path: Pat
     fake_make = bin_dir / "make"
     fake_make.write_text(
         "#!/bin/sh\n"
+        '[ -z "${GIT_DIR:-}${GIT_WORK_TREE:-}" ] || exit 99\n'
         'if [ -n "${GE_GATE_PID_FILE:-}" ]; then\n'
         '  printf \'%s\\n\' "$$" >"$GE_GATE_PID_FILE"\n'
         '  while [ ! -e "$GE_GATE_STOP_FILE" ]; do sleep 0.05; done\n'
@@ -103,6 +109,8 @@ def test_pre_push_shlock_follows_the_running_gate_after_hook_crash(tmp_path: Pat
         "PLAYWRIGHT_PORT": "32123",
         "GE_GATE_PID_FILE": str(pid_file),
         "GE_GATE_STOP_FILE": str(stop_file),
+        "GIT_DIR": str(repo / ".git"),
+        "GIT_WORK_TREE": str(repo),
     }
     lock_file = repo / ".git" / "ge-prepush.lock"
 
