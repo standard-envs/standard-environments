@@ -1,0 +1,1005 @@
+"""The sellable diagnostics store is normalized and version-bound."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from uuid import uuid4
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.exc import DBAPIError, IntegrityError
+
+from ge_api.db.tables import (
+    CalibrationPoint,
+    DiagnosticModelSet,
+    DiagnosticModelSetMember,
+    DiscriminationResult,
+    DiscriminationRun,
+    FailureAttribution,
+    FailureAttributionRun,
+    GateHistory,
+    GateHistoryRung,
+    GateHistoryTrial,
+    GtGrade,
+    HintCurvePoint,
+    HintCurvePointEvidence,
+    HintCurveRun,
+    HintCurveSummary,
+    Job,
+    JobSubmission,
+    Model,
+    Task,
+    Trial,
+    ValidityGateRun,
+)
+from ge_api.services.diagnostics import (
+    export_diagnostics_json,
+    get_or_create_model,
+    read_diagnostics,
+)
+from ge_api.testing import as_user
+from ge_core.models.diagnostics import (
+    FailureAttributionBucket,
+    HintCurveShape,
+    HintRung,
+    MeasurementStatus,
+)
+from ge_core.models.task import GateOutcome, GateRung, TaskVisibility
+
+DIAGNOSTIC_TABLES = {
+    "diagnostic_model_sets",
+    "diagnostic_model_set_members",
+    "hint_curve_runs",
+    "hint_curve_points",
+    "hint_curve_point_evidence",
+    "hint_curve_summaries",
+    "failure_attribution_runs",
+    "failure_attributions",
+    "discrimination_runs",
+    "discrimination_results",
+    "discrimination_evidence",
+    "gate_history",
+    "gate_history_rungs",
+    "gate_history_trials",
+}
+
+
+async def _task(session, *, name: str, digest: str) -> Task:
+    task = Task(
+        org="acme",
+        name=name,
+        version=1,
+        digest=digest,
+        contributor_id="dev-contributor",
+        title=name,
+        domain="office",
+        visibility=TaskVisibility.PRIVATE,
+    )
+    session.add(task)
+    await session.flush()
+    await session.refresh(task)
+    return task
+
+
+async def _hint_curve(session, task: Task, *, score: float = 0.0) -> None:
+    model = Model(name="diagnostic-model", provider="test")
+    model_set = DiagnosticModelSet(name=f"set-{task.name}", version=1, n_members=1)
+    session.add_all([model, model_set])
+    await session.flush()
+
+    member = DiagnosticModelSetMember(
+        model_set_id=model_set.model_set_id, model_id=model.model_id, ordinal=0
+    )
+    run = HintCurveRun(
+        digest=task.digest,
+        task_id=task.task_id,
+        model_set_id=model_set.model_set_id,
+        n_points=1,
+        n_summaries=1,
+    )
+    session.add_all([member, run])
+    await session.flush()
+    trial = Trial(
+        trial_id=uuid4(),
+        trial_name=f"{task.name}-trial",
+        task_id=task.task_id,
+        task_name=f"{task.org}/{task.name}",
+        task_digest=task.digest,
+        agent_name="nop",
+        model_id=model.model_id,
+        model_name=model.name,
+        model_provider=model.provider,
+        harbor_payload={},
+    )
+    point = HintCurvePoint(
+        run_id=run.run_id,
+        member_id=member.member_id,
+        agent_name="nop",
+        rung=HintRung.L0,
+        n_runs=1,
+        aggregate_score=score,
+        aggregation_method="mean",
+    )
+    summary = HintCurveSummary(
+        run_id=run.run_id,
+        member_id=member.member_id,
+        curve_shape=HintCurveShape.FLAT_FLOOR,
+        rung_at_first_pass=None,
+        cross_agent_variance_l2=0.0,
+    )
+    session.add_all([trial, point, summary])
+    await session.flush()
+    session.add(
+        HintCurvePointEvidence(
+            point_id=point.point_id, trial_id=trial.trial_id, score=score
+        )
+    )
+    await session.flush()
+
+
+async def _gate_job(session, task: Task, rung: GateRung) -> JobSubmission:
+    submission = JobSubmission(harbor_job_config={})
+    session.add(submission)
+    await session.flush()
+    session.add_all(
+        [
+            ValidityGateRun(
+                job_id=submission.job_id,
+                task_id=task.task_id,
+                digest=task.digest,
+                rung=rung,
+            ),
+            Job(job_id=submission.job_id, harbor_payload={}),
+        ]
+    )
+    await session.flush()
+    return submission
+
+
+async def test_diagnostics_schema_is_fully_normalized(session) -> None:
+    tables = set(
+        await session.scalars(
+            sa.text("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
+        )
+    )
+    assert tables >= DIAGNOSTIC_TABLES
+
+    denormalized = list(
+        await session.execute(
+            sa.text(
+                "SELECT table_name, column_name, data_type "
+                "FROM information_schema.columns "
+                "WHERE table_schema = 'public' "
+                "AND table_name = ANY(:tables) "
+                "AND (data_type IN ('json', 'jsonb', 'ARRAY') "
+                "OR udt_name LIKE '\\_%')"
+            ),
+            {"tables": sorted(DIAGNOSTIC_TABLES)},
+        )
+    )
+    assert denormalized == []
+
+
+async def test_not_measured_is_distinguishable_from_zero(
+    session, users, client
+) -> None:
+    task = await _task(session, name="zero", digest="sha256:" + "a" * 64)
+
+    empty = await client.get(
+        f"/tasks/{task.task_id}/diagnostics", headers=as_user("dev-contributor")
+    )
+    assert empty.status_code == 200
+    assert empty.json()["hint_curve"] == {"status": "not_measured"}
+    for section in (
+        "failure_attribution",
+        "calibration",
+        "discrimination",
+        "gate_history",
+    ):
+        assert empty.json()[section] == {"status": "not_measured"}
+
+    await _hint_curve(session, task, score=0.0)
+    measured = await client.get(
+        f"/tasks/{task.task_id}/diagnostics", headers=as_user("dev-contributor")
+    )
+    assert measured.status_code == 200
+    body = measured.json()
+    assert body["schema_version"] == "diagnostics/v1"
+    assert body["hint_curve"]["status"] == "measured"
+    assert body["hint_curve"]["runs"][0]["points"][0]["aggregate_score"] == 0.0
+
+
+async def test_diagnostics_join_by_digest_not_name(session, users, client) -> None:
+    first = await _task(session, name="versioned", digest="sha256:" + "b" * 64)
+    second = Task(
+        org=first.org,
+        name=first.name,
+        version=2,
+        digest="sha256:" + "c" * 64,
+        contributor_id=first.contributor_id,
+        title=first.title,
+        domain=first.domain,
+        visibility=TaskVisibility.PRIVATE,
+    )
+    session.add(second)
+    await session.flush()
+    await _hint_curve(session, first, score=0.25)
+
+    old = await client.get(
+        f"/tasks/{first.task_id}/diagnostics", headers=as_user("dev-contributor")
+    )
+    revised = await client.get(
+        f"/tasks/{second.task_id}/diagnostics", headers=as_user("dev-contributor")
+    )
+
+    assert old.json()["digest"] == first.digest
+    assert old.json()["hint_curve"]["status"] == "measured"
+    assert revised.json()["digest"] == second.digest
+    assert revised.json()["hint_curve"] == {"status": "not_measured"}
+
+
+async def test_diagnostics_visibility_matches_the_exact_task(
+    session, users, client
+) -> None:
+    task = await _task(session, name="private", digest="sha256:" + "7" * 64)
+    response = await client.get(
+        f"/tasks/{task.task_id}/diagnostics", headers=as_user("dev-reviewer")
+    )
+    assert response.status_code == 404
+
+
+async def test_export_is_versioned_and_byte_deterministic(session, users) -> None:
+    task = await _task(session, name="export", digest="sha256:" + "8" * 64)
+    await _hint_curve(session, task, score=0.0)
+
+    first = export_diagnostics_json(await read_diagnostics(session, task))
+    second = export_diagnostics_json(await read_diagnostics(session, task))
+
+    assert first == second
+    assert first.startswith(b'{"calibration":')
+    assert b'"schema_version":"diagnostics/v1"' in first
+    assert b'"aggregate_score":0.0' in first
+
+
+async def test_model_set_can_intern_a_model_before_any_trial(session, users) -> None:
+    first = await get_or_create_model(session, provider="provider", name="new-model")
+    second = await get_or_create_model(session, provider="provider", name="new-model")
+    await session.flush()
+
+    assert first.model_id == second.model_id
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(Model)
+            .where(Model.provider == "provider", Model.name == "new-model")
+        )
+        == 1
+    )
+
+
+async def test_gate_history_parent_and_evidence_are_append_only(session, users) -> None:
+    task = await _task(session, name="gate", digest="sha256:" + "d" * 64)
+    nop_job = await _gate_job(session, task, GateRung.NOP)
+    oracle_job = await _gate_job(session, task, GateRung.ORACLE)
+    history = GateHistory(
+        digest=task.digest,
+        task_id=task.task_id,
+        checked_at=datetime.now(UTC),
+        outcome=GateOutcome.NOP_POSITIVE,
+        canary_present=True,
+        schema_valid=True,
+        quality_check_passed=True,
+        n_rungs=2,
+    )
+    session.add(history)
+    await session.flush()
+    rung = GateHistoryRung(
+        history_id=history.history_id,
+        rung=GateRung.NOP,
+        job_id=nop_job.job_id,
+        reward=0.5,
+        exceptions=0,
+        n_trials=1,
+    )
+    trial = Trial(
+        trial_id=uuid4(),
+        trial_name="gate-evidence",
+        task_id=task.task_id,
+        task_name="acme/gate",
+        task_digest=task.digest,
+        job_id=nop_job.job_id,
+        agent_name="nop",
+        harbor_payload={},
+    )
+    session.add_all([rung, trial])
+    await session.flush()
+    child = GateHistoryTrial(
+        history_rung_id=rung.history_rung_id, trial_id=trial.trial_id
+    )
+    session.add(child)
+    session.add(
+        GateHistoryRung(
+            history_id=history.history_id,
+            rung=GateRung.ORACLE,
+            job_id=oracle_job.job_id,
+            reward=1.0,
+            exceptions=0,
+            n_trials=0,
+        )
+    )
+    await session.flush()
+
+    for row, field, value in (
+        (history, "quality_check_passed", False),
+        (rung, "reward", 0.0),
+        (child, "trial_id", uuid4()),
+    ):
+        savepoint = await session.begin_nested()
+        setattr(row, field, value)
+        with pytest.raises((IntegrityError, DBAPIError), match="append-only"):
+            await session.flush()
+        await savepoint.rollback()
+
+
+async def test_gate_history_has_one_snapshot_per_digest_and_checked_at(
+    session, users
+) -> None:
+    task = await _task(session, name="gate-identity", digest="sha256:" + "f" * 64)
+    checked_at = datetime.now(UTC)
+    values = dict(
+        digest=task.digest,
+        task_id=task.task_id,
+        checked_at=checked_at,
+        outcome=GateOutcome.PASSING,
+        canary_present=True,
+        schema_valid=True,
+        quality_check_passed=True,
+        n_rungs=1,
+    )
+    session.add(GateHistory(**values))
+    await session.flush()
+    savepoint = await session.begin_nested()
+    session.add(GateHistory(**values))
+    with pytest.raises((IntegrityError, DBAPIError), match="duplicate key"):
+        await session.flush()
+    await savepoint.rollback()
+
+
+async def test_hint_curve_point_requires_exact_trial_evidence(session, users) -> None:
+    task = await _task(session, name="evidence", digest="sha256:" + "e" * 64)
+    model = Model(name="evidence-model", provider="test")
+    model_set = DiagnosticModelSet(name="evidence-set", version=1, n_members=1)
+    session.add_all([model, model_set])
+    await session.flush()
+    member = DiagnosticModelSetMember(
+        model_set_id=model_set.model_set_id, model_id=model.model_id, ordinal=0
+    )
+    run = HintCurveRun(
+        digest=task.digest,
+        task_id=task.task_id,
+        model_set_id=model_set.model_set_id,
+        n_points=1,
+        n_summaries=1,
+    )
+    session.add_all([member, run])
+    await session.flush()
+    point = HintCurvePoint(
+        run_id=run.run_id,
+        member_id=member.member_id,
+        agent_name="nop",
+        rung=HintRung.L0,
+        n_runs=1,
+        aggregate_score=0.0,
+        aggregation_method="mean",
+    )
+    summary = HintCurveSummary(
+        run_id=run.run_id,
+        member_id=member.member_id,
+        curve_shape=HintCurveShape.FLAT_FLOOR,
+        rung_at_first_pass=None,
+        cross_agent_variance_l2=0.0,
+    )
+    session.add_all([point, summary])
+    await session.flush()
+
+    savepoint = await session.begin_nested()
+    with pytest.raises((IntegrityError, DBAPIError), match="evidence count"):
+        await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
+    await savepoint.rollback()
+
+
+async def test_hint_curve_evidence_cannot_cross_model_set_or_task(
+    session, users
+) -> None:
+    first = await _task(session, name="evidence-a", digest="sha256:" + "1" * 64)
+    second = await _task(session, name="evidence-b", digest="sha256:" + "2" * 64)
+    models = [Model(name=f"model-{index}", provider="test") for index in (1, 2)]
+    sets = [
+        DiagnosticModelSet(name=f"set-{index}", version=1, n_members=1)
+        for index in (1, 2)
+    ]
+    session.add_all([*models, *sets])
+    await session.flush()
+    members = [
+        DiagnosticModelSetMember(
+            model_set_id=model_set.model_set_id,
+            model_id=model.model_id,
+            ordinal=0,
+        )
+        for model_set, model in zip(sets, models, strict=True)
+    ]
+    run = HintCurveRun(
+        digest=first.digest,
+        task_id=first.task_id,
+        model_set_id=sets[0].model_set_id,
+        n_points=1,
+        n_summaries=1,
+    )
+    wrong_trial = Trial(
+        trial_id=uuid4(),
+        trial_name="wrong-evidence",
+        task_id=second.task_id,
+        task_name="acme/evidence-b",
+        task_digest=second.digest,
+        agent_name="nop",
+        model_id=models[1].model_id,
+        model_name=models[1].name,
+        model_provider=models[1].provider,
+        harbor_payload={},
+    )
+    session.add_all([*members, run, wrong_trial])
+    await session.flush()
+
+    savepoint = await session.begin_nested()
+    point = HintCurvePoint(
+        run_id=run.run_id,
+        member_id=members[1].member_id,
+        agent_name="nop",
+        rung=HintRung.L0,
+        n_runs=1,
+        aggregate_score=0.0,
+        aggregation_method="mean",
+    )
+    session.add(point)
+    with pytest.raises((IntegrityError, DBAPIError), match="model set"):
+        await session.flush()
+    await savepoint.rollback()
+
+    savepoint = await session.begin_nested()
+    point = HintCurvePoint(
+        run_id=run.run_id,
+        member_id=members[0].member_id,
+        agent_name="nop",
+        rung=HintRung.L0,
+        n_runs=1,
+        aggregate_score=0.0,
+        aggregation_method="mean",
+    )
+    session.add(point)
+    await session.flush()
+    session.add(
+        HintCurvePointEvidence(
+            point_id=point.point_id, trial_id=wrong_trial.trial_id, score=0.0
+        )
+    )
+    with pytest.raises((IntegrityError, DBAPIError), match="task digest"):
+        await session.flush()
+    await savepoint.rollback()
+
+
+async def test_gate_history_trial_is_exact_and_append_only(session, users) -> None:
+    first = await _task(session, name="gate-a", digest="sha256:" + "3" * 64)
+    second = await _task(session, name="gate-b", digest="sha256:" + "4" * 64)
+    nop_job = await _gate_job(session, first, GateRung.NOP)
+    history = GateHistory(
+        digest=first.digest,
+        task_id=first.task_id,
+        checked_at=datetime.now(UTC),
+        outcome=GateOutcome.PASSING,
+        canary_present=True,
+        schema_valid=True,
+        quality_check_passed=True,
+        n_rungs=1,
+    )
+    wrong_trial = Trial(
+        trial_id=uuid4(),
+        trial_name="wrong-gate-trial",
+        task_id=second.task_id,
+        task_name="acme/gate-b",
+        task_digest=second.digest,
+        agent_name="nop",
+        harbor_payload={},
+    )
+    session.add_all([history, wrong_trial])
+    await session.flush()
+    rung = GateHistoryRung(
+        history_id=history.history_id,
+        rung=GateRung.NOP,
+        job_id=nop_job.job_id,
+        reward=0.0,
+        exceptions=0,
+        n_trials=1,
+    )
+    session.add(rung)
+    await session.flush()
+
+    savepoint = await session.begin_nested()
+    session.add(
+        GateHistoryTrial(
+            history_rung_id=rung.history_rung_id, trial_id=wrong_trial.trial_id
+        )
+    )
+    with pytest.raises((IntegrityError, DBAPIError), match="task digest"):
+        await session.flush()
+    await savepoint.rollback()
+
+
+async def test_failure_attribution_trial_belongs_to_run_model_set(
+    session, users
+) -> None:
+    task = await _task(session, name="failure", digest="sha256:" + "5" * 64)
+    included = Model(name="included", provider="test")
+    excluded = Model(name="excluded", provider="test")
+    model_set = DiagnosticModelSet(name="failure-set", version=1, n_members=1)
+    session.add_all([included, excluded, model_set])
+    await session.flush()
+    member = DiagnosticModelSetMember(
+        model_set_id=model_set.model_set_id, model_id=included.model_id, ordinal=0
+    )
+    trial = Trial(
+        trial_id=uuid4(),
+        trial_name="excluded-trial",
+        task_id=task.task_id,
+        task_name="acme/failure",
+        task_digest=task.digest,
+        agent_name="agent",
+        model_id=excluded.model_id,
+        model_name=excluded.name,
+        model_provider=excluded.provider,
+        harbor_payload={},
+    )
+    run = FailureAttributionRun(
+        digest=task.digest,
+        task_id=task.task_id,
+        model_set_id=model_set.model_set_id,
+        aggregation_method="agreement_rate",
+        n_attributions=1,
+    )
+    session.add_all([member, trial, run])
+    await session.flush()
+
+    savepoint = await session.begin_nested()
+    session.add(
+        FailureAttribution(
+            run_id=run.run_id,
+            trial_id=trial.trial_id,
+            bucket=FailureAttributionBucket.AGENT,
+            mode="agent_error",
+            reasoning="The excluded model failed.",
+            cross_model_agreement=0.5,
+        )
+    )
+    with pytest.raises((IntegrityError, DBAPIError), match="model set"):
+        await session.flush()
+    await savepoint.rollback()
+
+
+async def test_measured_discrimination_requires_normalized_evidence(
+    session, users
+) -> None:
+    task = await _task(session, name="discrimination", digest="sha256:" + "6" * 64)
+    model = Model(name="discrimination-model", provider="test")
+    model_set = DiagnosticModelSet(name="discrimination-set", version=1, n_members=1)
+    session.add_all([model, model_set])
+    await session.flush()
+    member = DiagnosticModelSetMember(
+        model_set_id=model_set.model_set_id, model_id=model.model_id, ordinal=0
+    )
+    run = DiscriminationRun(
+        digest=task.digest,
+        task_id=task.task_id,
+        model_set_id=model_set.model_set_id,
+        aggregation_method="criterion_split_rate",
+    )
+    session.add_all([member, run])
+    await session.flush()
+    session.add(
+        DiscriminationResult(
+            run_id=run.run_id,
+            status=MeasurementStatus.MEASURED,
+            value=0.0,
+        )
+    )
+    await session.flush()
+
+    savepoint = await session.begin_nested()
+    with pytest.raises((IntegrityError, DBAPIError), match="evidence"):
+        await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
+    await savepoint.rollback()
+
+
+async def test_completed_diagnostics_freeze_identity_and_cardinality(
+    session, users
+) -> None:
+    task = await _task(session, name="sealed", digest="sha256:" + "9" * 64)
+    await _hint_curve(session, task)
+    extra_model = Model(name="other-model", provider="test")
+    session.add(extra_model)
+    await session.flush()
+    await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
+
+    run = await session.scalar(
+        sa.select(HintCurveRun).where(HintCurveRun.digest == task.digest)
+    )
+    evidence = await session.scalar(sa.select(HintCurvePointEvidence))
+    assert run is not None and evidence is not None
+    trial = await session.get(Trial, evidence.trial_id)
+    member = await session.scalar(
+        sa.select(DiagnosticModelSetMember).where(
+            DiagnosticModelSetMember.model_set_id == run.model_set_id
+        )
+    )
+    assert trial is not None and member is not None
+
+    savepoint = await session.begin_nested()
+    with pytest.raises((IntegrityError, DBAPIError), match="member count"):
+        session.add(
+            DiagnosticModelSetMember(
+                model_set_id=run.model_set_id,
+                model_id=extra_model.model_id,
+                ordinal=1,
+            )
+        )
+        await session.flush()
+    await savepoint.rollback()
+
+    savepoint = await session.begin_nested()
+    with pytest.raises((IntegrityError, DBAPIError), match="trial identity"):
+        await session.execute(
+            sa.update(Trial)
+            .where(Trial.trial_id == trial.trial_id)
+            .values(agent_name="different-agent")
+        )
+    await savepoint.rollback()
+
+    savepoint = await session.begin_nested()
+    with pytest.raises((IntegrityError, DBAPIError), match="model identity"):
+        await session.execute(
+            sa.update(Model)
+            .where(Model.model_id == member.model_id)
+            .values(provider="different-provider")
+        )
+    await savepoint.rollback()
+
+
+async def test_hint_evidence_requires_exact_agent_and_summary_member(
+    session, users
+) -> None:
+    task = await _task(session, name="hint-binding", digest="sha256:" + "0" * 64)
+    included = Model(name="hint-included", provider="test")
+    excluded = Model(name="hint-excluded", provider="test")
+    model_set = DiagnosticModelSet(name="hint-binding-set", version=1, n_members=1)
+    session.add_all([included, excluded, model_set])
+    await session.flush()
+    member = DiagnosticModelSetMember(
+        model_set_id=model_set.model_set_id, model_id=included.model_id, ordinal=0
+    )
+    run = HintCurveRun(
+        digest=task.digest,
+        task_id=task.task_id,
+        model_set_id=model_set.model_set_id,
+        n_points=1,
+        n_summaries=1,
+    )
+    trial = Trial(
+        trial_id=uuid4(),
+        trial_name="wrong-agent",
+        task_id=task.task_id,
+        task_name="acme/hint-binding",
+        task_digest=task.digest,
+        agent_name="other-agent",
+        model_id=included.model_id,
+        model_name=included.name,
+        model_provider=included.provider,
+        harbor_payload={},
+    )
+    session.add_all([member, run, trial])
+    await session.flush()
+    point = HintCurvePoint(
+        run_id=run.run_id,
+        member_id=member.member_id,
+        agent_name="nop",
+        rung=HintRung.L0,
+        n_runs=1,
+        aggregate_score=0.0,
+        aggregation_method="mean",
+    )
+    session.add(point)
+    await session.flush()
+
+    savepoint = await session.begin_nested()
+    session.add(
+        HintCurvePointEvidence(
+            point_id=point.point_id, trial_id=trial.trial_id, score=0.0
+        )
+    )
+    with pytest.raises((IntegrityError, DBAPIError), match="task digest or model set"):
+        await session.flush()
+    await savepoint.rollback()
+
+    wrong_set = DiagnosticModelSet(name="wrong-summary-set", version=1, n_members=1)
+    session.add(wrong_set)
+    await session.flush()
+    wrong_member = DiagnosticModelSetMember(
+        model_set_id=wrong_set.model_set_id, model_id=excluded.model_id, ordinal=0
+    )
+    session.add(wrong_member)
+    await session.flush()
+    savepoint = await session.begin_nested()
+    session.add(
+        HintCurveSummary(
+            run_id=run.run_id,
+            member_id=wrong_member.member_id,
+            curve_shape=HintCurveShape.FLAT_FLOOR,
+        )
+    )
+    with pytest.raises((IntegrityError, DBAPIError), match="summary member"):
+        await session.flush()
+    await savepoint.rollback()
+
+
+async def test_gate_history_binds_exact_gate_job_trial_and_outcome(
+    session, users
+) -> None:
+    task = await _task(session, name="gate-bind", digest="sha256:" + "a1" * 32)
+    other = await _task(session, name="gate-other", digest="sha256:" + "a2" * 32)
+    wrong_job = await _gate_job(session, other, GateRung.NOP)
+    history = GateHistory(
+        digest=task.digest,
+        task_id=task.task_id,
+        checked_at=datetime.now(UTC),
+        outcome=GateOutcome.PASSING,
+        canary_present=True,
+        schema_valid=True,
+        quality_check_passed=True,
+        n_rungs=2,
+    )
+    session.add(history)
+    await session.flush()
+    savepoint = await session.begin_nested()
+    session.add(
+        GateHistoryRung(
+            history_id=history.history_id,
+            rung=GateRung.NOP,
+            job_id=wrong_job.job_id,
+            reward=0.0,
+            exceptions=0,
+            n_trials=0,
+        )
+    )
+    with pytest.raises((IntegrityError, DBAPIError), match="exact gate run"):
+        await session.flush()
+    await savepoint.rollback()
+
+    nop_job = await _gate_job(session, task, GateRung.NOP)
+    oracle_job = await _gate_job(session, task, GateRung.ORACLE)
+    session.add_all(
+        [
+            GateHistoryRung(
+                history_id=history.history_id,
+                rung=GateRung.NOP,
+                job_id=nop_job.job_id,
+                reward=0.0,
+                exceptions=0,
+                n_trials=0,
+            ),
+            GateHistoryRung(
+                history_id=history.history_id,
+                rung=GateRung.ORACLE,
+                job_id=oracle_job.job_id,
+                reward=1.0,
+                exceptions=0,
+                n_trials=0,
+            ),
+        ]
+    )
+    await session.flush()
+    nop_rung = await session.scalar(
+        sa.select(GateHistoryRung).where(
+            GateHistoryRung.history_id == history.history_id,
+            GateHistoryRung.rung == GateRung.NOP,
+        )
+    )
+    assert nop_rung is not None
+    unrelated_job = await _gate_job(session, task, GateRung.NOP)
+    unrelated_trial = Trial(
+        trial_id=uuid4(),
+        trial_name="wrong-gate-job",
+        task_id=task.task_id,
+        task_name="acme/gate-bind",
+        task_digest=task.digest,
+        agent_name="nop",
+        job_id=unrelated_job.job_id,
+        harbor_payload={},
+    )
+    session.add(unrelated_trial)
+    await session.flush()
+    savepoint = await session.begin_nested()
+    session.add(
+        GateHistoryTrial(
+            history_rung_id=nop_rung.history_rung_id,
+            trial_id=unrelated_trial.trial_id,
+        )
+    )
+    with pytest.raises((IntegrityError, DBAPIError), match="job mismatch"):
+        await session.flush()
+    await savepoint.rollback()
+    await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
+
+    savepoint = await session.begin_nested()
+    with pytest.raises((IntegrityError, DBAPIError), match="gate trial count"):
+        trial = Trial(
+            trial_id=uuid4(),
+            trial_name="post-hoc",
+            task_id=task.task_id,
+            task_name="acme/gate-bind",
+            task_digest=task.digest,
+            agent_name="nop",
+            job_id=nop_job.job_id,
+            harbor_payload={},
+        )
+        session.add(trial)
+        await session.flush()
+        session.add(
+            GateHistoryTrial(
+                history_rung_id=nop_rung.history_rung_id,
+                trial_id=trial.trial_id,
+            )
+        )
+        await session.flush()
+    await savepoint.rollback()
+
+
+async def test_gate_history_rejects_stored_outcome_contradiction(
+    session, users
+) -> None:
+    task = await _task(session, name="gate-outcome", digest="sha256:" + "aa" * 32)
+    nop_job = await _gate_job(session, task, GateRung.NOP)
+    oracle_job = await _gate_job(session, task, GateRung.ORACLE)
+    history = GateHistory(
+        digest=task.digest,
+        task_id=task.task_id,
+        checked_at=datetime.now(UTC),
+        outcome=GateOutcome.CHECKS_FAILED,
+        canary_present=True,
+        schema_valid=True,
+        quality_check_passed=True,
+        n_rungs=2,
+    )
+    session.add(history)
+    await session.flush()
+    session.add_all(
+        [
+            GateHistoryRung(
+                history_id=history.history_id,
+                rung=GateRung.NOP,
+                job_id=nop_job.job_id,
+                reward=0.0,
+                exceptions=0,
+                n_trials=0,
+            ),
+            GateHistoryRung(
+                history_id=history.history_id,
+                rung=GateRung.ORACLE,
+                job_id=oracle_job.job_id,
+                reward=1.0,
+                exceptions=0,
+                n_trials=0,
+            ),
+        ]
+    )
+    await session.flush()
+    savepoint = await session.begin_nested()
+    with pytest.raises((IntegrityError, DBAPIError), match="contradicts evidence"):
+        await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
+    await savepoint.rollback()
+
+
+async def test_discrimination_run_requires_exactly_one_result(session, users) -> None:
+    task = await _task(session, name="missing-result", digest="sha256:" + "b1" * 32)
+    model = Model(name="missing-result-model", provider="test")
+    model_set = DiagnosticModelSet(name="missing-result-set", version=1, n_members=1)
+    session.add_all([model, model_set])
+    await session.flush()
+    session.add(
+        DiagnosticModelSetMember(
+            model_set_id=model_set.model_set_id, model_id=model.model_id, ordinal=0
+        )
+    )
+    session.add(
+        DiscriminationRun(
+            digest=task.digest,
+            task_id=task.task_id,
+            model_set_id=model_set.model_set_id,
+            aggregation_method="criterion_split_rate",
+        )
+    )
+    await session.flush()
+    savepoint = await session.begin_nested()
+    with pytest.raises((IntegrityError, DBAPIError), match="exactly one result"):
+        await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
+    await savepoint.rollback()
+
+
+async def test_non_finite_diagnostic_scores_are_rejected(session, users) -> None:
+    task = await _task(session, name="finite", digest="sha256:" + "c1" * 32)
+    model = Model(name="finite-model", provider="test")
+    model_set = DiagnosticModelSet(name="finite-set", version=1, n_members=1)
+    session.add_all([model, model_set])
+    await session.flush()
+    member = DiagnosticModelSetMember(
+        model_set_id=model_set.model_set_id, model_id=model.model_id, ordinal=0
+    )
+    run = HintCurveRun(
+        digest=task.digest,
+        task_id=task.task_id,
+        model_set_id=model_set.model_set_id,
+        n_points=1,
+        n_summaries=1,
+    )
+    session.add_all([member, run])
+    await session.flush()
+    savepoint = await session.begin_nested()
+    session.add(
+        HintCurvePoint(
+            run_id=run.run_id,
+            member_id=member.member_id,
+            agent_name="nop",
+            rung=HintRung.L0,
+            n_runs=1,
+            aggregate_score=float("nan"),
+            aggregation_method="mean",
+        )
+    )
+    with pytest.raises((IntegrityError, DBAPIError), match="aggregate_score_finite"):
+        await session.flush()
+    await savepoint.rollback()
+
+
+async def test_calibration_rejects_cross_task_evidence(session, users) -> None:
+    requested = await _task(session, name="calibration-a", digest="sha256:" + "d1" * 32)
+    actual = await _task(session, name="calibration-b", digest="sha256:" + "d2" * 32)
+    trial = Trial(
+        trial_id=uuid4(),
+        trial_name="calibration-cross-task",
+        task_id=actual.task_id,
+        task_name="acme/calibration-b",
+        task_digest=actual.digest,
+        agent_name="nop",
+        harbor_payload={},
+    )
+    session.add(trial)
+    await session.flush()
+    grade = GtGrade(
+        trial_id=trial.trial_id,
+        criterion_id="criterion",
+        score=1.0,
+        is_binary=True,
+        grader_id="dev-reviewer",
+    )
+    session.add(grade)
+    await session.flush()
+    savepoint = await session.begin_nested()
+    session.add(
+        CalibrationPoint(
+            trial_id=trial.trial_id,
+            gt_grade_id=grade.grade_id,
+            criterion_id=grade.criterion_id,
+            judge_score=1.0,
+            gt_score=1.0,
+            task_id=requested.task_id,
+        )
+    )
+    with pytest.raises((IntegrityError, DBAPIError), match="calibration evidence"):
+        await session.flush()
+    await savepoint.rollback()

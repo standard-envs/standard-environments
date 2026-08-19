@@ -498,6 +498,20 @@ async def test_expected_tables_exist(session) -> None:
         "job_submissions",
         "validity_gate_results",
         "task_shares",
+        "diagnostic_model_sets",
+        "diagnostic_model_set_members",
+        "hint_curve_runs",
+        "hint_curve_points",
+        "hint_curve_point_evidence",
+        "hint_curve_summaries",
+        "failure_attribution_runs",
+        "failure_attributions",
+        "discrimination_runs",
+        "discrimination_results",
+        "discrimination_evidence",
+        "gate_history",
+        "gate_history_rungs",
+        "gate_history_trials",
     }
     category_c = {"tasks"}
 

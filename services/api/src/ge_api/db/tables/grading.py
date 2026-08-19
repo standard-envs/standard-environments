@@ -106,6 +106,15 @@ class CalibrationPoint(Base):
     __tablename__ = "calibration_points"
     __table_args__ = (
         sa.UniqueConstraint("trial_id", "criterion_id", "gt_grade_id"),
+        sa.CheckConstraint(
+            "judge_score NOT IN "
+            "('NaN'::float8, 'Infinity'::float8, '-Infinity'::float8)",
+            name="judge_score_finite",
+        ),
+        sa.CheckConstraint(
+            "gt_score NOT IN ('NaN'::float8, 'Infinity'::float8, '-Infinity'::float8)",
+            name="gt_score_finite",
+        ),
         sa.Index(
             "ix_calibration_points_criterion_observed", "criterion_id", "observed_at"
         ),
@@ -166,6 +175,21 @@ class CalibrationSummary(Base):
             "agreement_rate IS NULL "
             "OR (agreement_rate >= 0.0 AND agreement_rate <= 1.0)",
             name="agreement_rate_range",
+        ),
+        sa.CheckConstraint(
+            "agreement_rate IS NULL OR agreement_rate NOT IN "
+            "('NaN'::float8, 'Infinity'::float8, '-Infinity'::float8)",
+            name="agreement_rate_finite",
+        ),
+        sa.CheckConstraint(
+            "mean_absolute_error IS NULL OR mean_absolute_error NOT IN "
+            "('NaN'::float8, 'Infinity'::float8, '-Infinity'::float8)",
+            name="mean_absolute_error_finite",
+        ),
+        sa.CheckConstraint(
+            "mean_bias IS NULL OR mean_bias NOT IN "
+            "('NaN'::float8, 'Infinity'::float8, '-Infinity'::float8)",
+            name="mean_bias_finite",
         ),
     )
 
