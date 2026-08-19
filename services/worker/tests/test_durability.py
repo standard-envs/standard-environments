@@ -861,7 +861,7 @@ async def test_unknown_cancelled_reservation_remains_retryable_until_inactive(
     ("runtime_state", "expected_status", "cancel_calls"),
     [
         ("active", RunStatus.CANCELLED, 1),
-        ("inactive", RunStatus.CANCELLED, 0),
+        ("inactive", RunStatus.RUNNING, 0),
         ("unknown", RunStatus.RUNNING, 0),
         ("invalid-runtime-state", RunStatus.RUNNING, 0),
     ],
@@ -886,12 +886,46 @@ async def test_string_runtime_states_preserve_fail_closed_cancellation(
     assert outcome.status is expected_status
     assert len(runner.cancellations) == cancel_calls
     assert len(runner.submissions) == 1
-    if runtime_state in ("unknown", "invalid-runtime-state"):
+    if runtime_state in ("inactive", "unknown", "invalid-runtime-state"):
         assert runner.discarded == []
         assert job.lease_token is not None
     else:
         assert runner.discarded == [job.job_id]
         assert job.lease_token is None
+
+
+async def test_cancel_after_runtime_completion_preserves_paid_trials(
+    session, users, worker_settings
+) -> None:
+    """A late cancel cannot discard results Harbor already completed."""
+
+    class CompletedRunner(FakeRunner):
+        async def runtime_state(self, job_id: UUID) -> RuntimeState:
+            return RuntimeState.INACTIVE
+
+    runner = CompletedRunner()
+    runner.status_value = RunStatus.SUCCEEDED
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+    assert job is not None
+    job.cancel_requested_at = datetime.now(UTC)
+    await session.flush()
+
+    outcome = await service.poll(session, job)
+
+    assert outcome.status is RunStatus.SUCCEEDED
+    assert job.status is RunStatus.SUCCEEDED
+    assert runner.cancellations == []
+    assert runner.discarded == [job.job_id]
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(Trial)
+            .where(Trial.job_id == job.job_id)
+        )
+        == 1
+    )
 
 
 @pytest.mark.parametrize("runtime_state", ["active", "unknown"])

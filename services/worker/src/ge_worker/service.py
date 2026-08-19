@@ -467,6 +467,39 @@ class JobService:
                 error="cancellation deferred; runtime identity is unproven",
             )
 
+        if runtime_state is RuntimeState.INACTIVE and job.external_ref is not None:
+            # The runtime may have completed between the user's request and
+            # this poll. Cancellation intent cannot erase trials that are
+            # already paid for: inspect the durable handle and route a real
+            # terminal result through the ordinary ingest path.
+            try:
+                current = await self._services.runner.status(handle)
+            except Exception as exc:  # noqa: BLE001 -- retry under the lease
+                logger.exception(
+                    "terminal status check failed during cancellation for %s",
+                    job.job_id,
+                )
+                await store.heartbeat(
+                    session, job, lease_seconds=self._settings.lease_seconds
+                )
+                return PollOutcome(
+                    job_id=job.job_id,
+                    status=RunStatus.RUNNING,
+                    error=f"terminal status unproven: {type(exc).__name__}: {exc}",
+                )
+            if current.status in (RunStatus.PENDING, RunStatus.RUNNING):
+                await store.heartbeat(
+                    session, job, lease_seconds=self._settings.lease_seconds
+                )
+                return PollOutcome(
+                    job_id=job.job_id,
+                    status=RunStatus.RUNNING,
+                    error=(
+                        "cancellation deferred; inactive runtime has no terminal result"
+                    ),
+                )
+            return await self._finish_terminal(session, job, handle, current)
+
         # An external handle, or a probe that found a residual runtime before
         # the handle was persisted, must be explicitly cancelled. No handle
         # plus an inactive (or unavailable) probe is the never-launched case.
@@ -567,6 +600,119 @@ class JobService:
         )
         return source, (Scrubber(secrets) if secrets else shape_scrub), provenance_id
 
+    async def _finish_terminal(
+        self,
+        session: AsyncSession,
+        job: JobSubmission,
+        handle: RunHandle,
+        current: RunHandle,
+    ) -> PollOutcome:
+        """Clean up and persist a terminal Harbor result, cancellation or not."""
+        if not self._discard_run_secrets(job):
+            await store.heartbeat(
+                session, job, lease_seconds=self._settings.lease_seconds
+            )
+            return PollOutcome(
+                job_id=job.job_id,
+                status=RunStatus.RUNNING,
+                error="runtime cleanup deferred; shutdown is not proven",
+            )
+
+        if current.status is RunStatus.CANCELLED:
+            await store.ack(session, job, status=RunStatus.CANCELLED)
+            return PollOutcome(job_id=job.job_id, status=RunStatus.CANCELLED)
+
+        # Succeeded or failed: either way Harbor may have written results, and
+        # a failed job's completed trials are still worth having. Ingest first,
+        # decide the job's fate second.
+        ingested: IngestSummary | None = None
+        try:
+            result = await self._services.runner.collect(handle)
+            credential_source, scrub, provenance_id = await self._credential_provenance(
+                session, job
+            )
+            ingested = await ingest_job_result(
+                session,
+                job.job_id,
+                result,
+                submitted_by=job.submitted_by,
+                litellm_key=job.litellm_key,
+                credential_id=provenance_id,
+                credential_source=credential_source,
+                scrub=scrub,
+                output_dir=job.output_dir,
+            )
+        except FileNotFoundError as exc:
+            if current.status is RunStatus.SUCCEEDED:
+                error = f"harbor reported success but wrote no result: {exc}"
+                if job.cancel_requested_at is not None:
+                    job.last_error = error
+                    await store.heartbeat(
+                        session, job, lease_seconds=self._settings.lease_seconds
+                    )
+                    return PollOutcome(
+                        job_id=job.job_id,
+                        status=RunStatus.RUNNING,
+                        error=error,
+                    )
+                await store.nack(
+                    session,
+                    job,
+                    error=error,
+                    retry_in_seconds=self._settings.retry_backoff_seconds,
+                )
+                return PollOutcome(
+                    job_id=job.job_id, status=RunStatus.FAILED, error=str(exc)
+                )
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("ingest failed for job %s", job.job_id)
+            error = f"ingest failed: {type(exc).__name__}: {exc}"
+            if job.cancel_requested_at is not None:
+                job.last_error = error
+                await store.heartbeat(
+                    session, job, lease_seconds=self._settings.lease_seconds
+                )
+                return PollOutcome(
+                    job_id=job.job_id,
+                    status=RunStatus.RUNNING,
+                    error=error,
+                )
+            await store.nack(
+                session,
+                job,
+                error=error,
+                retry_in_seconds=self._settings.retry_backoff_seconds,
+            )
+            return PollOutcome(
+                job_id=job.job_id, status=RunStatus.FAILED, error=str(exc)
+            )
+
+        if job.kind == GATE_KIND:
+            await record_gate_result(
+                session,
+                job.job_id,
+                run_status=current.status,
+                run_error=current.error,
+                meter=self._services.meter,
+            )
+
+        job.last_error = current.error
+        await store.ack(session, job, status=current.status)
+        logger.info(
+            "job %s finished status=%s trials=%s unreadable=%s quarantined=%s",
+            job.job_id,
+            current.status.value,
+            ingested.n_trials if ingested else 0,
+            ingested.n_unreadable if ingested else 0,
+            ingested.n_quarantined if ingested else 0,
+        )
+        return PollOutcome(
+            job_id=job.job_id,
+            status=current.status,
+            ingested=ingested,
+            error=current.error,
+        )
+
     # -- poll ------------------------------------------------------------
 
     async def poll(self, session: AsyncSession, job: JobSubmission) -> PollOutcome:
@@ -602,115 +748,7 @@ class JobService:
             )
             return PollOutcome(job_id=job.job_id, status=RunStatus.RUNNING)
 
-        # Terminal, whichever way it went: the credential material we wrote for
-        # Harbor has no further reader. Destroying it here is what makes
-        # `_materialise_agent_credential_files`' claimed lifetime real -- nothing else
-        # removes a runner job directory, so without this every codex run would
-        # leave a live OAuth bundle on disk forever.
-        if not self._discard_run_secrets(job):
-            await store.heartbeat(
-                session, job, lease_seconds=self._settings.lease_seconds
-            )
-            return PollOutcome(
-                job_id=job.job_id,
-                status=RunStatus.RUNNING,
-                error="runtime cleanup deferred; shutdown is not proven",
-            )
-
-        if current.status is RunStatus.CANCELLED:
-            await store.ack(session, job, status=RunStatus.CANCELLED)
-            return PollOutcome(job_id=job.job_id, status=RunStatus.CANCELLED)
-
-        # Succeeded or failed: either way Harbor may have written results, and
-        # a failed job's completed trials are still worth having. Ingest first,
-        # decide the job's fate second.
-        ingested: IngestSummary | None = None
-        try:
-            result = await self._services.runner.collect(handle)
-            # **Provenance comes from what we injected, never from what the
-            # trial claims about itself.** Without this the fallback inference
-            # in `_credential_source` reads a platform virtual key and records
-            # PLATFORM, so a BYO trajectory becomes delivery-eligible -- the
-            # exact inversion 013's migration exists to prevent.
-            credential_source, scrub, provenance_id = await self._credential_provenance(
-                session, job
-            )
-            ingested = await ingest_job_result(
-                session,
-                job.job_id,
-                result,
-                submitted_by=job.submitted_by,
-                litellm_key=job.litellm_key,
-                credential_id=provenance_id,
-                credential_source=credential_source,
-                scrub=scrub,
-                # A real `harbor run` omits `trial_results` from the job
-                # document and writes one file per trial here instead, so the
-                # output directory is not optional context -- it is where the
-                # trials actually are.
-                output_dir=job.output_dir,
-            )
-        except FileNotFoundError as exc:
-            # No result.json. For a failed job that is expected -- Harbor died
-            # before writing one -- and the job's own error is the useful
-            # message, not this.
-            if current.status is RunStatus.SUCCEEDED:
-                await store.nack(
-                    session,
-                    job,
-                    error=f"harbor reported success but wrote no result: {exc}",
-                    retry_in_seconds=self._settings.retry_backoff_seconds,
-                )
-                return PollOutcome(
-                    job_id=job.job_id, status=RunStatus.FAILED, error=str(exc)
-                )
-        except Exception as exc:  # noqa: BLE001
-            # Ingest failed on results that do exist. Nack so it is retried:
-            # the results are on disk and ingest is idempotent, so a retry
-            # costs nothing and losing them costs a whole job.
-            logger.exception("ingest failed for job %s", job.job_id)
-            await store.nack(
-                session,
-                job,
-                error=f"ingest failed: {type(exc).__name__}: {exc}",
-                retry_in_seconds=self._settings.retry_backoff_seconds,
-            )
-            return PollOutcome(
-                job_id=job.job_id, status=RunStatus.FAILED, error=str(exc)
-            )
-
-        if job.kind == GATE_KIND:
-            # After ingest, so the rewards are read back out of `trials` and
-            # `trial_rewards` rather than parsed a second time from Harbor's
-            # output -- two readers of one result is how the gate and the trial
-            # list start disagreeing about what a task scored.
-            await record_gate_result(
-                session,
-                job.job_id,
-                run_status=current.status,
-                run_error=current.error,
-                # The meter travels with the call because a clean nop queues the
-                # paid oracle rung from here, and that rung has to clear a
-                # ceiling checked *now* rather than one checked at enqueue.
-                meter=self._services.meter,
-            )
-
-        job.last_error = current.error
-        await store.ack(session, job, status=current.status)
-        logger.info(
-            "job %s finished status=%s trials=%s unreadable=%s quarantined=%s",
-            job.job_id,
-            current.status.value,
-            ingested.n_trials if ingested else 0,
-            ingested.n_unreadable if ingested else 0,
-            ingested.n_quarantined if ingested else 0,
-        )
-        return PollOutcome(
-            job_id=job.job_id,
-            status=current.status,
-            ingested=ingested,
-            error=current.error,
-        )
+        return await self._finish_terminal(session, job, handle, current)
 
     # -- the loop --------------------------------------------------------
 
