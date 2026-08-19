@@ -174,3 +174,76 @@ test("a read-only identity loses the write affordances", async ({ page }) => {
   await page.reload();
   await expect(page.getByRole("button", { name: "Submit" })).toBeDisabled();
 });
+
+test("simultaneous tabs converge on the server-authoritative active job", async ({ context }) => {
+  const taskId = "a3f9c1d8-4be2-477c-9a1c-3d5e7f9a1b3c";
+  const jobId = "7db115b0-5575-4d8a-a6f1-dd2481988ceb";
+  let posts = 0;
+  let releasePosts!: () => void;
+  const postBarrier = new Promise<void>((resolve) => {
+    releasePosts = resolve;
+  });
+
+  await context.route("http://localhost:8000/tasks/**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ task_id: taskId }),
+    });
+  });
+  await context.route("http://localhost:8000/jobs**", async (route) => {
+    const request = route.request();
+    const cors = {
+      "access-control-allow-origin": request.headers().origin ?? "*",
+      "access-control-allow-headers": "content-type,x-dev-user",
+      "access-control-allow-methods": "GET,POST,OPTIONS",
+      "content-type": "application/json",
+    };
+    if (request.method() === "OPTIONS") {
+      await route.fulfill({ status: 204, headers: cors });
+      return;
+    }
+    if (request.method() === "POST") {
+      posts += 1;
+      if (posts === 2) releasePosts();
+      await postBarrier;
+    }
+    await route.fulfill({
+      status: request.method() === "POST" ? 202 : 200,
+      headers: cors,
+      body: JSON.stringify({
+        job_id: jobId,
+        task_id: taskId,
+        kind: "harbor_run",
+        status: "pending",
+        estimated_usd: 1.5,
+        trial_ids: [],
+      }),
+    });
+  });
+
+  const first = await context.newPage();
+  const second = await context.newPage();
+  await Promise.all([first.goto(`/tasks/${taskId}`), second.goto(`/tasks/${taskId}`)]);
+  const firstClick = first.getByRole("button", { name: "▸ Run", exact: true }).last().click();
+  const secondClick = second.getByRole("button", { name: "▸ Run", exact: true }).last().click();
+  await expect.poll(() => posts).toBe(2);
+  await Promise.all([firstClick, secondClick]);
+
+  await expect
+    .poll(async () =>
+      first.evaluate(
+        (id) => Object.values(localStorage).some((value) => value.includes(id)),
+        jobId,
+      ),
+    )
+    .toBe(true);
+  await expect
+    .poll(async () =>
+      second.evaluate(
+        (id) => Object.values(localStorage).some((value) => value.includes(id)),
+        jobId,
+      ),
+    )
+    .toBe(true);
+});

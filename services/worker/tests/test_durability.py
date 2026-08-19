@@ -23,6 +23,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import signal
+import subprocess
+import sys
+import textwrap
 from contextlib import suppress
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -37,6 +41,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables import Job, JobEnv, JobSubmission, Trial
 from ge_api.services.jobs import request_job_cancellation
+from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.config import Settings
 from ge_core.models.credential import (
     CredentialKind,
@@ -1479,6 +1484,80 @@ async def test_expired_post_submit_crash_rehydrates_handle_and_ingests_once(
 
     assert job.status is RunStatus.SUCCEEDED
     assert len(runner.submissions) == 1
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(Trial)
+            .where(Trial.job_id == job.job_id)
+        )
+        == 1
+    )
+
+
+async def test_real_supervisor_handle_recovers_fast_result_after_launcher_sigkill(
+    session, users, worker_settings, tmp_path
+) -> None:
+    """Restart recovery ingests the first run and never submits it twice."""
+    marker = tmp_path / "invocations"
+    result_payload = json.dumps(job_result([trial_result()]))
+    harbor = tmp_path / "harbor"
+    harbor.write_text(
+        f"""#!{sys.executable}
+import json
+import pathlib
+import sys
+import yaml
+
+args = sys.argv[1:]
+config = yaml.safe_load(pathlib.Path(args[args.index("-c") + 1]).read_text())
+with pathlib.Path({str(marker)!r}).open("a") as stream:
+    stream.write("x")
+output = pathlib.Path(config["jobs_dir"]) / config["job_name"]
+output.mkdir(parents=True, exist_ok=True)
+(output / "result.json").write_text({result_payload!r})
+"""
+    )
+    harbor.chmod(0o755)
+    work_dir = tmp_path / "work"
+    runner = LocalHarborRunner(work_dir, harbor_bin=str(harbor))
+    service = make_service(session, runner, worker_settings)
+    job = await service.submit(
+        session,
+        {"agents": [{"name": "nop"}]},
+        submitted_by="dev-contributor",
+    )
+    job.status = RunStatus.RUNNING
+    job.attempts = 1
+    job.lease_token = uuid4()
+    job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    await session.flush()
+    spec = JobSpec(job_id=job.job_id, harbor_job_config=job.harbor_job_config)
+    launcher = textwrap.dedent(
+        f"""\
+        import os
+        import signal
+        from ge_core.adapters.local_runner import LocalHarborRunner
+        from ge_core.ports.runner import JobSpec
+
+        runner = LocalHarborRunner({str(work_dir)!r}, harbor_bin={str(harbor)!r})
+        runner._write_handle = lambda handle: os.kill(os.getpid(), signal.SIGKILL)
+        runner._submit_sync(JobSpec.model_validate_json({spec.model_dump_json()!r}))
+        """
+    )
+    launched = subprocess.Popen([sys.executable, "-c", launcher])
+    assert launched.wait(timeout=5) == -signal.SIGKILL
+    exit_code = runner.job_dir(job.job_id) / "exit_code"
+    deadline = asyncio.get_running_loop().time() + 5
+    while not exit_code.exists():
+        if asyncio.get_running_loop().time() >= deadline:
+            raise AssertionError("supervisor did not finish the fast Harbor run")
+        await asyncio.sleep(0.01)
+
+    await service.tick()
+    await session.refresh(job)
+
+    assert job.status is RunStatus.SUCCEEDED
+    assert marker.read_text() == "x"
     assert (
         await session.scalar(
             sa.select(sa.func.count())

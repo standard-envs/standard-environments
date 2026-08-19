@@ -752,6 +752,50 @@ async def test_killed_launcher_cannot_relaunch_a_delayed_supervisor(
                 os.kill(stale_pid, signal.SIGKILL)
 
 
+async def test_supervisor_handoff_survives_launcher_death_before_parent_handle(
+    tmp_path: Path,
+) -> None:
+    """A fast real child remains adoptable when its launcher dies at handoff."""
+    work_dir = tmp_path / "work"
+    marker = tmp_path / "harbor-runs"
+    harbor = _write_success_harbor(tmp_path / "harbor", marker=marker)
+    spec = _spec()
+    launcher = textwrap.dedent(
+        f"""\
+        import os
+        import signal
+        from ge_core.adapters.local_runner import LocalHarborRunner
+        from ge_core.ports.runner import JobSpec
+
+        runner = LocalHarborRunner({str(work_dir)!r}, harbor_bin={str(harbor)!r})
+        runner._write_handle = lambda handle: os.kill(os.getpid(), signal.SIGKILL)
+        runner._submit_sync(JobSpec.model_validate_json({spec.model_dump_json()!r}))
+        """
+    )
+    process = subprocess.Popen([sys.executable, "-c", launcher])
+    assert process.wait(timeout=5) == -signal.SIGKILL
+
+    restarted = LocalHarborRunner(work_dir, harbor_bin=str(harbor))
+    deadline = asyncio.get_running_loop().time() + 5
+    handle = None
+    while handle is None:
+        handle = restarted.read_handle(spec.job_id)
+        if asyncio.get_running_loop().time() >= deadline:
+            raise AssertionError("supervisor did not publish its recovery handle")
+        if handle is None:
+            await asyncio.sleep(0.01)
+
+    terminal = await _await_terminal(restarted, handle)
+    assert terminal.status is RunStatus.SUCCEEDED
+    assert terminal.job_id == spec.job_id
+    assert terminal.output_dir == restarted._harbor_output_dir(spec.job_id)
+    assert marker.read_text() == "x"
+    assert (
+        stat.S_IMODE((restarted.job_dir(spec.job_id) / "handle.json").stat().st_mode)
+        == 0o600
+    )
+
+
 async def test_pre_runtime_launch_failure_with_exit_code_reaches_failed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1612,6 +1656,9 @@ def test_supervisor_publishes_launch_intent_before_wrapper_popen(
     runtime_state = tmp_path / "runtime.json"
     log = tmp_path / "harbor.log"
     exit_code = tmp_path / "exit_code"
+    recovery_handle = tmp_path / "handle.json"
+    job_id = uuid4()
+    output_dir = tmp_path / "jobs" / str(job_id)
     run_id = str(uuid4())
     state_at_popen: list[RuntimeState] = []
     real_popen = subprocess.Popen
@@ -1643,6 +1690,12 @@ def test_supervisor_publishes_launch_intent_before_wrapper_popen(
             str(runtime_state),
             "--runtime-id",
             run_id,
+            "--job-id",
+            str(job_id),
+            "--recovery-handle",
+            str(recovery_handle),
+            "--output-dir",
+            str(output_dir),
             "--log",
             str(log),
             "--exit-code",
@@ -1652,6 +1705,10 @@ def test_supervisor_publishes_launch_intent_before_wrapper_popen(
 
     assert main() == 0
     assert state_at_popen == [RuntimeState.UNKNOWN]
+    recovered = RunHandle.model_validate_json(recovery_handle.read_text())
+    assert recovered.job_id == job_id
+    assert recovered.output_dir == output_dir
+    assert stat.S_IMODE(recovery_handle.stat().st_mode) == 0o600
 
 
 async def test_signal_racing_large_config_broken_pipe_is_authoritative(

@@ -33,6 +33,7 @@ import logging
 import os
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -51,6 +52,7 @@ from ge_core.harbor_runtime import (
     read_runtime_record,
     signal_runtime,
     write_launch_intent,
+    write_recovery_handle,
 )
 from ge_core.harbor_runtime import runtime_state as probe_runtime_state
 from ge_core.models.job_env import refused_job_env_selector_names
@@ -580,6 +582,12 @@ class LocalHarborRunner:
                 str(runtime_state_path),
                 "--runtime-id",
                 run_id,
+                "--job-id",
+                str(spec.job_id),
+                "--recovery-handle",
+                str(self._handle_path(spec.job_id)),
+                "--output-dir",
+                str(self._harbor_output_dir(spec.job_id)),
                 "--log",
                 _LOG_FILE,
                 "--exit-code",
@@ -646,13 +654,15 @@ class LocalHarborRunner:
         return self.job_dir(job_id) / _HANDLE_FILE
 
     def _write_handle(self, handle: RunHandle) -> None:
-        self._handle_path(handle.job_id).write_text(handle.model_dump_json(indent=2))
+        write_recovery_handle(self._handle_path(handle.job_id), handle)
 
     def read_handle(self, job_id: UUID) -> RunHandle | None:
         """Rehydrate a handle from disk. This is the resume path."""
         path = self._handle_path(job_id)
         if not path.exists():
             return None
+        if path.is_symlink() or stat.S_IMODE(path.stat().st_mode) != 0o600:
+            raise ValueError("durable handle is not an owner-only regular file")
         return RunHandle.model_validate_json(path.read_text())
 
     def _status_sync(self, handle: RunHandle) -> RunHandle:

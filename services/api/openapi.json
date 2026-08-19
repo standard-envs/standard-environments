@@ -1843,6 +1843,18 @@
             ],
             "title": "Submitted By"
           },
+          "task_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Id"
+          },
           "trial_ids": {
             "items": {
               "format": "uuid",

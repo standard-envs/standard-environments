@@ -22,9 +22,9 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
-from ge_core.ports.runner import RuntimeState
+from ge_core.ports.runner import RunHandle, RuntimeState
 
 _SYSTEM_POPEN = subprocess.Popen
 
@@ -118,6 +118,11 @@ def _write_payload(path: Path, payload: dict[str, object], run_id: str) -> None:
     finally:
         if fd >= 0:
             os.close(fd)
+
+
+def write_recovery_handle(path: Path, handle: RunHandle) -> None:
+    """Publish an owner-only, fsynced job-bound supervisor handoff."""
+    _write_payload(path, handle.model_dump(mode="json"), str(uuid4()))
 
 
 @contextmanager

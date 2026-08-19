@@ -144,6 +144,11 @@ class JobSubmission(Base):
     submitted_by: Mapped[str | None] = mapped_column(
         sa.Text, sa.ForeignKey("users.user_id", ondelete="SET NULL"), index=True
     )
+    #: The authoritative task scope for ordinary platform launches. Gate and
+    #: historical rows may be NULL; new POST /jobs rows always populate it.
+    task_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("tasks.task_id", ondelete="SET NULL"), index=True
+    )
     status: Mapped[RunStatus] = mapped_column(
         pg_enum(RunStatus, "run_status"),
         nullable=False,

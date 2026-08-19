@@ -333,6 +333,7 @@ class JobSubmissionRead(BaseModel):
     """A queued or running job. The *results* are on `/trials`."""
 
     job_id: UUID
+    task_id: UUID | None = None
     kind: str
     status: str
     #: Durable accepted intent. Status remains RUNNING until the worker proves

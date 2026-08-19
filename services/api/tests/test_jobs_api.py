@@ -15,6 +15,7 @@ route catches an exception; this proves the ceiling produces one.
 
 from __future__ import annotations
 
+import asyncio
 import builtins
 import json
 from dataclasses import replace
@@ -24,10 +25,11 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from ge_api.db.tables import Job, JobCredential, JobSubmission, Trial
+from ge_api.db.tables import Job, JobCredential, JobSubmission, Task, Trial
 from ge_api.services.bundles import ingest_bundle
-from ge_api.services.jobs import estimate_task_job_usd
+from ge_api.services.jobs import estimate_task_job_usd, submit_task_job
 from ge_api.testing import as_user, write_bundle
 from ge_core.adapters.factory import build_services
 from ge_core.adapters.noop_meter import NoopCostMeter
@@ -105,6 +107,142 @@ async def test_launch_enqueues_and_returns_job_id(
     assert read_back.status_code == 200
     assert read_back.json()["job_id"] == body["job_id"]
     assert read_back.json()["trial_ids"] == []
+
+
+async def test_concurrent_sessions_replay_one_active_principal_task_job(
+    engine, tmp_path
+) -> None:
+    """The database, not localStorage timing, prevents duplicate paid spend."""
+    user_id = f"job-concurrency-{uuid4()}"
+    task_id = uuid4()
+    digest = "sha256:" + "c" * 64
+    async with engine.begin() as connection:
+        await connection.execute(
+            sa.text(
+                "INSERT INTO users (user_id, role) VALUES (:user, 'contributor'::role)"
+            ),
+            {"user": user_id},
+        )
+        await connection.execute(
+            sa.text(
+                "INSERT INTO tasks (task_id, org, name, version, digest, "
+                "archive_digest, state, contributor_id, title, domain) VALUES "
+                "(:task, 'test', 'concurrent-job', 1, :digest, :digest, "
+                "'draft'::review_state, :user, 'concurrent job', 'test')"
+            ),
+            {"task": task_id, "digest": digest, "user": user_id},
+        )
+
+    class BlockingMeter:
+        def __init__(self) -> None:
+            self.entered = asyncio.Event()
+            self.release = asyncio.Event()
+            self.calls = 0
+
+        async def check_ceiling(self, **_: object):
+            self.calls += 1
+            if self.calls == 1:
+                self.entered.set()
+                await self.release.wait()
+            return type("Decision", (), {"allowed": True})()
+
+    meter = BlockingMeter()
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+
+    async def submit_once() -> JobSubmission:
+        async with factory() as isolated:
+            stored_task = await isolated.get(Task, task_id)
+            assert stored_task is not None
+            job = await submit_task_job(
+                isolated,
+                stored_task,
+                meter=meter,
+                bundle_root=tmp_path / "bundles",
+                agents=["nop"],
+                submitted_by=user_id,
+            )
+            await isolated.commit()
+            return job
+
+    try:
+        first_task = asyncio.create_task(submit_once())
+        await asyncio.wait_for(meter.entered.wait(), timeout=2)
+        second_task = asyncio.create_task(submit_once())
+        await asyncio.sleep(0.05)
+        meter.release.set()
+        first, second = await asyncio.gather(first_task, second_task)
+
+        assert first.job_id == second.job_id
+        assert meter.calls == 1
+        async with factory() as verify:
+            assert (
+                await verify.scalar(
+                    sa.select(sa.func.count())
+                    .select_from(JobSubmission)
+                    .where(JobSubmission.task_id == task_id)
+                )
+                == 1
+            )
+    finally:
+        async with engine.begin() as connection:
+            await connection.execute(
+                sa.text("DELETE FROM job_submissions WHERE submitted_by = :user"),
+                {"user": user_id},
+            )
+            await connection.execute(
+                sa.text("DELETE FROM tasks WHERE task_id = :task"), {"task": task_id}
+            )
+            await connection.execute(
+                sa.text("DELETE FROM users WHERE user_id = :user"), {"user": user_id}
+            )
+
+
+async def test_active_replay_is_idempotent_conflict_is_field_only_and_terminal_reruns(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    headers = as_user("dev-contributor")
+    body = {"task_id": str(task.task_id), "agents": ["nop"]}
+
+    first = await client.post("/jobs", json=body, headers=headers)
+    replay = await client.post("/jobs", json=body, headers=headers)
+    assert replay.status_code == 202
+    assert replay.json()["job_id"] == first.json()["job_id"]
+
+    conflict = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["oracle"]},
+        headers=headers,
+    )
+    assert conflict.status_code == 409
+    assert conflict.json()["detail"] == (
+        "active job has incompatible intent: agents/models/task fanout, estimated_usd"
+    )
+    assert "nop" not in conflict.text and "oracle" not in conflict.text
+
+    active = await session.get(JobSubmission, first.json()["job_id"])
+    assert active is not None
+    active.status = RunStatus.SUCCEEDED
+    await session.flush()
+    rerun = await client.post("/jobs", json=body, headers=headers)
+    assert rerun.status_code == 202
+    assert rerun.json()["job_id"] != first.json()["job_id"]
+
+
+async def test_active_task_launches_are_never_deduplicated_across_principals(
+    client, api_app, users, task, tmp_path
+) -> None:
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    body = {"task_id": str(task.task_id), "agents": ["nop"]}
+
+    contributor = await client.post(
+        "/jobs", json=body, headers=as_user("dev-contributor")
+    )
+    admin = await client.post("/jobs", json=body, headers=as_user("dev-admin"))
+
+    assert contributor.status_code == 202
+    assert admin.status_code == 202
+    assert contributor.json()["job_id"] != admin.json()["job_id"]
 
 
 def test_nop_has_zero_platform_estimate() -> None:
@@ -528,7 +666,7 @@ async def test_cancel_hides_someone_elses_job(
     assert job.status is RunStatus.PENDING
 
 
-async def test_relaunching_the_same_task_creates_a_second_job(
+async def test_replaying_the_same_active_task_returns_the_existing_job(
     client, api_app, session, users, task, tmp_path
 ) -> None:
     _with_meter(api_app, tmp_path, max_job_usd=None)
@@ -542,10 +680,10 @@ async def test_relaunching_the_same_task_creates_a_second_job(
     ]
 
     assert all(response.status_code == 202 for response in responses)
-    assert responses[0].json()["job_id"] != responses[1].json()["job_id"]
+    assert responses[0].json()["job_id"] == responses[1].json()["job_id"]
     assert (
         await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
-    ) == 2
+    ) == 1
 
 
 async def test_submission_uses_pinned_credential_mapping_when_harbor_is_absent(
@@ -804,6 +942,10 @@ def test_openapi_selector_input_lists_only_complete_safe_variants(api_app) -> No
         assert schemas[name]["additionalProperties"] is False
 
     read_schema = schemas["JobSubmissionRead"]
+    assert read_schema["properties"]["task_id"]["anyOf"][0] == {
+        "format": "uuid",
+        "type": "string",
+    }
     assert read_schema["properties"]["cancel_requested_at"]["anyOf"][0] == {
         "format": "date-time",
         "type": "string",

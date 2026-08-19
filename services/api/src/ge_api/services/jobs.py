@@ -23,23 +23,21 @@ So what is left is: name the bundle, name the agents, check the ceiling, insert
 a row. That is the whole submission path, and it is short because the durable
 parts were built first.
 
-**Why there is no `job_submissions.task_id`.** A gate job has
-`validity_gate_runs` to look its task up in; a plain job has no such row, and
-adding a column would mean a migration plus a backfill for every job already
-queued. It is not needed: `bundle_path` promises the materialised path is a pure
-function of the archive digest, so `digest_from_bundle_path` recovers the digest
-from the config the job already carries. One fact, stored once, in the place
-Harbor is going to read it from anyway.
+Ordinary launches also persist `task_id`: it is the stable server-side scope
+used to serialize retries and simultaneous browser tabs before either can
+create a second paid run. Historical and gate rows remain nullable.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import JobCredential, JobSubmission, Task
@@ -78,6 +76,51 @@ class JobSubmissionRefused(RuntimeError):
     failed later: a job that can never launch should be refused while the
     caller is still there to be told.
     """
+
+
+async def _lock_submission_scope(
+    session: AsyncSession, *, submitted_by: str | None, task_id: UUID
+) -> None:
+    """Serialize one principal/task launch intent for this transaction."""
+    scope = json.dumps(
+        ["platform-run", submitted_by, str(task_id)], separators=(",", ":")
+    )
+    await session.execute(
+        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
+        {"scope": scope},
+    )
+
+
+def _incompatible_active_fields(
+    active: JobSubmission,
+    *,
+    config: dict[str, Any],
+    environment: str,
+    estimated_usd: float,
+    max_attempts: int,
+    litellm_key: str | None,
+    bindings: dict[CredentialRole, UUID],
+    env_rows: list[Any],
+) -> list[str]:
+    fields: list[str] = []
+    if active.harbor_job_config != config:
+        fields.append("agents/models/task fanout")
+    if active.environment != environment:
+        fields.append("environment")
+    if active.estimated_usd != estimated_usd:
+        fields.append("estimated_usd")
+    if active.max_attempts != max_attempts:
+        fields.append("max_attempts")
+    if active.litellm_key != litellm_key:
+        fields.append("litellm_key")
+    active_bindings = {row.role: row.credential_id for row in active.credentials}
+    if active_bindings != bindings:
+        fields.append("credential_ids")
+    active_env = {row.name: row.value for row in active.env}
+    requested_env = {row.name: row.value for row in env_rows}
+    if active_env != requested_env:
+        fields.append("env")
+    return fields
 
 
 def estimate_task_job_usd(
@@ -232,8 +275,6 @@ async def submit_task_job(
     # less than the platform can derive from the requested fan-out, whatever
     # API/CLI/service entrypoint reached this function.
     estimated_usd = max(server_estimate, estimated_usd or 0.0)
-    await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=estimated_usd)
-
     bindings: dict[CredentialRole, UUID] = {}
     if submitted_by is None and (credential_id or judge_credential_id):
         # Silently dropping it was the invisible BYO-to-platform downgrade the
@@ -259,6 +300,42 @@ async def submit_task_job(
         )
         bindings = {role: c.credential_id for role, c in selected.items()}
 
+    config = task_job_config(
+        bundle_root, task, agents=agents, models=models, n_attempts=n_attempts
+    )
+    await _lock_submission_scope(
+        session, submitted_by=submitted_by, task_id=task.task_id
+    )
+    active = await session.scalar(
+        sa.select(JobSubmission)
+        .where(
+            JobSubmission.kind == HARBOR_RUN_KIND,
+            JobSubmission.submitted_by == submitted_by,
+            JobSubmission.task_id == task.task_id,
+            JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
+        )
+        .order_by(JobSubmission.submitted_at.desc(), JobSubmission.job_id.desc())
+        .limit(1)
+    )
+    if active is not None:
+        incompatible = _incompatible_active_fields(
+            active,
+            config=config,
+            environment=environment,
+            estimated_usd=estimated_usd,
+            max_attempts=max_attempts,
+            litellm_key=litellm_key,
+            bindings=bindings,
+            env_rows=env_rows,
+        )
+        if incompatible:
+            raise JobSubmissionRefused(
+                "active job has incompatible intent: " + ", ".join(incompatible)
+            )
+        return active
+
+    await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=estimated_usd)
+
     job = JobSubmission(
         # Built before the insert so one flush persists the job and everything
         # hanging off it, and nothing lazy-loads a collection afterwards.
@@ -269,11 +346,10 @@ async def submit_task_job(
         env=env_rows,
         kind=HARBOR_RUN_KIND,
         submitted_by=submitted_by,
+        task_id=task.task_id,
         status=RunStatus.PENDING,
         environment=environment,
-        harbor_job_config=task_job_config(
-            bundle_root, task, agents=agents, models=models, n_attempts=n_attempts
-        ),
+        harbor_job_config=config,
         estimated_usd=estimated_usd,
         litellm_key=litellm_key,
         max_attempts=max_attempts,

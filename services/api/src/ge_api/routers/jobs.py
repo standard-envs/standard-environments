@@ -55,6 +55,7 @@ async def _read(session: DbSession, job: JobSubmission) -> JobSubmissionRead:
     refused_env_names = sorted(refused_job_env_selector_names(raw_env))
     return JobSubmissionRead(
         job_id=job.job_id,
+        task_id=job.task_id,
         kind=job.kind,
         status=str(job.status),
         cancel_requested_at=job.cancel_requested_at,

@@ -28,13 +28,16 @@ import signal
 import subprocess
 import sys
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import yaml
 
 from ge_core.credential_channel import RoleCredentialChannel
-from ge_core.harbor_runtime import claim_launch_intent
+from ge_core.harbor_runtime import claim_launch_intent, write_recovery_handle
+from ge_core.ports.runner import RunHandle, RunStatus
 
 _PROCESS_GROUP_GRACE_SECONDS = 5.0
 _PROCESS_WAIT_POLL_SECONDS = 0.1
@@ -155,6 +158,9 @@ def main() -> int:
     parser.add_argument("--runtime-config", type=Path, required=True)
     parser.add_argument("--runtime-state", type=Path, required=True)
     parser.add_argument("--runtime-id", required=True)
+    parser.add_argument("--job-id", type=UUID, required=True)
+    parser.add_argument("--recovery-handle", type=Path, required=True)
+    parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--log", type=Path, required=True)
     parser.add_argument("--exit-code", type=Path, required=True)
     args = parser.parse_args()
@@ -164,6 +170,17 @@ def main() -> int:
     # and must exit without touching the new run's fixed-name files.
     if not claim_launch_intent(args.runtime_state, args.runtime_id):
         return 0
+
+    write_recovery_handle(
+        args.recovery_handle,
+        RunHandle(
+            job_id=args.job_id,
+            status=RunStatus.RUNNING,
+            external_ref=str(os.getpid()),
+            output_dir=args.output_dir,
+            started_at=datetime.now(UTC),
+        ),
+    )
 
     process: subprocess.Popen[bytes] | None = None
     read_fd = -1
