@@ -206,7 +206,7 @@ def upgrade() -> None:
         sa.CheckConstraint(
             "btrim(aggregation_method) <> ''", name="aggregation_method_nonblank"
         ),
-        sa.CheckConstraint("n_runs > 0", name="n_runs_positive"),
+        sa.CheckConstraint("n_runs >= 3", name="n_runs_statistical_floor"),
         sa.CheckConstraint(
             "aggregate_score NOT IN ('NaN'::float8, 'Infinity'::float8, "
             "'-Infinity'::float8)",
@@ -384,6 +384,7 @@ def upgrade() -> None:
         sa.Column("status", measurement_status, nullable=False),
         sa.Column("value", sa.Float()),
         sa.Column("reason", sa.Text()),
+        sa.Column("n_evidence", sa.Integer(), nullable=False),
         _created("computed_at"),
         sa.CheckConstraint(
             "(status = 'measured' AND value IS NOT NULL AND reason IS NULL) OR "
@@ -392,8 +393,11 @@ def upgrade() -> None:
             name="measurement_shape",
         ),
         sa.CheckConstraint(
-            "value IS NULL OR (value >= 0 AND value <= 1)", name="value_range"
+            "(status = 'measured' AND n_evidence > 0) OR "
+            "(status = 'not_measured' AND n_evidence = 0)",
+            name="evidence_count_shape",
         ),
+        sa.CheckConstraint("n_evidence >= 0", name="n_evidence_non_negative"),
         sa.CheckConstraint(
             "value IS NULL OR value NOT IN "
             "('NaN'::float8, 'Infinity'::float8, '-Infinity'::float8)",
@@ -514,6 +518,54 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("history_rung_id", "trial_id"),
     )
 
+    for table in ("calibration_points", "calibration_summaries"):
+        op.add_column(table, sa.Column("task_digest", sa.Text(), nullable=True))
+        op.execute(
+            f"UPDATE {table} AS diagnostic SET task_digest = task.digest "
+            "FROM tasks AS task WHERE diagnostic.task_id = task.task_id"
+        )
+        op.create_foreign_key(
+            op.f(f"fk_{table}_task_digest"),
+            table,
+            "tasks",
+            ["task_digest"],
+            ["digest"],
+            ondelete="RESTRICT",
+        )
+        op.create_index(f"ix_{table}_task_digest", table, ["task_digest"])
+        op.create_check_constraint(
+            "task_digest_format",
+            table,
+            "task_digest IS NULL OR task_digest ~ '^sha256:[0-9a-f]{64}$'",
+        )
+        op.create_check_constraint(
+            "task_identity_shape",
+            table,
+            "(task_id IS NULL AND task_digest IS NULL) OR "
+            "(task_id IS NOT NULL AND task_digest IS NOT NULL)",
+        )
+
+    for table, column, referent in (
+        ("calibration_points", "trial_id", "trials"),
+        ("calibration_points", "gt_grade_id", "gt_grades"),
+        ("calibration_points", "task_id", "tasks"),
+        ("calibration_summaries", "task_id", "tasks"),
+    ):
+        op.drop_constraint(op.f(f"fk_{table}_{column}"), table, type_="foreignkey")
+        referent_column = {
+            "trial_id": "trial_id",
+            "gt_grade_id": "grade_id",
+            "task_id": "task_id",
+        }[column]
+        op.create_foreign_key(
+            op.f(f"fk_{table}_{column}"),
+            table,
+            referent,
+            [column],
+            [referent_column],
+            ondelete="RESTRICT",
+        )
+
     for name, table, expression in (
         (
             "judge_score_finite",
@@ -584,12 +636,12 @@ def upgrade() -> None:
         CREATE FUNCTION lock_diagnostic_model_set() RETURNS trigger AS $$
         DECLARE target uuid;
         BEGIN
-            target := CASE TG_TABLE_NAME
-                WHEN 'diagnostic_model_set_members' THEN NEW.model_set_id
-                ELSE NEW.model_set_id
-            END;
+            target := NEW.model_set_id;
             PERFORM 1 FROM diagnostic_model_sets
                 WHERE model_set_id = target FOR UPDATE;
+            IF TG_TABLE_NAME = 'diagnostic_model_set_members' THEN
+                PERFORM 1 FROM models WHERE model_id = NEW.model_id FOR SHARE;
+            END IF;
             RETURN NEW;
         END;
         $$ LANGUAGE plpgsql;
@@ -785,6 +837,67 @@ def upgrade() -> None:
         CREATE TRIGGER trg_gt_grades_preserve_calibration_identity
             BEFORE UPDATE OF trial_id, criterion_id, score ON gt_grades
             FOR EACH ROW EXECUTE FUNCTION preserve_diagnostic_identity();
+        CREATE CONSTRAINT TRIGGER trg_models_preserve_diagnostic_identity_deferred
+            AFTER UPDATE ON models DEFERRABLE INITIALLY DEFERRED
+            FOR EACH ROW EXECUTE FUNCTION preserve_diagnostic_identity();
+        CREATE CONSTRAINT TRIGGER trg_trials_preserve_diagnostic_identity_deferred
+            AFTER UPDATE ON trials DEFERRABLE INITIALLY DEFERRED
+            FOR EACH ROW EXECUTE FUNCTION preserve_diagnostic_identity();
+        CREATE CONSTRAINT TRIGGER trg_gt_grades_preserve_calibration_identity_deferred
+            AFTER UPDATE ON gt_grades DEFERRABLE INITIALLY DEFERRED
+            FOR EACH ROW EXECUTE FUNCTION preserve_diagnostic_identity();
+
+        CREATE FUNCTION preserve_gate_run_identity() RETURNS trigger AS $$
+        BEGIN
+            IF (OLD.task_id, OLD.digest, OLD.rung)
+               IS DISTINCT FROM (NEW.task_id, NEW.digest, NEW.rung)
+               AND EXISTS (
+                   SELECT 1 FROM gate_history_rungs WHERE job_id = OLD.job_id
+               ) THEN
+                RAISE EXCEPTION 'referenced validity gate run identity is immutable'
+                    USING ERRCODE = 'integrity_constraint_violation';
+            END IF;
+            RETURN NEW;
+        END;
+        $$ LANGUAGE plpgsql;
+        CREATE TRIGGER trg_validity_gate_runs_preserve_history_identity
+            BEFORE UPDATE OF task_id, digest, rung ON validity_gate_runs
+            FOR EACH ROW EXECUTE FUNCTION preserve_gate_run_identity();
+        CREATE CONSTRAINT TRIGGER
+            trg_validity_gate_runs_preserve_history_identity_deferred
+            AFTER UPDATE ON validity_gate_runs DEFERRABLE INITIALLY DEFERRED
+            FOR EACH ROW EXECUTE FUNCTION preserve_gate_run_identity();
+
+        CREATE FUNCTION preserve_calibration_version_identity() RETURNS trigger AS $$
+        BEGIN
+            IF TG_TABLE_NAME = 'calibration_points' THEN
+                IF (OLD.task_id, OLD.task_digest, OLD.trial_id,
+                    OLD.gt_grade_id, OLD.criterion_id, OLD.gt_score)
+                   IS DISTINCT FROM
+                   (NEW.task_id, NEW.task_digest, NEW.trial_id,
+                    NEW.gt_grade_id, NEW.criterion_id, NEW.gt_score) THEN
+                    RAISE EXCEPTION 'calibration point identity is immutable'
+                        USING ERRCODE = 'integrity_constraint_violation';
+                END IF;
+            ELSIF (OLD.task_id, OLD.task_digest, OLD.criterion_id,
+                   OLD.window_start, OLD.window_end)
+                  IS DISTINCT FROM
+                  (NEW.task_id, NEW.task_digest, NEW.criterion_id,
+                   NEW.window_start, NEW.window_end) THEN
+                RAISE EXCEPTION 'calibration summary identity is immutable'
+                    USING ERRCODE = 'integrity_constraint_violation';
+            END IF;
+            RETURN NEW;
+        END;
+        $$ LANGUAGE plpgsql;
+        CREATE TRIGGER trg_calibration_points_preserve_version_identity
+            BEFORE UPDATE OF task_id, task_digest, trial_id, gt_grade_id,
+                criterion_id, gt_score ON calibration_points
+            FOR EACH ROW EXECUTE FUNCTION preserve_calibration_version_identity();
+        CREATE TRIGGER trg_calibration_summaries_preserve_version_identity
+            BEFORE UPDATE OF task_id, task_digest, criterion_id,
+                window_start, window_end ON calibration_summaries
+            FOR EACH ROW EXECUTE FUNCTION preserve_calibration_version_identity();
         """
     )
 
@@ -891,6 +1004,7 @@ def upgrade() -> None:
 
         CREATE FUNCTION validate_hint_curve_evidence() RETURNS trigger AS $$
         BEGIN
+            PERFORM 1 FROM trials WHERE trial_id = NEW.trial_id FOR SHARE;
             IF NOT EXISTS (
                 SELECT 1 FROM hint_curve_points AS point
                 JOIN hint_curve_runs AS run ON run.run_id = point.run_id
@@ -915,6 +1029,8 @@ def upgrade() -> None:
 
         CREATE FUNCTION validate_gate_history_rung() RETURNS trigger AS $$
         BEGIN
+            PERFORM 1 FROM validity_gate_runs
+                WHERE job_id = NEW.job_id FOR SHARE;
             IF NEW.job_id IS NOT NULL AND NOT EXISTS (
                 SELECT 1 FROM gate_history AS history
                 JOIN validity_gate_runs AS gate_run
@@ -935,6 +1051,7 @@ def upgrade() -> None:
 
         CREATE FUNCTION validate_gate_history_trial() RETURNS trigger AS $$
         BEGIN
+            PERFORM 1 FROM trials WHERE trial_id = NEW.trial_id FOR SHARE;
             IF NOT EXISTS (
                 SELECT 1 FROM gate_history_rungs AS rung
                 JOIN gate_history AS history ON history.history_id = rung.history_id
@@ -955,6 +1072,7 @@ def upgrade() -> None:
 
         CREATE FUNCTION validate_failure_attribution() RETURNS trigger AS $$
         BEGIN
+            PERFORM 1 FROM trials WHERE trial_id = NEW.trial_id FOR SHARE;
             IF NOT EXISTS (
                 SELECT 1 FROM failure_attribution_runs AS run
                 JOIN trials AS trial ON trial.trial_id = NEW.trial_id
@@ -976,6 +1094,7 @@ def upgrade() -> None:
 
         CREATE FUNCTION validate_discrimination_evidence() RETURNS trigger AS $$
         BEGIN
+            PERFORM 1 FROM trials WHERE trial_id = NEW.trial_id FOR SHARE;
             IF NOT EXISTS (
                 SELECT 1 FROM discrimination_results AS result
                 JOIN discrimination_runs AS run ON run.run_id = result.run_id
@@ -999,6 +1118,8 @@ def upgrade() -> None:
 
         CREATE FUNCTION validate_calibration_evidence() RETURNS trigger AS $$
         BEGIN
+            PERFORM 1 FROM trials WHERE trial_id = NEW.trial_id FOR SHARE;
+            PERFORM 1 FROM gt_grades WHERE grade_id = NEW.gt_grade_id FOR SHARE;
             IF NOT EXISTS (
                 SELECT 1 FROM trials AS trial
                 JOIN gt_grades AS grade
@@ -1008,6 +1129,8 @@ def upgrade() -> None:
                  AND grade.score = NEW.gt_score
                 WHERE trial.trial_id = NEW.trial_id
                   AND (NEW.task_id IS NULL OR trial.task_id = NEW.task_id)
+                  AND (NEW.task_digest IS NULL
+                       OR trial.task_digest = NEW.task_digest)
             ) THEN
                 RAISE EXCEPTION 'calibration evidence identity mismatch'
                     USING ERRCODE = 'foreign_key_violation';
@@ -1017,23 +1140,42 @@ def upgrade() -> None:
         $$ LANGUAGE plpgsql;
         CREATE TRIGGER trg_calibration_points_exact_evidence
             BEFORE INSERT OR UPDATE OF trial_id, gt_grade_id, criterion_id,
-                gt_score, task_id ON calibration_points
+                gt_score, task_id, task_digest ON calibration_points
             FOR EACH ROW EXECUTE FUNCTION validate_calibration_evidence();
+
+        CREATE FUNCTION validate_calibration_summary() RETURNS trigger AS $$
+        BEGIN
+            IF NEW.task_id IS NOT NULL AND NOT EXISTS (
+                SELECT 1 FROM tasks
+                WHERE task_id = NEW.task_id AND digest = NEW.task_digest
+            ) THEN
+                RAISE EXCEPTION 'calibration summary task identity mismatch'
+                    USING ERRCODE = 'foreign_key_violation';
+            END IF;
+            RETURN NEW;
+        END;
+        $$ LANGUAGE plpgsql;
+        CREATE TRIGGER trg_calibration_summaries_exact_task
+            BEFORE INSERT OR UPDATE OF task_id, task_digest ON calibration_summaries
+            FOR EACH ROW EXECUTE FUNCTION validate_calibration_summary();
 
         CREATE FUNCTION discrimination_evidence_complete() RETURNS trigger AS $$
         DECLARE target uuid;
         DECLARE measurement measurement_status;
+        DECLARE expected integer;
         DECLARE actual integer;
         BEGIN
             target := COALESCE(NEW.result_id, OLD.result_id);
-            SELECT status INTO measurement FROM discrimination_results
+            SELECT status, n_evidence INTO measurement, expected
+                FROM discrimination_results
                 WHERE result_id = target;
             IF measurement IS NULL THEN RETURN NULL; END IF;
             SELECT count(*) INTO actual FROM discrimination_evidence
                 WHERE result_id = target;
-            IF (measurement = 'measured' AND actual = 0)
-               OR (measurement = 'not_measured' AND actual <> 0) THEN
-                RAISE EXCEPTION 'discrimination result evidence does not match status'
+            IF actual <> expected THEN
+                RAISE EXCEPTION
+                    'discrimination evidence count % does not match expected %',
+                    actual, expected
                     USING ERRCODE = 'check_violation';
             END IF;
             RETURN NULL;
@@ -1108,8 +1250,8 @@ def upgrade() -> None:
             SELECT count(*) INTO rung_error_count FROM gate_history_rungs
                 WHERE history_id = target_history AND gate_error IS NOT NULL;
             IF parent_error IS NOT NULL OR rung_error_count > 0
-               OR COALESCE(nop_exceptions, -1) <> 0
-               OR COALESCE(oracle_exceptions, -1) <> 0 THEN
+               OR COALESCE(nop_exceptions, 0) <> 0
+               OR COALESCE(oracle_exceptions, 0) <> 0 THEN
                 derived := 'void';
             ELSIF nop_reward IS DISTINCT FROM 0.0 THEN
                 derived := 'nop_positive';
@@ -1142,6 +1284,23 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.execute(
+        "DROP TRIGGER IF EXISTS trg_models_preserve_diagnostic_identity_deferred "
+        "ON models"
+    )
+    op.execute(
+        "DROP TRIGGER IF EXISTS trg_trials_preserve_diagnostic_identity_deferred "
+        "ON trials"
+    )
+    op.execute(
+        "DROP TRIGGER IF EXISTS "
+        "trg_gt_grades_preserve_calibration_identity_deferred ON gt_grades"
+    )
+    op.execute(
+        "DROP TRIGGER IF EXISTS "
+        "trg_validity_gate_runs_preserve_history_identity_deferred "
+        "ON validity_gate_runs"
+    )
+    op.execute(
         "DROP TRIGGER IF EXISTS trg_models_preserve_diagnostic_identity ON models"
     )
     op.execute(
@@ -1154,6 +1313,22 @@ def downgrade() -> None:
     op.execute(
         "DROP TRIGGER IF EXISTS trg_calibration_points_exact_evidence "
         "ON calibration_points"
+    )
+    op.execute(
+        "DROP TRIGGER IF EXISTS trg_calibration_summaries_exact_task "
+        "ON calibration_summaries"
+    )
+    op.execute(
+        "DROP TRIGGER IF EXISTS trg_validity_gate_runs_preserve_history_identity "
+        "ON validity_gate_runs"
+    )
+    op.execute(
+        "DROP TRIGGER IF EXISTS trg_calibration_points_preserve_version_identity "
+        "ON calibration_points"
+    )
+    op.execute(
+        "DROP TRIGGER IF EXISTS trg_calibration_summaries_preserve_version_identity "
+        "ON calibration_summaries"
     )
 
     for table in (
@@ -1183,11 +1358,42 @@ def downgrade() -> None:
     ):
         op.drop_constraint(op.f(f"ck_{table}_{name}"), table, type_="check")
 
+    for table, column, referent, ondelete in (
+        ("calibration_points", "trial_id", "trials", "CASCADE"),
+        ("calibration_points", "gt_grade_id", "gt_grades", "CASCADE"),
+        ("calibration_points", "task_id", "tasks", "SET NULL"),
+        ("calibration_summaries", "task_id", "tasks", "CASCADE"),
+    ):
+        op.drop_constraint(op.f(f"fk_{table}_{column}"), table, type_="foreignkey")
+        referent_column = {
+            "trial_id": "trial_id",
+            "gt_grade_id": "grade_id",
+            "task_id": "task_id",
+        }[column]
+        op.create_foreign_key(
+            op.f(f"fk_{table}_{column}"),
+            table,
+            referent,
+            [column],
+            [referent_column],
+            ondelete=ondelete,
+        )
+
+    for table in ("calibration_points", "calibration_summaries"):
+        op.drop_constraint(
+            op.f(f"ck_{table}_task_identity_shape"), table, type_="check"
+        )
+        op.drop_constraint(op.f(f"ck_{table}_task_digest_format"), table, type_="check")
+        op.drop_constraint(op.f(f"fk_{table}_task_digest"), table, type_="foreignkey")
+        op.drop_index(f"ix_{table}_task_digest", table_name=table)
+        op.drop_column(table, "task_digest")
+
     for function in (
         "gate_history_complete",
         "discrimination_evidence_complete",
         "validate_discrimination_evidence",
         "validate_calibration_evidence",
+        "validate_calibration_summary",
         "validate_failure_attribution",
         "validate_gate_history_trial",
         "validate_gate_history_rung",
@@ -1197,6 +1403,8 @@ def downgrade() -> None:
         "diagnostics_task_digest_match",
         "hint_curve_point_evidence_complete",
         "preserve_diagnostic_identity",
+        "preserve_gate_run_identity",
+        "preserve_calibration_version_identity",
         "diagnostic_run_children_complete",
         "diagnostic_model_set_complete",
         "lock_diagnostic_model_set",

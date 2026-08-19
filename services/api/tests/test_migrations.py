@@ -459,6 +459,108 @@ def test_job_env_mapping_policy_serializes_concurrent_changes(
         engine.dispose()
 
 
+def test_diagnostic_model_identity_serializes_with_member_insertion(
+    migrated_database: str,
+) -> None:
+    """A model cannot change identity while a model set starts referencing it."""
+    sync_url = migrated_database.replace("+asyncpg", "+psycopg")
+    engine = sa.create_engine(sync_url)
+    model_id = uuid4()
+    model_set_id = uuid4()
+    member_id = uuid4()
+    blocker = engine.connect()
+    blocker_transaction = None
+
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "INSERT INTO models (model_id, name, provider) "
+                    "VALUES (:model_id, 'race-model', 'before')"
+                ),
+                {"model_id": model_id},
+            )
+
+        blocker_transaction = blocker.begin()
+        blocker.execute(
+            sa.text(
+                "INSERT INTO diagnostic_model_sets "
+                "(model_set_id, name, version, n_members) "
+                "VALUES (:model_set_id, :name, 1, 1)"
+            ),
+            {"model_set_id": model_set_id, "name": f"race-{model_set_id}"},
+        )
+        blocker.execute(
+            sa.text(
+                "INSERT INTO diagnostic_model_set_members "
+                "(member_id, model_set_id, model_id, ordinal) "
+                "VALUES (:member_id, :model_set_id, :model_id, 0)"
+            ),
+            {
+                "member_id": member_id,
+                "model_set_id": model_set_id,
+                "model_id": model_id,
+            },
+        )
+
+        competing_pid: Queue[int] = Queue()
+
+        def rename_model() -> None:
+            with engine.connect() as connection:
+                transaction = connection.begin()
+                competing_pid.put(connection.scalar(sa.text("SELECT pg_backend_pid()")))
+                try:
+                    connection.execute(
+                        sa.text(
+                            "UPDATE models SET provider = 'after' "
+                            "WHERE model_id = :model_id"
+                        ),
+                        {"model_id": model_id},
+                    )
+                    transaction.commit()
+                except BaseException:
+                    transaction.rollback()
+                    raise
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(rename_model)
+            pid = competing_pid.get(timeout=2)
+            deadline = time.monotonic() + 2
+            wait_event_type = None
+            while time.monotonic() < deadline:
+                with engine.connect() as observer:
+                    wait_event_type = observer.scalar(
+                        sa.text(
+                            "SELECT wait_event_type FROM pg_stat_activity "
+                            "WHERE pid = :pid"
+                        ),
+                        {"pid": pid},
+                    )
+                if wait_event_type == "Lock":
+                    break
+                time.sleep(0.01)
+            assert wait_event_type == "Lock"
+
+            blocker_transaction.commit()
+            blocker_transaction = None
+            with pytest.raises(sa.exc.IntegrityError, match="model identity"):
+                future.result(timeout=2)
+
+        with engine.connect() as connection:
+            assert (
+                connection.scalar(
+                    sa.text("SELECT provider FROM models WHERE model_id = :model_id"),
+                    {"model_id": model_id},
+                )
+                == "before"
+            )
+    finally:
+        if blocker_transaction is not None:
+            blocker_transaction.rollback()
+        blocker.close()
+        engine.dispose()
+
+
 async def test_expected_tables_exist(session) -> None:
     """Every table SPEC 7.1 names, present and categorized.
 

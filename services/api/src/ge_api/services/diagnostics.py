@@ -230,7 +230,7 @@ async def _failure_attribution(session: AsyncSession, digest: str):
     return MeasuredFailureAttribution(runs=output)
 
 
-async def _calibration(session: AsyncSession, task_id):
+async def _calibration(session: AsyncSession, task_id, digest: str):
     point_rows = list(
         await session.scalars(
             sa.select(CalibrationPoint)
@@ -241,11 +241,14 @@ async def _calibration(session: AsyncSession, task_id):
                     GtGrade.grade_id == CalibrationPoint.gt_grade_id,
                     GtGrade.trial_id == CalibrationPoint.trial_id,
                     GtGrade.criterion_id == CalibrationPoint.criterion_id,
+                    GtGrade.score == CalibrationPoint.gt_score,
                 ),
             )
             .where(
                 CalibrationPoint.task_id == task_id,
+                CalibrationPoint.task_digest == digest,
                 Trial.task_id == task_id,
+                Trial.task_digest == digest,
             )
             .order_by(CalibrationPoint.observed_at, CalibrationPoint.point_id)
         )
@@ -261,10 +264,20 @@ async def _calibration(session: AsyncSession, task_id):
     summaries = list(
         await session.scalars(
             sa.select(CalibrationSummary)
-            .where(CalibrationSummary.task_id == task_id)
+            .where(
+                CalibrationSummary.task_id == task_id,
+                CalibrationSummary.task_digest == digest,
+            )
             .order_by(CalibrationSummary.computed_at, CalibrationSummary.summary_id)
         )
     )
+    stored_summary_count = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(CalibrationSummary)
+        .where(CalibrationSummary.task_id == task_id)
+    )
+    if stored_summary_count != len(summaries):
+        raise ValueError("calibration summary identity mismatch")
     if not points and not summaries:
         return NotMeasured()
     return MeasuredCalibration(
@@ -413,7 +426,7 @@ async def read_diagnostics(session: AsyncSession, task: Task) -> TaskDiagnostics
         digest=task.digest,
         hint_curve=await _hint_curve(session, task.digest),
         failure_attribution=await _failure_attribution(session, task.digest),
-        calibration=await _calibration(session, task.task_id),
+        calibration=await _calibration(session, task.task_id, task.digest),
         discrimination=await _discrimination(session, task.digest),
         gate_history=await _gate_history(session, task.digest),
     )

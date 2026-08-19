@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -11,8 +11,10 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from ge_api.db.tables import (
     CalibrationPoint,
+    CalibrationSummary,
     DiagnosticModelSet,
     DiagnosticModelSetMember,
+    DiscriminationEvidence,
     DiscriminationResult,
     DiscriminationRun,
     FailureAttribution,
@@ -44,7 +46,7 @@ from ge_core.models.diagnostics import (
     HintRung,
     MeasurementStatus,
 )
-from ge_core.models.task import GateOutcome, GateRung, TaskVisibility
+from ge_core.models.task import GateError, GateOutcome, GateRung, TaskVisibility
 
 DIAGNOSTIC_TABLES = {
     "diagnostic_model_sets",
@@ -99,24 +101,27 @@ async def _hint_curve(session, task: Task, *, score: float = 0.0) -> None:
     )
     session.add_all([member, run])
     await session.flush()
-    trial = Trial(
-        trial_id=uuid4(),
-        trial_name=f"{task.name}-trial",
-        task_id=task.task_id,
-        task_name=f"{task.org}/{task.name}",
-        task_digest=task.digest,
-        agent_name="nop",
-        model_id=model.model_id,
-        model_name=model.name,
-        model_provider=model.provider,
-        harbor_payload={},
-    )
+    trials = [
+        Trial(
+            trial_id=uuid4(),
+            trial_name=f"{task.name}-trial-{index}",
+            task_id=task.task_id,
+            task_name=f"{task.org}/{task.name}",
+            task_digest=task.digest,
+            agent_name="nop",
+            model_id=model.model_id,
+            model_name=model.name,
+            model_provider=model.provider,
+            harbor_payload={},
+        )
+        for index in range(3)
+    ]
     point = HintCurvePoint(
         run_id=run.run_id,
         member_id=member.member_id,
         agent_name="nop",
         rung=HintRung.L0,
-        n_runs=1,
+        n_runs=3,
         aggregate_score=score,
         aggregation_method="mean",
     )
@@ -127,12 +132,15 @@ async def _hint_curve(session, task: Task, *, score: float = 0.0) -> None:
         rung_at_first_pass=None,
         cross_agent_variance_l2=0.0,
     )
-    session.add_all([trial, point, summary])
+    session.add_all([*trials, point, summary])
     await session.flush()
-    session.add(
-        HintCurvePointEvidence(
-            point_id=point.point_id, trial_id=trial.trial_id, score=score
-        )
+    session.add_all(
+        [
+            HintCurvePointEvidence(
+                point_id=point.point_id, trial_id=trial.trial_id, score=score
+            )
+            for trial in trials
+        ]
     )
     await session.flush()
 
@@ -388,7 +396,7 @@ async def test_hint_curve_point_requires_exact_trial_evidence(session, users) ->
         member_id=member.member_id,
         agent_name="nop",
         rung=HintRung.L0,
-        n_runs=1,
+        n_runs=3,
         aggregate_score=0.0,
         aggregation_method="mean",
     )
@@ -456,7 +464,7 @@ async def test_hint_curve_evidence_cannot_cross_model_set_or_task(
         member_id=members[1].member_id,
         agent_name="nop",
         rung=HintRung.L0,
-        n_runs=1,
+        n_runs=3,
         aggregate_score=0.0,
         aggregation_method="mean",
     )
@@ -471,7 +479,7 @@ async def test_hint_curve_evidence_cannot_cross_model_set_or_task(
         member_id=members[0].member_id,
         agent_name="nop",
         rung=HintRung.L0,
-        n_runs=1,
+        n_runs=3,
         aggregate_score=0.0,
         aggregation_method="mean",
     )
@@ -608,6 +616,7 @@ async def test_measured_discrimination_requires_normalized_evidence(
             run_id=run.run_id,
             status=MeasurementStatus.MEASURED,
             value=0.0,
+            n_evidence=1,
         )
     )
     await session.flush()
@@ -710,7 +719,7 @@ async def test_hint_evidence_requires_exact_agent_and_summary_member(
         member_id=member.member_id,
         agent_name="nop",
         rung=HintRung.L0,
-        n_runs=1,
+        n_runs=3,
         aggregate_score=0.0,
         aggregation_method="mean",
     )
@@ -905,6 +914,120 @@ async def test_gate_history_rejects_stored_outcome_contradiction(
     await savepoint.rollback()
 
 
+@pytest.mark.parametrize(
+    (
+        "outcome",
+        "nop_reward",
+        "oracle_reward",
+        "nop_exceptions",
+        "oracle_exceptions",
+        "gate_error",
+        "quality_ok",
+    ),
+    [
+        (GateOutcome.VOID, 0.0, None, 1, None, None, True),
+        (GateOutcome.NOP_POSITIVE, 0.5, None, 0, None, None, True),
+        (GateOutcome.ORACLE_BELOW_ONE, 0.0, 0.5, 0, 0, None, True),
+        (GateOutcome.CHECKS_FAILED, 0.0, 1.0, 0, 0, None, False),
+        (GateOutcome.PASSING, 0.0, 1.0, 0, 0, None, True),
+        (
+            GateOutcome.VOID,
+            0.0,
+            1.0,
+            0,
+            0,
+            GateError.VERIFIER_FAILED,
+            True,
+        ),
+    ],
+)
+async def test_gate_history_matches_shared_outcome_semantics(
+    session,
+    users,
+    outcome,
+    nop_reward,
+    oracle_reward,
+    nop_exceptions,
+    oracle_exceptions,
+    gate_error,
+    quality_ok,
+) -> None:
+    task = await _task(
+        session,
+        name=f"outcome-{outcome.value}-{uuid4().hex[:8]}",
+        digest="sha256:" + uuid4().hex * 2,
+    )
+    rung_values = [(GateRung.NOP, nop_reward, nop_exceptions)]
+    if oracle_reward is not None:
+        rung_values.append((GateRung.ORACLE, oracle_reward, oracle_exceptions))
+    history = GateHistory(
+        digest=task.digest,
+        task_id=task.task_id,
+        checked_at=datetime.now(UTC),
+        outcome=outcome,
+        canary_present=True,
+        schema_valid=True,
+        quality_check_passed=quality_ok,
+        gate_error=gate_error,
+        n_rungs=len(rung_values),
+    )
+    session.add(history)
+    await session.flush()
+    for rung, reward, exceptions in rung_values:
+        job = await _gate_job(session, task, rung)
+        session.add(
+            GateHistoryRung(
+                history_id=history.history_id,
+                rung=rung,
+                job_id=job.job_id,
+                reward=reward,
+                exceptions=exceptions,
+                n_trials=0,
+            )
+        )
+    await session.flush()
+    await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
+
+
+async def test_referenced_validity_gate_run_identity_is_immutable(
+    session, users
+) -> None:
+    task = await _task(session, name="gate-run-frozen", digest="sha256:" + "af" * 32)
+    job = await _gate_job(session, task, GateRung.NOP)
+    history = GateHistory(
+        digest=task.digest,
+        task_id=task.task_id,
+        checked_at=datetime.now(UTC),
+        outcome=GateOutcome.NOP_POSITIVE,
+        canary_present=True,
+        schema_valid=True,
+        quality_check_passed=True,
+        n_rungs=1,
+    )
+    session.add(history)
+    await session.flush()
+    session.add(
+        GateHistoryRung(
+            history_id=history.history_id,
+            rung=GateRung.NOP,
+            job_id=job.job_id,
+            reward=0.5,
+            exceptions=0,
+            n_trials=0,
+        )
+    )
+    await session.flush()
+    await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
+    savepoint = await session.begin_nested()
+    with pytest.raises((IntegrityError, DBAPIError), match="gate run identity"):
+        await session.execute(
+            sa.update(ValidityGateRun)
+            .where(ValidityGateRun.job_id == job.job_id)
+            .values(rung=GateRung.ORACLE)
+        )
+    await savepoint.rollback()
+
+
 async def test_discrimination_run_requires_exactly_one_result(session, users) -> None:
     task = await _task(session, name="missing-result", digest="sha256:" + "b1" * 32)
     model = Model(name="missing-result-model", provider="test")
@@ -928,6 +1051,73 @@ async def test_discrimination_run_requires_exactly_one_result(session, users) ->
     savepoint = await session.begin_nested()
     with pytest.raises((IntegrityError, DBAPIError), match="exactly one result"):
         await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
+    await savepoint.rollback()
+
+
+async def test_discrimination_evidence_is_exactly_sealed_and_value_is_unbounded(
+    session, users
+) -> None:
+    task = await _task(session, name="disc-sealed", digest="sha256:" + "b2" * 32)
+    model = Model(name="disc-sealed-model", provider="test")
+    model_set = DiagnosticModelSet(name="disc-sealed-set", version=1, n_members=1)
+    session.add_all([model, model_set])
+    await session.flush()
+    member = DiagnosticModelSetMember(
+        model_set_id=model_set.model_set_id, model_id=model.model_id, ordinal=0
+    )
+    run = DiscriminationRun(
+        digest=task.digest,
+        task_id=task.task_id,
+        model_set_id=model_set.model_set_id,
+        aggregation_method="future-metric",
+    )
+    trials = [
+        Trial(
+            trial_id=uuid4(),
+            trial_name=f"disc-{index}",
+            task_id=task.task_id,
+            task_name="acme/disc-sealed",
+            task_digest=task.digest,
+            agent_name="agent",
+            model_id=model.model_id,
+            model_name=model.name,
+            model_provider=model.provider,
+            harbor_payload={},
+        )
+        for index in range(2)
+    ]
+    session.add_all([member, run, *trials])
+    await session.flush()
+    result = DiscriminationResult(
+        run_id=run.run_id,
+        status=MeasurementStatus.MEASURED,
+        value=-2.5,
+        n_evidence=1,
+    )
+    session.add(result)
+    await session.flush()
+    session.add(
+        DiscriminationEvidence(
+            result_id=result.result_id,
+            trial_id=trials[0].trial_id,
+            member_id=member.member_id,
+            score=0.0,
+        )
+    )
+    await session.flush()
+    await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
+
+    savepoint = await session.begin_nested()
+    session.add(
+        DiscriminationEvidence(
+            result_id=result.result_id,
+            trial_id=trials[1].trial_id,
+            member_id=member.member_id,
+            score=1.0,
+        )
+    )
+    with pytest.raises((IntegrityError, DBAPIError), match="evidence count"):
+        await session.flush()
     await savepoint.rollback()
 
 
@@ -956,13 +1146,85 @@ async def test_non_finite_diagnostic_scores_are_rejected(session, users) -> None
             member_id=member.member_id,
             agent_name="nop",
             rung=HintRung.L0,
-            n_runs=1,
+            n_runs=3,
             aggregate_score=float("nan"),
             aggregation_method="mean",
         )
     )
     with pytest.raises((IntegrityError, DBAPIError), match="aggregate_score_finite"):
         await session.flush()
+    await savepoint.rollback()
+
+
+async def test_calibration_is_bound_to_exact_task_digest(session, users) -> None:
+    first = await _task(
+        session, name="calibration-version", digest="sha256:" + "d0" * 32
+    )
+    revised = Task(
+        org=first.org,
+        name=first.name,
+        version=2,
+        digest="sha256:" + "d3" * 32,
+        contributor_id=first.contributor_id,
+        title=first.title,
+        domain=first.domain,
+        visibility=TaskVisibility.PRIVATE,
+    )
+    session.add(revised)
+    await session.flush()
+    trial = Trial(
+        trial_id=uuid4(),
+        trial_name="calibration-version",
+        task_id=first.task_id,
+        task_name="acme/calibration-version",
+        task_digest=first.digest,
+        agent_name="nop",
+        harbor_payload={},
+    )
+    session.add(trial)
+    await session.flush()
+    grade = GtGrade(
+        trial_id=trial.trial_id,
+        criterion_id="criterion",
+        score=1.0,
+        is_binary=True,
+        grader_id="dev-reviewer",
+    )
+    session.add(grade)
+    await session.flush()
+    point = CalibrationPoint(
+        trial_id=trial.trial_id,
+        gt_grade_id=grade.grade_id,
+        criterion_id=grade.criterion_id,
+        judge_score=1.0,
+        gt_score=grade.score,
+        task_id=first.task_id,
+        task_digest=first.digest,
+    )
+    summary = CalibrationSummary(
+        criterion_id=grade.criterion_id,
+        window_start=datetime.now(UTC) - timedelta(days=1),
+        window_end=datetime.now(UTC),
+        n_points=1,
+        agreement_rate=1.0,
+        task_id=first.task_id,
+        task_digest=first.digest,
+    )
+    session.add_all([point, summary])
+    await session.flush()
+
+    first_read = await read_diagnostics(session, first)
+    revised_read = await read_diagnostics(session, revised)
+    assert first_read.calibration.status == "measured"
+    assert revised_read.calibration.status == "not_measured"
+
+    savepoint = await session.begin_nested()
+    with pytest.raises((IntegrityError, DBAPIError), match="summary identity"):
+        await session.execute(
+            sa.update(CalibrationSummary)
+            .where(CalibrationSummary.summary_id == summary.summary_id)
+            .values(task_id=revised.task_id, task_digest=revised.digest)
+        )
     await savepoint.rollback()
 
 
@@ -998,6 +1260,7 @@ async def test_calibration_rejects_cross_task_evidence(session, users) -> None:
             judge_score=1.0,
             gt_score=1.0,
             task_id=requested.task_id,
+            task_digest=requested.digest,
         )
     )
     with pytest.raises((IntegrityError, DBAPIError), match="calibration evidence"):

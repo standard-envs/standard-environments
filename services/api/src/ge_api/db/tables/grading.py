@@ -28,7 +28,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.orm import Mapped, mapped_column
 
-from ge_api.db.base import Base, Timestamp, created_at
+from ge_api.db.base import Base, Timestamp, created_at, digest_check
 
 
 class GtGrade(Base):
@@ -106,6 +106,12 @@ class CalibrationPoint(Base):
     __tablename__ = "calibration_points"
     __table_args__ = (
         sa.UniqueConstraint("trial_id", "criterion_id", "gt_grade_id"),
+        digest_check("task_digest"),
+        sa.CheckConstraint(
+            "(task_id IS NULL AND task_digest IS NULL) OR "
+            "(task_id IS NOT NULL AND task_digest IS NOT NULL)",
+            name="task_identity_shape",
+        ),
         sa.CheckConstraint(
             "judge_score NOT IN "
             "('NaN'::float8, 'Infinity'::float8, '-Infinity'::float8)",
@@ -125,19 +131,22 @@ class CalibrationPoint(Base):
     )
     trial_id: Mapped[UUID] = mapped_column(
         sa.Uuid,
-        sa.ForeignKey("trials.trial_id", ondelete="CASCADE"),
+        sa.ForeignKey("trials.trial_id", ondelete="RESTRICT"),
         nullable=False,
     )
     gt_grade_id: Mapped[UUID] = mapped_column(
         sa.Uuid,
-        sa.ForeignKey("gt_grades.grade_id", ondelete="CASCADE"),
+        sa.ForeignKey("gt_grades.grade_id", ondelete="RESTRICT"),
         nullable=False,
     )
     criterion_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
     judge_score: Mapped[float] = mapped_column(sa.Float, nullable=False)
     gt_score: Mapped[float] = mapped_column(sa.Float, nullable=False)
     task_id: Mapped[UUID | None] = mapped_column(
-        sa.Uuid, sa.ForeignKey("tasks.task_id", ondelete="SET NULL"), index=True
+        sa.Uuid, sa.ForeignKey("tasks.task_id", ondelete="RESTRICT"), index=True
+    )
+    task_digest: Mapped[str | None] = mapped_column(
+        sa.Text, sa.ForeignKey("tasks.digest", ondelete="RESTRICT"), index=True
     )
     #: The *graded* trial's model, not the judge's. Both matter and confusing
     #: them makes every calibration report wrong in a way that looks plausible.
@@ -191,6 +200,12 @@ class CalibrationSummary(Base):
             "('NaN'::float8, 'Infinity'::float8, '-Infinity'::float8)",
             name="mean_bias_finite",
         ),
+        digest_check("task_digest"),
+        sa.CheckConstraint(
+            "(task_id IS NULL AND task_digest IS NULL) OR "
+            "(task_id IS NOT NULL AND task_digest IS NOT NULL)",
+            name="task_identity_shape",
+        ),
     )
 
     summary_id: Mapped[UUID] = mapped_column(
@@ -209,7 +224,10 @@ class CalibrationSummary(Base):
     #: dangerous, failure than one that is merely noisy.
     mean_bias: Mapped[float | None] = mapped_column(sa.Float)
     task_id: Mapped[UUID | None] = mapped_column(
-        sa.Uuid, sa.ForeignKey("tasks.task_id", ondelete="CASCADE")
+        sa.Uuid, sa.ForeignKey("tasks.task_id", ondelete="RESTRICT")
+    )
+    task_digest: Mapped[str | None] = mapped_column(
+        sa.Text, sa.ForeignKey("tasks.digest", ondelete="RESTRICT"), index=True
     )
     contributor_id: Mapped[str | None] = mapped_column(
         sa.Text, sa.ForeignKey("users.user_id", ondelete="CASCADE")

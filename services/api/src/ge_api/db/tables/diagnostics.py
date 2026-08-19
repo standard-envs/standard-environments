@@ -109,7 +109,7 @@ class HintCurvePoint(Base):
     __tablename__ = "hint_curve_points"
     __table_args__ = (
         sa.UniqueConstraint("run_id", "member_id", "agent_name", "rung"),
-        sa.CheckConstraint("n_runs > 0", name="n_runs_positive"),
+        sa.CheckConstraint("n_runs >= 3", name="n_runs_statistical_floor"),
         sa.CheckConstraint("btrim(agent_name) <> ''", name="agent_name_nonblank"),
         sa.CheckConstraint(
             "btrim(aggregation_method) <> ''", name="aggregation_method_nonblank"
@@ -297,8 +297,11 @@ class DiscriminationResult(Base):
             name="measurement_shape",
         ),
         sa.CheckConstraint(
-            "value IS NULL OR (value >= 0 AND value <= 1)", name="value_range"
+            "(status = 'measured' AND n_evidence > 0) OR "
+            "(status = 'not_measured' AND n_evidence = 0)",
+            name="evidence_count_shape",
         ),
+        sa.CheckConstraint("n_evidence >= 0", name="n_evidence_non_negative"),
         sa.CheckConstraint(
             "value IS NULL OR value NOT IN "
             "('NaN'::float8, 'Infinity'::float8, '-Infinity'::float8)",
@@ -318,6 +321,7 @@ class DiscriminationResult(Base):
     )
     value: Mapped[float | None] = mapped_column(sa.Float)
     reason: Mapped[str | None] = mapped_column(sa.Text)
+    n_evidence: Mapped[int] = mapped_column(sa.Integer, nullable=False)
     computed_at: Mapped[datetime] = created_at()
 
 
