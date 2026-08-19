@@ -30,7 +30,13 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.adapters.harbor_roster import (
+    AgentCredentialMappingUnavailable,
+    credential_requirement_for_agent,
+    native_agent_definitions,
+)
 from ge_api.db.tables import UserCredential
+from ge_core.models.agent_roster import CREDENTIALLESS_NATIVE_AGENTS
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
     CredentialHealth,
@@ -51,7 +57,6 @@ from ge_core.scrubber import (
 )
 
 __all__ = [
-    "AGENT_PROVIDER",
     "collect_orphaned_secrets",
     "SPENDLESS_AGENTS",
     "assert_usable_for_run",
@@ -74,20 +79,6 @@ __all__ = [
 ]
 
 
-#: Which provider a Harbor agent authenticates against.
-#:
-#: **Small and explicit, and an agent that is not here selects nothing.** The
-#: full roster is 40-odd agents and deriving it from Harbor's own declarations
-#: is ticket 102's job; guessing it here would be a second, drifting copy of
-#: the thing 102 exists to read. What this map has to do today is let the
-#: submission paths attach a credential without a human naming an id, and two
-#: entries cover the agents anyone actually runs.
-#:
-AGENT_PROVIDER: dict[str, CredentialProvider] = {
-    "claude-code": CredentialProvider.ANTHROPIC,
-    "codex": CredentialProvider.OPENAI,
-}
-
 #: Harbor agents that spend nothing themselves.
 #:
 #: They are the *only* agents the single-credential fallback may serve, and the
@@ -101,7 +92,7 @@ AGENT_PROVIDER: dict[str, CredentialProvider] = {
 #: These two earn the exception because their spend is the *verifier's* -- the
 #: gate's oracle rung invokes the rubric's judge -- and no agent name can
 #: identify whose credential that should be.
-SPENDLESS_AGENTS = frozenset({"nop", "oracle"})
+SPENDLESS_AGENTS = CREDENTIALLESS_NATIVE_AGENTS
 
 
 class CredentialNotFound(Exception):
@@ -157,6 +148,24 @@ class CredentialUnusable(Exception):
     types, because every caller does the same thing with it -- refuse the run
     and show the reason -- and the reason is what differs.
     """
+
+
+def _credential_requirements_for_agents(
+    agents: Sequence[str],
+) -> list[tuple[CredentialProvider, frozenset[CredentialKind]] | None]:
+    """Resolve one roster snapshot into requirements for every named agent."""
+    if not agents:
+        return []
+    definitions = {item.name: item for item in native_agent_definitions()}
+    requirements: list[tuple[CredentialProvider, frozenset[CredentialKind]] | None] = []
+    for agent in agents:
+        try:
+            requirements.append(
+                credential_requirement_for_agent(agent, definitions=definitions)
+            )
+        except AgentCredentialMappingUnavailable as exc:
+            raise CredentialUnusable(str(exc)) from exc
+    return requirements
 
 
 def credential_health(
@@ -220,14 +229,13 @@ async def select_credentials_for_job(
     The two roles are selected on completely different evidence, and conflating
     them is what made the first version of this unable to run the corpus:
 
-    * **agent** -- determined by the agent name (`AGENT_PROVIDER`). If the
-      named agents resolve to exactly one provider, take that provider's live
-      runnable credential. If every agent is in `SPENDLESS_AGENTS`, fall back
-      to the user's single live credential -- that is the gate's ladder, where
-      the spend is the judge's. An agent we cannot place selects nothing:
-      "they only have one credential, so use it" is a guess about which
-      provider an unknown agent authenticates against, and being wrong writes
-      `byo_oauth` for a run that authenticated off something else.
+    * **agent** -- determined from the pinned Harbor factory/class declarations.
+      If the named agents resolve to exactly one provider and a common
+      credential kind, take that live runnable credential. If every agent is in
+      `SPENDLESS_AGENTS`, fall back to the user's single live credential -- that
+      is the gate's ladder, where the spend is the judge's. An agent Harbor
+      cannot place selects nothing: "they only have one credential, so use it"
+      is a guess about which provider an unknown agent authenticates against.
 
     * **judge** -- **never inferred, only named.** It is the *rubric* that
       picks the judge model, and we do not parse rubrics. Guessing "their other
@@ -257,9 +265,31 @@ async def select_credentials_for_job(
             session, credential_id=judge_credential_id, user_id=user_id
         )
     if agent_credential_id is not None:
-        selected[CredentialRole.AGENT] = await assert_usable_for_run(
+        explicit = await assert_usable_for_run(
             session, credential_id=agent_credential_id, user_id=user_id
         )
+        if not set(agents) <= SPENDLESS_AGENTS:
+            credential_requiring_agents = [
+                agent for agent in agents if agent not in SPENDLESS_AGENTS
+            ]
+            requirements = _credential_requirements_for_agents(
+                credential_requiring_agents
+            )
+            for agent, requirement in zip(
+                credential_requiring_agents, requirements, strict=True
+            ):
+                if requirement is None:
+                    raise CredentialUnusable(
+                        f"credential mapping unavailable for agent {agent}"
+                    )
+                provider, kinds = requirement
+                if explicit.provider is not provider or explicit.kind not in kinds:
+                    raise CredentialUnusable(
+                        f"credential {agent_credential_id} cannot run {agent}: "
+                        f"the pinned Harbor agent requires {provider.value} "
+                        + " or ".join(sorted(kind.value for kind in kinds))
+                    )
+        selected[CredentialRole.AGENT] = explicit
         # Named, so there is nothing to select and nothing that can be
         # ambiguous. Returning here is what keeps the escape hatch reachable.
         return selected
@@ -272,7 +302,24 @@ async def select_credentials_for_job(
     if not live:
         return selected
 
-    providers = {AGENT_PROVIDER[agent] for agent in agents if agent in AGENT_PROVIDER}
+    credential_requiring_agents = [
+        agent for agent in agents if agent not in SPENDLESS_AGENTS
+    ]
+    requirements = _credential_requirements_for_agents(credential_requiring_agents)
+    mapped = [requirement for requirement in requirements if requirement is not None]
+    unmapped = [
+        agent
+        for agent, requirement in zip(
+            credential_requiring_agents, requirements, strict=True
+        )
+        if requirement is None
+    ]
+    if mapped and unmapped:
+        raise CredentialUnusable(
+            "credential mapping unavailable for agents: "
+            + ", ".join(sorted(set(unmapped)))
+        )
+    providers = {provider for provider, _ in mapped}
     if len(providers) > 1:
         raise CredentialSelectionAmbiguous(
             "this job names agents needing more than one provider ("
@@ -293,8 +340,11 @@ async def select_credentials_for_job(
     judge_id = judge.credential_id if judge is not None else None
     available = [c for c in live if c.credential_id != judge_id]
 
-    if providers:
-        candidates = [c for c in available if c.provider in providers]
+    if providers and len(mapped) == len(credential_requiring_agents):
+        accepted_kinds = set.intersection(*(set(kinds) for _, kinds in mapped))
+        candidates = [
+            c for c in available if c.provider in providers and c.kind in accepted_kinds
+        ]
     elif set(agents) <= SPENDLESS_AGENTS:
         candidates = available
     else:

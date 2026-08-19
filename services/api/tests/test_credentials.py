@@ -940,11 +940,11 @@ async def test_an_unmapped_agent_selects_nothing_rather_than_guessing(
 ) -> None:
     """ "They only have one credential" is a guess about an unknown agent.
 
-    Harbor's roster is ~40 agents and `AGENT_PROVIDER` maps two. Handing
-    `gemini-cli` the user's single Anthropic OAuth token would attach a
-    credential the agent cannot authenticate with, touch `last_used_at`, and
-    write `byo_oauth` to `cost_attribution` — wrong in the direction that
-    decides delivery eligibility. Unknown must mean platform-metered.
+    The pinned Harbor class declares `gemini-cli` as Google. Handing it the
+    user's single Anthropic OAuth token would attach a credential the agent
+    cannot authenticate with, touch `last_used_at`, and write `byo_oauth` to
+    `cost_attribution` — wrong in the direction that decides delivery
+    eligibility. A mismatched provider must remain platform-metered.
     """
     from ge_api.db.tables import JobSubmission
 

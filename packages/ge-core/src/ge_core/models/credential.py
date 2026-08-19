@@ -103,7 +103,7 @@ class CredentialRole(StrEnum):
     pair of columns.
     """
 
-    #: Drives the harness. Determined by the agent name (`AGENT_PROVIDER`).
+    #: Drives the harness. Determined from Harbor's native agent declaration.
     AGENT = "agent"
     #: Runs the verifier's judge. Never inferable from the agent, because it is
     #: the *rubric* that names the judge model.

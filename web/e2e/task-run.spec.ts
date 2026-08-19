@@ -1,16 +1,13 @@
 import { expect, test } from "@playwright/test";
 
 /**
- * The core path: open a task, start a run, read the transcript, read the grade.
+ * The core path: open a task, replay a cached run, read transcript and grade.
  *
  * One caveat stated plainly, because a test that implies more than it proves
- * is worse than no test. "Start a run" is a *UI* seam today: the Run button in
- * `workbench.tsx` selects the newest existing trial and reveals the run pane
- * (its own comment says it stands in for `POST /tasks/{id}/trials`). No agent
- * executes, because `src/data/client.ts` issues no HTTP at all. What this
- * suite proves is the front end's whole path -- routing, lazy module chunks,
- * the host's projection and capability gating, and what a reviewer sees -- on
- * fixture data. It proves nothing about the API.
+ * is worse than no test. This is explicitly a cached replay: the selected
+ * agent's newest fixture trial is revealed, and no agent executes because
+ * `src/data/client.ts` issues no mutation. What this suite proves is the front
+ * end's whole replay path on fixture data. It proves nothing about execution.
  */
 
 const TASK = "q3-ledger-reconcile";
@@ -25,15 +22,15 @@ test("open a task, start a run, see the transcript and the grade", async ({ page
   // 2. the workbench, before any run
   await page.getByRole("link", { name: new RegExp(TASK) }).click();
   await expect(page).toHaveURL(/\/tasks\/tsk_q3_ledger_reconcile$/);
-  await expect(page.getByText("No run yet")).toBeVisible();
+  await expect(page.getByText("No cached run selected")).toBeVisible();
 
   // The authoring pane is modules, lazily loaded, projected by the host.
   await expect(
     page.getByText("Reconciled balance ties to the bank statement to the cent"),
   ).toBeVisible();
 
-  // 3. start a run
-  await page.getByRole("button", { name: "▸ Run agent" }).click();
+  // 3. replay the selected agent's cached run
+  await page.getByRole("button", { name: "▸ Replay cached run" }).last().click();
 
   // 4. the transcript renders
   await expect(page.getByRole("tab", { name: "Transcript" })).toBeVisible();

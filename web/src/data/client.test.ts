@@ -202,6 +202,22 @@ const trialSummarySchema = z.object({
   startedAt: iso,
 });
 
+const agentRosterSchema = z.object({
+  name: z.string().min(1),
+  state: z.enum(["available", "unavailable"]),
+  credentialProvider: z.enum(["anthropic", "openai", "google"]).optional(),
+  credentialKinds: z.array(z.enum(["oauth_subscription", "api_key"])),
+  satisfyingCredentialId: z.string().optional(),
+  satisfyingCredentialSource: z
+    .enum(["platform", "byo_oauth", "byo_api_key", "unknown"])
+    .optional(),
+  reason: z.string().min(1).optional(),
+  modelCatalog: z.object({
+    state: z.enum(["runtime_default", "unknown"]),
+    choices: z.array(z.string()),
+  }),
+});
+
 /* ── reads ────────────────────────────────────────────────────────────── */
 
 let client: Client;
@@ -300,6 +316,34 @@ describe("fetchCriteria / fetchTrials", () => {
     const trials = await client.fetchTrials(fixtures.TASK_ID);
     const times = trials.map((t) => Date.parse(t.startedAt));
     expect([...times].sort((a, b) => b - a)).toEqual(times);
+  });
+});
+
+describe("fetchAgentRoster", () => {
+  it("returns a bounded page with available and unavailable agents", async () => {
+    const page = await client.fetchAgentRoster();
+    const roster = page.items;
+
+    expect(roster.length).toBeGreaterThan(0);
+    expect(page).toMatchObject({
+      total: roster.length,
+      limit: 50,
+      offset: 0,
+    });
+    for (const agent of roster) {
+      expect(() => agentRosterSchema.parse(agent)).not.toThrow();
+      if (agent.state === "unavailable") expect(agent.reason).toBeTruthy();
+    }
+    expect(roster.some((agent) => agent.state === "available")).toBe(true);
+    expect(roster.some((agent) => agent.state === "unavailable")).toBe(true);
+  });
+
+  it("does not disturb the cached trial replay", async () => {
+    const before = await client.fetchTrials(fixtures.TASK_ID);
+    await client.fetchAgentRoster();
+    const after = await client.fetchTrials(fixtures.TASK_ID);
+
+    expect(after).toEqual(before);
   });
 });
 

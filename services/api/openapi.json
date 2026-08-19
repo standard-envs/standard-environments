@@ -1,6 +1,112 @@
 {
   "components": {
     "schemas": {
+      "AgentAvailability": {
+        "enum": [
+          "available",
+          "unavailable"
+        ],
+        "title": "AgentAvailability",
+        "type": "string"
+      },
+      "AgentModelCatalogRead": {
+        "description": "Honest model choice state from the pinned runtime.\n\nHarbor 0.21 has no authoritative model catalog.  ``runtime_default`` means\nthe agent declares a fixed provider and accepts an omitted model; it does\nnot turn historical trial model names into choices.  ``unknown`` is the\nfail-closed state for provider-selectable or unloadable agents.",
+        "properties": {
+          "choices": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Choices",
+            "type": "array"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ModelCatalogState"
+          }
+        },
+        "required": [
+          "state",
+          "choices"
+        ],
+        "title": "AgentModelCatalogRead",
+        "type": "object"
+      },
+      "AgentRosterRead": {
+        "description": "One native agent resolved against the caller's credential metadata.",
+        "properties": {
+          "credential_kinds": {
+            "items": {
+              "$ref": "#/components/schemas/CredentialKind"
+            },
+            "title": "Credential Kinds",
+            "type": "array"
+          },
+          "credential_provider": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CredentialProvider"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "model_catalog": {
+            "$ref": "#/components/schemas/AgentModelCatalogRead"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "satisfying_credential_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Satisfying Credential Id"
+          },
+          "satisfying_credential_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CredentialSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/AgentAvailability"
+          }
+        },
+        "required": [
+          "name",
+          "state",
+          "credential_provider",
+          "credential_kinds",
+          "satisfying_credential_id",
+          "satisfying_credential_source",
+          "reason",
+          "model_catalog"
+        ],
+        "title": "AgentRosterRead",
+        "type": "object"
+      },
       "Body_ingest": {
         "properties": {
           "bundle": {
@@ -1235,11 +1341,51 @@
         "title": "McpTransport",
         "type": "string"
       },
+      "ModelCatalogState": {
+        "description": "What the pinned runtime can honestly say about selectable models.",
+        "enum": [
+          "runtime_default",
+          "unknown"
+        ],
+        "title": "ModelCatalogState",
+        "type": "string"
+      },
       "NoJobEnvSelectors": {
         "additionalProperties": false,
         "description": "The default: no per-job selector overrides.",
         "properties": {},
         "title": "NoJobEnvSelectors",
+        "type": "object"
+      },
+      "Page_AgentRosterRead_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AgentRosterRead"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "Page[AgentRosterRead]",
         "type": "object"
       },
       "Page_CatalogAppRead_": {
@@ -3270,6 +3416,77 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/agents": {
+      "get": {
+        "operationId": "listAgents",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_AgentRosterRead_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List native Harbor agents and caller-specific availability",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
     "/bundles": {
       "post": {
         "description": "Store a bundle under its content digest and index it.\n\nThe digest is computed from a *re-packed* archive, not from the upload as\nreceived, so two contributors packing the same tree get the same digest.\nSee `services.bundles` for why that is load-bearing.",

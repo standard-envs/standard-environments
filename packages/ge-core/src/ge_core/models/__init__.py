@@ -14,6 +14,13 @@ change; ordinary columns with real foreign keys for anything we write,
 constrain, or join on.
 """
 
+from ge_core.models.agent_roster import (
+    CREDENTIALLESS_NATIVE_AGENTS,
+    HARBOR_0_21_NATIVE_AGENT_NAMES,
+    AgentAvailability,
+    ModelCatalogState,
+    NativeAgentDefinition,
+)
 from ge_core.models.catalog import (
     AppDefinition,
     ComponentKind,
@@ -69,6 +76,8 @@ from ge_core.models.user import (
 
 __all__ = [
     "ALLOWED_TRANSITIONS",
+    "AgentAvailability",
+    "CREDENTIALLESS_NATIVE_AGENTS",
     "AccessGrant",
     "AccessSource",
     "AppDefinition",
@@ -84,6 +93,7 @@ __all__ = [
     "GateOutcome",
     "GateRung",
     "GtGrade",
+    "HARBOR_0_21_NATIVE_AGENT_NAMES",
     "Identity",
     "LedgerEntry",
     "LedgerEntryKind",
@@ -92,6 +102,8 @@ __all__ = [
     "ListingState",
     "McpToolSummary",
     "McpTransport",
+    "ModelCatalogState",
+    "NativeAgentDefinition",
     "RegistryComponent",
     "Review",
     "ReviewComment",

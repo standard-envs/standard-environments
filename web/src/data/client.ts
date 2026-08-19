@@ -13,10 +13,12 @@
  */
 
 import type {
+  AgentRosterEntry,
   Credential,
   CredentialDraft,
   CriteriaSet,
   GradeReport,
+  Page,
   Task,
   TaskSummary,
   Transcript,
@@ -75,6 +77,15 @@ export async function fetchCriteria(_taskId: string): Promise<CriteriaSet> {
 export async function fetchTrials(_taskId: string): Promise<readonly TrialSummary[]> {
   void _taskId;
   return delay(fixtures.trials);
+}
+
+export async function fetchAgentRoster(): Promise<Page<AgentRosterEntry>> {
+  return delay({
+    items: fixtures.agentRoster,
+    total: fixtures.agentRoster.length,
+    limit: 50,
+    offset: 0,
+  });
 }
 
 export async function fetchTranscript(trialId: string): Promise<Transcript> {

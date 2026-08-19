@@ -13,11 +13,13 @@ import { useRouter } from "next/navigation";
 import { useCallback, useMemo, useState } from "react";
 
 import { StateChip } from "@/components/state-chip";
+import { AgentSelector } from "@/components/agent-selector";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import type { GateCheck } from "@/contracts";
-import { useWorkspace } from "@/data/hooks";
+import { useAgentRoster, useWorkspace } from "@/data/hooks";
 import { workbenchLayout } from "@/data/layouts";
+import { latestCachedTrialForAgent } from "@/lib/cached-run";
 import { useIdentity } from "@/lib/identity";
 import { cn } from "@/lib/utils";
 import { ModuleHost } from "@/modules/host";
@@ -26,6 +28,7 @@ export function Workbench({ taskId }: { taskId: string }) {
   const router = useRouter();
   const { capabilities } = useIdentity();
   const [activeTrial, setActiveTrial] = useState<string | undefined>(undefined);
+  const [chosenAgent, setChosenAgent] = useState<string>("");
 
   /**
    * Navigation intents. Modules express "open this" and the host decides it
@@ -46,16 +49,20 @@ export function Workbench({ taskId }: { taskId: string }) {
     activeTrial,
     intents,
   );
+  const agents = useAgentRoster();
+  const roster = agents.data ?? [];
+  const selectedAgent =
+    (chosenAgent && roster.some((agent) => agent.name === chosenAgent)
+      ? chosenAgent
+      : roster.find((agent) => agent.state === "available")?.name) ?? "";
 
   const task = resources.task;
   const trials = resources.trials ?? [];
-  const latestTrial = trials[0];
+  const cachedTrial = latestCachedTrialForAgent(trials, selectedAgent);
 
   const startRun = useCallback(() => {
-    // Stands in for POST /tasks/{id}/trials. The seam is the point: when the
-    // server exists, this becomes a mutation and nothing else changes.
-    if (latestTrial) setActiveTrial(latestTrial.id);
-  }, [latestTrial]);
+    if (cachedTrial) setActiveTrial(cachedTrial.id);
+  }, [cachedTrial]);
 
   const gatePassed = task?.gate.every((c) => c.status === "pass") ?? false;
 
@@ -81,8 +88,14 @@ export function Workbench({ taskId }: { taskId: string }) {
         <Chip>harbor {task.harborVersion}</Chip>
         <Chip title={task.digest}>{task.digest.slice(0, 13)}…</Chip>
         <div className="flex-1" />
-        <Button onClick={startRun} disabled={!latestTrial}>
-          ▸ {activeTrial ? "Run again" : "Run"}
+        <AgentSelector
+          agents={roster}
+          value={selectedAgent}
+          onChange={setChosenAgent}
+          isLoading={agents.isPending && agents.fetchStatus !== "idle"}
+        />
+        <Button onClick={startRun} disabled={!cachedTrial}>
+          ▸ {activeTrial ? "Replay again" : "Replay cached run"}
         </Button>
         <Button
           variant="primary"
@@ -135,7 +148,7 @@ export function Workbench({ taskId }: { taskId: string }) {
               }
             />
           ) : (
-            <EmptyRun onRun={startRun} disabled={!latestTrial} />
+            <EmptyRun onRun={startRun} disabled={!cachedTrial} />
           )}
         </section>
       </div>
@@ -185,13 +198,13 @@ function EmptyRun({ onRun, disabled }: { onRun: () => void; disabled: boolean })
   return (
     <div className="grid flex-1 place-content-center justify-items-center gap-3 p-10 text-center text-faint">
       <div className="text-[26px] opacity-35">◈</div>
-      <h3 className="text-sm font-medium text-muted">No run yet</h3>
+      <h3 className="text-sm font-medium text-muted">No cached run selected</h3>
       <p className="max-w-[270px] text-[12.5px] leading-relaxed">
-        Run an agent against this task to see its transcript and how your criteria
-        score it.
+        Select an available agent with a cached trial to inspect its transcript and
+        how your criteria score it.
       </p>
       <Button onClick={onRun} disabled={disabled}>
-        ▸ Run agent
+        ▸ Replay cached run
       </Button>
     </div>
   );
