@@ -2,8 +2,12 @@
 
 The ORM's ``outcome`` property delegates to the shared gate model.  Every row
 is therefore validated through :class:`ValidityGateRead` here, on the server
-side, before the web build sees it.  The JavaScript extractor only transports
-this document; it never reads trial rewards or reconstructs an outcome.
+side, before the web build sees it.  That public model deliberately excludes
+internal free-text diagnostics. The live API's safe schema-diagnostic enum is
+author feedback and is also omitted here, so this snapshot transports only
+categorical gate errors and check state. The JavaScript extractor never reads
+trial rewards or reconstructs an outcome, and independently rejects those
+live-only fields.
 """
 
 from __future__ import annotations
@@ -36,11 +40,9 @@ def _web_gate(row: ValidityGateRead) -> dict[str, Any]:
         "nopExceptions": row.nop_exceptions,
         "oracleExceptions": row.oracle_exceptions,
         "gateError": row.gate_error.value if row.gate_error is not None else None,
-        "gateErrorDetail": row.gate_error_detail,
         "canaryPresent": row.canary_present,
         "schemaValid": row.schema_valid,
         "qualityCheckPassed": row.quality_check_passed,
-        "qualityCheckNotes": row.quality_check_notes,
         "checkedAt": (
             checked_at.astimezone(UTC).isoformat().replace("+00:00", "Z")
             if checked_at is not None

@@ -275,9 +275,16 @@ export function presentGate(result: GateResult | null): PresentedGate {
       reading = "The server recorded a void gate. Harness failures are not scores and remain excluded from metrics.";
       break;
     case "checks_failed":
-      reading = result.qualityCheckNotes
-        ? `The server's validity checks failed: ${result.qualityCheckNotes}`
-        : "The server's validity checks failed; rung scores alone cannot establish this task as gradeable.";
+      {
+        const failedChecks = [
+          !result.canaryPresent ? "canary missing" : null,
+          !result.schemaValid ? "schema invalid" : null,
+          !result.qualityCheckPassed ? "quality check not established" : null,
+        ].filter((check): check is string => check !== null);
+        reading = failedChecks.length
+          ? `The server's validity checks did not pass: ${failedChecks.join(", ")}. Rung scores alone cannot establish this task as gradeable.`
+          : "The server recorded failed validity checks, but its categorical check flags are inconsistent. Rung scores alone cannot establish this task as gradeable.";
+      }
       break;
     case "not_run":
       reading = "The authoritative gate row has not run. Nothing about this task's validity is established yet.";

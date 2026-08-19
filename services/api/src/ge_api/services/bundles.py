@@ -58,6 +58,10 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import Task, ValidityGateResult
+from ge_api.gate_diagnostics import (
+    INVALID_TASK_NAME_MESSAGE,
+    MISSING_REQUIRED_FILE_MESSAGES,
+)
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import Principal
@@ -253,12 +257,12 @@ def parse_bundle(root: Path) -> BundleMetadata:
     environment = raw.get("environment") or {}
 
     errors: list[str] = [
-        f"missing required file: {required}"
+        MISSING_REQUIRED_FILE_MESSAGES[required]
         for required in REQUIRED_FILES
         if not (root / required).is_file()
     ]
     if not org or not name:
-        errors.append("[task] name must have a non-empty org and name")
+        errors.append(INVALID_TASK_NAME_MESSAGE)
 
     instruction = root / "instruction.md"
     instruction_text = (

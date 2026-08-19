@@ -18,6 +18,9 @@ const WEB_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const REPO_ROOT = resolve(WEB_ROOT, "..");
 const OUT = join(WEB_ROOT, "src", "data", "real", "gates.json");
 const ORG_NAME = /^[a-z0-9][a-z0-9._-]{0,127}$/i;
+// Free text is internal; the safe schema categories are live author feedback.
+// Neither contract belongs in the public, vendored browser snapshot.
+const FORBIDDEN_SNAPSHOT_FIELDS = ["gateErrorDetail", "qualityCheckNotes", "schemaDiagnostics"];
 
 function parseArguments(argv) {
   let org = "apex-agents";
@@ -53,7 +56,8 @@ function main(argv = process.argv.slice(2)) {
         typeof gate.taskId !== "string" ||
         typeof gate.digest !== "string" ||
         typeof gate.outcome !== "string" ||
-        Object.hasOwn(gate, "taskName"),
+        Object.hasOwn(gate, "taskName") ||
+        FORBIDDEN_SNAPSHOT_FIELDS.some((field) => Object.hasOwn(gate, field)),
     )
   ) {
     throw new Error("gate snapshot does not match the authoritative server contract");

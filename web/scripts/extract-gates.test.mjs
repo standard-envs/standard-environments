@@ -101,6 +101,27 @@ describe("authoritative gate snapshot extraction", () => {
     ]);
   });
 
+  it.each(["gateErrorDetail", "qualityCheckNotes", "schemaDiagnostics"])(
+    "rejects a live-only diagnostic field %s before replacing checked output",
+    (field) => {
+      const fixture = harness();
+      const before = readFileSync(fixture.output);
+      const payload = snapshot([
+        {
+          taskId: TASK_ID,
+          digest: TASK_DIGEST,
+          outcome: "void",
+          [field]: "provider failed with sk-secret-internal",
+        },
+      ]);
+
+      const result = fixture.run(["--org", "apex-agents"], payload);
+
+      expect(result.status).not.toBe(0);
+      expect(readFileSync(fixture.output)).toEqual(before);
+    },
+  );
+
   it("rejects stale positional arguments before invoking the exporter or writing", () => {
     const fixture = harness();
     const before = readFileSync(fixture.output);

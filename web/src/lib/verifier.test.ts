@@ -19,9 +19,7 @@ const GATE: GateResult = {
   canaryPresent: true,
   schemaValid: true,
   qualityCheckPassed: true,
-  qualityCheckNotes: null,
   gateError: null,
-  gateErrorDetail: null,
   checkedAt: "2026-08-18T12:00:00Z",
   outcome: "passing",
   passed: true,
@@ -159,16 +157,19 @@ describe("presentGate — authoritative server row", () => {
     expect(gate.reading).not.toMatch(/solution path exists/);
   });
 
-  it("keeps a quality-check failure as checks_failed", () => {
+  it("does not claim an unestablished quality check failed", () => {
+    const privateNote = "private/path/reference.txt contains a credential";
     const gate = presentGate({
       ...GATE,
       outcome: "checks_failed",
       passed: false,
       qualityCheckPassed: false,
-      qualityCheckNotes: "corpus invariant failed",
-    });
+      qualityCheckNotes: privateNote,
+    } as GateResult & { qualityCheckNotes: string });
     expect(gate.outcome).toBe("checks_failed");
-    expect(gate.reading).toMatch(/corpus invariant failed/);
+    expect(gate.reading).toBe(
+      "The server's validity checks did not pass: quality check not established. Rung scores alone cannot establish this task as gradeable.",
+    );
   });
 
   it("never cites a missing oracle score for nop_positive", () => {
