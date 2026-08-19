@@ -56,7 +56,11 @@ function hydrate() {
     if (!raw) return;
     const stored = JSON.parse(raw) as Identity;
     if (stored && typeof stored.userId === "string" && stored.role in PRESETS) {
-      current = stored;
+      const preset = PRESETS[stored.role];
+      current = preset;
+      if (stored.userId !== preset.userId) {
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(preset));
+      }
       emit();
     }
   } catch {

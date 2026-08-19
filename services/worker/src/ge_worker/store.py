@@ -116,6 +116,7 @@ async def claim(
         conditions = [
             JobSubmission.status == RunStatus.PENDING,
             JobSubmission.available_at <= now,
+            JobSubmission.cancel_requested_at.is_(None),
         ]
         if kinds:
             conditions.append(JobSubmission.kind.in_(kinds))
@@ -215,6 +216,7 @@ async def reclaim_expired(session: AsyncSession, *, limit: int = 100) -> int:
         sa.select(JobSubmission)
         .where(
             JobSubmission.status == RunStatus.RUNNING,
+            JobSubmission.cancel_requested_at.is_(None),
             JobSubmission.lease_expires_at.is_not(None),
             JobSubmission.lease_expires_at < now,
         )
@@ -239,6 +241,51 @@ async def reclaim_expired(session: AsyncSession, *, limit: int = 100) -> int:
 
     await session.flush()
     return reclaimed
+
+
+async def claim_cancellation(
+    session: AsyncSession,
+    *,
+    kinds: list[str] | None = None,
+    lease_seconds: int = 300,
+) -> JobSubmission | None:
+    """Lease one durable cancellation request for worker-owned cleanup.
+
+    Pending requests have never spent. Running requests are eligible here only
+    when their prior worker's lease is absent or expired; a live worker sees
+    the same intent through ``adopt_running`` and handles it in ``poll``.
+    """
+    now = datetime.now(UTC)
+    conditions = [
+        JobSubmission.cancel_requested_at.is_not(None),
+        sa.or_(
+            JobSubmission.status == RunStatus.PENDING,
+            sa.and_(
+                JobSubmission.status == RunStatus.RUNNING,
+                sa.or_(
+                    JobSubmission.lease_token.is_(None),
+                    JobSubmission.lease_expires_at.is_(None),
+                    JobSubmission.lease_expires_at < now,
+                ),
+            ),
+        ),
+    ]
+    if kinds:
+        conditions.append(JobSubmission.kind.in_(kinds))
+    job = await session.scalar(
+        sa.select(JobSubmission)
+        .where(sa.and_(*conditions))
+        .order_by(JobSubmission.cancel_requested_at.asc())
+        .limit(1)
+        .with_for_update(skip_locked=True)
+    )
+    if job is None:
+        return None
+    job.status = RunStatus.RUNNING
+    job.lease_token = uuid4()
+    job.lease_expires_at = now + timedelta(seconds=lease_seconds)
+    await session.flush()
+    return job
 
 
 async def record_handle(
@@ -367,7 +414,10 @@ async def get(session: AsyncSession, job_id: UUID) -> JobSubmission | None:
 async def pending_count(
     session: AsyncSession, *, kinds: list[str] | None = None
 ) -> int:
-    conditions = [JobSubmission.status == RunStatus.PENDING]
+    conditions = [
+        JobSubmission.status == RunStatus.PENDING,
+        JobSubmission.cancel_requested_at.is_(None),
+    ]
     if kinds:
         conditions.append(JobSubmission.kind.in_(kinds))
     return (

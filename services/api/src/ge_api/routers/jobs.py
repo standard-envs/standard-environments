@@ -224,7 +224,7 @@ async def cancel_job(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no job {job_id}"
         )
     try:
-        await request_job_cancellation(job, runner=services.runner)
+        await request_job_cancellation(session, job, runner=services.runner)
     except JobCancellationRefused as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail=str(exc)

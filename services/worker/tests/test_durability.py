@@ -59,6 +59,7 @@ class FakeRunner:
 
     def __init__(self, *, result: dict[str, Any] | None = None) -> None:
         self.submissions: list[JobSpec] = []
+        self.cancellations: list[UUID] = []
         #: Job ids the service asked us to destroy credential material for.
         #: Recorded rather than ignored because `_discard_run_secrets` reaches
         #: the runner through `getattr`, so a `FakeRunner` without this method
@@ -89,6 +90,7 @@ class FakeRunner:
         return handle.model_copy(update={"status": self.status_value})
 
     async def cancel(self, handle: RunHandle) -> RunHandle:
+        self.cancellations.append(handle.job_id)
         return handle.model_copy(update={"status": RunStatus.CANCELLED})
 
     async def collect(self, handle: RunHandle) -> dict[str, Any]:
@@ -177,6 +179,10 @@ def make_service(
             return _NonClosingSession(session)
 
     return JobService(_Sessionmaker(), services, worker_settings)
+
+
+def test_job_submission_has_a_durable_cancellation_intent() -> None:
+    assert hasattr(JobSubmission, "cancel_requested_at")
 
 
 class _NonClosingSession:
@@ -733,6 +739,82 @@ async def test_an_expired_lease_returns_the_job_to_the_queue(
     await session.refresh(job)
     assert job.status is RunStatus.PENDING
     assert job.lease_token is None
+
+
+async def test_cancel_requested_job_is_never_claimed_for_launch(session, users) -> None:
+    job = await store.enqueue(
+        session,
+        harbor_job_config={"jobs": []},
+        submitted_by="dev-contributor",
+    )
+    job.cancel_requested_at = datetime.now(UTC)
+    await session.flush()
+
+    assert await store.claim(session) is None
+
+
+async def test_cancel_intent_survives_worker_crash_without_duplicate_spend(
+    session, users, runner, worker_settings
+) -> None:
+    """Lease recovery must finish cancellation, never launch Harbor again."""
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+    assert job is not None
+    attempts = job.attempts
+
+    # The API committed intent, then the worker that owned this lease died.
+    job.cancel_requested_at = datetime.now(UTC)
+    job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    await session.flush()
+
+    await service.tick()
+
+    await session.refresh(job)
+    assert job.status is RunStatus.CANCELLED
+    assert job.attempts == attempts
+    assert len(runner.submissions) == 1
+    assert runner.cancellations == [job.job_id]
+    assert runner.discarded == [job.job_id]
+
+
+async def test_cancel_intent_after_reservation_prevents_first_launch(
+    session, users, runner, worker_settings
+) -> None:
+    """A cancel committed during pre-launch IO closes the final launch race."""
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    claimed = await store.claim(session, lease_seconds=worker_settings.lease_seconds)
+    assert claimed is not None
+    claimed.cancel_requested_at = datetime.now(UTC)
+    await session.flush()
+
+    await service.claim_and_launch(session, claimed_job=claimed, check_ready=False)
+
+    assert claimed.status is RunStatus.CANCELLED
+    assert runner.submissions == []
+    assert runner.discarded == [claimed.job_id]
+
+
+async def test_cancel_intent_recovers_a_crash_before_handle_persistence(
+    session, users, runner, worker_settings
+) -> None:
+    """A dead pre-launch reservation is cleaned up without spending an attempt."""
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await store.claim(session, lease_seconds=worker_settings.lease_seconds)
+    assert job is not None
+    job.cancel_requested_at = datetime.now(UTC)
+    job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    await session.flush()
+
+    await service.tick()
+
+    await session.refresh(job)
+    assert job.status is RunStatus.CANCELLED
+    assert runner.submissions == []
+    assert runner.cancellations == []
+    assert runner.discarded == [job.job_id]
 
 
 @pytest.mark.parametrize("runtime_state", ["active", "unknown"])

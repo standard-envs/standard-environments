@@ -175,6 +175,10 @@ class JobSubmission(Base):
     #: long GC pause must not be able to ack work someone else has taken over.
     lease_token: Mapped[UUID | None] = mapped_column(sa.Uuid)
     lease_expires_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    #: Durable user intent, separate from terminal status. A running job stays
+    #: RUNNING until the worker proves shutdown and destroys credential files,
+    #: but a lease expiry must never turn this request back into spend.
+    cancel_requested_at: Mapped[datetime | None] = mapped_column(Timestamp)
     #: Set in the future to delay a retry.
     available_at: Mapped[datetime] = created_at()
 

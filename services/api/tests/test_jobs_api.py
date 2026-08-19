@@ -214,6 +214,7 @@ async def test_cancel_stops_a_running_job(
     assert runner.cancelled[0].external_ref == "ticket-104-runtime"
     await session.refresh(job)
     assert job.status is RunStatus.RUNNING
+    assert job.cancel_requested_at is not None
 
     # The worker observes the durable cancelled handle, performs its credential
     # cleanup, and only then makes the database row terminal.
@@ -228,7 +229,41 @@ async def test_cancel_stops_a_running_job(
     assert job.finished_at is not None
 
 
-async def test_cancel_removes_a_pending_job_before_any_runner_call(
+async def test_cancel_intent_survives_api_crash_while_signalling_runner(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    class CrashingRunner:
+        async def runtime_state(self, job_id) -> RuntimeState:
+            return RuntimeState.ACTIVE
+
+        async def cancel(self, handle: RunHandle) -> RunHandle:
+            raise RuntimeError("simulated API process failure")
+
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    created = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"]},
+        headers=as_user("dev-contributor"),
+    )
+    job = await session.get(JobSubmission, created.json()["job_id"])
+    assert job is not None
+    job.status = RunStatus.RUNNING
+    job.external_ref = "ticket-104-runtime"
+    job.lease_token = uuid4()
+    await session.flush()
+    api_app.state.services = replace(api_app.state.services, runner=CrashingRunner())
+
+    with pytest.raises(RuntimeError, match="simulated API process failure"):
+        await client.post(
+            f"/jobs/{job.job_id}/cancel", headers=as_user("dev-contributor")
+        )
+
+    await session.refresh(job)
+    assert job.status is RunStatus.RUNNING
+    assert job.cancel_requested_at is not None
+
+
+async def test_cancel_records_pending_intent_before_any_runner_call(
     client, api_app, session, users, task, tmp_path
 ) -> None:
     class RefusingRunner:
@@ -259,10 +294,19 @@ async def test_cancel_removes_a_pending_job_before_any_runner_call(
     )
 
     assert cancelled.status_code == 202, cancelled.text
-    assert cancelled.json()["status"] == "cancelled"
+    assert cancelled.json()["status"] == "pending"
     job = await session.get(JobSubmission, created.json()["job_id"])
     assert job is not None
     await session.refresh(job)
+    assert job.status is RunStatus.PENDING
+    assert job.cancel_requested_at is not None
+    assert runner.discarded == []
+
+    from ge_worker.service import JobService
+    from ge_worker.settings import WorkerSettings
+
+    worker = JobService(lambda: session, api_app.state.services, WorkerSettings())
+    await worker.tick()
     assert job.status is RunStatus.CANCELLED
     assert runner.discarded == [job.job_id]
 
@@ -299,6 +343,7 @@ async def test_cancel_refuses_a_pending_job_with_an_unproven_runtime(
     job = await session.get(JobSubmission, created.json()["job_id"])
     assert job is not None
     assert job.status is RunStatus.PENDING
+    assert job.cancel_requested_at is not None
     assert runner.discarded == []
 
 
@@ -338,6 +383,7 @@ async def test_cancel_refuses_a_running_job_after_its_runtime_has_stopped(
     assert "runtime is no longer active" in response.json()["detail"]
     assert runner.cancelled == []
     assert job.status is RunStatus.RUNNING
+    assert job.cancel_requested_at is not None
 
 
 async def test_cancel_hides_someone_elses_job(

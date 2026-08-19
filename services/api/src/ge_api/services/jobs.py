@@ -102,17 +102,23 @@ def estimate_task_job_usd(
     )
 
 
-async def request_job_cancellation(job: JobSubmission, *, runner: JobRunner) -> None:
+async def request_job_cancellation(
+    session: AsyncSession, job: JobSubmission, *, runner: JobRunner
+) -> None:
     """Signal cancellation without stealing terminal cleanup from the worker.
 
-    Pending work has no runtime and can become terminal immediately. A launched
-    job stays ``running`` in the durable row until the worker observes the
-    cancelled handle, proves runtime shutdown, destroys materialised credential
-    files, and acknowledges the lease. Marking it cancelled here would make
-    that cleanup unreachable.
+    This request records intent before signalling the runtime. The worker then
+    proves shutdown, destroys materialised credential files, and acknowledges
+    the lease for both pending and launched work. Marking it cancelled here
+    would make that cleanup unreachable after an API crash.
     """
     if job.status in (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED):
         return
+    # Commit intent before any runner IO. If this process dies in the probe or
+    # signal below, a recovering worker still sees the request and cannot
+    # reclaim it into ordinary launchable work.
+    job.cancel_requested_at = job.cancel_requested_at or datetime.now(UTC)
+    await session.commit()
     if job.status is RunStatus.PENDING:
         runtime_state = await _cancellable_runtime_state(job, runner=runner)
         if runtime_state is RuntimeState.ACTIVE:
@@ -124,20 +130,6 @@ async def request_job_cancellation(job: JobSubmission, *, runner: JobRunner) -> 
             raise JobCancellationRefused(
                 "job runtime identity cannot be verified; cancellation refused"
             )
-        discard = getattr(runner, "discard_secrets", None)
-        if discard is not None:
-            try:
-                discard(job.job_id)
-            except Exception as exc:  # noqa: BLE001 -- terminal cleanup fails closed
-                logger.warning("could not discard run secrets for %s", job.job_id)
-                raise JobCancellationRefused(
-                    "job credential cleanup could not be completed; "
-                    "cancellation refused"
-                ) from exc
-        job.status = RunStatus.CANCELLED
-        job.finished_at = datetime.now(UTC)
-        job.lease_token = None
-        job.lease_expires_at = None
         return
     if job.external_ref is None:
         # The worker has reserved capacity but has not yet published a handle.

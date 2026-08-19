@@ -244,6 +244,23 @@ class JobService:
         if job is None:
             return None
 
+        # The capacity reservation is committed before slow materialisation.
+        # Re-read under a row lock immediately before any launch work so an API
+        # cancellation that committed in that window wins. Holding the lock
+        # through ``runner.submit`` also makes the inverse ordering safe: the
+        # API waits until the durable handle exists, then records its intent.
+        job = await session.scalar(
+            sa.select(JobSubmission)
+            .where(JobSubmission.job_id == job.job_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if job is None:
+            return None
+        if job.cancel_requested_at is not None:
+            await self._finish_cancellation(session, job)
+            return job
+
         # Either kind of job names a bundle directory that only exists once the
         # bytes are pulled out of the store. Done here rather than at enqueue
         # because the process that runs Harbor is the one that has to have
@@ -407,19 +424,91 @@ class JobService:
 
     async def _runtime_may_be_live(self, job: JobSubmission) -> bool:
         """Fail closed when a durable local runtime is active or unprovable."""
+        state = await self._runtime_state(job)
+        if state is None:
+            return False
+        return state is not RuntimeState.INACTIVE
+
+    async def _runtime_state(self, job: JobSubmission) -> RuntimeState | None:
+        """Return durable runtime proof, treating probe failure as unknown."""
         probe = getattr(self._services.runner, "runtime_state", None)
         if probe is None:
-            return False
+            return None
         try:
             state = await probe(job.job_id)
         except Exception:  # noqa: BLE001 -- inability to prove stopped is live
             logger.warning("could not prove runtime shutdown for %s", job.job_id)
-            return True
-        if state == RuntimeState.INACTIVE:
-            return False
-        if state not in (RuntimeState.ACTIVE, RuntimeState.UNKNOWN):
+            return RuntimeState.UNKNOWN
+        if state not in (
+            RuntimeState.ACTIVE,
+            RuntimeState.INACTIVE,
+            RuntimeState.UNKNOWN,
+        ):
             logger.warning("runner returned unknown runtime state for %s", job.job_id)
-        return True
+            return RuntimeState.UNKNOWN
+        return state
+
+    async def _finish_cancellation(
+        self, session: AsyncSession, job: JobSubmission
+    ) -> PollOutcome:
+        """Prove shutdown, destroy credentials, and terminalize a request."""
+        handle = RunHandle(
+            job_id=job.job_id,
+            status=RunStatus.RUNNING,
+            external_ref=job.external_ref,
+            output_dir=Path(job.output_dir) if job.output_dir else None,
+            started_at=job.started_at,
+        )
+        runtime_state = await self._runtime_state(job)
+        if runtime_state is RuntimeState.UNKNOWN:
+            await store.heartbeat(
+                session, job, lease_seconds=self._settings.lease_seconds
+            )
+            return PollOutcome(
+                job_id=job.job_id,
+                status=RunStatus.RUNNING,
+                error="cancellation deferred; runtime identity is unproven",
+            )
+
+        # An external handle, or a probe that found a residual runtime before
+        # the handle was persisted, must be explicitly cancelled. No handle
+        # plus an inactive (or unavailable) probe is the never-launched case.
+        if runtime_state is RuntimeState.ACTIVE or (
+            runtime_state is None and job.external_ref is not None
+        ):
+            try:
+                cancelled = await self._services.runner.cancel(handle)
+            except Exception as exc:  # noqa: BLE001 -- retry under the lease
+                logger.exception("cancellation failed for job %s", job.job_id)
+                await store.heartbeat(
+                    session, job, lease_seconds=self._settings.lease_seconds
+                )
+                return PollOutcome(
+                    job_id=job.job_id,
+                    status=RunStatus.RUNNING,
+                    error=f"cancellation failed: {type(exc).__name__}: {exc}",
+                )
+            if cancelled.status is not RunStatus.CANCELLED:
+                await store.heartbeat(
+                    session, job, lease_seconds=self._settings.lease_seconds
+                )
+                return PollOutcome(
+                    job_id=job.job_id,
+                    status=RunStatus.RUNNING,
+                    error="cancellation deferred; runner did not confirm shutdown",
+                )
+
+        if not self._discard_run_secrets(job):
+            await store.heartbeat(
+                session, job, lease_seconds=self._settings.lease_seconds
+            )
+            return PollOutcome(
+                job_id=job.job_id,
+                status=RunStatus.RUNNING,
+                error="runtime cleanup deferred; shutdown is not proven",
+            )
+        await store.ack(session, job, status=RunStatus.CANCELLED)
+        return PollOutcome(job_id=job.job_id, status=RunStatus.CANCELLED)
 
     async def _credential_provenance(
         self, session: AsyncSession, job: JobSubmission
@@ -490,6 +579,9 @@ class JobService:
         which is exactly what makes this work after a restart -- there is no
         in-process state to lose.
         """
+        if job.cancel_requested_at is not None:
+            return await self._finish_cancellation(session, job)
+
         handle = RunHandle(
             job_id=job.job_id,
             status=RunStatus.RUNNING,
@@ -674,6 +766,20 @@ class JobService:
                     )
                     touched += 1
             touched += await store.reclaim_expired(session)
+
+            # Cancellation is queue work too, but it never consumes a launch
+            # attempt. Claim abandoned/pending requests before considering new
+            # spend; live RUNNING rows are handled by ``poll`` below.
+            for _ in range(100):
+                cancellation = await store.claim_cancellation(
+                    session,
+                    kinds=self._settings.kinds,
+                    lease_seconds=self._settings.lease_seconds,
+                )
+                if cancellation is None:
+                    break
+                await self._finish_cancellation(session, cancellation)
+                touched += 1
 
             reservations: list[JobSubmission] = []
             if await self._runner_ready():
