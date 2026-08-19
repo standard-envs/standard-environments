@@ -12,6 +12,7 @@ import asyncio
 import contextlib
 import json
 import os
+import shutil
 import signal
 import stat
 import subprocess
@@ -22,7 +23,7 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 import yaml
@@ -37,7 +38,7 @@ from ge_core.models.credential import (
     env_for,
 )
 from ge_core.models.market import CredentialSource
-from ge_core.ports.runner import JobRunner, JobSpec, RunStatus, RuntimeState
+from ge_core.ports.runner import JobRunner, JobSpec, RunHandle, RunStatus, RuntimeState
 
 _PRIVATE_KEY_BODY = "g" * 40
 _PRIVATE_KEY = (
@@ -778,6 +779,104 @@ async def test_collect_before_the_result_exists_raises(tmp_path: Path) -> None:
 
     with pytest.raises(FileNotFoundError):
         await runner.collect(handle)
+
+
+async def test_cancel_preserves_success_that_completed_before_the_signal(
+    tmp_path: Path,
+) -> None:
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+    job_id = uuid4()
+    job_dir = runner.job_dir(job_id)
+    job_dir.mkdir(parents=True)
+    handle = RunHandle(job_id=job_id, status=RunStatus.RUNNING)
+    runner._write_handle(handle)
+    (job_dir / "exit_code").write_text("0")
+
+    cancelled = await runner.cancel(handle)
+
+    assert cancelled.status is RunStatus.SUCCEEDED
+    assert (await runner.status(cancelled)).status is RunStatus.SUCCEEDED
+
+
+def test_discard_secrets_propagates_removal_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+    job_id = uuid4()
+    secrets_dir = runner.job_dir(job_id) / "secrets"
+    secrets_dir.mkdir(parents=True)
+    (secrets_dir / "auth.json").write_text("live-oauth-material")
+
+    def refuse(_path: Path) -> None:
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(shutil, "rmtree", refuse)
+
+    with pytest.raises(PermissionError, match="denied"):
+        runner.discard_secrets(job_id)
+    assert secrets_dir.exists()
+
+
+def test_discard_secrets_unlinks_a_symlink_without_touching_its_target(
+    tmp_path: Path,
+) -> None:
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    job_id = uuid4()
+    target = tmp_path / "outside-secrets"
+    target.mkdir()
+    secret = target / "auth.json"
+    secret.write_text("live-oauth-material")
+    secrets_dir = runner.job_dir(job_id) / "secrets"
+    secrets_dir.parent.mkdir(parents=True)
+    secrets_dir.symlink_to(target, target_is_directory=True)
+
+    runner.discard_secrets(job_id)
+
+    assert not secrets_dir.exists()
+    assert not secrets_dir.is_symlink()
+    assert secret.read_text() == "live-oauth-material"
+
+
+def test_submit_preserves_root_error_when_credential_cleanup_also_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    spec = _spec()
+
+    def fail_credential_setup(*_args: object) -> tuple[dict[str, str], dict[str, str]]:
+        raise ValueError("launch root cause")
+
+    def fail_cleanup(_job_id: UUID) -> None:
+        raise PermissionError("cleanup also failed")
+
+    monkeypatch.setattr(runner, "_credential_channels", fail_credential_setup)
+    monkeypatch.setattr(runner, "discard_secrets", fail_cleanup)
+
+    with pytest.raises(ValueError, match="launch root cause"):
+        runner._submit_sync(spec)
+
+
+def test_delayed_sigterm_exit_remains_cancelled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    job_id = uuid4()
+    job_dir = runner.job_dir(job_id)
+    job_dir.mkdir(parents=True)
+    handle = RunHandle(job_id=job_id, status=RunStatus.RUNNING)
+    runner._write_handle(handle)
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(runner, "_status_sync", lambda _handle: handle)
+        scoped.setattr("ge_core.adapters.local_runner.signal_runtime", lambda *_: True)
+        ticks = iter([0.0, 7.0])
+        scoped.setattr(time, "monotonic", lambda: next(ticks))
+        delayed = runner._cancel_sync(handle)
+
+    assert delayed.status is RunStatus.RUNNING
+    (job_dir / "exit_code").write_text(str(128 + signal.SIGTERM))
+
+    assert runner._status_sync(handle).status is RunStatus.CANCELLED
 
 
 async def test_cancel_kills_a_harbor_descendant_that_ignores_term(

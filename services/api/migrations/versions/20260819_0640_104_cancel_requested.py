@@ -1,11 +1,7 @@
 """104: persist cancellation intent across worker recovery.
 
 Revision ID: 104a1b2c3d4e
-Revises: 021a1b2c3d4e
-
-The temporary parent is the current local head. PR 9/ticket 110 owns the next
-shared head; integration must rebase this revision onto ``110a1b2c3d4e``
-before PR 10 is updated.
+Revises: 110a1b2c3d4e
 """
 
 from __future__ import annotations
@@ -26,7 +22,22 @@ def upgrade() -> None:
         "job_submissions",
         sa.Column("cancel_requested_at", sa.DateTime(timezone=True), nullable=True),
     )
+    op.add_column(
+        "job_submissions",
+        sa.Column("cancellation_started_at", sa.DateTime(timezone=True), nullable=True),
+    )
+    op.add_column(
+        "job_submissions",
+        sa.Column(
+            "terminalization_attempts",
+            sa.Integer(),
+            server_default="0",
+            nullable=False,
+        ),
+    )
 
 
 def downgrade() -> None:
+    op.drop_column("job_submissions", "terminalization_attempts")
+    op.drop_column("job_submissions", "cancellation_started_at")
     op.drop_column("job_submissions", "cancel_requested_at")

@@ -48,6 +48,7 @@ export function Workbench({ taskId }: { taskId: string }) {
     taskId,
     activeTrial,
     intents,
+    identity.userId,
   );
   const agents = useAgentRoster();
   const roster = agents.data ?? [];
@@ -94,7 +95,17 @@ export function Workbench({ taskId }: { taskId: string }) {
           onChange={setChosenAgent}
           isLoading={agents.isPending && agents.fetchStatus !== "idle"}
         />
-        <Button onClick={startRun} disabled={!selectedAgent || runIsActive || run.isStarting}>
+        <Button
+          onClick={startRun}
+          disabled={
+            !selectedAgent ||
+            runIsActive ||
+            run.isStarting ||
+            run.isResolvingTask ||
+            !run.canStart
+          }
+          title={run.unavailableReason ?? undefined}
+        >
           ▸ {runIsActive || run.isStarting ? "Running…" : "Run"}
         </Button>
         {runIsActive ? (
@@ -159,8 +170,15 @@ export function Workbench({ taskId }: { taskId: string }) {
           ) : (
             <EmptyRun
               onRun={startRun}
-              disabled={!selectedAgent || runIsActive || run.isStarting}
+              disabled={
+                !selectedAgent ||
+                runIsActive ||
+                run.isStarting ||
+                run.isResolvingTask ||
+                !run.canStart
+              }
               status={run.job?.status}
+              unavailableReason={run.unavailableReason}
             />
           )}
         </section>
@@ -212,10 +230,12 @@ function EmptyRun({
   onRun,
   disabled,
   status,
+  unavailableReason,
 }: {
   onRun: () => void;
   disabled: boolean;
   status?: string;
+  unavailableReason?: string | null;
 }) {
   return (
     <div className="grid flex-1 place-content-center justify-items-center gap-3 p-10 text-center text-faint">
@@ -226,7 +246,8 @@ function EmptyRun({
       <p className="max-w-[270px] text-[12.5px] leading-relaxed">
         {status === "pending" || status === "running"
           ? "Harbor is running this task. Its trial will open when ingestion finishes."
-          : "Select an available agent to launch this task through Harbor."}
+          : unavailableReason ??
+            "Select an available agent to launch this task through Harbor."}
       </p>
       <Button onClick={onRun} disabled={disabled}>
         ▸ Run

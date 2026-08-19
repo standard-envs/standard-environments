@@ -224,12 +224,15 @@ class JobService:
         *,
         claimed_job: JobSubmission | None = None,
         check_ready: bool = True,
+        cancellation_attempts: set[UUID] | None = None,
     ) -> JobSubmission | None:
         """Take one job off the queue and hand it to Harbor.
 
         The handle is persisted immediately after launch and before anything
         else can fail. That ordering is the durability guarantee: a crash one
-        instruction later leaves a job we can still find.
+        instruction later leaves a job we can still find. When supplied,
+        ``cancellation_attempts`` receives jobs handled through cancellation so
+        the caller cannot adopt and retry them again in the same tick.
         """
         if check_ready and not await self._runner_ready():
             return None
@@ -245,19 +248,20 @@ class JobService:
             return None
 
         # The capacity reservation is committed before slow materialisation.
-        # Re-read under a row lock immediately before any launch work so an API
-        # cancellation that committed in that window wins. Holding the lock
-        # through ``runner.submit`` also makes the inverse ordering safe: the
-        # API waits until the durable handle exists, then records its intent.
+        # Re-read immediately before launch work so cancellation committed in
+        # the reservation window wins. Do not retain a row lock across bundle
+        # IO or runner.submit: the API must be able to record durable intent
+        # promptly while a large bundle is starting.
         job = await session.scalar(
             sa.select(JobSubmission)
             .where(JobSubmission.job_id == job.job_id)
-            .with_for_update()
             .execution_options(populate_existing=True)
         )
         if job is None:
             return None
         if job.cancel_requested_at is not None:
+            if cancellation_attempts is not None:
+                cancellation_attempts.add(job.job_id)
             await self._finish_cancellation(session, job)
             return job
 
@@ -285,6 +289,15 @@ class JobService:
                 error=f"bundle unavailable: {type(exc).__name__}: {exc}",
                 retry_in_seconds=self._settings.retry_backoff_seconds,
             )
+            return job
+
+        # Cancellation may have arrived during bundle materialisation. This
+        # second read prevents a launch whenever intent is already durable.
+        await session.refresh(job, attribute_names=["cancel_requested_at"])
+        if job.cancel_requested_at is not None:
+            if cancellation_attempts is not None:
+                cancellation_attempts.add(job.job_id)
+            await self._finish_cancellation(session, job)
             return job
 
         # The credential is resolved *here*, one step before the subprocess --
@@ -362,6 +375,14 @@ class JobService:
             external_ref=handle.external_ref,
             output_dir=str(handle.output_dir) if handle.output_dir else None,
         )
+        # A request can commit while runner.submit is in flight. Persist the
+        # handle first, then observe that intent and let this owning worker
+        # cancel the just-launched runtime without waiting for another tick.
+        await session.refresh(job, attribute_names=["cancel_requested_at"])
+        if job.cancel_requested_at is not None:
+            if cancellation_attempts is not None:
+                cancellation_attempts.add(job.job_id)
+            await self._finish_cancellation(session, job)
         logger.info(
             "launched job %s ref=%s output=%s",
             job.job_id,
@@ -408,9 +429,9 @@ class JobService:
         Guarded by `hasattr` rather than by an isinstance check: `discard_secrets`
         is a local-runner concern (a cloud runner mounts a secret volume and has
         nothing on our filesystem), and `JobRunner` is a Protocol that must not
-        grow a method only one implementation can mean. Never raises -- a job
-        whose results are in hand must not be marked failed because a directory
-        was already gone.
+        grow a method only one implementation can mean. The boolean keeps a
+        failed deletion observable and retryable without leaking its exception
+        text into a durable row.
         """
         discard = getattr(self._services.runner, "discard_secrets", None)
         if discard is None:
@@ -445,6 +466,65 @@ class JobService:
             logger.warning("runner returned unknown runtime state for %s", job.job_id)
             return RuntimeState.UNKNOWN
 
+    async def _recover_uncommitted_local_handle(
+        self, session: AsyncSession, job: JobSubmission
+    ) -> bool:
+        """Recover a runner handle written before the database commit.
+
+        LocalRunner durably writes ``handle.json`` before returning from
+        ``submit``. A worker crash can therefore lose the subsequent database
+        update while Harbor keeps running or completes. Only expired leases
+        call this method, so a second worker never interferes with a live
+        pre-launch reservation.
+
+        ``True`` means the row was handled and must not enter ordinary reclaim.
+        A malformed or identity-mismatched durable handle is handled by
+        heartbeat too: uncertainty is never permission to launch again.
+        """
+        if job.external_ref is not None:
+            return False
+        durable, invalid = self._read_valid_durable_handle(job)
+        if durable is None and not invalid:
+            return False
+        if invalid:
+            await store.heartbeat(
+                session, job, lease_seconds=self._settings.lease_seconds
+            )
+            return True
+        assert durable is not None
+
+        await store.record_handle(
+            session,
+            job,
+            external_ref=durable.external_ref,
+            output_dir=str(durable.output_dir) if durable.output_dir else None,
+        )
+        await self.poll(session, job)
+        return True
+
+    def _read_valid_durable_handle(
+        self, job: JobSubmission
+    ) -> tuple[RunHandle | None, bool]:
+        """Return a strictly job-bound persisted handle and invalidity flag."""
+        read_handle = getattr(self._services.runner, "read_handle", None)
+        if read_handle is None:
+            return None, False
+        try:
+            durable = read_handle(job.job_id)
+        except Exception:  # noqa: BLE001 -- malformed state fails closed
+            logger.exception("could not rehydrate runner handle for %s", job.job_id)
+            return None, True
+        if durable is None:
+            return None, False
+        if not isinstance(durable, RunHandle) or durable.job_id != job.job_id:
+            logger.warning("runner returned invalid durable handle for %s", job.job_id)
+            return None, True
+        external_ref = durable.external_ref
+        if not isinstance(external_ref, str) or not external_ref.strip():
+            logger.warning("runner returned invalid durable handle for %s", job.job_id)
+            return None, True
+        return durable.model_copy(update={"external_ref": external_ref.strip()}), False
+
     async def _finish_cancellation(
         self, session: AsyncSession, job: JobSubmission
     ) -> PollOutcome:
@@ -467,13 +547,38 @@ class JobService:
                 error="cancellation deferred; runtime identity is unproven",
             )
 
-        if runtime_state is RuntimeState.INACTIVE and job.external_ref is not None:
+        rehydrated: RunHandle | None = None
+        invalid_handle = False
+        if runtime_state is RuntimeState.INACTIVE:
+            rehydrated, invalid_handle = self._read_valid_durable_handle(job)
+            if invalid_handle:
+                await store.heartbeat(
+                    session, job, lease_seconds=self._settings.lease_seconds
+                )
+                return PollOutcome(
+                    job_id=job.job_id,
+                    status=RunStatus.RUNNING,
+                    error="terminal status unproven: invalid durable handle",
+                )
+            if rehydrated is not None:
+                await store.record_handle(
+                    session,
+                    job,
+                    external_ref=rehydrated.external_ref,
+                    output_dir=(
+                        str(rehydrated.output_dir) if rehydrated.output_dir else None
+                    ),
+                )
+
+        if runtime_state is RuntimeState.INACTIVE and (
+            job.external_ref is not None or rehydrated is not None
+        ):
             # The runtime may have completed between the user's request and
             # this poll. Cancellation intent cannot erase trials that are
             # already paid for: inspect the durable handle and route a real
             # terminal result through the ordinary ingest path.
             try:
-                current = await self._services.runner.status(handle)
+                current = await self._services.runner.status(rehydrated or handle)
             except Exception as exc:  # noqa: BLE001 -- retry under the lease
                 logger.exception(
                     "terminal status check failed during cancellation for %s",
@@ -498,7 +603,9 @@ class JobService:
                         "cancellation deferred; inactive runtime has no terminal result"
                     ),
                 )
-            return await self._finish_terminal(session, job, handle, current)
+            return await self._finish_terminal(
+                session, job, rehydrated or handle, current
+            )
 
         # An external handle, or a probe that found a residual runtime before
         # the handle was persisted, must be explicitly cancelled. No handle
@@ -518,6 +625,8 @@ class JobService:
                     status=RunStatus.RUNNING,
                     error=f"cancellation failed: {type(exc).__name__}: {exc}",
                 )
+            if cancelled.status in (RunStatus.SUCCEEDED, RunStatus.FAILED):
+                return await self._finish_terminal(session, job, handle, cancelled)
             if cancelled.status is not RunStatus.CANCELLED:
                 await store.heartbeat(
                     session, job, lease_seconds=self._settings.lease_seconds
@@ -646,14 +755,8 @@ class JobService:
             if current.status is RunStatus.SUCCEEDED:
                 error = f"harbor reported success but wrote no result: {exc}"
                 if job.cancel_requested_at is not None:
-                    job.last_error = error
-                    await store.heartbeat(
-                        session, job, lease_seconds=self._settings.lease_seconds
-                    )
-                    return PollOutcome(
-                        job_id=job.job_id,
-                        status=RunStatus.RUNNING,
-                        error=error,
+                    return await self._retry_cancelled_terminalization(
+                        session, job, error
                     )
                 await store.nack(
                     session,
@@ -668,15 +771,7 @@ class JobService:
             logger.exception("ingest failed for job %s", job.job_id)
             error = f"ingest failed: {type(exc).__name__}: {exc}"
             if job.cancel_requested_at is not None:
-                job.last_error = error
-                await store.heartbeat(
-                    session, job, lease_seconds=self._settings.lease_seconds
-                )
-                return PollOutcome(
-                    job_id=job.job_id,
-                    status=RunStatus.RUNNING,
-                    error=error,
-                )
+                return await self._retry_cancelled_terminalization(session, job, error)
             await store.nack(
                 session,
                 job,
@@ -712,6 +807,18 @@ class JobService:
             ingested=ingested,
             error=current.error,
         )
+
+    async def _retry_cancelled_terminalization(
+        self, session: AsyncSession, job: JobSubmission, error: str
+    ) -> PollOutcome:
+        """Bound result persistence retries without reopening launch spend."""
+        job.terminalization_attempts += 1
+        job.last_error = error
+        if job.terminalization_attempts >= job.max_attempts:
+            await store.ack(session, job, status=RunStatus.FAILED)
+            return PollOutcome(job_id=job.job_id, status=RunStatus.FAILED, error=error)
+        await store.heartbeat(session, job, lease_seconds=self._settings.lease_seconds)
+        return PollOutcome(job_id=job.job_id, status=RunStatus.RUNNING, error=error)
 
     # -- poll ------------------------------------------------------------
 
@@ -807,6 +914,9 @@ class JobService:
             # bundle on disk permanently -- the same accumulation `poll` closes
             # on the ordinary path.
             for job in await store.expiring_leases(session):
+                if await self._recover_uncommitted_local_handle(session, job):
+                    touched += 1
+                    continue
                 if await self._runtime_may_be_live(job):
                     await store.heartbeat(
                         session, job, lease_seconds=self._settings.lease_seconds
@@ -872,7 +982,10 @@ class JobService:
                     guard = heartbeat_guards.get(job.job_id)
                     try:
                         await self.claim_and_launch(
-                            session, claimed_job=job, check_ready=False
+                            session,
+                            claimed_job=job,
+                            check_ready=False,
+                            cancellation_attempts=attempted_cancellations,
                         )
                     except BaseException:
                         if guard is not None:
@@ -910,7 +1023,11 @@ class JobService:
 
             # Include the jobs launched above, while retaining adoption of
             # durable RUNNING rows from before this worker/tick.
-            running = await store.adopt_running(session, kinds=self._settings.kinds)
+            running = await store.adopt_running(
+                session,
+                kinds=self._settings.kinds,
+                exclude_job_ids=attempted_cancellations,
+            )
             for job in running:
                 await self.poll(session, job)
                 touched += 1

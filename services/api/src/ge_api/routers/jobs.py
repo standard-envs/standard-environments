@@ -212,7 +212,6 @@ async def get_job(
 async def cancel_job(
     principal: CurrentUser,
     session: DbSession,
-    services: CoreServices,
     job_id: UUID,
 ) -> JobSubmissionRead:
     """Signal cancellation; the worker owns terminal cleanup and acknowledgement."""
@@ -223,5 +222,5 @@ async def cancel_job(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no job {job_id}"
         )
-    await request_job_cancellation(session, job, runner=services.runner)
+    await request_job_cancellation(session, job)
     return await _read(session, job)

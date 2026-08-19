@@ -14,6 +14,42 @@ const TASK = "q3-ledger-reconcile";
 
 test("open a task, start a run, see the transcript and the grade", async ({ page }) => {
   const apiRequests: Array<{ method: string; body: unknown; devUser: string | undefined }> = [];
+  await page.route("http://localhost:8000/tasks/**", async (route) => {
+    const request = route.request();
+    await route.fulfill({
+      status: 200,
+      headers: {
+        "access-control-allow-origin": request.headers().origin ?? "*",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        task_id: "a3f9c1d8-4be2-477c-9a1c-3d5e7f9a1b3c",
+      }),
+    });
+  });
+  await page.route("http://localhost:8000/trials/**", async (route) => {
+    const request = route.request();
+    await route.fulfill({
+      status: 200,
+      headers: {
+        "access-control-allow-origin": request.headers().origin ?? "*",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        trial_id: "36af7554-ad7d-4141-b9bb-d31b12933aa0",
+        task_id: "11111111-1111-4111-8111-111111111111",
+        agent_name: "codex",
+        model_name: "gpt-5.2",
+        exception_type: null,
+        started_at: "2026-08-19T10:00:00Z",
+        finished_at: "2026-08-19T10:01:00Z",
+        cost_usd: 0.42,
+        rewards: [
+          { dimension: "reward", value: 1, status: "scored", error: null },
+        ],
+      }),
+    });
+  });
   await page.route("http://localhost:8000/jobs**", async (route) => {
     const request = route.request();
     const cors = {
@@ -68,9 +104,10 @@ test("open a task, start a run, see the transcript and the grade", async ({ page
 
   // 4. the transcript renders
   await expect(page.getByRole("tab", { name: "Transcript" })).toBeVisible();
-  await expect(page.getByText("environment ready")).toBeVisible();
-  await expect(page.getByText("final answer")).toBeVisible();
-  await expect(page.getByText("anthropic/claude-sonnet-4-5").first()).toBeVisible();
+  await expect(page.getByText("No steps recorded for this trial.")).toBeVisible();
+  await expect(page.getByText("gpt-5.2").first()).toBeVisible();
+  await expect(page.getByText("environment ready")).toHaveCount(0);
+  await expect(page.getByText("anthropic/claude-sonnet-4-5")).toHaveCount(0);
   expect(apiRequests).toEqual([
     {
       method: "POST",
@@ -83,22 +120,42 @@ test("open a task, start a run, see the transcript and the grade", async ({ page
     { method: "GET", body: null, devUser: "dev-contributor" },
   ]);
 
-  // A tool payload expands in place.
-  await page.getByText("query_ledger").click();
-  await expect(page.getByText("142 rows · 8 accounts", { exact: false })).toBeVisible();
+  // The paid run association survives a full browser reload. Switching
+  // principals must neither display it nor probe its id as the other user.
+  await page.reload();
+  await expect(page.getByRole("tab", { name: "Transcript" })).toBeVisible();
+  await expect(page.getByText("gpt-5.2").first()).toBeVisible();
+  expect(apiRequests.at(-1)).toEqual({
+    method: "GET",
+    body: null,
+    devUser: "dev-contributor",
+  });
+  const requestCountBeforeSwitch = apiRequests.length;
+  await page.getByRole("button", { name: "lab", exact: true }).click();
+  await expect(page.getByText("No run selected")).toBeVisible();
+  expect(apiRequests).toHaveLength(requestCountBeforeSwitch);
+  await page.getByRole("button", { name: "contributor", exact: true }).click();
+  await expect(page.getByRole("tab", { name: "Transcript" })).toBeVisible();
 
   // 5. the grade
   await page.getByRole("tab", { name: "Grades" }).click();
-  await expect(page.getByText("0.75", { exact: true }).first()).toBeVisible();
-  // The panel header states the aggregation and the pass count for the run.
-  await expect(page.getByText("4 of 5 criteria")).toBeVisible();
+  await expect(page.getByText("1.00", { exact: true }).first()).toBeVisible();
   await expect(
-    page.getByText("3 rows have a blank `status`", { exact: false }),
+    page.getByText("No per-criterion grades recorded", { exact: false }),
   ).toBeVisible();
+  await expect(page.getByText("0.75", { exact: true })).toHaveCount(0);
 
   // Nothing in the path fell back to a host error card.
   await expect(page.getByText("Unsatisfied data requirement")).toHaveCount(0);
   await expect(page.getByText("Unknown module")).toHaveCount(0);
+
+  // Review preserves the API association and never pairs the real trial with
+  // the fixture Q3 rubric.
+  await page.goto("/trials/36af7554-ad7d-4141-b9bb-d31b12933aa0");
+  await expect(page.getByText("Authoritative task rubric is unavailable in this client.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Open task ↗" })).toBeVisible();
+  await page.getByRole("button", { name: "Open task ↗" }).click();
+  await expect(page).toHaveURL(/\/tasks\/11111111-1111-4111-8111-111111111111$/);
 });
 
 test("a read-only identity loses the write affordances", async ({ page }) => {

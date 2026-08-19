@@ -29,12 +29,14 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
 import os
 import shutil
 import signal
 import subprocess
 import sys
 import threading
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -48,9 +50,12 @@ from ge_core.harbor_runtime import runtime_state as probe_runtime_state
 from ge_core.models.job_env import refused_job_env_selector_names
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
 
+logger = logging.getLogger(__name__)
+
 _HANDLE_FILE = "handle.json"
 _CONFIG_FILE = "job.yaml"
 _EXIT_CODE_FILE = "exit_code"
+_CANCEL_REQUESTED_FILE = "cancel_requested"
 _LOG_FILE = "harbor.log"
 _JOBS_SUBDIR = "jobs"
 _SECRETS_SUBDIR = "secrets"
@@ -396,10 +401,14 @@ class LocalHarborRunner:
         if state is RuntimeState.UNKNOWN:
             raise UnsafeRuntimeState(f"job {job_id} runtime identity is unknown")
         secrets_dir = self.job_dir(job_id) / _SECRETS_SUBDIR
-        if not secrets_dir.exists():
+        if not secrets_dir.exists() and not secrets_dir.is_symlink():
             return
-        with contextlib.suppress(OSError):
+        if secrets_dir.is_symlink() or not secrets_dir.is_dir():
+            secrets_dir.unlink()
+        else:
             shutil.rmtree(secrets_dir)
+        if secrets_dir.exists() or secrets_dir.is_symlink():
+            raise OSError(f"credential directory still exists for job {job_id}")
 
     def _discard_orphaned_secrets_before_submit(self, job_id: UUID) -> None:
         """Detach stale launch material without racing a live supervisor.
@@ -467,6 +476,7 @@ class LocalHarborRunner:
             yaml.safe_dump(self._render_config(spec), sort_keys=True)
         )
         (job_dir / _EXIT_CODE_FILE).unlink(missing_ok=True)
+        (job_dir / _CANCEL_REQUESTED_FILE).unlink(missing_ok=True)
         try:
             agent_env, verifier_env = self._credential_channels(spec, job_dir)
             secrets_dir = job_dir / _SECRETS_SUBDIR
@@ -477,7 +487,12 @@ class LocalHarborRunner:
                 secrets_dir / _VERIFIER_CHANNEL_FILE, verifier_env
             )
         except BaseException:
-            self.discard_secrets(spec.job_id)
+            try:
+                self.discard_secrets(spec.job_id)
+            except Exception:  # noqa: BLE001 -- preserve the launch root cause
+                logger.exception(
+                    "credential cleanup also failed for job %s", spec.job_id
+                )
             raise
 
         # `--yes` because there is nobody at this terminal. A task whose
@@ -570,7 +585,12 @@ class LocalHarborRunner:
                 # supervisor at its deadline; that can orphan Harbor's group
                 # immediately before the supervisor performs its final KILL.
                 process.wait()
-            self.discard_secrets(spec.job_id)
+            try:
+                self.discard_secrets(spec.job_id)
+            except Exception:  # noqa: BLE001 -- preserve the launch root cause
+                logger.exception(
+                    "credential cleanup also failed for job %s", spec.job_id
+                )
             raise
 
     async def submit(self, spec: JobSpec) -> RunHandle:
@@ -602,10 +622,20 @@ class LocalHarborRunner:
                 self._retire_completed_runtime_record(handle.job_id)
                 return persisted
             code = _read_exit_code(exit_code_path)
-            persisted.status = RunStatus.SUCCEEDED if code == 0 else RunStatus.FAILED
+            cancellation_requested = (
+                self.job_dir(handle.job_id) / _CANCEL_REQUESTED_FILE
+            ).exists()
+            if cancellation_requested and code == 128 + signal.SIGTERM:
+                persisted.status = RunStatus.CANCELLED
+            elif code == 0:
+                persisted.status = RunStatus.SUCCEEDED
+            else:
+                persisted.status = RunStatus.FAILED
             persisted.finished_at = datetime.now(UTC)
-            if code != 0:
+            if persisted.status is RunStatus.FAILED:
                 persisted.error = f"harbor exited {code}; see {_LOG_FILE}"
+            else:
+                persisted.error = None
             self._write_handle(persisted)
             self._retire_completed_runtime_record(handle.job_id)
             return persisted
@@ -643,7 +673,20 @@ class LocalHarborRunner:
     # -- cancel ----------------------------------------------------------
 
     def _cancel_sync(self, handle: RunHandle) -> RunHandle:
-        persisted = self.read_handle(handle.job_id) or handle
+        persisted = self._status_sync(handle)
+        if persisted.status in (
+            RunStatus.SUCCEEDED,
+            RunStatus.FAILED,
+            RunStatus.CANCELLED,
+        ):
+            return persisted
+        # Record intent before signalling either process group. If this worker
+        # dies after TERM but before the child publishes its delayed exit code,
+        # the next worker must still distinguish a requested SIGTERM from an
+        # ordinary Harbor failure.
+        cancel_marker = self.job_dir(handle.job_id) / _CANCEL_REQUESTED_FILE
+        cancel_marker.write_text("requested\n")
+        os.chmod(cancel_marker, 0o600)
         if persisted.external_ref:
             # Kill the process group: `harbor run` spawns containers and child
             # processes, and signalling only the shell orphans them. An already
@@ -658,6 +701,22 @@ class LocalHarborRunner:
         signal_runtime(
             self.job_dir(handle.job_id) / _RUNTIME_STATE_FILE, signal.SIGTERM
         )
+        # Do not stamp CANCELLED over a result that won the signal race. The
+        # trusted supervisor takes at most five seconds to reap the complete
+        # Harbor group and publish its exit code; leave the handle RUNNING if
+        # that proof does not arrive so the worker retries fail-closed.
+        deadline = time.monotonic() + 6.0
+        exit_code_path = self.job_dir(handle.job_id) / _EXIT_CODE_FILE
+        while not exit_code_path.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        if exit_code_path.exists():
+            code = _read_exit_code(exit_code_path)
+            if code != 128 + signal.SIGTERM:
+                return self._status_sync(persisted)
+        else:
+            return persisted.model_copy(
+                update={"status": RunStatus.RUNNING, "finished_at": None, "error": None}
+            )
         persisted.status = RunStatus.CANCELLED
         persisted.finished_at = datetime.now(UTC)
         self._write_handle(persisted)

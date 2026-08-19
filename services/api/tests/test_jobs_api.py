@@ -27,6 +27,7 @@ import sqlalchemy as sa
 
 from ge_api.db.tables import Job, JobCredential, JobSubmission, Trial
 from ge_api.services.bundles import ingest_bundle
+from ge_api.services.jobs import estimate_task_job_usd
 from ge_api.testing import as_user, write_bundle
 from ge_core.adapters.factory import build_services
 from ge_core.adapters.noop_meter import NoopCostMeter
@@ -91,6 +92,7 @@ async def test_launch_enqueues_and_returns_job_id(
     assert body["kind"] == "harbor_run"
     assert body["status"] == "pending"
     assert body["external_ref"] is None  # nothing launched yet
+    assert body["estimated_usd"] == 0.0
 
     job = await session.get(JobSubmission, body["job_id"])
     assert job is not None
@@ -103,6 +105,20 @@ async def test_launch_enqueues_and_returns_job_id(
     assert read_back.status_code == 200
     assert read_back.json()["job_id"] == body["job_id"]
     assert read_back.json()["trial_ids"] == []
+
+
+@pytest.mark.parametrize("agent", ["nop", "oracle"])
+def test_model_free_agents_have_zero_platform_estimate(agent: str) -> None:
+    assert (
+        estimate_task_job_usd(
+            agents=[agent],
+            models=None,
+            n_attempts=3,
+            tokens_per_trial=100_000,
+            usd_per_million_tokens=15.0,
+        )
+        == 0.0
+    )
 
 
 async def test_server_estimate_cannot_be_bypassed_with_caller_chosen_zero(
@@ -205,13 +221,11 @@ async def test_cancel_stops_a_running_job(
         f"/jobs/{job.job_id}/cancel", headers=as_user("dev-contributor")
     )
 
-    # Cancellation is signalled synchronously, then the worker owns the
-    # durable terminal transition and credential cleanup on its next poll.
+    # The request records intent only; the worker owns runner IO, the durable
+    # terminal transition, and credential cleanup on its next poll.
     assert response.status_code == 202, response.text
     assert response.json()["status"] == "running"
-    assert len(runner.cancelled) == 1
-    assert runner.cancelled[0].job_id == job.job_id
-    assert runner.cancelled[0].external_ref == "ticket-104-runtime"
+    assert runner.cancelled == []
     await session.refresh(job)
     assert job.status is RunStatus.RUNNING
     assert job.cancel_requested_at is not None
@@ -224,6 +238,9 @@ async def test_cancel_stops_a_running_job(
     worker = JobService(lambda: session, api_app.state.services, WorkerSettings())
     outcome = await worker.poll(session, job)
     assert outcome.status is RunStatus.CANCELLED
+    assert len(runner.cancelled) == 1
+    assert runner.cancelled[0].job_id == job.job_id
+    assert runner.cancelled[0].external_ref == "ticket-104-runtime"
     assert runner.discarded == [job.job_id]
     assert job.status is RunStatus.CANCELLED
     assert job.finished_at is not None

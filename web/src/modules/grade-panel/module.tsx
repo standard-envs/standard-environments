@@ -83,7 +83,7 @@ export default function GradePanel({
 
       {rows.length === 0 ? (
         <p className="px-3 py-6 text-center text-[12.5px] text-faint">
-          No grades yet. Run an agent against this task to produce a trial.
+          No per-criterion grades recorded. The aggregate score is shown above.
         </p>
       ) : null}
     </div>

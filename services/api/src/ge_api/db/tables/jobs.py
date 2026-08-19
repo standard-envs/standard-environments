@@ -179,6 +179,15 @@ class JobSubmission(Base):
     #: RUNNING until the worker proves shutdown and destroys credential files,
     #: but a lease expiry must never turn this request back into spend.
     cancel_requested_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    #: Marks a lease as cancellation-owned rather than a pre-launch capacity
+    #: reservation. Such leases are safely adoptable on subsequent ticks.
+    cancellation_started_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    #: Bounded retries for collecting/ingesting an already-terminal result
+    #: after cancellation intent. Separate from launch attempts: this counter
+    #: must never make a cancel-requested row launchable again.
+    terminalization_attempts: Mapped[int] = mapped_column(
+        sa.Integer, nullable=False, server_default="0"
+    )
     #: Set in the future to delay a retry.
     available_at: Mapped[datetime] = created_at()
 

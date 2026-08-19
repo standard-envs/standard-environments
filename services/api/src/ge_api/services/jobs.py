@@ -50,9 +50,10 @@ from ge_api.services.gate import (
     materialise_bundle,
 )
 from ge_api.services.job_env import JobEnvRefused, build_job_env
+from ge_core.models.agent_roster import CREDENTIALLESS_NATIVE_AGENTS
 from ge_core.models.credential import CredentialRole
 from ge_core.ports.meter import CostMeter, enforce_ceiling
-from ge_core.ports.runner import JobRunner, RunHandle, RunStatus, RuntimeState
+from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
 
 logger = logging.getLogger(__name__)
@@ -91,84 +92,34 @@ def estimate_task_job_usd(
     it scales with the work Harbor will create: agents x models x attempts.
     """
     model_count = len(models) if models else 1
-    trial_count = len(agents) * model_count * n_attempts
+    metered_agent_count = sum(
+        agent not in CREDENTIALLESS_NATIVE_AGENTS for agent in agents
+    )
+    trial_count = metered_agent_count * model_count * n_attempts
     return round(
         trial_count * tokens_per_trial * usd_per_million_tokens / 1_000_000,
         6,
     )
 
 
-async def request_job_cancellation(
-    session: AsyncSession, job: JobSubmission, *, runner: JobRunner
-) -> None:
-    """Signal cancellation without stealing terminal cleanup from the worker.
+async def request_job_cancellation(session: AsyncSession, job: JobSubmission) -> None:
+    """Record cancellation intent without stealing cleanup from the worker.
 
-    This request records intent before signalling the runtime. The worker then
-    proves shutdown, destroys materialised credential files, and acknowledges
-    the lease for both pending and launched work. Marking it cancelled here
-    would make that cleanup unreachable after an API crash.
+    The worker then signals and proves shutdown, destroys materialised
+    credential files, and acknowledges the lease for both pending and launched
+    work. Marking it cancelled here would make that cleanup unreachable after
+    an API crash.
     """
     if job.status in (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED):
         return
-    # Commit intent before any runner IO. If this process dies in the probe or
-    # signal below, a recovering worker still sees the request and cannot
-    # reclaim it into ordinary launchable work.
+    # Commit intent as the entire API-side operation. A recovering worker sees
+    # the request and cannot reclaim it into ordinary launchable work.
     job.cancel_requested_at = job.cancel_requested_at or datetime.now(UTC)
     await session.commit()
-    # From this point the request is accepted and irreversible. Runner IO is a
-    # latency optimization only: any refusal or transient failure is logged and
-    # left for the worker's dedicated cancellation lane. Returning 409 here
-    # would falsely tell the caller that no state changed.
-    if job.status is RunStatus.PENDING:
-        return
-    if job.external_ref is None:
-        return
-
-    try:
-        runtime_state = await _cancellable_runtime_state(job, runner=runner)
-        if runtime_state in (RuntimeState.INACTIVE, RuntimeState.UNKNOWN):
-            return
-        cancelled = await runner.cancel(
-            RunHandle(
-                job_id=job.job_id,
-                status=RunStatus.RUNNING,
-                external_ref=job.external_ref,
-                output_dir=Path(job.output_dir) if job.output_dir else None,
-                started_at=job.started_at,
-            )
-        )
-        if cancelled.status is not RunStatus.CANCELLED:
-            logger.warning(
-                "runner did not confirm cancellation for %s; worker will retry",
-                job.job_id,
-            )
-    except Exception:  # noqa: BLE001 -- durable worker retry owns completion
-        logger.warning(
-            "could not signal cancellation for %s; worker will retry", job.job_id
-        )
-
-
-async def _cancellable_runtime_state(
-    job: JobSubmission, *, runner: JobRunner
-) -> RuntimeState | None:
-    """Read an adapter's durable runtime proof when it has one.
-
-    Local execution has a kernel-backed start identity, while a future cloud
-    adapter may use an opaque provider handle and implement only ``JobRunner``.
-    Absence therefore delegates to that adapter's ``cancel`` method; a present
-    probe always fails closed when it errors or returns an unknown value.
-    """
-    probe = getattr(runner, "runtime_state", None)
-    if probe is None:
-        return None
-    try:
-        state = await probe(job.job_id)
-    except Exception:  # noqa: BLE001 -- an unprovable runtime is unsafe
-        logger.warning("could not prove runtime state for %s", job.job_id)
-        return RuntimeState.UNKNOWN
-    if state not in (RuntimeState.ACTIVE, RuntimeState.INACTIVE, RuntimeState.UNKNOWN):
-        return RuntimeState.UNKNOWN
-    return state
+    # Runner signalling belongs exclusively to the worker cancellation lane.
+    # Keeping it out of the request path makes acceptance bounded by one short
+    # database transaction and avoids tying an HTTP connection to local PID or
+    # filesystem latency. The durable marker is the worker's wake-up signal.
 
 
 def task_job_config(

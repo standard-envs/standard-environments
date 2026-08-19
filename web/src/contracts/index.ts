@@ -274,7 +274,8 @@ export interface GradeEntry {
 
 export interface GradeReport {
   readonly trialId: string;
-  readonly aggregation: Aggregation;
+  /** `reported` means Harbor supplied only the authoritative aggregate. */
+  readonly aggregation: Aggregation | "reported";
   /** Weighted total in [0,1]. */
   readonly total: number;
   readonly entries: readonly GradeEntry[];

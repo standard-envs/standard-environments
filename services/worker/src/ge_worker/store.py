@@ -198,6 +198,7 @@ async def expiring_leases(
         )
         .order_by(JobSubmission.lease_expires_at.asc())
         .limit(limit)
+        .with_for_update(skip_locked=True)
     )
     return list(result)
 
@@ -265,7 +266,7 @@ async def claim_cancellation(
             sa.and_(
                 JobSubmission.status == RunStatus.RUNNING,
                 sa.or_(
-                    JobSubmission.external_ref.is_(None),
+                    JobSubmission.cancellation_started_at.is_not(None),
                     JobSubmission.lease_token.is_(None),
                     JobSubmission.lease_expires_at.is_(None),
                     JobSubmission.lease_expires_at < now,
@@ -287,6 +288,7 @@ async def claim_cancellation(
     if job is None:
         return None
     job.status = RunStatus.RUNNING
+    job.cancellation_started_at = job.cancellation_started_at or now
     job.lease_token = uuid4()
     job.lease_expires_at = now + timedelta(seconds=lease_seconds)
     await session.flush()
@@ -363,7 +365,10 @@ async def nack(
 
 
 async def adopt_running(
-    session: AsyncSession, *, kinds: list[str] | None = None
+    session: AsyncSession,
+    *,
+    kinds: list[str] | None = None,
+    exclude_job_ids: set[UUID] | None = None,
 ) -> list[JobSubmission]:
     """Jobs that were running when we last stopped, and have a live handle.
 
@@ -380,6 +385,8 @@ async def adopt_running(
     ]
     if kinds:
         conditions.append(JobSubmission.kind.in_(kinds))
+    if exclude_job_ids:
+        conditions.append(JobSubmission.job_id.not_in(exclude_job_ids))
     rows = await session.scalars(
         sa.select(JobSubmission)
         .where(sa.and_(*conditions))
