@@ -78,6 +78,34 @@ class JobSubmissionRefused(RuntimeError):
     """
 
 
+class ActiveJobInvariantError(RuntimeError):
+    """A principal/task scope contains more than one nonterminal platform run."""
+
+
+async def active_task_job(
+    session: AsyncSession, *, submitted_by: str, task_id: UUID
+) -> JobSubmission | None:
+    """Resolve the one server-authoritative active platform run for a scope."""
+    active = list(
+        await session.scalars(
+            sa.select(JobSubmission)
+            .where(
+                JobSubmission.kind == HARBOR_RUN_KIND,
+                JobSubmission.submitted_by == submitted_by,
+                JobSubmission.task_id == task_id,
+                JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
+            )
+            .order_by(JobSubmission.submitted_at.desc(), JobSubmission.job_id.desc())
+            .limit(2)
+        )
+    )
+    if len(active) > 1:
+        raise ActiveJobInvariantError(
+            "multiple active jobs exist for this principal and task"
+        )
+    return active[0] if active else None
+
+
 async def _lock_submission_scope(
     session: AsyncSession, *, submitted_by: str | None, task_id: UUID
 ) -> None:

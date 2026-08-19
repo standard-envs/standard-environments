@@ -9,18 +9,12 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 import type { CredentialDraft } from "@/contracts";
 import type { ActionEnvelope, ResourceEnvelope } from "@/modules/types";
 
 import * as api from "./client";
-import {
-  forgetPlatformRunJob,
-  readPlatformRunJobId,
-  rememberPlatformRunJob,
-  subscribePlatformRunJob,
-} from "./platform-run-store";
 
 export const queryKeys = {
   taskList: () => ["tasks"] as const,
@@ -48,6 +42,45 @@ const TERMINAL_JOB_STATUSES: ReadonlySet<api.PlatformJobStatus> = new Set([
   "cancelled",
 ]);
 
+interface ActiveRunState {
+  readonly active: api.PlatformJob | null;
+  readonly trackedJobId?: string;
+  readonly latestSeen?: api.PlatformJob;
+}
+
+function newestServerJob(
+  current: api.PlatformJob | null | undefined,
+  incoming: api.PlatformJob,
+): api.PlatformJob {
+  if (!current) return incoming;
+  const submittedDifference =
+    Date.parse(incoming.submittedAt) - Date.parse(current.submittedAt);
+  if (submittedDifference !== 0) {
+    return submittedDifference > 0 ? incoming : current;
+  }
+  if (incoming.id === current.id) return incoming;
+  return incoming.id > current.id ? incoming : current;
+}
+
+function reconcileActiveRun(
+  current: ActiveRunState | undefined,
+  incoming: ActiveRunState,
+): ActiveRunState {
+  if (!incoming.active) {
+    return {
+      active: null,
+      trackedJobId: current?.trackedJobId,
+      latestSeen: current?.latestSeen ?? current?.active ?? undefined,
+    };
+  }
+  const latestSeen = newestServerJob(
+    current?.latestSeen ?? current?.active,
+    incoming.active,
+  );
+  if (current && latestSeen.id !== incoming.active.id) return current;
+  return { active: incoming.active, trackedJobId: incoming.active.id, latestSeen };
+}
+
 /** Launch one run, then poll its durable job row until Harbor is terminal. */
 export function usePlatformRun(taskId: string, devUserId: string) {
   const queryClient = useQueryClient();
@@ -66,19 +99,29 @@ export function usePlatformRun(taskId: string, devUserId: string) {
     () => queryKeys.activeRun(taskId, devUserId),
     [taskId, devUserId],
   );
-  const activeRun = useQuery({
+  const activeRun = useQuery<
+    ActiveRunState,
+    Error,
+    ActiveRunState,
+    ReturnType<typeof queryKeys.activeRun>
+  >({
     queryKey: activeRunKey,
-    queryFn: () => readPlatformRunJobId(taskId, devUserId) ?? null,
-    staleTime: Infinity,
+    queryFn: async ({ signal }) => {
+      const active = await api.fetchActiveJob(taskId, devUserId, signal);
+      return {
+        active,
+        ...(active ? { trackedJobId: active.id, latestSeen: active } : {}),
+      };
+    },
+    refetchInterval: 1_000,
+    structuralSharing: (current, incoming) =>
+      reconcileActiveRun(
+        current as ActiveRunState | undefined,
+        incoming as ActiveRunState,
+      ),
   });
-  useEffect(
-    () =>
-      subscribePlatformRunJob(taskId, devUserId, (jobId) => {
-        queryClient.setQueryData(activeRunKey, jobId ?? null);
-      }),
-    [activeRunKey, devUserId, queryClient, taskId],
-  );
-  const launchedJobId = activeRun.data ?? undefined;
+  const activeJob = activeRun.data?.active;
+  const launchedJobId = activeRun.data?.trackedJobId;
   const job = useQuery({
     queryKey: queryKeys.job(launchedJobId ?? "", devUserId),
     queryFn: () => api.fetchJob(launchedJobId as string, devUserId),
@@ -88,22 +131,6 @@ export function usePlatformRun(taskId: string, devUserId: string) {
       return current && TERMINAL_JOB_STATUSES.has(current.status) ? false : 1_000;
     },
   });
-  useEffect(() => {
-    if (
-      !(job.error instanceof api.ApiRequestError) ||
-      job.error.status !== 404 ||
-      !launchedJobId
-    ) {
-      return;
-    }
-    // The request belongs to this render's job id. Another tab may already
-    // have installed a replacement while the 404 was in flight, so neither
-    // persistence layer may be cleared unless it still names that exact job.
-    forgetPlatformRunJob(taskId, devUserId, launchedJobId);
-    queryClient.setQueryData<string | null>(activeRunKey, (current) =>
-      current === launchedJobId ? null : current,
-    );
-  }, [activeRunKey, devUserId, job.error, launchedJobId, queryClient, taskId]);
   const cancelMutation = useMutation({
     mutationFn: (jobId: string) => api.cancelRun(jobId, devUserId),
     onSuccess: (cancelled) => {
@@ -123,12 +150,9 @@ export function usePlatformRun(taskId: string, devUserId: string) {
       setLaunchErrors((current) => ({ ...current, [requestKey]: null }));
       try {
         const launchedJob = await launchAsync({ taskId, agent, devUserId });
-        rememberPlatformRunJob(taskId, devUserId, launchedJob.id);
-        queryClient.setQueryData(
-          queryKeys.job(launchedJob.id, devUserId),
-          launchedJob,
-        );
-        queryClient.setQueryData(queryKeys.activeRun(taskId, devUserId), launchedJob.id);
+        await queryClient.invalidateQueries({
+          queryKey: queryKeys.activeRun(taskId, devUserId),
+        });
         return launchedJob;
       } catch (error) {
         const launchError =
@@ -149,19 +173,26 @@ export function usePlatformRun(taskId: string, devUserId: string) {
   );
   const cancelAsync = cancelMutation.mutateAsync;
   const cancel = useCallback(async () => {
-    if (launchedJobId) await cancelAsync(launchedJobId);
-  }, [cancelAsync, launchedJobId]);
+    const trackedActiveJob =
+      job.data && !TERMINAL_JOB_STATUSES.has(job.data.status) ? job.data : undefined;
+    const target = activeJob ?? trackedActiveJob;
+    if (target) await cancelAsync(target.id);
+  }, [activeJob, cancelAsync, job.data]);
 
   return {
-    job: job.data,
+    job: job.data ?? activeJob ?? undefined,
     start,
     cancel,
     isStarting: (pending[launchKey] ?? 0) > 0,
     isResolvingTask: taskResolution.isPending,
-    canStart: taskResolution.isSuccess,
-    unavailableReason: taskResolution.error?.message ?? null,
+    canStart: taskResolution.isSuccess && activeRun.isSuccess,
+    unavailableReason:
+      taskResolution.error?.message ?? activeRun.error?.message ?? null,
     isCancelling: cancelMutation.isPending,
-    error: (launchErrors[launchKey] ?? job.error ?? cancelMutation.error) as Error | null,
+    error: (launchErrors[launchKey] ??
+      activeRun.error ??
+      job.error ??
+      cancelMutation.error) as Error | null,
   };
 }
 

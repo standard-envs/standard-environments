@@ -326,6 +326,32 @@ async def enqueue_gate_run_idempotent(
             f"task {task.task_id} has no archive_digest; there is no bundle to gate"
         )
 
+    predecessor_replay: tuple[JobSubmission, ValidityGateRun] | None = None
+    if predecessor_job_id is not None:
+        if rung is not GateRung.ORACLE:
+            raise GateRunRefused("only an oracle rung may name a predecessor job")
+        predecessor_run = await session.get(ValidityGateRun, predecessor_job_id)
+        if (
+            predecessor_run is None
+            or predecessor_run.task_id != task.task_id
+            or predecessor_run.rung is not GateRung.NOP
+        ):
+            raise GateRunRefused(
+                "oracle predecessor must be this task's recorded nop rung"
+            )
+        replay_row = (
+            await session.execute(
+                sa.select(JobSubmission, ValidityGateRun)
+                .join(
+                    ValidityGateRun,
+                    ValidityGateRun.job_id == JobSubmission.job_id,
+                )
+                .where(ValidityGateRun.predecessor_job_id == predecessor_job_id)
+            )
+        ).one_or_none()
+        if replay_row is not None:
+            predecessor_replay = (replay_row[0], replay_row[1])
+
     active_query = (
         sa.select(JobSubmission, ValidityGateRun)
         .join(ValidityGateRun, ValidityGateRun.job_id == JobSubmission.job_id)
@@ -364,7 +390,13 @@ async def enqueue_gate_run_idempotent(
         bindings = {role: c.credential_id for role, c in selected.items()}
 
     requested_env = {row.name: row.value for row in env_rows}
-    for active_job, active_run in active:
+    candidates = ([predecessor_replay] if predecessor_replay is not None else []) + [
+        candidate
+        for candidate in active
+        if predecessor_replay is None
+        or candidate[0].job_id != predecessor_replay[0].job_id
+    ]
+    for active_job, active_run in candidates:
         differences: list[str] = []
         if active_run.rung is not rung:
             differences.append("rung")
@@ -378,6 +410,8 @@ async def enqueue_gate_run_idempotent(
             differences.append("estimated_usd")
         if active_job.max_attempts != max_attempts:
             differences.append("max_attempts")
+        if active_run.predecessor_job_id != predecessor_job_id:
+            differences.append("predecessor_job_id")
         active_bindings = {
             binding.role: binding.credential_id for binding in active_job.credentials
         }
@@ -421,6 +455,7 @@ async def enqueue_gate_run_idempotent(
             digest=task.digest,
             rung=rung,
             oracle_authorized=oracle_authorized,
+            predecessor_job_id=predecessor_job_id,
         )
     )
     await session.flush()
@@ -554,7 +589,26 @@ async def record_gate_result(
 
     if chain and meter is not None and job is not None:
         try:
-            await _enqueue_oracle_rung(session, run, task, job, meter=meter)
+            oracle = await _enqueue_oracle_rung(session, run, task, job, meter=meter)
+            terminal_statuses = (
+                RunStatus.SUCCEEDED,
+                RunStatus.FAILED,
+                RunStatus.CANCELLED,
+            )
+            if not oracle.created and (
+                oracle.job.status in terminal_statuses
+                or oracle.job.terminal_status in terminal_statuses
+            ):
+                # This exact nop already authorized and completed its one paid
+                # rung. Replaying nop terminal bookkeeping is a task-level
+                # no-op too: clearing oracle fields here would regress a final
+                # verdict back to an in-progress ladder.
+                completed_gate = await session.get(ValidityGateResult, task.task_id)
+                if completed_gate is None:
+                    raise GateRunRefused(
+                        "completed oracle rung has no recorded gate result"
+                    )
+                return completed_gate
         except SpendRefused as exc:
             # The ladder stops here and says why. A gate that ran out of budget
             # halfway is void -- it could not answer -- rather than pending
@@ -656,7 +710,7 @@ async def _enqueue_oracle_rung(
     nop_job: JobSubmission,
     *,
     meter: CostMeter,
-) -> JobSubmission:
+) -> GateEnqueueResult:
     """Queue the paid rung behind a clean nop.
 
     Everything it needs is on the nop job: the same submitter to meter against,
@@ -669,7 +723,7 @@ async def _enqueue_oracle_rung(
     balance moves.
     """
     bundle_root = Path(nop_job.harbor_job_config["tasks"][0]["path"]).parent
-    return await enqueue_gate_run(
+    return await enqueue_gate_run_idempotent(
         session,
         task,
         meter=meter,

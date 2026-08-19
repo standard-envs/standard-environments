@@ -309,16 +309,19 @@ def runtime_state(
     path: Path, *, launch_intent_timeout_seconds: float = 30.0
 ) -> RuntimeState:
     """Prove the recorded group active/inactive, or fail closed as unknown."""
-    if any(path.parent.glob(f".{path.name}.*.tmp")):
-        # An interrupted atomic replacement may belong to a child that had
-        # already crossed a launch boundary. It is never evidence of shutdown,
-        # even when the previously published intent has aged out.
-        return RuntimeState.UNKNOWN
+    staged_publication = any(path.parent.glob(f".{path.name}.*.tmp"))
     if not path.exists() and not path.is_symlink():
-        return RuntimeState.INACTIVE
+        # An interrupted first publication may belong to a child that crossed
+        # the launch boundary. Without a canonical record it is never evidence
+        # of shutdown and must remain nonlaunchable.
+        return RuntimeState.UNKNOWN if staged_publication else RuntimeState.INACTIVE
     try:
         record = read_runtime_record(path)
     except (OSError, UnicodeError, ValueError):
+        if staged_publication:
+            # A staged replacement beside a launch intent may be the runtime
+            # identity handoff. Never age that intent out underneath it.
+            return RuntimeState.UNKNOWN
         with _launch_lock(path):
             try:
                 intent = _read_launch_intent(path)

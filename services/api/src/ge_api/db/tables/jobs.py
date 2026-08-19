@@ -121,6 +121,11 @@ class JobSubmission(Base):
             "estimated_usd IS NULL OR estimated_usd >= 0",
             name="estimated_usd_non_negative",
         ),
+        sa.CheckConstraint(
+            "terminal_status IS NULL OR terminal_status IN "
+            "('succeeded', 'failed', 'cancelled')",
+            name="terminal_status_is_terminal",
+        ),
         # The claim query orders by this; without the index every poll scans
         # the whole table, and the poll runs every second forever.
         sa.Index(
@@ -187,9 +192,16 @@ class JobSubmission(Base):
     #: Marks a lease as cancellation-owned rather than a pre-launch capacity
     #: reservation. Such leases are safely adoptable on subsequent ticks.
     cancellation_started_at: Mapped[datetime | None] = mapped_column(Timestamp)
-    #: Bounded retries for collecting/ingesting an already-terminal result
-    #: after cancellation intent. Separate from launch attempts: this counter
-    #: must never make a cancel-requested row launchable again.
+    #: Durable proof that Harbor itself is done. The public status remains
+    #: RUNNING while result ingestion/bookkeeping is retried, but this marker
+    #: permanently removes the row from every launch/reclaim path.
+    terminal_status: Mapped[RunStatus | None] = mapped_column(
+        pg_enum(RunStatus, "run_status")
+    )
+    terminal_error: Mapped[str | None] = mapped_column(sa.Text)
+    #: Bounded retries for collecting/ingesting any already-terminal result.
+    #: Separate from launch attempts: this counter must never make completed
+    #: paid work launchable again.
     terminalization_attempts: Mapped[int] = mapped_column(
         sa.Integer, nullable=False, server_default="0"
     )

@@ -475,6 +475,7 @@ describe("platform jobs", () => {
       .mockResolvedValueOnce(new Response(
         JSON.stringify({
           job_id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+          submitted_at: "2026-08-19T09:00:00Z",
           kind: "harbor_run",
           status: "pending",
           estimated_usd: 1.5,
@@ -492,6 +493,7 @@ describe("platform jobs", () => {
 
     expect(job).toMatchObject({
       id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+      submittedAt: "2026-08-19T09:00:00Z",
       status: "pending",
       estimatedUsd: 1.5,
       trialIds: [],
@@ -538,6 +540,7 @@ describe("platform jobs", () => {
       new Response(
         JSON.stringify({
           job_id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+          submitted_at: "2026-08-19T09:00:00Z",
           kind: "harbor_run",
           status: "succeeded",
           estimated_usd: 1.5,
@@ -564,11 +567,78 @@ describe("platform jobs", () => {
     );
   });
 
+  it("resolves the principal-task active job and treats 404 as no active run", async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            job_id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+            submitted_at: "2026-08-19T09:00:00Z",
+            kind: "harbor_run",
+            status: "running",
+            trial_ids: [],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ detail: "no active job" }), {
+          status: 404,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+    vi.stubGlobal("fetch", fetch);
+
+    const active = await client.fetchActiveJob(
+      "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+      "dev-contributor",
+    );
+    const cleared = await client.fetchActiveJob(
+      "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+      "dev-contributor",
+    );
+
+    expect(active?.id).toBe("7db115b0-5575-4d8a-a6f1-dd2481988ceb");
+    expect(cleared).toBeNull();
+    expect(fetch).toHaveBeenNthCalledWith(
+      1,
+      "http://localhost:8000/jobs/active?task_id=138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+      {
+        method: "GET",
+        headers: { "X-Dev-User": "dev-contributor" },
+        signal: undefined,
+      },
+    );
+  });
+
+  it("surfaces an ambiguous active scope instead of choosing a job", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            detail: "multiple active jobs exist for this principal and task",
+          }),
+          { status: 409, headers: { "content-type": "application/json" } },
+        ),
+      ),
+    );
+
+    await expect(
+      client.fetchActiveJob(
+        "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+        "dev-contributor",
+      ),
+    ).rejects.toMatchObject({ status: 409 });
+  });
+
   it("sends cancellation through the job-specific endpoint", async () => {
     const fetch = vi.fn().mockResolvedValue(
       new Response(
         JSON.stringify({
           job_id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+          submitted_at: "2026-08-19T09:00:00Z",
           kind: "harbor_run",
           status: "running",
           estimated_usd: 1.5,

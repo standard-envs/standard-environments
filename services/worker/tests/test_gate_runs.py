@@ -1008,6 +1008,127 @@ async def test_pending_oracle_is_reused_when_nop_completion_replays(
     assert replay.job.job_id == first.job.job_id
 
 
+async def test_completed_oracle_is_reused_when_nop_cleanup_retries(
+    session, gated_task, bundle_storage, worker_settings, tmp_path
+) -> None:
+    """Cleanup retries cannot enqueue a second paid rung for one nop job."""
+
+    class DeferredNopCleanup(FakeRunner):
+        def __init__(self) -> None:
+            super().__init__(
+                nop=rung_job_result("nop", 0.0),
+                oracle=rung_job_result("oracle", 1.0),
+            )
+            self.nop_cleanup_attempts = 0
+
+        def discard_secrets(self, job_id) -> None:
+            if self._handles.get(job_id) == "nop":
+                self.nop_cleanup_attempts += 1
+                if self.nop_cleanup_attempts <= 2:
+                    raise OSError("cleanup temporarily unavailable")
+
+    runner = DeferredNopCleanup()
+    service = make_service(session, runner, worker_settings, storage=bundle_storage)
+    await enqueue_gate_run(
+        session,
+        gated_task,
+        meter=service._services.meter,
+        bundle_root=tmp_path / "bundles",
+        submitted_by="dev-contributor",
+        estimated_usd=0.25,
+    )
+
+    await service.tick()
+    await service.tick()
+    completed = await session.get(ValidityGateResult, gated_task.task_id)
+    assert completed is not None
+    await session.refresh(completed)
+    assert completed.oracle_reward == 1.0
+    assert completed.checked_at is not None
+    completed_checked_at = completed.checked_at
+    completed_outcome = completed.outcome
+
+    # The nop job still owns cleanup and records its result once more. That
+    # replay must reuse both the paid job and its already-terminal verdict.
+    await service.tick()
+    await session.refresh(completed)
+
+    oracle_count = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(ValidityGateRun)
+        .where(
+            ValidityGateRun.task_id == gated_task.task_id,
+            ValidityGateRun.rung == GateRung.ORACLE,
+        )
+    )
+    assert runner.rungs_run == ["nop", "oracle"]
+    assert oracle_count == 1
+    assert completed.oracle_reward == 1.0
+    assert completed.checked_at == completed_checked_at
+    assert completed.outcome is completed_outcome
+
+
+async def test_durably_terminal_oracle_is_preserved_during_nop_cleanup_retry(
+    session, gated_task, bundle_storage, worker_settings, tmp_path
+) -> None:
+    """A terminal marker is authoritative before cleanup publishes status."""
+
+    class DeferredRungCleanup(FakeRunner):
+        def __init__(self) -> None:
+            super().__init__(
+                nop=rung_job_result("nop", 0.0),
+                oracle=rung_job_result("oracle", 1.0),
+            )
+            self.nop_cleanup_attempts = 0
+
+        def discard_secrets(self, job_id) -> None:
+            rung = self._handles.get(job_id)
+            if rung == "nop":
+                self.nop_cleanup_attempts += 1
+                if self.nop_cleanup_attempts <= 2:
+                    raise OSError("nop cleanup temporarily unavailable")
+            if rung == "oracle":
+                raise OSError("oracle cleanup temporarily unavailable")
+
+    runner = DeferredRungCleanup()
+    service = make_service(session, runner, worker_settings, storage=bundle_storage)
+    nop = await enqueue_gate_run(
+        session,
+        gated_task,
+        meter=service._services.meter,
+        bundle_root=tmp_path / "bundles",
+        submitted_by="dev-contributor",
+        estimated_usd=0.25,
+    )
+
+    await service.tick()
+    await service.tick()
+    oracle = await session.scalar(
+        sa.select(JobSubmission)
+        .join(ValidityGateRun, ValidityGateRun.job_id == JobSubmission.job_id)
+        .where(ValidityGateRun.predecessor_job_id == nop.job_id)
+    )
+    assert oracle is not None
+    assert oracle.status is RunStatus.RUNNING
+    assert oracle.terminal_status is RunStatus.SUCCEEDED
+    completed = await session.get(ValidityGateResult, gated_task.task_id)
+    assert completed is not None
+    await session.refresh(completed)
+    assert completed.oracle_reward == 1.0
+    assert completed.checked_at is not None
+    completed_checked_at = completed.checked_at
+    completed_outcome = completed.outcome
+
+    # Simulate interruption after the nop's terminal retry is claimed, before
+    # this worker gets a chance to retry the oracle's cleanup/ack.
+    await service.poll(session, nop)
+    await session.refresh(completed)
+
+    assert completed.oracle_reward == 1.0
+    assert completed.checked_at == completed_checked_at
+    assert completed.outcome is completed_outcome
+
+
 async def test_gate_runs_are_refused_over_budget(
     session, gated_task, bundle_storage, worker_settings, tmp_path
 ) -> None:

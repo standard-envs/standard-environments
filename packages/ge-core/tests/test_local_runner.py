@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import errno
 import json
 import os
 import shutil
@@ -796,6 +797,47 @@ async def test_supervisor_handoff_survives_launcher_death_before_parent_handle(
     )
 
 
+async def test_relative_work_dir_recovery_survives_launcher_death(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Supervisor handoff paths stay anchored when its cwd changes."""
+    monkeypatch.chdir(tmp_path)
+    work_dir = Path("relative-work")
+    marker = tmp_path / "harbor-runs"
+    harbor = _write_success_harbor(tmp_path / "harbor", marker=marker)
+    spec = _spec()
+    launcher = textwrap.dedent(
+        f"""\
+        import os
+        import signal
+        from ge_core.adapters.local_runner import LocalHarborRunner
+        from ge_core.ports.runner import JobSpec
+
+        runner = LocalHarborRunner({str(work_dir)!r}, harbor_bin={str(harbor)!r})
+        runner._write_handle = lambda handle: os.kill(os.getpid(), signal.SIGKILL)
+        runner._submit_sync(JobSpec.model_validate_json({spec.model_dump_json()!r}))
+        """
+    )
+    process = subprocess.Popen([sys.executable, "-c", launcher])
+    assert process.wait(timeout=5) == -signal.SIGKILL
+
+    restarted = LocalHarborRunner(work_dir, harbor_bin=str(harbor))
+    deadline = asyncio.get_running_loop().time() + 5
+    handle = None
+    while handle is None:
+        handle = restarted.read_handle(spec.job_id)
+        if asyncio.get_running_loop().time() >= deadline:
+            raise AssertionError("supervisor did not publish its recovery handle")
+        if handle is None:
+            await asyncio.sleep(0.01)
+
+    terminal = await _await_terminal(restarted, handle)
+    assert terminal.status is RunStatus.SUCCEEDED
+    assert terminal.output_dir == restarted._harbor_output_dir(spec.job_id)
+    assert terminal.output_dir is not None and terminal.output_dir.is_absolute()
+    assert marker.read_text() == "x"
+
+
 async def test_pre_runtime_launch_failure_with_exit_code_reaches_failed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1221,6 +1263,100 @@ async def test_malformed_runtime_identity_blocks_cleanup_and_retry(
     with pytest.raises(RuntimeError, match="runtime identity is unknown"):
         await runner.submit(spec)
     assert secret_file.read_text() == "owner-only credential"
+
+
+def test_read_handle_tightens_a_legacy_owner_owned_regular_file(
+    tmp_path: Path,
+) -> None:
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    handle = RunHandle(
+        job_id=uuid4(),
+        status=RunStatus.RUNNING,
+        external_ref="4242",
+    )
+    runner.job_dir(handle.job_id).mkdir(parents=True)
+    runner._write_handle(handle)
+    handle_path = runner.job_dir(handle.job_id) / "handle.json"
+    handle_path.chmod(0o644)
+
+    recovered = runner.read_handle(handle.job_id)
+
+    assert recovered == handle
+    assert stat.S_IMODE(handle_path.stat().st_mode) == 0o600
+
+
+def test_legacy_handle_upgrade_never_fsyncs_its_read_only_descriptor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    handle = RunHandle(job_id=uuid4(), status=RunStatus.RUNNING, external_ref="4242")
+    runner.job_dir(handle.job_id).mkdir(parents=True)
+    runner._write_handle(handle)
+    handle_path = runner.job_dir(handle.job_id) / "handle.json"
+    handle_path.chmod(0o644)
+
+    def refuse_read_only_fsync(_fd: int) -> None:
+        raise OSError(errno.EBADF, "read-only descriptor")
+
+    monkeypatch.setattr(os, "fsync", refuse_read_only_fsync)
+
+    assert runner.read_handle(handle.job_id) == handle
+    assert stat.S_IMODE(handle_path.stat().st_mode) == 0o600
+
+
+def test_read_handle_refuses_nonlegacy_insecure_permissions(tmp_path: Path) -> None:
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    handle = RunHandle(
+        job_id=uuid4(),
+        status=RunStatus.RUNNING,
+        external_ref="4242",
+    )
+    runner.job_dir(handle.job_id).mkdir(parents=True)
+    runner._write_handle(handle)
+    handle_path = runner.job_dir(handle.job_id) / "handle.json"
+    handle_path.chmod(0o666)
+
+    with pytest.raises(ValueError, match="owner-only regular file"):
+        runner.read_handle(handle.job_id)
+
+
+def test_read_handle_never_tightens_or_reads_a_hardlinked_legacy_file(
+    tmp_path: Path,
+) -> None:
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    handle = RunHandle(
+        job_id=uuid4(),
+        status=RunStatus.RUNNING,
+        external_ref="4242",
+    )
+    runner.job_dir(handle.job_id).mkdir(parents=True)
+    runner._write_handle(handle)
+    handle_path = runner.job_dir(handle.job_id) / "handle.json"
+    second_name = tmp_path / "same-inode.json"
+    os.link(handle_path, second_name)
+    handle_path.chmod(0o644)
+
+    with pytest.raises(ValueError, match="owner-only regular file"):
+        runner.read_handle(handle.job_id)
+
+    assert stat.S_IMODE(second_name.stat().st_mode) == 0o644
+
+
+async def test_corrupt_handle_keeps_unknown_runtime_state_fail_closed(
+    tmp_path: Path,
+) -> None:
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    job_id = uuid4()
+    job_dir = runner.job_dir(job_id)
+    job_dir.mkdir(parents=True)
+    runtime_record = job_dir / "runtime.json"
+    runtime_record.write_text('{"not":"a trusted runtime record"}')
+    runtime_record.chmod(0o600)
+    handle_path = job_dir / "handle.json"
+    handle_path.write_text("not-json")
+    handle_path.chmod(0o600)
+
+    assert await runner.runtime_state(job_id) is RuntimeState.UNKNOWN
 
 
 # ── credential injection (ticket 101, SPEC 5.3c) ───────────────────────────

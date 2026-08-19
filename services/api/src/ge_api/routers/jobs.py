@@ -35,7 +35,9 @@ from ge_api.services.credentials import (
     CredentialUnusable,
 )
 from ge_api.services.jobs import (
+    ActiveJobInvariantError,
     JobSubmissionRefused,
+    active_task_job,
     request_job_cancellation,
     submit_task_job,
 )
@@ -59,6 +61,8 @@ async def _read(session: DbSession, job: JobSubmission) -> JobSubmissionRead:
         kind=job.kind,
         status=str(job.status),
         cancel_requested_at=job.cancel_requested_at,
+        terminal_status=str(job.terminal_status) if job.terminal_status else None,
+        terminalization_attempts=job.terminalization_attempts,
         estimated_usd=job.estimated_usd,
         trial_ids=list(
             await session.scalars(
@@ -179,6 +183,31 @@ async def create_job(
             detail=f"no credential {exc}",
         ) from exc
 
+    return await _read(session, job)
+
+
+@router.get(
+    "/active",
+    response_model=JobSubmissionRead,
+    summary="The caller's active Harbor run for one task",
+)
+async def get_active_job(
+    principal: CurrentUser, session: DbSession, task_id: UUID
+) -> JobSubmissionRead:
+    """Resolve one nonterminal job without trusting a browser-owned pointer."""
+    try:
+        job = await active_task_job(
+            session, submitted_by=principal.user_id, task_id=task_id
+        )
+    except ActiveJobInvariantError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
+    if job is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="no active job for this principal and task",
+        )
     return await _read(session, job)
 
 

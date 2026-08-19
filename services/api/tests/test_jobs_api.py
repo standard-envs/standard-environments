@@ -245,6 +245,83 @@ async def test_active_task_launches_are_never_deduplicated_across_principals(
     assert contributor.json()["job_id"] != admin.json()["job_id"]
 
 
+async def test_active_job_read_is_principal_scoped_and_terminal_jobs_clear(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    body = {"task_id": str(task.task_id), "agents": ["nop"]}
+    contributor = await client.post(
+        "/jobs", json=body, headers=as_user("dev-contributor")
+    )
+    admin = await client.post("/jobs", json=body, headers=as_user("dev-admin"))
+    assert contributor.status_code == admin.status_code == 202
+    path = f"/jobs/active?task_id={task.task_id}"
+
+    contributor_read = await client.get(path, headers=as_user("dev-contributor"))
+    admin_read = await client.get(path, headers=as_user("dev-admin"))
+    unrelated_read = await client.get(path, headers=as_user("dev-reviewer"))
+    unauthenticated = await client.get(
+        path, headers={"Authorization": "Bearer invalid"}
+    )
+
+    assert contributor_read.status_code == 200, contributor_read.text
+    assert contributor_read.json()["job_id"] == contributor.json()["job_id"]
+    assert admin_read.status_code == 200, admin_read.text
+    assert admin_read.json()["job_id"] == admin.json()["job_id"]
+    assert unrelated_read.status_code == 404
+    assert unauthenticated.status_code == 401
+    for response in (contributor_read, admin_read, unrelated_read, unauthenticated):
+        assert response.headers["cache-control"] == "private, no-store"
+        assert "X-Dev-User" in response.headers["vary"].split(", ")
+
+    owned = await session.get(JobSubmission, contributor.json()["job_id"])
+    assert owned is not None
+    owned.status = RunStatus.SUCCEEDED
+    await session.flush()
+    cleared = await client.get(path, headers=as_user("dev-contributor"))
+    assert cleared.status_code == 404
+    rerun = await client.post("/jobs", json=body, headers=as_user("dev-contributor"))
+    assert rerun.status_code == 202
+    assert rerun.json()["job_id"] != contributor.json()["job_id"]
+    replacement = await client.get(path, headers=as_user("dev-contributor"))
+    assert replacement.status_code == 200
+    assert replacement.json()["job_id"] == rerun.json()["job_id"]
+
+
+async def test_active_job_read_fails_closed_when_scope_has_multiple_rows(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    created = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"]},
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 202
+    session.add(
+        JobSubmission(
+            kind="harbor_run",
+            submitted_by="dev-contributor",
+            task_id=task.task_id,
+            status=RunStatus.PENDING,
+            environment="docker",
+            harbor_job_config={"agents": [{"name": "nop"}]},
+            estimated_usd=0.0,
+        )
+    )
+    await session.flush()
+
+    response = await client.get(
+        f"/jobs/active?task_id={task.task_id}",
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409
+    assert response.json() == {
+        "detail": "multiple active jobs exist for this principal and task"
+    }
+
+
 def test_nop_has_zero_platform_estimate() -> None:
     assert (
         estimate_task_job_usd(
@@ -946,6 +1023,10 @@ def test_openapi_selector_input_lists_only_complete_safe_variants(api_app) -> No
         "format": "uuid",
         "type": "string",
     }
+    assert read_schema["properties"]["terminal_status"]["anyOf"][0] == {
+        "type": "string"
+    }
+    assert read_schema["properties"]["terminalization_attempts"]["default"] == 0
     assert read_schema["properties"]["cancel_requested_at"]["anyOf"][0] == {
         "format": "date-time",
         "type": "string",

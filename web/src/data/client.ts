@@ -43,6 +43,7 @@ export type PlatformJobStatus =
 
 export interface PlatformJob {
   readonly id: string;
+  readonly submittedAt: string;
   readonly kind: string;
   readonly status: PlatformJobStatus;
   readonly cancelRequestedAt: string | null;
@@ -69,6 +70,7 @@ export class ApiRequestError extends Error {
 
 const jobWireSchema = z.object({
   job_id: z.string().uuid(),
+  submitted_at: z.string().datetime({ offset: true }),
   kind: z.string().min(1),
   status: z.enum(["pending", "running", "succeeded", "failed", "cancelled"]),
   cancel_requested_at: z.string().nullable().default(null),
@@ -128,8 +130,7 @@ export async function resolveLaunchTaskId(
   return wire.task_id;
 }
 
-async function jobRequest(path: string, init: RequestInit): Promise<PlatformJob> {
-  const response = await fetch(`${API_BASE_URL}${path}`, init);
+async function parsedJobResponse(response: Response): Promise<PlatformJob> {
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
     const detail = jobErrorDetail(payload, response.status);
@@ -138,6 +139,7 @@ async function jobRequest(path: string, init: RequestInit): Promise<PlatformJob>
   const wire = jobWireSchema.parse(payload);
   return {
     id: wire.job_id,
+    submittedAt: wire.submitted_at,
     kind: wire.kind,
     status: wire.status,
     cancelRequestedAt: wire.cancel_requested_at,
@@ -145,6 +147,10 @@ async function jobRequest(path: string, init: RequestInit): Promise<PlatformJob>
     trialIds: wire.trial_ids,
     ...(wire.last_error ? { lastError: wire.last_error } : {}),
   };
+}
+
+async function jobRequest(path: string, init: RequestInit): Promise<PlatformJob> {
+  return parsedJobResponse(await fetch(`${API_BASE_URL}${path}`, init));
 }
 
 function jobErrorDetail(payload: unknown, status: number): string {
@@ -182,6 +188,24 @@ export function fetchJob(jobId: string, devUserId: string): Promise<PlatformJob>
     method: "GET",
     headers: { "X-Dev-User": devUserId },
   });
+}
+
+/** Resolve the server-owned active job pointer for exactly one user/task scope. */
+export async function fetchActiveJob(
+  taskId: string,
+  devUserId: string,
+  signal?: AbortSignal,
+): Promise<PlatformJob | null> {
+  const response = await fetch(
+    `${API_BASE_URL}/jobs/active?task_id=${encodeURIComponent(taskId)}`,
+    {
+      method: "GET",
+      headers: { "X-Dev-User": devUserId },
+      signal,
+    },
+  );
+  if (response.status === 404) return null;
+  return parsedJobResponse(response);
 }
 
 export function cancelRun(jobId: string, devUserId: string): Promise<PlatformJob> {

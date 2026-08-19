@@ -14,6 +14,8 @@ const TASK = "q3-ledger-reconcile";
 
 test("open a task, start a run, see the transcript and the grade", async ({ page }) => {
   const apiRequests: Array<{ method: string; body: unknown; devUser: string | undefined }> = [];
+  let launched = false;
+  let terminal = false;
   await page.route("http://localhost:8000/tasks/**", async (route) => {
     const request = route.request();
     await route.fulfill({
@@ -67,12 +69,24 @@ test("open a task, start a run, see the transcript and the grade", async ({ page
       body: request.postDataJSON() ?? null,
       devUser: request.headers()["x-dev-user"],
     });
-    const succeeded = request.method() === "GET";
+    const activeRead = request.url().includes("/jobs/active?");
+    if (activeRead && (!launched || terminal)) {
+      await route.fulfill({
+        status: 404,
+        headers: cors,
+        body: JSON.stringify({ detail: "no active job" }),
+      });
+      return;
+    }
+    if (request.method() === "POST") launched = true;
+    const succeeded = request.method() === "GET" && !activeRead;
+    if (succeeded) terminal = true;
     await route.fulfill({
       status: succeeded ? 200 : 202,
       headers: cors,
       body: JSON.stringify({
         job_id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+        submitted_at: "2026-08-19T09:00:00Z",
         kind: "harbor_run",
         status: succeeded ? "succeeded" : "pending",
         estimated_usd: 1.5,
@@ -108,7 +122,7 @@ test("open a task, start a run, see the transcript and the grade", async ({ page
   await expect(page.getByText("gpt-5.2").first()).toBeVisible();
   await expect(page.getByText("environment ready")).toHaveCount(0);
   await expect(page.getByText("anthropic/claude-sonnet-4-5")).toHaveCount(0);
-  expect(apiRequests).toEqual([
+  expect(apiRequests.filter((request) => request.method === "POST")).toEqual([
     {
       method: "POST",
       body: {
@@ -117,25 +131,10 @@ test("open a task, start a run, see the transcript and the grade", async ({ page
       },
       devUser: "dev-contributor",
     },
-    { method: "GET", body: null, devUser: "dev-contributor" },
   ]);
-
-  // The paid run association survives a full browser reload. Switching
-  // principals must neither display it nor probe its id as the other user.
-  await page.reload();
-  await expect(page.getByRole("tab", { name: "Transcript" })).toBeVisible();
-  await expect(page.getByText("gpt-5.2").first()).toBeVisible();
-  expect(apiRequests.at(-1)).toEqual({
-    method: "GET",
-    body: null,
-    devUser: "dev-contributor",
-  });
-  const requestCountBeforeSwitch = apiRequests.length;
-  await page.getByRole("button", { name: "lab", exact: true }).click();
-  await expect(page.getByText("No run selected")).toBeVisible();
-  expect(apiRequests).toHaveLength(requestCountBeforeSwitch);
-  await page.getByRole("button", { name: "contributor", exact: true }).click();
-  await expect(page.getByRole("tab", { name: "Transcript" })).toBeVisible();
+  expect(
+    apiRequests.filter((request) => request.method === "GET").length,
+  ).toBeGreaterThanOrEqual(3);
 
   // 5. the grade
   await page.getByRole("tab", { name: "Grades" }).click();
@@ -144,6 +143,17 @@ test("open a task, start a run, see the transcript and the grade", async ({ page
     page.getByText("No per-criterion grades recorded", { exact: false }),
   ).toBeVisible();
   await expect(page.getByText("0.75", { exact: true })).toHaveCount(0);
+
+  // The terminal job is no longer active after reload; no browser-owned
+  // pointer resurrects it or exposes it to another principal.
+  await page.reload();
+  await expect(page.getByText("No run selected")).toBeVisible();
+  const requestCountBeforeSwitch = apiRequests.length;
+  await page.getByRole("button", { name: "lab", exact: true }).click();
+  await expect(page.getByText("No run selected")).toBeVisible();
+  expect(apiRequests.length).toBeGreaterThan(requestCountBeforeSwitch);
+  await page.getByRole("button", { name: "contributor", exact: true }).click();
+  await expect(page.getByText("No run selected")).toBeVisible();
 
   // Nothing in the path fell back to a host error card.
   await expect(page.getByText("Unsatisfied data requirement")).toHaveCount(0);
@@ -179,6 +189,7 @@ test("simultaneous tabs converge on the server-authoritative active job", async 
   const taskId = "a3f9c1d8-4be2-477c-9a1c-3d5e7f9a1b3c";
   const jobId = "7db115b0-5575-4d8a-a6f1-dd2481988ceb";
   let posts = 0;
+  let launched = false;
   let releasePosts!: () => void;
   const postBarrier = new Promise<void>((resolve) => {
     releasePosts = resolve;
@@ -207,12 +218,25 @@ test("simultaneous tabs converge on the server-authoritative active job", async 
       posts += 1;
       if (posts === 2) releasePosts();
       await postBarrier;
+      launched = true;
+    }
+    if (
+      request.url().includes("/jobs/active?") &&
+      (!launched || request.headers()["x-dev-user"] !== "dev-contributor")
+    ) {
+      await route.fulfill({
+        status: 404,
+        headers: cors,
+        body: JSON.stringify({ detail: "no active job" }),
+      });
+      return;
     }
     await route.fulfill({
       status: request.method() === "POST" ? 202 : 200,
       headers: cors,
       body: JSON.stringify({
         job_id: jobId,
+        submitted_at: "2026-08-19T09:00:00Z",
         task_id: taskId,
         kind: "harbor_run",
         status: "pending",
@@ -230,20 +254,22 @@ test("simultaneous tabs converge on the server-authoritative active job", async 
   await expect.poll(() => posts).toBe(2);
   await Promise.all([firstClick, secondClick]);
 
-  await expect
-    .poll(async () =>
-      first.evaluate(
-        (id) => Object.values(localStorage).some((value) => value.includes(id)),
-        jobId,
-      ),
-    )
-    .toBe(true);
-  await expect
-    .poll(async () =>
-      second.evaluate(
-        (id) => Object.values(localStorage).some((value) => value.includes(id)),
-        jobId,
-      ),
-    )
-    .toBe(true);
+  await expect(first.getByRole("button", { name: /Running/ }).first()).toBeDisabled();
+  await expect(second.getByRole("button", { name: /Running/ }).first()).toBeDisabled();
+  await first.reload();
+  await expect(first.getByRole("button", { name: /Running/ }).first()).toBeDisabled();
+  await first.getByRole("button", { name: "lab", exact: true }).click();
+  await expect(first.getByText("No run selected")).toBeVisible();
+  await first.getByRole("button", { name: "contributor", exact: true }).click();
+  await expect(first.getByRole("button", { name: /Running/ }).first()).toBeDisabled();
+  expect(
+    await first.evaluate(() =>
+      Object.keys(localStorage).some((key) => key.startsWith("ge.platform-run")),
+    ),
+  ).toBe(false);
+  expect(
+    await second.evaluate(() =>
+      Object.keys(localStorage).some((key) => key.startsWith("ge.platform-run")),
+    ),
+  ).toBe(false);
 });

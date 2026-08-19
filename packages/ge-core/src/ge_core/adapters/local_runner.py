@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import errno
 import json
 import logging
 import os
@@ -71,6 +72,7 @@ _AGENT_CHANNEL_FILE = "agent-channel.json"
 _VERIFIER_CHANNEL_FILE = "verifier-channel.json"
 _RUNTIME_CONFIG_FILE = ".runtime-job.yaml"
 _RUNTIME_STATE_FILE = "runtime.json"
+_MAX_HANDLE_BYTES = 64 * 1024
 
 
 class UnsafeJobEnvironment(ValueError):
@@ -93,7 +95,10 @@ class LocalHarborRunner:
         n_concurrent_trials: int | None = None,
         launch_intent_timeout_seconds: float = 30.0,
     ) -> None:
-        self._work_dir = Path(work_dir)
+        # The launch supervisor changes cwd to the job directory. Pin the
+        # configured root once so handoff/output paths cannot be reinterpreted
+        # relative to the child cwd or a later worker restart cwd.
+        self._work_dir = Path(work_dir).resolve()
         self._work_dir.mkdir(parents=True, exist_ok=True)
         # Harbor is optional in the API/control-plane process. Resolve it on
         # the first submission, then freeze both its real path and the
@@ -170,7 +175,10 @@ class LocalHarborRunner:
                 # nonce can leave launcher-owned intent beside a durable dead
                 # supervisor handle. Only the exact owner process may retire
                 # that state immediately; every restart uses bounded expiry.
-                handle = self.read_handle(job_id)
+                try:
+                    handle = self.read_handle(job_id)
+                except Exception:  # noqa: BLE001 -- corrupt state fails closed
+                    return RuntimeState.UNKNOWN
                 if (
                     handle is not None
                     and handle.status is RunStatus.RUNNING
@@ -659,11 +667,51 @@ class LocalHarborRunner:
     def read_handle(self, job_id: UUID) -> RunHandle | None:
         """Rehydrate a handle from disk. This is the resume path."""
         path = self._handle_path(job_id)
-        if not path.exists():
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        try:
+            fd = os.open(path, flags)
+        except FileNotFoundError:
             return None
-        if path.is_symlink() or stat.S_IMODE(path.stat().st_mode) != 0o600:
-            raise ValueError("durable handle is not an owner-only regular file")
-        return RunHandle.model_validate_json(path.read_text())
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                raise ValueError(
+                    "durable handle is not an owner-only regular file"
+                ) from exc
+            raise
+        try:
+            metadata = os.fstat(fd)
+            mode = stat.S_IMODE(metadata.st_mode)
+            if (
+                not stat.S_ISREG(metadata.st_mode)
+                or metadata.st_uid != os.geteuid()
+                or metadata.st_nlink != 1
+                or mode not in (0o600, 0o644)
+                or metadata.st_size > _MAX_HANDLE_BYTES
+            ):
+                raise ValueError("durable handle is not an owner-only regular file")
+            if mode == 0o644:
+                # `_write_handle` before the durable handoff protocol used the
+                # process umask and commonly produced 0644. Tighten only that
+                # exact legacy mode, on the already-open owner-owned inode;
+                # broader modes remain untrusted and nonlaunchable.
+                os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "rb") as stream:
+                fd = -1
+                payload = stream.read(_MAX_HANDLE_BYTES + 1)
+                after_read = os.fstat(stream.fileno())
+            if (
+                len(payload) > _MAX_HANDLE_BYTES
+                or len(payload) != metadata.st_size
+                or after_read.st_dev != metadata.st_dev
+                or after_read.st_ino != metadata.st_ino
+                or after_read.st_nlink != 1
+                or after_read.st_size != metadata.st_size
+            ):
+                raise ValueError("durable handle changed while it was read")
+            return RunHandle.model_validate_json(payload)
+        finally:
+            if fd >= 0:
+                os.close(fd)
 
     def _status_sync(self, handle: RunHandle) -> RunHandle:
         persisted = self.read_handle(handle.job_id) or handle

@@ -66,6 +66,27 @@ def test_staged_launch_publication_never_expires_to_inactive(tmp_path: Path) -> 
     )
 
 
+def test_valid_published_runtime_record_wins_over_orphaned_stage(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import ge_core.harbor_runtime as harbor_runtime
+
+    runtime_path = tmp_path / "runtime.json"
+    staged = runtime_path.with_name(f".{runtime_path.name}.orphan.tmp")
+    run_id = str(uuid4())
+    identity = "test-kernel-start-identity"
+    monkeypatch.setattr(harbor_runtime, "process_start_identity", lambda _pid: identity)
+    write_launch_intent(runtime_path, run_id)
+    _write_record(
+        runtime_path,
+        RuntimeRecord(run_id=run_id, pid=4242, pgid=4242, start_identity=identity),
+    )
+    staged.write_text("interrupted later publication")
+    monkeypatch.setattr(harbor_runtime.os, "killpg", lambda _pgid, _signal: None)
+
+    assert runtime_state(runtime_path) is RuntimeState.ACTIVE
+
+
 def test_group_with_exited_leader_remains_active_until_descendant_stops(
     tmp_path: Path,
 ) -> None:

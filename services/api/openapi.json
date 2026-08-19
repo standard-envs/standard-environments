@@ -1855,6 +1855,22 @@
             ],
             "title": "Task Id"
           },
+          "terminal_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Terminal Status"
+          },
+          "terminalization_attempts": {
+            "default": 0,
+            "title": "Terminalization Attempts",
+            "type": "integer"
+          },
           "trial_ids": {
             "items": {
               "format": "uuid",
@@ -5162,6 +5178,66 @@
           }
         },
         "summary": "Submit a Harbor run against a stored task",
+        "tags": [
+          "jobs"
+        ]
+      }
+    },
+    "/jobs/active": {
+      "get": {
+        "description": "Resolve one nonterminal job without trusting a browser-owned pointer.",
+        "operationId": "getActiveJob",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobSubmissionRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "The caller's active Harbor run for one task",
         "tags": [
           "jobs"
         ]
