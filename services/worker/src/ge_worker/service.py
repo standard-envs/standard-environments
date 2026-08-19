@@ -72,6 +72,7 @@ from ge_worker.settings import WorkerSettings
 logger = logging.getLogger(__name__)
 
 _RUNNER_UNAVAILABLE_WARNING_INTERVAL_SECONDS = 60.0
+_CAPACITY_EXHAUSTED_WARNING_INTERVAL_SECONDS = 60.0
 
 
 @dataclass(slots=True)
@@ -97,6 +98,7 @@ class JobService:
         self._services = services
         self._settings = settings
         self._last_runner_unavailable_warning_at: float | None = None
+        self._last_capacity_exhausted_warning_at: float | None = None
 
     # -- submit ----------------------------------------------------------
 
@@ -154,6 +156,38 @@ class JobService:
             return False
         self._last_runner_unavailable_warning_at = None
         return True
+
+    async def _warn_if_capacity_exhausted(
+        self,
+        session: AsyncSession,
+        *,
+        running_count: int,
+        capacity: int,
+    ) -> None:
+        """Make a fail-closed queue stall visible without logging every poll."""
+        if capacity > 0:
+            self._last_capacity_exhausted_warning_at = None
+            return
+        pending_count = await store.pending_count(session, kinds=self._settings.kinds)
+        if pending_count == 0:
+            self._last_capacity_exhausted_warning_at = None
+            return
+        now = time.monotonic()
+        last_warning = self._last_capacity_exhausted_warning_at
+        if (
+            last_warning is not None
+            and now - last_warning < _CAPACITY_EXHAUSTED_WARNING_INTERVAL_SECONDS
+        ):
+            return
+        logger.warning(
+            "worker capacity exhausted: running=%d cap=%d pending=%d; "
+            "operator action required: inspect RUNNING jobs and restore runner "
+            "shutdown proof before recovery",
+            running_count,
+            self._settings.max_running_jobs,
+            pending_count,
+        )
+        self._last_capacity_exhausted_warning_at = now
 
     async def _heartbeat_reservation(
         self, job_id: UUID, lease_token: UUID, stop: asyncio.Event
@@ -658,6 +692,9 @@ class JobService:
                     session, kinds=self._settings.kinds
                 )
                 capacity = max(0, self._settings.max_running_jobs - running_count)
+                await self._warn_if_capacity_exhausted(
+                    session, running_count=running_count, capacity=capacity
+                )
                 launch_count = min(self._settings.max_launches_per_tick, capacity)
                 for _ in range(launch_count):
                     claimed = await store.claim(

@@ -43,7 +43,7 @@ from ge_core.models.credential import (
     CredentialRole,
 )
 from ge_core.ports.meter import CeilingDecision, SpendRefused
-from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
+from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
 from ge_worker import store
 from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings
@@ -460,6 +460,64 @@ async def test_repeated_ticks_never_exceed_global_running_capacity(
     runner.status_value = RunStatus.RUNNING
     await service.tick()
     assert len(runner.submissions) == 4
+
+
+async def test_ambiguous_runtimes_warn_once_when_they_exhaust_capacity(
+    session, users, worker_settings, monkeypatch
+) -> None:
+    """An unprovable Harbor stays put, but a wedged queue is operator-visible."""
+
+    class AmbiguousRuntimeRunner(FakeRunner):
+        async def runtime_state(self, job_id: UUID) -> RuntimeState:
+            return RuntimeState.UNKNOWN
+
+    settings = worker_settings.model_copy(
+        update={"max_launches_per_tick": 2, "max_running_jobs": 2}
+    )
+    runner = AmbiguousRuntimeRunner()
+    service = make_service(session, runner, settings)
+    for _ in range(3):
+        await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+
+    warnings: list[tuple[str, tuple[object, ...]]] = []
+    monkeypatch.setattr(
+        "ge_worker.service.logger.warning",
+        lambda message, *values: warnings.append((message, values)),
+    )
+
+    await service.tick()
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.status == RunStatus.RUNNING)
+        .values(lease_expires_at=datetime.now(UTC) - timedelta(seconds=1))
+    )
+    await session.flush()
+
+    await service.tick()
+    await service.tick()
+
+    assert len(runner.submissions) == 2
+    assert await store.pending_count(session) == 1
+    assert len(warnings) == 1
+    assert warnings[0] == (
+        "worker capacity exhausted: running=%d cap=%d pending=%d; "
+        "operator action required: inspect RUNNING jobs and restore runner "
+        "shutdown proof before recovery",
+        (2, 2, 1),
+    )
+
+    # A real recovery clears the limiter, so a later independent saturation is
+    # visible immediately rather than suppressed by the previous incident.
+    runner.status_value = RunStatus.SUCCEEDED
+    await service.tick()
+    runner.status_value = RunStatus.RUNNING
+    await service.tick()
+    for _ in range(2):
+        await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    await service.tick()
+    await service.tick()
+
+    assert len(warnings) == 2
 
 
 async def test_concurrent_workers_serialize_running_capacity(engine, runner) -> None:
