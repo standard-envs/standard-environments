@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from contextlib import suppress
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -531,6 +532,64 @@ async def test_capacity_lock_is_released_before_runner_submit(engine) -> None:
     finally:
         runner.release.set()
         await first_tick
+        async with engine.begin() as connection:
+            await connection.execute(
+                sa.delete(JobSubmission).where(JobSubmission.job_id.in_(job_ids))
+            )
+
+
+async def test_launch_heartbeat_cannot_deadlock_on_ticks_own_row_lock(engine) -> None:
+    from ge_core.adapters.factory import build_services
+
+    class SequencedRunner(FakeRunner):
+        def __init__(self) -> None:
+            super().__init__()
+            self.first_started = asyncio.Event()
+            self.first_release = asyncio.Event()
+            self.second_started = asyncio.Event()
+            self.second_release = asyncio.Event()
+
+        async def submit(self, spec: JobSpec) -> RunHandle:
+            if not self.first_started.is_set():
+                self.first_started.set()
+                await self.first_release.wait()
+            else:
+                self.second_started.set()
+                await self.second_release.wait()
+            return await super().submit(spec)
+
+    runner = SequencedRunner()
+    settings = WorkerSettings(
+        max_launches_per_tick=2, max_running_jobs=2, lease_seconds=1
+    )
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    services = replace(build_services(Settings()), runner=runner)
+    worker = JobService(factory, services, settings)
+    async with factory() as session:
+        jobs = [
+            await store.enqueue(session, harbor_job_config={"jobs": []})
+            for _ in range(2)
+        ]
+        job_ids = [job.job_id for job in jobs]
+        await session.commit()
+
+    tick = asyncio.create_task(worker.tick())
+    try:
+        await asyncio.wait_for(runner.first_started.wait(), timeout=1)
+        runner.first_release.set()
+        await asyncio.wait_for(runner.second_started.wait(), timeout=1)
+        # The first handle is flushed but uncommitted. Let its independent
+        # heartbeat reach Postgres and wait on that row lock.
+        await asyncio.sleep(0.5)
+        runner.second_release.set()
+        await asyncio.wait_for(asyncio.shield(tick), timeout=0.5)
+    finally:
+        runner.first_release.set()
+        runner.second_release.set()
+        if not tick.done():
+            tick.cancel()
+        with suppress(asyncio.CancelledError):
+            await tick
         async with engine.begin() as connection:
             await connection.execute(
                 sa.delete(JobSubmission).where(JobSubmission.job_id.in_(job_ids))

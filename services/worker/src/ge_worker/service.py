@@ -672,31 +672,57 @@ class JobService:
 
                 await session.commit()
 
-            heartbeat_guards: list[tuple[asyncio.Event, asyncio.Task[None]]] = []
+            heartbeat_guards: dict[UUID, tuple[asyncio.Event, asyncio.Task[None]]] = {}
             for job in reservations:
                 if job.lease_token is None:
                     continue
                 stop = asyncio.Event()
-                heartbeat_guards.append(
-                    (
-                        stop,
-                        asyncio.create_task(
-                            self._heartbeat_reservation(
-                                job.job_id, job.lease_token, stop
-                            )
-                        ),
-                    )
+                heartbeat_guards[job.job_id] = (
+                    stop,
+                    asyncio.create_task(
+                        self._heartbeat_reservation(job.job_id, job.lease_token, stop)
+                    ),
                 )
             try:
                 for job in reservations:
-                    await self.claim_and_launch(
-                        session, claimed_job=job, check_ready=False
-                    )
+                    guard = heartbeat_guards.get(job.job_id)
+                    try:
+                        await self.claim_and_launch(
+                            session, claimed_job=job, check_ready=False
+                        )
+                    except BaseException:
+                        if guard is not None:
+                            guard[0].set()
+                        # Release any row lock taken while materialising or
+                        # recording this launch before its independent
+                        # heartbeat is awaited.
+                        await session.rollback()
+                        if guard is not None:
+                            await guard[1]
+                            heartbeat_guards.pop(job.job_id, None)
+                        raise
+
+                    if guard is not None:
+                        guard[0].set()
+                    # Persist the handle (or nack) and release this job's row
+                    # lock one launch at a time. Later reservations continue
+                    # heartbeating while they wait for their turn.
+                    await session.commit()
+                    if guard is not None:
+                        await guard[1]
+                        heartbeat_guards.pop(job.job_id, None)
             finally:
-                for stop, _ in heartbeat_guards:
+                # Cancellation or a database error may leave reservations we
+                # never reached. Do not leak their heartbeat tasks.
+                if heartbeat_guards:
+                    await session.rollback()
+                for stop, _ in heartbeat_guards.values():
                     stop.set()
                 if heartbeat_guards:
-                    await asyncio.gather(*(task for _, task in heartbeat_guards))
+                    await asyncio.gather(
+                        *(task for _, task in heartbeat_guards.values()),
+                        return_exceptions=True,
+                    )
 
             # Include the jobs launched above, while retaining adoption of
             # durable RUNNING rows from before this worker/tick.
