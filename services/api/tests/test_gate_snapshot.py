@@ -1,31 +1,23 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from types import SimpleNamespace
 from uuid import UUID
 
 from ge_api.db.tables import Task, ValidityGateResult
 from ge_api.gate_snapshot import build_gate_snapshot, serialize_gate_rows
-from ge_core.models.task import GateOutcome
+from ge_core.models.task import GateError
+from ge_core.models.task import ValidityGateResult as GateModel
 
 
-def test_snapshot_uses_validated_authoritative_outcome_and_web_contract() -> None:
-    row = SimpleNamespace(
+def test_snapshot_void_uses_only_categorical_gate_error() -> None:
+    raw_gate_detail = "provider failed with sk-secret-internal"
+    row = GateModel(
         task_id=UUID("0ddecafb-c12f-4a5f-bc19-e8b75a43720c"),
         digest="sha256:" + "a" * 64,
-        nop_reward=0.0,
-        oracle_reward=1.0,
-        nop_exceptions=0,
-        oracle_exceptions=0,
-        gate_error=None,
-        gate_error_detail=None,
-        canary_present=True,
-        schema_valid=True,
-        quality_check_passed=False,
-        quality_check_notes="corpus invariant failed",
+        gate_error=GateError.HARNESS_ERROR,
+        gate_error_detail=raw_gate_detail,
+        quality_check_notes="missing required file: instruction.md",
         checked_at=datetime(2026, 8, 18, 12, tzinfo=UTC),
-        passed=False,
-        outcome=GateOutcome.CHECKS_FAILED,
     )
 
     snapshot = serialize_gate_rows(
@@ -34,44 +26,58 @@ def test_snapshot_uses_validated_authoritative_outcome_and_web_contract() -> Non
 
     assert snapshot["gateRowsTotal"] == 1
     assert snapshot["gateRowsNotRun"] == 0
-    assert snapshot["gates"] == [
-        {
-            "taskId": "0ddecafb-c12f-4a5f-bc19-e8b75a43720c",
-            "digest": "sha256:" + "a" * 64,
-            "nopReward": 0.0,
-            "oracleReward": 1.0,
-            "nopExceptions": 0,
-            "oracleExceptions": 0,
-            "gateError": None,
-            "gateErrorDetail": None,
-            "canaryPresent": True,
-            "schemaValid": True,
-            "qualityCheckPassed": False,
-            "qualityCheckNotes": "corpus invariant failed",
-            "checkedAt": "2026-08-18T12:00:00Z",
-            "passed": False,
-            "outcome": "checks_failed",
-        }
-    ]
+    gate = snapshot["gates"][0]
+    assert gate == {
+        "taskId": "0ddecafb-c12f-4a5f-bc19-e8b75a43720c",
+        "digest": "sha256:" + "a" * 64,
+        "nopReward": None,
+        "oracleReward": None,
+        "nopExceptions": None,
+        "oracleExceptions": None,
+        "gateError": "harness_error",
+        "canaryPresent": False,
+        "schemaValid": False,
+        "qualityCheckPassed": False,
+        "checkedAt": "2026-08-18T12:00:00Z",
+        "passed": False,
+        "outcome": "void",
+    }
+    assert {"gateErrorDetail", "qualityCheckNotes", "schemaDiagnostics"}.isdisjoint(
+        gate
+    )
+
+
+def test_snapshot_checks_failed_uses_only_categorical_check_state() -> None:
+    row = GateModel(
+        task_id=UUID("1ddecafb-c12f-4a5f-bc19-e8b75a43720c"),
+        digest="sha256:" + "b" * 64,
+        nop_reward=0.0,
+        oracle_reward=1.0,
+        nop_exceptions=0,
+        oracle_exceptions=0,
+        canary_present=True,
+        schema_valid=True,
+        quality_check_passed=False,
+        quality_check_notes="private/path/reference.txt contains a credential",
+        checked_at=datetime(2026, 8, 18, 13, tzinfo=UTC),
+    )
+
+    gate = serialize_gate_rows([row])["gates"][0]
+
+    assert gate["gateError"] is None
+    assert gate["outcome"] == "checks_failed"
+    assert gate["canaryPresent"] is True
+    assert gate["schemaValid"] is True
+    assert gate["qualityCheckPassed"] is False
+    assert {"gateErrorDetail", "qualityCheckNotes", "schemaDiagnostics"}.isdisjoint(
+        gate
+    )
 
 
 def test_snapshot_counts_explicit_not_run_rows() -> None:
-    row = SimpleNamespace(
+    row = GateModel(
         task_id=UUID("0ddecafb-c12f-4a5f-bc19-e8b75a43720c"),
         digest="sha256:" + "b" * 64,
-        nop_reward=None,
-        oracle_reward=None,
-        nop_exceptions=None,
-        oracle_exceptions=None,
-        gate_error=None,
-        gate_error_detail=None,
-        canary_present=False,
-        schema_valid=False,
-        quality_check_passed=False,
-        quality_check_notes=None,
-        checked_at=None,
-        passed=False,
-        outcome=GateOutcome.NOT_RUN,
     )
     assert serialize_gate_rows([row])["gateRowsNotRun"] == 1
 

@@ -39,6 +39,7 @@ from ge_api.testing import as_user
 from ge_core.config import get_settings
 from ge_core.models.review import ReviewState
 from ge_core.models.task import (
+    GateError,
     TaskProvenance,
     TaskVisibility,
     default_visibility_for_new_tasks,
@@ -591,6 +592,79 @@ async def test_imported_corpus_lands_public_without_ingest_code(
 
     response = await client.get(f"/tasks/{task.task_id}", headers=as_user(STRANGER))
     assert response.status_code == 200
+
+
+async def test_listed_task_gate_response_excludes_internal_diagnostic_text(
+    session, users, client
+) -> None:
+    task = await _task(
+        session,
+        state=ReviewState.ACCEPTED,
+        visibility=TaskVisibility.LISTED,
+    )
+    session.add(
+        ValidityGateResult(
+            task_id=task.task_id,
+            digest=task.digest,
+            gate_error=GateError.HARNESS_ERROR,
+            gate_error_detail="provider failed with sk-secret-internal",
+            quality_check_notes="private/path/reference.txt contains a credential",
+        )
+    )
+    await session.flush()
+
+    response = await client.get(f"/tasks/{task.task_id}", headers=as_user(STRANGER))
+
+    assert response.status_code == 200
+    public_gate = response.json()["validity_gate"]
+    assert public_gate["gate_error"] == "harness_error"
+    assert public_gate["outcome"] == "void"
+    assert public_gate["schema_diagnostics"] == []
+    assert {"gate_error_detail", "quality_check_notes"}.isdisjoint(public_gate)
+
+
+async def test_authorized_task_gate_returns_only_fixed_schema_diagnostics(
+    session, users, client
+) -> None:
+    task = await _task(session)
+    session.add(
+        ValidityGateResult(
+            task_id=task.task_id,
+            digest=task.digest,
+            schema_valid=False,
+            quality_check_notes=(
+                "missing required file: instruction.md; "
+                "[task] name must have a non-empty org and name; "
+                "private/path/reference.txt contains sk-secret-internal"
+            ),
+        )
+    )
+    await session.flush()
+
+    response = await client.get(f"/tasks/{task.task_id}", headers=as_user(AUTHOR))
+
+    assert response.status_code == 200
+    gate = response.json()["validity_gate"]
+    assert gate["schema_diagnostics"] == [
+        "missing_instruction",
+        "invalid_task_name",
+    ]
+    assert {"gate_error_detail", "quality_check_notes"}.isdisjoint(gate)
+
+
+def test_gate_openapi_exposes_only_structured_schema_diagnostics(api_app) -> None:
+    schemas = api_app.openapi()["components"]["schemas"]
+    gate = schemas["ValidityGateRead"]
+
+    assert {"gate_error_detail", "quality_check_notes"}.isdisjoint(gate["properties"])
+    assert gate["properties"]["schema_diagnostics"]["items"] == {
+        "$ref": "#/components/schemas/GateSchemaDiagnostic"
+    }
+    assert schemas["GateSchemaDiagnostic"]["enum"] == [
+        "missing_task_manifest",
+        "missing_instruction",
+        "invalid_task_name",
+    ]
 
 
 async def test_admin_sees_everything(session, users, client) -> None:

@@ -39,6 +39,13 @@ describe("authoritative gate corpus", () => {
     expect(gates.gateRowsNotRun).toBe(rows.filter((gate) => gate.outcome === "not_run").length);
   });
 
+  it("never publishes raw internal gate diagnostics", () => {
+    for (const gate of gates.gates) {
+      expect(gate).not.toHaveProperty("gateErrorDetail");
+      expect(gate).not.toHaveProperty("qualityCheckNotes");
+    }
+  });
+
   it("keys task versions by durable identity, never task name", () => {
     expect(taskVersionKey(ENTRY)).toBe(ENTRY.taskDigest);
     expect(taskVersionKey({ ...ENTRY, taskDigest: "sha256:" + "b".repeat(64) })).not.toBe(

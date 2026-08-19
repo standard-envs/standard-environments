@@ -1019,6 +1019,16 @@
         "title": "GateRunRequest",
         "type": "object"
       },
+      "GateSchemaDiagnostic": {
+        "description": "Safe author feedback for the fixed bundle-schema error set.",
+        "enum": [
+          "missing_task_manifest",
+          "missing_instruction",
+          "invalid_task_name"
+        ],
+        "title": "GateSchemaDiagnostic",
+        "type": "string"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -3255,7 +3265,7 @@
         "type": "object"
       },
       "ValidityGateRead": {
-        "description": "The SPEC 3.4 gate as recorded.\n\n`nop_reward` and `oracle_reward` are nullable and that nullability is\nmeaningful: NULL means the check has not run, which is different from\nhaving run and failed. A client that renders them as 0 is wrong.\n\n`outcome` exists so no client has to work that out for itself. It is the\nserver's reading of the row in SPEC 8.4b's vocabulary, and it is the field a\nUI should branch on -- a void trial produced no reward file and must not be\ndrawn as a zero (R9). The raw columns stay on the wire because a diagnostic\nview legitimately wants them; `outcome` is what a badge renders.",
+        "description": "The public, categorical view of the recorded SPEC 3.4 gate.\n\n`nop_reward` and `oracle_reward` are nullable and that nullability is\nmeaningful: NULL means the check has not run, which is different from\nhaving run and failed. A client that renders them as 0 is wrong.\n\n`outcome` exists so no client has to work that out for itself. It is the\nserver's reading of the row in SPEC 8.4b's vocabulary, and it is the field a\nUI should branch on -- a void trial produced no reward file and must not be\ndrawn as a zero (R9).\n\nFree-text ``gate_error_detail`` and ``quality_check_notes`` deliberately\nremain internal ORM columns. Runner, verifier, provider, and bundle\ndiagnostics can contain paths or credential material. Live authorized\nresponses expose only the error enum, check booleans, and\n``schema_diagnostics`` values mapped from the server's fixed ingest errors;\nthe public static snapshot deliberately omits even that authoring aid.",
         "properties": {
           "canary_present": {
             "title": "Canary Present",
@@ -3286,17 +3296,6 @@
                 "type": "null"
               }
             ]
-          },
-          "gate_error_detail": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Gate Error Detail"
           },
           "nop_exceptions": {
             "anyOf": [
@@ -3349,20 +3348,17 @@
             "title": "Passed",
             "type": "boolean"
           },
-          "quality_check_notes": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Quality Check Notes"
-          },
           "quality_check_passed": {
             "title": "Quality Check Passed",
             "type": "boolean"
+          },
+          "schema_diagnostics": {
+            "description": "Safe categories derived only from fixed bundle-schema errors. Raw quality notes are never returned.",
+            "items": {
+              "$ref": "#/components/schemas/GateSchemaDiagnostic"
+            },
+            "title": "Schema Diagnostics",
+            "type": "array"
           },
           "schema_valid": {
             "title": "Schema Valid",
@@ -3382,11 +3378,9 @@
           "nop_exceptions",
           "oracle_exceptions",
           "gate_error",
-          "gate_error_detail",
           "canary_present",
           "schema_valid",
           "quality_check_passed",
-          "quality_check_notes",
           "checked_at",
           "passed",
           "outcome"

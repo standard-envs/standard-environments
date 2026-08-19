@@ -24,6 +24,7 @@ from typing import Literal
 from uuid import UUID
 
 from pydantic import (
+    AliasChoices,
     BaseModel,
     ConfigDict,
     Field,
@@ -32,6 +33,10 @@ from pydantic import (
     model_validator,
 )
 
+from ge_api.gate_diagnostics import (
+    GateSchemaDiagnostic,
+    schema_diagnostics_from_notes,
+)
 from ge_core.models.agent_roster import AgentAvailability, ModelCatalogState
 from ge_core.models.catalog import ComponentKind, McpTransport, SecurityReviewState
 from ge_core.models.credential import (
@@ -137,7 +142,7 @@ class TaskRead(ORMModel):
 
 
 class ValidityGateRead(ORMModel):
-    """The SPEC 3.4 gate as recorded.
+    """The public, categorical view of the recorded SPEC 3.4 gate.
 
     `nop_reward` and `oracle_reward` are nullable and that nullability is
     meaningful: NULL means the check has not run, which is different from
@@ -146,8 +151,14 @@ class ValidityGateRead(ORMModel):
     `outcome` exists so no client has to work that out for itself. It is the
     server's reading of the row in SPEC 8.4b's vocabulary, and it is the field a
     UI should branch on -- a void trial produced no reward file and must not be
-    drawn as a zero (R9). The raw columns stay on the wire because a diagnostic
-    view legitimately wants them; `outcome` is what a badge renders.
+    drawn as a zero (R9).
+
+    Free-text ``gate_error_detail`` and ``quality_check_notes`` deliberately
+    remain internal ORM columns. Runner, verifier, provider, and bundle
+    diagnostics can contain paths or credential material. Live authorized
+    responses expose only the error enum, check booleans, and
+    ``schema_diagnostics`` values mapped from the server's fixed ingest errors;
+    the public static snapshot deliberately omits even that authoring aid.
     """
 
     task_id: UUID
@@ -157,14 +168,33 @@ class ValidityGateRead(ORMModel):
     nop_exceptions: int | None
     oracle_exceptions: int | None
     gate_error: GateError | None
-    gate_error_detail: str | None
     canary_present: bool
     schema_valid: bool
     quality_check_passed: bool
-    quality_check_notes: str | None
+    schema_diagnostics: list[GateSchemaDiagnostic] = Field(
+        default_factory=list,
+        validation_alias=AliasChoices("schema_diagnostics", "quality_check_notes"),
+        description=(
+            "Safe categories derived only from fixed bundle-schema errors. "
+            "Raw quality notes are never returned."
+        ),
+    )
     checked_at: datetime | None
     passed: bool
     outcome: GateOutcome
+
+    @field_validator("schema_diagnostics", mode="before")
+    @classmethod
+    def parse_schema_diagnostics(cls, value: object) -> object:
+        if not isinstance(value, str):
+            return [] if value is None else value
+        return schema_diagnostics_from_notes(value)
+
+    @model_validator(mode="after")
+    def suppress_stale_schema_diagnostics(self) -> ValidityGateRead:
+        if self.schema_valid:
+            self.schema_diagnostics = []
+        return self
 
 
 class TaskDetail(TaskRead):

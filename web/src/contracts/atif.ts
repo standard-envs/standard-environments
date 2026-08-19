@@ -219,12 +219,17 @@ export interface GateResult {
   readonly oracleReward: number | null;
   readonly nopExceptions: number | null;
   readonly oracleExceptions: number | null;
+  /**
+   * Public diagnostics are categorical by design. Internal runner/verifier
+   * messages and quality notes may contain paths or credentials, so this
+   * static-browser contract carries their enum/boolean shape and never their
+   * raw text. The live API's safe schema-diagnostic categories are authoring
+   * feedback and are deliberately not vendored into this snapshot.
+   */
   readonly canaryPresent: boolean;
   readonly schemaValid: boolean;
   readonly qualityCheckPassed: boolean;
-  readonly qualityCheckNotes: string | null;
   readonly gateError: GateError | null;
-  readonly gateErrorDetail: string | null;
   readonly checkedAt: string | null;
   readonly outcome: GateOutcome;
   readonly passed: boolean;
