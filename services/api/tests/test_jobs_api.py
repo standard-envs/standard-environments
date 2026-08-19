@@ -229,7 +229,7 @@ async def test_cancel_stops_a_running_job(
     assert job.finished_at is not None
 
 
-async def test_cancel_intent_survives_api_crash_while_signalling_runner(
+async def test_cancel_intent_is_accepted_when_runner_signal_fails(
     client, api_app, session, users, task, tmp_path
 ) -> None:
     class CrashingRunner:
@@ -253,11 +253,45 @@ async def test_cancel_intent_survives_api_crash_while_signalling_runner(
     await session.flush()
     api_app.state.services = replace(api_app.state.services, runner=CrashingRunner())
 
-    with pytest.raises(RuntimeError, match="simulated API process failure"):
-        await client.post(
-            f"/jobs/{job.job_id}/cancel", headers=as_user("dev-contributor")
-        )
+    response = await client.post(
+        f"/jobs/{job.job_id}/cancel", headers=as_user("dev-contributor")
+    )
 
+    assert response.status_code == 202, response.text
+    await session.refresh(job)
+    assert job.status is RunStatus.RUNNING
+    assert job.cancel_requested_at is not None
+
+
+async def test_cancel_intent_is_accepted_when_runtime_probe_fails(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    class UnprovableRunner:
+        async def runtime_state(self, job_id) -> RuntimeState:
+            raise OSError("simulated probe failure")
+
+        async def cancel(self, handle: RunHandle) -> RunHandle:
+            pytest.fail("an unproven runtime must not be signalled by the API")
+
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    created = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"]},
+        headers=as_user("dev-contributor"),
+    )
+    job = await session.get(JobSubmission, created.json()["job_id"])
+    assert job is not None
+    job.status = RunStatus.RUNNING
+    job.external_ref = "ticket-104-runtime"
+    job.lease_token = uuid4()
+    await session.flush()
+    api_app.state.services = replace(api_app.state.services, runner=UnprovableRunner())
+
+    response = await client.post(
+        f"/jobs/{job.job_id}/cancel", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 202, response.text
     await session.refresh(job)
     assert job.status is RunStatus.RUNNING
     assert job.cancel_requested_at is not None
@@ -311,7 +345,7 @@ async def test_cancel_records_pending_intent_before_any_runner_call(
     assert runner.discarded == [job.job_id]
 
 
-async def test_cancel_refuses_a_pending_job_with_an_unproven_runtime(
+async def test_cancel_accepts_a_pending_job_with_an_unproven_runtime(
     client, api_app, session, users, task, tmp_path
 ) -> None:
     class ActiveRunner:
@@ -338,8 +372,7 @@ async def test_cancel_refuses_a_pending_job_with_an_unproven_runtime(
         headers=as_user("dev-contributor"),
     )
 
-    assert response.status_code == 409, response.text
-    assert "runtime is still active" in response.json()["detail"]
+    assert response.status_code == 202, response.text
     job = await session.get(JobSubmission, created.json()["job_id"])
     assert job is not None
     assert job.status is RunStatus.PENDING
@@ -347,7 +380,7 @@ async def test_cancel_refuses_a_pending_job_with_an_unproven_runtime(
     assert runner.discarded == []
 
 
-async def test_cancel_refuses_a_running_job_after_its_runtime_has_stopped(
+async def test_cancel_accepts_a_running_job_after_its_runtime_has_stopped(
     client, api_app, session, users, task, tmp_path
 ) -> None:
     class InactiveRunner:
@@ -379,8 +412,7 @@ async def test_cancel_refuses_a_running_job_after_its_runtime_has_stopped(
         f"/jobs/{job.job_id}/cancel", headers=as_user("dev-contributor")
     )
 
-    assert response.status_code == 409, response.text
-    assert "runtime is no longer active" in response.json()["detail"]
+    assert response.status_code == 202, response.text
     assert runner.cancelled == []
     assert job.status is RunStatus.RUNNING
     assert job.cancel_requested_at is not None

@@ -192,6 +192,7 @@ async def expiring_leases(
         sa.select(JobSubmission)
         .where(
             JobSubmission.status == RunStatus.RUNNING,
+            JobSubmission.cancel_requested_at.is_(None),
             JobSubmission.lease_expires_at.is_not(None),
             JobSubmission.lease_expires_at < now,
         )
@@ -247,6 +248,7 @@ async def claim_cancellation(
     session: AsyncSession,
     *,
     kinds: list[str] | None = None,
+    exclude_job_ids: set[UUID] | None = None,
     lease_seconds: int = 300,
 ) -> JobSubmission | None:
     """Lease one durable cancellation request for worker-owned cleanup.
@@ -263,6 +265,7 @@ async def claim_cancellation(
             sa.and_(
                 JobSubmission.status == RunStatus.RUNNING,
                 sa.or_(
+                    JobSubmission.external_ref.is_(None),
                     JobSubmission.lease_token.is_(None),
                     JobSubmission.lease_expires_at.is_(None),
                     JobSubmission.lease_expires_at < now,
@@ -272,6 +275,8 @@ async def claim_cancellation(
     ]
     if kinds:
         conditions.append(JobSubmission.kind.in_(kinds))
+    if exclude_job_ids:
+        conditions.append(JobSubmission.job_id.not_in(exclude_job_ids))
     job = await session.scalar(
         sa.select(JobSubmission)
         .where(sa.and_(*conditions))

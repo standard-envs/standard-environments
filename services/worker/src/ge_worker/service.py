@@ -746,6 +746,26 @@ class JobService:
         """
         touched = 0
         async with self._sessionmaker() as session:
+            # Cancellation is its own queue lane and takes precedence over
+            # ordinary lease recovery. In particular, an UNKNOWN pre-handle
+            # runtime must not be heartbeated out of cancellation eligibility.
+            # A defensive lease keeps other workers out during this attempt;
+            # no-handle requests remain eligible on the next tick so UNKNOWN
+            # can eventually become INACTIVE without ever being relaunched.
+            attempted_cancellations: set[UUID] = set()
+            for _ in range(100):
+                cancellation = await store.claim_cancellation(
+                    session,
+                    kinds=self._settings.kinds,
+                    exclude_job_ids=attempted_cancellations,
+                    lease_seconds=self._settings.lease_seconds,
+                )
+                if cancellation is None:
+                    break
+                attempted_cancellations.add(cancellation.job_id)
+                await self._finish_cancellation(session, cancellation)
+                touched += 1
+
             # Discard before reclaiming: `reclaim_expired` marks an exhausted
             # job FAILED, which is terminal and nothing else cleans up after.
             # A worker killed after launch would otherwise leave a live OAuth
@@ -766,20 +786,6 @@ class JobService:
                     )
                     touched += 1
             touched += await store.reclaim_expired(session)
-
-            # Cancellation is queue work too, but it never consumes a launch
-            # attempt. Claim abandoned/pending requests before considering new
-            # spend; live RUNNING rows are handled by ``poll`` below.
-            for _ in range(100):
-                cancellation = await store.claim_cancellation(
-                    session,
-                    kinds=self._settings.kinds,
-                    lease_seconds=self._settings.lease_seconds,
-                )
-                if cancellation is None:
-                    break
-                await self._finish_cancellation(session, cancellation)
-                touched += 1
 
             reservations: list[JobSubmission] = []
             if await self._runner_ready():

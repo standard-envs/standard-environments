@@ -817,6 +817,46 @@ async def test_cancel_intent_recovers_a_crash_before_handle_persistence(
     assert runner.discarded == [job.job_id]
 
 
+async def test_unknown_cancelled_reservation_remains_retryable_until_inactive(
+    session, users, worker_settings
+) -> None:
+    """Unknown is fail-closed, but cannot starve the cancellation lane."""
+
+    class EventuallyInactiveRunner(FakeRunner):
+        def __init__(self) -> None:
+            super().__init__()
+            self.probes = 0
+
+        async def runtime_state(self, job_id: UUID) -> RuntimeState:
+            self.probes += 1
+            return RuntimeState.UNKNOWN if self.probes == 1 else RuntimeState.INACTIVE
+
+    runner = EventuallyInactiveRunner()
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await store.claim(session, lease_seconds=worker_settings.lease_seconds)
+    assert job is not None
+    attempts = job.attempts
+    job.cancel_requested_at = datetime.now(UTC)
+    job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    await session.flush()
+
+    await service.tick()
+    await session.refresh(job)
+    assert job.status is RunStatus.RUNNING
+    assert job.lease_expires_at > datetime.now(UTC)
+    assert runner.discarded == []
+
+    # The dedicated cancellation lane sees no-handle requests on every tick,
+    # even while its defensive lease is still live.
+    await service.tick()
+    await session.refresh(job)
+    assert job.status is RunStatus.CANCELLED
+    assert job.attempts == attempts
+    assert runner.submissions == []
+    assert runner.discarded == [job.job_id]
+
+
 @pytest.mark.parametrize("runtime_state", ["active", "unknown"])
 async def test_expired_lease_does_not_relaunch_a_residual_runtime(
     session, users, worker_settings, runtime_state

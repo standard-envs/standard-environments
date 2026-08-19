@@ -76,10 +76,6 @@ class JobSubmissionRefused(RuntimeError):
     """
 
 
-class JobCancellationRefused(RuntimeError):
-    """Cancellation cannot yet be aimed at a durable external runtime."""
-
-
 def estimate_task_job_usd(
     *,
     agents: list[str],
@@ -119,49 +115,36 @@ async def request_job_cancellation(
     # reclaim it into ordinary launchable work.
     job.cancel_requested_at = job.cancel_requested_at or datetime.now(UTC)
     await session.commit()
+    # From this point the request is accepted and irreversible. Runner IO is a
+    # latency optimization only: any refusal or transient failure is logged and
+    # left for the worker's dedicated cancellation lane. Returning 409 here
+    # would falsely tell the caller that no state changed.
     if job.status is RunStatus.PENDING:
-        runtime_state = await _cancellable_runtime_state(job, runner=runner)
-        if runtime_state is RuntimeState.ACTIVE:
-            raise JobCancellationRefused(
-                "job runtime is still active; wait for the worker to recover it "
-                "before retrying cancellation"
-            )
-        if runtime_state is RuntimeState.UNKNOWN:
-            raise JobCancellationRefused(
-                "job runtime identity cannot be verified; cancellation refused"
-            )
         return
     if job.external_ref is None:
-        # The worker has reserved capacity but has not yet published a handle.
-        # Pretending this is cancelled races a launch that cannot be addressed.
-        raise JobCancellationRefused(
-            "job is being launched and has no external reference yet; "
-            "retry cancellation"
-        )
+        return
 
-    runtime_state = await _cancellable_runtime_state(job, runner=runner)
-    if runtime_state is RuntimeState.INACTIVE:
-        raise JobCancellationRefused(
-            "job runtime is no longer active; wait for the worker to record "
-            "its terminal state"
+    try:
+        runtime_state = await _cancellable_runtime_state(job, runner=runner)
+        if runtime_state in (RuntimeState.INACTIVE, RuntimeState.UNKNOWN):
+            return
+        cancelled = await runner.cancel(
+            RunHandle(
+                job_id=job.job_id,
+                status=RunStatus.RUNNING,
+                external_ref=job.external_ref,
+                output_dir=Path(job.output_dir) if job.output_dir else None,
+                started_at=job.started_at,
+            )
         )
-    if runtime_state is RuntimeState.UNKNOWN:
-        raise JobCancellationRefused(
-            "job runtime identity cannot be verified; cancellation refused"
-        )
-
-    cancelled = await runner.cancel(
-        RunHandle(
-            job_id=job.job_id,
-            status=RunStatus.RUNNING,
-            external_ref=job.external_ref,
-            output_dir=Path(job.output_dir) if job.output_dir else None,
-            started_at=job.started_at,
-        )
-    )
-    if cancelled.status is not RunStatus.CANCELLED:
-        raise JobCancellationRefused(
-            "runner did not confirm cancellation; the job remains active"
+        if cancelled.status is not RunStatus.CANCELLED:
+            logger.warning(
+                "runner did not confirm cancellation for %s; worker will retry",
+                job.job_id,
+            )
+    except Exception:  # noqa: BLE001 -- durable worker retry owns completion
+        logger.warning(
+            "could not signal cancellation for %s; worker will retry", job.job_id
         )
 
 
@@ -180,15 +163,11 @@ async def _cancellable_runtime_state(
         return None
     try:
         state = await probe(job.job_id)
-    except Exception as exc:  # noqa: BLE001 -- an unprovable runtime is unsafe
+    except Exception:  # noqa: BLE001 -- an unprovable runtime is unsafe
         logger.warning("could not prove runtime state for %s", job.job_id)
-        raise JobCancellationRefused(
-            "job runtime identity cannot be verified; cancellation refused"
-        ) from exc
+        return RuntimeState.UNKNOWN
     if state not in (RuntimeState.ACTIVE, RuntimeState.INACTIVE, RuntimeState.UNKNOWN):
-        raise JobCancellationRefused(
-            "job runtime identity cannot be verified; cancellation refused"
-        )
+        return RuntimeState.UNKNOWN
     return state
 
 
