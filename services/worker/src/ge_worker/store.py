@@ -254,18 +254,24 @@ async def claim_cancellation(
 ) -> JobSubmission | None:
     """Lease one durable cancellation request for worker-owned cleanup.
 
-    Pending requests have never spent. Running requests are eligible here only
-    when their prior worker's lease is absent or expired; a live worker sees
-    the same intent through ``adopt_running`` and handles it in ``poll``.
+    Pending requests have never spent. A running request with a durable handle
+    enters this lane even while its old lease is live: the row lock is the
+    exclusive boundary before runner IO. A live no-handle reservation stays
+    with its launcher, which re-checks cancellation immediately after submit.
     """
     now = datetime.now(UTC)
     conditions = [
         JobSubmission.cancel_requested_at.is_not(None),
         sa.or_(
+            JobSubmission.cancellation_started_at.is_(None),
+            JobSubmission.available_at <= now,
+        ),
+        sa.or_(
             JobSubmission.status == RunStatus.PENDING,
             sa.and_(
                 JobSubmission.status == RunStatus.RUNNING,
                 sa.or_(
+                    JobSubmission.external_ref.is_not(None),
                     JobSubmission.cancellation_started_at.is_not(None),
                     JobSubmission.lease_token.is_(None),
                     JobSubmission.lease_expires_at.is_(None),
@@ -281,7 +287,10 @@ async def claim_cancellation(
     job = await session.scalar(
         sa.select(JobSubmission)
         .where(sa.and_(*conditions))
-        .order_by(JobSubmission.cancel_requested_at.asc())
+        .order_by(
+            JobSubmission.available_at.asc(),
+            JobSubmission.cancel_requested_at.asc(),
+        )
         .limit(1)
         .with_for_update(skip_locked=True)
     )
@@ -382,10 +391,11 @@ async def adopt_running(
     conditions = [
         JobSubmission.status == RunStatus.RUNNING,
         JobSubmission.external_ref.is_not(None),
-        # Once the dedicated lane starts cancellation it exclusively owns the
-        # row. A second worker may SKIP LOCKED there and otherwise observe the
-        # old committed version here, issuing a concurrent runner.cancel.
-        JobSubmission.cancellation_started_at.is_(None),
+        # Every requested cancellation belongs exclusively to the dedicated
+        # lane before external IO. A second worker may SKIP LOCKED there and
+        # otherwise observe the old committed version here, issuing a
+        # concurrent runner.cancel even before cancellation_started_at commits.
+        JobSubmission.cancel_requested_at.is_(None),
     ]
     if kinds:
         conditions.append(JobSubmission.kind.in_(kinds))

@@ -15,7 +15,7 @@ predictable rather than accidental.
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, status
@@ -24,6 +24,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
+from starlette.responses import Response
 
 from ge_api.db.session import dispose_engine, get_sessionmaker
 from ge_api.deps import build_bundle_storage
@@ -125,6 +126,24 @@ async def _validation_error_without_echo(
     )
 
 
+async def _private_job_read_cache_boundary(
+    request: Request,
+    call_next: Callable[[Request], Awaitable[Response]],
+) -> Response:
+    """Keep principal-scoped job reads out of shared and inter-user caches."""
+    response = await call_next(request)
+    if request.method == "GET" and request.url.path.startswith("/jobs/"):
+        response.headers["Cache-Control"] = "private, no-store"
+        vary = {
+            item.strip()
+            for item in response.headers.get("Vary", "").split(",")
+            if item.strip()
+        }
+        vary.add("X-Dev-User")
+        response.headers["Vary"] = ", ".join(sorted(vary, key=str.casefold))
+    return response
+
+
 def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     settings = api_settings or get_api_settings()
     app = FastAPI(
@@ -147,6 +166,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    app.middleware("http")(_private_job_read_cache_boundary)
 
     # Registered before the routers so nothing can 422 with an echoed body.
     app.add_exception_handler(RequestValidationError, _validation_error_without_echo)

@@ -10,11 +10,16 @@ identity before ``exec``, and keeps the same pid/pgid across that exec.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import fcntl
 import json
 import os
 import stat
 import subprocess
 import sys
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from uuid import UUID
@@ -30,6 +35,16 @@ class RuntimeRecord:
     pid: int
     pgid: int
     start_identity: str
+
+
+@dataclass(frozen=True, slots=True)
+class LaunchIntent:
+    """A nonce-fenced handoff between launcher, supervisor, and runtime."""
+
+    run_id: str
+    owner_pid: int
+    owner_start_identity: str
+    created_at: float
 
 
 def process_start_identity(pid: int) -> str | None:
@@ -105,19 +120,143 @@ def _write_payload(path: Path, payload: dict[str, object], run_id: str) -> None:
             os.close(fd)
 
 
-def write_launch_intent(path: Path, run_id: str) -> None:
-    """Publish the pre-Popen boundary that makes an interrupted launch unknown."""
+@contextmanager
+def _launch_lock(path: Path) -> Iterator[None]:
+    """Serialize nonce claims and stale retirement across worker processes."""
+    lock_path = path.with_name(f".{path.name}.launch.lock")
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(lock_path, flags, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        with contextlib.suppress(OSError):
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+
+
+def _read_launch_intent(path: Path) -> LaunchIntent:
+    if path.is_symlink():
+        raise ValueError("launch intent is a symlink")
+    mode = stat.S_IMODE(path.stat().st_mode)
+    if mode != 0o600:
+        raise ValueError("launch intent is not owner-only")
+    value = json.loads(path.read_text())
+    if not isinstance(value, dict) or set(value) != {
+        "run_id",
+        "status",
+        "owner_pid",
+        "owner_start_identity",
+        "created_at",
+    }:
+        raise ValueError("launch intent has an invalid shape")
+    run_id = value["run_id"]
+    owner_pid = value["owner_pid"]
+    owner_start_identity = value["owner_start_identity"]
+    created_at = value["created_at"]
+    if not isinstance(run_id, str) or value["status"] != "launching":
+        raise ValueError("launch intent identity is invalid")
+    UUID(run_id)
+    if isinstance(owner_pid, bool) or not isinstance(owner_pid, int) or owner_pid <= 0:
+        raise ValueError("launch owner pid is invalid")
+    if not isinstance(owner_start_identity, str) or not owner_start_identity.strip():
+        raise ValueError("launch owner identity is invalid")
+    if isinstance(created_at, bool) or not isinstance(created_at, (int, float)):
+        raise ValueError("launch timestamp is invalid")
+    return LaunchIntent(
+        run_id=run_id,
+        owner_pid=owner_pid,
+        owner_start_identity=owner_start_identity,
+        created_at=float(created_at),
+    )
+
+
+def _current_launch_intent(run_id: str) -> LaunchIntent:
     canonical_run_id = str(UUID(run_id))
+    pid = os.getpid()
+    identity = process_start_identity(pid)
+    if identity is None:
+        raise RuntimeError("could not capture launch owner process identity")
+    return LaunchIntent(
+        run_id=canonical_run_id,
+        owner_pid=pid,
+        owner_start_identity=identity,
+        created_at=time.time(),
+    )
+
+
+def _publish_launch_intent(path: Path, intent: LaunchIntent) -> None:
     _write_payload(
         path,
-        {"run_id": canonical_run_id, "status": "launching"},
-        canonical_run_id,
+        asdict(intent) | {"status": "launching"},
+        intent.run_id,
     )
+
+
+def _unlink_durable(path: Path) -> None:
+    path.unlink(missing_ok=True)
+    directory_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    directory_fd = os.open(path.parent, directory_flags)
+    try:
+        os.fsync(directory_fd)
+    finally:
+        os.close(directory_fd)
+
+
+def write_launch_intent(path: Path, run_id: str) -> None:
+    """Publish an owner-bound, pre-Popen boundary for an interrupted launch."""
+    intent = _current_launch_intent(run_id)
+    with _launch_lock(path):
+        _publish_launch_intent(path, intent)
+
+
+def claim_launch_intent(path: Path, run_id: str) -> bool:
+    """Advance one exact launch nonce, or refuse a retired/stale supervisor."""
+    canonical_run_id = str(UUID(run_id))
+    with _launch_lock(path):
+        try:
+            current = _read_launch_intent(path)
+        except (OSError, UnicodeError, ValueError):
+            return False
+        if current.run_id != canonical_run_id:
+            return False
+        _publish_launch_intent(path, _current_launch_intent(canonical_run_id))
+        return True
+
+
+def abandon_launch_intent(path: Path, run_id: str) -> bool:
+    """Retire only a nonce still owned by this process after spawn failure."""
+    canonical_run_id = str(UUID(run_id))
+    return abandon_owned_launch_intent(path, run_id=canonical_run_id)
+
+
+def abandon_owned_launch_intent(path: Path, *, run_id: str | None = None) -> bool:
+    """Retire launch state only when this exact process still owns it."""
+    owner_pid = os.getpid()
+    owner_identity = process_start_identity(owner_pid)
+    with _launch_lock(path):
+        try:
+            current = _read_launch_intent(path)
+        except (OSError, UnicodeError, ValueError):
+            return False
+        if (
+            (run_id is not None and current.run_id != run_id)
+            or current.owner_pid != owner_pid
+            or current.owner_start_identity != owner_identity
+        ):
+            return False
+        _unlink_durable(path)
+        return True
 
 
 def _write_record(path: Path, record: RuntimeRecord) -> None:
     """Atomically replace launch intent with the durable runtime identity."""
-    _write_payload(path, asdict(record), record.run_id)
+    with _launch_lock(path):
+        intent = _read_launch_intent(path)
+        if intent.run_id != record.run_id:
+            raise RuntimeError("runtime launch nonce was retired or replaced")
+        _write_payload(path, asdict(record), record.run_id)
 
 
 def read_runtime_record(path: Path) -> RuntimeRecord:
@@ -161,14 +300,35 @@ def read_runtime_record(path: Path) -> RuntimeRecord:
     )
 
 
-def runtime_state(path: Path) -> RuntimeState:
+def runtime_state(
+    path: Path, *, launch_intent_timeout_seconds: float = 30.0
+) -> RuntimeState:
     """Prove the recorded group active/inactive, or fail closed as unknown."""
+    if any(path.parent.glob(f".{path.name}.*.tmp")):
+        # An interrupted atomic replacement may belong to a child that had
+        # already crossed a launch boundary. It is never evidence of shutdown,
+        # even when the previously published intent has aged out.
+        return RuntimeState.UNKNOWN
     if not path.exists() and not path.is_symlink():
         return RuntimeState.INACTIVE
     try:
         record = read_runtime_record(path)
     except (OSError, UnicodeError, ValueError):
-        return RuntimeState.UNKNOWN
+        with _launch_lock(path):
+            try:
+                intent = _read_launch_intent(path)
+            except (OSError, UnicodeError, ValueError):
+                return RuntimeState.UNKNOWN
+            current_identity = process_start_identity(intent.owner_pid)
+            if current_identity == intent.owner_start_identity:
+                return RuntimeState.UNKNOWN
+            if time.time() - intent.created_at < launch_intent_timeout_seconds:
+                return RuntimeState.UNKNOWN
+            # Claimants take the same lock and must still find this exact nonce.
+            # Removing it before reporting INACTIVE makes a delayed old stage
+            # exit rather than launching beside the retry.
+            _unlink_durable(path)
+            return RuntimeState.INACTIVE
 
     try:
         os.killpg(record.pgid, 0)

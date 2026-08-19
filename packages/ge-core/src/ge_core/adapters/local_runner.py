@@ -45,7 +45,13 @@ from uuid import UUID, uuid4
 import yaml
 
 from ge_core.credential_channel import RoleCredentialChannel
-from ge_core.harbor_runtime import read_runtime_record, signal_runtime
+from ge_core.harbor_runtime import (
+    abandon_launch_intent,
+    abandon_owned_launch_intent,
+    read_runtime_record,
+    signal_runtime,
+    write_launch_intent,
+)
 from ge_core.harbor_runtime import runtime_state as probe_runtime_state
 from ge_core.models.job_env import refused_job_env_selector_names
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
@@ -83,6 +89,7 @@ class LocalHarborRunner:
         harbor_bin: str = "harbor",
         environment: str = "docker",
         n_concurrent_trials: int | None = None,
+        launch_intent_timeout_seconds: float = 30.0,
     ) -> None:
         self._work_dir = Path(work_dir)
         self._work_dir.mkdir(parents=True, exist_ok=True)
@@ -96,6 +103,7 @@ class LocalHarborRunner:
         self._runtime_lock = threading.Lock()
         self._environment = environment
         self._n_concurrent_trials = n_concurrent_trials
+        self._launch_intent_timeout_seconds = launch_intent_timeout_seconds
 
     def _runtime(self) -> tuple[str, dict[str, str]]:
         """Resolve and freeze the trusted Harbor bootstrap exactly once."""
@@ -151,7 +159,33 @@ class LocalHarborRunner:
             # valid record proves that group gone, a still-unreaped supervisor
             # must not hold the job RUNNING; `_status_sync` separately waits
             # for its durable exit marker or live pid below.
-            return probe_runtime_state(runtime_path)
+            state = probe_runtime_state(
+                runtime_path,
+                launch_intent_timeout_seconds=self._launch_intent_timeout_seconds,
+            )
+            if state is RuntimeState.UNKNOWN:
+                # A test-double or supervisor that died before claiming the
+                # nonce can leave launcher-owned intent beside a durable dead
+                # supervisor handle. Only the exact owner process may retire
+                # that state immediately; every restart uses bounded expiry.
+                handle = self.read_handle(job_id)
+                if (
+                    handle is not None
+                    and handle.status is RunStatus.RUNNING
+                    and handle.external_ref is not None
+                ):
+                    try:
+                        supervisor_alive = _pid_alive(int(handle.external_ref))
+                    except ValueError:
+                        supervisor_alive = True
+                    staged_runtime = any(job_dir.glob(f".{_RUNTIME_STATE_FILE}.*.tmp"))
+                    if (
+                        not supervisor_alive
+                        and not staged_runtime
+                        and abandon_owned_launch_intent(runtime_path)
+                    ):
+                        return RuntimeState.INACTIVE
+            return state
         elif any(job_dir.glob(f".{_RUNTIME_STATE_FILE}.*.tmp")):
             # A killed write-before-exec wrapper may leave only its staged
             # record. It never reached Harbor if publication did not complete,
@@ -525,7 +559,13 @@ class LocalHarborRunner:
         # why the prompt, not the error, was the only gate here, and why
         # finding 10 in ticket 015 asks for an allowlist rather than a prompt.
         process: subprocess.Popen[bytes] | None = None
+        run_id = str(uuid4())
         try:
+            # Publish before Popen. A SIGKILL between spawn and handle.json can
+            # otherwise leave a delayed supervisor with no durable trace and
+            # let lease recovery launch a second paid run. Each later stage
+            # must claim this exact nonce before it can spawn its child.
+            write_launch_intent(runtime_state_path, run_id)
             command = [
                 sys.executable,
                 "-m",
@@ -539,7 +579,7 @@ class LocalHarborRunner:
                 "--runtime-state",
                 str(runtime_state_path),
                 "--runtime-id",
-                str(uuid4()),
+                run_id,
                 "--log",
                 _LOG_FILE,
                 "--exit-code",
@@ -585,6 +625,10 @@ class LocalHarborRunner:
                 # supervisor at its deadline; that can orphan Harbor's group
                 # immediately before the supervisor performs its final KILL.
                 process.wait()
+            # Only the launcher-owned pre-spawn state is safe to abandon here.
+            # If the supervisor claimed it, a separately-sessioned runtime may
+            # already exist and stale resolution must fence it instead.
+            abandon_launch_intent(runtime_state_path, run_id)
             try:
                 self.discard_secrets(spec.job_id)
             except Exception:  # noqa: BLE001 -- preserve the launch root cause

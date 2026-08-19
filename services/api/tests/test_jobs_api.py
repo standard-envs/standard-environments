@@ -207,6 +207,31 @@ async def test_job_status_includes_trial_ids_after_ingest(
     assert response.json()["trial_ids"] == [str(trial_id)]
 
 
+async def test_job_reads_are_never_shared_across_dev_principals(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """Owner data, hidden 404s, and auth failures share a private cache policy."""
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    created = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"]},
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 202, created.text
+    path = f"/jobs/{created.json()['job_id']}"
+
+    responses = [
+        await client.get(path, headers=as_user("dev-contributor")),
+        await client.get(path, headers=as_user("dev-reviewer")),
+        await client.get(path, headers={"Authorization": "Bearer invalid"}),
+    ]
+
+    assert [response.status_code for response in responses] == [200, 404, 401]
+    for response in responses:
+        assert response.headers["cache-control"] == "private, no-store"
+        assert "X-Dev-User" in response.headers["vary"].split(", ")
+
+
 async def test_cancel_stops_a_running_job(
     client, api_app, session, users, task, tmp_path
 ) -> None:

@@ -28,7 +28,11 @@ from uuid import UUID, uuid4
 import pytest
 import yaml
 
-from ge_core.adapters.local_runner import LocalHarborRunner, UnsafeJobEnvironment
+from ge_core.adapters.local_runner import (
+    LocalHarborRunner,
+    UnsafeJobEnvironment,
+    UnsafeRuntimeState,
+)
 from ge_core.credential_channel import RoleCredentialChannel
 from ge_core.harbor_runtime import runtime_state as probe_runtime_state
 from ge_core.models.credential import (
@@ -483,7 +487,7 @@ async def test_dead_prelaunch_supervisor_without_runtime_state_is_failed_and_ret
     assert "OPENAI_API_KEY" in encoded_channel["unset"]
     assert all(value for value in encoded_channel["env"].values())
 
-    with pytest.raises(RuntimeError, match="already has a live Harbor supervisor"):
+    with pytest.raises(RuntimeError, match="runtime identity is unknown"):
         await runner.submit(spec)
     assert channel.exists()
 
@@ -642,6 +646,110 @@ async def test_killed_supervisor_cannot_race_delayed_runtime_publication(
         if wrapper_pid is not None:
             with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.killpg(wrapper_pid, signal.SIGKILL)
+
+
+async def test_killed_launcher_cannot_relaunch_a_delayed_supervisor(
+    tmp_path: Path,
+) -> None:
+    """A pre-spawn nonce fences a supervisor delayed beyond launcher death."""
+    work_dir = tmp_path / "work"
+    harbor_marker = tmp_path / "harbor-runs"
+    harbor = _write_success_harbor(tmp_path / "harbor", marker=harbor_marker)
+    supervisor_ready = tmp_path / "supervisor.ready"
+    release_supervisor = tmp_path / "supervisor.release"
+    stale_supervisor_launched = tmp_path / "stale-supervisor.launched"
+    stale_supervisor_refused = tmp_path / "stale-supervisor.refused"
+    spec = _spec()
+
+    delayed_supervisor = textwrap.dedent(
+        f"""\
+        import os
+        import pathlib
+        import time
+
+        runtime_path = pathlib.Path({{runtime_path!r}})
+        run_id = {{run_id!r}}
+        pathlib.Path({str(supervisor_ready)!r}).write_text(str(os.getpid()))
+        while not pathlib.Path({str(release_supervisor)!r}).exists():
+            time.sleep(0.01)
+        from ge_core.harbor_runtime import claim_launch_intent
+        if claim_launch_intent(runtime_path, run_id):
+            pathlib.Path({str(stale_supervisor_launched)!r}).write_text("launched")
+        else:
+            pathlib.Path({str(stale_supervisor_refused)!r}).write_text("refused")
+        """
+    )
+    launcher = textwrap.dedent(
+        f"""\
+        import os
+        import signal
+        import subprocess
+        import sys
+        from ge_core.adapters import local_runner as local_runner_module
+        from ge_core.adapters.local_runner import LocalHarborRunner
+        from ge_core.ports.runner import JobSpec
+
+        real_popen = subprocess.Popen
+        template = {delayed_supervisor!r}
+
+        def delay_supervisor(command, *args, **kwargs):
+            runtime_path = command[command.index("--runtime-state") + 1]
+            run_id = command[command.index("--runtime-id") + 1]
+            code = template.format(runtime_path=runtime_path, run_id=run_id)
+            return real_popen([sys.executable, "-c", code], *args, **kwargs)
+
+        local_runner_module.subprocess.Popen = delay_supervisor
+        runner = LocalHarborRunner({str(work_dir)!r}, harbor_bin={str(harbor)!r})
+        runner._write_handle = lambda handle: os.kill(os.getpid(), signal.SIGKILL)
+        runner._submit_sync(JobSpec.model_validate_json({spec.model_dump_json()!r}))
+        """
+    )
+    launcher_process = subprocess.Popen([sys.executable, "-c", launcher])
+    stale_pid: int | None = None
+    try:
+        assert launcher_process.wait(timeout=5) == -signal.SIGKILL
+        deadline = asyncio.get_running_loop().time() + 5
+        while not supervisor_ready.exists():
+            if asyncio.get_running_loop().time() >= deadline:
+                raise AssertionError("delayed supervisor did not start")
+            await asyncio.sleep(0.01)
+        stale_pid = int(supervisor_ready.read_text())
+
+        restarted = LocalHarborRunner(work_dir, harbor_bin=str(harbor))
+        assert await restarted.runtime_state(spec.job_id) is RuntimeState.UNKNOWN
+        with pytest.raises(UnsafeRuntimeState, match="runtime identity is unknown"):
+            restarted._prepare_runtime_for_submit(spec.job_id)
+
+        expiring = LocalHarborRunner(
+            work_dir,
+            harbor_bin=str(harbor),
+            launch_intent_timeout_seconds=0.1,
+        )
+        await asyncio.sleep(0.15)
+        assert await expiring.runtime_state(spec.job_id) is RuntimeState.INACTIVE
+
+        release_supervisor.write_text("release")
+        deadline = asyncio.get_running_loop().time() + 5
+        while not stale_supervisor_refused.exists():
+            if stale_supervisor_launched.exists():
+                raise AssertionError("stale supervisor crossed the retired nonce")
+            if asyncio.get_running_loop().time() >= deadline:
+                raise AssertionError("stale supervisor did not resolve")
+            await asyncio.sleep(0.01)
+
+        terminal = await _await_terminal(expiring, await expiring.submit(spec))
+        assert terminal.status is RunStatus.SUCCEEDED
+        assert harbor_marker.read_text() == "x"
+    finally:
+        release_supervisor.write_text("release")
+        if launcher_process.poll() is None:
+            launcher_process.kill()
+            launcher_process.wait()
+        if stale_pid is None and supervisor_ready.exists():
+            stale_pid = int(supervisor_ready.read_text())
+        if stale_pid is not None and _pid_alive_for_test(stale_pid):
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.kill(stale_pid, signal.SIGKILL)
 
 
 async def test_pre_runtime_launch_failure_with_exit_code_reaches_failed(
@@ -1496,6 +1604,7 @@ def test_supervisor_publishes_launch_intent_before_wrapper_popen(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from ge_core.harbor_process import main
+    from ge_core.harbor_runtime import write_launch_intent
 
     config = tmp_path / "job.yaml"
     config.write_text(yaml.safe_dump({"agents": [{"name": "nop"}]}))
@@ -1506,6 +1615,7 @@ def test_supervisor_publishes_launch_intent_before_wrapper_popen(
     run_id = str(uuid4())
     state_at_popen: list[RuntimeState] = []
     real_popen = subprocess.Popen
+    write_launch_intent(runtime_state, run_id)
 
     def observe_popen(*args: object, **kwargs: object) -> subprocess.Popen[bytes]:
         state_at_popen.append(probe_runtime_state(runtime_state))

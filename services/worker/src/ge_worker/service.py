@@ -32,6 +32,7 @@ import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -906,7 +907,15 @@ class JobService:
                 if cancellation is None:
                     break
                 attempted_cancellations.add(cancellation.job_id)
-                await self._finish_cancellation(session, cancellation)
+                outcome = await self._finish_cancellation(session, cancellation)
+                if outcome.status is RunStatus.RUNNING:
+                    # A finite lane must not let the oldest UNKNOWN runtime
+                    # consume every tick forever. The durable schedule gives
+                    # later requests a turn without permitting a concurrent
+                    # takeover or reopening launch spend.
+                    cancellation.available_at = datetime.now(UTC) + timedelta(
+                        seconds=self._settings.retry_backoff_seconds
+                    )
                 touched += 1
 
             # Discard before reclaiming: `reclaim_expired` marks an exhausted

@@ -765,7 +765,7 @@ async def test_cancellation_lane_excludes_concurrent_adoption(engine) -> None:
                 lease_token=uuid4(),
                 lease_expires_at=now + timedelta(minutes=5),
                 cancel_requested_at=now,
-                cancellation_started_at=now,
+                cancellation_started_at=None,
             )
         )
         await setup.commit()
@@ -981,8 +981,10 @@ async def test_unknown_cancelled_reservation_remains_retryable_until_inactive(
     assert job.lease_expires_at > datetime.now(UTC)
     assert runner.discarded == []
 
-    # The dedicated cancellation lane sees no-handle requests on every tick,
-    # even while its defensive lease is still live.
+    # Once the durable retry delay expires, the dedicated lane sees the
+    # no-handle request even while its defensive lease is still live.
+    job.available_at = datetime.now(UTC) - timedelta(seconds=1)
+    await session.flush()
     await service.tick()
     await session.refresh(job)
     assert job.status is RunStatus.CANCELLED
@@ -1336,6 +1338,63 @@ async def test_tick_bounds_cancellation_work(session, users, worker_settings) ->
     assert sum(job.status is RunStatus.CANCELLED for job in jobs) == 2
     assert sum(job.status is RunStatus.RUNNING for job in jobs) == 3
     assert len(runner.cancellations) == 2
+
+
+async def test_deferred_cancellations_do_not_starve_later_active_request(
+    session, users, worker_settings
+) -> None:
+    """Unknown runtimes back off so the finite lane reaches newer work."""
+
+    class MixedRuntimeRunner(FakeRunner):
+        def __init__(self) -> None:
+            super().__init__()
+            self.unknown: set[UUID] = set()
+            self.collect_error = FileNotFoundError("cancelled run wrote no aggregate")
+
+        async def runtime_state(self, job_id: UUID) -> RuntimeState:
+            return (
+                RuntimeState.UNKNOWN if job_id in self.unknown else RuntimeState.ACTIVE
+            )
+
+    runner = MixedRuntimeRunner()
+    settings = worker_settings.model_copy(
+        update={"max_cancellations_per_tick": 2, "retry_backoff_seconds": 60}
+    )
+    service = make_service(session, runner, settings)
+    jobs: list[JobSubmission] = []
+    for index in range(3):
+        await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+        job = await service.claim_and_launch(session)
+        assert job is not None
+        job.cancel_requested_at = datetime.now(UTC) + timedelta(microseconds=index)
+        jobs.append(job)
+    runner.unknown.update(job.job_id for job in jobs[:2])
+    await session.flush()
+
+    await service.tick()
+    assert runner.cancellations == []
+
+    await service.tick()
+
+    assert runner.cancellations == [jobs[2].job_id]
+    assert jobs[2].status is RunStatus.CANCELLED
+
+
+async def test_new_pending_cancellation_bypasses_queue_retry_delay(
+    session, users, worker_settings
+) -> None:
+    """Backoff schedules retries, never a first request that has spent nothing."""
+    runner = FakeRunner()
+    service = make_service(session, runner, worker_settings)
+    job = await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job.available_at = datetime.now(UTC) + timedelta(hours=1)
+    job.cancel_requested_at = datetime.now(UTC)
+    await session.flush()
+
+    await service.tick()
+
+    assert job.status is RunStatus.CANCELLED
+    assert runner.submissions == []
 
 
 @pytest.mark.parametrize("runtime_state", ["active", "unknown"])
