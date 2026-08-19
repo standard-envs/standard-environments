@@ -29,6 +29,7 @@ import yaml
 
 from ge_core.adapters.local_runner import LocalHarborRunner, UnsafeJobEnvironment
 from ge_core.credential_channel import RoleCredentialChannel
+from ge_core.harbor_runtime import runtime_state as probe_runtime_state
 from ge_core.models.credential import (
     PROVIDER_ENV_SURFACE,
     CredentialKind,
@@ -36,7 +37,7 @@ from ge_core.models.credential import (
     env_for,
 )
 from ge_core.models.market import CredentialSource
-from ge_core.ports.runner import JobRunner, JobSpec, RunStatus
+from ge_core.ports.runner import JobRunner, JobSpec, RunStatus, RuntimeState
 
 _PRIVATE_KEY_BODY = "g" * 40
 _PRIVATE_KEY = (
@@ -437,16 +438,10 @@ async def test_failed_handle_handoff_waits_for_supervisor_descendant_cleanup(
                 os.killpg(child_pid, signal.SIGKILL)
 
 
-async def test_sigkilled_prelaunch_supervisor_channels_fail_closed_without_identity(
+async def test_dead_prelaunch_supervisor_without_runtime_state_is_failed_and_retryable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """No runtime record means a hard-killed launch cannot be retried safely.
-
-    This stand-in supervisor never executes the write-before-exec runtime
-    wrapper. Once it is SIGKILLed, absence of a record cannot distinguish
-    "never launched" from "Harbor started but publication was interrupted".
-    Keep the credential and refuse a duplicate rather than guessing.
-    """
+    """A dead supervisor with no wrapper trace reaches explicit failure."""
     harbor = _write_success_harbor(tmp_path / "harbor")
     runner = LocalHarborRunner(tmp_path / "work", harbor_bin=str(harbor))
     secret = '{"auth_mode":"chatgpt","tokens":{"refresh_token":"orphan-secret"}}'
@@ -496,10 +491,194 @@ async def test_sigkilled_prelaunch_supervisor_channels_fail_closed_without_ident
     process.wait(timeout=5)
 
     assert first.external_ref == str(process.pid)
+    failed = await runner.status(first)
+    assert failed.status is RunStatus.FAILED
+    assert failed.error == "harbor process disappeared without an exit code"
+    runner.discard_secrets(spec.job_id)
+    assert not channel.exists()
+
+    retried = await _await_terminal(runner, await runner.submit(spec))
+    assert retried.status is RunStatus.SUCCEEDED
+    assert len(launch_commands) == 2
+
+
+async def test_dead_supervisor_with_staged_runtime_record_remains_unknown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    spec = _spec()
+    real_popen = subprocess.Popen
+
+    def held_supervisor(
+        command: list[str], *args: object, **kwargs: object
+    ) -> subprocess.Popen[bytes]:
+        return real_popen(
+            [sys.executable, "-c", "import time; time.sleep(30)"],
+            *args,
+            **kwargs,
+        )
+
+    monkeypatch.setattr(
+        "ge_core.adapters.local_runner.subprocess.Popen", held_supervisor
+    )
+    handle = await runner.submit(spec)
+    assert handle.external_ref is not None
+    process_pid = int(handle.external_ref)
+    staged = runner.job_dir(spec.job_id) / ".runtime.json.interrupted.tmp"
+    staged.write_text("partial")
+    os.killpg(os.getpgid(process_pid), signal.SIGKILL)
+    os.waitpid(process_pid, 0)
+
+    current = await runner.status(handle)
+
+    assert current.status is RunStatus.RUNNING
+    assert await runner.runtime_state(spec.job_id) is RuntimeState.UNKNOWN
     with pytest.raises(RuntimeError, match="runtime identity is unknown"):
         await runner.submit(spec)
-    assert len(launch_commands) == 1
-    assert channel.exists()
+
+
+async def test_killed_supervisor_cannot_race_delayed_runtime_publication(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    spec = _spec()
+    wrapper_ready = tmp_path / "wrapper.ready"
+    release_wrapper = tmp_path / "wrapper.release"
+    real_popen = subprocess.Popen
+    launches = 0
+
+    def delayed_wrapper_supervisor(
+        command: list[str], *args: object, **kwargs: object
+    ) -> subprocess.Popen[bytes]:
+        nonlocal launches
+        launches += 1
+        runtime_path = command[command.index("--runtime-state") + 1]
+        run_id = command[command.index("--runtime-id") + 1]
+        wrapper_code = textwrap.dedent(
+            f"""\
+            import os
+            import pathlib
+            import time
+            from ge_core.harbor_runtime import (
+                RuntimeRecord,
+                _write_record,
+                process_start_identity,
+            )
+
+            pathlib.Path({str(wrapper_ready)!r}).write_text(str(os.getpid()))
+            while not pathlib.Path({str(release_wrapper)!r}).exists():
+                time.sleep(0.01)
+            identity = process_start_identity(os.getpid())
+            assert identity is not None
+            _write_record(
+                pathlib.Path({runtime_path!r}),
+                RuntimeRecord(
+                    run_id={run_id!r},
+                    pid=os.getpid(),
+                    pgid=os.getpgrp(),
+                    start_identity=identity,
+                ),
+            )
+            time.sleep(60)
+            """
+        )
+        supervisor_code = textwrap.dedent(
+            f"""\
+            import pathlib
+            import subprocess
+            import sys
+            import time
+            from ge_core.harbor_runtime import write_launch_intent
+
+            write_launch_intent(pathlib.Path({runtime_path!r}), {run_id!r})
+            subprocess.Popen(
+                [sys.executable, "-c", {wrapper_code!r}],
+                start_new_session=True,
+            )
+            while True:
+                time.sleep(1)
+            """
+        )
+        return real_popen([sys.executable, "-c", supervisor_code], *args, **kwargs)
+
+    monkeypatch.setattr(
+        "ge_core.adapters.local_runner.subprocess.Popen", delayed_wrapper_supervisor
+    )
+    handle = await runner.submit(spec)
+    assert handle.external_ref is not None
+    supervisor_pid = int(handle.external_ref)
+    wrapper_pid: int | None = None
+    try:
+        deadline = asyncio.get_running_loop().time() + 5
+        while not wrapper_ready.exists():
+            if asyncio.get_running_loop().time() >= deadline:
+                raise AssertionError("delayed runtime wrapper did not start")
+            await asyncio.sleep(0.01)
+        wrapper_pid = int(wrapper_ready.read_text())
+        runtime_path = runner.job_dir(spec.job_id) / "runtime.json"
+        assert probe_runtime_state(runtime_path) is RuntimeState.UNKNOWN
+
+        os.killpg(os.getpgid(supervisor_pid), signal.SIGKILL)
+        os.waitpid(supervisor_pid, 0)
+
+        assert (await runner.status(handle)).status is RunStatus.RUNNING
+        with pytest.raises(RuntimeError, match="runtime identity is unknown"):
+            await runner.submit(spec)
+        assert launches == 1
+
+        release_wrapper.write_text("publish")
+        deadline = asyncio.get_running_loop().time() + 5
+        while probe_runtime_state(runtime_path) is not RuntimeState.ACTIVE:
+            if asyncio.get_running_loop().time() >= deadline:
+                raise AssertionError("runtime identity was not published")
+            await asyncio.sleep(0.01)
+        assert launches == 1
+    finally:
+        if _pid_alive_for_test(supervisor_pid):
+            with contextlib.suppress(ProcessLookupError, ChildProcessError):
+                os.killpg(os.getpgid(supervisor_pid), signal.SIGKILL)
+                os.waitpid(supervisor_pid, 0)
+        if wrapper_pid is not None:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(wrapper_pid, signal.SIGKILL)
+
+
+async def test_pre_runtime_launch_failure_with_exit_code_reaches_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    spec = _spec()
+    real_popen = subprocess.Popen
+
+    def failing_supervisor(
+        command: list[str], *args: object, **kwargs: object
+    ) -> subprocess.Popen[bytes]:
+        return real_popen(
+            [
+                sys.executable,
+                "-c",
+                "from pathlib import Path; Path('exit_code').write_text('1')",
+            ],
+            *args,
+            **kwargs,
+        )
+
+    monkeypatch.setattr(
+        "ge_core.adapters.local_runner.subprocess.Popen", failing_supervisor
+    )
+    handle = await runner.submit(spec)
+    exit_code = runner.job_dir(spec.job_id) / "exit_code"
+    deadline = asyncio.get_running_loop().time() + 5
+    while not exit_code.exists():
+        if asyncio.get_running_loop().time() >= deadline:
+            raise AssertionError("stand-in supervisor did not publish its exit")
+        await asyncio.sleep(0.01)
+
+    assert await runner.runtime_state(spec.job_id) is RuntimeState.INACTIVE
+    terminal = await _await_terminal(runner, handle)
+
+    assert terminal.status is RunStatus.FAILED
+    assert terminal.error == "harbor exited 1; see harbor.log"
 
 
 async def test_the_run_is_non_interactive(tmp_path: Path) -> None:
@@ -539,6 +718,7 @@ async def test_a_successful_run_reaches_succeeded(tmp_path: Path) -> None:
 
     assert handle.status is RunStatus.SUCCEEDED
     assert handle.finished_at is not None
+    assert not (runner.job_dir(handle.job_id) / "runtime.json").exists()
 
 
 async def test_a_failing_run_reports_the_exit_code(tmp_path: Path) -> None:
@@ -754,6 +934,7 @@ while True:
             await asyncio.sleep(0.02)
         stopped = await runner.status(handle)
         assert stopped.status is RunStatus.FAILED
+        assert not runtime_record.exists()
 
         runner.discard_secrets(spec.job_id)
         assert not secret_file.exists()
@@ -1204,6 +1385,58 @@ def test_signal_after_observed_child_exit_does_not_rewrite_success() -> None:
     )
 
 
+def test_supervisor_publishes_launch_intent_before_wrapper_popen(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ge_core.harbor_process import main
+
+    config = tmp_path / "job.yaml"
+    config.write_text(yaml.safe_dump({"agents": [{"name": "nop"}]}))
+    runtime_config = tmp_path / ".runtime-job.yaml"
+    runtime_state = tmp_path / "runtime.json"
+    log = tmp_path / "harbor.log"
+    exit_code = tmp_path / "exit_code"
+    run_id = str(uuid4())
+    state_at_popen: list[RuntimeState] = []
+    real_popen = subprocess.Popen
+
+    def observe_popen(*args: object, **kwargs: object) -> subprocess.Popen[bytes]:
+        state_at_popen.append(probe_runtime_state(runtime_state))
+        assert stat.S_IMODE(runtime_state.stat().st_mode) == 0o600
+        assert run_id in runtime_state.read_text()
+        read_fd = kwargs["pass_fds"][0]  # type: ignore[index]
+        return real_popen(
+            ["/bin/cat", f"/dev/fd/{read_fd}"],
+            **kwargs,
+        )
+
+    monkeypatch.setattr("ge_core.harbor_process.subprocess.Popen", observe_popen)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "ge_core.harbor_process",
+            "--harbor-bin",
+            "/usr/bin/true",
+            "--config",
+            str(config),
+            "--runtime-config",
+            str(runtime_config),
+            "--runtime-state",
+            str(runtime_state),
+            "--runtime-id",
+            run_id,
+            "--log",
+            str(log),
+            "--exit-code",
+            str(exit_code),
+        ],
+    )
+
+    assert main() == 0
+    assert state_at_popen == [RuntimeState.UNKNOWN]
+
+
 async def test_signal_racing_large_config_broken_pipe_is_authoritative(
     tmp_path: Path,
 ) -> None:
@@ -1291,6 +1524,7 @@ pathlib.Path({str(recorder)!r}).write_text(json.dumps(config))
     handle = await _await_terminal(runner, await runner.submit(spec))
 
     assert handle.status is RunStatus.SUCCEEDED
+    assert not (runner.job_dir(spec.job_id) / "runtime.json").exists()
     assert json.loads(recorder.read_text())["job_name"] == str(spec.job_id)
     assert not (runner.job_dir(spec.job_id) / ".runtime-job.yaml").exists()
 

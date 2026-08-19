@@ -301,7 +301,9 @@ class JobService:
         """
         terminal = job.attempts + 1 >= job.max_attempts
         if terminal and not self._discard_run_secrets(job):
-            job.last_error = "runtime cleanup deferred; shutdown is not proven"
+            job.last_error = (
+                f"{error}; runtime cleanup deferred: shutdown is not proven"
+            )
             await store.heartbeat(
                 session, job, lease_seconds=self._settings.lease_seconds
             )

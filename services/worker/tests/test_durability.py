@@ -1417,3 +1417,30 @@ async def test_giving_up_on_a_launch_destroys_the_credential_material(
     await session.refresh(job)
     assert job.status is RunStatus.FAILED
     assert job.job_id in runner.discarded
+
+
+async def test_cleanup_deferral_preserves_the_original_launch_error(
+    session, users, worker_settings
+) -> None:
+    cleanup_secret = "cleanup-secret-value-must-not-persist"
+
+    class CleanupRefusingRunner(FakeRunner):
+        def discard_secrets(self, job_id: UUID) -> None:
+            raise RuntimeError(cleanup_secret)
+
+    runner = CleanupRefusingRunner()
+    runner.submit_error = RuntimeError("original safe launch failure")
+    service = make_service(session, runner, worker_settings)
+    job = await service.submit(
+        session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
+    )
+
+    await service.claim_and_launch(session)
+
+    await session.refresh(job)
+    assert job.status is RunStatus.RUNNING
+    assert job.last_error == (
+        "RuntimeError: original safe launch failure; "
+        "runtime cleanup deferred: shutdown is not proven"
+    )
+    assert cleanup_secret not in job.last_error

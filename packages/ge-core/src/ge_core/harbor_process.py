@@ -34,6 +34,7 @@ from typing import Any
 import yaml
 
 from ge_core.credential_channel import RoleCredentialChannel
+from ge_core.harbor_runtime import write_launch_intent
 
 _PROCESS_GROUP_GRACE_SECONDS = 5.0
 _PROCESS_WAIT_POLL_SECONDS = 0.1
@@ -192,6 +193,11 @@ def main() -> int:
         else:
             log = args.log.open("ab")
             with log:
+                # Publish before Popen: after this boundary, a killed
+                # supervisor cannot prove whether the wrapper is merely
+                # delayed or already executing Harbor. The wrapper atomically
+                # replaces this intent with its kernel-backed identity.
+                write_launch_intent(args.runtime_state, args.runtime_id)
                 process = subprocess.Popen(
                     [
                         sys.executable,

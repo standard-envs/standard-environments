@@ -77,9 +77,9 @@ def process_start_identity(pid: int) -> str | None:
     return None
 
 
-def _write_record(path: Path, record: RuntimeRecord) -> None:
-    """Atomically publish an owner-only, fsynced runtime record."""
-    staged = path.with_name(f".{path.name}.{record.run_id}.tmp")
+def _write_payload(path: Path, payload: dict[str, object], run_id: str) -> None:
+    """Atomically publish one owner-only, fsynced runtime state payload."""
+    staged = path.with_name(f".{path.name}.{run_id}.tmp")
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
     flags |= getattr(os, "O_NOFOLLOW", 0)
     fd = os.open(staged, flags, 0o600)
@@ -87,7 +87,7 @@ def _write_record(path: Path, record: RuntimeRecord) -> None:
         os.fchmod(fd, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
             fd = -1
-            json.dump(asdict(record), stream, sort_keys=True)
+            json.dump(payload, stream, sort_keys=True)
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(staged, path)
@@ -103,6 +103,21 @@ def _write_record(path: Path, record: RuntimeRecord) -> None:
     finally:
         if fd >= 0:
             os.close(fd)
+
+
+def write_launch_intent(path: Path, run_id: str) -> None:
+    """Publish the pre-Popen boundary that makes an interrupted launch unknown."""
+    canonical_run_id = str(UUID(run_id))
+    _write_payload(
+        path,
+        {"run_id": canonical_run_id, "status": "launching"},
+        canonical_run_id,
+    )
+
+
+def _write_record(path: Path, record: RuntimeRecord) -> None:
+    """Atomically replace launch intent with the durable runtime identity."""
+    _write_payload(path, asdict(record), record.run_id)
 
 
 def read_runtime_record(path: Path) -> RuntimeRecord:
@@ -163,7 +178,18 @@ def runtime_state(path: Path) -> RuntimeState:
         return RuntimeState.UNKNOWN
 
     current_identity = process_start_identity(record.pid)
-    if current_identity is None or current_identity != record.start_identity:
+    if current_identity is None:
+        try:
+            os.kill(record.pid, 0)
+        except ProcessLookupError:
+            # The recorded leader exited, but another member still keeps its
+            # process group alive. There is no PID identity left to mismatch;
+            # the group itself is authoritative evidence of active work.
+            return RuntimeState.ACTIVE
+        except (PermissionError, OSError):
+            return RuntimeState.UNKNOWN
+        return RuntimeState.UNKNOWN
+    if current_identity != record.start_identity:
         return RuntimeState.UNKNOWN
     return RuntimeState.ACTIVE
 

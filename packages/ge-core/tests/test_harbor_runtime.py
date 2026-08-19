@@ -8,6 +8,7 @@ import signal
 import stat
 import subprocess
 import sys
+import time
 from pathlib import Path
 from uuid import uuid4
 
@@ -19,6 +20,84 @@ from ge_core.harbor_runtime import (
     signal_runtime,
 )
 from ge_core.ports.runner import RuntimeState
+
+
+def test_launch_intent_is_owner_only_fsynced_unknown_state(
+    tmp_path: Path,
+) -> None:
+    import ge_core.harbor_runtime as harbor_runtime
+
+    runtime_path = tmp_path / "runtime.json"
+    run_id = str(uuid4())
+
+    assert hasattr(harbor_runtime, "write_launch_intent")
+    harbor_runtime.write_launch_intent(runtime_path, run_id)
+
+    assert stat.S_IMODE(runtime_path.stat().st_mode) == 0o600
+    assert runtime_state(runtime_path) is RuntimeState.UNKNOWN
+    assert run_id in runtime_path.read_text()
+
+
+def test_group_with_exited_leader_remains_active_until_descendant_stops(
+    tmp_path: Path,
+) -> None:
+    child_pid_path = tmp_path / "child.pid"
+    release_leader = tmp_path / "release"
+    child_code = "import time; time.sleep(60)"
+    leader_code = (
+        "import pathlib, subprocess, sys, time; "
+        f"child=subprocess.Popen([sys.executable, '-c', {child_code!r}]); "
+        f"pathlib.Path({str(child_pid_path)!r}).write_text(str(child.pid)); "
+        f"release=pathlib.Path({str(release_leader)!r}); "
+        "\nwhile not release.exists(): time.sleep(0.01)"
+    )
+    leader = subprocess.Popen(
+        [sys.executable, "-c", leader_code],
+        start_new_session=True,
+    )
+    runtime_path = tmp_path / "runtime.json"
+    child_pid: int | None = None
+    try:
+        deadline = 500
+        while not child_pid_path.exists() and deadline:
+            deadline -= 1
+            time.sleep(0.01)
+        assert child_pid_path.exists()
+        child_pid = int(child_pid_path.read_text())
+        identity = process_start_identity(leader.pid)
+        assert identity is not None
+        _write_record(
+            runtime_path,
+            RuntimeRecord(
+                run_id=str(uuid4()),
+                pid=leader.pid,
+                pgid=leader.pid,
+                start_identity=identity,
+            ),
+        )
+        release_leader.write_text("exit")
+        leader.wait(timeout=5)
+
+        assert runtime_state(runtime_path) is RuntimeState.ACTIVE
+
+        os.killpg(leader.pid, signal.SIGKILL)
+        deadline = 500
+        while deadline:
+            try:
+                os.killpg(leader.pid, 0)
+            except ProcessLookupError:
+                break
+            deadline -= 1
+            time.sleep(0.01)
+        assert runtime_state(runtime_path) is RuntimeState.INACTIVE
+    finally:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(leader.pid, signal.SIGKILL)
+        if leader.poll() is None:
+            leader.wait(timeout=5)
+        if child_pid is not None:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.kill(child_pid, signal.SIGKILL)
 
 
 def test_mismatched_start_identity_is_unknown_and_never_signalled(

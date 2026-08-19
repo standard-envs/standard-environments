@@ -43,8 +43,8 @@ from uuid import UUID, uuid4
 import yaml
 
 from ge_core.credential_channel import RoleCredentialChannel
+from ge_core.harbor_runtime import read_runtime_record, signal_runtime
 from ge_core.harbor_runtime import runtime_state as probe_runtime_state
-from ge_core.harbor_runtime import signal_runtime
 from ge_core.models.job_env import refused_job_env_selector_names
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
 
@@ -133,6 +133,12 @@ class LocalHarborRunner:
 
     def _runtime_state_sync(self, job_id: UUID) -> RuntimeState:
         job_dir = self.job_dir(job_id)
+        # The trusted supervisor publishes this only after its Harbor group is
+        # fully reaped. It also covers failures before the runtime wrapper was
+        # spawned, when no runtime record can exist and the supervisor may be
+        # an unreaped zombie that still answers `kill(pid, 0)`.
+        if (job_dir / _EXIT_CODE_FILE).exists():
+            return RuntimeState.INACTIVE
         runtime_path = job_dir / _RUNTIME_STATE_FILE
         record_exists = runtime_path.exists() or runtime_path.is_symlink()
         if record_exists:
@@ -164,12 +170,23 @@ class LocalHarborRunner:
                     return RuntimeState.UNKNOWN
                 if _pid_alive(supervisor_pid):
                     return RuntimeState.ACTIVE
-                # A pre-runtime-record version may have launched a separate
-                # Harbor group. A dead supervisor alone cannot disprove it.
-                if not record_exists:
-                    return RuntimeState.UNKNOWN
+                # With no published or staged runtime record, this supervisor
+                # died before the write-before-exec boundary. `_status_sync`
+                # can now consume a durable exit code or record the existing
+                # explicit disappeared-process failure.
 
         return RuntimeState.INACTIVE
+
+    def _retire_completed_runtime_record(self, job_id: UUID) -> None:
+        """Remove a valid stale record after the durable exit boundary."""
+        runtime_path = self.job_dir(job_id) / _RUNTIME_STATE_FILE
+        if not runtime_path.exists() and not runtime_path.is_symlink():
+            return
+        try:
+            read_runtime_record(runtime_path)
+        except (OSError, UnicodeError, ValueError):
+            return
+        runtime_path.unlink(missing_ok=True)
 
     async def runtime_state(self, job_id: UUID) -> RuntimeState:
         """Return durable runtime liveness without trusting the supervisor pid."""
@@ -576,6 +593,23 @@ class LocalHarborRunner:
 
     def _status_sync(self, handle: RunHandle) -> RunHandle:
         persisted = self.read_handle(handle.job_id) or handle
+        exit_code_path = self.job_dir(handle.job_id) / _EXIT_CODE_FILE
+        if exit_code_path.exists():
+            # The trusted supervisor writes this only after its Harbor group
+            # has been reaped. It is stronger evidence than a supervisor PID,
+            # which may still be a zombie until its parent reaps it.
+            if persisted.status is RunStatus.CANCELLED:
+                self._retire_completed_runtime_record(handle.job_id)
+                return persisted
+            code = _read_exit_code(exit_code_path)
+            persisted.status = RunStatus.SUCCEEDED if code == 0 else RunStatus.FAILED
+            persisted.finished_at = datetime.now(UTC)
+            if code != 0:
+                persisted.error = f"harbor exited {code}; see {_LOG_FILE}"
+            self._write_handle(persisted)
+            self._retire_completed_runtime_record(handle.job_id)
+            return persisted
+
         runtime_state = self._runtime_state_sync(handle.job_id)
         if runtime_state in (RuntimeState.ACTIVE, RuntimeState.UNKNOWN):
             return persisted.model_copy(
@@ -586,16 +620,7 @@ class LocalHarborRunner:
             RunStatus.FAILED,
             RunStatus.CANCELLED,
         ):
-            return persisted
-
-        exit_code_path = self.job_dir(handle.job_id) / _EXIT_CODE_FILE
-        if exit_code_path.exists():
-            code = _read_exit_code(exit_code_path)
-            persisted.status = RunStatus.SUCCEEDED if code == 0 else RunStatus.FAILED
-            persisted.finished_at = datetime.now(UTC)
-            if code != 0:
-                persisted.error = f"harbor exited {code}; see {_LOG_FILE}"
-            self._write_handle(persisted)
+            self._retire_completed_runtime_record(handle.job_id)
             return persisted
 
         if persisted.external_ref and _pid_alive(int(persisted.external_ref)):
@@ -609,6 +634,7 @@ class LocalHarborRunner:
         persisted.finished_at = datetime.now(UTC)
         persisted.error = "harbor process disappeared without an exit code"
         self._write_handle(persisted)
+        self._retire_completed_runtime_record(handle.job_id)
         return persisted
 
     async def status(self, handle: RunHandle) -> RunHandle:
