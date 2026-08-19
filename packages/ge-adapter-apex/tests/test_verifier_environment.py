@@ -205,6 +205,10 @@ def test_rendered_verifier_pins_the_approved_judge_executables(
     assert '"duckdb==1.5.5"' in platform_dockerfile
     assert '"jsonpath-ng==1.8.0"' in platform_dockerfile
     assert '"icalendar==7.2.2"' in platform_dockerfile
+    assert '"pydantic==2.13.4"' in platform_dockerfile
+    assert '"pydantic-settings==2.15.0"' in platform_dockerfile
+    assert '"pyyaml==6.0.3"' in platform_dockerfile
+    assert "sensitive-key-policy.json" in platform_dockerfile
     assert '"@openai/codex@${CODEX_CLI_VERSION}"' in platform_dockerfile
     assert '"@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"' in platform_dockerfile
     assert (

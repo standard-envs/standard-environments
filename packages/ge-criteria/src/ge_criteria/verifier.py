@@ -254,9 +254,21 @@ def _probe_file(path: Path, allowed_root: Path) -> EvidenceProbe:
     if invalid is not None:
         return invalid
     try:
-        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        # A FIFO opened read-only blocks until an attacker supplies a writer;
+        # devices and sockets likewise are not inert evidence bytes.  Reject
+        # every non-regular inode before open, then repeat the check on the
+        # descriptor so a path swap cannot turn a reviewed file into a special
+        # file unnoticed. O_NONBLOCK closes the remaining FIFO race window.
+        metadata = path.lstat()
+        if not stat.S_ISREG(metadata.st_mode):
+            return _unreadable_evidence(path, "path is not a regular file")
+        flags = (
+            os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        )
         descriptor = os.open(path, flags)
         with os.fdopen(descriptor, "rb") as handle:
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                return _unreadable_evidence(path, "path is not a regular file")
             return EvidenceProbe(
                 EvidenceState.PRESENT if handle.read(1) else EvidenceState.EMPTY
             )

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
@@ -689,6 +690,36 @@ async def test_declared_evidence_directory_rejects_contained_symlink(
     assert not result.succeeded
     assert result.attempts == 0
     assert "symbolic links are not allowed" in (result.error or "")
+    reward.arun.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="FIFO requires POSIX")
+async def test_declared_evidence_directory_rejects_fifo_without_opening_or_judging(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    evidence_dir = tmp_path / "evidence"
+    evidence_dir.mkdir()
+    (evidence_dir / "agent.txt").write_text("real agent evidence")
+    fifo = evidence_dir / "attacker-controlled.fifo"
+    os.mkfifo(fifo)
+    reward = _judge_reward(evidence_dir)
+    reward.workspace = tmp_path
+    reward.arun = AsyncMock()
+    original_open = verifier.os.open
+
+    def refuse_blocking_open(path: Path | str, *args, **kwargs):
+        if Path(path) == fifo:
+            raise AssertionError("special file reached the blocking open path")
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(verifier.os, "open", refuse_blocking_open)
+
+    result = await verifier.run_reward_resilient(reward)
+
+    assert not result.succeeded
+    assert result.attempts == 0
+    assert "not a regular file" in (result.error or "")
     reward.arun.assert_not_awaited()
 
 

@@ -63,6 +63,10 @@ RUN test "$(node --version)" = "v24.14.0" \
 
 RUN uv pip install --no-cache \
         "harbor-rewardkit[all]==${REWARDKIT_VERSION}" \
+        # ge-core runtime; local packages are installed --no-deps below
+        "pydantic==2.13.4" \
+        "pydantic-settings==2.15.0" \
+        "pyyaml==6.0.3" \
         # spreadsheets
         "openpyxl==3.1.5" \
         "xlrd==2.0.2" \
@@ -97,7 +101,8 @@ ARG IMAGE_VERSION=0.3.0
 ENV GE_VERIFIER_VERSION=${IMAGE_VERSION}
 RUN python -c "\
 import json, importlib.metadata as md, os;\
-pkgs = ['harbor-rewardkit','ge-core','ge-criteria','openpyxl','xlrd','xls2xlsx','python-docx',\
+pkgs = ['harbor-rewardkit','ge-core','ge-criteria','pydantic','pydantic-settings','pyyaml',\
+'openpyxl','xlrd','xls2xlsx','python-docx',\
 'python-pptx','pypdf','pdf2image','pillow','duckdb','asyncpg','sqlglot',\
 'jsonschema','jsonpath-ng','icalendar'];\
 open('/etc/ge-verifier.json','w').write(json.dumps({\
@@ -109,7 +114,9 @@ open('/etc/ge-verifier.json','w').write(json.dumps({\
 # Fails the build, not a grading run, if the image cannot actually grade. This
 # is the whole value of pre-baking: the failure has to happen here.
 RUN python -c "\
-import rewardkit.criteria, ge_criteria;\
+import importlib.resources as resources, rewardkit.criteria, ge_criteria;\
+policy = resources.files('ge_core').joinpath('sensitive-key-policy.json');\
+assert policy.is_file(), 'ge-core sensitive-key policy is missing from the image';\
 from rewardkit.session import _factory_registry, _builtin_names;\
 ours = {n for names in ge_criteria.CRITERIA.values() for n in names};\
 assert not (ours & _builtin_names), f'criteria shadow built-ins: {ours & _builtin_names}';\
