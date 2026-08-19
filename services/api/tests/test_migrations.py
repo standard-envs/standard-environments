@@ -459,6 +459,252 @@ def test_job_env_mapping_policy_serializes_concurrent_changes(
         engine.dispose()
 
 
+def test_diagnostic_model_identity_serializes_with_member_insertion(
+    migrated_database: str,
+) -> None:
+    """A model cannot change identity while a model set starts referencing it."""
+    sync_url = migrated_database.replace("+asyncpg", "+psycopg")
+    engine = sa.create_engine(sync_url)
+    model_id = uuid4()
+    model_set_id = uuid4()
+    member_id = uuid4()
+    blocker = engine.connect()
+    blocker_transaction = None
+
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "INSERT INTO models (model_id, name, provider) "
+                    "VALUES (:model_id, 'race-model', 'before')"
+                ),
+                {"model_id": model_id},
+            )
+
+        blocker_transaction = blocker.begin()
+        blocker.execute(
+            sa.text(
+                "INSERT INTO diagnostic_model_sets "
+                "(model_set_id, name, version, n_members) "
+                "VALUES (:model_set_id, :name, 1, 1)"
+            ),
+            {"model_set_id": model_set_id, "name": f"race-{model_set_id}"},
+        )
+        blocker.execute(
+            sa.text(
+                "INSERT INTO diagnostic_model_set_members "
+                "(member_id, model_set_id, model_id, ordinal) "
+                "VALUES (:member_id, :model_set_id, :model_id, 0)"
+            ),
+            {
+                "member_id": member_id,
+                "model_set_id": model_set_id,
+                "model_id": model_id,
+            },
+        )
+
+        competing_pid: Queue[int] = Queue()
+
+        def rename_model() -> None:
+            with engine.connect() as connection:
+                transaction = connection.begin()
+                competing_pid.put(connection.scalar(sa.text("SELECT pg_backend_pid()")))
+                try:
+                    connection.execute(
+                        sa.text(
+                            "UPDATE models SET provider = 'after' "
+                            "WHERE model_id = :model_id"
+                        ),
+                        {"model_id": model_id},
+                    )
+                    transaction.commit()
+                except BaseException:
+                    transaction.rollback()
+                    raise
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(rename_model)
+            pid = competing_pid.get(timeout=2)
+            deadline = time.monotonic() + 2
+            wait_event_type = None
+            while time.monotonic() < deadline:
+                with engine.connect() as observer:
+                    wait_event_type = observer.scalar(
+                        sa.text(
+                            "SELECT wait_event_type FROM pg_stat_activity "
+                            "WHERE pid = :pid"
+                        ),
+                        {"pid": pid},
+                    )
+                if wait_event_type == "Lock":
+                    break
+                time.sleep(0.01)
+            assert wait_event_type == "Lock"
+
+            blocker_transaction.commit()
+            blocker_transaction = None
+            with pytest.raises(sa.exc.IntegrityError, match="model identity"):
+                future.result(timeout=2)
+
+        with engine.connect() as connection:
+            assert (
+                connection.scalar(
+                    sa.text("SELECT provider FROM models WHERE model_id = :model_id"),
+                    {"model_id": model_id},
+                )
+                == "before"
+            )
+    finally:
+        if blocker_transaction is not None:
+            blocker_transaction.rollback()
+        blocker.close()
+        with engine.begin() as connection:
+            # These rows are append-only in production. This test owns its
+            # synthetic UUIDs and temporarily disables only those two table
+            # triggers so the shared test database is left hermetic.
+            connection.execute(
+                sa.text(
+                    "ALTER TABLE diagnostic_model_set_members DISABLE TRIGGER "
+                    "trg_diagnostic_model_set_members_append_only"
+                )
+            )
+            connection.execute(
+                sa.text(
+                    "ALTER TABLE diagnostic_model_sets DISABLE TRIGGER "
+                    "trg_diagnostic_model_sets_append_only"
+                )
+            )
+            connection.execute(
+                sa.text(
+                    "DELETE FROM diagnostic_model_set_members "
+                    "WHERE member_id = :member_id"
+                ),
+                {"member_id": member_id},
+            )
+            connection.execute(
+                sa.text(
+                    "DELETE FROM diagnostic_model_sets "
+                    "WHERE model_set_id = :model_set_id"
+                ),
+                {"model_set_id": model_set_id},
+            )
+            connection.execute(
+                sa.text("DELETE FROM models WHERE model_id = :model_id"),
+                {"model_id": model_id},
+            )
+            connection.execute(
+                sa.text(
+                    "ALTER TABLE diagnostic_model_set_members ENABLE TRIGGER "
+                    "trg_diagnostic_model_set_members_append_only"
+                )
+            )
+            connection.execute(
+                sa.text(
+                    "ALTER TABLE diagnostic_model_sets ENABLE TRIGGER "
+                    "trg_diagnostic_model_sets_append_only"
+                )
+            )
+        engine.dispose()
+
+
+def test_plain_harbor_updates_survive_diagnostic_table_removal(
+    migrated_database: str,
+) -> None:
+    """Domain triggers must not make Harbor depend on optional diagnostics."""
+    sync_url = migrated_database.replace("+asyncpg", "+psycopg")
+    engine = sa.create_engine(sync_url)
+    user_id = f"diagnostic-removal-{uuid4()}"
+    task_id, model_id, trial_id, grade_id = uuid4(), uuid4(), uuid4(), uuid4()
+    digest = "sha256:" + "e" * 64
+
+    with engine.connect() as connection:
+        transaction = connection.begin()
+        try:
+            connection.execute(
+                sa.text(
+                    "INSERT INTO users (user_id, role) "
+                    "VALUES (:user_id, 'contributor'::role)"
+                ),
+                {"user_id": user_id},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO tasks "
+                    "(task_id, org, name, version, digest, state, contributor_id, "
+                    "title, domain) VALUES "
+                    "(:task_id, 'plain-harbor', :name, 1, :digest, "
+                    "'draft'::review_state, :user_id, 'plain Harbor', 'test')"
+                ),
+                {
+                    "task_id": task_id,
+                    "name": str(task_id),
+                    "digest": digest,
+                    "user_id": user_id,
+                },
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO models (model_id, name, provider) "
+                    "VALUES (:model_id, 'plain-model', 'before')"
+                ),
+                {"model_id": model_id},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO trials "
+                    "(trial_id, trial_name, task_id, task_name, task_digest, "
+                    "agent_name, model_id, harbor_payload) VALUES "
+                    "(:trial_id, 'plain-trial', :task_id, 'plain-harbor/task', "
+                    ":digest, 'nop', :model_id, '{}'::jsonb)"
+                ),
+                {
+                    "trial_id": trial_id,
+                    "task_id": task_id,
+                    "digest": digest,
+                    "model_id": model_id,
+                },
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO gt_grades "
+                    "(grade_id, trial_id, criterion_id, score, is_binary, grader_id) "
+                    "VALUES (:grade_id, :trial_id, 'plain', 1.0, true, :user_id)"
+                ),
+                {"grade_id": grade_id, "trial_id": trial_id, "user_id": user_id},
+            )
+
+            for table in (
+                "diagnostic_model_set_members",
+                "hint_curve_point_evidence",
+                "failure_attributions",
+                "discrimination_evidence",
+                "gate_history_trials",
+                "calibration_points",
+            ):
+                connection.execute(sa.text(f'DROP TABLE "{table}" CASCADE'))
+
+            connection.execute(
+                sa.text(
+                    "UPDATE models SET provider = 'after' WHERE model_id = :model_id"
+                ),
+                {"model_id": model_id},
+            )
+            connection.execute(
+                sa.text(
+                    "UPDATE trials SET agent_name = 'oracle' WHERE trial_id = :trial_id"
+                ),
+                {"trial_id": trial_id},
+            )
+            connection.execute(
+                sa.text("UPDATE gt_grades SET score = 0.0 WHERE grade_id = :grade_id"),
+                {"grade_id": grade_id},
+            )
+            connection.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
+        finally:
+            transaction.rollback()
+    engine.dispose()
+
+
 async def test_expected_tables_exist(session) -> None:
     """Every table SPEC 7.1 names, present and categorized.
 
@@ -498,6 +744,20 @@ async def test_expected_tables_exist(session) -> None:
         "job_submissions",
         "validity_gate_results",
         "task_shares",
+        "diagnostic_model_sets",
+        "diagnostic_model_set_members",
+        "hint_curve_runs",
+        "hint_curve_points",
+        "hint_curve_point_evidence",
+        "hint_curve_summaries",
+        "failure_attribution_runs",
+        "failure_attributions",
+        "discrimination_runs",
+        "discrimination_results",
+        "discrimination_evidence",
+        "gate_history",
+        "gate_history_rungs",
+        "gate_history_trials",
     }
     category_c = {"tasks"}
 

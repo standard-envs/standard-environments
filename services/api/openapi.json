@@ -164,6 +164,113 @@
         "title": "BundleIngestResponse",
         "type": "object"
       },
+      "CalibrationPointRead": {
+        "properties": {
+          "criterion_id": {
+            "title": "Criterion Id",
+            "type": "string"
+          },
+          "gt_score": {
+            "title": "Gt Score",
+            "type": "number"
+          },
+          "judge_score": {
+            "title": "Judge Score",
+            "type": "number"
+          },
+          "observed_at": {
+            "format": "date-time",
+            "title": "Observed At",
+            "type": "string"
+          },
+          "point_id": {
+            "format": "uuid",
+            "title": "Point Id",
+            "type": "string"
+          },
+          "trial_id": {
+            "format": "uuid",
+            "title": "Trial Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "point_id",
+          "trial_id",
+          "criterion_id",
+          "judge_score",
+          "gt_score",
+          "observed_at"
+        ],
+        "title": "CalibrationPointRead",
+        "type": "object"
+      },
+      "CalibrationSummaryRead": {
+        "properties": {
+          "agreement_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agreement Rate"
+          },
+          "computed_at": {
+            "format": "date-time",
+            "title": "Computed At",
+            "type": "string"
+          },
+          "criterion_id": {
+            "title": "Criterion Id",
+            "type": "string"
+          },
+          "mean_absolute_error": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Absolute Error"
+          },
+          "mean_bias": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Bias"
+          },
+          "n_points": {
+            "title": "N Points",
+            "type": "integer"
+          },
+          "summary_id": {
+            "format": "uuid",
+            "title": "Summary Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "summary_id",
+          "criterion_id",
+          "n_points",
+          "agreement_rate",
+          "mean_absolute_error",
+          "mean_bias",
+          "computed_at"
+        ],
+        "title": "CalibrationSummaryRead",
+        "type": "object"
+      },
       "Capability": {
         "description": "Grants that cut across roles.\n\nReviewing is the load-bearing example (SPEC 6.2): it is earned by\ncontributors through the benchmark's talent filter, so making it a role\nwould resurrect the subrole system it exists to delete. Add members here\nrather than adding roles.",
         "enum": [
@@ -894,6 +1001,211 @@
         "title": "DecisionCreate",
         "type": "object"
       },
+      "DiscriminationEvidenceRead": {
+        "properties": {
+          "member_id": {
+            "format": "uuid",
+            "title": "Member Id",
+            "type": "string"
+          },
+          "score": {
+            "title": "Score",
+            "type": "number"
+          },
+          "trial_id": {
+            "format": "uuid",
+            "title": "Trial Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trial_id",
+          "score",
+          "member_id"
+        ],
+        "title": "DiscriminationEvidenceRead",
+        "type": "object"
+      },
+      "DiscriminationResultRead": {
+        "properties": {
+          "computed_at": {
+            "format": "date-time",
+            "title": "Computed At",
+            "type": "string"
+          },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/DiscriminationEvidenceRead"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "result_id": {
+            "format": "uuid",
+            "title": "Result Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "measured",
+              "not_measured"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "result_id",
+          "status",
+          "value",
+          "reason",
+          "computed_at",
+          "evidence"
+        ],
+        "title": "DiscriminationResultRead",
+        "type": "object"
+      },
+      "DiscriminationRunRead": {
+        "properties": {
+          "aggregation_method": {
+            "title": "Aggregation Method",
+            "type": "string"
+          },
+          "completed_at": {
+            "format": "date-time",
+            "title": "Completed At",
+            "type": "string"
+          },
+          "model_set": {
+            "$ref": "#/components/schemas/ModelSetRead"
+          },
+          "result": {
+            "$ref": "#/components/schemas/DiscriminationResultRead"
+          },
+          "run_id": {
+            "format": "uuid",
+            "title": "Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "completed_at",
+          "aggregation_method",
+          "model_set",
+          "result"
+        ],
+        "title": "DiscriminationRunRead",
+        "type": "object"
+      },
+      "FailureAttributionBucket": {
+        "enum": [
+          "task",
+          "agent",
+          "harness",
+          "undetermined"
+        ],
+        "title": "FailureAttributionBucket",
+        "type": "string"
+      },
+      "FailureAttributionRead": {
+        "properties": {
+          "attribution_id": {
+            "format": "uuid",
+            "title": "Attribution Id",
+            "type": "string"
+          },
+          "bucket": {
+            "$ref": "#/components/schemas/FailureAttributionBucket"
+          },
+          "cross_model_agreement": {
+            "title": "Cross Model Agreement",
+            "type": "number"
+          },
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          },
+          "reasoning": {
+            "title": "Reasoning",
+            "type": "string"
+          },
+          "trial_id": {
+            "format": "uuid",
+            "title": "Trial Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "attribution_id",
+          "trial_id",
+          "bucket",
+          "mode",
+          "reasoning",
+          "cross_model_agreement"
+        ],
+        "title": "FailureAttributionRead",
+        "type": "object"
+      },
+      "FailureAttributionRunRead": {
+        "properties": {
+          "aggregation_method": {
+            "title": "Aggregation Method",
+            "type": "string"
+          },
+          "attributions": {
+            "items": {
+              "$ref": "#/components/schemas/FailureAttributionRead"
+            },
+            "title": "Attributions",
+            "type": "array"
+          },
+          "completed_at": {
+            "format": "date-time",
+            "title": "Completed At",
+            "type": "string"
+          },
+          "model_set": {
+            "$ref": "#/components/schemas/ModelSetRead"
+          },
+          "run_id": {
+            "format": "uuid",
+            "title": "Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "completed_at",
+          "aggregation_method",
+          "model_set",
+          "attributions"
+        ],
+        "title": "FailureAttributionRunRead",
+        "type": "object"
+      },
       "GateError": {
         "description": "Why the validity gate produced no trial result at all.\n\nA taxonomy rather than free text because \"how many tasks voided, and on\nwhat\" is a question the authoring loop has to answer continuously (SPEC\n8.4b-i layer 2, 8.4d harness attribution). Free text answers it with a\n`LIKE '%image%'` that is wrong the first time someone rewords a message,\nand a void that cannot be counted cannot be excluded from metrics -- which\nis exactly what SPEC 8.4d requires of a harness-attributable failure.\n\nEvery member below is a failure mode the spec already observed or named;\nnone is invented. The catch-all exists so an unrecognised failure is\nrecorded honestly rather than forced into the nearest wrong bucket, and\n`gate_error_detail` carries the message the code cannot.",
         "enum": [
@@ -909,6 +1221,133 @@
         ],
         "title": "GateError",
         "type": "string"
+      },
+      "GateHistoryEntryRead": {
+        "properties": {
+          "canary_present": {
+            "title": "Canary Present",
+            "type": "boolean"
+          },
+          "checked_at": {
+            "format": "date-time",
+            "title": "Checked At",
+            "type": "string"
+          },
+          "gate_error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GateError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "history_id": {
+            "format": "uuid",
+            "title": "History Id",
+            "type": "string"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/GateOutcome"
+          },
+          "quality_check_passed": {
+            "title": "Quality Check Passed",
+            "type": "boolean"
+          },
+          "rungs": {
+            "items": {
+              "$ref": "#/components/schemas/GateHistoryRungRead"
+            },
+            "title": "Rungs",
+            "type": "array"
+          },
+          "schema_diagnostics": {
+            "items": {
+              "$ref": "#/components/schemas/GateSchemaDiagnostic"
+            },
+            "title": "Schema Diagnostics",
+            "type": "array"
+          },
+          "schema_valid": {
+            "title": "Schema Valid",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "history_id",
+          "checked_at",
+          "outcome",
+          "canary_present",
+          "schema_valid",
+          "quality_check_passed",
+          "schema_diagnostics",
+          "gate_error",
+          "rungs"
+        ],
+        "title": "GateHistoryEntryRead",
+        "type": "object"
+      },
+      "GateHistoryRungRead": {
+        "properties": {
+          "exceptions": {
+            "title": "Exceptions",
+            "type": "integer"
+          },
+          "gate_error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GateError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "history_rung_id": {
+            "format": "uuid",
+            "title": "History Rung Id",
+            "type": "string"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "reward": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reward"
+          },
+          "rung": {
+            "$ref": "#/components/schemas/GateRung"
+          },
+          "trial_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Trial Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "history_rung_id",
+          "rung",
+          "job_id",
+          "reward",
+          "exceptions",
+          "gate_error",
+          "trial_ids"
+        ],
+        "title": "GateHistoryRungRead",
+        "type": "object"
       },
       "GateOutcome": {
         "description": "What a recorded gate row *means*, named once for every caller.\n\nSPEC 8.4b gives four meanings and R9 insists they stay distinct; a fifth,\n`NOT_RUN`, is the state every row is in before the gate has ever executed,\nand a sixth, `CHECKS_FAILED`, is the remainder (see `gate_outcome`).\n\nThe API, the CLI, and the web client all need this vocabulary. Deriving it\nthree times is how three surfaces end up disagreeing about whether a void\ntrial is a zero -- which is the confusion this whole ticket exists to end.",
@@ -1019,6 +1458,15 @@
         "title": "GateRunRequest",
         "type": "object"
       },
+      "GateRung": {
+        "description": "The two rungs of the validity gate, in the order they must run.\n\nA ladder, not a pair. The rungs are not equivalent and the difference is\nthe whole reason the order matters:\n\n* **nop is free.** A do-nothing agent writes no answer, so a well-authored\n  `tests/test.sh` short-circuits to a zero reward without ever calling a\n  judge. It can be run across an entire corpus for nothing.\n* **oracle costs money.** `solution/solve.sh` writes the gold answer, so the\n  verifier grades for real and any task with a rubric invokes a judge.\n\nThe gate exists to establish that a task is *in order* before a real agent\nis pointed at it (SPEC 3.4), and oracle **is** a real agent. A task where\ndoing nothing already scores is measuring something other than the work, so\nrunning the reference solution against it answers no question -- it just\nspends money confirming a task we have already disqualified. So a failed nop\nends the ladder, and `oracle` is only ever queued behind a clean `nop`.",
+        "enum": [
+          "nop",
+          "oracle"
+        ],
+        "title": "GateRung",
+        "type": "string"
+      },
       "GateSchemaDiagnostic": {
         "description": "Safe author feedback for the fixed bundle-schema error set.",
         "enum": [
@@ -1081,6 +1529,169 @@
         ],
         "title": "HealthRead",
         "type": "object"
+      },
+      "HintCurvePointRead": {
+        "properties": {
+          "agent_name": {
+            "title": "Agent Name",
+            "type": "string"
+          },
+          "aggregate_score": {
+            "title": "Aggregate Score",
+            "type": "number"
+          },
+          "aggregation_method": {
+            "title": "Aggregation Method",
+            "type": "string"
+          },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/TrialScoreRead"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "member_id": {
+            "format": "uuid",
+            "title": "Member Id",
+            "type": "string"
+          },
+          "n_runs": {
+            "title": "N Runs",
+            "type": "integer"
+          },
+          "point_id": {
+            "format": "uuid",
+            "title": "Point Id",
+            "type": "string"
+          },
+          "rung": {
+            "$ref": "#/components/schemas/HintRung"
+          }
+        },
+        "required": [
+          "point_id",
+          "member_id",
+          "agent_name",
+          "rung",
+          "n_runs",
+          "aggregate_score",
+          "aggregation_method",
+          "evidence"
+        ],
+        "title": "HintCurvePointRead",
+        "type": "object"
+      },
+      "HintCurveRunRead": {
+        "properties": {
+          "completed_at": {
+            "format": "date-time",
+            "title": "Completed At",
+            "type": "string"
+          },
+          "model_set": {
+            "$ref": "#/components/schemas/ModelSetRead"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/HintCurvePointRead"
+            },
+            "title": "Points",
+            "type": "array"
+          },
+          "run_id": {
+            "format": "uuid",
+            "title": "Run Id",
+            "type": "string"
+          },
+          "summaries": {
+            "items": {
+              "$ref": "#/components/schemas/HintCurveSummaryRead"
+            },
+            "title": "Summaries",
+            "type": "array"
+          }
+        },
+        "required": [
+          "run_id",
+          "completed_at",
+          "model_set",
+          "points",
+          "summaries"
+        ],
+        "title": "HintCurveRunRead",
+        "type": "object"
+      },
+      "HintCurveShape": {
+        "enum": [
+          "oracle_below_one",
+          "baseline_passes",
+          "flat_ceiling",
+          "flat_floor",
+          "monotonic",
+          "step",
+          "non_monotonic"
+        ],
+        "title": "HintCurveShape",
+        "type": "string"
+      },
+      "HintCurveSummaryRead": {
+        "properties": {
+          "cross_agent_variance_l2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cross Agent Variance L2"
+          },
+          "curve_shape": {
+            "$ref": "#/components/schemas/HintCurveShape"
+          },
+          "member_id": {
+            "format": "uuid",
+            "title": "Member Id",
+            "type": "string"
+          },
+          "rung_at_first_pass": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HintRung"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "summary_id": {
+            "format": "uuid",
+            "title": "Summary Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "summary_id",
+          "member_id",
+          "curve_shape",
+          "rung_at_first_pass",
+          "cross_agent_variance_l2"
+        ],
+        "title": "HintCurveSummaryRead",
+        "type": "object"
+      },
+      "HintRung": {
+        "enum": [
+          "oracle",
+          "l0",
+          "l1",
+          "l2",
+          "l3"
+        ],
+        "title": "HintRung",
+        "type": "string"
       },
       "JobEnvSelectorVariant": {
         "anyOf": [
@@ -1351,6 +1962,124 @@
         "title": "McpTransport",
         "type": "string"
       },
+      "MeasuredCalibration": {
+        "properties": {
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/CalibrationPointRead"
+            },
+            "title": "Points",
+            "type": "array"
+          },
+          "status": {
+            "const": "measured",
+            "default": "measured",
+            "title": "Status",
+            "type": "string"
+          },
+          "summaries": {
+            "items": {
+              "$ref": "#/components/schemas/CalibrationSummaryRead"
+            },
+            "title": "Summaries",
+            "type": "array"
+          }
+        },
+        "required": [
+          "points",
+          "summaries"
+        ],
+        "title": "MeasuredCalibration",
+        "type": "object"
+      },
+      "MeasuredDiscrimination": {
+        "properties": {
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/DiscriminationRunRead"
+            },
+            "title": "Runs",
+            "type": "array"
+          },
+          "status": {
+            "const": "measured",
+            "default": "measured",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "runs"
+        ],
+        "title": "MeasuredDiscrimination",
+        "type": "object"
+      },
+      "MeasuredFailureAttribution": {
+        "properties": {
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/FailureAttributionRunRead"
+            },
+            "title": "Runs",
+            "type": "array"
+          },
+          "status": {
+            "const": "measured",
+            "default": "measured",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "runs"
+        ],
+        "title": "MeasuredFailureAttribution",
+        "type": "object"
+      },
+      "MeasuredGateHistory": {
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/GateHistoryEntryRead"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "status": {
+            "const": "measured",
+            "default": "measured",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "entries"
+        ],
+        "title": "MeasuredGateHistory",
+        "type": "object"
+      },
+      "MeasuredHintCurve": {
+        "properties": {
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/HintCurveRunRead"
+            },
+            "title": "Runs",
+            "type": "array"
+          },
+          "status": {
+            "const": "measured",
+            "default": "measured",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "runs"
+        ],
+        "title": "MeasuredHintCurve",
+        "type": "object"
+      },
       "ModelCatalogState": {
         "description": "What the pinned runtime can honestly say about selectable models.",
         "enum": [
@@ -1360,11 +2089,90 @@
         "title": "ModelCatalogState",
         "type": "string"
       },
+      "ModelSetMemberRead": {
+        "properties": {
+          "member_id": {
+            "format": "uuid",
+            "title": "Member Id",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "model_id": {
+            "format": "uuid",
+            "title": "Model Id",
+            "type": "string"
+          },
+          "ordinal": {
+            "title": "Ordinal",
+            "type": "integer"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          }
+        },
+        "required": [
+          "member_id",
+          "model_id",
+          "ordinal",
+          "provider",
+          "model"
+        ],
+        "title": "ModelSetMemberRead",
+        "type": "object"
+      },
+      "ModelSetRead": {
+        "properties": {
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/ModelSetMemberRead"
+            },
+            "title": "Members",
+            "type": "array"
+          },
+          "model_set_id": {
+            "format": "uuid",
+            "title": "Model Set Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "model_set_id",
+          "name",
+          "version",
+          "members"
+        ],
+        "title": "ModelSetRead",
+        "type": "object"
+      },
       "NoJobEnvSelectors": {
         "additionalProperties": false,
         "description": "The default: no per-job selector overrides.",
         "properties": {},
         "title": "NoJobEnvSelectors",
+        "type": "object"
+      },
+      "NotMeasured": {
+        "properties": {
+          "status": {
+            "const": "not_measured",
+            "default": "not_measured",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "title": "NotMeasured",
         "type": "object"
       },
       "Page_AgentRosterRead_": {
@@ -2278,6 +3086,126 @@
         "title": "TaskDetail",
         "type": "object"
       },
+      "TaskDiagnosticsRead": {
+        "properties": {
+          "calibration": {
+            "discriminator": {
+              "mapping": {
+                "measured": "#/components/schemas/MeasuredCalibration",
+                "not_measured": "#/components/schemas/NotMeasured"
+              },
+              "propertyName": "status"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NotMeasured"
+              },
+              {
+                "$ref": "#/components/schemas/MeasuredCalibration"
+              }
+            ],
+            "title": "Calibration"
+          },
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "discrimination": {
+            "discriminator": {
+              "mapping": {
+                "measured": "#/components/schemas/MeasuredDiscrimination",
+                "not_measured": "#/components/schemas/NotMeasured"
+              },
+              "propertyName": "status"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NotMeasured"
+              },
+              {
+                "$ref": "#/components/schemas/MeasuredDiscrimination"
+              }
+            ],
+            "title": "Discrimination"
+          },
+          "failure_attribution": {
+            "discriminator": {
+              "mapping": {
+                "measured": "#/components/schemas/MeasuredFailureAttribution",
+                "not_measured": "#/components/schemas/NotMeasured"
+              },
+              "propertyName": "status"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NotMeasured"
+              },
+              {
+                "$ref": "#/components/schemas/MeasuredFailureAttribution"
+              }
+            ],
+            "title": "Failure Attribution"
+          },
+          "gate_history": {
+            "discriminator": {
+              "mapping": {
+                "measured": "#/components/schemas/MeasuredGateHistory",
+                "not_measured": "#/components/schemas/NotMeasured"
+              },
+              "propertyName": "status"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NotMeasured"
+              },
+              {
+                "$ref": "#/components/schemas/MeasuredGateHistory"
+              }
+            ],
+            "title": "Gate History"
+          },
+          "hint_curve": {
+            "discriminator": {
+              "mapping": {
+                "measured": "#/components/schemas/MeasuredHintCurve",
+                "not_measured": "#/components/schemas/NotMeasured"
+              },
+              "propertyName": "status"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NotMeasured"
+              },
+              {
+                "$ref": "#/components/schemas/MeasuredHintCurve"
+              }
+            ],
+            "title": "Hint Curve"
+          },
+          "schema_version": {
+            "const": "diagnostics/v1",
+            "default": "diagnostics/v1",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "digest",
+          "hint_curve",
+          "failure_attribution",
+          "calibration",
+          "discrimination",
+          "gate_history"
+        ],
+        "title": "TaskDiagnosticsRead",
+        "type": "object"
+      },
       "TaskProvenance": {
         "description": "Where a task version came from, and therefore what may be done with it.\n\nThis is a *commercial* boundary, not a lifecycle one -- which is why it is\nseparate from `ReviewState`. A task can be fully accepted and still be\nineligible for sale.\n\n`BENCHMARK_REFERENCE` is the case SPEC 8.6 creates: the converted\napex-agents corpus is the first benchmark suite and the seed content for\nthe task explorer. It is ours to run and to publish leaderboards from, and\nit is *not* contributor-owned inventory. Letting it appear in a catalog\nlisting or an RFQ delivery would mean selling work we did not commission and\npaying nobody for it, and it would also leak benchmark content to the labs\nbeing benchmarked.\n\nDefault is `CONTRIBUTED` so every existing row and every ordinary submission\nkeeps its current meaning; promotion out of `BENCHMARK_REFERENCE` is an\nexplicit, deliberate write.",
         "enum": [
@@ -3072,6 +4000,25 @@
           "kind"
         ],
         "title": "TrialRewardRead",
+        "type": "object"
+      },
+      "TrialScoreRead": {
+        "properties": {
+          "score": {
+            "title": "Score",
+            "type": "number"
+          },
+          "trial_id": {
+            "format": "uuid",
+            "title": "Trial Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trial_id",
+          "score"
+        ],
+        "title": "TrialScoreRead",
         "type": "object"
       },
       "UserCredentialCreate": {
@@ -5327,6 +6274,65 @@
           }
         },
         "summary": "Task detail",
+        "tags": [
+          "tasks"
+        ]
+      }
+    },
+    "/tasks/{task_id}/diagnostics": {
+      "get": {
+        "operationId": "getTaskDiagnostics",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskDiagnosticsRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Measured diagnostics for one exact task version",
         "tags": [
           "tasks"
         ]
