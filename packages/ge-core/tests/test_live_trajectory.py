@@ -324,6 +324,20 @@ def test_single_step_size_and_steps_field_round_trip_consistently(
 
     assert read_steps(trial) == [step]
 
+    batch_trial = _trial(tmp_path, "batch__trial")
+    batch = _batch(1).model_copy(update={"steps": [step]})
+    append_step_batch(batch_trial, batch)
+    assert read_latest_step_batch(batch_trial) == batch
+
+
+def test_latest_batch_skips_complete_unrecognized_records(tmp_path: Path) -> None:
+    trial = _trial(tmp_path)
+    append_step_batch(trial, _batch(1))
+    append_step(trial, {"step_id": 2, "cursor": "not-a-batch"})
+    append_step_batch(trial, _batch(3))
+
+    assert read_latest_step_batch(trial) == _batch(3)
+
 
 def test_control_reads_reject_existing_and_racing_hardlinks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

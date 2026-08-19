@@ -166,7 +166,8 @@ def append_step(trial_dir: Path, step: dict[str, Any]) -> None:
 def append_step_batch(trial_dir: Path, batch: LiveStepBatch) -> None:
     """Durably append steps and the offset that produced them as one record."""
     if any(
-        len(json.dumps(step, ensure_ascii=False).encode()) > _MAX_STEP_BYTES
+        len(json.dumps(step, ensure_ascii=False, separators=(",", ":")).encode())
+        > _MAX_STEP_BYTES
         for step in batch.steps
     ):
         raise ValueError("live trajectory step exceeds size limit")
@@ -211,7 +212,7 @@ def read_latest_step_batch(trial_dir: Path) -> LiveStepBatch | None:
                 continue
             latest = LiveStepBatch.model_validate(record)
         except ValueError:
-            break
+            continue
     return latest
 
 
