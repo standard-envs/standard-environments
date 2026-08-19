@@ -405,7 +405,7 @@ def run_rung(
             )
 
 
-def _trial_exception(jobs_dir: Path) -> TrialException | None:
+def _trial_exception(trial_dir: Path) -> TrialException | None:
     """The exception type Harbor recorded on the trial, if it recorded one.
 
     Harbor writes one `result.json` per trial directory with an
@@ -414,24 +414,20 @@ def _trial_exception(jobs_dir: Path) -> TrialException | None:
     voided the rung -- image, timeout, judge, verifier -- instead of reporting
     every one of them as a missing reward file.
     """
-    for path in sorted(
-        jobs_dir.rglob("result.json"),
-        key=lambda p: p.stat().st_mtime,
-        reverse=True,
-    ):
-        try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            continue
-        if not isinstance(payload, dict):
-            continue
-        info = payload.get("exception_info") or {}
-        thrown = isinstance(info, dict) and info.get("exception_type")
-        if thrown:
-            raw_message = info.get("exception_message")
-            message = str(raw_message).strip().splitlines() if raw_message else []
-            detail = f"{thrown}: {message[0]}" if message else str(thrown)
-            return TrialException(exception_type=str(thrown), detail=detail)
+    path = trial_dir / "result.json"
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    info = payload.get("exception_info") or {}
+    thrown = isinstance(info, dict) and info.get("exception_type")
+    if thrown:
+        raw_message = info.get("exception_message")
+        message = str(raw_message).strip().splitlines() if raw_message else []
+        detail = f"{thrown}: {message[0]}" if message else str(thrown)
+        return TrialException(exception_type=str(thrown), detail=detail)
     return None
 
 

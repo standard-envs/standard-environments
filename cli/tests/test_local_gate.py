@@ -233,7 +233,7 @@ def test_a_trial_exception_is_read_off_harbors_own_result_json(tmp_path: Path):
             }
         )
     )
-    thrown = _gate._trial_exception(tmp_path)
+    thrown = _gate._trial_exception(trial)
     assert thrown is not None
     assert thrown.exception_type == "FileNotFoundError"
     assert thrown.detail == "FileNotFoundError: Solution script not found"
@@ -243,7 +243,26 @@ def test_a_clean_trial_reports_no_exception(tmp_path: Path):
     trial = tmp_path / "job" / "demo__abc"
     trial.mkdir(parents=True)
     (trial / "result.json").write_text(json.dumps({"id": "t1", "exception_info": None}))
-    assert _gate._trial_exception(tmp_path) is None
+    assert _gate._trial_exception(trial) is None
+
+
+def test_a_step_exception_cannot_replace_the_clean_trial_exception(tmp_path: Path):
+    trial = tmp_path / "job" / "demo__abc"
+    step = trial / "steps" / "analyze"
+    step.mkdir(parents=True)
+    (trial / "result.json").write_text(json.dumps({"id": "t1", "exception_info": None}))
+    (step / "result.json").write_text(
+        json.dumps(
+            {
+                "exception_info": {
+                    "exception_type": "HandledStepError",
+                    "exception_message": "step recovered",
+                }
+            }
+        )
+    )
+
+    assert _gate._trial_exception(trial) is None
 
 
 def _fake_harbor_artifacts(

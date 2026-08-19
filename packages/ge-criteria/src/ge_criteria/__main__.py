@@ -18,11 +18,16 @@ from ge_criteria.verifier import run
 
 class _SafeArgumentParser(argparse.ArgumentParser):
     def error(self, message: str) -> Never:
-        if "--judge-env" in message:
+        if "--judge-env" in message and "--judge-env-file" not in message:
             self.exit(
                 2,
                 "ge-rewardkit: error: --judge-env was removed; use an "
                 "owner-private --judge-env-file\n",
+            )
+        if message.startswith("unrecognized arguments:"):
+            self.exit(
+                2,
+                "ge-rewardkit: error: unrecognized arguments; use --help\n",
             )
         super().error(message)
 

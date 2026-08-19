@@ -61,6 +61,39 @@ def test_legacy_judge_env_value_argument_is_rejected_without_echo(
     assert secret not in error
 
 
+def test_supported_judge_env_file_missing_path_keeps_accurate_diagnostic(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["ge-rewardkit", "tests", "--judge-env-file"])
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+
+    assert exc.value.code == 2
+    error = capsys.readouterr().err
+    assert "expected one argument" in error
+    assert "was removed" not in error
+
+
+def test_unrecognized_argument_never_echoes_possible_credential(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    secret = "sk-unrecognized-command-line-value-778899"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["ge-rewardkit", "tests", "--judgeenv", f"OPENAI_API_KEY={secret}"],
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+
+    assert exc.value.code == 2
+    error = capsys.readouterr().err
+    assert "unrecognized arguments; use --help" in error
+    assert secret not in error
+
+
 def test_deletion_only_force_variable_cannot_be_set_from_channel(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
