@@ -13,9 +13,22 @@ a worker, or a container to assert.
 
 from __future__ import annotations
 
-import pytest
+from uuid import uuid4
 
-from ge_api.cli import CREDENTIAL_ERRORS, _parse_env, build_parser
+import pytest
+import sqlalchemy as sa
+
+import ge_api.cli as api_cli
+from ge_api.cli import (
+    CREDENTIAL_ERRORS,
+    _enforce_gate_batch_cap,
+    _parse_env,
+    _run_gate,
+    _run_gate_all,
+    _validate_gate_batch,
+    build_parser,
+)
+from ge_api.db.session import dispose_engine
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
@@ -89,3 +102,501 @@ def test_malformed_selector_error_does_not_echo_the_supplied_text() -> None:
 
     assert str(excinfo.value) == "--env expects NAME=VALUE"
     assert opaque not in str(excinfo.value)
+
+
+def test_gate_all_requires_a_positive_bounded_limit_and_scope_flags() -> None:
+    args = build_parser().parse_args(
+        ["gate", "--all", "--limit", "480", "--org", "apex-agents", "--original-only"]
+    )
+    _validate_gate_batch(args)
+    assert args.limit == 480
+    assert args.org == "apex-agents"
+    assert args.original_only is True
+    assert args.include_oracle is False
+
+    for argv in (["gate", "--all"], ["gate", "--all", "--limit", "0"]):
+        with pytest.raises(ValueError, match="positive --limit"):
+            _validate_gate_batch(build_parser().parse_args(argv))
+
+
+def test_paid_batch_requires_positive_estimate_and_finite_cap() -> None:
+    args = build_parser().parse_args(
+        [
+            "gate",
+            "--all",
+            "--limit",
+            "4",
+            "--include-oracle",
+            "--estimated-usd",
+            "0.25",
+            "--max-oracle-usd",
+            "1.00",
+        ]
+    )
+    _validate_gate_batch(args)
+    assert args.max_oracle_usd == 1.0
+
+    with pytest.raises(ValueError, match="--max-oracle-usd"):
+        _validate_gate_batch(
+            build_parser().parse_args(
+                ["gate", "--all", "--limit", "4", "--include-oracle"]
+            )
+        )
+
+    with pytest.raises(ValueError, match="requires --include-oracle"):
+        _validate_gate_batch(
+            build_parser().parse_args(
+                ["gate", "--all", "--limit", "4", "--max-oracle-usd", "1.00"]
+            )
+        )
+
+
+def test_gate_batch_cap_refuses_all_before_enqueue_and_names_safe_limit() -> None:
+    args = build_parser().parse_args(
+        [
+            "gate",
+            "--all",
+            "--limit",
+            "5",
+            "--include-oracle",
+            "--estimated-usd",
+            "0.25",
+            "--max-oracle-usd",
+            "1.00",
+        ]
+    )
+    with pytest.raises(ValueError, match=r"use --limit 4"):
+        _enforce_gate_batch_cap(5, args)
+    _enforce_gate_batch_cap(4, args)
+
+
+def test_single_gate_paid_authorization_requires_a_valid_cap() -> None:
+    nop_only = build_parser().parse_args(["gate", "task-id"])
+    assert api_cli._validate_gate_single(nop_only) == (False, 0.0)
+
+    paid = build_parser().parse_args(
+        [
+            "gate",
+            "task-id",
+            "--include-oracle",
+            "--estimated-usd",
+            "0.25",
+            "--max-oracle-usd",
+            "0.25",
+        ]
+    )
+    assert api_cli._validate_gate_single(paid) == (True, 0.25)
+
+    invalid_argv = (
+        ["gate", "task-id", "--max-oracle-usd", "1.00"],
+        ["gate", "task-id", "--include-oracle"],
+        [
+            "gate",
+            "task-id",
+            "--include-oracle",
+            "--estimated-usd",
+            "0",
+            "--max-oracle-usd",
+            "1.00",
+        ],
+        [
+            "gate",
+            "task-id",
+            "--include-oracle",
+            "--estimated-usd",
+            "0.25",
+            "--max-oracle-usd",
+            "0.24",
+        ],
+    )
+    for argv in invalid_argv:
+        with pytest.raises(ValueError):
+            api_cli._validate_gate_single(build_parser().parse_args(argv))
+
+
+async def test_nop_batch_scope_and_selector_propagation(
+    engine, database_url, monkeypatch, capsys
+) -> None:
+    user_id = f"batch-user-{uuid4()}"
+    org = f"batch-org-{uuid4()}"
+    original, fork, other = uuid4(), uuid4(), uuid4()
+    digests = {
+        original: "sha256:" + "1" * 64,
+        fork: "sha256:" + "2" * 64,
+        other: "sha256:" + "3" * 64,
+    }
+    async with engine.begin() as connection:
+        await connection.execute(
+            sa.text(
+                "INSERT INTO users (user_id, role) VALUES (:user, 'contributor'::role)"
+            ),
+            {"user": user_id},
+        )
+        for task_id, task_org, name, parent in (
+            (original, org, "original", None),
+            (fork, org, "fork", digests[original]),
+            (other, "another-org", "other", None),
+        ):
+            await connection.execute(
+                sa.text(
+                    "INSERT INTO tasks (task_id, org, name, version, digest, "
+                    "archive_digest, state, contributor_id, title, domain, "
+                    "forked_from_digest) VALUES (:task, :org, :name, 1, :digest, "
+                    ":digest, 'draft'::review_state, :user, :name, 'test', :parent)"
+                ),
+                {
+                    "task": task_id,
+                    "org": task_org,
+                    "name": name,
+                    "digest": digests[task_id],
+                    "user": user_id,
+                    "parent": parent,
+                },
+            )
+
+    monkeypatch.setenv("GE_API_DATABASE_URL", database_url)
+    await dispose_engine()
+    args = build_parser().parse_args(
+        [
+            "gate",
+            "--all",
+            "--limit",
+            "10",
+            "--org",
+            org,
+            "--original-only",
+            "--as-user",
+            user_id,
+            "--env",
+            "REWARDKIT_JUDGE=codex",
+        ]
+    )
+    try:
+        assert await _run_gate_all(args) == 0
+        async with engine.connect() as connection:
+            row = (
+                await connection.execute(
+                    sa.text(
+                        "SELECT r.task_id, r.oracle_authorized, j.estimated_usd, "
+                        "e.name, e.value FROM validity_gate_runs r "
+                        "JOIN job_submissions j ON j.job_id = r.job_id "
+                        "JOIN job_env e ON e.job_id = j.job_id "
+                        "WHERE j.submitted_by = :user"
+                    ),
+                    {"user": user_id},
+                )
+            ).one()
+        assert row == (
+            original,
+            False,
+            0.0,
+            "REWARDKIT_JUDGE",
+            "codex",
+        )
+        assert await _run_gate_all(args) == 0
+        async with engine.connect() as connection:
+            assert (
+                await connection.scalar(
+                    sa.text(
+                        "SELECT count(*) FROM job_submissions "
+                        "WHERE submitted_by = :user"
+                    ),
+                    {"user": user_id},
+                )
+                == 1
+            )
+        assert "active  1 ladders skipped or reused" in capsys.readouterr().out
+
+        async with engine.begin() as connection:
+            await connection.execute(
+                sa.text(
+                    "UPDATE job_submissions SET status = 'succeeded'::run_status, "
+                    "finished_at = now() WHERE submitted_by = :user"
+                ),
+                {"user": user_id},
+            )
+            await connection.execute(
+                sa.text(
+                    "INSERT INTO validity_gate_results "
+                    "(task_id, digest, nop_reward, nop_exceptions) "
+                    "VALUES (:task, :digest, 0.0, 0)"
+                ),
+                {"task": original, "digest": digests[original]},
+            )
+
+        # Nop-only replay leaves the completed free rung untouched.
+        assert await _run_gate_all(args) == 0
+        paid_args = build_parser().parse_args(
+            [
+                "gate",
+                "--all",
+                "--limit",
+                "10",
+                "--org",
+                org,
+                "--original-only",
+                "--as-user",
+                user_id,
+                "--env",
+                "REWARDKIT_JUDGE=codex",
+                "--include-oracle",
+                "--estimated-usd",
+                "0.25",
+                "--max-oracle-usd",
+                "1.00",
+            ]
+        )
+        assert await _run_gate_all(paid_args) == 0
+        async with engine.connect() as connection:
+            rungs = list(
+                await connection.scalars(
+                    sa.text(
+                        "SELECT r.rung::text FROM validity_gate_runs r "
+                        "JOIN job_submissions j ON j.job_id = r.job_id "
+                        "WHERE j.submitted_by = :user ORDER BY r.requested_at"
+                    ),
+                    {"user": user_id},
+                )
+            )
+        assert rungs == ["nop", "oracle"]
+    finally:
+        await dispose_engine()
+        async with engine.begin() as connection:
+            await connection.execute(
+                sa.text("DELETE FROM job_submissions WHERE submitted_by = :user"),
+                {"user": user_id},
+            )
+            await connection.execute(
+                sa.text("DELETE FROM tasks WHERE task_id = ANY(:tasks)"),
+                {"tasks": [original, fork, other]},
+            )
+            await connection.execute(
+                sa.text("DELETE FROM users WHERE user_id = :user"), {"user": user_id}
+            )
+
+
+async def test_nop_batch_queues_unmeasured_gate_row_and_skips_clean_nop(
+    engine, database_url, monkeypatch, capsys
+) -> None:
+    user_id = f"batch-null-user-{uuid4()}"
+    org = f"batch-null-org-{uuid4()}"
+    unmeasured, clean_nop = uuid4(), uuid4()
+    digests = {
+        unmeasured: "sha256:" + "4" * 64,
+        clean_nop: "sha256:" + "5" * 64,
+    }
+    async with engine.begin() as connection:
+        await connection.execute(
+            sa.text(
+                "INSERT INTO users (user_id, role) VALUES (:user, 'contributor'::role)"
+            ),
+            {"user": user_id},
+        )
+        for task_id, name in ((unmeasured, "unmeasured"), (clean_nop, "clean-nop")):
+            await connection.execute(
+                sa.text(
+                    "INSERT INTO tasks (task_id, org, name, version, digest, "
+                    "archive_digest, state, contributor_id, title, domain) "
+                    "VALUES (:task, :org, :name, 1, :digest, :digest, "
+                    "'draft'::review_state, :user, :name, 'test')"
+                ),
+                {
+                    "task": task_id,
+                    "org": org,
+                    "name": name,
+                    "digest": digests[task_id],
+                    "user": user_id,
+                },
+            )
+        # Ingest creates this authoritative row before either gate rung has
+        # executed. Its nullable measurements must mean "queue nop", not SQL
+        # UNKNOWN that disappears behind a negated clean-nop predicate.
+        await connection.execute(
+            sa.text(
+                "INSERT INTO validity_gate_results (task_id, digest) "
+                "VALUES (:unmeasured, :unmeasured_digest), "
+                "(:clean_nop, :clean_nop_digest)"
+            ),
+            {
+                "unmeasured": unmeasured,
+                "unmeasured_digest": digests[unmeasured],
+                "clean_nop": clean_nop,
+                "clean_nop_digest": digests[clean_nop],
+            },
+        )
+        await connection.execute(
+            sa.text(
+                "UPDATE validity_gate_results SET nop_reward = 0.0, "
+                "nop_exceptions = 0 WHERE task_id = :task"
+            ),
+            {"task": clean_nop},
+        )
+
+    monkeypatch.setenv("GE_API_DATABASE_URL", database_url)
+    await dispose_engine()
+    args = build_parser().parse_args(
+        [
+            "gate",
+            "--all",
+            "--limit",
+            "10",
+            "--org",
+            org,
+            "--as-user",
+            user_id,
+        ]
+    )
+    try:
+        assert await _run_gate_all(args) == 0
+        async with engine.connect() as connection:
+            rows = list(
+                (
+                    await connection.execute(
+                        sa.text(
+                            "SELECT r.task_id, r.rung::text FROM validity_gate_runs r "
+                            "JOIN job_submissions j ON j.job_id = r.job_id "
+                            "WHERE j.submitted_by = :user"
+                        ),
+                        {"user": user_id},
+                    )
+                ).tuples()
+            )
+        assert rows == [(unmeasured, "nop")]
+        output = capsys.readouterr().out
+        assert "queued  1 gate rungs" in output
+        assert "awaiting 1 paid oracle authorizations" in output
+    finally:
+        await dispose_engine()
+        async with engine.begin() as connection:
+            await connection.execute(
+                sa.text("DELETE FROM job_submissions WHERE submitted_by = :user"),
+                {"user": user_id},
+            )
+            await connection.execute(
+                sa.text("DELETE FROM tasks WHERE task_id = ANY(:tasks)"),
+                {"tasks": [unmeasured, clean_nop]},
+            )
+            await connection.execute(
+                sa.text("DELETE FROM users WHERE user_id = :user"), {"user": user_id}
+            )
+
+
+async def test_single_gate_only_authorizes_oracle_after_bounded_opt_in(
+    engine, database_url, monkeypatch
+) -> None:
+    user_id = f"single-gate-user-{uuid4()}"
+    org = f"single-gate-org-{uuid4()}"
+    nop_only, paid, over_cap, cap_without_opt_in = (uuid4() for _ in range(4))
+    tasks = (nop_only, paid, over_cap, cap_without_opt_in)
+    digests = {
+        task_id: "sha256:" + digit * 64
+        for task_id, digit in zip(tasks, "6789", strict=True)
+    }
+    async with engine.begin() as connection:
+        await connection.execute(
+            sa.text(
+                "INSERT INTO users (user_id, role) VALUES (:user, 'contributor'::role)"
+            ),
+            {"user": user_id},
+        )
+        for index, task_id in enumerate(tasks):
+            await connection.execute(
+                sa.text(
+                    "INSERT INTO tasks (task_id, org, name, version, digest, "
+                    "archive_digest, state, contributor_id, title, domain) "
+                    "VALUES (:task, :org, :name, 1, :digest, :digest, "
+                    "'draft'::review_state, :user, :name, 'test')"
+                ),
+                {
+                    "task": task_id,
+                    "org": org,
+                    "name": f"single-{index}",
+                    "digest": digests[task_id],
+                    "user": user_id,
+                },
+            )
+
+    monkeypatch.setenv("GE_API_DATABASE_URL", database_url)
+    await dispose_engine()
+    try:
+        nop_args = build_parser().parse_args(
+            ["gate", str(nop_only), "--as-user", user_id]
+        )
+        assert await _run_gate(nop_args) == 0
+
+        paid_args = build_parser().parse_args(
+            [
+                "gate",
+                str(paid),
+                "--as-user",
+                user_id,
+                "--include-oracle",
+                "--estimated-usd",
+                "0.25",
+                "--max-oracle-usd",
+                "0.25",
+            ]
+        )
+        assert await _run_gate(paid_args) == 0
+
+        over_cap_args = build_parser().parse_args(
+            [
+                "gate",
+                str(over_cap),
+                "--as-user",
+                user_id,
+                "--include-oracle",
+                "--estimated-usd",
+                "0.25",
+                "--max-oracle-usd",
+                "0.24",
+            ]
+        )
+        assert await _run_gate(over_cap_args) == 2
+
+        invalid_args = build_parser().parse_args(
+            [
+                "gate",
+                str(cap_without_opt_in),
+                "--as-user",
+                user_id,
+                "--max-oracle-usd",
+                "1.00",
+            ]
+        )
+        assert await _run_gate(invalid_args) == 2
+
+        async with engine.connect() as connection:
+            rows = list(
+                (
+                    await connection.execute(
+                        sa.text(
+                            "SELECT r.task_id, r.oracle_authorized, j.estimated_usd "
+                            "FROM validity_gate_runs r "
+                            "JOIN job_submissions j ON j.job_id = r.job_id "
+                            "WHERE j.submitted_by = :user"
+                        ),
+                        {"user": user_id},
+                    )
+                ).tuples()
+            )
+        assert {
+            task_id: (authorized, estimate) for task_id, authorized, estimate in rows
+        } == {
+            nop_only: (False, 0.0),
+            paid: (True, 0.25),
+        }
+    finally:
+        await dispose_engine()
+        async with engine.begin() as connection:
+            await connection.execute(
+                sa.text("DELETE FROM job_submissions WHERE submitted_by = :user"),
+                {"user": user_id},
+            )
+            await connection.execute(
+                sa.text("DELETE FROM tasks WHERE task_id = ANY(:tasks)"),
+                {"tasks": list(tasks)},
+            )
+            await connection.execute(
+                sa.text("DELETE FROM users WHERE user_id = :user"), {"user": user_id}
+            )

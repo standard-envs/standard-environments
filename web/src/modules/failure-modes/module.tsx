@@ -24,13 +24,13 @@ import {
   type FailureAnalysis,
   type TrialOutcome,
 } from "@/lib/failure-modes";
-import { deriveGateFromTrials, deriveVerdict } from "@/lib/verifier";
+import { deriveVerdict, presentGate } from "@/lib/verifier";
 import { cn } from "@/lib/utils";
 
 import type { ModuleProps } from "../types";
 import type { FailureModesConfig } from "./manifest";
 
-type Props = ModuleProps<FailureModesConfig, "taskTrials" | "gateEvidence", never>;
+type Props = ModuleProps<FailureModesConfig, "taskTrials" | "validityGate", never>;
 
 const BUCKET_TONE: Record<AttributionBucket, "err" | "ok" | "warn" | "neutral"> = {
   task: "err",
@@ -56,14 +56,14 @@ export default function FailureModes({ config, data }: Props) {
       exceptionType: trial.exceptionType,
     }));
 
-    const gate = deriveGateFromTrials(data.gateEvidence.taskName, data.gateEvidence.runs);
+    const gate = presentGate(data.validityGate);
     const oracle = gate.rungs.find((r) => r.id === "oracle");
 
     return analyzeFailures(
       { taskName: data.taskTrials.taskName, oracleStatus: oracle?.status ?? "not_run" },
       outcomes,
     );
-  }, [data.taskTrials, data.gateEvidence]);
+  }, [data.taskTrials, data.validityGate]);
 
   const signals = config.showPending
     ? analysis.signals

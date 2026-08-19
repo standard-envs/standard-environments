@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import JobSubmission, UserCredential
@@ -71,6 +72,7 @@ from ge_worker.settings import WorkerSettings
 logger = logging.getLogger(__name__)
 
 _RUNNER_UNAVAILABLE_WARNING_INTERVAL_SECONDS = 60.0
+_CAPACITY_EXHAUSTED_WARNING_INTERVAL_SECONDS = 60.0
 
 
 @dataclass(slots=True)
@@ -96,6 +98,7 @@ class JobService:
         self._services = services
         self._settings = settings
         self._last_runner_unavailable_warning_at: float | None = None
+        self._last_capacity_exhausted_warning_at: float | None = None
 
     # -- submit ----------------------------------------------------------
 
@@ -134,43 +137,110 @@ class JobService:
 
     # -- run -------------------------------------------------------------
 
-    async def claim_and_launch(self, session: AsyncSession) -> JobSubmission | None:
+    async def _runner_ready(self) -> bool:
+        """Probe runtime readiness without claiming or consuming an attempt."""
+        ensure_ready = getattr(self._services.runner, "ensure_ready", None)
+        if ensure_ready is None:
+            return True
+        try:
+            await ensure_ready()
+        except OSError as exc:
+            now = time.monotonic()
+            last_warning = self._last_runner_unavailable_warning_at
+            if (
+                last_warning is None
+                or now - last_warning >= _RUNNER_UNAVAILABLE_WARNING_INTERVAL_SECONDS
+            ):
+                logger.warning("runner unavailable; leaving queue untouched: %s", exc)
+                self._last_runner_unavailable_warning_at = now
+            return False
+        self._last_runner_unavailable_warning_at = None
+        return True
+
+    async def _warn_if_capacity_exhausted(
+        self,
+        session: AsyncSession,
+        *,
+        running_count: int,
+        capacity: int,
+    ) -> None:
+        """Make a fail-closed queue stall visible without logging every poll."""
+        if capacity > 0:
+            self._last_capacity_exhausted_warning_at = None
+            return
+        pending_count = await store.pending_count(session, kinds=self._settings.kinds)
+        if pending_count == 0:
+            self._last_capacity_exhausted_warning_at = None
+            return
+        now = time.monotonic()
+        last_warning = self._last_capacity_exhausted_warning_at
+        if (
+            last_warning is not None
+            and now - last_warning < _CAPACITY_EXHAUSTED_WARNING_INTERVAL_SECONDS
+        ):
+            return
+        logger.warning(
+            "worker capacity exhausted: running=%d cap=%d pending=%d; "
+            "operator action required: inspect RUNNING jobs and restore runner "
+            "shutdown proof before recovery",
+            running_count,
+            self._settings.max_running_jobs,
+            pending_count,
+        )
+        self._last_capacity_exhausted_warning_at = now
+
+    async def _heartbeat_reservation(
+        self, job_id: UUID, lease_token: UUID, stop: asyncio.Event
+    ) -> None:
+        """Keep a committed capacity reservation live through slow launch IO."""
+        interval = max(0.1, self._settings.lease_seconds / 3)
+        while True:
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=interval)
+                return
+            except TimeoutError:
+                pass
+            try:
+                async with self._sessionmaker() as heartbeat_session:
+                    job = await heartbeat_session.get(JobSubmission, job_id)
+                    if (
+                        job is None
+                        or job.status is not RunStatus.RUNNING
+                        or job.lease_token != lease_token
+                    ):
+                        return
+                    await store.heartbeat(
+                        heartbeat_session,
+                        job,
+                        lease_seconds=self._settings.lease_seconds,
+                    )
+                    await heartbeat_session.commit()
+            except Exception:  # noqa: BLE001 -- next interval can recover
+                logger.exception("could not heartbeat launch reservation %s", job_id)
+
+    async def claim_and_launch(
+        self,
+        session: AsyncSession,
+        *,
+        claimed_job: JobSubmission | None = None,
+        check_ready: bool = True,
+    ) -> JobSubmission | None:
         """Take one job off the queue and hand it to Harbor.
 
         The handle is persisted immediately after launch and before anything
         else can fail. That ordering is the durability guarantee: a crash one
         instruction later leaves a job we can still find.
         """
-        ensure_ready = getattr(self._services.runner, "ensure_ready", None)
-        if ensure_ready is not None:
-            try:
-                await ensure_ready()
-            except OSError as exc:
-                # Runtime availability is a worker property, not a job failure.
-                # Claiming before this check would consume attempts across the
-                # entire durable queue during an installation or rollout gap.
-                now = time.monotonic()
-                last_warning = self._last_runner_unavailable_warning_at
-                if (
-                    last_warning is None
-                    or now - last_warning
-                    >= _RUNNER_UNAVAILABLE_WARNING_INTERVAL_SECONDS
-                ):
-                    logger.warning(
-                        "runner unavailable; leaving queue untouched: %s", exc
-                    )
-                    self._last_runner_unavailable_warning_at = now
-                return None
-            else:
-                # A later outage deserves an immediate first warning rather
-                # than inheriting the previous outage's suppression window.
-                self._last_runner_unavailable_warning_at = None
+        if check_ready and not await self._runner_ready():
+            return None
 
-        job = await store.claim(
-            session,
-            kinds=self._settings.kinds,
-            lease_seconds=self._settings.lease_seconds,
-        )
+        job = claimed_job
+        if job is None:
+            job = await store.claim(
+                session,
+                kinds=self._settings.kinds,
+                lease_seconds=self._settings.lease_seconds,
+            )
         if job is None:
             return None
 
@@ -605,12 +675,94 @@ class JobService:
                     touched += 1
             touched += await store.reclaim_expired(session)
 
-            for _ in range(self._settings.max_launches_per_tick):
-                claimed = await self.claim_and_launch(session)
-                if claimed is None:
-                    break
-                touched += 1
+            reservations: list[JobSubmission] = []
+            if await self._runner_ready():
+                # Serialize only count-and-claim. Claimed RUNNING rows are the
+                # durable capacity reservations another worker counts; commit
+                # them before bundle IO or runner.submit so the advisory lock
+                # never starves heartbeats or serializes external work.
+                await session.execute(
+                    sa.text(
+                        "SELECT pg_advisory_xact_lock("
+                        "hashtext(current_database()), :lock_key)"
+                    ),
+                    {"lock_key": 0x474521},
+                )
+                running_count = await store.running_count(
+                    session, kinds=self._settings.kinds
+                )
+                capacity = max(0, self._settings.max_running_jobs - running_count)
+                await self._warn_if_capacity_exhausted(
+                    session, running_count=running_count, capacity=capacity
+                )
+                launch_count = min(self._settings.max_launches_per_tick, capacity)
+                for _ in range(launch_count):
+                    claimed = await store.claim(
+                        session,
+                        kinds=self._settings.kinds,
+                        lease_seconds=self._settings.lease_seconds,
+                    )
+                    if claimed is None:
+                        break
+                    reservations.append(claimed)
+                    touched += 1
 
+                await session.commit()
+
+            heartbeat_guards: dict[UUID, tuple[asyncio.Event, asyncio.Task[None]]] = {}
+            for job in reservations:
+                if job.lease_token is None:
+                    continue
+                stop = asyncio.Event()
+                heartbeat_guards[job.job_id] = (
+                    stop,
+                    asyncio.create_task(
+                        self._heartbeat_reservation(job.job_id, job.lease_token, stop)
+                    ),
+                )
+            try:
+                for job in reservations:
+                    guard = heartbeat_guards.get(job.job_id)
+                    try:
+                        await self.claim_and_launch(
+                            session, claimed_job=job, check_ready=False
+                        )
+                    except BaseException:
+                        if guard is not None:
+                            guard[0].set()
+                        # Release any row lock taken while materialising or
+                        # recording this launch before its independent
+                        # heartbeat is awaited.
+                        await session.rollback()
+                        if guard is not None:
+                            await guard[1]
+                            heartbeat_guards.pop(job.job_id, None)
+                        raise
+
+                    if guard is not None:
+                        guard[0].set()
+                    # Persist the handle (or nack) and release this job's row
+                    # lock one launch at a time. Later reservations continue
+                    # heartbeating while they wait for their turn.
+                    await session.commit()
+                    if guard is not None:
+                        await guard[1]
+                        heartbeat_guards.pop(job.job_id, None)
+            finally:
+                # Cancellation or a database error may leave reservations we
+                # never reached. Do not leak their heartbeat tasks.
+                if heartbeat_guards:
+                    await session.rollback()
+                for stop, _ in heartbeat_guards.values():
+                    stop.set()
+                if heartbeat_guards:
+                    await asyncio.gather(
+                        *(task for _, task in heartbeat_guards.values()),
+                        return_exceptions=True,
+                    )
+
+            # Include the jobs launched above, while retaining adoption of
+            # durable RUNNING rows from before this worker/tick.
             running = await store.adopt_running(session, kinds=self._settings.kinds)
             for job in running:
                 await self.poll(session, job)

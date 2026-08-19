@@ -539,4 +539,7 @@ class ValidityGateRun(Base):
     #: 012's `contract_ok` -- a backfill would have to invent a rung those rows
     #: never had. Every row this writer creates sets it.
     rung: Mapped[GateRung | None] = mapped_column(pg_enum(GateRung, "gate_rung"))
+    oracle_authorized: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.false()
+    )
     requested_at: Mapped[datetime] = created_at()

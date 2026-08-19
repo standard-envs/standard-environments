@@ -80,6 +80,83 @@ def test_schema_matches_models(migrated_database: str) -> None:
     command.check(_alembic_config(migrated_database))
 
 
+def test_gate_oracle_authorization_preserves_only_active_legacy_ladders(
+    migrated_database: str,
+) -> None:
+    config = _alembic_config(migrated_database)
+    sync_url = migrated_database.replace("+asyncpg", "+psycopg")
+    engine = sa.create_engine(sync_url)
+    user_id = f"legacy-gate-{uuid4()}"
+    task_id, active_job_id, finished_job_id = uuid4(), uuid4(), uuid4()
+    digest = "sha256:" + "a" * 64
+    try:
+        command.downgrade(config, "016a1b2c3d4e")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "INSERT INTO users (user_id, role) "
+                    "VALUES (:user, 'contributor'::role)"
+                ),
+                {"user": user_id},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO tasks (task_id, org, name, version, digest, "
+                    "archive_digest, "
+                    "state, contributor_id, title, domain) VALUES "
+                    "(:task, 'legacy', 'gate', 1, :digest, :digest, "
+                    "'draft'::review_state, "
+                    ":user, 'legacy gate', 'test')"
+                ),
+                {"task": task_id, "digest": digest, "user": user_id},
+            )
+            for job_id, status in (
+                (active_job_id, "pending"),
+                (finished_job_id, "succeeded"),
+            ):
+                connection.execute(
+                    sa.text(
+                        "INSERT INTO job_submissions "
+                        "(job_id, status, harbor_job_config, estimated_usd) "
+                        "VALUES (:job, CAST(:status AS run_status), '{}'::jsonb, 0.25)"
+                    ),
+                    {"job": job_id, "status": status},
+                )
+                connection.execute(
+                    sa.text(
+                        "INSERT INTO validity_gate_runs "
+                        "(job_id, task_id, digest, rung) "
+                        "VALUES (:job, :task, :digest, 'nop'::gate_rung)"
+                    ),
+                    {"job": job_id, "task": task_id, "digest": digest},
+                )
+
+        command.upgrade(config, "head")
+        with engine.connect() as connection:
+            rows = connection.execute(
+                sa.text(
+                    "SELECT job_id, oracle_authorized FROM validity_gate_runs "
+                    "WHERE job_id IN (:active, :finished)"
+                ),
+                {"active": active_job_id, "finished": finished_job_id},
+            ).all()
+            assert dict(rows) == {active_job_id: True, finished_job_id: False}
+    finally:
+        command.upgrade(config, "head")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("DELETE FROM job_submissions WHERE job_id IN (:a, :f)"),
+                {"a": active_job_id, "f": finished_job_id},
+            )
+            connection.execute(
+                sa.text("DELETE FROM tasks WHERE task_id = :task"), {"task": task_id}
+            )
+            connection.execute(
+                sa.text("DELETE FROM users WHERE user_id = :user"), {"user": user_id}
+            )
+        engine.dispose()
+
+
 def test_job_env_security_sweep_and_database_policy(migrated_database: str) -> None:
     """Historical plaintext is removed and cannot be reintroduced by raw SQL.
 

@@ -49,16 +49,18 @@ export function BenchIndex() {
         <div className="mt-5 space-y-3">
           {groups.map((group) => (
             <section
-              key={group.taskName}
+              key={group.key}
               className="overflow-hidden rounded-[var(--radius-lg)] border border-border bg-panel"
             >
               <header className="flex flex-wrap items-center gap-2 border-b border-border-soft bg-elev px-3 py-2">
                 <h2 className="font-mono text-[12.5px] font-medium">{group.taskName}</h2>
                 <div className="flex-1" />
-                {group.hasGateEvidence ? (
-                  <Chip tone="ok">gate evidence</Chip>
+                {group.validityGate ? (
+                  <Chip tone={group.validityGate.passed ? "ok" : "warn"}>
+                    {group.validityGate.outcome.replace(/_/g, " ")}
+                  </Chip>
                 ) : (
-                  <Chip>no gate run</Chip>
+                  <Chip>gate row unavailable</Chip>
                 )}
                 <Spread trials={group.trials} />
               </header>

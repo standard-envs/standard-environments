@@ -34,7 +34,7 @@ import type {
   Credential,
   CredentialDraft,
   CriteriaSet,
-  GateEvidence,
+  GateResult,
   GradeReport,
   Task,
   TaskTrials,
@@ -65,8 +65,8 @@ export interface ResourceMap {
   /* ── the diagnostics surfaces (SPEC §8.4d, §8.4e, §8.4i) ──────────────
      Five keys rather than one `diagnostics` blob, because they have
      genuinely different scopes and a module should declare which it needs.
-     `trajectory` and `verifier` are about ONE trial; `gateEvidence` and
-     `taskTrials` are about the task across trials, which is exactly the
+     `trajectory` and `verifier` are about ONE trial; `validityGate` and
+     `validityGate` and `taskTrials` are about the exact task version across trials, which is exactly the
      input a per-trajectory grader does not get (§8.4d "Build note"). A
      module asking for one must not silently receive the other. */
 
@@ -74,8 +74,8 @@ export interface ResourceMap {
   trajectory: AtifTrajectory;
   /** One trial's `reward.json` + `reward-details.json`. */
   verifier: VerifierArtifacts;
-  /** A task's nop/oracle runs — the validity gate's raw evidence. */
-  gateEvidence: GateEvidence;
+  /** The server's authoritative validity-gate row for this exact task version. */
+  validityGate: GateResult | null;
   /** Every graded trial of a task, across agents. The cross-model spread. */
   taskTrials: TaskTrials;
 

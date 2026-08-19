@@ -1,21 +1,31 @@
 import { describe, expect, it } from "vitest";
 
-import type { RealTrialRecord, RewardDetails } from "@/contracts/atif";
+import type { GateResult, RealTrialRecord, RewardDetails } from "@/contracts/atif";
 
-import { deriveGateFromTrials, deriveVerdict, type GateRungRun } from "./verifier";
+import { deriveVerdict, presentGate } from "./verifier";
 import claudeCodeSample from "@/data/real/sample-claude-code.json";
 import codexSample from "@/data/real/sample-codex.json";
-import gates from "@/data/real/gates.json";
 
 const CODEX = codexSample as unknown as RealTrialRecord;
 const CLAUDE = claudeCodeSample as unknown as RealTrialRecord;
 
-/** The real gate evidence, vendored by `scripts/extract-gates.mjs`. */
-function runsFor(taskName: string): readonly GateRungRun[] {
-  const task = gates.tasks.find((t) => t.taskName === taskName);
-  if (!task) throw new Error(`no vendored gate evidence for ${taskName}`);
-  return task.runs as readonly GateRungRun[];
-}
+const GATE: GateResult = {
+  taskId: "0ddecafb-c12f-4a5f-bc19-e8b75a43720c",
+  digest: "a".repeat(64),
+  nopReward: 0,
+  oracleReward: 1,
+  nopExceptions: 0,
+  oracleExceptions: 0,
+  canaryPresent: true,
+  schemaValid: true,
+  qualityCheckPassed: true,
+  qualityCheckNotes: null,
+  gateError: null,
+  gateErrorDetail: null,
+  checkedAt: "2026-08-18T12:00:00Z",
+  outcome: "passing",
+  passed: true,
+};
 
 describe("deriveVerdict — real reward artifacts", () => {
   it("reads the passing codex run", () => {
@@ -141,158 +151,72 @@ describe("deriveVerdict — degenerate inputs", () => {
   });
 });
 
-describe("deriveGateFromTrials — real evidence", () => {
-  it("reads ge/gate-probe as passing: nop 0.0, oracle 1.0", () => {
-    const gate = deriveGateFromTrials("ge/gate-probe", runsFor("ge/gate-probe"));
-    expect(gate.outcome).toBe("passing");
+describe("presentGate — authoritative server row", () => {
+  it("copies the server outcome even when numeric columns suggest otherwise", () => {
+    const gate = presentGate({ ...GATE, outcome: "checks_failed", passed: false });
+    expect(gate.outcome).toBe("checks_failed");
     expect(gate.rungs.map((r) => r.status)).toEqual(["pass", "pass"]);
-    expect(gate.rungs[0].observed).toBe(0);
-    expect(gate.rungs[1].observed).toBe(1);
-    expect(gate.rungs[0].runs).toBeGreaterThan(1);
+    expect(gate.reading).not.toMatch(/solution path exists/);
   });
 
-  it("reads ge/nop-positive as the blocker it is", () => {
-    const gate = deriveGateFromTrials("ge/nop-positive", runsFor("ge/nop-positive"));
-    expect(gate.outcome).toBe("nop_positive");
-    expect(gate.rungs[0].status).toBe("fail");
-    expect(gate.reading).toMatch(/measures nothing/);
-  });
-
-  it("excludes a voided oracle run from the mean instead of scoring it 0", () => {
-    // world425-jrf-01 really has three oracle runs at 1.0 and one that raised
-    // RewardFileNotFoundError. Counting the void as a zero would drop the
-    // oracle to 0.75 and wrongly read the task as ungradeable.
-    const gate = deriveGateFromTrials("apex-agents/world425-jrf-01", runsFor("apex-agents/world425-jrf-01"));
-    const oracle = gate.rungs.find((r) => r.id === "oracle");
-    expect(oracle?.voids).toBe(1);
-    expect(oracle?.observed).toBe(1);
-    expect(oracle?.status).toBe("pass");
-    expect(gate.outcome).toBe("passing");
-    expect(gate.gateErrors).toContain("reward_file_missing");
-  });
-
-  it("refuses to call world425-jcf-01 passing, because its nop rung never ran", () => {
-    // This assertion previously read `passing`, which encoded the defect: the
-    // task has an oracle at 1.0 and NO nop run, and the gate was reporting
-    // "nop scores 0.0 and the oracle scores 1.0" on evidence that does not
-    // exist. Two tasks in the shipped corpus are this shape.
-    const gate = deriveGateFromTrials("apex-agents/world425-jcf-01", runsFor("apex-agents/world425-jcf-01"));
-    expect(gate.rungs.find((r) => r.id === "nop")?.status).toBe("not_run");
-    expect(gate.rungs.find((r) => r.id === "oracle")?.status).toBe("pass");
+  it("keeps a quality-check failure as checks_failed", () => {
+    const gate = presentGate({
+      ...GATE,
+      outcome: "checks_failed",
+      passed: false,
+      qualityCheckPassed: false,
+      qualityCheckNotes: "corpus invariant failed",
+    });
     expect(gate.outcome).toBe("checks_failed");
-    expect(gate.reading).not.toMatch(/nop scores 0\.0/);
-    expect(gate.reading).toMatch(/unmeasured rung is not a passing one/);
+    expect(gate.reading).toMatch(/corpus invariant failed/);
   });
 
-  it("never claims a measurement no rung produced, across the whole corpus", () => {
-    // The invariant behind the fix, asserted over every real task rather than
-    // the one that happened to expose it.
-    for (const task of gates.tasks) {
-      const gate = deriveGateFromTrials(task.taskName, task.runs as readonly GateRungRun[]);
-      if (gate.outcome === "passing") {
-        expect(gate.rungs.every((r) => r.status === "pass")).toBe(true);
-      }
-      if (gate.reading.includes("nop scores 0.0")) {
-        expect(gate.rungs.find((r) => r.id === "nop")?.status).toBe("pass");
-      }
-    }
+  it("never cites a missing oracle score for nop_positive", () => {
+    const gate = presentGate({
+      ...GATE,
+      outcome: "nop_positive",
+      passed: false,
+      nopReward: 0.5,
+      oracleReward: null,
+      oracleExceptions: null,
+    });
+    expect(gate.reading).toMatch(/nop/i);
+    expect(gate.reading).not.toMatch(/oracle scores|oracle 1\.0/i);
   });
 
-  it("surfaces a recovered void: one failed oracle run, then a clean one", () => {
-    const gate = deriveGateFromTrials("apex-agents/world246-es-02", runsFor("apex-agents/world246-es-02"));
-    const oracle = gate.rungs.find((r) => r.id === "oracle");
-    expect(oracle?.runs).toBe(2);
-    expect(oracle?.voids).toBe(1);
-    expect(oracle?.observed).toBe(1);
-    expect(oracle?.note).toMatch(/1 void excluded/);
+  it("distinguishes a missing row from an explicit not_run row", () => {
+    expect(presentGate(null).availability).toBe("unavailable");
+    const notRun = presentGate({
+      ...GATE,
+      outcome: "not_run",
+      passed: false,
+      nopReward: null,
+      oracleReward: null,
+      nopExceptions: null,
+      oracleExceptions: null,
+      checkedAt: null,
+    });
+    expect(notRun.availability).toBe("available");
+    expect(notRun.outcome).toBe("not_run");
   });
 
-  it("carries the corpus-wide not-run fact honestly", () => {
-    expect(gates.gateRowsNotRun).toBeGreaterThan(0);
-    expect(gates.gateRowsNotRun).toBeLessThanOrEqual(gates.gateRowsTotal);
-  });
-});
-
-describe("deriveGateFromTrials — outcome classification", () => {
-  const run = (over: Partial<GateRungRun> & Pick<GateRungRun, "rung">): GateRungRun => ({
-    reward: null,
-    exceptionType: null,
-    startedAt: "2026-08-17T12:00:00Z",
-    finishedAt: null,
-    ...over,
-  });
-
-  it("is not_run with no evidence at all", () => {
-    const gate = deriveGateFromTrials("t", []);
-    expect(gate.outcome).toBe("not_run");
-    expect(gate.rungs.every((r) => r.status === "not_run")).toBe(true);
-  });
-
-  it("is void when every run raised", () => {
-    const gate = deriveGateFromTrials("t", [
-      run({ rung: "nop", exceptionType: "RewardFileNotFoundError" }),
-      run({ rung: "oracle", exceptionType: "RewardFileNotFoundError" }),
-    ]);
-    expect(gate.outcome).toBe("void");
-    expect(gate.gateErrors).toEqual(["reward_file_missing"]);
-  });
-
-  it("is oracle_below_one when the reference solution underperforms", () => {
-    const gate = deriveGateFromTrials("t", [
-      run({ rung: "nop", reward: 0 }),
-      run({ rung: "oracle", reward: 0.6 }),
-    ]);
-    expect(gate.outcome).toBe("oracle_below_one");
-  });
-
-  it("prefers nop_positive over oracle_below_one when both fail", () => {
-    // A task that passes without work is unsalvageable; an oracle below 1.0
-    // is fixable. Reporting the deeper blocker first is the useful order.
-    const gate = deriveGateFromTrials("t", [
-      run({ rung: "nop", reward: 1 }),
-      run({ rung: "oracle", reward: 0.5 }),
-    ]);
-    expect(gate.outcome).toBe("nop_positive");
-  });
-
-  it("refuses to call a task passing with no oracle evidence", () => {
-    const gate = deriveGateFromTrials("t", [run({ rung: "nop", reward: 0 })]);
-    expect(gate.outcome).toBe("checks_failed");
-    expect(gate.reading).toMatch(/mandatory/);
-  });
-
-  it("refuses to call a task passing when the nop rung voided", () => {
-    const gate = deriveGateFromTrials("t", [
-      run({ rung: "nop", exceptionType: "RewardFileNotFoundError" }),
-      run({ rung: "oracle", reward: 1 }),
-    ]);
-    expect(gate.rungs.find((r) => r.id === "nop")?.status).toBe("void");
-    expect(gate.outcome).toBe("checks_failed");
-  });
-
-  it("passes only when BOTH rungs produced their expected result", () => {
-    const gate = deriveGateFromTrials("t", [
-      run({ rung: "nop", reward: 0 }),
-      run({ rung: "oracle", reward: 1 }),
-    ]);
-    expect(gate.outcome).toBe("passing");
-    expect(gate.rungs.every((r) => r.status === "pass")).toBe(true);
-  });
-
-  it("maps unknown Harbor exceptions to the honest catch-all", () => {
-    const gate = deriveGateFromTrials("t", [
-      run({ rung: "oracle", exceptionType: "SomethingNobodyPredicted" }),
-    ]);
+  it("renders a void reward as absent evidence, never zero", () => {
+    const gate = presentGate({
+      ...GATE,
+      outcome: "void",
+      passed: false,
+      nopReward: 0,
+      nopExceptions: 1,
+      gateError: "harness_error",
+    });
+    expect(gate.rungs[0]).toMatchObject({ status: "void", observed: null });
     expect(gate.gateErrors).toEqual(["harness_error"]);
   });
 
-  it("averages a rung over its runs", () => {
-    const gate = deriveGateFromTrials("t", [
-      run({ rung: "nop", reward: 0 }),
-      run({ rung: "nop", reward: 0.5 }),
-      run({ rung: "oracle", reward: 1 }),
-    ]);
-    expect(gate.rungs[0].observed).toBeCloseTo(0.25, 6);
-    expect(gate.rungs[0].status).toBe("fail");
+  it("fails closed when a newer server sends an unknown outcome", () => {
+    const gate = presentGate({ ...GATE, outcome: "future_state" } as unknown as GateResult);
+    expect(gate.availability).toBe("unavailable");
+    expect(gate.outcome).toBeNull();
+    expect(gate.reading).toMatch(/unsupported/i);
   });
 });

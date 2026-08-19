@@ -38,17 +38,21 @@ the evidence is in the ticket's Review.
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
 from harbor_fixtures import gate_job_result, job_result, rung_job_result, rung_trial
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables import (
     JobSubmission,
+    Task,
     Trial,
     ValidityGateResult,
     ValidityGateRun,
@@ -59,6 +63,7 @@ from ge_api.services.gate import (
     GateRunRefused,
     bundle_path,
     enqueue_gate_run,
+    enqueue_gate_run_idempotent,
     gate_job_config,
     materialise_bundle,
 )
@@ -828,6 +833,179 @@ async def test_a_gate_run_starts_on_the_free_rung(
     run = await session.get(ValidityGateRun, job.job_id)
     assert run.rung is GateRung.NOP
     assert job.harbor_job_config["agents"] == [{"name": "nop"}]
+    assert run.oracle_authorized is True
+
+
+async def test_repeated_pending_nop_reuses_the_active_ladder(
+    session, gated_task, bundle_storage, worker_settings, tmp_path
+) -> None:
+    service = make_service(session, ladder(), worker_settings, storage=bundle_storage)
+    first = await enqueue_gate_run_idempotent(
+        session,
+        gated_task,
+        meter=service._services.meter,
+        bundle_root=tmp_path / "bundles",
+        submitted_by="dev-contributor",
+    )
+    second = await enqueue_gate_run_idempotent(
+        session,
+        gated_task,
+        meter=service._services.meter,
+        bundle_root=tmp_path / "bundles",
+        submitted_by="dev-contributor",
+    )
+
+    assert first.created is True
+    assert second.created is False
+    assert second.job.job_id == first.job.job_id
+    assert await store.pending_count(session, kinds=[GATE_KIND]) == 1
+
+
+async def test_full_ladder_refuses_to_reuse_legacy_nop_only_intent(
+    session, gated_task, bundle_storage, worker_settings, tmp_path
+) -> None:
+    meter = make_service(
+        session, ladder(), worker_settings, storage=bundle_storage
+    )._services.meter
+    legacy = await enqueue_gate_run_idempotent(
+        session,
+        gated_task,
+        meter=meter,
+        bundle_root=tmp_path / "bundles",
+        submitted_by="dev-contributor",
+        oracle_authorized=False,
+    )
+
+    with pytest.raises(GateRunRefused) as caught:
+        await enqueue_gate_run_idempotent(
+            session,
+            gated_task,
+            meter=meter,
+            bundle_root=tmp_path / "bundles",
+            submitted_by="dev-contributor",
+            oracle_authorized=True,
+        )
+
+    assert str(legacy.job.job_id) in str(caught.value)
+    assert "oracle_authorized" in str(caught.value)
+
+
+async def test_concurrent_sessions_create_one_pending_ladder(
+    engine, worker_settings, tmp_path
+) -> None:
+    user_id = f"gate-concurrency-{uuid4()}"
+    task_id = uuid4()
+    digest = "sha256:" + "b" * 64
+    async with engine.begin() as connection:
+        await connection.execute(
+            sa.text(
+                "INSERT INTO users (user_id, role) VALUES (:user, 'contributor'::role)"
+            ),
+            {"user": user_id},
+        )
+        await connection.execute(
+            sa.text(
+                "INSERT INTO tasks (task_id, org, name, version, digest, "
+                "archive_digest, state, contributor_id, title, domain) VALUES "
+                "(:task, 'test', 'concurrent-gate', 1, :digest, :digest, "
+                "'draft'::review_state, :user, 'concurrent gate', 'test')"
+            ),
+            {"task": task_id, "digest": digest, "user": user_id},
+        )
+
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+
+    async def enqueue_once():
+        async with factory() as isolated:
+            task = await isolated.get(Task, task_id)
+            meter = make_service(isolated, ladder(), worker_settings)._services.meter
+            result = await enqueue_gate_run_idempotent(
+                isolated,
+                task,
+                meter=meter,
+                bundle_root=tmp_path / "bundles",
+                submitted_by=user_id,
+            )
+            await isolated.commit()
+            return result
+
+    try:
+        first, second = await asyncio.gather(enqueue_once(), enqueue_once())
+        assert sorted((first.created, second.created)) == [False, True]
+        assert first.job.job_id == second.job.job_id
+    finally:
+        async with engine.begin() as connection:
+            await connection.execute(
+                sa.text("DELETE FROM job_submissions WHERE submitted_by = :user"),
+                {"user": user_id},
+            )
+            await connection.execute(
+                sa.text("DELETE FROM tasks WHERE task_id = :task"), {"task": task_id}
+            )
+            await connection.execute(
+                sa.text("DELETE FROM users WHERE user_id = :user"), {"user": user_id}
+            )
+
+
+async def test_nop_only_sweep_finishes_without_chaining_oracle(
+    session, gated_task, bundle_storage, worker_settings, tmp_path
+) -> None:
+    runner = ladder()
+    service = make_service(session, runner, worker_settings, storage=bundle_storage)
+    await enqueue_gate_run(
+        session,
+        gated_task,
+        meter=service._services.meter,
+        bundle_root=tmp_path / "bundles",
+        submitted_by="dev-contributor",
+        oracle_authorized=False,
+    )
+    await service.tick()
+
+    gate = await session.get(ValidityGateResult, gated_task.task_id)
+    await session.refresh(gate)
+    assert runner.rungs_run == ["nop"]
+    assert gate.checked_at is None
+    assert gate.outcome is GateOutcome.NOT_RUN
+    assert await store.pending_count(session, kinds=[GATE_KIND]) == 0
+
+
+async def test_pending_oracle_is_reused_when_nop_completion_replays(
+    session, gated_task, bundle_storage, worker_settings, tmp_path
+) -> None:
+    meter = make_service(
+        session, ladder(), worker_settings, storage=bundle_storage
+    )._services.meter
+    nop = await enqueue_gate_run_idempotent(
+        session,
+        gated_task,
+        meter=meter,
+        bundle_root=tmp_path / "bundles",
+        submitted_by="dev-contributor",
+    )
+    nop.job.status = RunStatus.RUNNING
+    first = await enqueue_gate_run_idempotent(
+        session,
+        gated_task,
+        meter=meter,
+        bundle_root=tmp_path / "bundles",
+        submitted_by="dev-contributor",
+        rung=GateRung.ORACLE,
+        predecessor_job_id=nop.job.job_id,
+    )
+    replay = await enqueue_gate_run_idempotent(
+        session,
+        gated_task,
+        meter=meter,
+        bundle_root=tmp_path / "bundles",
+        submitted_by="dev-contributor",
+        rung=GateRung.ORACLE,
+        predecessor_job_id=nop.job.job_id,
+    )
+
+    assert first.created is True
+    assert replay.created is False
+    assert replay.job.job_id == first.job.job_id
 
 
 async def test_gate_runs_are_refused_over_budget(

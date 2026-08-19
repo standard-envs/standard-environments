@@ -17,9 +17,9 @@ import { Chip } from "@/components/ui/chip";
 import type { ResourceEnvelope } from "@/modules/types";
 import {
   fetchTrialRecord,
-  gateEvidenceFor,
   getTrialEntry,
   taskTrialsFor,
+  validityGateFor,
   verifierArtifactsFor,
 } from "@/data/real";
 import { diagnosticsLayout } from "@/data/layouts";
@@ -51,8 +51,12 @@ export function BenchTrial({ trialId }: { trialId: string }) {
   const resources: ResourceEnvelope = {
     trajectory: record.data?.trajectory,
     verifier: verifierArtifactsFor(trialId),
-    gateEvidence: gateEvidenceFor(taskName ?? ""),
-    taskTrials: taskTrialsFor(taskName ?? ""),
+    validityGate: validityGateFor(entry?.taskId ?? null, entry?.taskDigest ?? null),
+    taskTrials: taskTrialsFor(
+      taskName ?? "",
+      entry?.taskId ?? null,
+      entry?.taskDigest ?? null,
+    ),
   };
 
   if (!entry) {

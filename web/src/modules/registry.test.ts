@@ -26,7 +26,7 @@ const RESOURCE_KEYS = {
   trials: true,
   trajectory: true,
   verifier: true,
-  gateEvidence: true,
+  validityGate: true,
   taskTrials: true,
   credentials: true,
 } satisfies Record<ResourceKey, true>;

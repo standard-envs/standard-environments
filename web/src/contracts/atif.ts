@@ -144,6 +144,8 @@ export interface RealTrialRecord {
   readonly trialName: string;
   readonly taskName: string | null;
   readonly taskChecksum: string | null;
+  readonly taskId: string | null;
+  readonly taskDigest: string | null;
   readonly jobName: string;
   readonly startedAt: string | null;
   readonly finishedAt: string | null;
@@ -158,6 +160,9 @@ export interface RealTrialIndexEntry {
   readonly id: string;
   readonly trialName: string;
   readonly taskName: string | null;
+  readonly taskChecksum: string | null;
+  readonly taskId: string | null;
+  readonly taskDigest: string | null;
   readonly jobName: string;
   readonly agent: string;
   readonly agentVersion: string | null;
@@ -234,20 +239,6 @@ export interface VerifierArtifacts {
   readonly rewardDetails: RewardDetails | null;
   /** Harbor exception type when the trial raised. Void iff reward is null. */
   readonly exceptionType: string | null;
-}
-
-/** One nop or oracle run of a task — the gate ladder's raw evidence. */
-export interface GateRun {
-  readonly rung: "nop" | "oracle";
-  readonly reward: number | null;
-  readonly exceptionType: string | null;
-  readonly startedAt: string;
-  readonly finishedAt: string | null;
-}
-
-export interface GateEvidence {
-  readonly taskName: string;
-  readonly runs: readonly GateRun[];
 }
 
 /**

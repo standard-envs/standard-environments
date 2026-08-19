@@ -2,10 +2,9 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
-import type { GateEvidence, RealTrialRecord, TaskTrials } from "@/contracts";
+import type { GateResult, RealTrialRecord, TaskTrials } from "@/contracts";
 import claudeCodeSample from "@/data/real/sample-claude-code.json";
 import codexSample from "@/data/real/sample-codex.json";
-import gates from "@/data/real/gates.json";
 
 import type { ModuleCapabilities } from "../types";
 import FailureModes from "./module";
@@ -30,21 +29,34 @@ const REAL_PAIR: TaskTrials = {
   })),
 };
 
-function evidenceFor(taskName: string): GateEvidence {
-  const task = gates.tasks.find((t) => t.taskName === taskName);
-  return { taskName, runs: (task?.runs ?? []) as GateEvidence["runs"] };
-}
+const PASS_GATE: GateResult = {
+  taskId: "0ddecafb-c12f-4a5f-bc19-e8b75a43720c",
+  digest: "a".repeat(64),
+  nopReward: 0,
+  oracleReward: 1,
+  nopExceptions: 0,
+  oracleExceptions: 0,
+  canaryPresent: true,
+  schemaValid: true,
+  qualityCheckPassed: true,
+  qualityCheckNotes: null,
+  gateError: null,
+  gateErrorDetail: null,
+  checkedAt: "2026-08-18T12:00:00Z",
+  outcome: "passing",
+  passed: true,
+};
 
 function renderModule(
   taskTrials: TaskTrials,
-  gateEvidence: GateEvidence = evidenceFor(taskTrials.taskName),
+  validityGate: GateResult | null = null,
   overrides: Partial<FailureModesConfig> = {},
 ) {
   return render(
     <FailureModes
       instanceId="fm"
       config={failureModesConfigSchema.parse(overrides) as FailureModesConfig}
-      data={{ taskTrials, gateEvidence }}
+      data={{ taskTrials, validityGate }}
       actions={{}}
       capabilities={CAPS}
     />,
@@ -119,7 +131,7 @@ describe("honesty about what is derived", () => {
       ],
     };
 
-    renderModule(bothFail, evidenceFor("apex-agents/world425-jcf-01"));
+    renderModule(bothFail, PASS_GATE);
     expect(screen.getByText("mode_and_remediation")).toBeInTheDocument();
     expect(screen.getByText(/Not derivable from artifacts/)).toBeInTheDocument();
     expect(screen.getByText(/Nothing is guessed here on purpose/)).toBeInTheDocument();
@@ -128,7 +140,7 @@ describe("honesty about what is derived", () => {
   });
 
   it("can hide pending signals, and then shows only derived ones", () => {
-    renderModule(REAL_PAIR, evidenceFor(TASK), { showPending: false });
+    renderModule(REAL_PAIR, null, { showPending: false });
     expect(screen.queryByText(/Not derivable from artifacts/)).not.toBeInTheDocument();
   });
 
@@ -165,7 +177,7 @@ describe("provenance is stated, not implied", () => {
         exceptionType: null,
       })),
     };
-    renderModule(bothFail, evidenceFor("apex-agents/world425-jcf-01"));
+    renderModule(bothFail, PASS_GATE);
     expect(screen.getByText("partly measured")).toBeInTheDocument();
     expect(screen.getByText(/awaiting the failure-mode analyzer/)).toBeInTheDocument();
   });

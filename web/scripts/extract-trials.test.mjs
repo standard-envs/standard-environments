@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -26,7 +27,7 @@ import {
   redactSecrets,
 } from "../src/lib/credential-patterns.mjs";
 import { auditArtifactPaths, publishRemediation } from "./audit-artifacts.mjs";
-import { extract } from "./extract-trials.mjs";
+import { extract, loadTaskIdentities } from "./extract-trials.mjs";
 
 const JWT =
   "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9" +
@@ -35,13 +36,23 @@ const JWT =
 const REFRESH = "rt_live_9f8e7d6c5b4a32100987654321abcdef";
 const ACCOUNT = "acct_884412_not_a_real_one";
 const TRIAL_UUID = "8f5ab23e-70c1-4b2a-a419-e53c475f6b31";
+const TASK_ID = "1e561b6d-3eaa-4691-89da-8f0ebad04ef7";
+const TASK_DIGEST = `sha256:${"b".repeat(64)}`;
 const AUDIT_SCRIPT = join(process.cwd(), "scripts", "audit-artifacts.mjs");
+const EXTRACT_SCRIPT = join(process.cwd(), "scripts", "extract-trials.mjs");
 const TEMP_ROOTS = [];
 
 function temporaryRoot(prefix) {
   const root = mkdtempSync(prefix);
   TEMP_ROOTS.push(root);
   return root;
+}
+
+function extractTrials(jobDirs, { outputRoot }) {
+  return extract(jobDirs, {
+    outputRoot,
+    taskIdentities: new Map([[TASK_DIGEST, TASK_ID]]),
+  });
 }
 
 afterEach(() => {
@@ -164,11 +175,17 @@ function writeTrial(
       id: trialId,
       trial_name: trialName,
       task_name: "acme/widget",
+      // Harbor's TaskId is a structured source descriptor, never the platform UUID.
+      task_id: { path: "data/harbor/acme/tasks/widget" },
       task_checksum: "abc123",
       started_at: startedAt,
       finished_at: finishedAt,
       exception_info: null,
     }),
+  );
+  writeFileSync(
+    join(trialDir, "lock.json"),
+    JSON.stringify({ schema_version: 2, task: { name: "widget", digest: TASK_DIGEST } }),
   );
   writeFileSync(join(trialDir, "verifier", "reward.json"), JSON.stringify({ reward: 1.0 }));
   return authJson;
@@ -181,7 +198,7 @@ describe("trial extraction credential boundary", () => {
     const outDir = join(root, "out");
     const authJson = writeTrial(jobDir);
 
-    extract([jobDir], { outputRoot: outDir });
+    extractTrials([jobDir], { outputRoot: outDir });
 
     const bytes = readFileSync(join(outDir, "trials", `${TRIAL_UUID}.json`), "utf8");
     expect(bytes).not.toContain(JWT);
@@ -219,6 +236,132 @@ describe("trial extraction credential boundary", () => {
       { value: "«redacted:keyed-secret»", retry_count: 101 },
     ]);
     expect(stored.reward.reward).toBe(1.0);
+    expect(stored.taskId).toBe(TASK_ID);
+    expect(stored.taskDigest).toBe(TASK_DIGEST);
+    expect(JSON.parse(readFileSync(join(outDir, "manifest.json"), "utf8"))[0].taskDigest).toBe(
+      TASK_DIGEST,
+    );
+  });
+
+  it("fails closed when the lock digest has no authoritative platform UUID", () => {
+    const root = temporaryRoot(join(tmpdir(), "ge-extract-missing-task-identity-"));
+    const jobDir = join(root, "job");
+    const outDir = join(root, "out");
+    writeTrial(jobDir);
+
+    expect(() =>
+      extract([jobDir], {
+        outputRoot: outDir,
+        taskIdentities: new Map([[`sha256:${"c".repeat(64)}`, TASK_ID]]),
+      }),
+    ).toThrow(/no authoritative task UUID for lock digest/);
+  });
+
+  it("CLI resolves Harbor task objects through a validated gate snapshot", () => {
+    const root = temporaryRoot(join(tmpdir(), "ge-extract-task-snapshot-"));
+    const jobDir = join(root, "job");
+    const outDir = join(root, "out");
+    const snapshot = join(root, "gates.json");
+    writeTrial(jobDir);
+    writeFileSync(
+      snapshot,
+      JSON.stringify({
+        source: "validity_gate_results via ValidityGateRead",
+        gateRowsTotal: 1,
+        gateRowsNotRun: 1,
+        gates: [{ taskId: TASK_ID, digest: TASK_DIGEST, outcome: "not_run" }],
+      }),
+    );
+
+    const result = spawnSync(
+      process.execPath,
+      [EXTRACT_SCRIPT, "--output-root", outDir, "--gate-snapshot", snapshot, jobDir],
+      { cwd: process.cwd(), encoding: "utf8" },
+    );
+
+    expect(result.status, result.stderr).toBe(0);
+    const [manifest] = JSON.parse(readFileSync(join(outDir, "manifest.json"), "utf8"));
+    expect(manifest.taskId).toBe(TASK_ID);
+    expect(manifest.taskDigest).toBe(TASK_DIGEST);
+  });
+
+  it("fresh real-corpus regeneration preserves seven durable task pairs with two trials each", () => {
+    const root = temporaryRoot(join(tmpdir(), "ge-extract-real-corpus-"));
+    const stagedJobs = [join(root, "complete"), join(root, "partial")];
+    const source = join(
+      process.cwd(),
+      "..",
+      "services",
+      "api",
+      "tests",
+      "data",
+      "harbor_job_complete",
+    );
+    const committedManifest = JSON.parse(
+      readFileSync(join(process.cwd(), "src", "data", "real", "manifest.json"), "utf8"),
+    );
+    const expectedPairs = new Set(
+      committedManifest.map(({ taskId, taskDigest }) => `${taskDigest}\0${taskId}`),
+    );
+    const selectedDigests = new Set(committedManifest.map(({ taskDigest }) => taskDigest));
+
+    stagedJobs.forEach((job) => mkdirSync(job, { recursive: true }));
+    let replayIndex = 0;
+    for (const entry of readdirSync(source, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const trialDir = join(source, entry.name);
+      const lock = JSON.parse(readFileSync(join(trialDir, "lock.json"), "utf8"));
+      if (!selectedDigests.has(lock.task.digest)) continue;
+      const firstDir = join(stagedJobs[0], entry.name);
+      cpSync(trialDir, firstDir, { recursive: true });
+      const replayName = `${entry.name}-replay`;
+      const replayDir = join(stagedJobs[1], replayName);
+      cpSync(trialDir, replayDir, { recursive: true });
+      const resultPath = join(replayDir, "result.json");
+      const result = JSON.parse(readFileSync(resultPath, "utf8"));
+      replayIndex += 1;
+      result.id = `00000000-0000-4000-8000-${String(replayIndex).padStart(12, "0")}`;
+      writeFileSync(resultPath, JSON.stringify(result));
+      for (const stagedDir of [firstDir, replayDir]) {
+        const stagedResult = JSON.parse(
+          readFileSync(join(stagedDir, "result.json"), "utf8"),
+        );
+        mkdirSync(join(stagedDir, "agent"), { recursive: true });
+        writeFileSync(
+          join(stagedDir, "agent", "trajectory.json"),
+          JSON.stringify({
+            schema_version: "ATIF-v1.7",
+            agent: {
+              name: stagedResult.config.agent.name,
+              model_name: stagedResult.config.agent.model_name,
+            },
+            steps: [],
+          }),
+        );
+      }
+    }
+
+    const outputRoot = join(root, "out");
+    const taskIdentities = loadTaskIdentities(
+      join(process.cwd(), "src", "data", "real", "gates.json"),
+    );
+    extract(stagedJobs, { outputRoot, taskIdentities });
+
+    const regenerated = JSON.parse(
+      readFileSync(join(outputRoot, "manifest.json"), "utf8"),
+    );
+    const grouped = Map.groupBy(regenerated, ({ taskId }) => taskId);
+    expect(regenerated).toHaveLength(14);
+    expect(grouped.size).toBe(7);
+    expect([...grouped.values()].map((trials) => trials.length)).toEqual(
+      Array(7).fill(2),
+    );
+    expect(
+      new Set(regenerated.map(({ taskId, taskDigest }) => `${taskDigest}\0${taskId}`)),
+    ).toEqual(expectedPairs);
+    expect(
+      regenerated.every(({ taskId, taskDigest }) => taskIdentities.get(taskDigest) === taskId),
+    ).toBe(true);
   });
 
   it("never publishes or prints a raw trial-derived identifier", () => {
@@ -254,7 +397,7 @@ describe("trial extraction credential boundary", () => {
     });
 
     try {
-      extract([jobDir], { outputRoot: outDir });
+      extractTrials([jobDir], { outputRoot: outDir });
     } finally {
       log.mockRestore();
       warn.mockRestore();
@@ -327,7 +470,7 @@ describe("trial extraction credential boundary", () => {
     });
 
     try {
-      extract([jobAlias], { outputRoot: outDir });
+      extractTrials([jobAlias], { outputRoot: outDir });
     } finally {
       log.mockRestore();
     }
@@ -355,7 +498,7 @@ describe("trial extraction credential boundary", () => {
     const outDir = join(root, "out");
     writeTrial(jobDir);
 
-    extract([jobDir], { outputRoot: outDir });
+    extractTrials([jobDir], { outputRoot: outDir });
 
     const stored = JSON.parse(
       readFileSync(join(outDir, "trials", `${TRIAL_UUID}.json`), "utf8"),
@@ -373,8 +516,8 @@ describe("trial extraction credential boundary", () => {
     writeTrial(first, { trialId: "not-a-uuid" });
     writeTrial(second, { trialId: "not-a-uuid" });
 
-    extract([first], { outputRoot: firstOut });
-    extract([second], { outputRoot: secondOut });
+    extractTrials([first], { outputRoot: firstOut });
+    extractTrials([second], { outputRoot: secondOut });
 
     expect(JSON.parse(readFileSync(join(firstOut, "manifest.json"), "utf8"))[0].id).toBe(
       JSON.parse(readFileSync(join(secondOut, "manifest.json"), "utf8"))[0].id,
@@ -389,7 +532,7 @@ describe("trial extraction credential boundary", () => {
     writeTrial(first, { trialId: "not-a-uuid" });
     writeTrial(second, { trialId: "not-a-uuid" });
 
-    extract([first, second], { outputRoot: out });
+    extractTrials([first, second], { outputRoot: out });
 
     const manifest = JSON.parse(readFileSync(join(out, "manifest.json"), "utf8"));
     expect(manifest).toHaveLength(1);
@@ -409,8 +552,8 @@ describe("trial extraction credential boundary", () => {
       finishedAt: "2026-08-18T13:01:00Z",
     });
 
-    extract([first, second], { outputRoot: forwardOut });
-    extract([second, first], { outputRoot: reverseOut });
+    extractTrials([first, second], { outputRoot: forwardOut });
+    extractTrials([second, first], { outputRoot: reverseOut });
 
     const ids = (output) =>
       JSON.parse(readFileSync(join(output, "manifest.json"), "utf8"))
@@ -437,7 +580,7 @@ describe("trial extraction credential boundary", () => {
     changed.steps[0].message = "different run content";
     writeFileSync(secondTrajectory, JSON.stringify(changed));
 
-    expect(() => extract([first, second], { outputRoot: out })).toThrow(
+    expect(() => extractTrials([first, second], { outputRoot: out })).toThrow(
       /trial identifier collision/,
     );
   });

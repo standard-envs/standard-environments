@@ -21,7 +21,9 @@ Harbor rather than us.
 
 from __future__ import annotations
 
+import asyncio
 import json
+from contextlib import suppress
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -31,6 +33,7 @@ from uuid import UUID
 import pytest
 import sqlalchemy as sa
 from harbor_fixtures import job_result, trial_result
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables import Job, JobEnv, JobSubmission, Trial
 from ge_core.config import Settings
@@ -40,7 +43,7 @@ from ge_core.models.credential import (
     CredentialRole,
 )
 from ge_core.ports.meter import CeilingDecision, SpendRefused
-from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
+from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
 from ge_worker import store
 from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings
@@ -430,6 +433,225 @@ async def test_two_workers_do_not_claim_the_same_job(
     second = await store.claim(session)
     assert first is not None
     assert second is None
+
+
+async def test_repeated_ticks_never_exceed_global_running_capacity(
+    session, users, runner, worker_settings
+) -> None:
+    settings = worker_settings.model_copy(
+        update={"max_launches_per_tick": 4, "max_running_jobs": 2}
+    )
+    service = make_service(session, runner, settings)
+    for _ in range(5):
+        await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+
+    await service.tick()
+    await service.tick()
+    assert len(runner.submissions) == 2
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count()).where(JobSubmission.status == RunStatus.RUNNING)
+        )
+        == 2
+    )
+
+    runner.status_value = RunStatus.SUCCEEDED
+    await service.tick()
+    runner.status_value = RunStatus.RUNNING
+    await service.tick()
+    assert len(runner.submissions) == 4
+
+
+async def test_ambiguous_runtimes_warn_once_when_they_exhaust_capacity(
+    session, users, worker_settings, monkeypatch
+) -> None:
+    """An unprovable Harbor stays put, but a wedged queue is operator-visible."""
+
+    class AmbiguousRuntimeRunner(FakeRunner):
+        async def runtime_state(self, job_id: UUID) -> RuntimeState:
+            return RuntimeState.UNKNOWN
+
+    settings = worker_settings.model_copy(
+        update={"max_launches_per_tick": 2, "max_running_jobs": 2}
+    )
+    runner = AmbiguousRuntimeRunner()
+    service = make_service(session, runner, settings)
+    for _ in range(3):
+        await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+
+    warnings: list[tuple[str, tuple[object, ...]]] = []
+    monkeypatch.setattr(
+        "ge_worker.service.logger.warning",
+        lambda message, *values: warnings.append((message, values)),
+    )
+
+    await service.tick()
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.status == RunStatus.RUNNING)
+        .values(lease_expires_at=datetime.now(UTC) - timedelta(seconds=1))
+    )
+    await session.flush()
+
+    await service.tick()
+    await service.tick()
+
+    assert len(runner.submissions) == 2
+    assert await store.pending_count(session) == 1
+    assert len(warnings) == 1
+    assert warnings[0] == (
+        "worker capacity exhausted: running=%d cap=%d pending=%d; "
+        "operator action required: inspect RUNNING jobs and restore runner "
+        "shutdown proof before recovery",
+        (2, 2, 1),
+    )
+
+    # A real recovery clears the limiter, so a later independent saturation is
+    # visible immediately rather than suppressed by the previous incident.
+    runner.status_value = RunStatus.SUCCEEDED
+    await service.tick()
+    runner.status_value = RunStatus.RUNNING
+    await service.tick()
+    for _ in range(2):
+        await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    await service.tick()
+    await service.tick()
+
+    assert len(warnings) == 2
+
+
+async def test_concurrent_workers_serialize_running_capacity(engine, runner) -> None:
+    from ge_core.adapters.factory import build_services
+
+    settings = WorkerSettings(max_launches_per_tick=4, max_running_jobs=2)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    services = replace(build_services(Settings()), runner=runner)
+    workers = [JobService(factory, services, settings) for _ in range(2)]
+    job_ids = []
+    async with factory() as session:
+        for _ in range(5):
+            job = await store.enqueue(session, harbor_job_config={"jobs": []})
+            job_ids.append(job.job_id)
+        await session.commit()
+
+    try:
+        await asyncio.gather(*(worker.tick() for worker in workers))
+        async with factory() as session:
+            running = await session.scalar(
+                sa.select(sa.func.count()).where(
+                    JobSubmission.status == RunStatus.RUNNING
+                )
+            )
+        assert running == 2
+        assert len(runner.submissions) == 2
+    finally:
+        async with engine.begin() as connection:
+            await connection.execute(
+                sa.delete(JobSubmission).where(JobSubmission.job_id.in_(job_ids))
+            )
+
+
+async def test_capacity_lock_is_released_before_runner_submit(engine) -> None:
+    from ge_core.adapters.factory import build_services
+
+    class BlockingRunner(FakeRunner):
+        def __init__(self) -> None:
+            super().__init__()
+            self.started = asyncio.Event()
+            self.release = asyncio.Event()
+
+        async def submit(self, spec: JobSpec) -> RunHandle:
+            self.started.set()
+            await self.release.wait()
+            return await super().submit(spec)
+
+    runner = BlockingRunner()
+    settings = WorkerSettings(
+        max_launches_per_tick=2, max_running_jobs=2, lease_seconds=1
+    )
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    services = replace(build_services(Settings()), runner=runner)
+    first = JobService(factory, services, settings)
+    second = JobService(factory, services, settings)
+    async with factory() as session:
+        jobs = [
+            await store.enqueue(session, harbor_job_config={"jobs": []})
+            for _ in range(3)
+        ]
+        job_ids = [job.job_id for job in jobs]
+        await session.commit()
+
+    first_tick = asyncio.create_task(first.tick())
+    try:
+        await asyncio.wait_for(runner.started.wait(), timeout=1)
+        await asyncio.sleep(1.2)
+        await asyncio.wait_for(second.tick(), timeout=0.5)
+        assert len(runner.submissions) == 0
+    finally:
+        runner.release.set()
+        await first_tick
+        async with engine.begin() as connection:
+            await connection.execute(
+                sa.delete(JobSubmission).where(JobSubmission.job_id.in_(job_ids))
+            )
+
+
+async def test_launch_heartbeat_cannot_deadlock_on_ticks_own_row_lock(engine) -> None:
+    from ge_core.adapters.factory import build_services
+
+    class SequencedRunner(FakeRunner):
+        def __init__(self) -> None:
+            super().__init__()
+            self.first_started = asyncio.Event()
+            self.first_release = asyncio.Event()
+            self.second_started = asyncio.Event()
+            self.second_release = asyncio.Event()
+
+        async def submit(self, spec: JobSpec) -> RunHandle:
+            if not self.first_started.is_set():
+                self.first_started.set()
+                await self.first_release.wait()
+            else:
+                self.second_started.set()
+                await self.second_release.wait()
+            return await super().submit(spec)
+
+    runner = SequencedRunner()
+    settings = WorkerSettings(
+        max_launches_per_tick=2, max_running_jobs=2, lease_seconds=1
+    )
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    services = replace(build_services(Settings()), runner=runner)
+    worker = JobService(factory, services, settings)
+    async with factory() as session:
+        jobs = [
+            await store.enqueue(session, harbor_job_config={"jobs": []})
+            for _ in range(2)
+        ]
+        job_ids = [job.job_id for job in jobs]
+        await session.commit()
+
+    tick = asyncio.create_task(worker.tick())
+    try:
+        await asyncio.wait_for(runner.first_started.wait(), timeout=1)
+        runner.first_release.set()
+        await asyncio.wait_for(runner.second_started.wait(), timeout=1)
+        # The first handle is flushed but uncommitted. Let its independent
+        # heartbeat reach Postgres and wait on that row lock.
+        await asyncio.sleep(0.5)
+        runner.second_release.set()
+        await asyncio.wait_for(asyncio.shield(tick), timeout=0.5)
+    finally:
+        runner.first_release.set()
+        runner.second_release.set()
+        if not tick.done():
+            tick.cancel()
+        with suppress(asyncio.CancelledError):
+            await tick
+        async with engine.begin() as connection:
+            await connection.execute(
+                sa.delete(JobSubmission).where(JobSubmission.job_id.in_(job_ids))
+            )
 
 
 # --------------------------------------------------------------------------

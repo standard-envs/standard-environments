@@ -10,15 +10,16 @@
  * ATIF-v1.7. A viewer built against one of them silently breaks on the other.
  *
  * Usage:
- *   node scripts/extract-trials.mjs <job-dir> [<job-dir> …]
+ *   node scripts/extract-trials.mjs [--gate-snapshot gates.json] <job-dir> [<job-dir> …]
  *
  * Writes one record per trial to `public/trials/<trialId>.json` (fetched at
  * runtime, never bundled) and rewrites `src/data/real/manifest.json` (small,
  * bundled, the index the UI lists from).
  *
  * Records preserve the source shape. Nothing is truncated, summarised, or
- * synthesised — the only transformation is credential redaction before the
- * record becomes stored bytes.
+ * synthesised — the only transformations are credential redaction and the
+ * lock-digest join to the server-validated platform task UUID. Harbor's
+ * result.task_id is a source descriptor, not that UUID, and is never used.
  *
  * `MAX_KB` (default 800) skips whole trials that exceed it rather than
  * truncating them, because a half-written observation would be a lie about
@@ -46,6 +47,8 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const OUT_TRIALS = join(ROOT, "public", "trials");
 const OUT_MANIFEST = join(ROOT, "src", "data", "real", "manifest.json");
 const OUT_VERDICTS = join(ROOT, "src", "data", "real", "verdicts.json");
+const OUT_GATES = join(ROOT, "src", "data", "real", "gates.json");
+const GATE_SNAPSHOT_SOURCE = "validity_gate_results via ValidityGateRead";
 
 function readJson(path, artifactKind) {
   if (!existsSync(path)) return null;
@@ -62,6 +65,7 @@ function readJson(path, artifactKind) {
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const TASK_DIGEST = /^sha256:[0-9a-f]{64}$/;
 
 function stableDigest(...parts) {
   return createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 32);
@@ -69,6 +73,38 @@ function stableDigest(...parts) {
 
 function validUuid(value) {
   return typeof value === "string" && UUID.test(value) ? value.toLowerCase() : null;
+}
+
+/** Read the server-validated digest→UUID identity seam without name joins. */
+export function loadTaskIdentities(snapshotPath) {
+  let snapshot;
+  try {
+    snapshot = JSON.parse(readFileSync(snapshotPath, "utf8"));
+  } catch {
+    throw new Error("authoritative gate snapshot is unreadable or malformed");
+  }
+  if (
+    snapshot?.source !== GATE_SNAPSHOT_SOURCE ||
+    !Array.isArray(snapshot.gates) ||
+    snapshot.gateRowsTotal !== snapshot.gates.length
+  ) {
+    throw new Error("gate snapshot does not match the authoritative server contract");
+  }
+
+  const identities = new Map();
+  for (const gate of snapshot.gates) {
+    const taskId = validUuid(gate?.taskId);
+    const digest = gate?.digest;
+    if (taskId === null || typeof digest !== "string" || !TASK_DIGEST.test(digest)) {
+      throw new Error("gate snapshot contains an invalid task identity");
+    }
+    const previous = identities.get(digest);
+    if (previous !== undefined && previous !== taskId) {
+      throw new Error(`gate snapshot maps one task digest to multiple UUIDs: ${digest}`);
+    }
+    identities.set(digest, taskId);
+  }
+  return identities;
 }
 
 /** Publish only a validated UUID or a one-way, move-stable identifier. */
@@ -144,7 +180,7 @@ function normalizeSourceIdentity(value, replacements, field = null) {
   return value;
 }
 
-function collect(jobDir) {
+function collect(jobDir, taskIdentities) {
   const records = [];
   for (const entry of readdirSync(jobDir, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
@@ -153,6 +189,7 @@ function collect(jobDir) {
     if (!trajectory) continue;
 
     const result = readJson(join(dir, "result.json"), "result");
+    const lock = readJson(join(dir, "lock.json"), "lock");
     const reward = readJson(join(dir, "verifier", "reward.json"), "reward");
     const rewardDetails = readJson(
       join(dir, "verifier", "reward-details.json"),
@@ -184,6 +221,17 @@ function collect(jobDir) {
         candidate !== id &&
         isSafeExactSecret(candidate),
     );
+    const taskDigest =
+      typeof lock?.task?.digest === "string" && TASK_DIGEST.test(lock.task.digest)
+        ? lock.task.digest
+        : null;
+    if (taskDigest === null) {
+      throw new Error("trial has no valid task lock digest");
+    }
+    const authoritativeTaskId = taskIdentities.get(taskDigest);
+    if (validUuid(authoritativeTaskId) === null) {
+      throw new Error(`no authoritative task UUID for lock digest ${taskDigest}`);
+    }
     const record = {
       id,
       // Harbor's trial_name and directory name are untrusted identifiers.
@@ -192,6 +240,11 @@ function collect(jobDir) {
       trialName: id,
       taskName: result?.task_name ?? null,
       taskChecksum: result?.task_checksum ?? null,
+      // Harbor's result.task_id is a source descriptor such as {path: ...},
+      // not the server-generated Task UUID. The lock digest is the durable
+      // version identity shared with the authoritative server snapshot.
+      taskId: validUuid(authoritativeTaskId),
+      taskDigest,
       jobName: safeJobIdentity,
       startedAt: result?.started_at ?? trajectory.steps?.[0]?.timestamp ?? null,
       finishedAt: result?.finished_at ?? null,
@@ -213,19 +266,25 @@ function collect(jobDir) {
 function parseArguments(argv) {
   const paths = [];
   let outputRoot = null;
+  let gateSnapshot = OUT_GATES;
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === "--output-root") {
       outputRoot = resolve(argv[++i] ?? "");
+    } else if (argv[i] === "--gate-snapshot") {
+      gateSnapshot = resolve(argv[++i] ?? "");
     } else {
       paths.push(resolve(argv[i]));
     }
   }
-  return { jobDirs: paths, outputRoot };
+  return { gateSnapshot, jobDirs: paths, outputRoot };
 }
 
-export function extract(jobDirs, { outputRoot = null } = {}) {
+export function extract(jobDirs, { outputRoot = null, taskIdentities } = {}) {
   if (jobDirs.length === 0) {
     throw new TypeError("at least one Harbor job directory is required");
+  }
+  if (!(taskIdentities instanceof Map)) {
+    throw new TypeError("authoritative task identities are required");
   }
 
   const outTrials = outputRoot ? join(outputRoot, "trials") : OUT_TRIALS;
@@ -249,7 +308,7 @@ export function extract(jobDirs, { outputRoot = null } = {}) {
 
   for (const [jobIndex, jobDir] of jobDirs.entries()) {
     console.log(`job ${jobIndex + 1}`);
-    for (const { exactIdentifiers, record } of collect(jobDir)) {
+    for (const { exactIdentifiers, record } of collect(jobDir, taskIdentities)) {
       // Redact BEFORE measuring and writing, not at render time.
       //
       // The viewer masks credentials when it draws them, which is why its
@@ -286,6 +345,9 @@ export function extract(jobDirs, { outputRoot = null } = {}) {
       verdicts[record.id] = {
         trialId: record.id,
         taskName: redactedRecord.taskName,
+        taskChecksum: redactedRecord.taskChecksum,
+        taskId: redactedRecord.taskId,
+        taskDigest: redactedRecord.taskDigest,
         agent: redactedRecord.trajectory.agent?.name ?? "unknown",
         model: redactedRecord.trajectory.agent?.model_name ?? null,
         reward: redactedRecord.reward,
@@ -298,6 +360,9 @@ export function extract(jobDirs, { outputRoot = null } = {}) {
         id: record.id,
         trialName: redactedRecord.trialName,
         taskName: redactedRecord.taskName,
+        taskChecksum: redactedRecord.taskChecksum,
+        taskId: redactedRecord.taskId,
+        taskDigest: redactedRecord.taskDigest,
         jobName: redactedRecord.jobName,
         agent: redactedRecord.trajectory.agent?.name ?? "unknown",
         agentVersion: redactedRecord.trajectory.agent?.version ?? null,
@@ -332,12 +397,12 @@ export function extract(jobDirs, { outputRoot = null } = {}) {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const { jobDirs, outputRoot } = parseArguments(process.argv.slice(2));
+  const { gateSnapshot, jobDirs, outputRoot } = parseArguments(process.argv.slice(2));
   if (jobDirs.length === 0) {
     console.error(
-      "usage: node scripts/extract-trials.mjs [--output-root DIR] <job-dir> [<job-dir> …]",
+      "usage: node scripts/extract-trials.mjs [--output-root DIR] [--gate-snapshot FILE] <job-dir> [<job-dir> …]",
     );
     process.exit(2);
   }
-  extract(jobDirs, { outputRoot });
+  extract(jobDirs, { outputRoot, taskIdentities: loadTaskIdentities(gateSnapshot) });
 }
