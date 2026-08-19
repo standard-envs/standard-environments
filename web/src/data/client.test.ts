@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { z } from "zod";
@@ -177,7 +177,7 @@ const transcriptSchema = z.object({
 
 const gradeReportSchema = z.object({
   trialId: z.string().min(1),
-  aggregation,
+  aggregation: z.union([aggregation, z.literal("reported")]),
   total: z.number().min(0).max(1),
   entries: z.array(
     z.object({
@@ -224,6 +224,10 @@ let client: Client;
 
 beforeEach(async () => {
   client = await freshClient();
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 describe("fetchTaskList", () => {
@@ -377,6 +381,338 @@ describe("fetchTranscript / fetchGrade", () => {
       expect(known).toContain(entry.criterionId);
     }
   });
+
+  it("loads an API trial UUID from the authoritative endpoint, never the replay", async () => {
+    const trialId = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
+    const fetch = vi.fn().mockImplementation(() => Promise.resolve(
+      new Response(
+        JSON.stringify({
+          trial_id: trialId,
+          job_id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+          trial_name: "widget__live",
+          trial_uri: null,
+          task_id: fixtures.TASK_ID,
+          task_name: "bookkeeping/q3-ledger-reconcile",
+          task_checksum: null,
+          task_digest: fixtures.task.digest,
+          dataset_source: null,
+          agent_name: "codex",
+          agent_version: "1.2.3",
+          model_name: "gpt-5.2",
+          model_provider: "openai",
+          verifier_environment_mode: "separate",
+          exception_type: null,
+          started_at: "2026-08-19T10:00:00Z",
+          finished_at: "2026-08-19T10:01:00Z",
+          n_input_tokens: 100,
+          n_cache_tokens: 20,
+          n_output_tokens: 30,
+          cost_usd: 0.42,
+          submitted_by: "dev-contributor",
+          artifacts_digest: null,
+          rewards: [
+            { dimension: "reward", value: 1, status: "scored", error: null, attempts: 1, kind: "programmatic" },
+          ],
+          harbor_payload: {},
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    ));
+    vi.stubGlobal("fetch", fetch);
+
+    const transcript = await client.fetchTranscript(trialId, "dev-contributor");
+    const grade = await client.fetchGrade(trialId, "dev-contributor");
+    const taskId = await client.fetchTrialTaskId(trialId, "dev-contributor");
+
+    expect(transcript).toMatchObject({
+      trialId,
+      agent: "codex",
+      model: "gpt-5.2",
+      costUsd: 0.42,
+      steps: [],
+    });
+    expect(transcript.steps).not.toEqual(fixtures.transcript.steps);
+    expect(grade).toMatchObject({ trialId, total: 1, aggregation: "reported" });
+    expect(grade.entries).toEqual([]);
+    expect(taskId).toBe(fixtures.TASK_ID);
+    expect(fetch).toHaveBeenCalledWith(
+      `http://localhost:8000/trials/${trialId}`,
+      expect.objectContaining({ headers: { "X-Dev-User": "dev-contributor" } }),
+    );
+  });
+
+  it("reports an API trial as unavailable instead of substituting canned evidence", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ detail: "trial not found" }), {
+          status: 404,
+          headers: { "content-type": "application/json" },
+        }),
+      ),
+    );
+
+    await expect(
+      client.fetchTranscript(
+        "36af7554-ad7d-4141-b9bb-d31b12933aa0",
+        "dev-contributor",
+      ),
+    ).rejects.toThrow("trial not found");
+  });
+});
+
+describe("platform jobs", () => {
+  it("uses UUID-shaped fixture identity so the API can verify it without guessing", () => {
+    expect(z.string().uuid().safeParse(fixtures.TASK_ID).success).toBe(true);
+  });
+
+  it("starts a real run with POST /jobs and the selected agent", async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(new Response(
+        JSON.stringify({ task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3" }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ))
+      .mockResolvedValueOnce(new Response(
+        JSON.stringify({
+          job_id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+          submitted_at: "2026-08-19T09:00:00Z",
+          kind: "harbor_run",
+          status: "pending",
+          estimated_usd: 1.5,
+          trial_ids: [],
+        }),
+        { status: 202, headers: { "content-type": "application/json" } },
+      ));
+    vi.stubGlobal("fetch", fetch);
+
+    const job = await client.startRun({
+      taskId: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+      agent: "codex",
+      devUserId: "dev-contributor",
+    });
+
+    expect(job).toMatchObject({
+      id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+      submittedAt: "2026-08-19T09:00:00Z",
+      status: "pending",
+      estimatedUsd: 1.5,
+      trialIds: [],
+    });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    const [url, init] = fetch.mock.calls[1] as [string, RequestInit];
+    expect(url).toBe("http://localhost:8000/jobs");
+    expect(init.method).toBe("POST");
+    expect(init.headers).toMatchObject({
+      "content-type": "application/json",
+      "X-Dev-User": "dev-contributor",
+    });
+    expect(JSON.parse(init.body as string)).toEqual({
+      task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+      agents: ["codex"],
+    });
+  });
+
+  it("refuses launch when the workbench task UUID is not present in the API", async () => {
+    const fetch = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ detail: "task not found" }), {
+        status: 404,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetch);
+
+    await expect(
+      client.startRun({
+        taskId: fixtures.TASK_ID,
+        agent: "codex",
+        devUserId: "dev-contributor",
+      }),
+    ).rejects.toThrow("task not found");
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch).not.toHaveBeenCalledWith(
+      "http://localhost:8000/jobs",
+      expect.anything(),
+    );
+  });
+
+  it("polls GET /jobs/{id} and preserves the resulting trial ids", async () => {
+    const fetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          job_id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+          submitted_at: "2026-08-19T09:00:00Z",
+          kind: "harbor_run",
+          status: "succeeded",
+          estimated_usd: 1.5,
+          trial_ids: ["36af7554-ad7d-4141-b9bb-d31b12933aa0"],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    vi.stubGlobal("fetch", fetch);
+
+    const job = await client.fetchJob(
+      "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+      "dev-contributor",
+    );
+
+    expect(job.status).toBe("succeeded");
+    expect(job.trialIds).toEqual(["36af7554-ad7d-4141-b9bb-d31b12933aa0"]);
+    expect(fetch).toHaveBeenCalledWith(
+      "http://localhost:8000/jobs/7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+      expect.objectContaining({
+        method: "GET",
+        headers: { "X-Dev-User": "dev-contributor" },
+      }),
+    );
+  });
+
+  it("resolves the principal-task active job and treats 404 as no active run", async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            job_id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+            submitted_at: "2026-08-19T09:00:00Z",
+            kind: "harbor_run",
+            status: "running",
+            trial_ids: [],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ detail: "no active job" }), {
+          status: 404,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+    vi.stubGlobal("fetch", fetch);
+
+    const active = await client.fetchActiveJob(
+      "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+      "dev-contributor",
+    );
+    const cleared = await client.fetchActiveJob(
+      "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+      "dev-contributor",
+    );
+
+    expect(active?.id).toBe("7db115b0-5575-4d8a-a6f1-dd2481988ceb");
+    expect(cleared).toBeNull();
+    expect(fetch).toHaveBeenNthCalledWith(
+      1,
+      "http://localhost:8000/jobs/active?task_id=138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+      {
+        method: "GET",
+        headers: { "X-Dev-User": "dev-contributor" },
+        signal: undefined,
+      },
+    );
+  });
+
+  it("surfaces an ambiguous active scope instead of choosing a job", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            detail: "multiple active jobs exist for this principal and task",
+          }),
+          { status: 409, headers: { "content-type": "application/json" } },
+        ),
+      ),
+    );
+
+    await expect(
+      client.fetchActiveJob(
+        "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+        "dev-contributor",
+      ),
+    ).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("sends cancellation through the job-specific endpoint", async () => {
+    const fetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          job_id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+          submitted_at: "2026-08-19T09:00:00Z",
+          kind: "harbor_run",
+          status: "running",
+          estimated_usd: 1.5,
+          trial_ids: [],
+          cancel_requested_at: "2026-08-19T07:15:00Z",
+        }),
+        { status: 202, headers: { "content-type": "application/json" } },
+      ),
+    );
+    vi.stubGlobal("fetch", fetch);
+
+    const cancelled = await client.cancelRun(
+      "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+      "dev-contributor",
+    );
+
+    expect(cancelled.status).toBe("running");
+    expect(cancelled.cancelRequestedAt).toBe("2026-08-19T07:15:00Z");
+    expect(fetch).toHaveBeenCalledWith(
+      "http://localhost:8000/jobs/7db115b0-5575-4d8a-a6f1-dd2481988ceb/cancel",
+      {
+        method: "POST",
+        headers: { "X-Dev-User": "dev-contributor" },
+      },
+    );
+  });
+
+  it("surfaces the API's ceiling reason verbatim", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({ detail: "estimated $1.50 exceeds the remaining $0.40" }),
+          { status: 402, headers: { "content-type": "application/json" } },
+        ),
+      ),
+    );
+
+    await expect(
+      client.startRun({
+        taskId: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+        agent: "codex",
+        devUserId: "dev-contributor",
+      }),
+    ).rejects.toThrow("estimated $1.50 exceeds the remaining $0.40");
+  });
+
+  it("surfaces FastAPI validation details instead of hiding the cause", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            detail: [
+              {
+                type: "uuid_parsing",
+                loc: ["body", "task_id"],
+                msg: "Input should be a valid UUID",
+              },
+            ],
+          }),
+          { status: 422, headers: { "content-type": "application/json" } },
+        ),
+      ),
+    );
+
+    await expect(
+      client.startRun({
+        taskId: "not-a-uuid",
+        agent: "claude-code",
+        devUserId: "dev-contributor",
+      }),
+    ).rejects.toThrow("preview-only and has no API task mapping");
+  });
 });
 
 /* ── mutations ────────────────────────────────────────────────────────── */
@@ -510,7 +846,7 @@ describe("ground truth", () => {
 /* ── the seam's honest edges ──────────────────────────────────────────── */
 
 describe("the fixture seam", () => {
-  it("issues no HTTP -- there is no server behind this client yet", async () => {
+  it("keeps the not-yet-migrated task and transcript reads on fixtures", async () => {
     const spy = vi.fn();
     vi.stubGlobal("fetch", spy);
 

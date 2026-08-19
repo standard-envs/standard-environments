@@ -13,6 +13,8 @@ a worker, or a container to assert.
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -81,6 +83,60 @@ def test_every_credential_failure_a_submission_can_hit_is_caught() -> None:
         CredentialUnusable,
     }
     assert all(issubclass(error, Exception) for error in CREDENTIAL_ERRORS)
+
+
+async def test_job_submit_uses_the_configured_estimate_inputs(
+    monkeypatch, capsys
+) -> None:
+    task_id = uuid4()
+    captured: dict[str, object] = {}
+
+    class Session:
+        async def get(self, model, identity):
+            assert identity == task_id
+            return SimpleNamespace(
+                task_id=task_id,
+                qualified_name="acme/widget",
+                version="1",
+                digest="sha256:" + "a" * 64,
+            )
+
+        async def rollback(self):  # pragma: no cover - refusal-only path
+            raise AssertionError("unexpected rollback")
+
+    @asynccontextmanager
+    async def fake_scope():
+        yield Session()
+
+    async def fake_submit(session, task, **kwargs):
+        captured.update(kwargs)
+        return SimpleNamespace(job_id=uuid4(), estimated_usd=2.5, env=[])
+
+    api_settings = api_cli.get_api_settings().model_copy(
+        update={
+            "job_estimated_tokens_per_trial": 234_567,
+            "job_blended_usd_per_million_tokens": 21.5,
+        }
+    )
+    monkeypatch.setattr(api_cli, "get_api_settings", lambda: api_settings)
+    monkeypatch.setattr(api_cli, "session_scope", fake_scope)
+    monkeypatch.setattr(
+        api_cli,
+        "_ensure_user",
+        lambda session, user: _async_value(SimpleNamespace(user_id=user)),
+    )
+    monkeypatch.setattr(api_cli, "submit_task_job", fake_submit)
+
+    args = build_parser().parse_args(["job-submit", str(task_id)])
+    assert await api_cli._run_job_submit(args) == 0
+    capsys.readouterr()
+
+    assert captured["estimated_tokens_per_trial"] == 234_567
+    assert captured["blended_usd_per_million_tokens"] == 21.5
+
+
+async def _async_value(value):
+    return value
 
 
 @pytest.mark.parametrize("command", ["gate", "job-submit"])

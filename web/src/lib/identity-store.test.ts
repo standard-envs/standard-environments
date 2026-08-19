@@ -47,12 +47,24 @@ describe("server snapshot", () => {
 });
 
 describe("hydration", () => {
-  it("adopts a stored identity on first subscribe and notifies", async () => {
+  it("adopts a current stored identity on first subscribe and notifies", async () => {
+    const current = (await freshStore()).PRESETS.admin;
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(current));
+
+    const store = await freshStore();
+    const listener = vi.fn();
+    store.subscribe(listener);
+
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(store.getSnapshot()).toEqual(current);
+  });
+
+  it("repairs a stale user id to the current preset for its role", async () => {
     const stored: Identity = {
-      userId: "usr_stored",
-      displayName: "Stored Admin",
+      userId: "usr_dev_admin",
+      displayName: "Old Dev Admin",
       role: "admin",
-      canReview: true,
+      canReview: false,
     };
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(stored));
 
@@ -61,7 +73,10 @@ describe("hydration", () => {
     store.subscribe(listener);
 
     expect(listener).toHaveBeenCalledTimes(1);
-    expect(store.getSnapshot()).toEqual(stored);
+    expect(store.getSnapshot()).toBe(store.PRESETS.admin);
+    expect(JSON.parse(window.localStorage.getItem(STORAGE_KEY) as string)).toEqual(
+      store.PRESETS.admin,
+    );
   });
 
   it("hydrates once, not on every subscribe", async () => {

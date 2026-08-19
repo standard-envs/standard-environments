@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -75,6 +76,13 @@ class ApiSettings(BaseSettings):
     #: would make the §5.5 refusal ceremonial. Replace it with a measured
     #: number once 015 has run the gate against a real apex task.
     gate_estimated_usd: float = 0.25
+    #: Deliberately crude pre-flight estimate for an ordinary Harbor trial.
+    #: Until 110 provides historical task/model observations, the only honest
+    #: inputs available before launch are fan-out and an explicit token/rate
+    #: assumption. Both are configurable so replacing the assumption is a
+    #: settings change, not another submission contract.
+    job_estimated_tokens_per_trial: int = Field(default=100_000, gt=0)
+    job_blended_usd_per_million_tokens: float = Field(default=15.0, gt=0)
 
 
 @lru_cache(maxsize=1)

@@ -23,22 +23,21 @@ So what is left is: name the bundle, name the agents, check the ceiling, insert
 a row. That is the whole submission path, and it is short because the durable
 parts were built first.
 
-**Why there is no `job_submissions.task_id`.** A gate job has
-`validity_gate_runs` to look its task up in; a plain job has no such row, and
-adding a column would mean a migration plus a backfill for every job already
-queued. It is not needed: `bundle_path` promises the materialised path is a pure
-function of the archive digest, so `digest_from_bundle_path` recovers the digest
-from the config the job already carries. One fact, stored once, in the place
-Harbor is going to read it from anyway.
+Ordinary launches also persist `task_id`: it is the stable server-side scope
+used to serialize retries and simultaneous browser tabs before either can
+create a second paid run. Historical and gate rows remain nullable.
 """
 
 from __future__ import annotations
 
+import json
 import logging
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import JobCredential, JobSubmission, Task
@@ -61,6 +60,12 @@ logger = logging.getLogger(__name__)
 #: so `ge_api` does not import the worker (`ge-worker` depends on `ge-api`, so
 #: the other direction is a cycle).
 HARBOR_RUN_KIND = "harbor_run"
+DEFAULT_JOB_ESTIMATED_TOKENS_PER_TRIAL = 100_000
+DEFAULT_JOB_BLENDED_USD_PER_MILLION_TOKENS = 15.0
+#: ``oracle`` needs no agent credential, but it still invokes a paid verifier.
+#: Credential-free and spend-free are different properties; only Harbor's nop
+#: agent is guaranteed to execute without a model call.
+ZERO_COST_NATIVE_AGENTS = frozenset({"nop"})
 
 
 class JobSubmissionRefused(RuntimeError):
@@ -71,6 +76,122 @@ class JobSubmissionRefused(RuntimeError):
     failed later: a job that can never launch should be refused while the
     caller is still there to be told.
     """
+
+
+class ActiveJobInvariantError(RuntimeError):
+    """A principal/task scope contains more than one nonterminal platform run."""
+
+
+async def active_task_job(
+    session: AsyncSession, *, submitted_by: str, task_id: UUID
+) -> JobSubmission | None:
+    """Resolve the one server-authoritative active platform run for a scope."""
+    active = list(
+        await session.scalars(
+            sa.select(JobSubmission)
+            .where(
+                JobSubmission.kind == HARBOR_RUN_KIND,
+                JobSubmission.submitted_by == submitted_by,
+                JobSubmission.task_id == task_id,
+                JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
+            )
+            .order_by(JobSubmission.submitted_at.desc(), JobSubmission.job_id.desc())
+            .limit(2)
+        )
+    )
+    if len(active) > 1:
+        raise ActiveJobInvariantError(
+            "multiple active jobs exist for this principal and task"
+        )
+    return active[0] if active else None
+
+
+async def _lock_submission_scope(
+    session: AsyncSession, *, submitted_by: str | None, task_id: UUID
+) -> None:
+    """Serialize one principal/task launch intent for this transaction."""
+    scope = json.dumps(
+        ["platform-run", submitted_by, str(task_id)], separators=(",", ":")
+    )
+    await session.execute(
+        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
+        {"scope": scope},
+    )
+
+
+def _incompatible_active_fields(
+    active: JobSubmission,
+    *,
+    config: dict[str, Any],
+    environment: str,
+    estimated_usd: float,
+    max_attempts: int,
+    litellm_key: str | None,
+    bindings: dict[CredentialRole, UUID],
+    env_rows: list[Any],
+) -> list[str]:
+    fields: list[str] = []
+    if active.harbor_job_config != config:
+        fields.append("agents/models/task fanout")
+    if active.environment != environment:
+        fields.append("environment")
+    if active.estimated_usd != estimated_usd:
+        fields.append("estimated_usd")
+    if active.max_attempts != max_attempts:
+        fields.append("max_attempts")
+    if active.litellm_key != litellm_key:
+        fields.append("litellm_key")
+    active_bindings = {row.role: row.credential_id for row in active.credentials}
+    if active_bindings != bindings:
+        fields.append("credential_ids")
+    active_env = {row.name: row.value for row in active.env}
+    requested_env = {row.name: row.value for row in env_rows}
+    if active_env != requested_env:
+        fields.append("env")
+    return fields
+
+
+def estimate_task_job_usd(
+    *,
+    agents: list[str],
+    models: list[str] | None,
+    n_attempts: int,
+    tokens_per_trial: int,
+    usd_per_million_tokens: float,
+) -> float:
+    """Return a transparent estimate from Harbor's actual fan-out.
+
+    We do not yet have task/model history (ticket 110), so every trial uses one
+    blended token count and rate. It is crude, but unlike a caller-chosen zero
+    it scales with the work Harbor will create: agents x models x attempts.
+    """
+    model_count = len(models) if models else 1
+    metered_agent_count = sum(agent not in ZERO_COST_NATIVE_AGENTS for agent in agents)
+    trial_count = metered_agent_count * model_count * n_attempts
+    return round(
+        trial_count * tokens_per_trial * usd_per_million_tokens / 1_000_000,
+        6,
+    )
+
+
+async def request_job_cancellation(session: AsyncSession, job: JobSubmission) -> None:
+    """Record cancellation intent without stealing cleanup from the worker.
+
+    The worker then signals and proves shutdown, destroys materialised
+    credential files, and acknowledges the lease for both pending and launched
+    work. Marking it cancelled here would make that cleanup unreachable after
+    an API crash.
+    """
+    if job.status in (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED):
+        return
+    # Commit intent as the entire API-side operation. A recovering worker sees
+    # the request and cannot reclaim it into ordinary launchable work.
+    job.cancel_requested_at = job.cancel_requested_at or datetime.now(UTC)
+    await session.commit()
+    # Runner signalling belongs exclusively to the worker cancellation lane.
+    # Keeping it out of the request path makes acceptance bounded by one short
+    # database transaction and avoids tying an HTTP connection to local PID or
+    # filesystem latency. The durable marker is the worker's wake-up signal.
 
 
 def task_job_config(
@@ -129,7 +250,11 @@ async def submit_task_job(
     models: list[str] | None = None,
     n_attempts: int = 1,
     submitted_by: str | None = None,
-    estimated_usd: float = 0.0,
+    estimated_usd: float | None = None,
+    estimated_tokens_per_trial: int = DEFAULT_JOB_ESTIMATED_TOKENS_PER_TRIAL,
+    blended_usd_per_million_tokens: float = (
+        DEFAULT_JOB_BLENDED_USD_PER_MILLION_TOKENS
+    ),
     environment: str = "docker",
     max_attempts: int = 3,
     litellm_key: str | None = None,
@@ -167,8 +292,17 @@ async def submit_task_job(
             f"task {task.task_id} has no archive_digest; there is no bundle to run"
         )
 
-    await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=estimated_usd)
-
+    server_estimate = estimate_task_job_usd(
+        agents=agents,
+        models=models,
+        n_attempts=n_attempts,
+        tokens_per_trial=estimated_tokens_per_trial,
+        usd_per_million_tokens=blended_usd_per_million_tokens,
+    )
+    # A caller may know that a particular task costs more. It may never claim
+    # less than the platform can derive from the requested fan-out, whatever
+    # API/CLI/service entrypoint reached this function.
+    estimated_usd = max(server_estimate, estimated_usd or 0.0)
     bindings: dict[CredentialRole, UUID] = {}
     if submitted_by is None and (credential_id or judge_credential_id):
         # Silently dropping it was the invisible BYO-to-platform downgrade the
@@ -194,6 +328,42 @@ async def submit_task_job(
         )
         bindings = {role: c.credential_id for role, c in selected.items()}
 
+    config = task_job_config(
+        bundle_root, task, agents=agents, models=models, n_attempts=n_attempts
+    )
+    await _lock_submission_scope(
+        session, submitted_by=submitted_by, task_id=task.task_id
+    )
+    active = await session.scalar(
+        sa.select(JobSubmission)
+        .where(
+            JobSubmission.kind == HARBOR_RUN_KIND,
+            JobSubmission.submitted_by == submitted_by,
+            JobSubmission.task_id == task.task_id,
+            JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
+        )
+        .order_by(JobSubmission.submitted_at.desc(), JobSubmission.job_id.desc())
+        .limit(1)
+    )
+    if active is not None:
+        incompatible = _incompatible_active_fields(
+            active,
+            config=config,
+            environment=environment,
+            estimated_usd=estimated_usd,
+            max_attempts=max_attempts,
+            litellm_key=litellm_key,
+            bindings=bindings,
+            env_rows=env_rows,
+        )
+        if incompatible:
+            raise JobSubmissionRefused(
+                "active job has incompatible intent: " + ", ".join(incompatible)
+            )
+        return active
+
+    await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=estimated_usd)
+
     job = JobSubmission(
         # Built before the insert so one flush persists the job and everything
         # hanging off it, and nothing lazy-loads a collection afterwards.
@@ -204,11 +374,10 @@ async def submit_task_job(
         env=env_rows,
         kind=HARBOR_RUN_KIND,
         submitted_by=submitted_by,
+        task_id=task.task_id,
         status=RunStatus.PENDING,
         environment=environment,
-        harbor_job_config=task_job_config(
-            bundle_root, task, agents=agents, models=models, n_attempts=n_attempts
-        ),
+        harbor_job_config=config,
         estimated_usd=estimated_usd,
         litellm_key=litellm_key,
         max_attempts=max_attempts,

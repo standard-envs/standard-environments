@@ -2,11 +2,10 @@
  * The API seam.
  *
  * Every function here is the shape of an eventual `openapi-fetch` call
- * against the FastAPI server (SPEC §6.1, §7). Today they resolve fixtures
- * behind a small delay so loading states are real. Swapping in the generated
- * client is a change to this file only — the TanStack Query hooks, the host,
- * and every module stay untouched, because none of them know where data comes
- * from.
+ * against the FastAPI server (SPEC §6.1, §7). Task authoring reads still
+ * resolve fixtures behind a small delay; job launch/status are the first real
+ * HTTP slice. Swapping the remaining fixtures stays a change to this file only
+ * because the hooks, host, and modules do not know where data comes from.
  *
  * Mutations mutate the in-memory store so optimistic paths and invalidation
  * behave like the real thing.
@@ -26,10 +25,195 @@ import type {
 } from "@/contracts";
 
 import { MIN_CREDENTIAL_LENGTH } from "@/contracts";
+import { z } from "zod";
 
 import * as fixtures from "./fixtures";
 
 const LATENCY_MS = 120;
+const API_BASE_URL = (
+  process.env.NEXT_PUBLIC_GE_API_URL ?? "http://localhost:8000"
+).replace(/\/$/, "");
+
+export type PlatformJobStatus =
+  | "pending"
+  | "running"
+  | "succeeded"
+  | "failed"
+  | "cancelled";
+
+export interface PlatformJob {
+  readonly id: string;
+  readonly submittedAt: string;
+  readonly kind: string;
+  readonly status: PlatformJobStatus;
+  readonly cancelRequestedAt: string | null;
+  readonly estimatedUsd: number | null;
+  readonly trialIds: readonly string[];
+  readonly lastError?: string;
+}
+
+export interface StartRunInput {
+  readonly taskId: string;
+  readonly agent: string;
+  readonly devUserId: string;
+}
+
+export class ApiRequestError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+    this.name = "ApiRequestError";
+  }
+}
+
+const jobWireSchema = z.object({
+  job_id: z.string().uuid(),
+  submitted_at: z.string().datetime({ offset: true }),
+  kind: z.string().min(1),
+  status: z.enum(["pending", "running", "succeeded", "failed", "cancelled"]),
+  cancel_requested_at: z.string().nullable().default(null),
+  estimated_usd: z.number().nonnegative().nullable().default(null),
+  trial_ids: z.array(z.string().uuid()).default([]),
+  last_error: z.string().nullable().optional(),
+});
+
+const taskIdentityWireSchema = z.object({ task_id: z.string().uuid() });
+
+const trialWireSchema = z.object({
+  trial_id: z.string().uuid(),
+  task_id: z.string().uuid().nullable(),
+  agent_name: z.string().min(1),
+  model_name: z.string().nullable(),
+  exception_type: z.string().nullable(),
+  started_at: z.string().datetime({ offset: true }).nullable(),
+  finished_at: z.string().datetime({ offset: true }).nullable(),
+  cost_usd: z.number().nonnegative().nullable(),
+  rewards: z.array(
+    z.object({
+      dimension: z.string().min(1),
+      value: z.number().nullable(),
+      status: z.enum(["scored", "errored"]),
+      error: z.string().nullable(),
+    }),
+  ),
+});
+
+export function isApiTrialId(value: string): boolean {
+  return z.string().uuid().safeParse(value).success;
+}
+
+async function apiJson(path: string, devUserId: string): Promise<unknown> {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    method: "GET",
+    headers: { "X-Dev-User": devUserId },
+  });
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(jobErrorDetail(payload, response.status));
+  return payload;
+}
+
+/** Prove that a fixture-backed route names a task the launch API can read. */
+export async function resolveLaunchTaskId(
+  taskId: string,
+  devUserId: string,
+): Promise<string> {
+  if (!isApiTrialId(taskId)) {
+    throw new Error(
+      `Task ${taskId} is preview-only and has no API task mapping; launch is unavailable.`,
+    );
+  }
+  const wire = taskIdentityWireSchema.parse(
+    await apiJson(`/tasks/${taskId}`, devUserId),
+  );
+  return wire.task_id;
+}
+
+async function parsedJobResponse(response: Response): Promise<PlatformJob> {
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const detail = jobErrorDetail(payload, response.status);
+    throw new ApiRequestError(detail, response.status);
+  }
+  const wire = jobWireSchema.parse(payload);
+  return {
+    id: wire.job_id,
+    submittedAt: wire.submitted_at,
+    kind: wire.kind,
+    status: wire.status,
+    cancelRequestedAt: wire.cancel_requested_at,
+    estimatedUsd: wire.estimated_usd,
+    trialIds: wire.trial_ids,
+    ...(wire.last_error ? { lastError: wire.last_error } : {}),
+  };
+}
+
+async function jobRequest(path: string, init: RequestInit): Promise<PlatformJob> {
+  return parsedJobResponse(await fetch(`${API_BASE_URL}${path}`, init));
+}
+
+function jobErrorDetail(payload: unknown, status: number): string {
+  if (!payload || typeof payload !== "object" || !("detail" in payload)) {
+    return `Job request failed with HTTP ${status}`;
+  }
+  const { detail } = payload;
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail)) {
+    const messages = detail.flatMap((entry) => {
+      if (!entry || typeof entry !== "object" || !("msg" in entry)) return [];
+      return typeof entry.msg === "string" ? [entry.msg] : [];
+    });
+    if (messages.length > 0) return messages.join("; ");
+  }
+  return `Job request failed with HTTP ${status}`;
+}
+
+/** Launch one task/agent pair through the durable platform job seam. */
+export async function startRun(input: StartRunInput): Promise<PlatformJob> {
+  const taskId = await resolveLaunchTaskId(input.taskId, input.devUserId);
+  return jobRequest("/jobs", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "X-Dev-User": input.devUserId,
+    },
+    body: JSON.stringify({ task_id: taskId, agents: [input.agent] }),
+  });
+}
+
+/** Read durable state; TanStack Query owns how often this is called. */
+export function fetchJob(jobId: string, devUserId: string): Promise<PlatformJob> {
+  return jobRequest(`/jobs/${jobId}`, {
+    method: "GET",
+    headers: { "X-Dev-User": devUserId },
+  });
+}
+
+/** Resolve the server-owned active job pointer for exactly one user/task scope. */
+export async function fetchActiveJob(
+  taskId: string,
+  devUserId: string,
+  signal?: AbortSignal,
+): Promise<PlatformJob | null> {
+  const response = await fetch(
+    `${API_BASE_URL}/jobs/active?task_id=${encodeURIComponent(taskId)}`,
+    {
+      method: "GET",
+      headers: { "X-Dev-User": devUserId },
+      signal,
+    },
+  );
+  if (response.status === 404) return null;
+  return parsedJobResponse(response);
+}
+
+export function cancelRun(jobId: string, devUserId: string): Promise<PlatformJob> {
+  return jobRequest(`/jobs/${jobId}/cancel`, {
+    method: "POST",
+    headers: { "X-Dev-User": devUserId },
+  });
+}
 
 function delay<T>(value: T): Promise<T> {
   return new Promise((resolve) => setTimeout(() => resolve(value), LATENCY_MS));
@@ -88,12 +272,74 @@ export async function fetchAgentRoster(): Promise<Page<AgentRosterEntry>> {
   });
 }
 
-export async function fetchTranscript(trialId: string): Promise<Transcript> {
-  return delay({ ...fixtures.transcript, trialId });
+async function fetchApiTrial(trialId: string, devUserId?: string) {
+  if (!devUserId) {
+    throw new Error(`Trial ${trialId} is an API trial but no viewer identity is available.`);
+  }
+  return trialWireSchema.parse(await apiJson(`/trials/${trialId}`, devUserId));
 }
 
-export async function fetchGrade(trialId: string): Promise<GradeReport> {
-  return delay({ ...store.grade, trialId });
+export async function fetchTranscript(
+  trialId: string,
+  devUserId?: string,
+): Promise<Transcript> {
+  if (!isApiTrialId(trialId)) return delay({ ...fixtures.transcript, trialId });
+  const trial = await fetchApiTrial(trialId, devUserId);
+  if (trial.started_at === null || trial.cost_usd === null) {
+    throw new Error(`Authoritative trial ${trialId} is not available yet.`);
+  }
+  const started = Date.parse(trial.started_at);
+  const finished = trial.finished_at ? Date.parse(trial.finished_at) : started;
+  return {
+    trialId: trial.trial_id,
+    agent: trial.agent_name,
+    model: trial.model_name ?? "runtime default",
+    status: trial.exception_type
+      ? "error"
+      : trial.finished_at
+        ? "complete"
+        : "running",
+    startedAt: trial.started_at,
+    durationMs: Math.max(0, finished - started),
+    costUsd: trial.cost_usd,
+    // The trial API currently promotes run metadata and rewards, but not ATIF
+    // transcript steps. An empty authoritative timeline is honest; replaying
+    // the demo steps under this UUID would manufacture evidence.
+    steps: [],
+  };
+}
+
+export async function fetchGrade(
+  trialId: string,
+  devUserId?: string,
+): Promise<GradeReport> {
+  if (!isApiTrialId(trialId)) return delay({ ...store.grade, trialId });
+  const trial = await fetchApiTrial(trialId, devUserId);
+  const aggregate = trial.rewards.find(
+    (reward) => reward.dimension === "reward" && reward.status === "scored",
+  );
+  if (aggregate?.value === null || aggregate?.value === undefined) {
+    throw new Error(`Authoritative grade for trial ${trialId} is not available yet.`);
+  }
+  return {
+    trialId: trial.trial_id,
+    aggregation: "reported",
+    total: aggregate.value,
+    // Reward dimensions are not criterion ids. The API explicitly documents
+    // per-criterion detail as a separate reward-details artifact, so mapping
+    // dimensions into criterion rows would manufacture a join that does not
+    // exist. Show the authoritative aggregate and keep detail empty.
+    entries: [],
+  };
+}
+
+/** Preserve the authoritative trial-to-task association for navigation. */
+export async function fetchTrialTaskId(
+  trialId: string,
+  devUserId: string,
+): Promise<string | null> {
+  if (!isApiTrialId(trialId)) return fixtures.TASK_ID;
+  return (await fetchApiTrial(trialId, devUserId)).task_id;
 }
 
 /* ── mutations ────────────────────────────────────────────────────────── */

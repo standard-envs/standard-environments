@@ -32,6 +32,7 @@ import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -224,12 +225,15 @@ class JobService:
         *,
         claimed_job: JobSubmission | None = None,
         check_ready: bool = True,
+        cancellation_attempts: set[UUID] | None = None,
     ) -> JobSubmission | None:
         """Take one job off the queue and hand it to Harbor.
 
         The handle is persisted immediately after launch and before anything
         else can fail. That ordering is the durability guarantee: a crash one
-        instruction later leaves a job we can still find.
+        instruction later leaves a job we can still find. When supplied,
+        ``cancellation_attempts`` receives jobs handled through cancellation so
+        the caller cannot adopt and retry them again in the same tick.
         """
         if check_ready and not await self._runner_ready():
             return None
@@ -243,6 +247,24 @@ class JobService:
             )
         if job is None:
             return None
+
+        # The capacity reservation is committed before slow materialisation.
+        # Re-read immediately before launch work so cancellation committed in
+        # the reservation window wins. Do not retain a row lock across bundle
+        # IO or runner.submit: the API must be able to record durable intent
+        # promptly while a large bundle is starting.
+        job = await session.scalar(
+            sa.select(JobSubmission)
+            .where(JobSubmission.job_id == job.job_id)
+            .execution_options(populate_existing=True)
+        )
+        if job is None:
+            return None
+        if job.cancel_requested_at is not None:
+            if cancellation_attempts is not None:
+                cancellation_attempts.add(job.job_id)
+            await self._finish_cancellation(session, job)
+            return job
 
         # Either kind of job names a bundle directory that only exists once the
         # bytes are pulled out of the store. Done here rather than at enqueue
@@ -268,6 +290,15 @@ class JobService:
                 error=f"bundle unavailable: {type(exc).__name__}: {exc}",
                 retry_in_seconds=self._settings.retry_backoff_seconds,
             )
+            return job
+
+        # Cancellation may have arrived during bundle materialisation. This
+        # second read prevents a launch whenever intent is already durable.
+        await session.refresh(job, attribute_names=["cancel_requested_at"])
+        if job.cancel_requested_at is not None:
+            if cancellation_attempts is not None:
+                cancellation_attempts.add(job.job_id)
+            await self._finish_cancellation(session, job)
             return job
 
         # The credential is resolved *here*, one step before the subprocess --
@@ -345,6 +376,14 @@ class JobService:
             external_ref=handle.external_ref,
             output_dir=str(handle.output_dir) if handle.output_dir else None,
         )
+        # A request can commit while runner.submit is in flight. Persist the
+        # handle first, then observe that intent and let this owning worker
+        # cancel the just-launched runtime without waiting for another tick.
+        await session.refresh(job, attribute_names=["cancel_requested_at"])
+        if job.cancel_requested_at is not None:
+            if cancellation_attempts is not None:
+                cancellation_attempts.add(job.job_id)
+            await self._finish_cancellation(session, job)
         logger.info(
             "launched job %s ref=%s output=%s",
             job.job_id,
@@ -391,9 +430,9 @@ class JobService:
         Guarded by `hasattr` rather than by an isinstance check: `discard_secrets`
         is a local-runner concern (a cloud runner mounts a secret volume and has
         nothing on our filesystem), and `JobRunner` is a Protocol that must not
-        grow a method only one implementation can mean. Never raises -- a job
-        whose results are in hand must not be marked failed because a directory
-        was already gone.
+        grow a method only one implementation can mean. The boolean keeps a
+        failed deletion observable and retryable without leaking its exception
+        text into a durable row.
         """
         discard = getattr(self._services.runner, "discard_secrets", None)
         if discard is None:
@@ -407,19 +446,215 @@ class JobService:
 
     async def _runtime_may_be_live(self, job: JobSubmission) -> bool:
         """Fail closed when a durable local runtime is active or unprovable."""
+        state = await self._runtime_state(job)
+        if state is None:
+            return False
+        return state is not RuntimeState.INACTIVE
+
+    async def _runtime_state(self, job: JobSubmission) -> RuntimeState | None:
+        """Return durable runtime proof, treating probe failure as unknown."""
         probe = getattr(self._services.runner, "runtime_state", None)
         if probe is None:
-            return False
+            return None
         try:
-            state = await probe(job.job_id)
+            raw_state = await probe(job.job_id)
         except Exception:  # noqa: BLE001 -- inability to prove stopped is live
             logger.warning("could not prove runtime shutdown for %s", job.job_id)
-            return True
-        if state == RuntimeState.INACTIVE:
-            return False
-        if state not in (RuntimeState.ACTIVE, RuntimeState.UNKNOWN):
+            return RuntimeState.UNKNOWN
+        try:
+            return RuntimeState(raw_state)
+        except (TypeError, ValueError):
             logger.warning("runner returned unknown runtime state for %s", job.job_id)
+            return RuntimeState.UNKNOWN
+
+    async def _recover_uncommitted_local_handle(
+        self, session: AsyncSession, job: JobSubmission
+    ) -> bool:
+        """Recover a runner handle written before the database commit.
+
+        LocalRunner durably writes ``handle.json`` before returning from
+        ``submit``. A worker crash can therefore lose the subsequent database
+        update while Harbor keeps running or completes. Only expired leases
+        call this method, so a second worker never interferes with a live
+        pre-launch reservation.
+
+        ``True`` means the row was handled and must not enter ordinary reclaim.
+        A malformed or identity-mismatched durable handle is handled by
+        heartbeat too: uncertainty is never permission to launch again.
+        """
+        if job.external_ref is not None:
+            return False
+        durable, invalid = self._read_valid_durable_handle(job)
+        if durable is None and not invalid:
+            return False
+        if invalid:
+            await store.heartbeat(
+                session, job, lease_seconds=self._settings.lease_seconds
+            )
+            return True
+        assert durable is not None
+
+        await store.record_handle(
+            session,
+            job,
+            external_ref=durable.external_ref,
+            output_dir=str(durable.output_dir) if durable.output_dir else None,
+        )
+        await self.poll(session, job)
         return True
+
+    def _read_valid_durable_handle(
+        self, job: JobSubmission
+    ) -> tuple[RunHandle | None, bool]:
+        """Return a strictly job-bound persisted handle and invalidity flag."""
+        read_handle = getattr(self._services.runner, "read_handle", None)
+        if read_handle is None:
+            return None, False
+        try:
+            durable = read_handle(job.job_id)
+        except Exception:  # noqa: BLE001 -- malformed state fails closed
+            logger.exception("could not rehydrate runner handle for %s", job.job_id)
+            return None, True
+        if durable is None:
+            return None, False
+        if not isinstance(durable, RunHandle) or durable.job_id != job.job_id:
+            logger.warning("runner returned invalid durable handle for %s", job.job_id)
+            return None, True
+        external_ref = durable.external_ref
+        if not isinstance(external_ref, str) or not external_ref.strip():
+            logger.warning("runner returned invalid durable handle for %s", job.job_id)
+            return None, True
+        return durable.model_copy(update={"external_ref": external_ref.strip()}), False
+
+    async def _finish_cancellation(
+        self, session: AsyncSession, job: JobSubmission
+    ) -> PollOutcome:
+        """Prove shutdown, destroy credentials, and terminalize a request."""
+        handle = RunHandle(
+            job_id=job.job_id,
+            status=RunStatus.RUNNING,
+            external_ref=job.external_ref,
+            output_dir=Path(job.output_dir) if job.output_dir else None,
+            started_at=job.started_at,
+        )
+        runtime_state = await self._runtime_state(job)
+        if runtime_state is RuntimeState.UNKNOWN:
+            await store.heartbeat(
+                session, job, lease_seconds=self._settings.lease_seconds
+            )
+            return PollOutcome(
+                job_id=job.job_id,
+                status=RunStatus.RUNNING,
+                error="cancellation deferred; runtime identity is unproven",
+            )
+
+        rehydrated: RunHandle | None = None
+        invalid_handle = False
+        if runtime_state is RuntimeState.INACTIVE:
+            rehydrated, invalid_handle = self._read_valid_durable_handle(job)
+            if invalid_handle:
+                await store.heartbeat(
+                    session, job, lease_seconds=self._settings.lease_seconds
+                )
+                return PollOutcome(
+                    job_id=job.job_id,
+                    status=RunStatus.RUNNING,
+                    error="terminal status unproven: invalid durable handle",
+                )
+            if rehydrated is not None:
+                await store.record_handle(
+                    session,
+                    job,
+                    external_ref=rehydrated.external_ref,
+                    output_dir=(
+                        str(rehydrated.output_dir) if rehydrated.output_dir else None
+                    ),
+                )
+
+        if runtime_state is RuntimeState.INACTIVE and (
+            job.external_ref is not None or rehydrated is not None
+        ):
+            # The runtime may have completed between the user's request and
+            # this poll. Cancellation intent cannot erase trials that are
+            # already paid for: inspect the durable handle and route a real
+            # terminal result through the ordinary ingest path.
+            try:
+                current = await self._services.runner.status(rehydrated or handle)
+            except Exception as exc:  # noqa: BLE001 -- retry under the lease
+                logger.exception(
+                    "terminal status check failed during cancellation for %s",
+                    job.job_id,
+                )
+                await store.heartbeat(
+                    session, job, lease_seconds=self._settings.lease_seconds
+                )
+                return PollOutcome(
+                    job_id=job.job_id,
+                    status=RunStatus.RUNNING,
+                    error=f"terminal status unproven: {type(exc).__name__}: {exc}",
+                )
+            if current.status in (RunStatus.PENDING, RunStatus.RUNNING):
+                await store.heartbeat(
+                    session, job, lease_seconds=self._settings.lease_seconds
+                )
+                return PollOutcome(
+                    job_id=job.job_id,
+                    status=RunStatus.RUNNING,
+                    error=(
+                        "cancellation deferred; inactive runtime has no terminal result"
+                    ),
+                )
+            return await self._claim_and_finish_observed_terminal(
+                session, job, rehydrated or handle, current
+            )
+
+        # An external handle, or a probe that found a residual runtime before
+        # the handle was persisted, must be explicitly cancelled. No handle
+        # plus an inactive (or unavailable) probe is the never-launched case.
+        if runtime_state is RuntimeState.ACTIVE or (
+            runtime_state is None and job.external_ref is not None
+        ):
+            try:
+                cancelled = await self._services.runner.cancel(handle)
+            except Exception as exc:  # noqa: BLE001 -- retry under the lease
+                logger.exception("cancellation failed for job %s", job.job_id)
+                await store.heartbeat(
+                    session, job, lease_seconds=self._settings.lease_seconds
+                )
+                return PollOutcome(
+                    job_id=job.job_id,
+                    status=RunStatus.RUNNING,
+                    error=f"cancellation failed: {type(exc).__name__}: {exc}",
+                )
+            if cancelled.status in (
+                RunStatus.SUCCEEDED,
+                RunStatus.FAILED,
+                RunStatus.CANCELLED,
+            ):
+                return await self._claim_and_finish_observed_terminal(
+                    session, job, handle, cancelled
+                )
+            if cancelled.status is not RunStatus.CANCELLED:
+                await store.heartbeat(
+                    session, job, lease_seconds=self._settings.lease_seconds
+                )
+                return PollOutcome(
+                    job_id=job.job_id,
+                    status=RunStatus.RUNNING,
+                    error="cancellation deferred; runner did not confirm shutdown",
+                )
+
+        if not self._discard_run_secrets(job):
+            await store.heartbeat(
+                session, job, lease_seconds=self._settings.lease_seconds
+            )
+            return PollOutcome(
+                job_id=job.job_id,
+                status=RunStatus.RUNNING,
+                error="runtime cleanup deferred; shutdown is not proven",
+            )
+        await store.ack(session, job, status=RunStatus.CANCELLED)
+        return PollOutcome(job_id=job.job_id, status=RunStatus.CANCELLED)
 
     async def _credential_provenance(
         self, session: AsyncSession, job: JobSubmission
@@ -481,68 +716,24 @@ class JobService:
         )
         return source, (Scrubber(secrets) if secrets else shape_scrub), provenance_id
 
-    # -- poll ------------------------------------------------------------
+    async def _finish_terminal(
+        self,
+        session: AsyncSession,
+        job: JobSubmission,
+        handle: RunHandle,
+        current: RunHandle,
+    ) -> PollOutcome:
+        """Clean up and persist a terminal Harbor result, cancellation or not."""
+        if job.terminalization_attempts >= job.max_attempts:
+            return await self._finalize_terminalization_failure(session, job)
 
-    async def poll(self, session: AsyncSession, job: JobSubmission) -> PollOutcome:
-        """Ask Harbor how a job is doing, and finish it if it has.
-
-        The handle is rebuilt from database columns rather than held in memory,
-        which is exactly what makes this work after a restart -- there is no
-        in-process state to lose.
-        """
-        handle = RunHandle(
-            job_id=job.job_id,
-            status=RunStatus.RUNNING,
-            external_ref=job.external_ref,
-            output_dir=Path(job.output_dir) if job.output_dir else None,
-        )
-
-        try:
-            current = await self._services.runner.status(handle)
-        except Exception as exc:  # noqa: BLE001
-            logger.exception("status check failed for job %s", job.job_id)
-            return PollOutcome(
-                job_id=job.job_id,
-                status=RunStatus.RUNNING,
-                error=f"{type(exc).__name__}: {exc}",
-            )
-
-        if current.status in (RunStatus.PENDING, RunStatus.RUNNING):
-            await store.heartbeat(
-                session, job, lease_seconds=self._settings.lease_seconds
-            )
-            return PollOutcome(job_id=job.job_id, status=RunStatus.RUNNING)
-
-        # Terminal, whichever way it went: the credential material we wrote for
-        # Harbor has no further reader. Destroying it here is what makes
-        # `_materialise_agent_credential_files`' claimed lifetime real -- nothing else
-        # removes a runner job directory, so without this every codex run would
-        # leave a live OAuth bundle on disk forever.
-        if not self._discard_run_secrets(job):
-            await store.heartbeat(
-                session, job, lease_seconds=self._settings.lease_seconds
-            )
-            return PollOutcome(
-                job_id=job.job_id,
-                status=RunStatus.RUNNING,
-                error="runtime cleanup deferred; shutdown is not proven",
-            )
-
-        if current.status is RunStatus.CANCELLED:
-            await store.ack(session, job, status=RunStatus.CANCELLED)
-            return PollOutcome(job_id=job.job_id, status=RunStatus.CANCELLED)
-
-        # Succeeded or failed: either way Harbor may have written results, and
-        # a failed job's completed trials are still worth having. Ingest first,
-        # decide the job's fate second.
+        # Succeeded, failed, or cancelled: Harbor may have written results, and
+        # completed trials are still worth having (and may already be paid for).
+        # Ingest first, decide the job's fate second. A cancelled run with no
+        # aggregate remains a normal cancellation through the FileNotFound path.
         ingested: IngestSummary | None = None
         try:
             result = await self._services.runner.collect(handle)
-            # **Provenance comes from what we injected, never from what the
-            # trial claims about itself.** Without this the fallback inference
-            # in `_credential_source` reads a platform virtual key and records
-            # PLATFORM, so a BYO trajectory becomes delivery-eligible -- the
-            # exact inversion 013's migration exists to prevent.
             credential_source, scrub, provenance_id = await self._credential_provenance(
                 session, job
             )
@@ -555,55 +746,46 @@ class JobService:
                 credential_id=provenance_id,
                 credential_source=credential_source,
                 scrub=scrub,
-                # A real `harbor run` omits `trial_results` from the job
-                # document and writes one file per trial here instead, so the
-                # output directory is not optional context -- it is where the
-                # trials actually are.
                 output_dir=job.output_dir,
             )
         except FileNotFoundError as exc:
-            # No result.json. For a failed job that is expected -- Harbor died
-            # before writing one -- and the job's own error is the useful
-            # message, not this.
             if current.status is RunStatus.SUCCEEDED:
-                await store.nack(
+                error = f"harbor reported success but wrote no result: {exc}"
+                return await self._retry_after_terminal_error(session, job, error)
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("ingest failed for job %s", job.job_id)
+            error = f"ingest failed: {type(exc).__name__}: {exc}"
+            return await self._retry_after_terminal_error(session, job, error)
+
+        if job.kind == GATE_KIND and current.status is not RunStatus.CANCELLED:
+            try:
+                await record_gate_result(
+                    session,
+                    job.job_id,
+                    run_status=current.status,
+                    run_error=current.error,
+                    meter=self._services.meter,
+                )
+            except Exception as exc:  # noqa: BLE001 -- retry terminal bookkeeping
+                logger.exception("gate bookkeeping failed for job %s", job.job_id)
+                return await self._retry_after_terminal_error(
                     session,
                     job,
-                    error=f"harbor reported success but wrote no result: {exc}",
-                    retry_in_seconds=self._settings.retry_backoff_seconds,
+                    f"gate bookkeeping failed: {type(exc).__name__}: {exc}",
                 )
-                return PollOutcome(
-                    job_id=job.job_id, status=RunStatus.FAILED, error=str(exc)
-                )
-        except Exception as exc:  # noqa: BLE001
-            # Ingest failed on results that do exist. Nack so it is retried:
-            # the results are on disk and ingest is idempotent, so a retry
-            # costs nothing and losing them costs a whole job.
-            logger.exception("ingest failed for job %s", job.job_id)
-            await store.nack(
-                session,
-                job,
-                error=f"ingest failed: {type(exc).__name__}: {exc}",
-                retry_in_seconds=self._settings.retry_backoff_seconds,
+
+        # Result persistence and gate bookkeeping precede credential cleanup.
+        # A transient processing failure must retain everything needed to retry
+        # the already-paid result, while the durable terminal marker guarantees
+        # that retaining it can never reopen Harbor launch spend.
+        if not self._discard_run_secrets(job):
+            await store.heartbeat(
+                session, job, lease_seconds=self._settings.lease_seconds
             )
             return PollOutcome(
-                job_id=job.job_id, status=RunStatus.FAILED, error=str(exc)
-            )
-
-        if job.kind == GATE_KIND:
-            # After ingest, so the rewards are read back out of `trials` and
-            # `trial_rewards` rather than parsed a second time from Harbor's
-            # output -- two readers of one result is how the gate and the trial
-            # list start disagreeing about what a task scored.
-            await record_gate_result(
-                session,
-                job.job_id,
-                run_status=current.status,
-                run_error=current.error,
-                # The meter travels with the call because a clean nop queues the
-                # paid oracle rung from here, and that rung has to clear a
-                # ceiling checked *now* rather than one checked at enqueue.
-                meter=self._services.meter,
+                job_id=job.job_id,
+                status=RunStatus.RUNNING,
+                error="runtime cleanup deferred; shutdown is not proven",
             )
 
         job.last_error = current.error
@@ -621,6 +803,149 @@ class JobService:
             status=current.status,
             ingested=ingested,
             error=current.error,
+        )
+
+    async def _claim_and_finish_observed_terminal(
+        self,
+        session: AsyncSession,
+        job: JobSubmission,
+        handle: RunHandle,
+        current: RunHandle,
+    ) -> PollOutcome:
+        """Commit terminal proof, then exclusively own its result processing."""
+        expected_lease_token = job.lease_token
+        if job.terminal_status is None:
+            job.terminal_status = current.status
+            job.terminal_error = current.error
+            await session.commit()
+        claimed = await store.claim_terminalization(
+            session,
+            kinds=self._settings.kinds,
+            job_id=job.job_id,
+            expected_lease_token=expected_lease_token,
+            lease_seconds=self._settings.lease_seconds,
+        )
+        if claimed is None:
+            return PollOutcome(job_id=job.job_id, status=RunStatus.RUNNING)
+        remembered = current.model_copy(
+            update={
+                "status": claimed.terminal_status,
+                "error": claimed.terminal_error,
+            }
+        )
+        return await self._finish_terminal(session, claimed, handle, remembered)
+
+    async def _retry_terminalization(
+        self, session: AsyncSession, job: JobSubmission, error: str
+    ) -> PollOutcome:
+        """Bound result persistence retries without reopening launch spend."""
+        job.terminalization_attempts += 1
+        job.last_error = error
+        if job.terminalization_attempts >= job.max_attempts:
+            return await self._finalize_terminalization_failure(session, job)
+        await store.heartbeat(session, job, lease_seconds=self._settings.lease_seconds)
+        await session.commit()
+        return PollOutcome(job_id=job.job_id, status=RunStatus.RUNNING, error=error)
+
+    async def _retry_after_terminal_error(
+        self, session: AsyncSession, job: JobSubmission, error: str
+    ) -> PollOutcome:
+        """Rollback partial ingest and reacquire the exact terminal lease."""
+        job_id = job.job_id
+        expected_lease_token = job.lease_token
+        await session.rollback()
+        claimed = await store.claim_terminalization(
+            session,
+            kinds=self._settings.kinds,
+            job_id=job_id,
+            expected_lease_token=expected_lease_token,
+            lease_seconds=self._settings.lease_seconds,
+        )
+        if claimed is None:
+            return PollOutcome(job_id=job_id, status=RunStatus.RUNNING, error=error)
+        return await self._retry_terminalization(session, claimed, error)
+
+    async def _finalize_terminalization_failure(
+        self, session: AsyncSession, job: JobSubmission
+    ) -> PollOutcome:
+        """Honestly fail exhausted bookkeeping, with cleanup still retry-owned."""
+        error = job.last_error or "terminal result processing failed"
+        if job.kind == GATE_KIND and job.cancel_requested_at is None:
+            try:
+                await record_gate_result(
+                    session,
+                    job.job_id,
+                    run_status=RunStatus.FAILED,
+                    run_error=error,
+                    meter=self._services.meter,
+                )
+            except Exception as exc:  # noqa: BLE001 -- retry bookkeeping lane
+                logger.exception("gate failure bookkeeping failed for %s", job.job_id)
+                await store.heartbeat(
+                    session, job, lease_seconds=self._settings.lease_seconds
+                )
+                return PollOutcome(
+                    job_id=job.job_id,
+                    status=RunStatus.RUNNING,
+                    error=f"gate bookkeeping failed: {type(exc).__name__}",
+                )
+        if not self._discard_run_secrets(job):
+            await store.heartbeat(
+                session, job, lease_seconds=self._settings.lease_seconds
+            )
+            return PollOutcome(
+                job_id=job.job_id,
+                status=RunStatus.RUNNING,
+                error="runtime cleanup deferred; shutdown is not proven",
+            )
+        await store.ack(session, job, status=RunStatus.FAILED)
+        return PollOutcome(job_id=job.job_id, status=RunStatus.FAILED, error=error)
+
+    # -- poll ------------------------------------------------------------
+
+    async def poll(self, session: AsyncSession, job: JobSubmission) -> PollOutcome:
+        """Ask Harbor how a job is doing, and finish it if it has.
+
+        The handle is rebuilt from database columns rather than held in memory,
+        which is exactly what makes this work after a restart -- there is no
+        in-process state to lose.
+        """
+        if job.cancel_requested_at is not None:
+            return await self._finish_cancellation(session, job)
+
+        handle = RunHandle(
+            job_id=job.job_id,
+            status=RunStatus.RUNNING,
+            external_ref=job.external_ref,
+            output_dir=Path(job.output_dir) if job.output_dir else None,
+        )
+
+        if job.terminal_status is not None:
+            current = handle.model_copy(
+                update={"status": job.terminal_status, "error": job.terminal_error}
+            )
+        else:
+            try:
+                current = await self._services.runner.status(handle)
+            except Exception as exc:  # noqa: BLE001
+                logger.exception("status check failed for job %s", job.job_id)
+                return PollOutcome(
+                    job_id=job.job_id,
+                    status=RunStatus.RUNNING,
+                    error=f"{type(exc).__name__}: {exc}",
+                )
+
+        if current.status in (RunStatus.PENDING, RunStatus.RUNNING):
+            await store.heartbeat(
+                session, job, lease_seconds=self._settings.lease_seconds
+            )
+            return PollOutcome(job_id=job.job_id, status=RunStatus.RUNNING)
+
+        # Commit Harbor's terminal observation before collect/ingest. A crash
+        # at any later instruction is now a bookkeeping retry, never a lease
+        # reclaim that can submit a second paid run.
+        return await self._claim_and_finish_observed_terminal(
+            session, job, handle, current
         )
 
     # -- the loop --------------------------------------------------------
@@ -654,12 +979,82 @@ class JobService:
         """
         touched = 0
         async with self._sessionmaker() as session:
+            # Cancellation is its own queue lane and takes precedence over
+            # ordinary lease recovery. In particular, an UNKNOWN pre-handle
+            # runtime must not be heartbeated out of cancellation eligibility.
+            # A defensive lease keeps other workers out during this attempt;
+            # no-handle requests remain eligible on the next tick so UNKNOWN
+            # can eventually become INACTIVE without ever being relaunched.
+            attempted_cancellations: set[UUID] = set()
+            for _ in range(self._settings.max_cancellations_per_tick):
+                cancellation = await store.claim_cancellation(
+                    session,
+                    kinds=self._settings.kinds,
+                    exclude_job_ids=attempted_cancellations,
+                    lease_seconds=self._settings.lease_seconds,
+                )
+                if cancellation is None:
+                    break
+                attempted_cancellations.add(cancellation.job_id)
+                outcome = await self._finish_cancellation(session, cancellation)
+                if outcome.status is RunStatus.RUNNING:
+                    # A finite lane must not let the oldest UNKNOWN runtime
+                    # consume every tick forever. The durable schedule gives
+                    # later requests a turn without permitting a concurrent
+                    # takeover or reopening launch spend.
+                    cancellation.available_at = datetime.now(UTC) + timedelta(
+                        seconds=self._settings.retry_backoff_seconds
+                    )
+                # Cleanup and external cancellation are irreversible. Give
+                # each claimed job its own durable boundary so a later job's
+                # ingest rollback cannot undo this acknowledgement/backoff.
+                await session.commit()
+                touched += 1
+
+            # Harbor is already terminal for these rows. This lane owns only
+            # collect/ingest/gate bookkeeping and is exclusively leased before
+            # external IO; ordinary adoption and lease reclaim exclude it.
+            attempted_terminalizations: set[UUID] = set()
+            for _ in range(100):
+                terminal = await store.claim_terminalization(
+                    session,
+                    kinds=self._settings.kinds,
+                    exclude_job_ids=attempted_terminalizations,
+                    lease_seconds=self._settings.lease_seconds,
+                )
+                if terminal is None:
+                    break
+                attempted_terminalizations.add(terminal.job_id)
+                handle = RunHandle(
+                    job_id=terminal.job_id,
+                    status=RunStatus.RUNNING,
+                    external_ref=terminal.external_ref,
+                    output_dir=(
+                        Path(terminal.output_dir) if terminal.output_dir else None
+                    ),
+                    started_at=terminal.started_at,
+                )
+                current = handle.model_copy(
+                    update={
+                        "status": terminal.terminal_status,
+                        "error": terminal.terminal_error,
+                    }
+                )
+                await self._finish_terminal(session, terminal, handle, current)
+                # The retry path may roll back an aborted transaction, but it
+                # must never roll back an earlier job's trials or terminal ack.
+                await session.commit()
+                touched += 1
+
             # Discard before reclaiming: `reclaim_expired` marks an exhausted
             # job FAILED, which is terminal and nothing else cleans up after.
             # A worker killed after launch would otherwise leave a live OAuth
             # bundle on disk permanently -- the same accumulation `poll` closes
             # on the ordinary path.
             for job in await store.expiring_leases(session):
+                if await self._recover_uncommitted_local_handle(session, job):
+                    touched += 1
+                    continue
                 if await self._runtime_may_be_live(job):
                     await store.heartbeat(
                         session, job, lease_seconds=self._settings.lease_seconds
@@ -725,7 +1120,10 @@ class JobService:
                     guard = heartbeat_guards.get(job.job_id)
                     try:
                         await self.claim_and_launch(
-                            session, claimed_job=job, check_ready=False
+                            session,
+                            claimed_job=job,
+                            check_ready=False,
+                            cancellation_attempts=attempted_cancellations,
                         )
                     except BaseException:
                         if guard is not None:
@@ -763,9 +1161,25 @@ class JobService:
 
             # Include the jobs launched above, while retaining adoption of
             # durable RUNNING rows from before this worker/tick.
-            running = await store.adopt_running(session, kinds=self._settings.kinds)
+            running = await store.adopt_running(
+                session,
+                kinds=self._settings.kinds,
+                exclude_job_ids=attempted_cancellations,
+            )
             for job in running:
+                if job.cancel_requested_at is not None:
+                    if (
+                        len(attempted_cancellations)
+                        >= self._settings.max_cancellations_per_tick
+                    ):
+                        continue
+                    attempted_cancellations.add(job.job_id)
                 await self.poll(session, job)
+                # Polling may ingest, remove credentials, and acknowledge a
+                # terminal job.  Give each job its own durable boundary so a
+                # later heartbeat/database failure cannot roll those effects
+                # back after external cleanup has already happened.
+                await session.commit()
                 touched += 1
 
             await session.commit()

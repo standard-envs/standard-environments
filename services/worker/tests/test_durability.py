@@ -23,19 +23,25 @@ from __future__ import annotations
 
 import asyncio
 import json
+import signal
+import subprocess
+import sys
+import textwrap
 from contextlib import suppress
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
 from harbor_fixtures import job_result, trial_result
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from ge_api.db.tables import Job, JobEnv, JobSubmission, Trial
+from ge_api.db.tables import Agent, Job, JobEnv, JobSubmission, Model, Trial
+from ge_api.services.jobs import request_job_cancellation
+from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.config import Settings
 from ge_core.models.credential import (
     CredentialKind,
@@ -59,6 +65,7 @@ class FakeRunner:
 
     def __init__(self, *, result: dict[str, Any] | None = None) -> None:
         self.submissions: list[JobSpec] = []
+        self.cancellations: list[UUID] = []
         #: Job ids the service asked us to destroy credential material for.
         #: Recorded rather than ignored because `_discard_run_secrets` reaches
         #: the runner through `getattr`, so a `FakeRunner` without this method
@@ -89,6 +96,7 @@ class FakeRunner:
         return handle.model_copy(update={"status": self.status_value})
 
     async def cancel(self, handle: RunHandle) -> RunHandle:
+        self.cancellations.append(handle.job_id)
         return handle.model_copy(update={"status": RunStatus.CANCELLED})
 
     async def collect(self, handle: RunHandle) -> dict[str, Any]:
@@ -177,6 +185,10 @@ def make_service(
             return _NonClosingSession(session)
 
     return JobService(_Sessionmaker(), services, worker_settings)
+
+
+def test_job_submission_has_a_durable_cancellation_intent() -> None:
+    assert hasattr(JobSubmission, "cancel_requested_at")
 
 
 class _NonClosingSession:
@@ -654,6 +666,139 @@ async def test_launch_heartbeat_cannot_deadlock_on_ticks_own_row_lock(engine) ->
             )
 
 
+async def test_slow_launch_cancellation_is_attempted_only_once_in_the_tick(
+    engine,
+) -> None:
+    from ge_core.adapters.factory import build_services
+
+    class BlockingRunner(FakeRunner):
+        def __init__(self) -> None:
+            super().__init__()
+            self.started = asyncio.Event()
+            self.release = asyncio.Event()
+
+        async def submit(self, spec: JobSpec) -> RunHandle:
+            self.started.set()
+            await self.release.wait()
+            return await super().submit(spec)
+
+        async def cancel(self, handle: RunHandle) -> RunHandle:
+            self.cancellations.append(handle.job_id)
+            return handle.model_copy(update={"status": RunStatus.RUNNING})
+
+    runner = BlockingRunner()
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    services = replace(build_services(Settings()), runner=runner)
+    worker = JobService(factory, services, WorkerSettings())
+    async with factory() as session:
+        job = await store.enqueue(session, harbor_job_config={"jobs": []})
+        job_id = job.job_id
+        await session.commit()
+
+    tick = asyncio.create_task(worker.tick())
+    try:
+        await asyncio.wait_for(runner.started.wait(), timeout=1)
+        async with factory() as cancel_session:
+            cancelling = await asyncio.wait_for(
+                cancel_session.scalar(
+                    sa.select(JobSubmission)
+                    .where(JobSubmission.job_id == job_id)
+                    .with_for_update()
+                ),
+                timeout=0.5,
+            )
+            assert cancelling is not None
+            await request_job_cancellation(cancel_session, cancelling)
+        runner.release.set()
+        await asyncio.wait_for(tick, timeout=1)
+        async with factory() as check:
+            finished = await check.get(JobSubmission, job_id)
+            assert finished is not None
+            assert finished.status is RunStatus.RUNNING
+            assert finished.cancel_requested_at is not None
+        assert len(runner.submissions) == 1
+        assert runner.cancellations == [job_id]
+    finally:
+        runner.release.set()
+        if not tick.done():
+            tick.cancel()
+        with suppress(asyncio.CancelledError):
+            await tick
+        async with engine.begin() as connection:
+            await connection.execute(
+                sa.delete(JobSubmission).where(JobSubmission.job_id == job_id)
+            )
+
+
+async def test_cancellation_lane_excludes_concurrent_adoption(engine) -> None:
+    """A second worker cannot cancel a row while its lane owner holds the lock."""
+    from ge_core.adapters.factory import build_services
+
+    class BlockingCancelRunner(FakeRunner):
+        def __init__(self) -> None:
+            super().__init__()
+            self.collect_error = FileNotFoundError("cancelled run wrote no aggregate")
+            self.first_entered = asyncio.Event()
+            self.second_entered = asyncio.Event()
+            self.release = asyncio.Event()
+
+        async def cancel(self, handle: RunHandle) -> RunHandle:
+            self.cancellations.append(handle.job_id)
+            if len(self.cancellations) == 1:
+                self.first_entered.set()
+            else:
+                self.second_entered.set()
+            await self.release.wait()
+            return handle.model_copy(update={"status": RunStatus.CANCELLED})
+
+    runner = BlockingCancelRunner()
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    services = replace(build_services(Settings()), runner=runner)
+    settings = WorkerSettings(max_running_jobs=4)
+    workers = [JobService(factory, services, settings) for _ in range(2)]
+    job_id = uuid4()
+    now = datetime.now(UTC)
+    async with factory() as setup:
+        setup.add(
+            JobSubmission(
+                job_id=job_id,
+                status=RunStatus.RUNNING,
+                harbor_job_config={"jobs": []},
+                external_ref="4242",
+                attempts=1,
+                max_attempts=2,
+                lease_token=uuid4(),
+                lease_expires_at=now + timedelta(minutes=5),
+                cancel_requested_at=now,
+                cancellation_started_at=None,
+            )
+        )
+        await setup.commit()
+
+    first_tick = asyncio.create_task(workers[0].tick())
+    second_tick: asyncio.Task[int] | None = None
+    try:
+        await asyncio.wait_for(runner.first_entered.wait(), timeout=1)
+        second_tick = asyncio.create_task(workers[1].tick())
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(
+                asyncio.shield(runner.second_entered.wait()), timeout=0.25
+            )
+    finally:
+        runner.release.set()
+        await asyncio.gather(
+            first_tick,
+            *(task for task in (second_tick,) if task is not None),
+            return_exceptions=True,
+        )
+        async with engine.begin() as connection:
+            await connection.execute(
+                sa.delete(JobSubmission).where(JobSubmission.job_id == job_id)
+            )
+
+    assert runner.cancellations == [job_id]
+
+
 # --------------------------------------------------------------------------
 # restart
 # --------------------------------------------------------------------------
@@ -735,6 +880,808 @@ async def test_an_expired_lease_returns_the_job_to_the_queue(
     assert job.lease_token is None
 
 
+async def test_cancel_requested_job_is_never_claimed_for_launch(session, users) -> None:
+    job = await store.enqueue(
+        session,
+        harbor_job_config={"jobs": []},
+        submitted_by="dev-contributor",
+    )
+    job.cancel_requested_at = datetime.now(UTC)
+    await session.flush()
+
+    assert await store.claim(session) is None
+
+
+async def test_cancel_intent_survives_worker_crash_without_duplicate_spend(
+    session, users, runner, worker_settings
+) -> None:
+    """Lease recovery must finish cancellation, never launch Harbor again."""
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+    assert job is not None
+    attempts = job.attempts
+
+    # The API committed intent, then the worker that owned this lease died.
+    job.cancel_requested_at = datetime.now(UTC)
+    job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    await session.flush()
+
+    await service.tick()
+
+    await session.refresh(job)
+    assert job.status is RunStatus.CANCELLED
+    assert job.attempts == attempts
+    assert len(runner.submissions) == 1
+    assert runner.cancellations == [job.job_id]
+    assert runner.discarded == [job.job_id]
+
+
+async def test_cancel_intent_after_reservation_prevents_first_launch(
+    session, users, runner, worker_settings
+) -> None:
+    """A cancel committed during pre-launch IO closes the final launch race."""
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    claimed = await store.claim(session, lease_seconds=worker_settings.lease_seconds)
+    assert claimed is not None
+    claimed.cancel_requested_at = datetime.now(UTC)
+    await session.flush()
+
+    await service.claim_and_launch(session, claimed_job=claimed, check_ready=False)
+
+    assert claimed.status is RunStatus.CANCELLED
+    assert runner.submissions == []
+    assert runner.discarded == [claimed.job_id]
+
+
+async def test_cancel_intent_recovers_a_crash_before_handle_persistence(
+    session, users, runner, worker_settings
+) -> None:
+    """A dead pre-launch reservation is cleaned up without spending an attempt."""
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await store.claim(session, lease_seconds=worker_settings.lease_seconds)
+    assert job is not None
+    job.cancel_requested_at = datetime.now(UTC)
+    job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    await session.flush()
+
+    await service.tick()
+
+    await session.refresh(job)
+    assert job.status is RunStatus.CANCELLED
+    assert runner.submissions == []
+    assert runner.cancellations == []
+    assert runner.discarded == [job.job_id]
+
+
+async def test_unknown_cancelled_reservation_remains_retryable_until_inactive(
+    session, users, worker_settings
+) -> None:
+    """Unknown is fail-closed, but cannot starve the cancellation lane."""
+
+    class EventuallyInactiveRunner(FakeRunner):
+        def __init__(self) -> None:
+            super().__init__()
+            self.probes = 0
+
+        async def runtime_state(self, job_id: UUID) -> str:
+            self.probes += 1
+            return "unknown" if self.probes == 1 else "inactive"
+
+    runner = EventuallyInactiveRunner()
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await store.claim(session, lease_seconds=worker_settings.lease_seconds)
+    assert job is not None
+    attempts = job.attempts
+    job.cancel_requested_at = datetime.now(UTC)
+    job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    await session.flush()
+
+    await service.tick()
+    await session.refresh(job)
+    assert job.status is RunStatus.RUNNING
+    assert job.lease_expires_at > datetime.now(UTC)
+    assert runner.discarded == []
+
+    # Once the durable retry delay expires, the dedicated lane sees the
+    # no-handle request even while its defensive lease is still live.
+    job.available_at = datetime.now(UTC) - timedelta(seconds=1)
+    await session.flush()
+    await service.tick()
+    await session.refresh(job)
+    assert job.status is RunStatus.CANCELLED
+    assert job.attempts == attempts
+    assert runner.submissions == []
+    assert runner.discarded == [job.job_id]
+
+
+@pytest.mark.parametrize(
+    ("runtime_state", "expected_status", "cancel_calls"),
+    [
+        ("active", RunStatus.CANCELLED, 1),
+        ("inactive", RunStatus.RUNNING, 0),
+        ("unknown", RunStatus.RUNNING, 0),
+        ("invalid-runtime-state", RunStatus.RUNNING, 0),
+    ],
+)
+async def test_string_runtime_states_preserve_fail_closed_cancellation(
+    session, users, worker_settings, runtime_state, expected_status, cancel_calls
+) -> None:
+    class StringStateRunner(FakeRunner):
+        async def runtime_state(self, job_id: UUID) -> str:
+            return runtime_state
+
+    runner = StringStateRunner()
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+    assert job is not None
+    job.cancel_requested_at = datetime.now(UTC)
+    await session.flush()
+
+    outcome = await service.poll(session, job)
+
+    assert outcome.status is expected_status
+    assert len(runner.cancellations) == cancel_calls
+    assert len(runner.submissions) == 1
+    if runtime_state in ("inactive", "unknown", "invalid-runtime-state"):
+        assert runner.discarded == []
+        assert job.lease_token is not None
+    else:
+        assert runner.discarded == [job.job_id]
+        assert job.lease_token is None
+
+
+async def test_cancel_after_runtime_completion_preserves_paid_trials(
+    session, users, worker_settings
+) -> None:
+    """A late cancel cannot discard results Harbor already completed."""
+
+    class CompletedRunner(FakeRunner):
+        async def runtime_state(self, job_id: UUID) -> RuntimeState:
+            return RuntimeState.INACTIVE
+
+        def read_handle(self, job_id: UUID) -> RunHandle:
+            return RunHandle(
+                job_id=job_id,
+                status=RunStatus.SUCCEEDED,
+                external_ref="  4242 \t",
+            )
+
+        async def collect(self, handle: RunHandle) -> dict[str, Any]:
+            assert handle.external_ref == "4242"
+            return await super().collect(handle)
+
+    runner = CompletedRunner()
+    runner.status_value = RunStatus.SUCCEEDED
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+    assert job is not None
+    job.cancel_requested_at = datetime.now(UTC)
+    await session.flush()
+
+    outcome = await service.poll(session, job)
+
+    assert outcome.status is RunStatus.SUCCEEDED
+    assert job.status is RunStatus.SUCCEEDED
+    assert job.external_ref == "4242"
+    assert runner.cancellations == []
+    assert runner.discarded == [job.job_id]
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(Trial)
+            .where(Trial.job_id == job.job_id)
+        )
+        == 1
+    )
+
+
+async def test_cancel_rehydrates_terminal_result_without_database_external_ref(
+    session, users, worker_settings
+) -> None:
+    class CompletedRunner(FakeRunner):
+        async def runtime_state(self, job_id: UUID) -> RuntimeState:
+            return RuntimeState.INACTIVE
+
+        def read_handle(self, job_id: UUID) -> RunHandle:
+            return RunHandle(
+                job_id=job_id,
+                status=RunStatus.SUCCEEDED,
+                external_ref="4242",
+            )
+
+        async def collect(self, handle: RunHandle) -> dict[str, Any]:
+            assert handle.external_ref == "4242"
+            return await super().collect(handle)
+
+    runner = CompletedRunner()
+    runner.status_value = RunStatus.SUCCEEDED
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+    assert job is not None
+    job.external_ref = None
+    job.cancel_requested_at = datetime.now(UTC)
+    await session.flush()
+
+    outcome = await service.poll(session, job)
+
+    assert outcome.status is RunStatus.SUCCEEDED
+    assert job.status is RunStatus.SUCCEEDED
+    assert job.external_ref == "4242"
+    assert runner.cancellations == []
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(Trial)
+            .where(Trial.job_id == job.job_id)
+        )
+        == 1
+    )
+
+
+async def test_cancel_result_that_won_the_signal_race_is_ingested(
+    session, users, worker_settings
+) -> None:
+    class RacingRunner(FakeRunner):
+        async def runtime_state(self, job_id: UUID) -> RuntimeState:
+            return RuntimeState.ACTIVE
+
+        async def cancel(self, handle: RunHandle) -> RunHandle:
+            return handle.model_copy(update={"status": RunStatus.SUCCEEDED})
+
+    runner = RacingRunner()
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+    assert job is not None
+    job.cancel_requested_at = datetime.now(UTC)
+    await session.flush()
+
+    outcome = await service.poll(session, job)
+
+    assert outcome.status is RunStatus.SUCCEEDED
+    assert job.status is RunStatus.SUCCEEDED
+
+
+async def test_cancelled_run_ingests_completed_paid_trials(
+    session, users, worker_settings
+) -> None:
+    """Cancellation keeps every completed trial Harbor made collectible."""
+
+    class PartiallyCompletedRunner(FakeRunner):
+        async def runtime_state(self, job_id: UUID) -> RuntimeState:
+            return RuntimeState.ACTIVE
+
+    runner = PartiallyCompletedRunner()
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+    assert job is not None
+    job.cancel_requested_at = datetime.now(UTC)
+    await session.flush()
+
+    outcome = await service.poll(session, job)
+
+    assert outcome.status is RunStatus.CANCELLED
+    assert job.status is RunStatus.CANCELLED
+    assert outcome.ingested is not None
+    assert outcome.ingested.n_trials == 1
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(Trial)
+            .where(Trial.job_id == job.job_id)
+        )
+        == 1
+    )
+
+
+async def test_cancel_defers_when_persisted_handle_cannot_be_rehydrated(
+    session, users, worker_settings
+) -> None:
+    class CorruptHandleRunner(FakeRunner):
+        async def runtime_state(self, job_id: UUID) -> RuntimeState:
+            return RuntimeState.INACTIVE
+
+        def read_handle(self, job_id: UUID) -> RunHandle:
+            raise ValueError("corrupt handle")
+
+    runner = CorruptHandleRunner()
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+    assert job is not None
+    job.external_ref = None
+    job.cancel_requested_at = datetime.now(UTC)
+    await session.flush()
+
+    outcome = await service.poll(session, job)
+
+    assert outcome.status is RunStatus.RUNNING
+    assert job.lease_token is not None
+    assert runner.discarded == []
+
+
+@pytest.mark.parametrize(
+    ("invalid_handle", "external_ref"),
+    [
+        ("wrong-job", "9999"),
+        ("no-ref", None),
+        ("blank-ref", ""),
+        ("whitespace-ref", "  \t "),
+    ],
+)
+async def test_cancel_rejects_identity_invalid_durable_handle(
+    session, users, worker_settings, invalid_handle, external_ref
+) -> None:
+    class InvalidHandleRunner(FakeRunner):
+        async def runtime_state(self, job_id: UUID) -> RuntimeState:
+            return RuntimeState.INACTIVE
+
+        def read_handle(self, job_id: UUID) -> RunHandle:
+            return RunHandle(
+                job_id=uuid4() if invalid_handle == "wrong-job" else job_id,
+                status=RunStatus.SUCCEEDED,
+                external_ref=external_ref,
+            )
+
+    runner = InvalidHandleRunner()
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+    assert job is not None
+    job.external_ref = None
+    job.output_dir = None
+    job.cancel_requested_at = datetime.now(UTC)
+    await session.flush()
+
+    outcome = await service.poll(session, job)
+
+    assert outcome.status is RunStatus.RUNNING
+    assert job.status is RunStatus.RUNNING
+    assert job.external_ref is None
+    assert job.lease_token is not None
+    assert runner.discarded == []
+
+
+async def test_live_prelaunch_reservation_cannot_be_stolen_by_cancellation_lane(
+    session, users, worker_settings
+) -> None:
+    service = make_service(session, FakeRunner(), worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await store.claim(session, lease_seconds=worker_settings.lease_seconds)
+    assert job is not None and job.external_ref is None and job.lease_token is not None
+    job.cancel_requested_at = datetime.now(UTC)
+    token = job.lease_token
+    await session.flush()
+
+    claimed = await store.claim_cancellation(
+        session, lease_seconds=worker_settings.lease_seconds
+    )
+
+    assert claimed is None
+    assert job.lease_token == token
+
+
+async def test_cancelled_terminal_ingest_failure_is_bounded_and_never_relaunched(
+    session, users, worker_settings
+) -> None:
+    class CompletedRunner(FakeRunner):
+        async def runtime_state(self, job_id: UUID) -> RuntimeState:
+            return RuntimeState.INACTIVE
+
+    runner = CompletedRunner()
+    runner.status_value = RunStatus.SUCCEEDED
+    runner.collect_error = RuntimeError("corrupt result")
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+    assert job is not None
+    job.cancel_requested_at = datetime.now(UTC)
+    await session.flush()
+
+    for _ in range(job.max_attempts):
+        await service.poll(session, job)
+
+    assert job.status is RunStatus.FAILED
+    assert job.lease_token is None
+    assert len(runner.submissions) == 1
+    assert "ingest failed" in (job.last_error or "")
+
+
+@pytest.mark.parametrize("terminal_status", [RunStatus.SUCCEEDED, RunStatus.FAILED])
+@pytest.mark.parametrize("failure_stage", ["collect", "ingest"])
+async def test_terminal_processing_retry_never_relaunches_paid_work(
+    session,
+    users,
+    worker_settings,
+    monkeypatch,
+    terminal_status,
+    failure_stage,
+) -> None:
+    """A restart retries the durable result, never the completed Harbor run."""
+    from ge_worker import service as service_module
+
+    class OnceFailingRunner(FakeRunner):
+        def __init__(self) -> None:
+            super().__init__(result=job_result([trial_result()]))
+            self.collect_calls = 0
+
+        async def collect(self, handle: RunHandle) -> dict[str, Any]:
+            self.collect_calls += 1
+            if failure_stage == "collect" and self.collect_calls == 1:
+                raise RuntimeError("transient collect failure")
+            return await super().collect(handle)
+
+    runner = OnceFailingRunner()
+    runner.status_value = terminal_status
+    if failure_stage == "ingest":
+        real_ingest = service_module.ingest_job_result
+        ingest_calls = 0
+
+        async def ingest_once(*args, **kwargs):
+            nonlocal ingest_calls
+            ingest_calls += 1
+            if ingest_calls == 1:
+                # A real database error leaves PostgreSQL's transaction
+                # aborted; recovery must rollback and reacquire the durable
+                # terminal lease before recording its retry bookkeeping.
+                await args[0].execute(sa.text("SELECT 1 / 0"))
+            return await real_ingest(*args, **kwargs)
+
+        monkeypatch.setattr(service_module, "ingest_job_result", ingest_once)
+
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+    assert job is not None
+
+    first = await service.poll(session, job)
+    await session.commit()
+
+    assert first.status is RunStatus.RUNNING
+    assert job.status is RunStatus.RUNNING
+    assert len(runner.submissions) == 1
+
+    # A committed retry heartbeat belongs to this worker until its lease
+    # expires; a restarted worker may take over only after that fence.
+    job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    await session.commit()
+    restarted = make_service(session, runner, worker_settings)
+    await restarted.tick()
+    await session.refresh(job)
+
+    assert job.status is terminal_status
+    assert len(runner.submissions) == 1
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(Trial)
+            .where(Trial.job_id == job.job_id)
+        )
+        == 1
+    )
+
+
+async def test_later_terminal_failure_cannot_rollback_an_earlier_terminal_job(
+    session, users, worker_settings
+) -> None:
+    """Each irreversible terminal pass owns an independent DB boundary."""
+
+    class SecondCollectFails(FakeRunner):
+        def __init__(self) -> None:
+            super().__init__(result=job_result([trial_result()]))
+            self.collect_calls = 0
+
+        async def collect(self, handle: RunHandle) -> dict[str, Any]:
+            self.collect_calls += 1
+            if self.collect_calls == 2:
+                raise RuntimeError("second result is temporarily unreadable")
+            return await super().collect(handle)
+
+    runner = SecondCollectFails()
+    service = make_service(session, runner, worker_settings)
+    first = await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    second = await service.submit(session, {"jobs": []}, submitted_by="dev-lab")
+    assert first.job_id != second.job_id
+    first.submitted_at = datetime.now(UTC) - timedelta(seconds=1)
+    second.submitted_at = datetime.now(UTC)
+    for job in (first, second):
+        job.status = RunStatus.RUNNING
+        job.external_ref = "4242"
+        job.lease_token = uuid4()
+        job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
+        job.terminal_status = RunStatus.SUCCEEDED
+    await session.commit()
+
+    await service.tick()
+    await session.refresh(first)
+    await session.refresh(second)
+
+    assert first.status is RunStatus.SUCCEEDED
+    assert first.lease_token is None
+    assert second.status is RunStatus.RUNNING
+    assert second.terminalization_attempts == 1
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(Trial)
+            .where(Trial.job_id == first.job_id)
+        )
+        == 1
+    )
+
+
+async def test_running_poll_commits_each_job_before_a_later_database_failure(
+    engine, monkeypatch
+) -> None:
+    """A later heartbeat rollback cannot erase an already-cleaned result."""
+    from ge_core.adapters.factory import build_services
+
+    class PerJobRunner(FakeRunner):
+        terminal_job_id: UUID | None = None
+
+        async def status(self, handle: RunHandle) -> RunHandle:
+            status = (
+                RunStatus.SUCCEEDED
+                if handle.job_id == self.terminal_job_id
+                else RunStatus.RUNNING
+            )
+            return handle.model_copy(update={"status": status})
+
+    runner = PerJobRunner(result=job_result([trial_result()]))
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    services = replace(build_services(Settings()), runner=runner)
+    worker = JobService(factory, services, WorkerSettings())
+    async with factory() as setup:
+        existing_agent_ids = set(await setup.scalars(sa.select(Agent.agent_id)))
+        existing_model_ids = set(await setup.scalars(sa.select(Model.model_id)))
+        first = await store.enqueue(setup, harbor_job_config={"jobs": []})
+        second = await store.enqueue(setup, harbor_job_config={"jobs": []})
+        job_ids = [first.job_id, second.job_id]
+        runner.terminal_job_id = first.job_id
+        first.started_at = datetime.now(UTC) - timedelta(seconds=1)
+        second.started_at = datetime.now(UTC)
+        for job in (first, second):
+            job.status = RunStatus.RUNNING
+            job.external_ref = "4242"
+            job.lease_token = uuid4()
+            job.lease_expires_at = datetime.now(UTC) + timedelta(seconds=60)
+        await setup.commit()
+
+    real_heartbeat = store.heartbeat
+
+    async def fail_second_heartbeat(session, job, *, lease_seconds=300):
+        if job.job_id == second.job_id:
+            await session.execute(sa.text("SELECT 1 / 0"))
+        await real_heartbeat(session, job, lease_seconds=lease_seconds)
+
+    monkeypatch.setattr(store, "heartbeat", fail_second_heartbeat)
+    try:
+        with pytest.raises(sa.exc.DBAPIError):
+            await worker.tick()
+
+        async with factory() as check:
+            persisted = await check.get(JobSubmission, first.job_id)
+            assert persisted is not None
+            assert persisted.status is RunStatus.SUCCEEDED
+            assert persisted.lease_token is None
+            assert (
+                await check.scalar(
+                    sa.select(sa.func.count())
+                    .select_from(Trial)
+                    .where(Trial.job_id == first.job_id)
+                )
+                == 1
+            )
+        assert runner.discarded == [first.job_id]
+    finally:
+        async with engine.begin() as connection:
+            await connection.execute(sa.delete(Trial).where(Trial.job_id.in_(job_ids)))
+            await connection.execute(
+                sa.delete(JobSubmission).where(JobSubmission.job_id.in_(job_ids))
+            )
+            if existing_agent_ids:
+                await connection.execute(
+                    sa.delete(Agent).where(Agent.agent_id.not_in(existing_agent_ids))
+                )
+            else:
+                await connection.execute(sa.delete(Agent))
+            if existing_model_ids:
+                await connection.execute(
+                    sa.delete(Model).where(Model.model_id.not_in(existing_model_ids))
+                )
+            else:
+                await connection.execute(sa.delete(Model))
+
+
+async def test_live_terminal_retry_lease_preserves_attempt_budget_across_workers(
+    engine,
+) -> None:
+    """A second worker waits for the first retry owner's lease to expire."""
+    from ge_core.adapters.factory import build_services
+
+    class CountingFailingRunner(FakeRunner):
+        def __init__(self) -> None:
+            super().__init__()
+            self.collect_calls = 0
+
+        async def collect(self, handle: RunHandle) -> dict[str, Any]:
+            self.collect_calls += 1
+            raise RuntimeError("result store is temporarily unavailable")
+
+    runner = CountingFailingRunner()
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    services = replace(build_services(Settings()), runner=runner)
+    settings = WorkerSettings(lease_seconds=60, max_attempts=2)
+    workers = [JobService(factory, services, settings) for _ in range(2)]
+    async with factory() as setup:
+        job = await store.enqueue(setup, harbor_job_config={"jobs": []})
+        job_id = job.job_id
+        job.status = RunStatus.RUNNING
+        job.external_ref = "4242"
+        job.terminal_status = RunStatus.SUCCEEDED
+        await setup.commit()
+
+    try:
+        await workers[0].tick()
+        await workers[1].tick()
+
+        async with factory() as check:
+            persisted = await check.get(JobSubmission, job_id)
+            assert persisted is not None
+            assert persisted.status is RunStatus.RUNNING
+            assert persisted.terminalization_attempts == 1
+            assert persisted.lease_expires_at > datetime.now(UTC)
+        assert runner.collect_calls == 1
+    finally:
+        async with engine.begin() as connection:
+            await connection.execute(
+                sa.delete(JobSubmission).where(JobSubmission.job_id == job_id)
+            )
+
+
+async def test_missing_success_result_is_bounded_without_relaunch(
+    session, users, worker_settings
+) -> None:
+    runner = FakeRunner()
+    runner.status_value = RunStatus.SUCCEEDED
+    runner.collect_error = FileNotFoundError("result.json is not published")
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+    assert job is not None
+
+    await service.poll(session, job)
+    await session.commit()
+    job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    await session.flush()
+    assert await store.reclaim_expired(session) == 0
+    assert await store.claim(session) is None
+    for _ in range(job.max_attempts + 1):
+        job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
+        await session.commit()
+        await service.tick()
+    await session.refresh(job)
+
+    assert job.status is RunStatus.FAILED
+    assert len(runner.submissions) == 1
+    assert "wrote no result" in (job.last_error or "")
+
+
+async def test_tick_attempts_a_deferred_cancellation_only_once(
+    session, users, worker_settings
+) -> None:
+    class CompletedRunner(FakeRunner):
+        async def runtime_state(self, job_id: UUID) -> RuntimeState:
+            return RuntimeState.INACTIVE
+
+    runner = CompletedRunner()
+    runner.status_value = RunStatus.SUCCEEDED
+    runner.collect_error = RuntimeError("corrupt result")
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+    assert job is not None
+    job.cancel_requested_at = datetime.now(UTC)
+    job.cancellation_started_at = datetime.now(UTC)
+    await session.flush()
+
+    touched = await service.tick()
+
+    assert touched == 1
+    assert job.status is RunStatus.RUNNING
+    assert job.terminalization_attempts == 1
+    assert len(runner.submissions) == 1
+
+
+async def test_tick_bounds_cancellation_work(session, users, worker_settings) -> None:
+    """A cancellation burst cannot monopolize one worker tick."""
+    runner = FakeRunner()
+    runner.collect_error = FileNotFoundError("cancelled run wrote no aggregate")
+    bounded = worker_settings.model_copy(update={"max_cancellations_per_tick": 2})
+    service = make_service(session, runner, bounded)
+    jobs: list[JobSubmission] = []
+    for _ in range(5):
+        await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+        job = await service.claim_and_launch(session)
+        assert job is not None
+        job.cancel_requested_at = datetime.now(UTC)
+        job.cancellation_started_at = datetime.now(UTC)
+        jobs.append(job)
+    await session.flush()
+
+    touched = await service.tick()
+
+    assert touched == 2
+    assert sum(job.status is RunStatus.CANCELLED for job in jobs) == 2
+    assert sum(job.status is RunStatus.RUNNING for job in jobs) == 3
+    assert len(runner.cancellations) == 2
+
+
+async def test_deferred_cancellations_do_not_starve_later_active_request(
+    session, users, worker_settings
+) -> None:
+    """Unknown runtimes back off so the finite lane reaches newer work."""
+
+    class MixedRuntimeRunner(FakeRunner):
+        def __init__(self) -> None:
+            super().__init__()
+            self.unknown: set[UUID] = set()
+            self.collect_error = FileNotFoundError("cancelled run wrote no aggregate")
+
+        async def runtime_state(self, job_id: UUID) -> RuntimeState:
+            return (
+                RuntimeState.UNKNOWN if job_id in self.unknown else RuntimeState.ACTIVE
+            )
+
+    runner = MixedRuntimeRunner()
+    settings = worker_settings.model_copy(
+        update={"max_cancellations_per_tick": 2, "retry_backoff_seconds": 60}
+    )
+    service = make_service(session, runner, settings)
+    jobs: list[JobSubmission] = []
+    for index in range(3):
+        await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+        job = await service.claim_and_launch(session)
+        assert job is not None
+        job.cancel_requested_at = datetime.now(UTC) + timedelta(microseconds=index)
+        jobs.append(job)
+    runner.unknown.update(job.job_id for job in jobs[:2])
+    await session.flush()
+
+    await service.tick()
+    assert runner.cancellations == []
+
+    await service.tick()
+
+    assert runner.cancellations == [jobs[2].job_id]
+    assert jobs[2].status is RunStatus.CANCELLED
+
+
+async def test_new_pending_cancellation_bypasses_queue_retry_delay(
+    session, users, worker_settings
+) -> None:
+    """Backoff schedules retries, never a first request that has spent nothing."""
+    runner = FakeRunner()
+    service = make_service(session, runner, worker_settings)
+    job = await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job.available_at = datetime.now(UTC) + timedelta(hours=1)
+    job.cancel_requested_at = datetime.now(UTC)
+    await session.flush()
+
+    await service.tick()
+
+    assert job.status is RunStatus.CANCELLED
+    assert runner.submissions == []
+
+
 @pytest.mark.parametrize("runtime_state", ["active", "unknown"])
 async def test_expired_lease_does_not_relaunch_a_residual_runtime(
     session, users, worker_settings, runtime_state
@@ -760,6 +1707,225 @@ async def test_expired_lease_does_not_relaunch_a_residual_runtime(
     assert job.attempts == attempts
     assert len(runner.submissions) == 1
     assert job.lease_expires_at > datetime.now(UTC)
+
+
+async def test_expired_post_submit_crash_rehydrates_handle_and_ingests_once(
+    session, users, worker_settings
+) -> None:
+    """A durable local handle must win over an empty database handle."""
+
+    class DurableHandleRunner(FakeRunner):
+        def __init__(self) -> None:
+            super().__init__(result=job_result([trial_result()]))
+            self.handle: RunHandle | None = None
+            self.runtime = RuntimeState.ACTIVE
+
+        async def submit(self, spec: JobSpec) -> RunHandle:
+            self.handle = await super().submit(spec)
+            return self.handle
+
+        def read_handle(self, job_id: UUID) -> RunHandle | None:
+            assert self.handle is None or self.handle.job_id == job_id
+            return self.handle
+
+        async def runtime_state(self, job_id: UUID) -> RuntimeState:
+            return self.runtime
+
+        async def status(self, handle: RunHandle) -> RunHandle:
+            status = (
+                RunStatus.RUNNING
+                if self.runtime is RuntimeState.ACTIVE
+                else RunStatus.SUCCEEDED
+            )
+            return handle.model_copy(update={"status": status})
+
+    runner = DurableHandleRunner()
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+    assert job is not None
+
+    # Simulate a process crash after LocalHarborRunner wrote handle.json but
+    # before record_handle's transaction committed.
+    job.external_ref = None
+    job.output_dir = None
+    job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    await session.flush()
+
+    await service.tick()
+    await session.refresh(job)
+    assert job.status is RunStatus.RUNNING
+    assert job.external_ref == "4242"
+    assert len(runner.submissions) == 1
+
+    runner.runtime = RuntimeState.INACTIVE
+    await service.tick()
+    await session.refresh(job)
+
+    assert job.status is RunStatus.SUCCEEDED
+    assert len(runner.submissions) == 1
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(Trial)
+            .where(Trial.job_id == job.job_id)
+        )
+        == 1
+    )
+
+
+async def test_real_supervisor_handle_recovers_fast_result_after_launcher_sigkill(
+    session, users, worker_settings, tmp_path
+) -> None:
+    """Restart recovery ingests the first run and never submits it twice."""
+    marker = tmp_path / "invocations"
+    result_payload = json.dumps(job_result([trial_result()]))
+    harbor = tmp_path / "harbor"
+    harbor.write_text(
+        f"""#!{sys.executable}
+import json
+import pathlib
+import sys
+import yaml
+
+args = sys.argv[1:]
+config = yaml.safe_load(pathlib.Path(args[args.index("-c") + 1]).read_text())
+with pathlib.Path({str(marker)!r}).open("a") as stream:
+    stream.write("x")
+output = pathlib.Path(config["jobs_dir"]) / config["job_name"]
+output.mkdir(parents=True, exist_ok=True)
+(output / "result.json").write_text({result_payload!r})
+"""
+    )
+    harbor.chmod(0o755)
+    work_dir = tmp_path / "work"
+    runner = LocalHarborRunner(work_dir, harbor_bin=str(harbor))
+    service = make_service(session, runner, worker_settings)
+    job = await service.submit(
+        session,
+        {"agents": [{"name": "nop"}]},
+        submitted_by="dev-contributor",
+    )
+    job.status = RunStatus.RUNNING
+    job.attempts = 1
+    job.lease_token = uuid4()
+    job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    await session.flush()
+    spec = JobSpec(job_id=job.job_id, harbor_job_config=job.harbor_job_config)
+    launcher = textwrap.dedent(
+        f"""\
+        import os
+        import signal
+        from ge_core.adapters.local_runner import LocalHarborRunner
+        from ge_core.ports.runner import JobSpec
+
+        runner = LocalHarborRunner({str(work_dir)!r}, harbor_bin={str(harbor)!r})
+        runner._write_handle = lambda handle: os.kill(os.getpid(), signal.SIGKILL)
+        runner._submit_sync(JobSpec.model_validate_json({spec.model_dump_json()!r}))
+        """
+    )
+    launched = subprocess.Popen([sys.executable, "-c", launcher])
+    assert launched.wait(timeout=5) == -signal.SIGKILL
+    exit_code = runner.job_dir(job.job_id) / "exit_code"
+    deadline = asyncio.get_running_loop().time() + 5
+    while not exit_code.exists():
+        if asyncio.get_running_loop().time() >= deadline:
+            raise AssertionError("supervisor did not finish the fast Harbor run")
+        await asyncio.sleep(0.01)
+
+    await service.tick()
+    await session.refresh(job)
+
+    assert job.status is RunStatus.SUCCEEDED
+    assert marker.read_text() == "x"
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(Trial)
+            .where(Trial.job_id == job.job_id)
+        )
+        == 1
+    )
+
+
+async def test_two_workers_cannot_both_recover_the_same_expired_handle(engine) -> None:
+    """The recovery boundary is an exclusive, non-blocking database claim."""
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    job_id = uuid4()
+    async with factory() as setup:
+        setup.add(
+            JobSubmission(
+                job_id=job_id,
+                status=RunStatus.RUNNING,
+                harbor_job_config={},
+                attempts=1,
+                max_attempts=2,
+                lease_token=uuid4(),
+                lease_expires_at=datetime.now(UTC) - timedelta(seconds=1),
+            )
+        )
+        await setup.commit()
+    try:
+        async with factory() as worker_one, factory() as worker_two:
+            first = await store.expiring_leases(worker_one)
+            assert [row.job_id for row in first] == [job_id]
+
+            second = await asyncio.wait_for(
+                store.expiring_leases(worker_two), timeout=0.5
+            )
+            assert all(row.job_id != job_id for row in second)
+            await worker_one.rollback()
+            await worker_two.rollback()
+    finally:
+        async with factory() as cleanup:
+            await cleanup.execute(
+                sa.delete(JobSubmission).where(JobSubmission.job_id == job_id)
+            )
+            await cleanup.commit()
+
+
+@pytest.mark.parametrize(
+    ("handle_failure", "external_ref"),
+    [
+        ("malformed", "9999"),
+        ("wrong-job", "9999"),
+        ("blank-ref", ""),
+        ("whitespace-ref", " \n "),
+    ],
+)
+async def test_invalid_durable_handle_blocks_expired_lease_relaunch(
+    session, users, worker_settings, handle_failure, external_ref
+) -> None:
+    class InvalidHandleRunner(FakeRunner):
+        async def runtime_state(self, job_id: UUID) -> RuntimeState:
+            return RuntimeState.INACTIVE
+
+        def read_handle(self, job_id: UUID) -> RunHandle:
+            if handle_failure == "malformed":
+                raise ValueError("malformed handle")
+            return RunHandle(
+                job_id=uuid4() if handle_failure == "wrong-job" else job_id,
+                status=RunStatus.RUNNING,
+                external_ref=external_ref,
+            )
+
+    runner = InvalidHandleRunner()
+    service = make_service(session, runner, worker_settings)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+    assert job is not None
+    job.external_ref = None
+    job.output_dir = None
+    job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    await session.flush()
+
+    await service.tick()
+    await session.refresh(job)
+
+    assert job.status is RunStatus.RUNNING
+    assert job.external_ref is None
+    assert job.lease_expires_at > datetime.now(UTC)
+    assert len(runner.submissions) == 1
 
 
 async def test_an_exhausted_job_fails_instead_of_looping(
@@ -879,9 +2045,11 @@ async def test_an_ingest_failure_retries_rather_than_losing_results(
     runner.collect_error = RuntimeError("disk is on fire")
     outcome = await service.poll(session, job)
 
-    assert outcome.status is RunStatus.FAILED
+    assert outcome.status is RunStatus.RUNNING
     await session.refresh(job)
-    assert job.status is RunStatus.PENDING  # attempts not yet exhausted
+    assert job.status is RunStatus.RUNNING
+    assert job.terminal_status is RunStatus.SUCCEEDED
+    assert len(runner.submissions) == 1
     assert "disk is on fire" in job.last_error
 
 
@@ -900,9 +2068,11 @@ async def test_a_success_with_no_result_file_is_retried(
     runner.collect_error = FileNotFoundError("no result.json")
     outcome = await service.poll(session, job)
 
-    assert outcome.status is RunStatus.FAILED
+    assert outcome.status is RunStatus.RUNNING
     await session.refresh(job)
-    assert job.status is RunStatus.PENDING
+    assert job.status is RunStatus.RUNNING
+    assert job.terminal_status is RunStatus.SUCCEEDED
+    assert len(runner.submissions) == 1
 
 
 async def test_tick_drives_the_whole_loop(
@@ -1085,7 +2255,7 @@ async def test_a_credential_without_a_submitter_is_refused_not_downgraded(
     assert "no submitted_by" in (job.last_error or "")
 
 
-async def test_ingest_records_the_tier_we_injected_not_one_it_infers(
+async def test_credential_tier_lands_on_the_trial(
     session, users, worker_settings, tmp_path
 ) -> None:
     """A BYO trajectory must never read back as platform-metered.

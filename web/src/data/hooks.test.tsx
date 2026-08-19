@@ -1,17 +1,18 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as fixtures from "./fixtures";
+import * as api from "./client";
 import {
   queryKeys,
   useAgentRoster,
+  usePlatformRun,
   useTaskList,
   useWorkspace,
   type NavigationIntents,
 } from "./hooks";
-
 /**
  * `useWorkspace` is the host's data layer: five queries, six mutations, and
  * the two envelopes `ModuleHost` consumes. The parts worth testing are the
@@ -25,10 +26,10 @@ import {
  *   • invalidation -- a write has to be visible to the next read.
  */
 
-function wrapper() {
+function wrapper({ gcTime = 0 }: { gcTime?: number } = {}) {
   const client = new QueryClient({
     defaultOptions: {
-      queries: { retry: false, gcTime: 0, staleTime: 0 },
+      queries: { retry: false, gcTime, staleTime: 0 },
       mutations: { retry: false },
     },
   });
@@ -42,6 +43,11 @@ const intents: NavigationIntents = {
   openTrial: vi.fn(),
   openCriterion: vi.fn(),
 };
+const SUBMITTED_AT = "2026-08-19T09:00:00Z";
+
+beforeEach(() => {
+  window.localStorage.clear();
+});
 
 describe("queryKeys", () => {
   it("nests trial keys under the trial and criteria under the task", () => {
@@ -49,14 +55,353 @@ describe("queryKeys", () => {
     expect(queryKeys.task("t1")).toEqual(["task", "t1"]);
     expect(queryKeys.criteria("t1")).toEqual(["task", "t1", "criteria"]);
     expect(queryKeys.trials("t1")).toEqual(["task", "t1", "trials"]);
-    expect(queryKeys.transcript("r1")).toEqual(["trial", "r1", "transcript"]);
-    expect(queryKeys.grade("r1")).toEqual(["trial", "r1", "grade"]);
+    expect(queryKeys.transcript("r1", "u1")).toEqual(["trial", "r1", "u1", "transcript"]);
+    expect(queryKeys.grade("r1", "u1")).toEqual(["trial", "r1", "u1", "grade"]);
     expect(queryKeys.agents()).toEqual(["agents"]);
+    expect(queryKeys.job("j1", "u1")).toEqual(["job", "j1", "u1"]);
   });
 
   /** Invalidating the task must not blow away the criteria cache and vice versa. */
   it("keeps criteria under the task prefix so a task invalidation reaches it", () => {
     expect(queryKeys.criteria("t1").slice(0, 2)).toEqual(queryKeys.task("t1"));
+  });
+});
+
+describe("usePlatformRun", () => {
+  const pendingJob: api.PlatformJob = {
+    id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+    submittedAt: SUBMITTED_AT,
+    kind: "harbor_run",
+    status: "pending",
+    cancelRequestedAt: null,
+    estimatedUsd: 1,
+    trialIds: [],
+  };
+
+  it("tracks a launched job through server authority without browser storage", async () => {
+    vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue(fixtures.TASK_ID);
+    const active = vi
+      .spyOn(api, "fetchActiveJob")
+      .mockResolvedValueOnce(null)
+      .mockResolvedValue(pendingJob);
+    vi.spyOn(api, "startRun").mockResolvedValue(pendingJob);
+    vi.spyOn(api, "fetchJob").mockResolvedValue(pendingJob);
+    const storageWrite = vi.spyOn(Storage.prototype, "setItem");
+    const { Wrapper } = wrapper();
+    const mounted = renderHook(
+      () => usePlatformRun(fixtures.TASK_ID, "dev-contributor"),
+      { wrapper: Wrapper },
+    );
+    await waitFor(() => expect(mounted.result.current.canStart).toBe(true));
+
+    await act(async () => {
+      await mounted.result.current.start("codex");
+    });
+    await waitFor(() =>
+      expect(mounted.result.current.job?.id).toBe(pendingJob.id),
+    );
+
+    expect(active).toHaveBeenCalledWith(
+      fixtures.TASK_ID,
+      "dev-contributor",
+      expect.any(AbortSignal),
+    );
+    expect(storageWrite).not.toHaveBeenCalled();
+    expect(window.localStorage.length).toBe(0);
+  });
+
+  it("restores an active principal-task job with a fresh query client", async () => {
+    vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue(fixtures.TASK_ID);
+    const active = vi.spyOn(api, "fetchActiveJob").mockResolvedValue(pendingJob);
+    vi.spyOn(api, "fetchJob").mockResolvedValue(pendingJob);
+    window.localStorage.setItem("legacy-run-pointer", "untrusted");
+    const firstTab = wrapper();
+    const first = renderHook(
+      () => usePlatformRun(fixtures.TASK_ID, "dev-contributor"),
+      { wrapper: firstTab.Wrapper },
+    );
+    await waitFor(() => expect(first.result.current.job?.id).toBe(pendingJob.id));
+    first.unmount();
+
+    const reloadedTab = wrapper();
+    const reloaded = renderHook(
+      () => usePlatformRun(fixtures.TASK_ID, "dev-contributor"),
+      { wrapper: reloadedTab.Wrapper },
+    );
+
+    await waitFor(() =>
+      expect(reloaded.result.current.job?.id).toBe(pendingJob.id),
+    );
+    expect(active).toHaveBeenCalledTimes(2);
+    expect(window.localStorage.getItem("legacy-run-pointer")).toBe("untrusted");
+  });
+
+  it("never lets a delayed older server response replace the newer active job", async () => {
+    const older = {
+      ...pendingJob,
+      id: "36af7554-ad7d-4141-b9bb-d31b12933aa0",
+      submittedAt: "2026-08-19T10:00:00Z",
+    };
+    const newer = {
+      ...pendingJob,
+      id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+      submittedAt: "2026-08-19T10:01:00Z",
+    };
+    vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue(fixtures.TASK_ID);
+    const active = vi.spyOn(api, "fetchActiveJob").mockResolvedValue(older);
+    vi.spyOn(api, "fetchJob").mockImplementation(async (id) =>
+      id === newer.id ? newer : older,
+    );
+    const cancel = vi
+      .spyOn(api, "cancelRun")
+      .mockResolvedValue({ ...newer, status: "cancelled" });
+    const { client, Wrapper } = wrapper({ gcTime: Infinity });
+    client.setQueryData(
+      queryKeys.activeRun(fixtures.TASK_ID, "dev-contributor"),
+      { active: newer, trackedJobId: newer.id },
+    );
+    const mounted = renderHook(
+      () => usePlatformRun(fixtures.TASK_ID, "dev-contributor"),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() => expect(active).toHaveBeenCalled());
+    expect(mounted.result.current.job?.id).toBe(newer.id);
+    await act(async () => {
+      await mounted.result.current.cancel();
+    });
+    expect(cancel).toHaveBeenCalledWith(newer.id, "dev-contributor");
+
+    active.mockResolvedValue(null);
+    await act(async () => {
+      await client.invalidateQueries({
+        queryKey: queryKeys.activeRun(fixtures.TASK_ID, "dev-contributor"),
+      });
+    });
+    active.mockResolvedValue(older);
+    await act(async () => {
+      await client.invalidateQueries({
+        queryKey: queryKeys.activeRun(fixtures.TASK_ID, "dev-contributor"),
+      });
+    });
+    expect(
+      client.getQueryData<{ active: api.PlatformJob | null }>(
+        queryKeys.activeRun(fixtures.TASK_ID, "dev-contributor"),
+      )?.active,
+    ).toBeNull();
+    expect(mounted.result.current.job?.id).toBe(newer.id);
+  });
+
+  it("a delayed old POST response refetches and keeps the newer server job", async () => {
+    const older = {
+      ...pendingJob,
+      id: "36af7554-ad7d-4141-b9bb-d31b12933aa0",
+      submittedAt: "2026-08-19T10:00:00Z",
+    };
+    const newer = {
+      ...pendingJob,
+      id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+      submittedAt: "2026-08-19T10:01:00Z",
+    };
+    vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue(fixtures.TASK_ID);
+    const active = vi
+      .spyOn(api, "fetchActiveJob")
+      .mockResolvedValueOnce(null)
+      .mockResolvedValue(newer);
+    let resolveOlder!: (job: api.PlatformJob) => void;
+    vi.spyOn(api, "startRun").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveOlder = resolve;
+        }),
+    );
+    vi.spyOn(api, "fetchJob").mockImplementation(async (id) =>
+      id === newer.id ? newer : older,
+    );
+    const cancel = vi
+      .spyOn(api, "cancelRun")
+      .mockResolvedValue({ ...newer, status: "cancelled" });
+    const { client, Wrapper } = wrapper({ gcTime: Infinity });
+    const mounted = renderHook(
+      () => usePlatformRun(fixtures.TASK_ID, "dev-contributor"),
+      { wrapper: Wrapper },
+    );
+    await waitFor(() => expect(mounted.result.current.canStart).toBe(true));
+
+    let delayed!: Promise<api.PlatformJob>;
+    act(() => {
+      delayed = mounted.result.current.start("codex");
+    });
+    await waitFor(() => expect(resolveOlder).toBeTypeOf("function"));
+    await act(async () => {
+      await client.invalidateQueries({
+        queryKey: queryKeys.activeRun(fixtures.TASK_ID, "dev-contributor"),
+      });
+    });
+    await waitFor(() => expect(mounted.result.current.job?.id).toBe(newer.id));
+    await act(async () => {
+      resolveOlder(older);
+      await delayed;
+    });
+
+    expect(active.mock.calls.length).toBeGreaterThanOrEqual(3);
+    expect(mounted.result.current.job?.id).toBe(newer.id);
+    await act(async () => {
+      await mounted.result.current.cancel();
+    });
+    expect(cancel).toHaveBeenCalledWith(newer.id, "dev-contributor");
+    expect(window.localStorage.length).toBe(0);
+  });
+
+  it("isolates active jobs when the identity changes", async () => {
+    vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue(fixtures.TASK_ID);
+    vi.spyOn(api, "fetchActiveJob").mockImplementation(async (_task, user) =>
+      user === "dev-contributor" ? pendingJob : null,
+    );
+    vi.spyOn(api, "fetchJob").mockResolvedValue(pendingJob);
+    const cancel = vi
+      .spyOn(api, "cancelRun")
+      .mockResolvedValue({ ...pendingJob, status: "cancelled" });
+    const { Wrapper } = wrapper();
+    const mounted = renderHook(
+      ({ user }) => usePlatformRun(fixtures.TASK_ID, user),
+      {
+        wrapper: Wrapper,
+        initialProps: { user: "dev-contributor" },
+      },
+    );
+    await waitFor(() =>
+      expect(mounted.result.current.job?.id).toBe(pendingJob.id),
+    );
+
+    mounted.rerender({ user: "dev-lab" });
+    await waitFor(() => expect(mounted.result.current.job).toBeUndefined());
+    await act(async () => {
+      await mounted.result.current.cancel();
+    });
+    expect(cancel).not.toHaveBeenCalled();
+
+    mounted.rerender({ user: "dev-contributor" });
+    await waitFor(() =>
+      expect(mounted.result.current.job?.id).toBe(pendingJob.id),
+    );
+  });
+
+  it("keeps an authoritative terminal result while the active scope clears and reruns", async () => {
+    const succeeded = {
+      ...pendingJob,
+      status: "succeeded" as const,
+      trialIds: ["36af7554-ad7d-4141-b9bb-d31b12933aa0"],
+    };
+    const next = {
+      ...pendingJob,
+      id: "11111111-1111-4111-8111-111111111111",
+      submittedAt: "2026-08-19T10:01:00Z",
+    };
+    vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue(fixtures.TASK_ID);
+    const active = vi.spyOn(api, "fetchActiveJob").mockResolvedValue(pendingJob);
+    vi.spyOn(api, "fetchJob").mockImplementation(async (id) =>
+      id === pendingJob.id ? succeeded : next,
+    );
+    vi.spyOn(api, "startRun").mockResolvedValue(next);
+    const { client, Wrapper } = wrapper();
+    const mounted = renderHook(
+      () => usePlatformRun(fixtures.TASK_ID, "dev-contributor"),
+      { wrapper: Wrapper },
+    );
+    await waitFor(() =>
+      expect(mounted.result.current.job?.status).toBe("succeeded"),
+    );
+
+    active.mockResolvedValue(null);
+    await act(async () => {
+      await client.invalidateQueries({
+        queryKey: queryKeys.activeRun(fixtures.TASK_ID, "dev-contributor"),
+      });
+    });
+    expect(mounted.result.current.job?.trialIds).toEqual(succeeded.trialIds);
+
+    active.mockResolvedValue(next);
+    await act(async () => {
+      await mounted.result.current.start("codex");
+    });
+    await waitFor(() => expect(mounted.result.current.job?.id).toBe(next.id));
+  });
+
+  it("surfaces an ambiguous active scope and disables launch", async () => {
+    vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue(fixtures.TASK_ID);
+    vi.spyOn(api, "fetchActiveJob").mockRejectedValue(
+      new api.ApiRequestError(
+        "multiple active jobs exist for this principal and task",
+        409,
+      ),
+    );
+    const start = vi.spyOn(api, "startRun");
+    const { Wrapper } = wrapper();
+    const mounted = renderHook(
+      () => usePlatformRun(fixtures.TASK_ID, "dev-contributor"),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() => expect(mounted.result.current.error).toBeInstanceOf(Error));
+    expect(mounted.result.current.canStart).toBe(false);
+    expect(mounted.result.current.unavailableReason).toBe(
+      "multiple active jobs exist for this principal and task",
+    );
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it("cancels the last authoritative active job during a transient lookup failure", async () => {
+    vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue(fixtures.TASK_ID);
+    const active = vi.spyOn(api, "fetchActiveJob").mockResolvedValue(pendingJob);
+    vi.spyOn(api, "fetchJob").mockResolvedValue(pendingJob);
+    const cancel = vi
+      .spyOn(api, "cancelRun")
+      .mockResolvedValue({ ...pendingJob, cancelRequestedAt: SUBMITTED_AT });
+    const { client, Wrapper } = wrapper({ gcTime: Infinity });
+    const mounted = renderHook(
+      () => usePlatformRun(fixtures.TASK_ID, "dev-contributor"),
+      { wrapper: Wrapper },
+    );
+    await waitFor(() => expect(mounted.result.current.job?.id).toBe(pendingJob.id));
+
+    active.mockRejectedValue(new Error("active lookup temporarily unavailable"));
+    await act(async () => {
+      await client.invalidateQueries({
+        queryKey: queryKeys.activeRun(fixtures.TASK_ID, "dev-contributor"),
+      });
+    });
+    await waitFor(() =>
+      expect(mounted.result.current.error?.message).toBe(
+        "active lookup temporarily unavailable",
+      ),
+    );
+
+    await act(async () => {
+      await mounted.result.current.cancel();
+    });
+
+    expect(cancel).toHaveBeenCalledWith(pendingJob.id, "dev-contributor");
+  });
+
+  it("exposes an honest disabled reason until the route task resolves in the API", async () => {
+    vi.spyOn(api, "resolveLaunchTaskId").mockRejectedValue(
+      new Error("task not found"),
+    );
+    vi.spyOn(api, "fetchActiveJob").mockResolvedValue(null);
+    const start = vi.spyOn(api, "startRun");
+    const { Wrapper } = wrapper();
+    const mounted = renderHook(
+      () => usePlatformRun(fixtures.TASK_ID, "dev-contributor"),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() =>
+      expect(mounted.result.current.isResolvingTask).toBe(false),
+    );
+    expect(mounted.result.current.canStart).toBe(false);
+    expect(mounted.result.current.unavailableReason).toBe("task not found");
+    expect(start).not.toHaveBeenCalled();
   });
 });
 

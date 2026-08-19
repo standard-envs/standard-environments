@@ -43,6 +43,10 @@ class WorkerSettings(BaseSettings):
     #: take the host down. Throughput comes from more workers, not a bigger
     #: batch.
     max_launches_per_tick: int = 4
+    #: Runner cancellation can wait through graceful and forced shutdown. Keep
+    #: a single tick bounded so a cancellation backlog cannot stall launches
+    #: and polling for minutes at a time.
+    max_cancellations_per_tick: int = Field(default=4, gt=0)
     #: Deployment-wide capacity for this database and configured kind pool.
     #: Workers serialize count-and-claim through a database advisory lock;
     #: without it, the per-tick bound merely ramps toward an unbounded total.

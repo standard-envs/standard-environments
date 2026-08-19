@@ -18,6 +18,7 @@ from ge_core.harbor_runtime import (
     process_start_identity,
     runtime_state,
     signal_runtime,
+    write_launch_intent,
 )
 from ge_core.ports.runner import RuntimeState
 
@@ -36,6 +37,54 @@ def test_launch_intent_is_owner_only_fsynced_unknown_state(
     assert stat.S_IMODE(runtime_path.stat().st_mode) == 0o600
     assert runtime_state(runtime_path) is RuntimeState.UNKNOWN
     assert run_id in runtime_path.read_text()
+
+
+def test_staged_launch_publication_never_expires_to_inactive(tmp_path: Path) -> None:
+    """A partial replacement is unprovable even after its owner has exited."""
+    runtime_path = tmp_path / "runtime.json"
+    run_id = str(uuid4())
+    writer = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "from pathlib import Path; "
+                "from ge_core.harbor_runtime import write_launch_intent; "
+                f"write_launch_intent(Path({str(runtime_path)!r}), {run_id!r})"
+            ),
+        ],
+        check=False,
+    )
+    assert writer.returncode == 0
+    runtime_path.with_name(f".{runtime_path.name}.interrupted.tmp").write_text(
+        "partial"
+    )
+
+    assert (
+        runtime_state(runtime_path, launch_intent_timeout_seconds=0)
+        is RuntimeState.UNKNOWN
+    )
+
+
+def test_valid_published_runtime_record_wins_over_orphaned_stage(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import ge_core.harbor_runtime as harbor_runtime
+
+    runtime_path = tmp_path / "runtime.json"
+    staged = runtime_path.with_name(f".{runtime_path.name}.orphan.tmp")
+    run_id = str(uuid4())
+    identity = "test-kernel-start-identity"
+    monkeypatch.setattr(harbor_runtime, "process_start_identity", lambda _pid: identity)
+    write_launch_intent(runtime_path, run_id)
+    _write_record(
+        runtime_path,
+        RuntimeRecord(run_id=run_id, pid=4242, pgid=4242, start_identity=identity),
+    )
+    staged.write_text("interrupted later publication")
+    monkeypatch.setattr(harbor_runtime.os, "killpg", lambda _pgid, _signal: None)
+
+    assert runtime_state(runtime_path) is RuntimeState.ACTIVE
 
 
 def test_group_with_exited_leader_remains_active_until_descendant_stops(
@@ -66,10 +115,12 @@ def test_group_with_exited_leader_remains_active_until_descendant_stops(
         child_pid = int(child_pid_path.read_text())
         identity = process_start_identity(leader.pid)
         assert identity is not None
+        run_id = str(uuid4())
+        write_launch_intent(runtime_path, run_id)
         _write_record(
             runtime_path,
             RuntimeRecord(
-                run_id=str(uuid4()),
+                run_id=run_id,
                 pid=leader.pid,
                 pgid=leader.pid,
                 start_identity=identity,
@@ -111,10 +162,12 @@ def test_mismatched_start_identity_is_unknown_and_never_signalled(
     try:
         identity = process_start_identity(process.pid)
         assert identity is not None
+        run_id = str(uuid4())
+        write_launch_intent(runtime_path, run_id)
         _write_record(
             runtime_path,
             RuntimeRecord(
-                run_id=str(uuid4()),
+                run_id=run_id,
                 pid=process.pid,
                 pgid=process.pid,
                 start_identity=f"{identity}-reused",

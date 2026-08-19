@@ -542,4 +542,13 @@ class ValidityGateRun(Base):
     oracle_authorized: Mapped[bool] = mapped_column(
         sa.Boolean, nullable=False, server_default=sa.false()
     )
+    #: The exact nop job whose clean result authorized this paid oracle rung.
+    #: Unique across history: retrying terminal bookkeeping for that nop must
+    #: recover this row, never authorize a second paid run.
+    predecessor_job_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("job_submissions.job_id", ondelete="RESTRICT"),
+        nullable=True,
+        unique=True,
+    )
     requested_at: Mapped[datetime] = created_at()

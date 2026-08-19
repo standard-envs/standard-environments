@@ -25,7 +25,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, status
 
-from ge_api.db.tables import JobSubmission, Task
+from ge_api.db.tables import JobSubmission, Task, Trial
 from ge_api.deps import ApiConfig, CoreServices, CurrentUser, DbSession
 from ge_api.schemas import JobEnvSelectors, JobSubmissionRead, JobSubmitRequest
 from ge_api.services.credentials import (
@@ -34,7 +34,13 @@ from ge_api.services.credentials import (
     CredentialSelectionAmbiguous,
     CredentialUnusable,
 )
-from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
+from ge_api.services.jobs import (
+    ActiveJobInvariantError,
+    JobSubmissionRefused,
+    active_task_job,
+    request_job_cancellation,
+    submit_task_job,
+)
 from ge_api.services.visibility import visible_to
 from ge_core.models.job_env import (
     refused_job_env_selector_names,
@@ -45,15 +51,26 @@ from ge_core.ports.meter import SpendRefused
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
 
-def _read(job: JobSubmission) -> JobSubmissionRead:
+async def _read(session: DbSession, job: JobSubmission) -> JobSubmissionRead:
     raw_env = {row.name: row.value for row in job.env}
     selector_env = safe_job_env_selectors(raw_env)
     refused_env_names = sorted(refused_job_env_selector_names(raw_env))
     return JobSubmissionRead(
         job_id=job.job_id,
+        task_id=job.task_id,
         kind=job.kind,
         status=str(job.status),
+        cancel_requested_at=job.cancel_requested_at,
+        terminal_status=str(job.terminal_status) if job.terminal_status else None,
+        terminalization_attempts=job.terminalization_attempts,
         estimated_usd=job.estimated_usd,
+        trial_ids=list(
+            await session.scalars(
+                sa.select(Trial.trial_id)
+                .where(Trial.job_id == job.job_id)
+                .order_by(Trial.started_at.asc().nulls_last(), Trial.trial_id.asc())
+            )
+        ),
         submitted_by=job.submitted_by,
         env=JobEnvSelectors.from_mapping(selector_env),
         refused_env_names=refused_env_names,
@@ -112,11 +129,6 @@ async def create_job(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no task {body.task_id}"
         )
 
-    estimated_usd = (
-        body.estimated_usd
-        if body.estimated_usd is not None
-        else settings.gate_estimated_usd
-    )
     try:
         job = await submit_task_job(
             session,
@@ -130,7 +142,11 @@ async def create_job(
             models=body.models,
             n_attempts=body.n_attempts,
             submitted_by=principal.user_id,
-            estimated_usd=estimated_usd,
+            estimated_usd=body.estimated_usd,
+            estimated_tokens_per_trial=settings.job_estimated_tokens_per_trial,
+            blended_usd_per_million_tokens=(
+                settings.job_blended_usd_per_million_tokens
+            ),
             environment=services.settings.runner.environment.value,
         )
     except SpendRefused as exc:
@@ -167,7 +183,32 @@ async def create_job(
             detail=f"no credential {exc}",
         ) from exc
 
-    return _read(job)
+    return await _read(session, job)
+
+
+@router.get(
+    "/active",
+    response_model=JobSubmissionRead,
+    summary="The caller's active Harbor run for one task",
+)
+async def get_active_job(
+    principal: CurrentUser, session: DbSession, task_id: UUID
+) -> JobSubmissionRead:
+    """Resolve one nonterminal job without trusting a browser-owned pointer."""
+    try:
+        job = await active_task_job(
+            session, submitted_by=principal.user_id, task_id=task_id
+        )
+    except ActiveJobInvariantError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
+    if job is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="no active job for this principal and task",
+        )
+    return await _read(session, job)
 
 
 @router.get(
@@ -189,4 +230,27 @@ async def get_job(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no job {job_id}"
         )
-    return _read(job)
+    return await _read(session, job)
+
+
+@router.post(
+    "/{job_id}/cancel",
+    response_model=JobSubmissionRead,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Cancel a queued or running Harbor job",
+)
+async def cancel_job(
+    principal: CurrentUser,
+    session: DbSession,
+    job_id: UUID,
+) -> JobSubmissionRead:
+    """Signal cancellation; the worker owns terminal cleanup and acknowledgement."""
+    job = await session.scalar(
+        sa.select(JobSubmission).where(JobSubmission.job_id == job_id).with_for_update()
+    )
+    if job is None or not (principal.is_admin or job.submitted_by == principal.user_id):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"no job {job_id}"
+        )
+    await request_job_cancellation(session, job)
+    return await _read(session, job)

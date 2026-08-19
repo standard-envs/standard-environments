@@ -116,6 +116,8 @@ async def claim(
         conditions = [
             JobSubmission.status == RunStatus.PENDING,
             JobSubmission.available_at <= now,
+            JobSubmission.cancel_requested_at.is_(None),
+            JobSubmission.terminal_status.is_(None),
         ]
         if kinds:
             conditions.append(JobSubmission.kind.in_(kinds))
@@ -191,11 +193,14 @@ async def expiring_leases(
         sa.select(JobSubmission)
         .where(
             JobSubmission.status == RunStatus.RUNNING,
+            JobSubmission.cancel_requested_at.is_(None),
+            JobSubmission.terminal_status.is_(None),
             JobSubmission.lease_expires_at.is_not(None),
             JobSubmission.lease_expires_at < now,
         )
         .order_by(JobSubmission.lease_expires_at.asc())
         .limit(limit)
+        .with_for_update(skip_locked=True)
     )
     return list(result)
 
@@ -215,6 +220,8 @@ async def reclaim_expired(session: AsyncSession, *, limit: int = 100) -> int:
         sa.select(JobSubmission)
         .where(
             JobSubmission.status == RunStatus.RUNNING,
+            JobSubmission.cancel_requested_at.is_(None),
+            JobSubmission.terminal_status.is_(None),
             JobSubmission.lease_expires_at.is_not(None),
             JobSubmission.lease_expires_at < now,
         )
@@ -239,6 +246,124 @@ async def reclaim_expired(session: AsyncSession, *, limit: int = 100) -> int:
 
     await session.flush()
     return reclaimed
+
+
+async def claim_cancellation(
+    session: AsyncSession,
+    *,
+    kinds: list[str] | None = None,
+    exclude_job_ids: set[UUID] | None = None,
+    lease_seconds: int = 300,
+) -> JobSubmission | None:
+    """Lease one durable cancellation request for worker-owned cleanup.
+
+    Pending requests have never spent. A running request with a durable handle
+    enters this lane even while its old lease is live: the row lock is the
+    exclusive boundary before runner IO. A live no-handle reservation stays
+    with its launcher, which re-checks cancellation immediately after submit.
+    """
+    now = datetime.now(UTC)
+    conditions = [
+        JobSubmission.cancel_requested_at.is_not(None),
+        sa.or_(
+            JobSubmission.cancellation_started_at.is_(None),
+            JobSubmission.available_at <= now,
+        ),
+        sa.or_(
+            JobSubmission.status == RunStatus.PENDING,
+            sa.and_(
+                JobSubmission.status == RunStatus.RUNNING,
+                sa.or_(
+                    JobSubmission.external_ref.is_not(None),
+                    JobSubmission.cancellation_started_at.is_not(None),
+                    JobSubmission.lease_token.is_(None),
+                    JobSubmission.lease_expires_at.is_(None),
+                    JobSubmission.lease_expires_at < now,
+                ),
+            ),
+        ),
+    ]
+    if kinds:
+        conditions.append(JobSubmission.kind.in_(kinds))
+    if exclude_job_ids:
+        conditions.append(JobSubmission.job_id.not_in(exclude_job_ids))
+    job = await session.scalar(
+        sa.select(JobSubmission)
+        .where(sa.and_(*conditions))
+        .order_by(
+            JobSubmission.available_at.asc(),
+            JobSubmission.cancel_requested_at.asc(),
+        )
+        .limit(1)
+        .with_for_update(skip_locked=True)
+    )
+    if job is None:
+        return None
+    job.status = RunStatus.RUNNING
+    job.cancellation_started_at = job.cancellation_started_at or now
+    job.lease_token = uuid4()
+    job.lease_expires_at = now + timedelta(seconds=lease_seconds)
+    await session.flush()
+    return job
+
+
+async def claim_terminalization(
+    session: AsyncSession,
+    *,
+    kinds: list[str] | None = None,
+    job_id: UUID | None = None,
+    expected_lease_token: UUID | None = None,
+    exclude_job_ids: set[UUID] | None = None,
+    lease_seconds: int = 300,
+) -> JobSubmission | None:
+    """Exclusively lease one observed-terminal result-processing retry.
+
+    Queue scans may take only an unowned or expired row.  A worker that just
+    observed the terminal state may instead present its exact current lease;
+    retaining that token fences the immediate handoff without letting another
+    worker consume the same retry budget while the lease remains live.
+    """
+    now = datetime.now(UTC)
+    available_lease = sa.or_(
+        JobSubmission.lease_token.is_(None),
+        JobSubmission.lease_expires_at.is_(None),
+        JobSubmission.lease_expires_at < now,
+    )
+    conditions = [
+        JobSubmission.status == RunStatus.RUNNING,
+        JobSubmission.terminal_status.is_not(None),
+        (
+            sa.or_(
+                available_lease,
+                JobSubmission.lease_token == expected_lease_token,
+            )
+            if expected_lease_token is not None
+            else available_lease
+        ),
+    ]
+    if job_id is None:
+        conditions.append(JobSubmission.cancel_requested_at.is_(None))
+    if kinds:
+        conditions.append(JobSubmission.kind.in_(kinds))
+    if job_id is not None:
+        conditions.append(JobSubmission.job_id == job_id)
+    if exclude_job_ids:
+        conditions.append(JobSubmission.job_id.not_in(exclude_job_ids))
+    job = await session.scalar(
+        sa.select(JobSubmission)
+        .where(sa.and_(*conditions))
+        .order_by(JobSubmission.submitted_at.asc())
+        .limit(1)
+        .with_for_update(skip_locked=True)
+        .execution_options(populate_existing=True)
+    )
+    if job is None:
+        return None
+    if expected_lease_token is None or job.lease_token != expected_lease_token:
+        job.lease_token = uuid4()
+    job.lease_expires_at = now + timedelta(seconds=lease_seconds)
+    await session.flush()
+    return job
 
 
 async def record_handle(
@@ -311,7 +436,10 @@ async def nack(
 
 
 async def adopt_running(
-    session: AsyncSession, *, kinds: list[str] | None = None
+    session: AsyncSession,
+    *,
+    kinds: list[str] | None = None,
+    exclude_job_ids: set[UUID] | None = None,
 ) -> list[JobSubmission]:
     """Jobs that were running when we last stopped, and have a live handle.
 
@@ -325,9 +453,17 @@ async def adopt_running(
     conditions = [
         JobSubmission.status == RunStatus.RUNNING,
         JobSubmission.external_ref.is_not(None),
+        JobSubmission.terminal_status.is_(None),
+        # Every requested cancellation belongs exclusively to the dedicated
+        # lane before external IO. A second worker may SKIP LOCKED there and
+        # otherwise observe the old committed version here, issuing a
+        # concurrent runner.cancel even before cancellation_started_at commits.
+        JobSubmission.cancel_requested_at.is_(None),
     ]
     if kinds:
         conditions.append(JobSubmission.kind.in_(kinds))
+    if exclude_job_ids:
+        conditions.append(JobSubmission.job_id.not_in(exclude_job_ids))
     rows = await session.scalars(
         sa.select(JobSubmission)
         .where(sa.and_(*conditions))
@@ -346,7 +482,10 @@ async def running_count(
     Counting only adoptable rows would let another worker oversubscribe during
     that window.
     """
-    conditions = [JobSubmission.status == RunStatus.RUNNING]
+    conditions = [
+        JobSubmission.status == RunStatus.RUNNING,
+        JobSubmission.terminal_status.is_(None),
+    ]
     if kinds:
         conditions.append(JobSubmission.kind.in_(kinds))
     return int(
@@ -367,7 +506,10 @@ async def get(session: AsyncSession, job_id: UUID) -> JobSubmission | None:
 async def pending_count(
     session: AsyncSession, *, kinds: list[str] | None = None
 ) -> int:
-    conditions = [JobSubmission.status == RunStatus.PENDING]
+    conditions = [
+        JobSubmission.status == RunStatus.PENDING,
+        JobSubmission.cancel_requested_at.is_(None),
+    ]
     if kinds:
         conditions.append(JobSubmission.kind.in_(kinds))
     return (

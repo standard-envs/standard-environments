@@ -1722,6 +1722,18 @@
             "title": "Attempts",
             "type": "integer"
           },
+          "cancel_requested_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancel Requested At"
+          },
           "env": {
             "$ref": "#/components/schemas/JobEnvSelectors"
           },
@@ -1830,6 +1842,42 @@
               }
             ],
             "title": "Submitted By"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Id"
+          },
+          "terminal_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Terminal Status"
+          },
+          "terminalization_attempts": {
+            "default": 0,
+            "title": "Terminalization Attempts",
+            "type": "integer"
+          },
+          "trial_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Trial Ids",
+            "type": "array"
           }
         },
         "required": [
@@ -1841,7 +1889,7 @@
         "type": "object"
       },
       "JobSubmitRequest": {
-        "description": "Ask for one Harbor run against one stored task version (SPEC 8.7).\n\n`agents` is Harbor's fan-out dimension and it stays a list here for exactly\nthat reason: a caller asking for two agents is asking Harbor for two trials,\nwhich is Harbor's concern, not a loop of ours (D11). Same for `models` and\n`n_attempts` -- they are passed through into the `JobConfig` untouched.\n\n`estimated_usd` is the same required judgement `GateRunRequest` describes:\n`check_ceiling` with an estimate of 0.0 always allows, so a zero default\nwould make the pre-flight refusal ceremonial. Null means \"use the server's\nconfigured estimate\", which is a real answer; zero is a claim the run is\nfree, and only a caller can know that.",
+        "description": "Ask for one Harbor run against one stored task version (SPEC 8.7).\n\n`agents` is Harbor's fan-out dimension and it stays a list here for exactly\nthat reason: a caller asking for two agents is asking Harbor for two trials,\nwhich is Harbor's concern, not a loop of ours (D11). Same for `models` and\n`n_attempts` -- they are passed through into the `JobConfig` untouched.\n\nThe server always computes a conservative fan-out estimate. A caller may\nsupply a larger `estimated_usd` when it knows this task will cost more, but\nzero can never lower the server estimate and bypass the spend ceiling.",
         "properties": {
           "agents": {
             "items": {
@@ -5135,6 +5183,66 @@
         ]
       }
     },
+    "/jobs/active": {
+      "get": {
+        "description": "Resolve one nonterminal job without trusting a browser-owned pointer.",
+        "operationId": "getActiveJob",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobSubmissionRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "The caller's active Harbor run for one task",
+        "tags": [
+          "jobs"
+        ]
+      }
+    },
     "/jobs/{job_id}": {
       "get": {
         "description": "Poll one job.\n\nSubmitter or admin. A job row carries `last_error` and the external\nreference to a running process, which are operational details about someone\nelse's spend rather than anything the catalog publishes.",
@@ -5190,6 +5298,66 @@
           }
         },
         "summary": "A submitted job's current state",
+        "tags": [
+          "jobs"
+        ]
+      }
+    },
+    "/jobs/{job_id}/cancel": {
+      "post": {
+        "description": "Signal cancellation; the worker owns terminal cleanup and acknowledgement.",
+        "operationId": "cancelJob",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobSubmissionRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel a queued or running Harbor job",
         "tags": [
           "jobs"
         ]

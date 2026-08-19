@@ -20,19 +20,19 @@ export const STORAGE_KEY = "ge.dev-identity";
 
 export const PRESETS: Record<Role, Identity> = {
   contributor: {
-    userId: "usr_dev_contributor",
+    userId: "dev-contributor",
     displayName: "Dev Contributor",
     role: "contributor",
     canReview: false,
   },
   lab: {
-    userId: "usr_dev_lab",
+    userId: "dev-lab",
     displayName: "Dev Lab",
     role: "lab",
     canReview: false,
   },
   admin: {
-    userId: "usr_dev_admin",
+    userId: "dev-admin",
     displayName: "Dev Admin",
     role: "admin",
     canReview: true,
@@ -56,7 +56,11 @@ function hydrate() {
     if (!raw) return;
     const stored = JSON.parse(raw) as Identity;
     if (stored && typeof stored.userId === "string" && stored.role in PRESETS) {
-      current = stored;
+      const preset = PRESETS[stored.role];
+      current = preset;
+      if (stored.userId !== preset.userId) {
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(preset));
+      }
       emit();
     }
   } catch {

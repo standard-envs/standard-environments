@@ -94,6 +94,7 @@ from ge_api.services.ingest import (
     ingest_job,
 )
 from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
+from ge_api.settings import get_api_settings
 from ge_core.adapters.factory import (
     build_cost_meter,
     build_object_storage,
@@ -392,11 +393,10 @@ def build_parser() -> argparse.ArgumentParser:
     submit.add_argument(
         "--estimated-usd",
         type=float,
-        default=0.25,
+        default=None,
         help=(
-            "Pre-flight spend estimate handed to CostMeter.check_ceiling "
-            "(default: 0.25). Not zero: an estimate of zero always clears the "
-            "ceiling, which would make the SPEC 5.5 refusal ceremonial."
+            "Optional higher pre-flight estimate. The service always applies "
+            "its tokens-by-rate floor, so zero cannot bypass the spend ceiling."
         ),
     )
     submit.add_argument(
@@ -1175,6 +1175,7 @@ async def _run_gate(args: argparse.Namespace) -> int:
 
 async def _run_job_submit(args: argparse.Namespace) -> int:
     settings = get_settings()
+    api_settings = get_api_settings()
     agents = args.agents or [NOP_AGENT]
     async with session_scope() as session:
         principal = await _ensure_user(session, args.as_user)
@@ -1205,6 +1206,10 @@ async def _run_job_submit(args: argparse.Namespace) -> int:
                 submitted_by=principal.user_id,
                 estimated_usd=args.estimated_usd,
                 environment=settings.runner.environment.value,
+                estimated_tokens_per_trial=api_settings.job_estimated_tokens_per_trial,
+                blended_usd_per_million_tokens=(
+                    api_settings.job_blended_usd_per_million_tokens
+                ),
             )
         except (
             ValueError,
@@ -1226,7 +1231,7 @@ async def _run_job_submit(args: argparse.Namespace) -> int:
         print(f"models            {', '.join(args.models)}")
     selectors = safe_job_env_selectors({row.name: row.value for row in job.env})
     print(f"selectors         {selectors or 'none'}")
-    print(f"estimated         ${args.estimated_usd:.2f}")
+    print(f"estimated         ${(job.estimated_usd or 0.0):.2f}")
     print("\nrun a worker to execute it: uv run python -m ge_worker.main")
     return 0
 

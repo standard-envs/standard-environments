@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import errno
 import json
 import os
+import shutil
 import signal
 import stat
 import subprocess
@@ -22,12 +24,16 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 import yaml
 
-from ge_core.adapters.local_runner import LocalHarborRunner, UnsafeJobEnvironment
+from ge_core.adapters.local_runner import (
+    LocalHarborRunner,
+    UnsafeJobEnvironment,
+    UnsafeRuntimeState,
+)
 from ge_core.credential_channel import RoleCredentialChannel
 from ge_core.harbor_runtime import runtime_state as probe_runtime_state
 from ge_core.models.credential import (
@@ -37,7 +43,7 @@ from ge_core.models.credential import (
     env_for,
 )
 from ge_core.models.market import CredentialSource
-from ge_core.ports.runner import JobRunner, JobSpec, RunStatus, RuntimeState
+from ge_core.ports.runner import JobRunner, JobSpec, RunHandle, RunStatus, RuntimeState
 
 _PRIVATE_KEY_BODY = "g" * 40
 _PRIVATE_KEY = (
@@ -482,7 +488,7 @@ async def test_dead_prelaunch_supervisor_without_runtime_state_is_failed_and_ret
     assert "OPENAI_API_KEY" in encoded_channel["unset"]
     assert all(value for value in encoded_channel["env"].values())
 
-    with pytest.raises(RuntimeError, match="already has a live Harbor supervisor"):
+    with pytest.raises(RuntimeError, match="runtime identity is unknown"):
         await runner.submit(spec)
     assert channel.exists()
 
@@ -643,6 +649,195 @@ async def test_killed_supervisor_cannot_race_delayed_runtime_publication(
                 os.killpg(wrapper_pid, signal.SIGKILL)
 
 
+async def test_killed_launcher_cannot_relaunch_a_delayed_supervisor(
+    tmp_path: Path,
+) -> None:
+    """A pre-spawn nonce fences a supervisor delayed beyond launcher death."""
+    work_dir = tmp_path / "work"
+    harbor_marker = tmp_path / "harbor-runs"
+    harbor = _write_success_harbor(tmp_path / "harbor", marker=harbor_marker)
+    supervisor_ready = tmp_path / "supervisor.ready"
+    release_supervisor = tmp_path / "supervisor.release"
+    stale_supervisor_launched = tmp_path / "stale-supervisor.launched"
+    stale_supervisor_refused = tmp_path / "stale-supervisor.refused"
+    spec = _spec()
+
+    delayed_supervisor = textwrap.dedent(
+        f"""\
+        import os
+        import pathlib
+        import time
+
+        runtime_path = pathlib.Path({{runtime_path!r}})
+        run_id = {{run_id!r}}
+        pathlib.Path({str(supervisor_ready)!r}).write_text(str(os.getpid()))
+        while not pathlib.Path({str(release_supervisor)!r}).exists():
+            time.sleep(0.01)
+        from ge_core.harbor_runtime import claim_launch_intent
+        if claim_launch_intent(runtime_path, run_id):
+            pathlib.Path({str(stale_supervisor_launched)!r}).write_text("launched")
+        else:
+            pathlib.Path({str(stale_supervisor_refused)!r}).write_text("refused")
+        """
+    )
+    launcher = textwrap.dedent(
+        f"""\
+        import os
+        import signal
+        import subprocess
+        import sys
+        from ge_core.adapters import local_runner as local_runner_module
+        from ge_core.adapters.local_runner import LocalHarborRunner
+        from ge_core.ports.runner import JobSpec
+
+        real_popen = subprocess.Popen
+        template = {delayed_supervisor!r}
+
+        def delay_supervisor(command, *args, **kwargs):
+            runtime_path = command[command.index("--runtime-state") + 1]
+            run_id = command[command.index("--runtime-id") + 1]
+            code = template.format(runtime_path=runtime_path, run_id=run_id)
+            return real_popen([sys.executable, "-c", code], *args, **kwargs)
+
+        local_runner_module.subprocess.Popen = delay_supervisor
+        runner = LocalHarborRunner({str(work_dir)!r}, harbor_bin={str(harbor)!r})
+        runner._write_handle = lambda handle: os.kill(os.getpid(), signal.SIGKILL)
+        runner._submit_sync(JobSpec.model_validate_json({spec.model_dump_json()!r}))
+        """
+    )
+    launcher_process = subprocess.Popen([sys.executable, "-c", launcher])
+    stale_pid: int | None = None
+    try:
+        assert launcher_process.wait(timeout=5) == -signal.SIGKILL
+        deadline = asyncio.get_running_loop().time() + 5
+        while not supervisor_ready.exists():
+            if asyncio.get_running_loop().time() >= deadline:
+                raise AssertionError("delayed supervisor did not start")
+            await asyncio.sleep(0.01)
+        stale_pid = int(supervisor_ready.read_text())
+
+        restarted = LocalHarborRunner(work_dir, harbor_bin=str(harbor))
+        assert await restarted.runtime_state(spec.job_id) is RuntimeState.UNKNOWN
+        with pytest.raises(UnsafeRuntimeState, match="runtime identity is unknown"):
+            restarted._prepare_runtime_for_submit(spec.job_id)
+
+        expiring = LocalHarborRunner(
+            work_dir,
+            harbor_bin=str(harbor),
+            launch_intent_timeout_seconds=0.1,
+        )
+        await asyncio.sleep(0.15)
+        assert await expiring.runtime_state(spec.job_id) is RuntimeState.INACTIVE
+
+        release_supervisor.write_text("release")
+        deadline = asyncio.get_running_loop().time() + 5
+        while not stale_supervisor_refused.exists():
+            if stale_supervisor_launched.exists():
+                raise AssertionError("stale supervisor crossed the retired nonce")
+            if asyncio.get_running_loop().time() >= deadline:
+                raise AssertionError("stale supervisor did not resolve")
+            await asyncio.sleep(0.01)
+
+        terminal = await _await_terminal(expiring, await expiring.submit(spec))
+        assert terminal.status is RunStatus.SUCCEEDED
+        assert harbor_marker.read_text() == "x"
+    finally:
+        release_supervisor.write_text("release")
+        if launcher_process.poll() is None:
+            launcher_process.kill()
+            launcher_process.wait()
+        if stale_pid is None and supervisor_ready.exists():
+            stale_pid = int(supervisor_ready.read_text())
+        if stale_pid is not None and _pid_alive_for_test(stale_pid):
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.kill(stale_pid, signal.SIGKILL)
+
+
+async def test_supervisor_handoff_survives_launcher_death_before_parent_handle(
+    tmp_path: Path,
+) -> None:
+    """A fast real child remains adoptable when its launcher dies at handoff."""
+    work_dir = tmp_path / "work"
+    marker = tmp_path / "harbor-runs"
+    harbor = _write_success_harbor(tmp_path / "harbor", marker=marker)
+    spec = _spec()
+    launcher = textwrap.dedent(
+        f"""\
+        import os
+        import signal
+        from ge_core.adapters.local_runner import LocalHarborRunner
+        from ge_core.ports.runner import JobSpec
+
+        runner = LocalHarborRunner({str(work_dir)!r}, harbor_bin={str(harbor)!r})
+        runner._write_handle = lambda handle: os.kill(os.getpid(), signal.SIGKILL)
+        runner._submit_sync(JobSpec.model_validate_json({spec.model_dump_json()!r}))
+        """
+    )
+    process = subprocess.Popen([sys.executable, "-c", launcher])
+    assert process.wait(timeout=5) == -signal.SIGKILL
+
+    restarted = LocalHarborRunner(work_dir, harbor_bin=str(harbor))
+    deadline = asyncio.get_running_loop().time() + 5
+    handle = None
+    while handle is None:
+        handle = restarted.read_handle(spec.job_id)
+        if asyncio.get_running_loop().time() >= deadline:
+            raise AssertionError("supervisor did not publish its recovery handle")
+        if handle is None:
+            await asyncio.sleep(0.01)
+
+    terminal = await _await_terminal(restarted, handle)
+    assert terminal.status is RunStatus.SUCCEEDED
+    assert terminal.job_id == spec.job_id
+    assert terminal.output_dir == restarted._harbor_output_dir(spec.job_id)
+    assert marker.read_text() == "x"
+    assert (
+        stat.S_IMODE((restarted.job_dir(spec.job_id) / "handle.json").stat().st_mode)
+        == 0o600
+    )
+
+
+async def test_relative_work_dir_recovery_survives_launcher_death(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Supervisor handoff paths stay anchored when its cwd changes."""
+    monkeypatch.chdir(tmp_path)
+    work_dir = Path("relative-work")
+    marker = tmp_path / "harbor-runs"
+    harbor = _write_success_harbor(tmp_path / "harbor", marker=marker)
+    spec = _spec()
+    launcher = textwrap.dedent(
+        f"""\
+        import os
+        import signal
+        from ge_core.adapters.local_runner import LocalHarborRunner
+        from ge_core.ports.runner import JobSpec
+
+        runner = LocalHarborRunner({str(work_dir)!r}, harbor_bin={str(harbor)!r})
+        runner._write_handle = lambda handle: os.kill(os.getpid(), signal.SIGKILL)
+        runner._submit_sync(JobSpec.model_validate_json({spec.model_dump_json()!r}))
+        """
+    )
+    process = subprocess.Popen([sys.executable, "-c", launcher])
+    assert process.wait(timeout=5) == -signal.SIGKILL
+
+    restarted = LocalHarborRunner(work_dir, harbor_bin=str(harbor))
+    deadline = asyncio.get_running_loop().time() + 5
+    handle = None
+    while handle is None:
+        handle = restarted.read_handle(spec.job_id)
+        if asyncio.get_running_loop().time() >= deadline:
+            raise AssertionError("supervisor did not publish its recovery handle")
+        if handle is None:
+            await asyncio.sleep(0.01)
+
+    terminal = await _await_terminal(restarted, handle)
+    assert terminal.status is RunStatus.SUCCEEDED
+    assert terminal.output_dir == restarted._harbor_output_dir(spec.job_id)
+    assert terminal.output_dir is not None and terminal.output_dir.is_absolute()
+    assert marker.read_text() == "x"
+
+
 async def test_pre_runtime_launch_failure_with_exit_code_reaches_failed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -778,6 +973,104 @@ async def test_collect_before_the_result_exists_raises(tmp_path: Path) -> None:
 
     with pytest.raises(FileNotFoundError):
         await runner.collect(handle)
+
+
+async def test_cancel_preserves_success_that_completed_before_the_signal(
+    tmp_path: Path,
+) -> None:
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+    job_id = uuid4()
+    job_dir = runner.job_dir(job_id)
+    job_dir.mkdir(parents=True)
+    handle = RunHandle(job_id=job_id, status=RunStatus.RUNNING)
+    runner._write_handle(handle)
+    (job_dir / "exit_code").write_text("0")
+
+    cancelled = await runner.cancel(handle)
+
+    assert cancelled.status is RunStatus.SUCCEEDED
+    assert (await runner.status(cancelled)).status is RunStatus.SUCCEEDED
+
+
+def test_discard_secrets_propagates_removal_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+    job_id = uuid4()
+    secrets_dir = runner.job_dir(job_id) / "secrets"
+    secrets_dir.mkdir(parents=True)
+    (secrets_dir / "auth.json").write_text("live-oauth-material")
+
+    def refuse(_path: Path) -> None:
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(shutil, "rmtree", refuse)
+
+    with pytest.raises(PermissionError, match="denied"):
+        runner.discard_secrets(job_id)
+    assert secrets_dir.exists()
+
+
+def test_discard_secrets_unlinks_a_symlink_without_touching_its_target(
+    tmp_path: Path,
+) -> None:
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    job_id = uuid4()
+    target = tmp_path / "outside-secrets"
+    target.mkdir()
+    secret = target / "auth.json"
+    secret.write_text("live-oauth-material")
+    secrets_dir = runner.job_dir(job_id) / "secrets"
+    secrets_dir.parent.mkdir(parents=True)
+    secrets_dir.symlink_to(target, target_is_directory=True)
+
+    runner.discard_secrets(job_id)
+
+    assert not secrets_dir.exists()
+    assert not secrets_dir.is_symlink()
+    assert secret.read_text() == "live-oauth-material"
+
+
+def test_submit_preserves_root_error_when_credential_cleanup_also_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    spec = _spec()
+
+    def fail_credential_setup(*_args: object) -> tuple[dict[str, str], dict[str, str]]:
+        raise ValueError("launch root cause")
+
+    def fail_cleanup(_job_id: UUID) -> None:
+        raise PermissionError("cleanup also failed")
+
+    monkeypatch.setattr(runner, "_credential_channels", fail_credential_setup)
+    monkeypatch.setattr(runner, "discard_secrets", fail_cleanup)
+
+    with pytest.raises(ValueError, match="launch root cause"):
+        runner._submit_sync(spec)
+
+
+def test_delayed_sigterm_exit_remains_cancelled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    job_id = uuid4()
+    job_dir = runner.job_dir(job_id)
+    job_dir.mkdir(parents=True)
+    handle = RunHandle(job_id=job_id, status=RunStatus.RUNNING)
+    runner._write_handle(handle)
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(runner, "_status_sync", lambda _handle: handle)
+        scoped.setattr("ge_core.adapters.local_runner.signal_runtime", lambda *_: True)
+        ticks = iter([0.0, 7.0])
+        scoped.setattr(time, "monotonic", lambda: next(ticks))
+        delayed = runner._cancel_sync(handle)
+
+    assert delayed.status is RunStatus.RUNNING
+    (job_dir / "exit_code").write_text(str(128 + signal.SIGTERM))
+
+    assert runner._status_sync(handle).status is RunStatus.CANCELLED
 
 
 async def test_cancel_kills_a_harbor_descendant_that_ignores_term(
@@ -970,6 +1263,100 @@ async def test_malformed_runtime_identity_blocks_cleanup_and_retry(
     with pytest.raises(RuntimeError, match="runtime identity is unknown"):
         await runner.submit(spec)
     assert secret_file.read_text() == "owner-only credential"
+
+
+def test_read_handle_tightens_a_legacy_owner_owned_regular_file(
+    tmp_path: Path,
+) -> None:
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    handle = RunHandle(
+        job_id=uuid4(),
+        status=RunStatus.RUNNING,
+        external_ref="4242",
+    )
+    runner.job_dir(handle.job_id).mkdir(parents=True)
+    runner._write_handle(handle)
+    handle_path = runner.job_dir(handle.job_id) / "handle.json"
+    handle_path.chmod(0o644)
+
+    recovered = runner.read_handle(handle.job_id)
+
+    assert recovered == handle
+    assert stat.S_IMODE(handle_path.stat().st_mode) == 0o600
+
+
+def test_legacy_handle_upgrade_never_fsyncs_its_read_only_descriptor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    handle = RunHandle(job_id=uuid4(), status=RunStatus.RUNNING, external_ref="4242")
+    runner.job_dir(handle.job_id).mkdir(parents=True)
+    runner._write_handle(handle)
+    handle_path = runner.job_dir(handle.job_id) / "handle.json"
+    handle_path.chmod(0o644)
+
+    def refuse_read_only_fsync(_fd: int) -> None:
+        raise OSError(errno.EBADF, "read-only descriptor")
+
+    monkeypatch.setattr(os, "fsync", refuse_read_only_fsync)
+
+    assert runner.read_handle(handle.job_id) == handle
+    assert stat.S_IMODE(handle_path.stat().st_mode) == 0o600
+
+
+def test_read_handle_refuses_nonlegacy_insecure_permissions(tmp_path: Path) -> None:
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    handle = RunHandle(
+        job_id=uuid4(),
+        status=RunStatus.RUNNING,
+        external_ref="4242",
+    )
+    runner.job_dir(handle.job_id).mkdir(parents=True)
+    runner._write_handle(handle)
+    handle_path = runner.job_dir(handle.job_id) / "handle.json"
+    handle_path.chmod(0o666)
+
+    with pytest.raises(ValueError, match="owner-only regular file"):
+        runner.read_handle(handle.job_id)
+
+
+def test_read_handle_never_tightens_or_reads_a_hardlinked_legacy_file(
+    tmp_path: Path,
+) -> None:
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    handle = RunHandle(
+        job_id=uuid4(),
+        status=RunStatus.RUNNING,
+        external_ref="4242",
+    )
+    runner.job_dir(handle.job_id).mkdir(parents=True)
+    runner._write_handle(handle)
+    handle_path = runner.job_dir(handle.job_id) / "handle.json"
+    second_name = tmp_path / "same-inode.json"
+    os.link(handle_path, second_name)
+    handle_path.chmod(0o644)
+
+    with pytest.raises(ValueError, match="owner-only regular file"):
+        runner.read_handle(handle.job_id)
+
+    assert stat.S_IMODE(second_name.stat().st_mode) == 0o644
+
+
+async def test_corrupt_handle_keeps_unknown_runtime_state_fail_closed(
+    tmp_path: Path,
+) -> None:
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    job_id = uuid4()
+    job_dir = runner.job_dir(job_id)
+    job_dir.mkdir(parents=True)
+    runtime_record = job_dir / "runtime.json"
+    runtime_record.write_text('{"not":"a trusted runtime record"}')
+    runtime_record.chmod(0o600)
+    handle_path = job_dir / "handle.json"
+    handle_path.write_text("not-json")
+    handle_path.chmod(0o600)
+
+    assert await runner.runtime_state(job_id) is RuntimeState.UNKNOWN
 
 
 # ── credential injection (ticket 101, SPEC 5.3c) ───────────────────────────
@@ -1383,12 +1770,21 @@ def test_signal_after_observed_child_exit_does_not_rewrite_success() -> None:
         )
         == 128 + signal.SIGTERM
     )
+    assert (
+        _final_exit_code(
+            1,
+            received_signal=signal.SIGTERM,
+            child_exit_observed=True,
+        )
+        == 1
+    )
 
 
 def test_supervisor_publishes_launch_intent_before_wrapper_popen(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from ge_core.harbor_process import main
+    from ge_core.harbor_runtime import write_launch_intent
 
     config = tmp_path / "job.yaml"
     config.write_text(yaml.safe_dump({"agents": [{"name": "nop"}]}))
@@ -1396,9 +1792,13 @@ def test_supervisor_publishes_launch_intent_before_wrapper_popen(
     runtime_state = tmp_path / "runtime.json"
     log = tmp_path / "harbor.log"
     exit_code = tmp_path / "exit_code"
+    recovery_handle = tmp_path / "handle.json"
+    job_id = uuid4()
+    output_dir = tmp_path / "jobs" / str(job_id)
     run_id = str(uuid4())
     state_at_popen: list[RuntimeState] = []
     real_popen = subprocess.Popen
+    write_launch_intent(runtime_state, run_id)
 
     def observe_popen(*args: object, **kwargs: object) -> subprocess.Popen[bytes]:
         state_at_popen.append(probe_runtime_state(runtime_state))
@@ -1426,6 +1826,12 @@ def test_supervisor_publishes_launch_intent_before_wrapper_popen(
             str(runtime_state),
             "--runtime-id",
             run_id,
+            "--job-id",
+            str(job_id),
+            "--recovery-handle",
+            str(recovery_handle),
+            "--output-dir",
+            str(output_dir),
             "--log",
             str(log),
             "--exit-code",
@@ -1435,6 +1841,10 @@ def test_supervisor_publishes_launch_intent_before_wrapper_popen(
 
     assert main() == 0
     assert state_at_popen == [RuntimeState.UNKNOWN]
+    recovered = RunHandle.model_validate_json(recovery_handle.read_text())
+    assert recovered.job_id == job_id
+    assert recovered.output_dir == output_dir
+    assert stat.S_IMODE(recovery_handle.stat().st_mode) == 0o600
 
 
 async def test_signal_racing_large_config_broken_pipe_is_authoritative(

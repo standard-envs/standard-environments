@@ -16,7 +16,8 @@ import { useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { TASK_ID } from "@/data/fixtures";
-import { useWorkspace } from "@/data/hooks";
+import { isApiTrialId } from "@/data/client";
+import { useTrialAssociation, useWorkspace } from "@/data/hooks";
 import { trialReviewLayout } from "@/data/layouts";
 import { useIdentity } from "@/lib/identity";
 import { formatUsd } from "@/lib/utils";
@@ -24,33 +25,37 @@ import { ModuleHost } from "@/modules/host";
 
 export function TrialReview({ trialId }: { trialId: string }) {
   const router = useRouter();
-  const { capabilities } = useIdentity();
+  const { capabilities, identity } = useIdentity();
+  const apiTrial = isApiTrialId(trialId);
+  const association = useTrialAssociation(trialId, identity.userId, apiTrial);
+  const associatedTaskId = apiTrial ? association.data ?? undefined : TASK_ID;
 
   const intents = useMemo(
     () => ({
       openTrial: (id: string) => router.push(`/trials/${id}`),
       openCriterion: (criterionId: string) =>
-        router.push(`/tasks/${TASK_ID}?criterion=${criterionId}`),
+        associatedTaskId &&
+        router.push(`/tasks/${associatedTaskId}?criterion=${criterionId}`),
     }),
-    [router],
+    [associatedTaskId, router],
   );
 
-  // A trial belongs to a task; until the server exists the association comes
-  // from the fixture. The lookup, not the layout, is what changes later.
   const { resources, actions, isLoading, error } = useWorkspace(
-    TASK_ID,
+    apiTrial ? undefined : TASK_ID,
     trialId,
     intents,
+    identity.userId,
   );
 
-  if (error) {
+  const loadError = error ?? association.error;
+  if (loadError) {
     return (
       <p className="p-4 font-mono text-[12px] text-err">
-        Failed to load trial: {error.message}
+        Failed to load trial: {loadError.message}
       </p>
     );
   }
-  if (isLoading || !resources.transcript) {
+  if (isLoading || (apiTrial && association.isPending) || !resources.transcript) {
     return <p className="p-4 font-mono text-[11.5px] text-faint">loading trial…</p>;
   }
 
@@ -73,9 +78,14 @@ export function TrialReview({ trialId }: { trialId: string }) {
         ) : (
           <Chip>ground truth locked</Chip>
         )}
-        <Button variant="ghost" onClick={() => router.push(`/tasks/${TASK_ID}`)}>
-          Open task ↗
-        </Button>
+        {associatedTaskId ? (
+          <Button
+            variant="ghost"
+            onClick={() => router.push(`/tasks/${associatedTaskId}`)}
+          >
+            Open task ↗
+          </Button>
+        ) : null}
       </div>
 
       <div className="grid min-h-0 grid-cols-1 overflow-hidden lg:grid-cols-[minmax(360px,1fr)_1px_minmax(380px,1fr)]">
@@ -88,14 +98,20 @@ export function TrialReview({ trialId }: { trialId: string }) {
           className="h-full"
         />
         <div className="hidden bg-border lg:block" />
-        <ModuleHost
-          layout={trialReviewLayout}
-          slot="grading"
-          resources={resources}
-          actions={actions}
-          capabilities={capabilities}
-          className="h-full border-t border-border lg:border-t-0"
-        />
+        {apiTrial ? (
+          <div className="p-5 font-mono text-[12px] text-muted">
+            Authoritative task rubric is unavailable in this client.
+          </div>
+        ) : (
+          <ModuleHost
+            layout={trialReviewLayout}
+            slot="grading"
+            resources={resources}
+            actions={actions}
+            capabilities={capabilities}
+            className="h-full border-t border-border lg:border-t-0"
+          />
+        )}
       </div>
     </div>
   );

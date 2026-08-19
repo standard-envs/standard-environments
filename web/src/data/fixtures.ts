@@ -106,7 +106,10 @@ export const credentials: readonly Credential[] = [
   },
 ];
 
-export const TASK_ID = "tsk_q3_ledger_reconcile";
+// This UUID is fixture identity, not proof that an API task exists. The launch
+// client resolves it through GET /tasks/{id} and disables Run on 404; syntax
+// alone must never turn a preview fixture into real billable work.
+export const TASK_ID = "a3f9c1d8-4be2-477c-9a1c-3d5e7f9a1b3c";
 export const TRIAL_ID = "trl_8f2a41";
 
 export const task: Task = {

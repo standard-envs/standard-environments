@@ -9,7 +9,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 import type { CredentialDraft } from "@/contracts";
 import type { ActionEnvelope, ResourceEnvelope } from "@/modules/types";
@@ -18,14 +18,195 @@ import * as api from "./client";
 
 export const queryKeys = {
   taskList: () => ["tasks"] as const,
-  task: (taskId: string) => ["task", taskId] as const,
-  criteria: (taskId: string) => ["task", taskId, "criteria"] as const,
-  trials: (taskId: string) => ["task", taskId, "trials"] as const,
-  transcript: (trialId: string) => ["trial", trialId, "transcript"] as const,
-  grade: (trialId: string) => ["trial", trialId, "grade"] as const,
+  task: (taskId: string | undefined) => ["task", taskId ?? ""] as const,
+  criteria: (taskId: string | undefined) => ["task", taskId ?? "", "criteria"] as const,
+  trials: (taskId: string | undefined) => ["task", taskId ?? "", "trials"] as const,
+  transcript: (trialId: string, devUserId = "") =>
+    ["trial", trialId, devUserId, "transcript"] as const,
+  grade: (trialId: string, devUserId = "") =>
+    ["trial", trialId, devUserId, "grade"] as const,
+  trialTask: (trialId: string, devUserId: string) =>
+    ["trial", trialId, devUserId, "task"] as const,
   credentials: () => ["credentials"] as const,
   agents: () => ["agents"] as const,
+  job: (jobId: string, devUserId = "") => ["job", jobId, devUserId] as const,
+  launchTask: (taskId: string, devUserId: string) =>
+    ["launch-task", taskId, devUserId] as const,
+  activeRun: (taskId: string, devUserId: string) =>
+    ["active-run", taskId, devUserId] as const,
 };
+
+const TERMINAL_JOB_STATUSES: ReadonlySet<api.PlatformJobStatus> = new Set([
+  "succeeded",
+  "failed",
+  "cancelled",
+]);
+
+interface ActiveRunState {
+  readonly active: api.PlatformJob | null;
+  readonly trackedJobId?: string;
+  readonly latestSeen?: api.PlatformJob;
+}
+
+function newestServerJob(
+  current: api.PlatformJob | null | undefined,
+  incoming: api.PlatformJob,
+): api.PlatformJob {
+  if (!current) return incoming;
+  const submittedDifference =
+    Date.parse(incoming.submittedAt) - Date.parse(current.submittedAt);
+  if (submittedDifference !== 0) {
+    return submittedDifference > 0 ? incoming : current;
+  }
+  if (incoming.id === current.id) return incoming;
+  return incoming.id > current.id ? incoming : current;
+}
+
+function reconcileActiveRun(
+  current: ActiveRunState | undefined,
+  incoming: ActiveRunState,
+): ActiveRunState {
+  if (!incoming.active) {
+    return {
+      active: null,
+      trackedJobId: current?.trackedJobId,
+      latestSeen: current?.latestSeen ?? current?.active ?? undefined,
+    };
+  }
+  const latestSeen = newestServerJob(
+    current?.latestSeen ?? current?.active,
+    incoming.active,
+  );
+  if (current && latestSeen.id !== incoming.active.id) return current;
+  return { active: incoming.active, trackedJobId: incoming.active.id, latestSeen };
+}
+
+/** Launch one run, then poll its durable job row until Harbor is terminal. */
+export function usePlatformRun(taskId: string, devUserId: string) {
+  const queryClient = useQueryClient();
+  const taskResolution = useQuery({
+    queryKey: queryKeys.launchTask(taskId, devUserId),
+    queryFn: () => api.resolveLaunchTaskId(taskId, devUserId),
+    retry: false,
+  });
+  const launchKey = `${taskId}\u0000${devUserId}`;
+  const [pending, setPending] = useState<Record<string, number>>({});
+  const [launchErrors, setLaunchErrors] = useState<Record<string, Error | null>>(
+    {},
+  );
+  const launch = useMutation({ mutationFn: api.startRun });
+  const activeRunKey = useMemo(
+    () => queryKeys.activeRun(taskId, devUserId),
+    [taskId, devUserId],
+  );
+  const activeRun = useQuery<
+    ActiveRunState,
+    Error,
+    ActiveRunState,
+    ReturnType<typeof queryKeys.activeRun>
+  >({
+    queryKey: activeRunKey,
+    queryFn: async ({ signal }) => {
+      const active = await api.fetchActiveJob(taskId, devUserId, signal);
+      return {
+        active,
+        ...(active ? { trackedJobId: active.id, latestSeen: active } : {}),
+      };
+    },
+    refetchInterval: 1_000,
+    structuralSharing: (current, incoming) =>
+      reconcileActiveRun(
+        current as ActiveRunState | undefined,
+        incoming as ActiveRunState,
+      ),
+  });
+  const activeJob = activeRun.data?.active;
+  const launchedJobId = activeRun.data?.trackedJobId;
+  const job = useQuery({
+    queryKey: queryKeys.job(launchedJobId ?? "", devUserId),
+    queryFn: () => api.fetchJob(launchedJobId as string, devUserId),
+    enabled: Boolean(launchedJobId),
+    refetchInterval: (query) => {
+      const current = query.state.data;
+      return current && TERMINAL_JOB_STATUSES.has(current.status) ? false : 1_000;
+    },
+  });
+  const cancelMutation = useMutation({
+    mutationFn: (jobId: string) => api.cancelRun(jobId, devUserId),
+    onSuccess: (cancelled) => {
+      void job.refetch();
+      return cancelled;
+    },
+  });
+
+  const launchAsync = launch.mutateAsync;
+  const start = useCallback(
+    async (agent: string) => {
+      const requestKey = `${taskId}\u0000${devUserId}`;
+      setPending((current) => ({
+        ...current,
+        [requestKey]: (current[requestKey] ?? 0) + 1,
+      }));
+      setLaunchErrors((current) => ({ ...current, [requestKey]: null }));
+      try {
+        const launchedJob = await launchAsync({ taskId, agent, devUserId });
+        await queryClient.invalidateQueries({
+          queryKey: queryKeys.activeRun(taskId, devUserId),
+        });
+        return launchedJob;
+      } catch (error) {
+        const launchError =
+          error instanceof Error ? error : new Error("Run launch failed");
+        setLaunchErrors((current) => ({
+          ...current,
+          [requestKey]: launchError,
+        }));
+        throw error;
+      } finally {
+        setPending((current) => ({
+          ...current,
+          [requestKey]: Math.max(0, (current[requestKey] ?? 1) - 1),
+        }));
+      }
+    },
+    [launchAsync, queryClient, taskId, devUserId],
+  );
+  const cancelAsync = cancelMutation.mutateAsync;
+  const cancel = useCallback(async () => {
+    const trackedActiveJob =
+      job.data && !TERMINAL_JOB_STATUSES.has(job.data.status) ? job.data : undefined;
+    const target = activeJob ?? trackedActiveJob;
+    if (target) await cancelAsync(target.id);
+  }, [activeJob, cancelAsync, job.data]);
+
+  return {
+    job: job.data ?? activeJob ?? undefined,
+    start,
+    cancel,
+    isStarting: (pending[launchKey] ?? 0) > 0,
+    isResolvingTask: taskResolution.isPending,
+    canStart: taskResolution.isSuccess && activeRun.isSuccess,
+    unavailableReason:
+      taskResolution.error?.message ?? activeRun.error?.message ?? null,
+    isCancelling: cancelMutation.isPending,
+    error: (launchErrors[launchKey] ??
+      activeRun.error ??
+      job.error ??
+      cancelMutation.error) as Error | null,
+  };
+}
+
+export function useTrialAssociation(
+  trialId: string,
+  devUserId: string,
+  enabled: boolean,
+) {
+  return useQuery({
+    queryKey: queryKeys.trialTask(trialId, devUserId),
+    queryFn: () => api.fetchTrialTaskId(trialId, devUserId),
+    enabled,
+  });
+}
 
 export function useTaskList() {
   return useQuery({ queryKey: queryKeys.taskList(), queryFn: api.fetchTaskList });
@@ -60,57 +241,61 @@ export interface Workspace {
  * of silently rendering an empty panel.
  */
 export function useWorkspace(
-  taskId: string,
+  taskId: string | undefined,
   trialId: string | undefined,
   intents: NavigationIntents,
+  devUserId?: string,
 ): Workspace {
   const queryClient = useQueryClient();
 
   const task = useQuery({
     queryKey: queryKeys.task(taskId),
-    queryFn: () => api.fetchTask(taskId),
+    queryFn: () => api.fetchTask(taskId as string),
+    enabled: Boolean(taskId),
   });
   const criteria = useQuery({
     queryKey: queryKeys.criteria(taskId),
-    queryFn: () => api.fetchCriteria(taskId),
+    queryFn: () => api.fetchCriteria(taskId as string),
+    enabled: Boolean(taskId),
   });
   const trials = useQuery({
     queryKey: queryKeys.trials(taskId),
-    queryFn: () => api.fetchTrials(taskId),
+    queryFn: () => api.fetchTrials(taskId as string),
+    enabled: Boolean(taskId),
   });
   const transcript = useQuery({
-    queryKey: queryKeys.transcript(trialId ?? ""),
-    queryFn: () => api.fetchTranscript(trialId as string),
+    queryKey: queryKeys.transcript(trialId ?? "", devUserId),
+    queryFn: () => api.fetchTranscript(trialId as string, devUserId),
     enabled: Boolean(trialId),
   });
   const grade = useQuery({
-    queryKey: queryKeys.grade(trialId ?? ""),
-    queryFn: () => api.fetchGrade(trialId as string),
+    queryKey: queryKeys.grade(trialId ?? "", devUserId),
+    queryFn: () => api.fetchGrade(trialId as string, devUserId),
     enabled: Boolean(trialId),
   });
 
   const setInstruction = useMutation({
-    mutationFn: (instruction: string) => api.setTaskInstruction(taskId, instruction),
+    mutationFn: (instruction: string) => api.setTaskInstruction(taskId as string, instruction),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.task(taskId) }),
   });
   const setTitle = useMutation({
-    mutationFn: (title: string) => api.setTaskTitle(taskId, title),
+    mutationFn: (title: string) => api.setTaskTitle(taskId as string, title),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.task(taskId) }),
   });
   const setWeight = useMutation({
     mutationFn: ({ id, weight }: { id: string; weight: number }) =>
-      api.setCriterionWeight(taskId, id, weight),
+      api.setCriterionWeight(taskId as string, id, weight),
     onSuccess: () =>
       queryClient.invalidateQueries({ queryKey: queryKeys.criteria(taskId) }),
   });
   const setStatement = useMutation({
     mutationFn: ({ id, statement }: { id: string; statement: string }) =>
-      api.setCriterionStatement(taskId, id, statement),
+      api.setCriterionStatement(taskId as string, id, statement),
     onSuccess: () =>
       queryClient.invalidateQueries({ queryKey: queryKeys.criteria(taskId) }),
   });
   const removeCriterion = useMutation({
-    mutationFn: (id: string) => api.removeCriterion(taskId, id),
+    mutationFn: (id: string) => api.removeCriterion(taskId as string, id),
     onSuccess: () =>
       queryClient.invalidateQueries({ queryKey: queryKeys.criteria(taskId) }),
   });
@@ -118,7 +303,7 @@ export function useWorkspace(
     mutationFn: ({ id, score }: { id: string; score: number }) =>
       api.setGroundTruth(trialId as string, id, score),
     onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: queryKeys.grade(trialId ?? "") }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.grade(trialId ?? "", devUserId) }),
   });
 
   const resources: ResourceEnvelope = useMemo(

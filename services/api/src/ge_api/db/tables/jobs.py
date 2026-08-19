@@ -121,6 +121,11 @@ class JobSubmission(Base):
             "estimated_usd IS NULL OR estimated_usd >= 0",
             name="estimated_usd_non_negative",
         ),
+        sa.CheckConstraint(
+            "terminal_status IS NULL OR terminal_status IN "
+            "('succeeded', 'failed', 'cancelled')",
+            name="terminal_status_is_terminal",
+        ),
         # The claim query orders by this; without the index every poll scans
         # the whole table, and the poll runs every second forever.
         sa.Index(
@@ -143,6 +148,11 @@ class JobSubmission(Base):
     )
     submitted_by: Mapped[str | None] = mapped_column(
         sa.Text, sa.ForeignKey("users.user_id", ondelete="SET NULL"), index=True
+    )
+    #: The authoritative task scope for ordinary platform launches. Gate and
+    #: historical rows may be NULL; new POST /jobs rows always populate it.
+    task_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("tasks.task_id", ondelete="SET NULL"), index=True
     )
     status: Mapped[RunStatus] = mapped_column(
         pg_enum(RunStatus, "run_status"),
@@ -175,6 +185,26 @@ class JobSubmission(Base):
     #: long GC pause must not be able to ack work someone else has taken over.
     lease_token: Mapped[UUID | None] = mapped_column(sa.Uuid)
     lease_expires_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    #: Durable user intent, separate from terminal status. A running job stays
+    #: RUNNING until the worker proves shutdown and destroys credential files,
+    #: but a lease expiry must never turn this request back into spend.
+    cancel_requested_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    #: Marks a lease as cancellation-owned rather than a pre-launch capacity
+    #: reservation. Such leases are safely adoptable on subsequent ticks.
+    cancellation_started_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    #: Durable proof that Harbor itself is done. The public status remains
+    #: RUNNING while result ingestion/bookkeeping is retried, but this marker
+    #: permanently removes the row from every launch/reclaim path.
+    terminal_status: Mapped[RunStatus | None] = mapped_column(
+        pg_enum(RunStatus, "run_status")
+    )
+    terminal_error: Mapped[str | None] = mapped_column(sa.Text)
+    #: Bounded retries for collecting/ingesting any already-terminal result.
+    #: Separate from launch attempts: this counter must never make completed
+    #: paid work launchable again.
+    terminalization_attempts: Mapped[int] = mapped_column(
+        sa.Integer, nullable=False, server_default="0"
+    )
     #: Set in the future to delay a retry.
     available_at: Mapped[datetime] = created_at()
 

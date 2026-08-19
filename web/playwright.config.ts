@@ -7,11 +7,11 @@ import { defineConfig, devices } from "@playwright/test";
  * compiles routes on first request, which turns the first navigation of every
  * test into a multi-second timeout race that has nothing to do with the app.
  *
- * There is no API and no database behind this. `src/data/client.ts` resolves
- * fixtures, so the suite proves the front end's own path -- routing, the lazy
- * module chunks, the host's projection, and what a reviewer actually sees --
- * and proves nothing about the server. That boundary is deliberate and is
- * recorded in ticket 019.
+ * There is no API or database process behind this suite. Task data still comes
+ * from fixtures, while the job test intercepts the real HTTP boundary. The
+ * suite therefore proves routing, mutation/polling wiring, lazy module chunks,
+ * host projection, and what a reviewer sees; Python integration tests prove
+ * the server and worker behind those requests.
  *
  * Chromium only. Cross-browser matters for a public site; this is a
  * contributor-facing workbench, and three browsers would triple the install
