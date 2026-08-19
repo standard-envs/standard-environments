@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -107,15 +108,15 @@ cli.main()
         [sys.executable, "-c", child, str(ready), str(channel), str(observed)]
     )
     try:
-        for _ in range(100):
+        deadline = time.monotonic() + 15.0
+        while time.monotonic() < deadline:
             if ready.exists():
                 break
             process.poll()
             if process.returncode is not None:
                 raise AssertionError(f"child exited early: {process.returncode}")
-            import time
-
             time.sleep(0.02)
+        assert ready.exists(), "child did not become ready before the deadline"
         try:
             command = subprocess.run(
                 ["ps", "-o", "command=", "-p", str(process.pid)],
