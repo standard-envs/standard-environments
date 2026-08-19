@@ -50,6 +50,7 @@ from ge_core.models.market import CredentialSource
 
 __all__ = [
     "EXPIRY_WARNING_WINDOW",
+    "PROVIDER_CREDENTIAL_ENV_NAMES",
     "PROVIDER_ENV_SURFACE",
     "CredentialHealth",
     "CredentialKind",
@@ -350,6 +351,21 @@ PROVIDER_ENV_SURFACE: frozenset[str] = frozenset(
         # contributor-controlled value can redirect either the Harbor agent or
         # RewardKit judge away from the cache selected for this job.
         "CODEX_HOME",
+        "GOOGLE_API_KEY",
+        "GEMINI_API_KEY",
+    }
+)
+
+#: Credential-bearing values that may be set through an explicit role channel.
+#: The wider surface above also contains deletion-only process-control names;
+#: accepting those as values would undo the fail-closed mappings in ``env_for``.
+PROVIDER_CREDENTIAL_ENV_NAMES: frozenset[str] = frozenset(
+    {
+        "ANTHROPIC_API_KEY",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "OPENAI_API_KEY",
+        "CODEX_AUTH_JSON",
+        "CODEX_AUTH_JSON_B64",
         "GOOGLE_API_KEY",
         "GEMINI_API_KEY",
     }

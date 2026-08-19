@@ -199,7 +199,7 @@ def test_json_mode_prints_only_json(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(
         _gate,
         "run_ladder",
-        lambda task_dir: (
+        lambda task_dir, **_kwargs: (
             _rung(GateRung.NOP, 0.0),
             _rung(GateRung.ORACLE, 1.0),
             NOW,
@@ -255,8 +255,8 @@ def _fake_harbor_artifacts(
     exception_type: str | None = None,
     exception_message: str = "",
 ) -> None:
-    def fake(*args: str, **_kwargs):
-        jobs_dir = Path(args[args.index("--jobs-dir") + 1])
+    def fake(**kwargs: object):
+        jobs_dir = Path(str(kwargs["jobs_dir"]))
         trial = jobs_dir / "job" / "demo__trial"
         verifier = trial / "verifier"
         verifier.mkdir(parents=True)
@@ -283,9 +283,9 @@ def _fake_harbor_artifacts(
         # Newer job-level result documents have no verifier directory of their
         # own; the CLI must still resolve the trial sidecar below them.
         (trial.parent / "result.json").write_text(json.dumps({"stats": {}}))
-        return subprocess.CompletedProcess(args, 0, "", "")
+        return subprocess.CompletedProcess([], 0, "", "")
 
-    monkeypatch.setattr(_harbor, "harbor", fake)
+    monkeypatch.setattr(_harbor, "secure_gate_run", fake)
 
 
 def test_terminal_dimension_error_voids_numeric_survivors(
@@ -313,33 +313,118 @@ def test_terminal_dimension_error_voids_numeric_survivors(
     assert "3 attempt" in (rung.detail or "")
 
 
-def test_gate_auto_consent_receives_only_the_bootstrap_path(
+def test_gate_auto_consent_uses_only_the_secure_launcher(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("PATH", "/trusted/bin:/usr/bin")
     monkeypatch.setenv("OPENAI_API_KEY", "must-not-reach-harbor")
     observed: dict[str, object] = {}
 
-    def fake(*args: str, **kwargs: object) -> subprocess.CompletedProcess[str]:
-        observed["args"] = args
-        observed["env"] = kwargs.get("env")
-        jobs_dir = Path(args[args.index("--jobs-dir") + 1])
+    def fake(**kwargs: object) -> subprocess.CompletedProcess[str]:
+        observed.update(kwargs)
+        jobs_dir = Path(str(kwargs["jobs_dir"]))
         trial = jobs_dir / "job" / "demo__trial"
         verifier = trial / "verifier"
         verifier.mkdir(parents=True)
         (verifier / "reward.json").write_text('{"reward": 0.0}')
         (trial / "result.json").write_text('{"exception_info": null}')
-        return subprocess.CompletedProcess(args, 0, "", "")
+        return subprocess.CompletedProcess([], 0, "", "")
 
-    monkeypatch.setattr(_harbor, "harbor", fake)
+    monkeypatch.setattr(_harbor, "secure_gate_run", fake)
 
     rung = _gate.run_rung(tmp_path, GateRung.NOP)
 
     assert rung.reward == 0.0
-    assert "--yes" in observed["args"]
-    assert observed["env"] == {"PATH": "/trusted/bin:/usr/bin"}
-    assert "OPENAI_API_KEY" not in observed["env"]
-    assert _harbor.bootstrap_env() == {"PATH": os.environ["PATH"]}
+    assert observed["rung"] is GateRung.NOP
+    assert observed["task_dir"] == tmp_path
+    assert "OPENAI_API_KEY" not in _harbor.bootstrap_env()
+    assert _harbor.bootstrap_env()["PATH"] == os.environ["PATH"]
+
+
+def test_direct_harbor_api_refuses_detached_auto_consent() -> None:
+    with pytest.raises(ValueError, match="secure_gate_run"):
+        _harbor.harbor("run", "--yes", env={"PATH": "/trusted/bin"})
+
+
+def test_secure_gate_transports_exact_judge_secret_outside_argv_and_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    secret = "sk-local-gate-exact\nline=two"
+    source = tmp_path / "judge-source.json"
+    source.write_text(
+        json.dumps({"env": {"OPENAI_API_KEY": secret}, "unset": ["CODEX_HOME"]})
+    )
+    source.chmod(0o600)
+    task_dir = tmp_path / "task"
+    jobs_dir = tmp_path / "jobs"
+    task_dir.mkdir()
+    jobs_dir.mkdir()
+    monkeypatch.setenv("OPENAI_API_KEY", "ambient-must-not-cross")
+    monkeypatch.setattr(_harbor, "require", lambda *_args: "/usr/bin/true")
+    observed: dict[str, object] = {}
+
+    def fake_run(
+        command: list[str], **kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        observed["command"] = command
+        observed["env"] = kwargs["env"]
+        channel_path = Path(command[command.index("--verifier-channel") + 1])
+        observed["channel"] = json.loads(channel_path.read_text())
+        exit_path = Path(command[command.index("--exit-code") + 1])
+        log_path = Path(command[command.index("--log") + 1])
+        exit_path.write_text("0")
+        log_path.write_text("safe output")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    result = _harbor.secure_gate_run(
+        task_dir=task_dir,
+        rung=GateRung.ORACLE,
+        jobs_dir=jobs_dir,
+        judge="codex",
+        model="gpt-5.2",
+        judge_env_file=source,
+    )
+
+    command = observed["command"]
+    assert isinstance(command, list)
+    assert secret not in " ".join(command)
+    assert observed["env"] == {"PATH": os.environ["PATH"]}
+    assert observed["channel"] == {
+        "env": {
+            "OPENAI_API_KEY": secret,
+            "REWARDKIT_JUDGE": "codex",
+            "REWARDKIT_MODEL": "gpt-5.2",
+        },
+        "unset": ["CODEX_HOME"],
+    }
+    assert source.exists()
+    assert result.returncode == 0
+
+
+def test_secure_gate_refuses_deletion_only_force_value_without_echo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    value = "opaque-force-value"
+    source = tmp_path / "judge-source.json"
+    source.write_text(json.dumps({"env": {"CLAUDE_FORCE_OAUTH": value}, "unset": []}))
+    source.chmod(0o600)
+    task_dir = tmp_path / "task"
+    jobs_dir = tmp_path / "jobs"
+    task_dir.mkdir()
+    jobs_dir.mkdir()
+    monkeypatch.setattr(_harbor, "require", lambda *_args: "/usr/bin/true")
+
+    with pytest.raises(ValueError, match="CLAUDE_FORCE_OAUTH") as excinfo:
+        _harbor.secure_gate_run(
+            task_dir=task_dir,
+            rung=GateRung.ORACLE,
+            jobs_dir=jobs_dir,
+            judge_env_file=source,
+        )
+
+    assert value not in str(excinfo.value)
 
 
 def test_malformed_dimension_error_sidecar_matches_servers_reserved_error(
@@ -522,7 +607,7 @@ def test_bad_reward_file_is_a_structured_json_void(
 ):
     _fake_harbor_artifacts(monkeypatch, reward_text=reward_text)
 
-    def ladder(task_dir: Path):
+    def ladder(task_dir: Path, **_kwargs: object):
         return (
             _gate.run_rung(task_dir, GateRung.NOP),
             RungResult(rung=GateRung.ORACLE),
@@ -573,7 +658,7 @@ def test_unreadable_reward_file_is_a_structured_json_void(
 
     monkeypatch.setattr(Path, "read_text", unreadable)
 
-    def ladder(task_dir: Path):
+    def ladder(task_dir: Path, **_kwargs: object):
         return (
             _gate.run_rung(task_dir, GateRung.NOP),
             RungResult(rung=GateRung.ORACLE),

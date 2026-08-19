@@ -17,13 +17,25 @@ import math
 import os
 import shutil
 import subprocess
+import sys
 from collections.abc import Iterable, Mapping
 from pathlib import Path
+from uuid import uuid4
 
 import typer
 
+from ge_core.credential_channel import (
+    RoleCredentialChannel,
+    read_role_credential_channel,
+)
 from ge_core.harbor.reward_errors import collect_reward_errors
 from ge_core.harbor.scoring import NoMainScore, main_score
+from ge_core.models.credential import (
+    PROVIDER_CREDENTIAL_ENV_NAMES,
+    PROVIDER_ENV_SURFACE,
+)
+from ge_core.models.job_env import refused_job_env_selector_names
+from ge_core.models.task import GateRung
 
 HARBOR = "harbor"
 REWARDKIT = "ge-rewardkit"
@@ -71,9 +83,12 @@ def harbor(
             default so callers such as the validity gate can inspect a failure
             and report it in their own terms.
         env: Explicit child environment. ``None`` preserves Harbor's ordinary
-            interactive CLI behavior; automated callers must pass a positive
-            allowlist before auto-confirming host-variable interpolation.
+            interactive CLI behavior. Generic callers may not auto-confirm
+            host-variable interpolation; use ``secure_gate_run`` so consent,
+            the positive bootstrap allowlist, and role channels stay coupled.
     """
+    if "--yes" in args:
+        raise ValueError("automated Harbor consent is restricted to secure_gate_run")
     exe = require(
         HARBOR,
         "Install it with: uv tool install harbor  (see https://harborframework.com)",
@@ -101,6 +116,138 @@ def bootstrap_env() -> dict[str, str]:
     the executable search path it needs to start its own tools.
     """
     return {"PATH": os.environ.get("PATH", os.defpath)}
+
+
+def _write_private_channel(path: Path, channel: RoleCredentialChannel) -> Path | None:
+    if not channel:
+        return None
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    descriptor = os.open(path, flags, 0o600)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            json.dump(channel.to_payload(), stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+    return path
+
+
+def secure_gate_run(
+    *,
+    task_dir: Path,
+    rung: GateRung,
+    jobs_dir: Path,
+    judge: str | None = None,
+    model: str | None = None,
+    judge_env_file: Path | None = None,
+) -> subprocess.CompletedProcess[str]:
+    """Run one gate rung through PR4's role-isolated Harbor supervisor.
+
+    This is the only CLI boundary allowed to auto-confirm Harbor's host-env
+    prompt. The supervisor owns ``--yes`` and receives a fixed bootstrap env;
+    reviewed selectors and provider material enter only through its verifier
+    channel, so a future caller cannot accidentally pair consent with ambient
+    shell credentials.
+    """
+    harbor_bin = str(
+        Path(
+            require(
+                HARBOR,
+                "Install it with: uv tool install harbor  "
+                "(see https://harborframework.com)",
+            )
+        ).resolve(strict=True)
+    )
+    selectors = {
+        name: value
+        for name, value in (
+            ("REWARDKIT_JUDGE", judge),
+            ("REWARDKIT_MODEL", model),
+        )
+        if value is not None
+    }
+    refused = sorted(refused_job_env_selector_names(selectors))
+    if refused:
+        raise ValueError("unsupported judge selectors: " + ", ".join(refused))
+
+    credentials = RoleCredentialChannel()
+    if judge_env_file is not None:
+        credentials = read_role_credential_channel(judge_env_file)
+        refused_credentials = sorted(
+            (set(credentials.env) - PROVIDER_CREDENTIAL_ENV_NAMES)
+            | (set(credentials.unset) - PROVIDER_ENV_SURFACE)
+        )
+        if refused_credentials:
+            raise ValueError(
+                "unsupported judge credential names: " + ", ".join(refused_credentials)
+            )
+    verifier_channel = RoleCredentialChannel(
+        env={**credentials.env, **selectors}, unset=credentials.unset
+    )
+
+    launch_dir = jobs_dir / ".ge-launch"
+    launch_dir.mkdir(mode=0o700)
+    os.chmod(launch_dir, 0o700)
+    config_path = launch_dir / "job.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "n_attempts": 1,
+                "agents": [{"name": rung.value}],
+                "tasks": [{"path": str(task_dir.resolve())}],
+                "jobs_dir": str(jobs_dir.resolve()),
+            }
+        )
+    )
+    channel_path = _write_private_channel(
+        launch_dir / "verifier-channel.json", verifier_channel
+    )
+    log_path = launch_dir / "harbor.log"
+    exit_path = launch_dir / "exit-code"
+    command = [
+        sys.executable,
+        "-m",
+        "ge_core.harbor_process",
+        "--harbor-bin",
+        harbor_bin,
+        "--config",
+        str(config_path),
+        "--runtime-config",
+        str(launch_dir / ".runtime-job.yaml"),
+        "--runtime-state",
+        str(launch_dir / "runtime.json"),
+        "--runtime-id",
+        str(uuid4()),
+        "--log",
+        str(log_path),
+        "--exit-code",
+        str(exit_path),
+    ]
+    if channel_path is not None:
+        command.extend(("--verifier-channel", str(channel_path)))
+    try:
+        supervisor = subprocess.run(
+            command,
+            cwd=launch_dir,
+            env=bootstrap_env(),
+            text=True,
+            capture_output=True,
+        )
+    finally:
+        if channel_path is not None:
+            channel_path.unlink(missing_ok=True)
+    if supervisor.returncode != 0 or not exit_path.is_file():
+        code = supervisor.returncode or 1
+        output = "credential-safe Harbor supervisor failed"
+    else:
+        try:
+            code = int(exit_path.read_text().strip())
+        except (OSError, ValueError):
+            code = 1
+        output = log_path.read_text(errors="replace") if log_path.is_file() else ""
+    return subprocess.CompletedProcess(command, code, output, "")
 
 
 def rewardkit(*args: str, cwd: Path | None = None) -> int:
@@ -242,4 +389,5 @@ __all__ = [
     "resolve_trial_dir",
     "require",
     "rewardkit",
+    "secure_gate_run",
 ]

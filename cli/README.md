@@ -36,6 +36,14 @@ harbor surface stays reachable without `ge` mirroring it.
 `--skip-run` and `--skip-quality` drop the expensive halves for a fast
 structural pass in a pre-commit hook; CI should run the whole thing.
 
+A judged rubric uses the reviewed `--judge`/`--judge-model` selectors. Supply
+provider material with `--judge-env-file`, an owner-owned mode-0600 JSON
+`RoleCredentialChannel` (`{"env": {...}, "unset": [...]}`). Values are copied
+to the verifier's one-shot private channel and never placed in argv or Harbor's
+ambient environment. Automated Harbor consent is intentionally unavailable to
+generic CLI callers; the validity gate owns the only `--yes` path and couples
+it to that sanitized launch boundary.
+
 ## What `ge task init` adds on top of harbor
 
 ```toml

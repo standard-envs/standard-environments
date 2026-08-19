@@ -193,6 +193,21 @@ def task_validate(
     quality_model: str = typer.Option(
         "claude-sonnet-4-6", "--quality-model", help="Model for the quality check."
     ),
+    judge: str | None = typer.Option(
+        None,
+        "--judge",
+        help="Reviewed RewardKit judge selector: codex or claude-code.",
+    ),
+    judge_model: str | None = typer.Option(
+        None,
+        "--judge-model",
+        help="Reviewed RewardKit model selector (currently gpt-5.2 with codex).",
+    ),
+    judge_env_file: Path | None = typer.Option(
+        None,
+        "--judge-env-file",
+        help="Mode-0600 RoleCredentialChannel JSON for verifier credentials.",
+    ),
     as_json: bool = typer.Option(
         False,
         "--json",
@@ -250,7 +265,16 @@ def task_validate(
         _report("Canary", [canary])
 
     if not skip_run:
-        gate.nop, gate.oracle, gate.checked_at = _gate.run_ladder(task_dir)
+        try:
+            gate.nop, gate.oracle, gate.checked_at = _gate.run_ladder(
+                task_dir,
+                judge=judge,
+                model=judge_model,
+                judge_env_file=judge_env_file,
+            )
+        except ValueError as exc:
+            typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=2) from exc
     if not skip_quality:
         quality = _gate_quality(task_dir, quality_model)
         gate.quality_check_passed = quality.ok

@@ -251,7 +251,13 @@ class LocalGate:
         }
 
 
-def run_ladder(task_dir: Path) -> tuple[RungResult, RungResult, datetime]:
+def run_ladder(
+    task_dir: Path,
+    *,
+    judge: str | None = None,
+    model: str | None = None,
+    judge_env_file: Path | None = None,
+) -> tuple[RungResult, RungResult, datetime]:
     """Run nop, then oracle only if nop earned it. Returns both and the time.
 
     The climb condition is `ge_api.services.gate._should_climb`'s, written over
@@ -260,14 +266,33 @@ def run_ladder(task_dir: Path) -> tuple[RungResult, RungResult, datetime]:
     only thing that keeps a laptop and the server from disagreeing about
     whether a nop was clean enough to spend money on.
     """
-    nop = run_rung(task_dir, GateRung.NOP)
+    nop = run_rung(
+        task_dir,
+        GateRung.NOP,
+        judge=judge,
+        model=model,
+        judge_env_file=judge_env_file,
+    )
     oracle = RungResult(rung=GateRung.ORACLE)
     if nop.clean:
-        oracle = run_rung(task_dir, GateRung.ORACLE)
+        oracle = run_rung(
+            task_dir,
+            GateRung.ORACLE,
+            judge=judge,
+            model=model,
+            judge_env_file=judge_env_file,
+        )
     return nop, oracle, datetime.now(UTC)
 
 
-def run_rung(task_dir: Path, rung: GateRung) -> RungResult:
+def run_rung(
+    task_dir: Path,
+    rung: GateRung,
+    *,
+    judge: str | None = None,
+    model: str | None = None,
+    judge_env_file: Path | None = None,
+) -> RungResult:
     """Run one trial with *rung*'s agent in a throwaway jobs dir and read it back.
 
     A rung that throws, omits ``reward.json``, produces an untrustworthy reward
@@ -279,24 +304,13 @@ def run_rung(task_dir: Path, rung: GateRung) -> RungResult:
     """
     with tempfile.TemporaryDirectory(prefix=f"ge-gate-{rung.value}-") as tmp:
         jobs_dir = Path(tmp)
-        result = _harbor.harbor(
-            "run",
-            "--path",
-            str(task_dir),
-            "--agent",
-            rung.value,
-            "--jobs-dir",
-            str(jobs_dir),
-            "--n-attempts",
-            "1",
-            # Harbor prompts before granting host environment access. The gate
-            # is noninteractive, so it consents only after replacing the host
-            # environment with the same PATH-only bootstrap allowlist used by
-            # the worker. Task-controlled interpolation can therefore receive
-            # a default or fail by variable name, never read an ambient secret.
-            "--yes",
-            capture=True,
-            env=_harbor.bootstrap_env(),
+        result = _harbor.secure_gate_run(
+            task_dir=task_dir,
+            rung=rung,
+            jobs_dir=jobs_dir,
+            judge=judge,
+            model=model,
+            judge_env_file=judge_env_file,
         )
 
         trial_dir = _harbor.resolve_trial_dir(jobs_dir)
