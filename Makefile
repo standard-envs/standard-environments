@@ -1,8 +1,19 @@
-# One entry point. The loop and CI both call `make check`; if it is green the
-# round is shippable, and if it is not the round does not land.
-.PHONY: check test test-py test-web test-e2e test-docker lint lint-py type-py lint-web fmt
+# One full gate, run locally by the pre-push hook. CI intentionally runs only
+# `contracts lint`: fast checks from a clean Linux checkout that complement,
+# rather than duplicate, the native-Postgres/unit/browser gate.
+.PHONY: check contracts install-hooks test test-py test-web test-e2e test-docker lint lint-py type-py lint-web fmt
 
 check: lint test
+
+contracts:
+	uv lock --check
+	uv run python services/api/scripts/export_openapi.py --check
+	@test "$$(cd services/api && uv run alembic heads | wc -l | tr -d ' ')" = "1" || \
+		(echo "expected exactly one Alembic head" >&2; exit 1)
+
+install-hooks:
+	git config core.hooksPath .githooks
+	@echo "installed .githooks/pre-push (runs make check before every push)"
 
 test: test-py test-web test-e2e
 

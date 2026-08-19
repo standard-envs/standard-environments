@@ -10,6 +10,20 @@ We own the marketplace, the calibration loop, the app catalog, and the authoring
 The test for whether that boundary is holding: delete our domain tables and a plain
 Harbor installation should remain.
 
+## Development gates
+
+Install the repository hooks once per clone:
+
+```bash
+make install-hooks
+```
+
+The pre-push hook runs the full `make check` gate: Python tests against the native
+PostgreSQL test database, web unit tests, the production Playwright path, lint, and
+type checks. GitHub CI stays short and independent: it verifies locked dependencies,
+generated OpenAPI, a single Alembic head, formatting, lint, and types on clean Linux.
+Docker-marked acceptance suites remain explicit via `make test-docker`.
+
 ## Layout
 
 ```
