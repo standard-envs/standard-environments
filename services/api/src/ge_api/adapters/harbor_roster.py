@@ -8,7 +8,9 @@ the one registry that actually launches agents rather than a copied list.
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 from functools import lru_cache
+from time import monotonic as _monotonic
 
 from ge_core.models.agent_roster import (
     HARBOR_0_21_NATIVE_AGENT_NAMES,
@@ -38,6 +40,10 @@ _PINNED_PROVIDERS: dict[str, CredentialProvider] = {
     "gemini-cli": CredentialProvider.GOOGLE,
     "qwen-coder": CredentialProvider.OPENAI,
 }
+
+_DEGRADED_RETRY_SECONDS = 30.0
+_degraded_native_agent_definitions: tuple[NativeAgentDefinition, ...] | None = None
+_degraded_native_agent_retry_at = 0.0
 
 
 class AgentCredentialMappingUnavailable(Exception):
@@ -162,25 +168,45 @@ def _complete_native_agent_definitions() -> tuple[NativeAgentDefinition, ...]:
 
 
 def native_agent_definitions() -> tuple[NativeAgentDefinition, ...]:
-    """Return a confirmed roster, or one uncached degraded discovery result."""
+    """Return a confirmed roster, retrying degraded discovery at a bounded rate."""
+    global _degraded_native_agent_definitions, _degraded_native_agent_retry_at
+
+    if (
+        _degraded_native_agent_definitions is not None
+        and _monotonic() < _degraded_native_agent_retry_at
+    ):
+        return _degraded_native_agent_definitions
     try:
-        return _complete_native_agent_definitions()
+        definitions = _complete_native_agent_definitions()
     except _DegradedDiscovery as exc:
         # A transient optional-import failure must not become process-lifetime
-        # policy.  Return the safe row set for this request and retry next time.
-        return exc.definitions
+        # policy. Retain its safe rows briefly so one missing optional module
+        # does not make every request synchronously rescan the whole factory.
+        _degraded_native_agent_definitions = exc.definitions
+        _degraded_native_agent_retry_at = _monotonic() + _DEGRADED_RETRY_SECONDS
+        return _degraded_native_agent_definitions
+
+    _degraded_native_agent_definitions = None
+    _degraded_native_agent_retry_at = 0.0
+    return definitions
 
 
 def clear_native_agent_cache() -> None:
+    global _degraded_native_agent_definitions, _degraded_native_agent_retry_at
+
     _complete_native_agent_definitions.cache_clear()
+    _degraded_native_agent_definitions = None
+    _degraded_native_agent_retry_at = 0.0
 
 
 def credential_requirement_for_agent(
     name: str,
+    *,
+    definitions: Mapping[str, NativeAgentDefinition] | None = None,
 ) -> tuple[CredentialProvider, frozenset[CredentialKind]] | None:
-    definition = next(
-        (item for item in native_agent_definitions() if item.name == name), None
-    )
+    if definitions is None:
+        definitions = {item.name: item for item in native_agent_definitions()}
+    definition = definitions.get(name)
     if definition is not None and definition.error is not None:
         raise AgentCredentialMappingUnavailable(
             f"credential mapping unavailable for agent {name}"

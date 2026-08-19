@@ -33,6 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.adapters.harbor_roster import (
     AgentCredentialMappingUnavailable,
     credential_requirement_for_agent,
+    native_agent_definitions,
 )
 from ge_api.db.tables import UserCredential
 from ge_core.models.agent_roster import CREDENTIALLESS_NATIVE_AGENTS
@@ -149,6 +150,24 @@ class CredentialUnusable(Exception):
     """
 
 
+def _credential_requirements_for_agents(
+    agents: Sequence[str],
+) -> list[tuple[CredentialProvider, frozenset[CredentialKind]] | None]:
+    """Resolve one roster snapshot into requirements for every named agent."""
+    if not agents:
+        return []
+    definitions = {item.name: item for item in native_agent_definitions()}
+    requirements: list[tuple[CredentialProvider, frozenset[CredentialKind]] | None] = []
+    for agent in agents:
+        try:
+            requirements.append(
+                credential_requirement_for_agent(agent, definitions=definitions)
+            )
+        except AgentCredentialMappingUnavailable as exc:
+            raise CredentialUnusable(str(exc)) from exc
+    return requirements
+
+
 def credential_health(
     credential: UserCredential, *, now: datetime | None = None
 ) -> CredentialHealth:
@@ -250,13 +269,15 @@ async def select_credentials_for_job(
             session, credential_id=agent_credential_id, user_id=user_id
         )
         if not set(agents) <= SPENDLESS_AGENTS:
-            for agent in agents:
-                if agent in SPENDLESS_AGENTS:
-                    continue
-                try:
-                    requirement = credential_requirement_for_agent(agent)
-                except AgentCredentialMappingUnavailable as exc:
-                    raise CredentialUnusable(str(exc)) from exc
+            credential_requiring_agents = [
+                agent for agent in agents if agent not in SPENDLESS_AGENTS
+            ]
+            requirements = _credential_requirements_for_agents(
+                credential_requiring_agents
+            )
+            for agent, requirement in zip(
+                credential_requiring_agents, requirements, strict=True
+            ):
                 if requirement is None:
                     raise CredentialUnusable(
                         f"credential mapping unavailable for agent {agent}"
@@ -284,12 +305,7 @@ async def select_credentials_for_job(
     credential_requiring_agents = [
         agent for agent in agents if agent not in SPENDLESS_AGENTS
     ]
-    requirements = []
-    for agent in credential_requiring_agents:
-        try:
-            requirements.append(credential_requirement_for_agent(agent))
-        except AgentCredentialMappingUnavailable as exc:
-            raise CredentialUnusable(str(exc)) from exc
+    requirements = _credential_requirements_for_agents(credential_requiring_agents)
     mapped = [requirement for requirement in requirements if requirement is not None]
     unmapped = [
         agent

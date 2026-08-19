@@ -108,51 +108,62 @@ async def test_submission_uses_pinned_credential_mapping_when_harbor_is_absent(
     from ge_api.adapters.harbor_roster import clear_native_agent_cache
 
     _with_meter(api_app, tmp_path, max_job_usd=None)
+    secret = json.dumps(
+        {
+            "tokens": {
+                "access_token": "eyJhbGciOiJSUzI1NiJ9.payload.signature",
+                "refresh_token": "rt_" + "G7vQm4x" * 6,
+            }
+        }
+    )
     created = await client.post(
         "/settings/credentials",
         json={
             "provider": "openai",
             "kind": "oauth_subscription",
             "label": "codex subscription",
-            "secret": json.dumps(
-                {
-                    "tokens": {
-                        "access_token": "eyJhbGciOiJSUzI1NiJ9.payload.signature",
-                        "refresh_token": "rt_" + "G7vQm4x" * 6,
-                    }
-                }
-            ),
+            "secret": secret,
         },
         headers=as_user("dev-contributor"),
     )
     assert created.status_code == 201, created.text
 
     original_import = builtins.__import__
+    attempted_factory_imports = 0
 
     def no_harbor(name, globals=None, locals=None, fromlist=(), level=0):
+        nonlocal attempted_factory_imports
         if name == "harbor" or name.startswith("harbor."):
+            if name == "harbor.agents.factory":
+                attempted_factory_imports += 1
             raise ImportError("Harbor is intentionally absent")
         return original_import(name, globals, locals, fromlist, level)
 
     clear_native_agent_cache()
     monkeypatch.setattr(builtins, "__import__", no_harbor)
     try:
-        response = await client.post(
-            "/jobs",
-            json={"task_id": str(task.task_id), "agents": ["codex"]},
-            headers=as_user("dev-contributor"),
-        )
+        responses = [
+            await client.post(
+                "/jobs",
+                json={"task_id": str(task.task_id), "agents": ["codex"]},
+                headers=as_user("dev-contributor"),
+            )
+            for _ in range(2)
+        ]
     finally:
         clear_native_agent_cache()
 
-    assert response.status_code == 202, response.text
-    binding = await session.scalar(
-        sa.select(JobCredential).where(
-            JobCredential.job_id == response.json()["job_id"]
+    assert attempted_factory_imports == 1
+    assert all(response.status_code == 202 for response in responses)
+    assert all(secret not in response.text for response in responses)
+    for response in responses:
+        binding = await session.scalar(
+            sa.select(JobCredential).where(
+                JobCredential.job_id == response.json()["job_id"]
+            )
         )
-    )
-    assert binding is not None
-    assert str(binding.credential_id) == created.json()["credential_id"]
+        assert binding is not None
+        assert str(binding.credential_id) == created.json()["credential_id"]
 
 
 @pytest.mark.parametrize("explicit", [False, True])

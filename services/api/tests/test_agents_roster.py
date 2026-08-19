@@ -179,7 +179,9 @@ def test_all_harbor_imports_absent_use_the_exact_pinned_fallback(
     assert by_name["aider"].credential_provider is None
 
 
-def test_transient_degraded_discovery_is_retried_not_cached(monkeypatch) -> None:
+def test_transient_degraded_discovery_retries_only_after_the_bounded_interval(
+    monkeypatch,
+) -> None:
     import ge_api.adapters.harbor_roster as adapter
     from ge_core.models.agent_roster import ModelCatalogState, NativeAgentDefinition
 
@@ -204,10 +206,69 @@ def test_transient_degraded_discovery_is_retried_not_cached(monkeypatch) -> None
         ),
     )
     results = iter((degraded, healthy))
-    monkeypatch.setattr(adapter, "load_native_agent_definitions", lambda: next(results))
+    loads = 0
+    now = 100.0
+
+    def load():
+        nonlocal loads
+        loads += 1
+        return next(results)
+
+    monkeypatch.setattr(adapter, "load_native_agent_definitions", load)
+    retry_seconds = 30.0
+    monkeypatch.setattr(adapter, "_monotonic", lambda: now)
     adapter.clear_native_agent_cache()
     try:
         assert adapter.native_agent_definitions() == degraded
+        assert adapter.native_agent_definitions() == degraded
+        assert loads == 1
+
+        now += retry_seconds - 0.01
+        assert adapter.native_agent_definitions() == degraded
+        assert loads == 1
+
+        now += 0.01
+        assert adapter.native_agent_definitions() == healthy
+        assert adapter.native_agent_definitions() == healthy
+        assert loads == 2
+
+        now += retry_seconds * 10
+        assert adapter.native_agent_definitions() == healthy
+        assert loads == 2
+    finally:
+        adapter.clear_native_agent_cache()
+
+
+def test_clear_native_agent_cache_forces_an_immediate_degraded_retry(
+    monkeypatch,
+) -> None:
+    import ge_api.adapters.harbor_roster as adapter
+    from ge_core.models.agent_roster import ModelCatalogState, NativeAgentDefinition
+
+    degraded = (
+        NativeAgentDefinition(
+            name="codex",
+            credential_provider=None,
+            credential_kinds=(),
+            model_catalog_state=ModelCatalogState.UNKNOWN,
+            error="ImportError while loading the pinned Harbor agent class",
+        ),
+    )
+    healthy = (
+        NativeAgentDefinition(
+            name="codex",
+            credential_provider=CredentialProvider.OPENAI,
+            credential_kinds=(CredentialKind.API_KEY,),
+            model_catalog_state=ModelCatalogState.RUNTIME_DEFAULT,
+        ),
+    )
+    results = iter((degraded, healthy))
+    monkeypatch.setattr(adapter, "load_native_agent_definitions", lambda: next(results))
+    monkeypatch.setattr(adapter, "_monotonic", lambda: 100.0)
+    adapter.clear_native_agent_cache()
+    try:
+        assert adapter.native_agent_definitions() == degraded
+        adapter.clear_native_agent_cache()
         assert adapter.native_agent_definitions() == healthy
     finally:
         adapter.clear_native_agent_cache()
@@ -266,27 +327,36 @@ async def test_factory_import_failure_returns_the_pinned_api_roster(
     from ge_core.models.agent_roster import HARBOR_0_21_NATIVE_AGENT_NAMES
 
     original_import = builtins.__import__
+    attempted_factory_imports = 0
+    secret = "sk-proj-" + "Unsafe9x" * 7
 
     def fail_factory(name, globals=None, locals=None, fromlist=(), level=0):
+        nonlocal attempted_factory_imports
         if name == "harbor" or name.startswith("harbor."):
-            raise ImportError("must not reach the response")
+            if name == "harbor.agents.factory":
+                attempted_factory_imports += 1
+            raise ImportError(f"must not reach the response: {secret}")
         return original_import(name, globals, locals, fromlist, level)
 
     clear_native_agent_cache()
     monkeypatch.setattr(builtins, "__import__", fail_factory)
     try:
-        response = await client.get("/agents", headers=as_user(users["contributor"]))
+        responses = [
+            await client.get("/agents", headers=as_user(users["contributor"]))
+            for _ in range(2)
+        ]
     finally:
         clear_native_agent_cache()
 
-    assert response.status_code == 200, response.text
-    assert [entry["name"] for entry in response.json()["items"]] == list(
+    assert attempted_factory_imports == 1
+    assert all(response.status_code == 200 for response in responses)
+    assert [entry["name"] for entry in responses[0].json()["items"]] == list(
         HARBOR_0_21_NATIVE_AGENT_NAMES
     )
-    by_name = {entry["name"]: entry for entry in response.json()["items"]}
+    by_name = {entry["name"]: entry for entry in responses[0].json()["items"]}
     assert by_name["nop"]["state"] == "available"
     assert by_name["codex"]["state"] == "unavailable"
-    assert "must not reach the response" not in response.text
+    assert all(secret not in response.text for response in responses)
 
 
 async def _register(
@@ -524,6 +594,54 @@ async def test_automatic_credential_counts_spendless_siblings_as_satisfied(
     )
 
     assert str(selected[CredentialRole.AGENT].credential_id) == credential_id
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+async def test_multi_agent_selection_resolves_the_native_roster_once(
+    client: httpx.AsyncClient,
+    session: AsyncSession,
+    users: dict[str, str],
+    monkeypatch,
+    explicit: bool,
+) -> None:
+    import ge_api.services.credentials as credential_service
+    from ge_core.models.agent_roster import ModelCatalogState, NativeAgentDefinition
+
+    credential_id = await _register(
+        client,
+        users,
+        provider="openai",
+        kind="api_key",
+        label=f"openai {'explicit' if explicit else 'automatic'} multi-agent",
+        secret="sk-proj-" + ("Rx8Vm3q" if explicit else "Pt7Kn4w") * 7,
+    )
+    definitions = tuple(
+        NativeAgentDefinition(
+            name=name,
+            credential_provider=CredentialProvider.OPENAI,
+            credential_kinds=(CredentialKind.API_KEY,),
+            model_catalog_state=ModelCatalogState.RUNTIME_DEFAULT,
+        )
+        for name in ("codex", "qwen-coder")
+    )
+    roster_reads = 0
+
+    def read_roster():
+        nonlocal roster_reads
+        roster_reads += 1
+        return definitions
+
+    monkeypatch.setattr(credential_service, "native_agent_definitions", read_roster)
+
+    selected = await select_credentials_for_job(
+        session,
+        user_id=users["contributor"],
+        agents=["codex", "qwen-coder"],
+        agent_credential_id=credential_id if explicit else None,
+    )
+
+    assert str(selected[CredentialRole.AGENT].credential_id) == credential_id
+    assert roster_reads == 1
 
 
 async def test_import_failed_agent_refuses_instead_of_dropping_byo(
