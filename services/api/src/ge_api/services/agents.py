@@ -13,7 +13,10 @@ from ge_api.services.credentials import (
     list_credentials,
     unusable_reason,
 )
-from ge_core.models.agent_roster import AgentAvailability
+from ge_core.models.agent_roster import (
+    CREDENTIALLESS_NATIVE_AGENTS,
+    AgentAvailability,
+)
 from ge_core.models.credential import RUNNABLE_HEALTH, credential_source_for
 
 __all__ = ["list_agent_roster"]
@@ -47,6 +50,9 @@ async def list_agent_roster(
 
         if definition.error is not None:
             reason = f"Pinned Harbor cannot load this agent ({definition.error})."
+        elif definition.name in CREDENTIALLESS_NATIVE_AGENTS:
+            state = AgentAvailability.AVAILABLE
+            reason = None
         elif provider is None or not definition.credential_kinds:
             reason = (
                 "Pinned Harbor does not declare one supported credential provider "

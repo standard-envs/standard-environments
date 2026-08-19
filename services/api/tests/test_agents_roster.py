@@ -20,9 +20,14 @@ from ge_api.services.credentials import (
     select_credentials_for_job,
 )
 from ge_api.testing import as_user
+from ge_core.models.credential import (
+    CredentialKind,
+    CredentialProvider,
+    CredentialRole,
+)
 
 
-async def test_no_credentials_returns_the_complete_native_roster_disabled(
+async def test_no_credentials_keeps_only_credentialless_agents_available(
     client: httpx.AsyncClient, users: dict[str, str], monkeypatch
 ) -> None:
     monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "true")
@@ -36,12 +41,24 @@ async def test_no_credentials_returns_the_complete_native_roster_disabled(
     assert {entry["name"] for entry in roster} == {
         name.value for name in AgentFactory._AGENT_MAP
     }
-    assert all(entry["state"] == "unavailable" for entry in roster)
-    assert all(entry["reason"] for entry in roster)
+    by_name = {entry["name"]: entry for entry in roster}
+    available = {
+        name for name, entry in by_name.items() if entry["state"] == "available"
+    }
+    assert available == {
+        "nop",
+        "oracle",
+    }
+    assert all(
+        entry["reason"]
+        for name, entry in by_name.items()
+        if name not in {"nop", "oracle"}
+    )
     assert all(entry["satisfying_credential_id"] is None for entry in roster)
     assert all(entry["model_catalog"]["choices"] == [] for entry in roster)
 
-    by_name = {entry["name"]: entry for entry in roster}
+    assert by_name["nop"]["reason"] is None
+    assert by_name["oracle"]["reason"] is None
     assert by_name["claude-code"]["credential_provider"] == "anthropic"
     assert by_name["claude-code"]["credential_kinds"] == [
         "oauth_subscription",
@@ -120,32 +137,73 @@ def test_provider_lookup_is_derived_from_the_same_cached_roster(monkeypatch) -> 
     assert provider_for_agent("not-a-harbor-agent") is None
 
 
-def test_factory_import_failure_degrades_to_the_complete_enum_roster(
+def test_all_harbor_imports_absent_use_the_exact_pinned_fallback(
     monkeypatch,
 ) -> None:
     monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "true")
-    from harbor.models.agent.name import AgentName
-
     from ge_api.adapters.harbor_roster import load_native_agent_definitions
+    from ge_core.models.agent_roster import HARBOR_0_21_NATIVE_AGENT_NAMES
 
+    confirmed = load_native_agent_definitions()
     original_import = builtins.__import__
 
     def fail_factory(name, globals=None, locals=None, fromlist=(), level=0):
-        if name == "harbor.agents.factory":
-            raise ImportError("synthetic factory failure with unsafe detail")
+        if name == "harbor" or name.startswith("harbor."):
+            raise ImportError("all Harbor imports are absent with unsafe detail")
         return original_import(name, globals, locals, fromlist, level)
 
     monkeypatch.setattr(builtins, "__import__", fail_factory)
 
     definitions = load_native_agent_definitions()
 
-    assert len(definitions) == len(AgentName.values())
-    assert {item.name for item in definitions} == set(AgentName.values())
-    assert all(
-        item.error == "ImportError while loading pinned Harbor factory"
+    assert len(definitions) == 38
+    assert tuple(item.name for item in definitions) == HARBOR_0_21_NATIVE_AGENT_NAMES
+    assert [
+        (item.name, item.credential_provider, item.credential_kinds)
         for item in definitions
-    )
+    ] == [
+        (item.name, item.credential_provider, item.credential_kinds)
+        for item in confirmed
+    ]
     assert all("unsafe detail" not in (item.error or "") for item in definitions)
+    by_name = {item.name: item for item in definitions}
+    assert by_name["codex"].credential_provider is CredentialProvider.OPENAI
+    assert by_name["claude-code"].credential_provider is CredentialProvider.ANTHROPIC
+    assert by_name["aider"].credential_provider is None
+
+
+def test_transient_degraded_discovery_is_retried_not_cached(monkeypatch) -> None:
+    import ge_api.adapters.harbor_roster as adapter
+    from ge_core.models.agent_roster import ModelCatalogState, NativeAgentDefinition
+
+    degraded = (
+        NativeAgentDefinition(
+            name="codex",
+            credential_provider=None,
+            credential_kinds=(),
+            model_catalog_state=ModelCatalogState.UNKNOWN,
+            error="ImportError while loading the pinned Harbor agent class",
+        ),
+    )
+    healthy = (
+        NativeAgentDefinition(
+            name="codex",
+            credential_provider=CredentialProvider.OPENAI,
+            credential_kinds=(
+                CredentialKind.OAUTH_SUBSCRIPTION,
+                CredentialKind.API_KEY,
+            ),
+            model_catalog_state=ModelCatalogState.RUNTIME_DEFAULT,
+        ),
+    )
+    results = iter((degraded, healthy))
+    monkeypatch.setattr(adapter, "load_native_agent_definitions", lambda: next(results))
+    adapter.clear_native_agent_cache()
+    try:
+        assert adapter.native_agent_definitions() == degraded
+        assert adapter.native_agent_definitions() == healthy
+    finally:
+        adapter.clear_native_agent_cache()
 
 
 def test_api_app_creation_does_not_import_harbor(monkeypatch) -> None:
@@ -194,31 +252,33 @@ def test_roster_import_is_local_only_without_overwriting_process_configuration(
     assert os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] == "false"
 
 
-async def test_factory_import_failure_is_a_full_unavailable_api_roster(
+async def test_factory_import_failure_returns_the_pinned_api_roster(
     client: httpx.AsyncClient, users: dict[str, str], monkeypatch
 ) -> None:
-    from harbor.models.agent.name import AgentName
-
-    from ge_api.adapters.harbor_roster import native_agent_definitions
+    from ge_api.adapters.harbor_roster import clear_native_agent_cache
+    from ge_core.models.agent_roster import HARBOR_0_21_NATIVE_AGENT_NAMES
 
     original_import = builtins.__import__
 
     def fail_factory(name, globals=None, locals=None, fromlist=(), level=0):
-        if name == "harbor.agents.factory":
+        if name == "harbor" or name.startswith("harbor."):
             raise ImportError("must not reach the response")
         return original_import(name, globals, locals, fromlist, level)
 
-    native_agent_definitions.cache_clear()
+    clear_native_agent_cache()
     monkeypatch.setattr(builtins, "__import__", fail_factory)
     try:
         response = await client.get("/agents", headers=as_user(users["contributor"]))
     finally:
-        native_agent_definitions.cache_clear()
+        clear_native_agent_cache()
 
     assert response.status_code == 200, response.text
-    assert len(response.json()) == len(AgentName.values())
-    assert all(entry["state"] == "unavailable" for entry in response.json())
-    assert all("ImportError" in entry["reason"] for entry in response.json())
+    assert [entry["name"] for entry in response.json()] == list(
+        HARBOR_0_21_NATIVE_AGENT_NAMES
+    )
+    by_name = {entry["name"]: entry for entry in response.json()}
+    assert by_name["nop"]["state"] == "available"
+    assert by_name["codex"]["state"] == "unavailable"
     assert "must not reach the response" not in response.text
 
 
@@ -349,3 +409,112 @@ async def test_dynamic_selection_refuses_explicit_cross_agent_credential(
             agents=["qwen-coder"],
             agent_credential_id=credential_id,
         )
+
+
+async def test_mixed_mapped_and_unmapped_agents_refuse_instead_of_dropping_byo(
+    client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
+) -> None:
+    await _register(
+        client,
+        users,
+        provider="openai",
+        kind="api_key",
+        label="openai api",
+        secret="sk-proj-" + "Ju7Lm3q" * 7,
+    )
+
+    with pytest.raises(CredentialUnusable, match="aider") as excinfo:
+        await select_credentials_for_job(
+            session,
+            user_id=users["contributor"],
+            agents=["codex", "aider"],
+        )
+
+    assert "sk-proj" not in str(excinfo.value)
+
+
+async def test_import_failed_agent_refuses_instead_of_dropping_byo(
+    client: httpx.AsyncClient,
+    session: AsyncSession,
+    users: dict[str, str],
+    monkeypatch,
+) -> None:
+    monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "true")
+    from harbor.agents.factory import AgentFactory
+
+    from ge_api.adapters.harbor_roster import clear_native_agent_cache
+
+    await _register(
+        client,
+        users,
+        provider="openai",
+        kind="api_key",
+        label="openai api",
+        secret="sk-proj-" + "Ca7Vw2m" * 7,
+    )
+    original = AgentFactory.get_agent_class.__func__
+
+    def broken_codex(cls, name):
+        if name.value == "codex":
+            raise ImportError("detail must not reach the caller")
+        return original(cls, name)
+
+    clear_native_agent_cache()
+    monkeypatch.setattr(AgentFactory, "get_agent_class", classmethod(broken_codex))
+    try:
+        with pytest.raises(
+            CredentialUnusable, match="credential mapping unavailable for agent codex"
+        ) as excinfo:
+            await select_credentials_for_job(
+                session,
+                user_id=users["contributor"],
+                agents=["codex"],
+            )
+    finally:
+        clear_native_agent_cache()
+
+    assert "detail must not reach" not in str(excinfo.value)
+
+
+async def test_pinned_fallback_keeps_job_credential_selection_working_without_harbor(
+    client: httpx.AsyncClient,
+    session: AsyncSession,
+    users: dict[str, str],
+    monkeypatch,
+) -> None:
+    from ge_api.adapters.harbor_roster import clear_native_agent_cache
+
+    credential_id = await _register(
+        client,
+        users,
+        provider="openai",
+        kind="oauth_subscription",
+        label="codex subscription",
+        secret=json.dumps(
+            {
+                "tokens": {
+                    "access_token": "eyJhbGciOiJSUzI1NiJ9.payload.signature",
+                    "refresh_token": "rt_" + "Nz8Qr4w" * 6,
+                }
+            }
+        ),
+    )
+    original_import = builtins.__import__
+
+    def no_harbor(name, globals=None, locals=None, fromlist=(), level=0):
+        if name == "harbor" or name.startswith("harbor."):
+            raise ImportError("Harbor Python package absent")
+        return original_import(name, globals, locals, fromlist, level)
+
+    clear_native_agent_cache()
+    monkeypatch.setattr(builtins, "__import__", no_harbor)
+    try:
+        selected = await select_credentials_for_job(
+            session,
+            user_id=users["contributor"],
+            agents=["codex"],
+        )
+    finally:
+        clear_native_agent_cache()
+
+    assert str(selected[CredentialRole.AGENT].credential_id) == credential_id

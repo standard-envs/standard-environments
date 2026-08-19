@@ -15,9 +15,60 @@ from ge_core.models.credential import CredentialKind, CredentialProvider
 
 __all__ = [
     "AgentAvailability",
+    "CREDENTIALLESS_NATIVE_AGENTS",
+    "HARBOR_0_21_NATIVE_AGENT_NAMES",
     "ModelCatalogState",
     "NativeAgentDefinition",
 ]
+
+
+# Harbor 0.21 is exactly pinned by the workspace lock.  This ordered fallback
+# is the API-only process's last-resort contract when Harbor is not installed:
+# it keeps startup and validation deterministic without pretending an optional
+# import succeeded.  The lazy adapter still retries discovery on every request
+# until it can confirm these names from AgentFactory itself.
+HARBOR_0_21_NATIVE_AGENT_NAMES = (
+    "oracle",
+    "nop",
+    "acp",
+    "terminus-2",
+    "claude-code",
+    "copilot-cli",
+    "aider",
+    "cline-cli",
+    "codex",
+    "cortex-code",
+    "cursor-cli",
+    "gemini-cli",
+    "antigravity-cli",
+    "antigravity-sdk",
+    "rovodev-cli",
+    "goose",
+    "grok-build",
+    "hermes",
+    "kimi-code",
+    "kimi-cli",
+    "langgraph",
+    "deerflow",
+    "mini-swe-agent",
+    "nemo-agent",
+    "swe-agent",
+    "opencode",
+    "mimo",
+    "openclaw",
+    "openhands",
+    "openhands-sdk",
+    "pi",
+    "qwen-coder",
+    "devin",
+    "trae-agent",
+    "computer-1",
+    "eve",
+    "dspy-rlm",
+    "vibe",
+)
+
+CREDENTIALLESS_NATIVE_AGENTS = frozenset({"nop", "oracle"})
 
 
 class AgentAvailability(StrEnum):
@@ -42,3 +93,4 @@ class NativeAgentDefinition:
     model_catalog_state: ModelCatalogState
     model_choices: tuple[str, ...] = ()
     error: str | None = None
+    discovery_fallback: bool = False

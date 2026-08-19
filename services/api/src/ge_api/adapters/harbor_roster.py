@@ -10,10 +10,16 @@ from __future__ import annotations
 import os
 from functools import lru_cache
 
-from ge_core.models.agent_roster import ModelCatalogState, NativeAgentDefinition
+from ge_core.models.agent_roster import (
+    HARBOR_0_21_NATIVE_AGENT_NAMES,
+    ModelCatalogState,
+    NativeAgentDefinition,
+)
 from ge_core.models.credential import CredentialKind, CredentialProvider
 
 __all__ = [
+    "AgentCredentialMappingUnavailable",
+    "clear_native_agent_cache",
     "credential_requirement_for_agent",
     "load_native_agent_definitions",
     "native_agent_definitions",
@@ -25,6 +31,48 @@ _OAUTH_AGENTS: dict[str, CredentialProvider] = {
     "claude-code": CredentialProvider.ANTHROPIC,
     "codex": CredentialProvider.OPENAI,
 }
+
+_PINNED_PROVIDERS: dict[str, CredentialProvider] = {
+    "claude-code": CredentialProvider.ANTHROPIC,
+    "codex": CredentialProvider.OPENAI,
+    "gemini-cli": CredentialProvider.GOOGLE,
+    "qwen-coder": CredentialProvider.OPENAI,
+}
+
+
+class AgentCredentialMappingUnavailable(Exception):
+    """A named agent cannot safely be attributed to a credential provider."""
+
+
+class _DegradedDiscovery(Exception):
+    def __init__(self, definitions: tuple[NativeAgentDefinition, ...]) -> None:
+        self.definitions = definitions
+
+
+def _pinned_fallback_definitions() -> tuple[NativeAgentDefinition, ...]:
+    definitions: list[NativeAgentDefinition] = []
+    for name in HARBOR_0_21_NATIVE_AGENT_NAMES:
+        provider = _PINNED_PROVIDERS.get(name)
+        kinds: tuple[CredentialKind, ...] = ()
+        if provider is not None:
+            declared = [CredentialKind.API_KEY]
+            if _OAUTH_AGENTS.get(name) is provider:
+                declared.insert(0, CredentialKind.OAUTH_SUBSCRIPTION)
+            kinds = tuple(declared)
+        definitions.append(
+            NativeAgentDefinition(
+                name=name,
+                credential_provider=provider,
+                credential_kinds=kinds,
+                model_catalog_state=(
+                    ModelCatalogState.RUNTIME_DEFAULT
+                    if provider is not None
+                    else ModelCatalogState.UNKNOWN
+                ),
+                discovery_fallback=True,
+            )
+        )
+    return tuple(definitions)
 
 
 def _provider(value: object) -> CredentialProvider | None:
@@ -58,23 +106,8 @@ def load_native_agent_definitions() -> tuple[NativeAgentDefinition, ...]:
 def _load_native_agent_definitions() -> tuple[NativeAgentDefinition, ...]:
     try:
         from harbor.agents.factory import AgentFactory
-    except Exception as exc:
-        # AgentName is the pinned package's lighter registry.  It lets an API
-        # request remain useful when AgentFactory's optional imports are broken
-        # without introducing a copied fallback roster in this repository.
-        from harbor.models.agent.name import AgentName
-
-        error = f"{type(exc).__name__} while loading pinned Harbor factory"
-        return tuple(
-            NativeAgentDefinition(
-                name=name,
-                credential_provider=None,
-                credential_kinds=(),
-                model_catalog_state=ModelCatalogState.UNKNOWN,
-                error=error,
-            )
-            for name in AgentName.values()
-        )
+    except Exception:
+        return _pinned_fallback_definitions()
 
     definitions: list[NativeAgentDefinition] = []
     for name in AgentFactory._AGENT_MAP:
@@ -121,8 +154,25 @@ def _load_native_agent_definitions() -> tuple[NativeAgentDefinition, ...]:
 
 
 @lru_cache(maxsize=1)
+def _complete_native_agent_definitions() -> tuple[NativeAgentDefinition, ...]:
+    definitions = load_native_agent_definitions()
+    if any(item.error is not None or item.discovery_fallback for item in definitions):
+        raise _DegradedDiscovery(definitions)
+    return definitions
+
+
 def native_agent_definitions() -> tuple[NativeAgentDefinition, ...]:
-    return load_native_agent_definitions()
+    """Return a confirmed roster, or one uncached degraded discovery result."""
+    try:
+        return _complete_native_agent_definitions()
+    except _DegradedDiscovery as exc:
+        # A transient optional-import failure must not become process-lifetime
+        # policy.  Return the safe row set for this request and retry next time.
+        return exc.definitions
+
+
+def clear_native_agent_cache() -> None:
+    _complete_native_agent_definitions.cache_clear()
 
 
 def credential_requirement_for_agent(
@@ -131,6 +181,10 @@ def credential_requirement_for_agent(
     definition = next(
         (item for item in native_agent_definitions() if item.name == name), None
     )
+    if definition is not None and definition.error is not None:
+        raise AgentCredentialMappingUnavailable(
+            f"credential mapping unavailable for agent {name}"
+        )
     if definition is None or definition.credential_provider is None:
         return None
     return definition.credential_provider, frozenset(definition.credential_kinds)

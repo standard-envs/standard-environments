@@ -30,8 +30,12 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.adapters.harbor_roster import credential_requirement_for_agent
+from ge_api.adapters.harbor_roster import (
+    AgentCredentialMappingUnavailable,
+    credential_requirement_for_agent,
+)
 from ge_api.db.tables import UserCredential
+from ge_core.models.agent_roster import CREDENTIALLESS_NATIVE_AGENTS
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
     CredentialHealth,
@@ -87,7 +91,7 @@ __all__ = [
 #: These two earn the exception because their spend is the *verifier's* -- the
 #: gate's oracle rung invokes the rubric's judge -- and no agent name can
 #: identify whose credential that should be.
-SPENDLESS_AGENTS = frozenset({"nop", "oracle"})
+SPENDLESS_AGENTS = CREDENTIALLESS_NATIVE_AGENTS
 
 
 class CredentialNotFound(Exception):
@@ -247,9 +251,14 @@ async def select_credentials_for_job(
         )
         if not set(agents) <= SPENDLESS_AGENTS:
             for agent in agents:
-                requirement = credential_requirement_for_agent(agent)
+                try:
+                    requirement = credential_requirement_for_agent(agent)
+                except AgentCredentialMappingUnavailable as exc:
+                    raise CredentialUnusable(str(exc)) from exc
                 if requirement is None:
-                    continue
+                    raise CredentialUnusable(
+                        f"credential mapping unavailable for agent {agent}"
+                    )
                 provider, kinds = requirement
                 if explicit.provider is not provider or explicit.kind not in kinds:
                     raise CredentialUnusable(
@@ -270,8 +279,23 @@ async def select_credentials_for_job(
     if not live:
         return selected
 
-    requirements = [credential_requirement_for_agent(agent) for agent in agents]
+    requirements = []
+    for agent in agents:
+        try:
+            requirements.append(credential_requirement_for_agent(agent))
+        except AgentCredentialMappingUnavailable as exc:
+            raise CredentialUnusable(str(exc)) from exc
     mapped = [requirement for requirement in requirements if requirement is not None]
+    unmapped = [
+        agent
+        for agent, requirement in zip(agents, requirements, strict=True)
+        if requirement is None and agent not in SPENDLESS_AGENTS
+    ]
+    if mapped and unmapped:
+        raise CredentialUnusable(
+            "credential mapping unavailable for agents: "
+            + ", ".join(sorted(set(unmapped)))
+        )
     providers = {provider for provider, _ in mapped}
     if len(providers) > 1:
         raise CredentialSelectionAmbiguous(

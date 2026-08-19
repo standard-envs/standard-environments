@@ -15,13 +15,15 @@ route catches an exception; this proves the ceiling produces one.
 
 from __future__ import annotations
 
+import builtins
+import json
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 import sqlalchemy as sa
 
-from ge_api.db.tables import JobSubmission
+from ge_api.db.tables import JobCredential, JobSubmission
 from ge_api.services.bundles import ingest_bundle
 from ge_api.testing import as_user, write_bundle
 from ge_core.adapters.factory import build_services
@@ -97,6 +99,60 @@ async def test_a_submitted_job_is_queued_and_answerable(
     )
     assert read_back.status_code == 200
     assert read_back.json()["job_id"] == body["job_id"]
+
+
+async def test_submission_uses_pinned_credential_mapping_when_harbor_is_absent(
+    client, api_app, session, task, tmp_path, monkeypatch
+) -> None:
+    """An API-only deployment can queue known agents without importing Harbor."""
+    from ge_api.adapters.harbor_roster import clear_native_agent_cache
+
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openai",
+            "kind": "oauth_subscription",
+            "label": "codex subscription",
+            "secret": json.dumps(
+                {
+                    "tokens": {
+                        "access_token": "eyJhbGciOiJSUzI1NiJ9.payload.signature",
+                        "refresh_token": "rt_" + "G7vQm4x" * 6,
+                    }
+                }
+            ),
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 201, created.text
+
+    original_import = builtins.__import__
+
+    def no_harbor(name, globals=None, locals=None, fromlist=(), level=0):
+        if name == "harbor" or name.startswith("harbor."):
+            raise ImportError("Harbor is intentionally absent")
+        return original_import(name, globals, locals, fromlist, level)
+
+    clear_native_agent_cache()
+    monkeypatch.setattr(builtins, "__import__", no_harbor)
+    try:
+        response = await client.post(
+            "/jobs",
+            json={"task_id": str(task.task_id), "agents": ["codex"]},
+            headers=as_user("dev-contributor"),
+        )
+    finally:
+        clear_native_agent_cache()
+
+    assert response.status_code == 202, response.text
+    binding = await session.scalar(
+        sa.select(JobCredential).where(
+            JobCredential.job_id == response.json()["job_id"]
+        )
+    )
+    assert binding is not None
+    assert str(binding.credential_id) == created.json()["credential_id"]
 
 
 async def test_explicit_non_secret_environment_is_preserved(
