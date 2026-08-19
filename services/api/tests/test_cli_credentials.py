@@ -18,10 +18,12 @@ from uuid import uuid4
 import pytest
 import sqlalchemy as sa
 
+import ge_api.cli as api_cli
 from ge_api.cli import (
     CREDENTIAL_ERRORS,
     _enforce_gate_batch_cap,
     _parse_env,
+    _run_gate,
     _run_gate_all,
     _validate_gate_batch,
     build_parser,
@@ -159,6 +161,50 @@ def test_gate_batch_cap_refuses_all_before_enqueue_and_names_safe_limit() -> Non
     with pytest.raises(ValueError, match=r"use --limit 4"):
         _enforce_gate_batch_cap(5, args)
     _enforce_gate_batch_cap(4, args)
+
+
+def test_single_gate_paid_authorization_requires_a_valid_cap() -> None:
+    nop_only = build_parser().parse_args(["gate", "task-id"])
+    assert api_cli._validate_gate_single(nop_only) == (False, 0.0)
+
+    paid = build_parser().parse_args(
+        [
+            "gate",
+            "task-id",
+            "--include-oracle",
+            "--estimated-usd",
+            "0.25",
+            "--max-oracle-usd",
+            "0.25",
+        ]
+    )
+    assert api_cli._validate_gate_single(paid) == (True, 0.25)
+
+    invalid_argv = (
+        ["gate", "task-id", "--max-oracle-usd", "1.00"],
+        ["gate", "task-id", "--include-oracle"],
+        [
+            "gate",
+            "task-id",
+            "--include-oracle",
+            "--estimated-usd",
+            "0",
+            "--max-oracle-usd",
+            "1.00",
+        ],
+        [
+            "gate",
+            "task-id",
+            "--include-oracle",
+            "--estimated-usd",
+            "0.25",
+            "--max-oracle-usd",
+            "0.24",
+        ],
+    )
+    for argv in invalid_argv:
+        with pytest.raises(ValueError):
+            api_cli._validate_gate_single(build_parser().parse_args(argv))
 
 
 async def test_nop_batch_scope_and_selector_propagation(
@@ -422,6 +468,127 @@ async def test_nop_batch_queues_unmeasured_gate_row_and_skips_clean_nop(
             await connection.execute(
                 sa.text("DELETE FROM tasks WHERE task_id = ANY(:tasks)"),
                 {"tasks": [unmeasured, clean_nop]},
+            )
+            await connection.execute(
+                sa.text("DELETE FROM users WHERE user_id = :user"), {"user": user_id}
+            )
+
+
+async def test_single_gate_only_authorizes_oracle_after_bounded_opt_in(
+    engine, database_url, monkeypatch
+) -> None:
+    user_id = f"single-gate-user-{uuid4()}"
+    org = f"single-gate-org-{uuid4()}"
+    nop_only, paid, over_cap, cap_without_opt_in = (uuid4() for _ in range(4))
+    tasks = (nop_only, paid, over_cap, cap_without_opt_in)
+    digests = {
+        task_id: "sha256:" + digit * 64
+        for task_id, digit in zip(tasks, "6789", strict=True)
+    }
+    async with engine.begin() as connection:
+        await connection.execute(
+            sa.text(
+                "INSERT INTO users (user_id, role) VALUES (:user, 'contributor'::role)"
+            ),
+            {"user": user_id},
+        )
+        for index, task_id in enumerate(tasks):
+            await connection.execute(
+                sa.text(
+                    "INSERT INTO tasks (task_id, org, name, version, digest, "
+                    "archive_digest, state, contributor_id, title, domain) "
+                    "VALUES (:task, :org, :name, 1, :digest, :digest, "
+                    "'draft'::review_state, :user, :name, 'test')"
+                ),
+                {
+                    "task": task_id,
+                    "org": org,
+                    "name": f"single-{index}",
+                    "digest": digests[task_id],
+                    "user": user_id,
+                },
+            )
+
+    monkeypatch.setenv("GE_API_DATABASE_URL", database_url)
+    await dispose_engine()
+    try:
+        nop_args = build_parser().parse_args(
+            ["gate", str(nop_only), "--as-user", user_id]
+        )
+        assert await _run_gate(nop_args) == 0
+
+        paid_args = build_parser().parse_args(
+            [
+                "gate",
+                str(paid),
+                "--as-user",
+                user_id,
+                "--include-oracle",
+                "--estimated-usd",
+                "0.25",
+                "--max-oracle-usd",
+                "0.25",
+            ]
+        )
+        assert await _run_gate(paid_args) == 0
+
+        over_cap_args = build_parser().parse_args(
+            [
+                "gate",
+                str(over_cap),
+                "--as-user",
+                user_id,
+                "--include-oracle",
+                "--estimated-usd",
+                "0.25",
+                "--max-oracle-usd",
+                "0.24",
+            ]
+        )
+        assert await _run_gate(over_cap_args) == 2
+
+        invalid_args = build_parser().parse_args(
+            [
+                "gate",
+                str(cap_without_opt_in),
+                "--as-user",
+                user_id,
+                "--max-oracle-usd",
+                "1.00",
+            ]
+        )
+        assert await _run_gate(invalid_args) == 2
+
+        async with engine.connect() as connection:
+            rows = list(
+                (
+                    await connection.execute(
+                        sa.text(
+                            "SELECT r.task_id, r.oracle_authorized, j.estimated_usd "
+                            "FROM validity_gate_runs r "
+                            "JOIN job_submissions j ON j.job_id = r.job_id "
+                            "WHERE j.submitted_by = :user"
+                        ),
+                        {"user": user_id},
+                    )
+                ).tuples()
+            )
+        assert {
+            task_id: (authorized, estimate) for task_id, authorized, estimate in rows
+        } == {
+            nop_only: (False, 0.0),
+            paid: (True, 0.25),
+        }
+    finally:
+        await dispose_engine()
+        async with engine.begin() as connection:
+            await connection.execute(
+                sa.text("DELETE FROM job_submissions WHERE submitted_by = :user"),
+                {"user": user_id},
+            )
+            await connection.execute(
+                sa.text("DELETE FROM tasks WHERE task_id = ANY(:tasks)"),
+                {"tasks": list(tasks)},
             )
             await connection.execute(
                 sa.text("DELETE FROM users WHERE user_id = :user"), {"user": user_id}

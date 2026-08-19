@@ -289,7 +289,7 @@ def build_parser() -> argparse.ArgumentParser:
     gate.add_argument(
         "--include-oracle",
         action="store_true",
-        help="Authorize clean nop rungs in this batch to enqueue the paid oracle rung.",
+        help="Authorize a clean nop rung to enqueue the paid oracle rung.",
     )
     gate.add_argument(
         "--max-oracle-usd",
@@ -302,7 +302,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=0.25,
         help=(
             "Per-task pre-flight estimate (default: 0.25). With a nop-only "
-            "--all batch the stored estimate is zero; with --include-oracle it "
+            "request the stored estimate is zero; with --include-oracle it "
             "must be positive and is multiplied by the candidate count."
         ),
     )
@@ -943,6 +943,24 @@ def _enforce_gate_batch_cap(candidate_count: int, args: argparse.Namespace) -> N
         )
 
 
+def _validate_gate_single(args: argparse.Namespace) -> tuple[bool, float]:
+    """Return the explicit oracle authorization and effective stored estimate."""
+    if not args.include_oracle:
+        if args.max_oracle_usd is not None:
+            raise ValueError("--max-oracle-usd requires --include-oracle")
+        return False, 0.0
+    if (
+        args.max_oracle_usd is None
+        or not math.isfinite(args.max_oracle_usd)
+        or args.max_oracle_usd <= 0
+    ):
+        raise ValueError("--include-oracle requires a positive --max-oracle-usd")
+    if not math.isfinite(args.estimated_usd) or args.estimated_usd <= 0:
+        raise ValueError("--include-oracle requires a positive --estimated-usd")
+    _enforce_gate_batch_cap(1, args)
+    return True, args.estimated_usd
+
+
 def _nop_complete(gate: ValidityGateResult | None) -> bool:
     return bool(
         gate is not None
@@ -1093,6 +1111,11 @@ async def _run_gate(args: argparse.Namespace) -> int:
     if not args.task_id:
         print("error: give a task_id, or --all", file=sys.stderr)
         return 2
+    try:
+        oracle_authorized, estimated_usd = _validate_gate_single(args)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     settings = get_settings()
     async with session_scope() as session:
         principal = await _ensure_user(session, args.as_user)
@@ -1113,13 +1136,14 @@ async def _run_gate(args: argparse.Namespace) -> int:
                 meter=build_cost_meter(settings),
                 bundle_root=settings.bundle_root,
                 submitted_by=principal.user_id,
-                estimated_usd=args.estimated_usd,
+                estimated_usd=estimated_usd,
                 environment=settings.runner.environment.value,
                 credential_id=UUID(args.credential_id) if args.credential_id else None,
                 judge_credential_id=(
                     UUID(args.judge_credential_id) if args.judge_credential_id else None
                 ),
                 env=_parse_env(args.env),
+                oracle_authorized=oracle_authorized,
             )
             job = enqueue.job
         except (ValueError, GateRunRefused, SpendRefused, *CREDENTIAL_ERRORS) as exc:
@@ -1142,7 +1166,7 @@ async def _run_gate(args: argparse.Namespace) -> int:
     print(f"credentials       {bound or 'none (platform-metered)'}")
     selectors = safe_job_env_selectors({row.name: row.value for row in job.env})
     print(f"selectors         {selectors or 'none'}")
-    print(f"estimated         ${args.estimated_usd:.2f}")
+    print(f"estimated         ${estimated_usd:.2f}")
     print("\nrun a worker to execute it: uv run python -m ge_worker.main")
     return 0
 
