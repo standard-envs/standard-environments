@@ -69,13 +69,7 @@ async function jobRequest(path: string, init: RequestInit): Promise<PlatformJob>
   const response = await fetch(`${API_BASE_URL}${path}`, init);
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
-    const detail =
-      payload &&
-      typeof payload === "object" &&
-      "detail" in payload &&
-      typeof payload.detail === "string"
-        ? payload.detail
-        : `Job request failed with HTTP ${response.status}`;
+    const detail = jobErrorDetail(payload, response.status);
     throw new Error(detail);
   }
   const wire = jobWireSchema.parse(payload);
@@ -87,6 +81,22 @@ async function jobRequest(path: string, init: RequestInit): Promise<PlatformJob>
     trialIds: wire.trial_ids,
     ...(wire.last_error ? { lastError: wire.last_error } : {}),
   };
+}
+
+function jobErrorDetail(payload: unknown, status: number): string {
+  if (!payload || typeof payload !== "object" || !("detail" in payload)) {
+    return `Job request failed with HTTP ${status}`;
+  }
+  const { detail } = payload;
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail)) {
+    const messages = detail.flatMap((entry) => {
+      if (!entry || typeof entry !== "object" || !("msg" in entry)) return [];
+      return typeof entry.msg === "string" ? [entry.msg] : [];
+    });
+    if (messages.length > 0) return messages.join("; ");
+  }
+  return `Job request failed with HTTP ${status}`;
 }
 
 /** Launch one task/agent pair through the durable platform job seam. */

@@ -384,6 +384,10 @@ describe("fetchTranscript / fetchGrade", () => {
 });
 
 describe("platform jobs", () => {
+  it("uses the API task UUID for fixture-backed workbench routes", () => {
+    expect(z.string().uuid().safeParse(fixtures.TASK_ID).success).toBe(true);
+  });
+
   it("starts a real run with POST /jobs and the selected agent", async () => {
     const fetch = vi.fn().mockResolvedValue(
       new Response(
@@ -503,6 +507,34 @@ describe("platform jobs", () => {
         devUserId: "dev-contributor",
       }),
     ).rejects.toThrow("estimated $1.50 exceeds the remaining $0.40");
+  });
+
+  it("surfaces FastAPI validation details instead of hiding the cause", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            detail: [
+              {
+                type: "uuid_parsing",
+                loc: ["body", "task_id"],
+                msg: "Input should be a valid UUID",
+              },
+            ],
+          }),
+          { status: 422, headers: { "content-type": "application/json" } },
+        ),
+      ),
+    );
+
+    await expect(
+      client.startRun({
+        taskId: "not-a-uuid",
+        agent: "claude-code",
+        devUserId: "dev-contributor",
+      }),
+    ).rejects.toThrow("Input should be a valid UUID");
   });
 });
 

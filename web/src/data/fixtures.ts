@@ -106,7 +106,10 @@ export const credentials: readonly Credential[] = [
   },
 ];
 
-export const TASK_ID = "tsk_q3_ledger_reconcile";
+// Task ids are UUIDs on the API contract. The fixture-backed read seam stays
+// local for now, but its route identifier must be launchable by the real job
+// client rather than a UI-only slug that FastAPI rejects with 422.
+export const TASK_ID = "a3f9c1d8-4be2-477c-9a1c-3d5e7f9a1b3c";
 export const TRIAL_ID = "trl_8f2a41";
 
 export const task: Task = {

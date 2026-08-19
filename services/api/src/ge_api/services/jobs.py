@@ -52,7 +52,7 @@ from ge_api.services.gate import (
 from ge_api.services.job_env import JobEnvRefused, build_job_env
 from ge_core.models.credential import CredentialRole
 from ge_core.ports.meter import CostMeter, enforce_ceiling
-from ge_core.ports.runner import JobRunner, RunHandle, RunStatus
+from ge_core.ports.runner import JobRunner, RunHandle, RunStatus, RuntimeState
 from ge_core.ports.storage import ObjectStorage
 
 logger = logging.getLogger(__name__)
@@ -114,6 +114,26 @@ async def request_job_cancellation(job: JobSubmission, *, runner: JobRunner) -> 
     if job.status in (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED):
         return
     if job.status is RunStatus.PENDING:
+        runtime_state = await _cancellable_runtime_state(job, runner=runner)
+        if runtime_state is RuntimeState.ACTIVE:
+            raise JobCancellationRefused(
+                "job runtime is still active; wait for the worker to recover it "
+                "before retrying cancellation"
+            )
+        if runtime_state is RuntimeState.UNKNOWN:
+            raise JobCancellationRefused(
+                "job runtime identity cannot be verified; cancellation refused"
+            )
+        discard = getattr(runner, "discard_secrets", None)
+        if discard is not None:
+            try:
+                discard(job.job_id)
+            except Exception as exc:  # noqa: BLE001 -- terminal cleanup fails closed
+                logger.warning("could not discard run secrets for %s", job.job_id)
+                raise JobCancellationRefused(
+                    "job credential cleanup could not be completed; "
+                    "cancellation refused"
+                ) from exc
         job.status = RunStatus.CANCELLED
         job.finished_at = datetime.now(UTC)
         job.lease_token = None
@@ -125,6 +145,17 @@ async def request_job_cancellation(job: JobSubmission, *, runner: JobRunner) -> 
         raise JobCancellationRefused(
             "job is being launched and has no external reference yet; "
             "retry cancellation"
+        )
+
+    runtime_state = await _cancellable_runtime_state(job, runner=runner)
+    if runtime_state is RuntimeState.INACTIVE:
+        raise JobCancellationRefused(
+            "job runtime is no longer active; wait for the worker to record "
+            "its terminal state"
+        )
+    if runtime_state is RuntimeState.UNKNOWN:
+        raise JobCancellationRefused(
+            "job runtime identity cannot be verified; cancellation refused"
         )
 
     cancelled = await runner.cancel(
@@ -140,6 +171,33 @@ async def request_job_cancellation(job: JobSubmission, *, runner: JobRunner) -> 
         raise JobCancellationRefused(
             "runner did not confirm cancellation; the job remains active"
         )
+
+
+async def _cancellable_runtime_state(
+    job: JobSubmission, *, runner: JobRunner
+) -> RuntimeState | None:
+    """Read an adapter's durable runtime proof when it has one.
+
+    Local execution has a kernel-backed start identity, while a future cloud
+    adapter may use an opaque provider handle and implement only ``JobRunner``.
+    Absence therefore delegates to that adapter's ``cancel`` method; a present
+    probe always fails closed when it errors or returns an unknown value.
+    """
+    probe = getattr(runner, "runtime_state", None)
+    if probe is None:
+        return None
+    try:
+        state = await probe(job.job_id)
+    except Exception as exc:  # noqa: BLE001 -- an unprovable runtime is unsafe
+        logger.warning("could not prove runtime state for %s", job.job_id)
+        raise JobCancellationRefused(
+            "job runtime identity cannot be verified; cancellation refused"
+        ) from exc
+    if state not in (RuntimeState.ACTIVE, RuntimeState.INACTIVE, RuntimeState.UNKNOWN):
+        raise JobCancellationRefused(
+            "job runtime identity cannot be verified; cancellation refused"
+        )
+    return state
 
 
 def task_job_config(

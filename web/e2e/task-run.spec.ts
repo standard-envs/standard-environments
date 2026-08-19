@@ -53,7 +53,9 @@ test("open a task, start a run, see the transcript and the grade", async ({ page
 
   // 2. the workbench, before any run
   await page.getByRole("link", { name: new RegExp(TASK) }).click();
-  await expect(page).toHaveURL(/\/tasks\/tsk_q3_ledger_reconcile$/);
+  await expect(page).toHaveURL(
+    /\/tasks\/a3f9c1d8-4be2-477c-9a1c-3d5e7f9a1b3c$/,
+  );
   await expect(page.getByText("No run selected")).toBeVisible();
 
   // The authoring pane is modules, lazily loaded, projected by the host.
@@ -72,7 +74,10 @@ test("open a task, start a run, see the transcript and the grade", async ({ page
   expect(apiRequests).toEqual([
     {
       method: "POST",
-      body: { task_id: "tsk_q3_ledger_reconcile", agents: ["claude-code"] },
+      body: {
+        task_id: "a3f9c1d8-4be2-477c-9a1c-3d5e7f9a1b3c",
+        agents: ["claude-code"],
+      },
       devUser: "dev-contributor",
     },
     { method: "GET", body: null, devUser: "dev-contributor" },

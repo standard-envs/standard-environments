@@ -33,7 +33,7 @@ from ge_core.adapters.noop_meter import NoopCostMeter
 from ge_core.config import MeterSettings, Settings
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
-from ge_core.ports.runner import RunHandle, RunStatus
+from ge_core.ports.runner import RunHandle, RunStatus, RuntimeState
 
 CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
 _PRIVATE_KEY_BODY = "g" * 40
@@ -178,6 +178,9 @@ async def test_cancel_stops_a_running_job(
                 update={"status": RunStatus.CANCELLED, "finished_at": datetime.now(UTC)}
             )
 
+        async def runtime_state(self, job_id) -> RuntimeState:
+            return RuntimeState.ACTIVE
+
         def discard_secrets(self, job_id) -> None:
             self.discarded.append(job_id)
 
@@ -229,8 +232,17 @@ async def test_cancel_removes_a_pending_job_before_any_runner_call(
     client, api_app, session, users, task, tmp_path
 ) -> None:
     class RefusingRunner:
+        def __init__(self) -> None:
+            self.discarded: list[object] = []
+
         async def cancel(self, handle: RunHandle) -> RunHandle:
             pytest.fail(f"pending job unexpectedly reached runner: {handle.job_id}")
+
+        async def runtime_state(self, job_id) -> RuntimeState:
+            return RuntimeState.INACTIVE
+
+        def discard_secrets(self, job_id) -> None:
+            self.discarded.append(job_id)
 
     _with_meter(api_app, tmp_path, max_job_usd=None)
     created = await client.post(
@@ -238,7 +250,8 @@ async def test_cancel_removes_a_pending_job_before_any_runner_call(
         json={"task_id": str(task.task_id), "agents": ["nop"]},
         headers=as_user("dev-contributor"),
     )
-    api_app.state.services = replace(api_app.state.services, runner=RefusingRunner())
+    runner = RefusingRunner()
+    api_app.state.services = replace(api_app.state.services, runner=runner)
 
     cancelled = await client.post(
         f"/jobs/{created.json()['job_id']}/cancel",
@@ -251,6 +264,80 @@ async def test_cancel_removes_a_pending_job_before_any_runner_call(
     assert job is not None
     await session.refresh(job)
     assert job.status is RunStatus.CANCELLED
+    assert runner.discarded == [job.job_id]
+
+
+async def test_cancel_refuses_a_pending_job_with_an_unproven_runtime(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    class ActiveRunner:
+        def __init__(self) -> None:
+            self.discarded: list[object] = []
+
+        async def runtime_state(self, job_id) -> RuntimeState:
+            return RuntimeState.ACTIVE
+
+        def discard_secrets(self, job_id) -> None:
+            self.discarded.append(job_id)
+
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    created = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"]},
+        headers=as_user("dev-contributor"),
+    )
+    runner = ActiveRunner()
+    api_app.state.services = replace(api_app.state.services, runner=runner)
+
+    response = await client.post(
+        f"/jobs/{created.json()['job_id']}/cancel",
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert "runtime is still active" in response.json()["detail"]
+    job = await session.get(JobSubmission, created.json()["job_id"])
+    assert job is not None
+    assert job.status is RunStatus.PENDING
+    assert runner.discarded == []
+
+
+async def test_cancel_refuses_a_running_job_after_its_runtime_has_stopped(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    class InactiveRunner:
+        def __init__(self) -> None:
+            self.cancelled: list[RunHandle] = []
+
+        async def runtime_state(self, job_id) -> RuntimeState:
+            return RuntimeState.INACTIVE
+
+        async def cancel(self, handle: RunHandle) -> RunHandle:
+            self.cancelled.append(handle)
+            return handle.model_copy(update={"status": RunStatus.CANCELLED})
+
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    created = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"]},
+        headers=as_user("dev-contributor"),
+    )
+    job = await session.get(JobSubmission, created.json()["job_id"])
+    assert job is not None
+    job.status = RunStatus.RUNNING
+    job.external_ref = "stale-pid"
+    await session.flush()
+    runner = InactiveRunner()
+    api_app.state.services = replace(api_app.state.services, runner=runner)
+
+    response = await client.post(
+        f"/jobs/{job.job_id}/cancel", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 409, response.text
+    assert "runtime is no longer active" in response.json()["detail"]
+    assert runner.cancelled == []
+    assert job.status is RunStatus.RUNNING
 
 
 async def test_cancel_hides_someone_elses_job(
