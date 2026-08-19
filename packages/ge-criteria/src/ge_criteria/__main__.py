@@ -31,6 +31,7 @@ def main() -> None:
     parser = _SafeArgumentParser(
         prog="ge-rewardkit",
         description="Run Rewardkit with dimension-level judge failure isolation.",
+        allow_abbrev=False,
     )
     parser.add_argument("tests_dir")
     parser.add_argument("--workspace", default="/app")

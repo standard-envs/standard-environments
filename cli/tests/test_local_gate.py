@@ -755,3 +755,24 @@ def test_doctor_says_so_when_the_pin_itself_cannot_be_read(monkeypatch):
     finding = main_module._check_harbor_version()
     assert finding.ok is False
     assert "cannot read the pin" in finding.detail
+
+
+def test_doctor_fails_when_a_present_tool_cannot_run(monkeypatch):
+    monkeypatch.setattr(
+        main_module,
+        "_check_harbor_version",
+        lambda: main_module.Finding("harbor", True, "0.21.0"),
+    )
+    monkeypatch.setattr(main_module.shutil, "which", lambda tool: f"/tools/{tool}")
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *_args, **_kwargs: subprocess.CompletedProcess(
+            args=[], returncode=1, stdout="", stderr="broken import"
+        ),
+    )
+
+    result = runner.invoke(app, ["doctor"])
+
+    assert result.exit_code == 1
+    assert "broken import" in result.output

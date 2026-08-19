@@ -60,6 +60,21 @@ def test_grade_rejects_a_non_directory(tmp_path):
     assert result.exit_code == 2
 
 
+def test_run_rejects_yes_with_actionable_message_not_traceback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def should_not_launch(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("Harbor must not launch through the generic --yes path")
+
+    monkeypatch.setattr(_harbor, "harbor", should_not_launch)
+
+    result = runner.invoke(app, ["run", "--task", str(tmp_path), "--yes"])
+
+    assert result.exit_code == 2
+    assert "sanitized validity-gate launcher" in result.output
+    assert "Traceback" not in result.output
+
+
 def test_grade_uses_resilient_runner_and_preserves_judge_error_sidecar(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):

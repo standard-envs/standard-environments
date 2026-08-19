@@ -56,7 +56,9 @@ def test_legacy_judge_env_value_argument_is_rejected_without_echo(
         cli.main()
 
     assert exc.value.code == 2
-    assert secret not in capsys.readouterr().err
+    error = capsys.readouterr().err
+    assert "--judge-env was removed" in error
+    assert secret not in error
 
 
 def test_deletion_only_force_variable_cannot_be_set_from_channel(

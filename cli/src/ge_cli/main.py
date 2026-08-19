@@ -389,8 +389,8 @@ def run(
 ) -> None:
     """Run a task: `harbor run` plus our `runs/` sidecar output.
 
-    Any unrecognised flags are forwarded to `harbor run` untouched, so the full
-    harbor surface stays reachable without `ge` having to mirror it.
+    Unrecognised flags are forwarded to `harbor run` except for Harbor's
+    environment-consent flag, which must stay coupled to a sanitized launcher.
     """
     args = [
         "run",
@@ -405,6 +405,14 @@ def run(
     ]
     if model:
         args += ["--model", model]
+    if "--yes" in ctx.args:
+        typer.secho(
+            "error: --yes is reserved for the sanitized validity-gate launcher; "
+            "run Harbor directly when interactive host-environment consent is needed.",
+            fg=typer.colors.RED,
+            err=True,
+        )
+        raise typer.Exit(code=2)
     args += ctx.args  # passthrough
 
     result = _harbor.harbor(*args)
@@ -590,7 +598,7 @@ def doctor() -> None:
             if out.stdout or out.stderr
             else path
         )
-        rows.append(Finding(tool, True, detail))
+        rows.append(Finding(tool, out.returncode == 0, detail))
 
     if not _report("Tools", rows):
         raise typer.Exit(code=1)

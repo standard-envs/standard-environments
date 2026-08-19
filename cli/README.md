@@ -19,8 +19,10 @@ stock `harbor run`.
 | `ge criteria list` | Every criterion a rubric can call, built-in and ge-criteria | — |
 | `ge doctor` | Report which external tools are installed | — |
 
-`ge run` forwards unrecognised flags straight to `harbor run`, so the full
-harbor surface stays reachable without `ge` mirroring it.
+`ge run` forwards unrecognised flags straight to `harbor run` except `--yes`.
+That flag grants task-controlled host-environment access, so use Harbor directly
+when interactive consent is intended; only the validity gate may auto-confirm
+through its sanitized launcher.
 
 ## The validity gate
 
