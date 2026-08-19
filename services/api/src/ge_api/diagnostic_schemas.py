@@ -8,6 +8,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from ge_api.gate_diagnostics import GateSchemaDiagnostic
 from ge_core.models.diagnostics import (
     FailureAttributionBucket,
     HintCurveShape,
@@ -154,7 +155,6 @@ class GateHistoryRungRead(BaseModel):
     reward: FiniteFloat | None
     exceptions: int
     gate_error: GateError | None
-    gate_error_detail: str | None
     trial_ids: list[UUID]
 
 
@@ -165,9 +165,8 @@ class GateHistoryEntryRead(BaseModel):
     canary_present: bool
     schema_valid: bool
     quality_check_passed: bool
-    quality_check_notes: str | None
+    schema_diagnostics: list[GateSchemaDiagnostic]
     gate_error: GateError | None
-    gate_error_detail: str | None
     rungs: list[GateHistoryRungRead]
 
 

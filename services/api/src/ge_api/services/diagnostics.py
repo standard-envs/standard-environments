@@ -54,6 +54,7 @@ from ge_api.diagnostic_schemas import (
     TaskDiagnosticsRead,
     TrialScoreRead,
 )
+from ge_api.gate_diagnostics import schema_diagnostics_from_notes
 
 
 async def get_or_create_model(
@@ -398,7 +399,6 @@ async def _gate_history(session: AsyncSession, digest: str):
                     reward=rung.reward,
                     exceptions=rung.exceptions,
                     gate_error=rung.gate_error,
-                    gate_error_detail=rung.gate_error_detail,
                     trial_ids=trial_ids,
                 )
             )
@@ -410,9 +410,10 @@ async def _gate_history(session: AsyncSession, digest: str):
                 canary_present=entry.canary_present,
                 schema_valid=entry.schema_valid,
                 quality_check_passed=entry.quality_check_passed,
-                quality_check_notes=entry.quality_check_notes,
+                schema_diagnostics=schema_diagnostics_from_notes(
+                    entry.quality_check_notes or ""
+                ),
                 gate_error=entry.gate_error,
-                gate_error_detail=entry.gate_error_detail,
                 rungs=rung_reads,
             )
         )

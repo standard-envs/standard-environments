@@ -1243,17 +1243,6 @@
               }
             ]
           },
-          "gate_error_detail": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Gate Error Detail"
-          },
           "history_id": {
             "format": "uuid",
             "title": "History Id",
@@ -1261,17 +1250,6 @@
           },
           "outcome": {
             "$ref": "#/components/schemas/GateOutcome"
-          },
-          "quality_check_notes": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Quality Check Notes"
           },
           "quality_check_passed": {
             "title": "Quality Check Passed",
@@ -1282,6 +1260,13 @@
               "$ref": "#/components/schemas/GateHistoryRungRead"
             },
             "title": "Rungs",
+            "type": "array"
+          },
+          "schema_diagnostics": {
+            "items": {
+              "$ref": "#/components/schemas/GateSchemaDiagnostic"
+            },
+            "title": "Schema Diagnostics",
             "type": "array"
           },
           "schema_valid": {
@@ -1296,9 +1281,8 @@
           "canary_present",
           "schema_valid",
           "quality_check_passed",
-          "quality_check_notes",
+          "schema_diagnostics",
           "gate_error",
-          "gate_error_detail",
           "rungs"
         ],
         "title": "GateHistoryEntryRead",
@@ -1319,17 +1303,6 @@
                 "type": "null"
               }
             ]
-          },
-          "gate_error_detail": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Gate Error Detail"
           },
           "history_rung_id": {
             "format": "uuid",
@@ -1371,7 +1344,6 @@
           "reward",
           "exceptions",
           "gate_error",
-          "gate_error_detail",
           "trial_ids"
         ],
         "title": "GateHistoryRungRead",

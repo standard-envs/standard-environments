@@ -220,6 +220,66 @@ async def test_not_measured_is_distinguishable_from_zero(
     assert body["hint_curve"]["runs"][0]["points"][0]["aggregate_score"] == 0.0
 
 
+async def test_gate_history_exposes_only_categorical_diagnostics(
+    session, users, client, api_app
+) -> None:
+    task = await _task(session, name="safe-gate-history", digest="sha256:" + "91" * 32)
+    job = await _gate_job(session, task, GateRung.NOP)
+    secret = "sk-private-diagnostic-value"
+    history = GateHistory(
+        digest=task.digest,
+        task_id=task.task_id,
+        checked_at=datetime.now(UTC),
+        outcome=GateOutcome.VOID,
+        canary_present=True,
+        schema_valid=True,
+        quality_check_passed=True,
+        quality_check_notes=(
+            f"missing required file: instruction.md; /private/{secret}/reference.txt"
+        ),
+        gate_error=GateError.VERIFIER_FAILED,
+        gate_error_detail=f"provider failure exposed {secret}",
+        n_rungs=1,
+    )
+    session.add(history)
+    await session.flush()
+    session.add(
+        GateHistoryRung(
+            history_id=history.history_id,
+            rung=GateRung.NOP,
+            job_id=job.job_id,
+            reward=0.0,
+            exceptions=1,
+            gate_error=GateError.VERIFIER_FAILED,
+            gate_error_detail=f"runner failure exposed {secret}",
+            n_trials=0,
+        )
+    )
+    await session.flush()
+
+    response = await client.get(
+        f"/tasks/{task.task_id}/diagnostics", headers=as_user("dev-contributor")
+    )
+    assert response.status_code == 200
+    body = response.json()
+    entry = body["gate_history"]["entries"][0]
+    assert entry["schema_diagnostics"] == ["missing_instruction"]
+    assert entry["gate_error"] == "verifier_failed"
+    assert entry["rungs"][0]["gate_error"] == "verifier_failed"
+    assert secret not in repr(body)
+    assert {"gate_error_detail", "quality_check_notes"}.isdisjoint(entry)
+    assert "gate_error_detail" not in entry["rungs"][0]
+
+    schemas = api_app.openapi()["components"]["schemas"]
+    entry_properties = schemas["GateHistoryEntryRead"]["properties"]
+    rung_properties = schemas["GateHistoryRungRead"]["properties"]
+    assert {"gate_error_detail", "quality_check_notes"}.isdisjoint(entry_properties)
+    assert "gate_error_detail" not in rung_properties
+    assert entry_properties["schema_diagnostics"]["items"] == {
+        "$ref": "#/components/schemas/GateSchemaDiagnostic"
+    }
+
+
 async def test_diagnostics_join_by_digest_not_name(session, users, client) -> None:
     first = await _task(session, name="versioned", digest="sha256:" + "b" * 64)
     second = Task(
