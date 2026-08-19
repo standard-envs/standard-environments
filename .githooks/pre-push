@@ -1,0 +1,90 @@
+#!/bin/sh
+set -eu
+
+repo_root=$(git rev-parse --show-toplevel)
+cd "$repo_root"
+
+# The native migration suite owns its database for the duration of the gate.
+# Serialize hooks across worktrees from this clone so two pushes cannot race
+# destructive upgrade/downgrade tests against the same default database. Keep
+# the lock inside the clone-owned git directory, not shared /tmp. Prefer a
+# kernel-released flock; BSD/macOS shlock provides stale-PID recovery.
+git_common_dir=$(git rev-parse --path-format=absolute --git-common-dir)
+lock_file="$git_common_dir/ge-prepush.lock"
+lock_backend=
+gate_pid=
+gate_start=
+lock_owner_tmp=
+if command -v flock >/dev/null 2>&1; then
+  exec 9>"$lock_file"
+  if ! flock -n 9; then
+    echo "pre-push: another full verification gate is already running for this clone" >&2
+    echo "pre-push: lock: $lock_file" >&2
+    exit 1
+  fi
+  lock_backend=flock
+elif command -v shlock >/dev/null 2>&1; then
+  if ! shlock -p "$$" -f "$lock_file"; then
+    echo "pre-push: another full verification gate is already running for this clone" >&2
+    echo "pre-push: lock: $lock_file" >&2
+    exit 1
+  fi
+  lock_backend=shlock
+else
+  echo "pre-push: install flock (Linux) or shlock (BSD/macOS) to serialize the full gate" >&2
+  exit 1
+fi
+cleanup() {
+  # flock is released by the kernel and its stable inode must remain in place.
+  # The shlock file follows the gate child. Do not remove it if the hook shell
+  # exits while that child is still running; a later hook must still be blocked.
+  if [ "$lock_backend" = shlock ]; then
+    if [ -z "$gate_pid" ] || ! kill -0 "$gate_pid" 2>/dev/null; then
+      rm -f "$lock_file"
+    fi
+    [ -z "$gate_start" ] || rm -f "$gate_start"
+    [ -z "$lock_owner_tmp" ] || rm -f "$lock_owner_tmp"
+  fi
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "pre-push: python3 is required to reserve an isolated Playwright port" >&2
+  exit 1
+fi
+
+# Parallel worktrees must not silently reuse another branch's Next server.
+# Reserve an available loopback port for this invocation and require
+# Playwright to launch the checkout under test.
+if [ -z "${PLAYWRIGHT_PORT:-}" ]; then
+  PLAYWRIGHT_PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')
+  export PLAYWRIGHT_PORT
+fi
+export PLAYWRIGHT_REUSE_EXISTING_SERVER=0
+
+echo "pre-push: running the full local verification gate (make contracts check; browser port $PLAYWRIGHT_PORT)"
+if [ "$lock_backend" = shlock ]; then
+  # Hand ownership to the process that actually runs the gate. The child waits
+  # until its PID is atomically published, so killing this shell can never make
+  # a still-running database gate appear stale to the next push.
+  gate_start="${lock_file}.start.$$"
+  lock_owner_tmp="${lock_file}.owner.$$"
+  parent_pid=$$
+  (
+    while [ ! -e "$gate_start" ]; do
+      kill -0 "$parent_pid" 2>/dev/null || exit 0
+      sleep 0.05
+    done
+    exec make contracts check
+  ) &
+  gate_pid=$!
+  (umask 077 && printf '%s\n' "$gate_pid" >"$lock_owner_tmp")
+  mv -f "$lock_owner_tmp" "$lock_file"
+  (umask 077 && : >"$gate_start")
+  wait "$gate_pid"
+else
+  make contracts check
+fi

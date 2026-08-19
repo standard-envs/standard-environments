@@ -1,8 +1,33 @@
-# One entry point. The loop and CI both call `make check`; if it is green the
-# round is shippable, and if it is not the round does not land.
-.PHONY: check test test-py test-web test-e2e test-docker lint lint-py type-py lint-web fmt
+# One full gate, run locally by the pre-push hook. CI intentionally runs only
+# `contracts lint`: fast checks from a clean Linux checkout that complement,
+# rather than duplicate, the native-Postgres/unit/browser gate.
+.PHONY: check contracts install-hooks test test-py test-web test-e2e test-docker lint lint-py type-py lint-web fmt
 
 check: lint test
+
+contracts:
+	uv lock --check
+	uv run python services/api/scripts/export_openapi.py --check
+	@heads="$$(cd services/api && uv run alembic heads)" || { \
+		status=$$?; \
+		echo "alembic heads failed (exit $$status)" >&2; \
+		exit $$status; \
+	}; \
+		count="$$(printf '%s\n' "$$heads" | awk 'NF { count++ } END { print count + 0 }')"; \
+		test "$$count" = "1" || { \
+			echo "expected exactly one Alembic head, found $$count" >&2; \
+			printf '%s\n' "$$heads" >&2; \
+			exit 1; \
+		}
+
+install-hooks:
+	@existing="$$(git config --get core.hooksPath || true)"; \
+		test -z "$$existing" -o "$$existing" = ".githooks" || { \
+			echo "refusing to replace existing core.hooksPath=$$existing" >&2; \
+			exit 1; \
+		}
+	git config core.hooksPath .githooks
+	@echo "installed .githooks/pre-push (runs make contracts check before every push)"
 
 test: test-py test-web test-e2e
 

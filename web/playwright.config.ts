@@ -37,6 +37,7 @@ export default defineConfig({
     command: `pnpm build && pnpm start --port ${PORT}`,
     url: BASE_URL,
     timeout: 240_000,
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer:
+      !process.env.CI && process.env.PLAYWRIGHT_REUSE_EXISTING_SERVER !== "0",
   },
 });
