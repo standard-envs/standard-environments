@@ -597,6 +597,50 @@ def upgrade() -> None:
             "(task_id IS NOT NULL AND task_digest IS NOT NULL)",
         )
 
+    # The two historical calibration tables previously carried only task_id.
+    # Validate the complete version identity before installing the runtime
+    # triggers so an already inconsistent database fails this migration
+    # explicitly instead of making the diagnostics endpoint fail later.
+    op.execute(
+        """
+        DO $$
+        BEGIN
+            IF EXISTS (
+                SELECT 1 FROM calibration_points AS point
+                LEFT JOIN tasks AS task
+                  ON task.task_id = point.task_id
+                 AND task.digest = point.task_digest
+                LEFT JOIN trials AS trial
+                  ON trial.trial_id = point.trial_id
+                 AND trial.task_id = point.task_id
+                 AND trial.task_digest = point.task_digest
+                LEFT JOIN gt_grades AS grade
+                  ON grade.grade_id = point.gt_grade_id
+                 AND grade.trial_id = point.trial_id
+                 AND grade.criterion_id = point.criterion_id
+                 AND grade.score = point.gt_score
+                WHERE point.task_id IS NOT NULL
+                  AND (task.task_id IS NULL OR trial.trial_id IS NULL
+                       OR grade.grade_id IS NULL)
+            ) THEN
+                RAISE EXCEPTION 'legacy calibration evidence identity mismatch'
+                    USING ERRCODE = 'foreign_key_violation';
+            END IF;
+            IF EXISTS (
+                SELECT 1 FROM calibration_summaries AS summary
+                LEFT JOIN tasks AS task
+                  ON task.task_id = summary.task_id
+                 AND task.digest = summary.task_digest
+                WHERE summary.task_id IS NOT NULL AND task.task_id IS NULL
+            ) THEN
+                RAISE EXCEPTION 'legacy calibration summary identity mismatch'
+                    USING ERRCODE = 'foreign_key_violation';
+            END IF;
+        END;
+        $$;
+        """
+    )
+
     for table, column, referent in (
         ("calibration_points", "trial_id", "trials"),
         ("calibration_points", "gt_grade_id", "gt_grades"),
@@ -833,47 +877,85 @@ def upgrade() -> None:
             FOR EACH ROW EXECUTE FUNCTION diagnostic_run_children_complete();
 
         CREATE FUNCTION preserve_diagnostic_identity() RETURNS trigger AS $$
+        DECLARE referenced boolean;
         BEGIN
             IF TG_TABLE_NAME = 'models' THEN
                 IF (OLD.name, OLD.provider) IS DISTINCT FROM (NEW.name, NEW.provider)
-                   AND EXISTS (
-                       SELECT 1 FROM diagnostic_model_set_members
-                       WHERE model_id = OLD.model_id
-                   ) THEN
-                    RAISE EXCEPTION 'referenced diagnostic model identity is immutable'
-                        USING ERRCODE = 'integrity_constraint_violation';
+                   AND to_regclass('public.diagnostic_model_set_members')
+                       IS NOT NULL THEN
+                    EXECUTE 'SELECT EXISTS (
+                        SELECT 1 FROM diagnostic_model_set_members
+                        WHERE model_id = $1)'
+                        INTO referenced USING OLD.model_id;
+                    IF referenced THEN
+                        RAISE EXCEPTION
+                            'referenced diagnostic model identity is immutable'
+                            USING ERRCODE = 'integrity_constraint_violation';
+                    END IF;
                 END IF;
             ELSIF TG_TABLE_NAME = 'trials' THEN
-                IF (OLD.task_id, OLD.task_digest, OLD.model_id,
-                    OLD.agent_name, OLD.job_id)
+                referenced := false;
+                IF (OLD.task_digest, OLD.model_id, OLD.agent_name)
                    IS DISTINCT FROM
-                   (NEW.task_id, NEW.task_digest, NEW.model_id,
-                    NEW.agent_name, NEW.job_id)
-                   AND (
-                       EXISTS (SELECT 1 FROM hint_curve_point_evidence
-                               WHERE trial_id = OLD.trial_id)
-                       OR EXISTS (SELECT 1 FROM failure_attributions
-                                  WHERE trial_id = OLD.trial_id)
-                       OR EXISTS (SELECT 1 FROM discrimination_evidence
-                                  WHERE trial_id = OLD.trial_id)
-                       OR EXISTS (SELECT 1 FROM gate_history_trials
-                                  WHERE trial_id = OLD.trial_id)
-                       OR EXISTS (SELECT 1 FROM calibration_points
-                                  WHERE trial_id = OLD.trial_id)
-                   ) THEN
-                    RAISE EXCEPTION 'diagnostic evidence trial identity is immutable'
+                   (NEW.task_digest, NEW.model_id, NEW.agent_name)
+                   AND to_regclass('public.hint_curve_point_evidence')
+                       IS NOT NULL THEN
+                    EXECUTE 'SELECT EXISTS (
+                        SELECT 1 FROM hint_curve_point_evidence
+                        WHERE trial_id = $1)'
+                        INTO referenced USING OLD.trial_id;
+                END IF;
+                IF NOT referenced
+                   AND (OLD.task_digest, OLD.model_id)
+                       IS DISTINCT FROM (NEW.task_digest, NEW.model_id)
+                   AND to_regclass('public.failure_attributions') IS NOT NULL THEN
+                    EXECUTE 'SELECT EXISTS (
+                        SELECT 1 FROM failure_attributions WHERE trial_id = $1)'
+                        INTO referenced USING OLD.trial_id;
+                END IF;
+                IF NOT referenced
+                   AND (OLD.task_digest, OLD.model_id)
+                       IS DISTINCT FROM (NEW.task_digest, NEW.model_id)
+                   AND to_regclass('public.discrimination_evidence') IS NOT NULL THEN
+                    EXECUTE 'SELECT EXISTS (
+                        SELECT 1 FROM discrimination_evidence WHERE trial_id = $1)'
+                        INTO referenced USING OLD.trial_id;
+                END IF;
+                IF NOT referenced
+                   AND (OLD.task_digest, OLD.job_id)
+                       IS DISTINCT FROM (NEW.task_digest, NEW.job_id)
+                   AND to_regclass('public.gate_history_trials') IS NOT NULL THEN
+                    EXECUTE 'SELECT EXISTS (
+                        SELECT 1 FROM gate_history_trials WHERE trial_id = $1)'
+                        INTO referenced USING OLD.trial_id;
+                END IF;
+                IF NOT referenced
+                   AND (OLD.task_id, OLD.task_digest)
+                       IS DISTINCT FROM (NEW.task_id, NEW.task_digest)
+                   AND to_regclass('public.calibration_points') IS NOT NULL THEN
+                    EXECUTE 'SELECT EXISTS (
+                        SELECT 1 FROM calibration_points
+                        WHERE trial_id = $1 AND task_id IS NOT NULL)'
+                        INTO referenced USING OLD.trial_id;
+                END IF;
+                IF referenced THEN
+                    RAISE EXCEPTION
+                        'diagnostic evidence trial identity is immutable'
                         USING ERRCODE = 'integrity_constraint_violation';
                 END IF;
             ELSE
                 IF (OLD.trial_id, OLD.criterion_id, OLD.score)
                    IS DISTINCT FROM
                    (NEW.trial_id, NEW.criterion_id, NEW.score)
-                   AND EXISTS (
-                       SELECT 1 FROM calibration_points
-                       WHERE gt_grade_id = OLD.grade_id
-                   ) THEN
-                    RAISE EXCEPTION 'calibration ground-truth identity is immutable'
-                        USING ERRCODE = 'integrity_constraint_violation';
+                   AND to_regclass('public.calibration_points') IS NOT NULL THEN
+                    EXECUTE 'SELECT EXISTS (
+                        SELECT 1 FROM calibration_points WHERE gt_grade_id = $1)'
+                        INTO referenced USING OLD.grade_id;
+                    IF referenced THEN
+                        RAISE EXCEPTION
+                            'calibration ground-truth identity is immutable'
+                            USING ERRCODE = 'integrity_constraint_violation';
+                    END IF;
                 END IF;
             END IF;
             RETURN NEW;
@@ -1173,6 +1255,13 @@ def upgrade() -> None:
         BEGIN
             PERFORM 1 FROM trials WHERE trial_id = NEW.trial_id FOR SHARE;
             PERFORM 1 FROM gt_grades WHERE grade_id = NEW.gt_grade_id FOR SHARE;
+            IF NEW.task_id IS NOT NULL AND NOT EXISTS (
+                SELECT 1 FROM tasks
+                WHERE task_id = NEW.task_id AND digest = NEW.task_digest
+            ) THEN
+                RAISE EXCEPTION 'calibration evidence task identity mismatch'
+                    USING ERRCODE = 'foreign_key_violation';
+            END IF;
             IF NOT EXISTS (
                 SELECT 1 FROM trials AS trial
                 JOIN gt_grades AS grade

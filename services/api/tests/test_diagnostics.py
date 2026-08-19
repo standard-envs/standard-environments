@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.exc import DBAPIError, IntegrityError
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables import (
     CalibrationPoint,
@@ -361,6 +363,27 @@ async def test_model_set_can_intern_a_model_before_any_trial(session, users) -> 
         )
         == 1
     )
+
+
+async def test_model_interning_converges_across_concurrent_transactions(
+    engine, users
+) -> None:
+    provider = f"concurrent-{uuid4()}"
+    name = "same-model"
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+
+    async def intern() -> Model:
+        async with factory() as independent, independent.begin():
+            return await get_or_create_model(independent, provider=provider, name=name)
+
+    try:
+        first, second = await asyncio.gather(intern(), intern())
+        assert first.model_id == second.model_id
+    finally:
+        async with factory() as cleanup, cleanup.begin():
+            await cleanup.execute(
+                sa.delete(Model).where(Model.provider == provider, Model.name == name)
+            )
 
 
 async def test_gate_history_parent_and_evidence_are_append_only(session, users) -> None:
@@ -1438,3 +1461,91 @@ async def test_calibration_rejects_cross_task_evidence(session, users) -> None:
     with pytest.raises((IntegrityError, DBAPIError), match="calibration evidence"):
         await session.flush()
     await savepoint.rollback()
+
+
+async def test_unbound_calibration_does_not_block_later_trial_identity_resolution(
+    session, users
+) -> None:
+    task = await _task(
+        session, name="calibration-enrichment", digest="sha256:" + "d6" * 32
+    )
+    trial = Trial(
+        trial_id=uuid4(),
+        trial_name="calibration-enrichment",
+        task_name="acme/calibration-enrichment",
+        agent_name="nop",
+        harbor_payload={},
+    )
+    session.add(trial)
+    await session.flush()
+    grade = GtGrade(
+        trial_id=trial.trial_id,
+        criterion_id="criterion",
+        score=1.0,
+        is_binary=True,
+        grader_id="dev-reviewer",
+    )
+    session.add(grade)
+    await session.flush()
+    session.add(
+        CalibrationPoint(
+            trial_id=trial.trial_id,
+            gt_grade_id=grade.grade_id,
+            criterion_id=grade.criterion_id,
+            judge_score=1.0,
+            gt_score=grade.score,
+        )
+    )
+    await session.flush()
+
+    await session.execute(
+        sa.update(Trial)
+        .where(Trial.trial_id == trial.trial_id)
+        .values(task_id=task.task_id, task_digest=task.digest)
+    )
+    await session.flush()
+
+
+async def test_calibration_read_ignores_a_different_digest_for_the_same_id(
+    session, users
+) -> None:
+    """The reader compares like-for-like identities even for legacy corruption."""
+    requested = await _task(
+        session, name="calibration-requested", digest="sha256:" + "d4" * 32
+    )
+    other = await _task(session, name="calibration-other", digest="sha256:" + "d5" * 32)
+    summary_id = uuid4()
+    await session.execute(
+        sa.text(
+            "ALTER TABLE calibration_summaries DISABLE TRIGGER "
+            "trg_calibration_summaries_exact_task"
+        )
+    )
+    try:
+        await session.execute(
+            sa.text(
+                "INSERT INTO calibration_summaries "
+                "(summary_id, criterion_id, window_start, window_end, n_points, "
+                "task_id, task_digest) VALUES "
+                "(:summary_id, 'legacy', now() - interval '1 day', now(), 0, "
+                ":task_id, :digest)"
+            ),
+            {
+                "summary_id": summary_id,
+                "task_id": requested.task_id,
+                "digest": other.digest,
+            },
+        )
+        result = await read_diagnostics(session, requested)
+        assert result.calibration.status == "not_measured"
+    finally:
+        await session.execute(
+            sa.text("DELETE FROM calibration_summaries WHERE summary_id = :summary_id"),
+            {"summary_id": summary_id},
+        )
+        await session.execute(
+            sa.text(
+                "ALTER TABLE calibration_summaries ENABLE TRIGGER "
+                "trg_calibration_summaries_exact_task"
+            )
+        )

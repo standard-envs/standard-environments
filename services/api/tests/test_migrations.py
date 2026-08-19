@@ -607,6 +607,104 @@ def test_diagnostic_model_identity_serializes_with_member_insertion(
         engine.dispose()
 
 
+def test_plain_harbor_updates_survive_diagnostic_table_removal(
+    migrated_database: str,
+) -> None:
+    """Domain triggers must not make Harbor depend on optional diagnostics."""
+    sync_url = migrated_database.replace("+asyncpg", "+psycopg")
+    engine = sa.create_engine(sync_url)
+    user_id = f"diagnostic-removal-{uuid4()}"
+    task_id, model_id, trial_id, grade_id = uuid4(), uuid4(), uuid4(), uuid4()
+    digest = "sha256:" + "e" * 64
+
+    with engine.connect() as connection:
+        transaction = connection.begin()
+        try:
+            connection.execute(
+                sa.text(
+                    "INSERT INTO users (user_id, role) "
+                    "VALUES (:user_id, 'contributor'::role)"
+                ),
+                {"user_id": user_id},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO tasks "
+                    "(task_id, org, name, version, digest, state, contributor_id, "
+                    "title, domain) VALUES "
+                    "(:task_id, 'plain-harbor', :name, 1, :digest, "
+                    "'draft'::review_state, :user_id, 'plain Harbor', 'test')"
+                ),
+                {
+                    "task_id": task_id,
+                    "name": str(task_id),
+                    "digest": digest,
+                    "user_id": user_id,
+                },
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO models (model_id, name, provider) "
+                    "VALUES (:model_id, 'plain-model', 'before')"
+                ),
+                {"model_id": model_id},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO trials "
+                    "(trial_id, trial_name, task_id, task_name, task_digest, "
+                    "agent_name, model_id, harbor_payload) VALUES "
+                    "(:trial_id, 'plain-trial', :task_id, 'plain-harbor/task', "
+                    ":digest, 'nop', :model_id, '{}'::jsonb)"
+                ),
+                {
+                    "trial_id": trial_id,
+                    "task_id": task_id,
+                    "digest": digest,
+                    "model_id": model_id,
+                },
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO gt_grades "
+                    "(grade_id, trial_id, criterion_id, score, is_binary, grader_id) "
+                    "VALUES (:grade_id, :trial_id, 'plain', 1.0, true, :user_id)"
+                ),
+                {"grade_id": grade_id, "trial_id": trial_id, "user_id": user_id},
+            )
+
+            for table in (
+                "diagnostic_model_set_members",
+                "hint_curve_point_evidence",
+                "failure_attributions",
+                "discrimination_evidence",
+                "gate_history_trials",
+                "calibration_points",
+            ):
+                connection.execute(sa.text(f'DROP TABLE "{table}" CASCADE'))
+
+            connection.execute(
+                sa.text(
+                    "UPDATE models SET provider = 'after' WHERE model_id = :model_id"
+                ),
+                {"model_id": model_id},
+            )
+            connection.execute(
+                sa.text(
+                    "UPDATE trials SET agent_name = 'oracle' WHERE trial_id = :trial_id"
+                ),
+                {"trial_id": trial_id},
+            )
+            connection.execute(
+                sa.text("UPDATE gt_grades SET score = 0.0 WHERE grade_id = :grade_id"),
+                {"grade_id": grade_id},
+            )
+            connection.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
+        finally:
+            transaction.rollback()
+    engine.dispose()
+
+
 async def test_expected_tables_exist(session) -> None:
     """Every table SPEC 7.1 names, present and categorized.
 

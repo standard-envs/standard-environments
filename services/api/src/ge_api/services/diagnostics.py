@@ -64,16 +64,16 @@ async def get_or_create_model(
     statement = (
         insert(Model)
         .values(provider=provider, name=name)
-        .on_conflict_do_nothing(index_elements=[Model.name, Model.provider])
+        # Return the canonical row from the same statement even when another
+        # transaction wins the provider/name race.  The no-op update is the
+        # repository's established model interning pattern and avoids a
+        # conflict followed by a separately timed lookup.
+        .on_conflict_do_update(
+            index_elements=[Model.name, Model.provider], set_={"name": name}
+        )
         .returning(Model.model_id)
     )
     model_id = await session.scalar(statement)
-    if model_id is None:
-        model_id = await session.scalar(
-            sa.select(Model.model_id).where(
-                Model.provider == provider, Model.name == name
-            )
-        )
     assert model_id is not None
     model = await session.get(Model, model_id)
     assert model is not None
@@ -257,7 +257,10 @@ async def _calibration(session: AsyncSession, task_id, digest: str):
     stored_point_count = await session.scalar(
         sa.select(sa.func.count())
         .select_from(CalibrationPoint)
-        .where(CalibrationPoint.task_id == task_id)
+        .where(
+            CalibrationPoint.task_id == task_id,
+            CalibrationPoint.task_digest == digest,
+        )
     )
     if stored_point_count != len(point_rows):
         raise ValueError("calibration evidence identity mismatch")
@@ -275,7 +278,10 @@ async def _calibration(session: AsyncSession, task_id, digest: str):
     stored_summary_count = await session.scalar(
         sa.select(sa.func.count())
         .select_from(CalibrationSummary)
-        .where(CalibrationSummary.task_id == task_id)
+        .where(
+            CalibrationSummary.task_id == task_id,
+            CalibrationSummary.task_digest == digest,
+        )
     )
     if stored_summary_count != len(summaries):
         raise ValueError("calibration summary identity mismatch")
