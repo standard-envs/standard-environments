@@ -270,8 +270,8 @@ async def enqueue_gate_run_idempotent(
 
     Defaults to `nop`, which is the entry point: a caller asking for "a gate
     run" is asking for the ladder, and the ladder starts free. The oracle rung
-    is queued by `record_gate_result` once nop has come back clean, never by a
-    caller reaching past the ladder.
+    is normally queued by `record_gate_result` once nop has come back clean;
+    an explicitly paid batch may also resume a previously completed nop rung.
 
     **The ceiling is checked against the whole ladder, not this rung.** The
     estimate passed here is what the gate costs if it runs to completion, and
@@ -496,10 +496,10 @@ async def record_gate_result(
     which is a passing number attached to a task we just disqualified.
 
     **`checked_at` marks a verdict, not activity.** A clean nop with oracle
-    still queued leaves it NULL, so 009's read model reports `not_run` -- which
-    is true, the gate has not finished -- instead of `oracle_below_one`, which
-    would be a claim about a run that has not happened. That keeps the ladder
-    out of 009's vocabulary entirely rather than adding a seventh outcome to it.
+    queued or deliberately awaiting later authorization leaves it NULL, so
+    009's read model reports `not_run` -- which is true, the gate has not
+    finished -- instead of `oracle_below_one`, a claim about an oracle run that
+    has not happened. The latter state is resumable by a paid batch.
 
     **Which of the five checks this makes live.** Two: `nop_reward` and
     `oracle_reward`, plus the exception counts 009 added. `canary_present` and
@@ -548,7 +548,9 @@ async def record_gate_result(
         values["oracle_exceptions"] = None
 
     gate_error, gate_error_detail = _rung_failure(rungs, ran, run_status, run_error)
-    chain = run.oracle_authorized and _should_climb(run.rung, rungs, gate_error)
+    earned_oracle = _should_climb(run.rung, rungs, gate_error)
+    chain = run.oracle_authorized and earned_oracle
+    resumable = earned_oracle and not run.oracle_authorized
 
     if chain and meter is not None and job is not None:
         try:
@@ -592,7 +594,7 @@ async def record_gate_result(
     # re-recording one job is a no-op rather than a row whose only change is a
     # clock reading -- which is what "idempotent" has to mean for an
     # at-least-once queue. NULL while the ladder is still climbing.
-    values["checked_at"] = None if chain else finished_at
+    values["checked_at"] = None if chain or resumable else finished_at
 
     await session.execute(
         pg_insert(ValidityGateResult)

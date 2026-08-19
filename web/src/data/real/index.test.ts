@@ -5,7 +5,8 @@ import { join } from "node:path";
 import type { GateResult, RealTrialIndexEntry } from "@/contracts";
 
 import gates from "./gates.json";
-import { taskVersionKey } from "./index";
+import verdicts from "./verdicts.json";
+import { listTaskGroups, taskTrialsFor, taskVersionKey, TRIAL_INDEX } from "./index";
 
 const ENTRY: RealTrialIndexEntry = {
   id: "trial-a",
@@ -52,5 +53,48 @@ describe("authoritative gate corpus", () => {
     const extractor = readFileSync(join(process.cwd(), "scripts", "extract-gates.mjs"), "utf8");
     expect(extractor).toContain("ge_api.gate_snapshot");
     expect(extractor).not.toMatch(/\bselect\b|\bfrom\s+trials\b/i);
+  });
+
+  it("ships durable task identity on every real trial and keeps agent pairs together", () => {
+    expect(
+      TRIAL_INDEX.every(
+        (entry) =>
+          "taskChecksum" in entry && entry.taskId !== null && entry.taskDigest !== null,
+      ),
+    ).toBe(true);
+    const groups = listTaskGroups();
+    expect(groups).toHaveLength(7);
+    expect(groups.every((group) => group.trials.length === 2)).toBe(true);
+    expect(
+      groups.every(
+        (group) =>
+          group.validityGate !== null && group.validityGate.digest === group.taskDigest,
+      ),
+    ).toBe(true);
+    expect(
+      Object.values(verdicts).every(
+        (verdict) =>
+          "taskId" in verdict &&
+          "taskDigest" in verdict &&
+          "taskChecksum" in verdict &&
+          verdict.taskId !== null &&
+          verdict.taskDigest !== null,
+      ),
+    ).toBe(true);
+  });
+
+  it("uses durable identity to supply the complete cross-agent task resource", () => {
+    const entry = TRIAL_INDEX[0];
+    const trials = taskTrialsFor(
+      entry.taskName ?? "",
+      entry.taskId,
+      entry.taskDigest,
+    );
+    expect(trials.trials).toHaveLength(2);
+  });
+
+  it("returns no cross-trial resource when durable identity is unavailable", () => {
+    const trials = taskTrialsFor("acme/widget", null, null);
+    expect(trials.trials).toEqual([]);
   });
 });

@@ -54,7 +54,10 @@
         "judge_output": "{\"states_the_2025_cpam_for_as_reported_is\":{\"score\":\"yes\",\"reasoning\":\"The agent’s output states “As reported” CPAM as “$512.00,” matching the required 2025 figure exactly.\"},\"states_the_2025_cpam_for_profitable_acqu\":{\"score\":\"yes\",\"reasoning\":\"The agent’s output states “Profitable acquisition” CPAM as “$113.99,” matching the required figure exactly.\"},\"states_the_2025_cpam_for_industry_normal\":{\"score\":\"yes\",\"reasoning\":\"The agent’s output states “Industry normalized” CPAM as “$81.37,” matching the required figure exactly.\"}}\n"
       }
     },
-    "exceptionType": null
+    "exceptionType": null,
+    "taskChecksum": "940bda67960863a8eb18231626584a19ee686915f1377c18645679efe28589a2",
+    "taskId": "1e561b6d-3eaa-4691-89da-8f0ebad04ef7",
+    "taskDigest": "sha256:a587f487e478ce1457e6129c5071eb4392074d1401badafd049b583796c8276e"
   },
   "world126-efa-04__grecvo9": {
     "trialId": "world126-efa-04__grecvo9",
@@ -93,7 +96,10 @@
         "judge_output": "{\"score\":\"yes\",\"reasoning\":\"The agent’s response states: “EUR 77,977,663.40,” exactly matching the required proceeds amount.\"}\n"
       }
     },
-    "exceptionType": null
+    "exceptionType": null,
+    "taskChecksum": "adb2060c0d68a1f88a76b69a5aec43097cc6d4fb718da03d3af8c953544c139a",
+    "taskId": "27be7fab-93cb-465c-8b0b-7a511899ad7f",
+    "taskDigest": "sha256:d286bb8be1a53b9cf0170e7a82064cdb51a835cdbb1a53f66a4dce0496c2e10b"
   },
   "world131-ib-05__ob2h7mt": {
     "trialId": "world131-ib-05__ob2h7mt",
@@ -177,7 +183,10 @@
         "judge_output": "{\"states_the_country_region_combination_wi\":{\"score\":\"yes\",\"reasoning\":\"The agent’s created slide explicitly identifies “Germany – North” as the Country-Region pair with the lowest average Curtailment_GWh-to-Redispatch_GWh ratio.\"},\"states_the_average_avoided_curtailment_f\":{\"score\":\"yes\",\"reasoning\":\"The slide states the average avoided curtailment for Germany-North as “243,275.56 MWh,” matching the required value and two-decimal precision.\"},\"states_one_of_the_causes_of_curtailment\":{\"score\":\"yes\",\"reasoning\":\"The slide explicitly lists Germany’s curtailment causes as “Thermal Overload,” “Voltage Violations,” and “Congestion”; therefore, the criterion requiring one of these causes is met.\"},\"states_one_of_the_reasons_of_curtailment\":{\"score\":\"yes\",\"reasoning\":\"The slide explicitly states “Redispatch Conflicts” as a reason for curtailment in Germany.\"}}\n"
       }
     },
-    "exceptionType": null
+    "exceptionType": null,
+    "taskChecksum": "19ca06f542b47d4a5fa2b90f78dea3cfcb9b77092e956cdeee31e4b059420036",
+    "taskId": "3086d00b-1bf6-412e-852e-8710775c574e",
+    "taskDigest": "sha256:60d1be5226321e016c83e83737a53c057590dc1495056c70e4e53a181d66931d"
   },
   "world226-rm-07__e78yysq": {
     "trialId": "world226-rm-07__e78yysq",
@@ -261,7 +270,10 @@
         "judge_output": "{\"states_that_irr_is_16_1_for_5_0_premiu\":{\"score\":\"yes\",\"reasoning\":\"The agent’s sensitivity table shows 16.1% at the intersection of the 5.0% entry premium and 16.0x exit multiple.\"},\"states_that_irr_is_10_9_for_15_0_premi\":{\"score\":\"yes\",\"reasoning\":\"The agent’s sensitivity table shows 10.9% at the intersection of the 15.0% entry premium and 16.0x exit multiple.\"},\"states_that_irr_is_18_8_for_5_0_premiu\":{\"score\":\"yes\",\"reasoning\":\"The agent’s sensitivity table shows 18.8% at the intersection of the 5.0% entry premium and 18.0x exit multiple.\"},\"states_that_irr_is_13_5_for_15_0_premi\":{\"score\":\"yes\",\"reasoning\":\"The agent’s sensitivity table shows 13.5% at the intersection of the 15.0% entry premium and 18.0x exit multiple.\"},\"states_that_irr_is_21_3_for_5_0_premiu\":{\"score\":\"yes\",\"reasoning\":\"The agent’s sensitivity table shows 21.3% at the intersection of the 5.0% entry premium and 20.0x exit multiple.\"},\"states_that_irr_is_15_9_for_15_0_premi\":{\"score\":\"yes\",\"reasoning\":\"The agent’s sensitivity table shows 15.9% at the intersection of the 15.0% entry premium and 20.0x exit multiple.\"}}\n"
       }
     },
-    "exceptionType": null
+    "exceptionType": null,
+    "taskChecksum": "1d57bf42ac6e33410b6880593c22f2287ae8b82123564e2d19bb7317ba0b6add",
+    "taskId": "a69850b7-fc18-456c-84c6-6b7798353ec9",
+    "taskDigest": "sha256:f9ccd7cd5b111b3db3427262d02d366482ae0a4d583c84ed8214aacd9ac14013"
   },
   "world226-ta-01__gpey2jn": {
     "trialId": "world226-ta-01__gpey2jn",
@@ -345,7 +357,10 @@
         "judge_output": "{\"states_base_scenario_irr_is_16_22\":{\"score\":\"yes\",\"reasoning\":\"The agent’s scenario output reports the Base IRR as 16.22%.\"},\"states_upside_scenario_irr_is_18_12\":{\"score\":\"yes\",\"reasoning\":\"The agent’s scenario output reports the Upside IRR as 18.12%.\"},\"states_downside_scenario_irr_is_14_18\":{\"score\":\"yes\",\"reasoning\":\"The agent’s scenario output reports the Downside IRR as 14.18%.\"},\"states_the_change_between_the_upside_irr\":{\"score\":\"yes\",\"reasoning\":\"The agent’s output reports Upside accretion versus Base of 1.90%.\"},\"states_the_accretion_dilution_of_the_bas\":{\"score\":\"yes\",\"reasoning\":\"The agent’s output reports Base accretion/dilution as 0.00%.\"},\"states_the_change_between_the_downside_i\":{\"score\":\"yes\",\"reasoning\":\"The agent’s output reports Downside dilution versus Base of -2.04%.\"}}\n"
       }
     },
-    "exceptionType": null
+    "exceptionType": null,
+    "taskChecksum": "b61910454185d62518a7744e21fca38aef8c76ecafdbd4851b0e5827ad73553d",
+    "taskId": "80ba35f8-6f96-4916-82ff-cd3b7907ff6a",
+    "taskDigest": "sha256:1ead6807f1f9e484695dd9ed139098284914e95a426c5301239d34f723c7bbb9"
   },
   "world416-bb-01__tgaazfu": {
     "trialId": "world416-bb-01__tgaazfu",
@@ -402,7 +417,10 @@
         "judge_output": "{\"states_yes_the_supplier_can_invoke_the\":{\"score\":\"yes\",\"reasoning\":\"The agent’s response concludes that the supplier may invoke the force majeure clause under the Master Supply Agreement.\"},\"states_that_the_force_majeure_clause_can\":{\"score\":\"yes\",\"reasoning\":\"The agent states that the clause applies when a governmental tariff on the products increases by more than 25% relative to the Effective Date rate.\"},\"states_that_goods_from_iraq_are_subject\":{\"score\":\"yes\",\"reasoning\":\"The agent states that Iraqi goods are subject to a 35% tariff under President Trump’s July 20, 2025 announcement.\"}}\n"
       }
     },
-    "exceptionType": null
+    "exceptionType": null,
+    "taskChecksum": "acd0aa4c1b7e0f72f00d31f817356c2151a70f13edb473e2f4a1a1a39f073dcb",
+    "taskId": "a51ac3e4-6df0-496a-aace-ab93a1bb5857",
+    "taskDigest": "sha256:0b3f97a31962786ea96144ace915d7787d54e494c8921956faa01202fd152fca"
   },
   "world425-jcf-01__zxxkvoc": {
     "trialId": "world425-jcf-01__zxxkvoc",
@@ -513,7 +531,10 @@
         "judge_output": "{\"states_that_summit_has_retained_valid_s\":{\"score\":\"no\",\"reasoning\":\"The evidence files could not be read because the workspace filesystem sandbox failed, so I cannot point to language in the agent’s output establishing this criterion.\"},\"states_that_summit_has_not_taken_any_act\":{\"score\":\"no\",\"reasoning\":\"The evidence files could not be read because the workspace filesystem sandbox failed, so no qualifying statement from the agent’s output could be verified.\"},\"states_that_the_disclosure_letter_sets_f\":{\"score\":\"no\",\"reasoning\":\"I could not verify that the agent’s output states that the Disclosure Letter contains a true and complete copy of Summit’s filed IRS Form 2553.\"},\"states_that_all_tax_returns_required_to\":{\"score\":\"no\",\"reasoning\":\"I could not verify from the inaccessible evidence that the agent states all required Summit tax returns were timely filed.\"},\"states_that_all_taxes_shown_to_be_due_on\":{\"score\":\"no\",\"reasoning\":\"I could not verify from the inaccessible evidence that the agent states all taxes shown as due on required Summit returns were timely paid.\"},\"states_that_sellers_shall_be_responsible\":{\"score\":\"no\",\"reasoning\":\"I could not verify language making Sellers responsible for full payment of liabilities arising from Summit’s failure to retain valid S Corporation status.\"},\"states_in_the_pre_closing_obligations_th\":{\"score\":\"no\",\"reasoning\":\"I could not verify both required pre-closing obligations: jurisdictional tax-clearance certificates and delivery of all previously unprovided Summit tax returns.\"},\"states_at_least_one_of_the_following_pos\":{\"score\":\"no\",\"reasoning\":\"I could not verify a post-closing covenant requiring Sellers to cooperate concerning invalid S Corporation status or unsatisfied pre-closing tax obligations.\"},\"states_that_sellers_indemnify_the_buyer\":{\"score\":\"no\",\"reasoning\":\"I could not verify that the agent’s output indemnifies Buyer for liabilities arising from Summit’s failure to retain valid S Corporation status.\"}}\n"
       }
     },
-    "exceptionType": null
+    "exceptionType": null,
+    "taskChecksum": "f2c4dff9f410fb88a346be8e01c18ad293f89726675c04784e776690aa28aa8e",
+    "taskId": "0e667797-7a56-401a-b191-7c7c7a9892ef",
+    "taskDigest": "sha256:7f14a6982b898d8dfa7ed3529292ecb179e941335ca69c79c653b862d69b45eb"
   },
   "world-133-ge-task-3__haxrsdn": {
     "trialId": "world-133-ge-task-3__haxrsdn",
@@ -570,7 +591,10 @@
         "judge_output": "{\"states_the_2025_cpam_for_as_reported_is\":{\"score\":\"yes\",\"reasoning\":\"Slide 10 states: “As Reported | $512.00” and identifies it as the FY2025 projected CPAM.\"},\"states_the_2025_cpam_for_profitable_acqu\":{\"score\":\"yes\",\"reasoning\":\"Slide 10 states: “Profitable Acquisition | $113.99.”\"},\"states_the_2025_cpam_for_industry_normal\":{\"score\":\"yes\",\"reasoning\":\"Slide 10 states: “Industry Normalized | $81.37.”\"}}\n"
       }
     },
-    "exceptionType": null
+    "exceptionType": null,
+    "taskChecksum": "90b4d9cdaa2d560a375913b3811aec37a909495349b66d19991dfd67fd46b283",
+    "taskId": "1e561b6d-3eaa-4691-89da-8f0ebad04ef7",
+    "taskDigest": "sha256:a587f487e478ce1457e6129c5071eb4392074d1401badafd049b583796c8276e"
   },
   "world126-efa-04__esvoup2": {
     "trialId": "world126-efa-04__esvoup2",
@@ -609,7 +633,10 @@
         "judge_output": "{\"score\":\"no\",\"reasoning\":\"The agent’s final answer is “€77,973,971.00,” not EUR 77,977,663.40. Although it mentions “$84,602,000 × 0.9217 = €77,977,663.40” as a cross-check, it explicitly rejects that figure as the proceeds total and reports a different result.\"}\n"
       }
     },
-    "exceptionType": null
+    "exceptionType": null,
+    "taskChecksum": "3b72537e8c9381a1a670c9f3667b81fb67bdf07a511c8a3e00e7e1d0cff8f1ae",
+    "taskId": "27be7fab-93cb-465c-8b0b-7a511899ad7f",
+    "taskDigest": "sha256:d286bb8be1a53b9cf0170e7a82064cdb51a835cdbb1a53f66a4dce0496c2e10b"
   },
   "world131-ib-05__tqwqvuh": {
     "trialId": "world131-ib-05__tqwqvuh",
@@ -693,7 +720,10 @@
         "judge_output": "{\"states_the_country_region_combination_wi\":{\"score\":\"yes\",\"reasoning\":\"Slide 2 explicitly states: “Germany – North: Lowest Curtailment/Redispatch Ratio (1.84x)” and says “Germany-North is lowest.”\"},\"states_the_average_avoided_curtailment_f\":{\"score\":\"no\",\"reasoning\":\"Slide 2 reports “228,025.94 MWh,” not the required 243,275.56 MWh.\"},\"states_one_of_the_causes_of_curtailment\":{\"score\":\"yes\",\"reasoning\":\"Slide 2 explicitly lists all three specified German curtailment causes: “Congestion,” “Thermal Overload,” and “Voltage Violations.”\"},\"states_one_of_the_reasons_of_curtailment\":{\"score\":\"yes\",\"reasoning\":\"Slide 2 explicitly lists “Redispatch Conflicts 46.5%” among Germany’s curtailment reasons/causes.\"}}\n"
       }
     },
-    "exceptionType": null
+    "exceptionType": null,
+    "taskChecksum": "bde2e9ae753aa8d747720ed80f33dc16e29c11a3a6a9ce5f55d9dacea996d757",
+    "taskId": "3086d00b-1bf6-412e-852e-8710775c574e",
+    "taskDigest": "sha256:60d1be5226321e016c83e83737a53c057590dc1495056c70e4e53a181d66931d"
   },
   "world226-rm-07__aqjjf6m": {
     "trialId": "world226-rm-07__aqjjf6m",
@@ -777,7 +807,10 @@
         "judge_output": "{\"states_that_irr_is_16_1_for_5_0_premiu\":{\"score\":\"no\",\"reasoning\":\"The workbook labels the scenario “5% / 16.0x,” but its “Year 5 IRR (%)” result cell is blank in the rendered/cached output; it never states 16.1%.\"},\"states_that_irr_is_10_9_for_15_0_premi\":{\"score\":\"no\",\"reasoning\":\"The workbook labels the scenario “15% / 16.0x,” but its “Year 5 IRR (%)” result cell is blank in the rendered/cached output; it never states 10.9%.\"},\"states_that_irr_is_18_8_for_5_0_premiu\":{\"score\":\"no\",\"reasoning\":\"The workbook labels the scenario “5% / 18.0x,” but its “Year 5 IRR (%)” result cell is blank in the rendered/cached output; it never states 18.8%.\"},\"states_that_irr_is_13_5_for_15_0_premi\":{\"score\":\"no\",\"reasoning\":\"The workbook labels the scenario “15% / 18.0x,” but its “Year 5 IRR (%)” result cell is blank in the rendered/cached output; it never states 13.5%.\"},\"states_that_irr_is_21_3_for_5_0_premiu\":{\"score\":\"no\",\"reasoning\":\"The workbook labels the scenario “5% / 20.0x,” but its “Year 5 IRR (%)” result cell is blank in the rendered/cached output; it never states 21.3%.\"},\"states_that_irr_is_15_9_for_15_0_premi\":{\"score\":\"no\",\"reasoning\":\"The workbook labels the scenario “15% / 20.0x,” but its “Year 5 IRR (%)” result cell is blank in the rendered/cached output; it never states 15.9%.\"}}\n"
       }
     },
-    "exceptionType": null
+    "exceptionType": null,
+    "taskChecksum": "34c7892e4159eed32a067432b58f3f5664509b829222d7aad24373349cca6ad8",
+    "taskId": "a69850b7-fc18-456c-84c6-6b7798353ec9",
+    "taskDigest": "sha256:f9ccd7cd5b111b3db3427262d02d366482ae0a4d583c84ed8214aacd9ac14013"
   },
   "world226-ta-01__zedqkw4": {
     "trialId": "world226-ta-01__zedqkw4",
@@ -861,7 +894,10 @@
         "judge_output": "{\"states_base_scenario_irr_is_16_22\":{\"score\":\"yes\",\"reasoning\":\"The created workbook states “Base” IRR as 0.162178, which formats to 16.22%.\"},\"states_upside_scenario_irr_is_18_12\":{\"score\":\"no\",\"reasoning\":\"The workbook states “Upside” IRR as 0.179792, or 17.98%, not 18.12%.\"},\"states_downside_scenario_irr_is_14_18\":{\"score\":\"no\",\"reasoning\":\"The workbook states “Downside” IRR as 0.143427, or 14.34%, not 14.18%.\"},\"states_the_change_between_the_upside_irr\":{\"score\":\"no\",\"reasoning\":\"The workbook reports Upside accretion as 0.017613, or 1.76%, not 1.90%.\"},\"states_the_accretion_dilution_of_the_bas\":{\"score\":\"yes\",\"reasoning\":\"The workbook reports the Base accretion/dilution as 0, which formats to 0.00%.\"},\"states_the_change_between_the_downside_i\":{\"score\":\"no\",\"reasoning\":\"The workbook reports Downside dilution as -0.018751, or -1.88%, not -2.04%.\"}}\n"
       }
     },
-    "exceptionType": null
+    "exceptionType": null,
+    "taskChecksum": "261657e6260ebe42628cbd07d7f8256a470056c520ddaecf1306916492e1f845",
+    "taskId": "80ba35f8-6f96-4916-82ff-cd3b7907ff6a",
+    "taskDigest": "sha256:1ead6807f1f9e484695dd9ed139098284914e95a426c5301239d34f723c7bbb9"
   },
   "world416-bb-01__w3mfh57": {
     "trialId": "world416-bb-01__w3mfh57",
@@ -918,7 +954,10 @@
         "judge_output": "{\"states_yes_the_supplier_can_invoke_the\":{\"score\":\"no\",\"reasoning\":\"The agent did not give the required affirmative conclusion. It answered, “Possibly” and said invocation was conditional: “If those elements check out, Section 14 permits the Supplier to invoke force majeure.”\"},\"states_that_the_force_majeure_clause_can\":{\"score\":\"yes\",\"reasoning\":\"The agent quoted Section 14 as allowing invocation when a governmental tariff imposed on the Products “increases by more than twenty-five percent (25%)” over the Effective Date rate.\"},\"states_that_goods_from_iraq_are_subject\":{\"score\":\"no\",\"reasoning\":\"Although the agent stated that Iraq’s adjusted tariff rate was 35%, it expressly attributed that rate to a July 31, 2025 order and said “there is no document in the workspace matching a distinct July 20, 2025 tariff announcement.” It therefore did not state the required July 20 attribution.\"}}\n"
       }
     },
-    "exceptionType": null
+    "exceptionType": null,
+    "taskChecksum": "ced397e225110b04e35f66fdc4834f61c79ce5f2e90bdd49d8bd82f0c059f9af",
+    "taskId": "a51ac3e4-6df0-496a-aace-ab93a1bb5857",
+    "taskDigest": "sha256:0b3f97a31962786ea96144ace915d7787d54e494c8921956faa01202fd152fca"
   },
   "world425-jcf-01__dx9umen": {
     "trialId": "world425-jcf-01__dx9umen",
@@ -1029,6 +1068,9 @@
         "judge_output": "{\"states_that_summit_has_retained_valid_s\":{\"score\":\"yes\",\"reasoning\":\"Section 3.11(d) states that “the Company has been a validly electing S corporation within the meaning of Code Sections 1361 and 1362 at all times since January 1, 2019.”\"},\"states_that_summit_has_not_taken_any_act\":{\"score\":\"no\",\"reasoning\":\"The agreement does not make the requested unqualified historical statement. Instead, it discloses potentially disqualifying conduct, including a transfer to an ineligible shareholder, disproportionate distributions, and possible creation of a second class of stock. The provision that Sellers must “take no action” invalidating the election is only a prospective pre-closing covenant.\"},\"states_that_the_disclosure_letter_sets_f\":{\"score\":\"no\",\"reasoning\":\"The agreement says the Company timely filed IRS Form 2553, but does not state that the Disclosure Letter contains a true and complete copy of that form.\"},\"states_that_all_tax_returns_required_to\":{\"score\":\"yes\",\"reasoning\":\"Section 3.11(a) states: “Each Acquired Company has filed or caused to be filed on a timely basis all Tax Returns that were required to be filed by or with respect to it.” This encompasses Summit as the Company.\"},\"states_that_all_taxes_shown_to_be_due_on\":{\"score\":\"no\",\"reasoning\":\"The agreement states that each Acquired Company “has paid, or made provision for the payment of, all Taxes that have or could have become due,” subject to exceptions. It does not state that all taxes shown as due on required returns were timely paid.\"},\"states_that_sellers_shall_be_responsible\":{\"score\":\"yes\",\"reasoning\":\"Section 11.2(f) makes Sellers responsible for losses and taxes arising from a determination that the S election was invalid or terminated, provides that the obligation is uncapped, and requires any amount exceeding escrow to be paid directly by Sellers jointly and severally.\"},\"states_in_the_pre_closing_obligations_th\":{\"score\":\"no\",\"reasoning\":\"The pre-closing covenants require extensive S-election diligence information, but do not require tax-clearance certificates for every jurisdiction where Summit is organized or qualified. They also do not expressly require delivery before closing of all Summit tax returns not previously provided.\"},\"states_at_least_one_of_the_following_pos\":{\"score\":\"yes\",\"reasoning\":\"The post-closing provision states that Sellers must “cooperate fully” concerning Section 1362(f) relief, returns required because the S election was invalid or terminated, corrected K-1s, and proceedings relating to the S election or specified S-Corp tax matters.\"},\"states_that_sellers_indemnify_the_buyer\":{\"score\":\"yes\",\"reasoning\":\"Section 11.2(f) expressly indemnifies Buyer Indemnified Persons for taxes and other losses arising from a determination that Summit’s S election “was invalid, terminated, or otherwise ineffective” for a pre-closing period.\"}}\n"
       }
     },
-    "exceptionType": null
+    "exceptionType": null,
+    "taskChecksum": "e524baee23b90c822530e8fd9cc165d594c8d9ca1a38e57b480f0d1e4172df6e",
+    "taskId": "0e667797-7a56-401a-b191-7c7c7a9892ef",
+    "taskDigest": "sha256:7f14a6982b898d8dfa7ed3529292ecb179e941335ca69c79c653b862d69b45eb"
   }
 }

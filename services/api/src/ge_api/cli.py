@@ -102,7 +102,7 @@ from ge_core.adapters.factory import (
 from ge_core.config import get_settings
 from ge_core.models.catalog import ImageOrigin
 from ge_core.models.job_env import JOB_ENV_SELECTOR_HELP, safe_job_env_selectors
-from ge_core.models.task import TaskProvenance
+from ge_core.models.task import GateRung, TaskProvenance
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.meter import SpendRefused
 from ge_core.ports.runner import RunStatus
@@ -943,13 +943,24 @@ def _enforce_gate_batch_cap(candidate_count: int, args: argparse.Namespace) -> N
         )
 
 
+def _nop_complete(gate: ValidityGateResult | None) -> bool:
+    return bool(
+        gate is not None
+        and gate.checked_at is None
+        and gate.nop_reward == 0.0
+        and gate.nop_exceptions == 0
+        and gate.oracle_reward is None
+        and gate.oracle_exceptions is None
+        and gate.gate_error is None
+    )
+
+
 async def _run_gate_all(args: argparse.Namespace) -> int:
     """Queue the nop rung for every task that has never been checked.
 
-    481 of 485 `validity_gate_results` rows are unchecked, and that is the only
-    reason the UI carries `deriveGateFromTrials` -- a client-side derivation
-    `GateOutcome`'s own docstring forbids. The honest fix is to make the server
-    rows real and delete the derivation, which is what this exists for.
+    This command populates the authoritative `validity_gate_results` rows the
+    UI reads directly. `GateOutcome` is computed server-side; clients never
+    reconstruct it from trial evidence.
 
     Only the free rung is authorized by default. Paid oracle chaining requires
     `--include-oracle`, a positive estimate, and an invocation cap checked
@@ -966,7 +977,7 @@ async def _run_gate_all(args: argparse.Namespace) -> int:
         return 2
 
     settings = get_settings()
-    queued = refused = active = 0
+    queued = refused = active = awaiting_oracle = 0
     async with session_scope() as session:
         principal = await _ensure_user(session, args.as_user)
         active_ladder = sa.exists(
@@ -978,8 +989,17 @@ async def _run_gate_all(args: argparse.Namespace) -> int:
                 JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
             )
         )
+        resumable_nop = sa.and_(
+            ValidityGateResult.task_id.is_not(None),
+            ValidityGateResult.checked_at.is_(None),
+            ValidityGateResult.nop_reward == 0.0,
+            ValidityGateResult.nop_exceptions == 0,
+            ValidityGateResult.oracle_reward.is_(None),
+            ValidityGateResult.oracle_exceptions.is_(None),
+            ValidityGateResult.gate_error.is_(None),
+        )
         base = (
-            sa.select(Task)
+            sa.select(Task, ValidityGateResult)
             .outerjoin(ValidityGateResult, ValidityGateResult.task_id == Task.task_id)
             .where(ValidityGateResult.checked_at.is_(None))
         )
@@ -996,6 +1016,17 @@ async def _run_gate_all(args: argparse.Namespace) -> int:
                 )
             ).scalar_one()
         )
+        if not args.include_oracle:
+            awaiting_oracle = int(
+                (
+                    await session.execute(
+                        sa.select(sa.func.count()).select_from(
+                            base.where(resumable_nop, ~active_ladder).subquery()
+                        )
+                    )
+                ).scalar_one()
+            )
+            base = base.where(~resumable_nop)
         rows = list(
             (
                 await session.execute(
@@ -1004,7 +1035,7 @@ async def _run_gate_all(args: argparse.Namespace) -> int:
                     .limit(args.limit)
                     .with_for_update(of=Task, skip_locked=True)
                 )
-            ).scalars()
+            ).all()
         )
         try:
             _enforce_gate_batch_cap(len(rows), args)
@@ -1013,8 +1044,13 @@ async def _run_gate_all(args: argparse.Namespace) -> int:
             print(f"error: {exc}", file=sys.stderr)
             return 2
         meter = build_cost_meter(settings)
-        for task in rows:
+        for task, gate in rows:
             try:
+                rung = (
+                    GateRung.ORACLE
+                    if args.include_oracle and _nop_complete(gate)
+                    else GateRung.NOP
+                )
                 result = await enqueue_gate_run_idempotent(
                     session,
                     task,
@@ -1027,6 +1063,7 @@ async def _run_gate_all(args: argparse.Namespace) -> int:
                     judge_credential_id=judge_credential_id,
                     env=env,
                     oracle_authorized=args.include_oracle,
+                    rung=rung,
                 )
                 if result.created:
                     queued += 1
@@ -1039,13 +1076,15 @@ async def _run_gate_all(args: argparse.Namespace) -> int:
                 refused += 1
                 print(f"  refused {task.name}: {exc}", file=sys.stderr)
 
-    print(f"queued  {queued} nop rungs")
+    print(f"queued  {queued} gate rungs")
     if refused:
         print(f"refused {refused}")
     if active:
         print(f"active  {active} ladders skipped or reused")
+    if awaiting_oracle:
+        print(f"awaiting {awaiting_oracle} paid oracle authorizations")
     print("a worker must be running for these to execute")
-    return 0 if queued or active else 1
+    return 0 if queued or active or awaiting_oracle else 1
 
 
 async def _run_gate(args: argparse.Namespace) -> int:

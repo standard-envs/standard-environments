@@ -336,6 +336,29 @@ async def adopt_running(
     return list(rows)
 
 
+async def running_count(
+    session: AsyncSession, *, kinds: list[str] | None = None
+) -> int:
+    """Count launched and capacity-reserved RUNNING rows.
+
+    A reservation has no external handle yet, deliberately: workers commit it
+    under the short capacity lock before materialising or invoking the runner.
+    Counting only adoptable rows would let another worker oversubscribe during
+    that window.
+    """
+    conditions = [JobSubmission.status == RunStatus.RUNNING]
+    if kinds:
+        conditions.append(JobSubmission.kind.in_(kinds))
+    return int(
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(sa.and_(*conditions))
+        )
+        or 0
+    )
+
+
 async def get(session: AsyncSession, job_id: UUID) -> JobSubmission | None:
     """Read a job's current state -- the status half of submit/status/resume."""
     return await session.get(JobSubmission, job_id)

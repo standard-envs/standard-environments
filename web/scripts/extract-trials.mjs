@@ -308,6 +308,7 @@ export function extract(jobDirs, { outputRoot = null } = {}) {
         id: record.id,
         trialName: redactedRecord.trialName,
         taskName: redactedRecord.taskName,
+        taskChecksum: redactedRecord.taskChecksum,
         taskId: redactedRecord.taskId,
         taskDigest: redactedRecord.taskDigest,
         jobName: redactedRecord.jobName,

@@ -212,4 +212,11 @@ describe("presentGate — authoritative server row", () => {
     expect(gate.rungs[0]).toMatchObject({ status: "void", observed: null });
     expect(gate.gateErrors).toEqual(["harness_error"]);
   });
+
+  it("fails closed when a newer server sends an unknown outcome", () => {
+    const gate = presentGate({ ...GATE, outcome: "future_state" } as unknown as GateResult);
+    expect(gate.availability).toBe("unavailable");
+    expect(gate.outcome).toBeNull();
+    expect(gate.reading).toMatch(/unsupported/i);
+  });
 });

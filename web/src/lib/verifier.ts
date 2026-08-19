@@ -166,6 +166,19 @@ export interface PresentedGate {
   readonly gateErrors: readonly GateError[];
 }
 
+const GATE_OUTCOMES: ReadonlySet<string> = new Set([
+  "void",
+  "not_run",
+  "nop_positive",
+  "oracle_below_one",
+  "checks_failed",
+  "passing",
+]);
+
+function isGateOutcome(value: unknown): value is GateOutcome {
+  return typeof value === "string" && GATE_OUTCOMES.has(value);
+}
+
 function buildRung(
   id: "nop" | "oracle",
   expected: number,
@@ -223,6 +236,15 @@ export function presentGate(result: GateResult | null): PresentedGate {
       outcome: null,
       rungs: [buildRung("nop", 0, null, null), buildRung("oracle", 1, null, null)],
       reading: "No authoritative validity-gate row is available for this task version.",
+      gateErrors: [],
+    };
+  }
+  if (!isGateOutcome(result.outcome)) {
+    return {
+      availability: "unavailable",
+      outcome: null,
+      rungs: [buildRung("nop", 0, null, null), buildRung("oracle", 1, null, null)],
+      reading: "The server returned an unsupported validity-gate outcome.",
       gateErrors: [],
     };
   }

@@ -27,6 +27,17 @@ def upgrade() -> None:
             server_default=sa.false(),
         ),
     )
+    # Before this column existed every accepted active gate ladder implicitly
+    # authorized its clean nop to chain. Preserve that already-accepted
+    # contract; only historical terminal rows and all future omitted values
+    # take the fail-closed false default.
+    op.execute(
+        "UPDATE validity_gate_runs AS run "
+        "SET oracle_authorized = true "
+        "FROM job_submissions AS job "
+        "WHERE job.job_id = run.job_id "
+        "AND job.status IN ('pending'::run_status, 'running'::run_status)"
+    )
 
 
 def downgrade() -> None:

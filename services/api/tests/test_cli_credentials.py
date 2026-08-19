@@ -253,6 +253,59 @@ async def test_nop_batch_scope_and_selector_propagation(
                 == 1
             )
         assert "active  1 ladders skipped or reused" in capsys.readouterr().out
+
+        async with engine.begin() as connection:
+            await connection.execute(
+                sa.text(
+                    "UPDATE job_submissions SET status = 'succeeded'::run_status, "
+                    "finished_at = now() WHERE submitted_by = :user"
+                ),
+                {"user": user_id},
+            )
+            await connection.execute(
+                sa.text(
+                    "INSERT INTO validity_gate_results "
+                    "(task_id, digest, nop_reward, nop_exceptions) "
+                    "VALUES (:task, :digest, 0.0, 0)"
+                ),
+                {"task": original, "digest": digests[original]},
+            )
+
+        # Nop-only replay leaves the completed free rung untouched.
+        assert await _run_gate_all(args) == 0
+        paid_args = build_parser().parse_args(
+            [
+                "gate",
+                "--all",
+                "--limit",
+                "10",
+                "--org",
+                org,
+                "--original-only",
+                "--as-user",
+                user_id,
+                "--env",
+                "REWARDKIT_JUDGE=codex",
+                "--include-oracle",
+                "--estimated-usd",
+                "0.25",
+                "--max-oracle-usd",
+                "1.00",
+            ]
+        )
+        assert await _run_gate_all(paid_args) == 0
+        async with engine.connect() as connection:
+            rungs = list(
+                await connection.scalars(
+                    sa.text(
+                        "SELECT r.rung::text FROM validity_gate_runs r "
+                        "JOIN job_submissions j ON j.job_id = r.job_id "
+                        "WHERE j.submitted_by = :user ORDER BY r.requested_at"
+                    ),
+                    {"user": user_id},
+                )
+            )
+        assert rungs == ["nop", "oracle"]
     finally:
         await dispose_engine()
         async with engine.begin() as connection:

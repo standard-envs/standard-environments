@@ -56,7 +56,6 @@ export function BenchTrial({ trialId }: { trialId: string }) {
       taskName ?? "",
       entry?.taskId ?? null,
       entry?.taskDigest ?? null,
-      trialId,
     ),
   };
 

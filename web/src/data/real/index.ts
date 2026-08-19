@@ -37,6 +37,7 @@ interface VerdictEntry {
   readonly taskName: string | null;
   readonly taskId: string | null;
   readonly taskDigest: string | null;
+  readonly taskChecksum: string | null;
   readonly agent: string;
   readonly model: string | null;
   readonly reward: RewardSummary | null;
@@ -119,15 +120,18 @@ export function taskTrialsFor(
   taskName: string,
   taskId: string | null,
   taskDigest: string | null,
-  fallbackTrialId: string,
 ): TaskTrials {
+  const hasTaskId = typeof taskId === "string";
+  const hasTaskDigest = typeof taskDigest === "string";
+  if (!hasTaskId && !hasTaskDigest) return { taskName, trials: [] };
+
   const trials: GradedTrial[] = Object.values(VERDICTS)
     .filter((verdict) =>
-      taskId !== null
+      hasTaskId
         ? verdict.taskId === taskId
-        : taskDigest !== null
+        : hasTaskDigest
           ? verdict.taskDigest === taskDigest
-          : verdict.trialId === fallbackTrialId,
+          : false,
     )
     .map((verdict) => ({
       trialId: verdict.trialId,

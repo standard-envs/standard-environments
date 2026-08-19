@@ -965,7 +965,8 @@ async def test_nop_only_sweep_finishes_without_chaining_oracle(
     gate = await session.get(ValidityGateResult, gated_task.task_id)
     await session.refresh(gate)
     assert runner.rungs_run == ["nop"]
-    assert gate.checked_at is not None
+    assert gate.checked_at is None
+    assert gate.outcome is GateOutcome.NOT_RUN
     assert await store.pending_count(session, kinds=[GATE_KIND]) == 0
 
 

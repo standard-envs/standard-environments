@@ -492,6 +492,51 @@ async def test_concurrent_workers_serialize_running_capacity(engine, runner) -> 
             )
 
 
+async def test_capacity_lock_is_released_before_runner_submit(engine) -> None:
+    from ge_core.adapters.factory import build_services
+
+    class BlockingRunner(FakeRunner):
+        def __init__(self) -> None:
+            super().__init__()
+            self.started = asyncio.Event()
+            self.release = asyncio.Event()
+
+        async def submit(self, spec: JobSpec) -> RunHandle:
+            self.started.set()
+            await self.release.wait()
+            return await super().submit(spec)
+
+    runner = BlockingRunner()
+    settings = WorkerSettings(
+        max_launches_per_tick=2, max_running_jobs=2, lease_seconds=1
+    )
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    services = replace(build_services(Settings()), runner=runner)
+    first = JobService(factory, services, settings)
+    second = JobService(factory, services, settings)
+    async with factory() as session:
+        jobs = [
+            await store.enqueue(session, harbor_job_config={"jobs": []})
+            for _ in range(3)
+        ]
+        job_ids = [job.job_id for job in jobs]
+        await session.commit()
+
+    first_tick = asyncio.create_task(first.tick())
+    try:
+        await asyncio.wait_for(runner.started.wait(), timeout=1)
+        await asyncio.sleep(1.2)
+        await asyncio.wait_for(second.tick(), timeout=0.5)
+        assert len(runner.submissions) == 0
+    finally:
+        runner.release.set()
+        await first_tick
+        async with engine.begin() as connection:
+            await connection.execute(
+                sa.delete(JobSubmission).where(JobSubmission.job_id.in_(job_ids))
+            )
+
+
 # --------------------------------------------------------------------------
 # restart
 # --------------------------------------------------------------------------
