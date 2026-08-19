@@ -15,12 +15,14 @@ stock `harbor run`.
 | `ge task init <name>` | Scaffold a task, then add the `[ge]` profile, a pinned verifier image, and `tests/test.sh` | `harbor task init` |
 | `ge task validate [dir]` | The §3.4 validity gate — five checks, non-zero exit on failure | `harbor run -a nop`, `harbor run -a oracle`, `harbor check` |
 | `ge run -t <task> -a <agent> -m <model>` | Run a task and write the `runs/` sidecar | `harbor run` |
-| `ge grade [tests]` | Score a workspace; also what a generated `test.sh` calls in-container | `rewardkit` |
+| `ge grade [tests]` | Score a workspace; also what a generated `test.sh` calls in-container | `ge-rewardkit` |
 | `ge criteria list` | Every criterion a rubric can call, built-in and ge-criteria | — |
 | `ge doctor` | Report which external tools are installed | — |
 
-`ge run` forwards unrecognised flags straight to `harbor run`, so the full
-harbor surface stays reachable without `ge` mirroring it.
+`ge run` forwards unrecognised flags straight to `harbor run` except `--yes`.
+That flag grants task-controlled host-environment access, so use Harbor directly
+when interactive consent is intended; only the validity gate may auto-confirm
+through its sanitized launcher.
 
 ## The validity gate
 
@@ -36,6 +38,14 @@ harbor surface stays reachable without `ge` mirroring it.
 `--skip-run` and `--skip-quality` drop the expensive halves for a fast
 structural pass in a pre-commit hook; CI should run the whole thing.
 
+A judged rubric uses the reviewed `--judge`/`--judge-model` selectors. Supply
+provider material with `--judge-env-file`, an owner-owned mode-0600 JSON
+`RoleCredentialChannel` (`{"env": {...}, "unset": [...]}`). Values are copied
+to the verifier's one-shot private channel and never placed in argv or Harbor's
+ambient environment. Automated Harbor consent is intentionally unavailable to
+generic CLI callers; the validity gate owns the only `--yes` path and couples
+it to that sanitized launch boundary.
+
 ## What `ge task init` adds on top of harbor
 
 ```toml
@@ -49,18 +59,18 @@ review_state = "draft"
 
 ```dockerfile
 # tests/Dockerfile -- this is how the platform image is selected
-FROM ge-verifier:0.1.0
+FROM ge-verifier:0.3.0
 COPY . /tests
 ```
 
 ```bash
 # tests/test.sh
-exec rewardkit /tests
+exec ge-rewardkit /tests
 ```
 
 Vanilla Harbor ignores `[ge]`, so the task stays portable. `test.sh` is one
 line, not the documented `uvx --with harbor-rewardkit rewardkit /tests`, because
-the binary is already in the platform image and the install would be fatal under
+ge-rewardkit is already in the platform image and the install would be fatal under
 `no-network`.
 
 ### Three things `ge task init` deliberately does not do
@@ -97,9 +107,9 @@ These were all learned by running real tasks, not by reading the schema:
 
 ```bash
 uv sync                       # from the repo root; `ge` lands on PATH
-ge doctor                     # confirm harbor, rewardkit, and docker are visible
+ge doctor                     # confirm harbor, ge-rewardkit, and docker are visible
 ```
 
 `harbor` must be installed separately (`uv tool install harbor`). `ge grade`
-prefers a `rewardkit` already on PATH — the case inside the verifier image —
-and falls back to `uvx` outside it.
+requires `ge-rewardkit` on PATH — the case inside the verifier image — and does
+not fall back to plain Rewardkit, whose judge failure boundary is unsafe.

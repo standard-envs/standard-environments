@@ -85,6 +85,7 @@ def test_apply_profile_is_idempotent(task_dir):
 
 
 def test_verifier_dockerfile_pins_the_platform_image(task_dir):
+    assert _profile.DEFAULT_VERIFIER_IMAGE == "ge-verifier:0.3.0"
     _profile.write_verifier_dockerfile(task_dir)
     text = (task_dir / "tests" / "Dockerfile").read_text()
     assert f"FROM {_profile.DEFAULT_VERIFIER_IMAGE}" in text
@@ -96,7 +97,7 @@ def test_test_sh_does_not_install_at_grading_time(task_dir):
     _profile.write_test_sh(task_dir)
     text = (task_dir / "tests" / "test.sh").read_text()
     assert "uvx" not in text
-    assert "rewardkit /tests" in text
+    assert "ge-rewardkit /tests" in text
     assert (task_dir / "tests" / "test.sh").stat().st_mode & 0o111
 
 

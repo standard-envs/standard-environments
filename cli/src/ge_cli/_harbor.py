@@ -13,20 +13,44 @@ at any point and lose nothing, which is the portability promise in SPEC 3.1.
 from __future__ import annotations
 
 import json
+import math
+import os
 import shutil
 import subprocess
+import sys
+from collections.abc import Iterable, Mapping
 from pathlib import Path
+from uuid import uuid4
 
 import typer
 
+from ge_core.credential_channel import (
+    RoleCredentialChannel,
+    read_role_credential_channel,
+)
+from ge_core.harbor.reward_errors import collect_reward_errors
 from ge_core.harbor.scoring import NoMainScore, main_score
+from ge_core.models.credential import (
+    PROVIDER_CREDENTIAL_ENV_NAMES,
+    PROVIDER_ENV_SURFACE,
+)
+from ge_core.models.job_env import refused_job_env_selector_names
+from ge_core.models.task import GateRung
 
 HARBOR = "harbor"
-REWARDKIT = "rewardkit"
+REWARDKIT = "ge-rewardkit"
 
 
 class ToolMissing(typer.Exit):
     """Raised when a required external tool is not installed."""
+
+
+class InvalidRewardFile(ValueError):
+    """A reward file exists, but is unreadable or not a numeric reward map."""
+
+
+class EmptyRewardFile(InvalidRewardFile):
+    """A reward file is valid JSON but contains no scored dimensions."""
 
 
 def require(tool: str, install_hint: str) -> str:
@@ -47,6 +71,7 @@ def harbor(
     cwd: Path | None = None,
     capture: bool = False,
     check: bool = False,
+    env: Mapping[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Invoke `harbor` with *args*.
 
@@ -57,7 +82,13 @@ def harbor(
         check: Raise :class:`typer.Exit` on a non-zero exit code. Off by
             default so callers such as the validity gate can inspect a failure
             and report it in their own terms.
+        env: Explicit child environment. ``None`` preserves Harbor's ordinary
+            interactive CLI behavior. Generic callers may not auto-confirm
+            host-variable interpolation; use ``secure_gate_run`` so consent,
+            the positive bootstrap allowlist, and role channels stay coupled.
     """
+    if "--yes" in args:
+        raise ValueError("automated Harbor consent is restricted to secure_gate_run")
     exe = require(
         HARBOR,
         "Install it with: uv tool install harbor  (see https://harborframework.com)",
@@ -67,48 +98,278 @@ def harbor(
         cwd=cwd,
         text=True,
         capture_output=capture,
+        env=env,
     )
     if check and result.returncode != 0:
         raise typer.Exit(code=result.returncode)
     return result
 
 
-def rewardkit(*args: str, cwd: Path | None = None) -> int:
-    """Invoke `rewardkit` with *args* and return its exit code.
+def bootstrap_env() -> dict[str, str]:
+    """Return the non-secret environment an automated Harbor run may inherit.
 
-    Prefers a `rewardkit` already on PATH -- which is the case inside the
-    platform verifier image, where the point is to avoid a network install --
-    and falls back to `uvx` only outside it.
+    Harbor resolves task-controlled ``${VAR}`` interpolation from its ambient
+    process environment. The local validity gate is noninteractive and passes
+    ``--yes``, so inheriting the complete shell environment there would grant
+    a submitted task access to credentials without a meaningful consent
+    boundary. Match the worker's reviewed bootstrap policy: Harbor gets only
+    the executable search path it needs to start its own tools.
     """
-    exe = shutil.which(REWARDKIT)
-    if exe is not None:
-        command = [exe, *args]
-    else:
-        uvx = require(
-            "uvx",
-            "Install uv (https://docs.astral.sh/uv), or run inside the "
-            "ge-verifier image where rewardkit is preinstalled.",
+    return {"PATH": os.environ.get("PATH", os.defpath)}
+
+
+def _write_private_channel(path: Path, channel: RoleCredentialChannel) -> Path | None:
+    if not channel:
+        return None
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    descriptor = os.open(path, flags, 0o600)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            json.dump(channel.to_payload(), stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+    return path
+
+
+def secure_gate_run(
+    *,
+    task_dir: Path,
+    rung: GateRung,
+    jobs_dir: Path,
+    judge: str | None = None,
+    model: str | None = None,
+    judge_env_file: Path | None = None,
+) -> subprocess.CompletedProcess[str]:
+    """Run one gate rung through PR4's role-isolated Harbor supervisor.
+
+    This is the only CLI boundary allowed to auto-confirm Harbor's host-env
+    prompt. The supervisor owns ``--yes`` and receives a fixed bootstrap env;
+    reviewed selectors and provider material enter only through its verifier
+    channel, so a future caller cannot accidentally pair consent with ambient
+    shell credentials.
+    """
+    harbor_bin = str(
+        Path(
+            require(
+                HARBOR,
+                "Install it with: uv tool install harbor  "
+                "(see https://harborframework.com)",
+            )
+        ).resolve(strict=True)
+    )
+    selectors = {
+        name: value
+        for name, value in (
+            ("REWARDKIT_JUDGE", judge),
+            ("REWARDKIT_MODEL", model),
         )
-        command = [uvx, "--from", "harbor-rewardkit", REWARDKIT, *args]
+        if value is not None
+    }
+    refused = sorted(refused_job_env_selector_names(selectors))
+    if refused:
+        raise ValueError("unsupported judge selectors: " + ", ".join(refused))
 
-    return subprocess.run(command, cwd=cwd, text=True).returncode
+    credentials = RoleCredentialChannel()
+    if judge_env_file is not None:
+        credentials = read_role_credential_channel(judge_env_file)
+        refused_credentials = sorted(
+            (set(credentials.env) - PROVIDER_CREDENTIAL_ENV_NAMES)
+            | (set(credentials.unset) - PROVIDER_ENV_SURFACE)
+        )
+        if refused_credentials:
+            raise ValueError(
+                "unsupported judge credential names: " + ", ".join(refused_credentials)
+            )
+    verifier_channel = RoleCredentialChannel(
+        env={**credentials.env, **selectors}, unset=credentials.unset
+    )
+
+    launch_dir = jobs_dir / ".ge-launch"
+    launch_dir.mkdir(mode=0o700)
+    os.chmod(launch_dir, 0o700)
+    config_path = launch_dir / "job.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "n_attempts": 1,
+                "agents": [{"name": rung.value}],
+                "tasks": [{"path": str(task_dir.resolve())}],
+                "jobs_dir": str(jobs_dir.resolve()),
+            }
+        )
+    )
+    channel_path = _write_private_channel(
+        launch_dir / "verifier-channel.json", verifier_channel
+    )
+    log_path = launch_dir / "harbor.log"
+    exit_path = launch_dir / "exit-code"
+    command = [
+        sys.executable,
+        "-m",
+        "ge_core.harbor_process",
+        "--harbor-bin",
+        harbor_bin,
+        "--config",
+        str(config_path),
+        "--runtime-config",
+        str(launch_dir / ".runtime-job.yaml"),
+        "--runtime-state",
+        str(launch_dir / "runtime.json"),
+        "--runtime-id",
+        str(uuid4()),
+        "--log",
+        str(log_path),
+        "--exit-code",
+        str(exit_path),
+    ]
+    if channel_path is not None:
+        command.extend(("--verifier-channel", str(channel_path)))
+    try:
+        supervisor = subprocess.run(
+            command,
+            cwd=launch_dir,
+            env=bootstrap_env(),
+            text=True,
+            capture_output=True,
+        )
+    finally:
+        if channel_path is not None:
+            channel_path.unlink(missing_ok=True)
+    if supervisor.returncode != 0 or not exit_path.is_file():
+        code = supervisor.returncode or 1
+        output = "credential-safe Harbor supervisor failed"
+    else:
+        try:
+            code = int(exit_path.read_text().strip())
+        except (OSError, ValueError):
+            code = 1
+        output = log_path.read_text(errors="replace") if log_path.is_file() else ""
+    return subprocess.CompletedProcess(command, code, output, "")
 
 
-def read_reward(job_dir: Path) -> dict[str, float]:
+def rewardkit(*args: str, cwd: Path | None = None) -> int:
+    """Invoke ticket 016's resilient verifier and return its exit code.
+
+    There is deliberately no fallback to plain ``rewardkit``. Its task-group
+    failure boundary can turn a terminal judge error into a missing reward or
+    an errored numeric zero. ``ge-rewardkit`` preserves successful dimensions
+    and records the failed ones in ``reward-errors.json`` for the gate.
+    """
+    exe = require(
+        REWARDKIT,
+        "Install the ge-criteria package, or run inside the platform verifier "
+        "image where ge-rewardkit is preinstalled.",
+    )
+    return subprocess.run([exe, *args], cwd=cwd, text=True).returncode
+
+
+def read_reward(job_dir: Path, *, trial_dir: Path | None = None) -> dict[str, float]:
     """Find and parse the reward.json a trial produced under *job_dir*.
 
     Harbor's job layout nests trials by name, and the exact depth has changed
-    between versions, so this globs rather than hard-coding a path. The most
-    recently written file wins, which is the trial that just ran.
+    between versions, so this globs inside the already-resolved latest trial
+    rather than hard-coding a path. It never borrows a reward from an older
+    successful trial when the latest trial produced only an error sidecar.
     """
-    candidates = sorted(
-        job_dir.rglob("reward.json"), key=lambda p: p.stat().st_mtime, reverse=True
+    trial = trial_dir or resolve_trial_dir(job_dir)
+    direct = trial / "verifier" / "reward.json"
+    candidates = (
+        [direct] if direct.is_file() else _newest_first(trial.rglob("reward.json"))
     )
     if not candidates:
         raise FileNotFoundError(f"no reward.json found under {job_dir}")
 
-    data = json.loads(candidates[0].read_text())
-    return {k: float(v) for k, v in data.items() if isinstance(v, (int, float))}
+    path = candidates[0]
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise InvalidRewardFile(f"cannot read {path.name}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise InvalidRewardFile(f"{path.name} must contain a JSON object")
+
+    rewards: dict[str, float] = {}
+    for name, value in data.items():
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise InvalidRewardFile(f"reward {name!r} is not a finite number")
+        number = float(value)
+        if not math.isfinite(number):
+            raise InvalidRewardFile(f"reward {name!r} is not finite")
+        rewards[str(name)] = number
+    if not rewards:
+        raise EmptyRewardFile(f"{path.name} contains no rewards")
+    return rewards
+
+
+def read_reward_errors(
+    job_dir: Path, *, trial_dir: Path | None = None
+) -> dict[str, dict[str, object]]:
+    """Collect every reward-error sidecar belonging to the newest trial."""
+    trial = trial_dir or resolve_trial_dir(job_dir)
+    return collect_reward_errors(trial)
+
+
+_TRIAL_RESULT_KEYS = frozenset(
+    {
+        "trial_name",
+        "agent_info",
+        "exception_info",
+        "verifier_result",
+        "step_results",
+    }
+)
+
+
+def resolve_trial_dir(job_dir: Path) -> Path:
+    """Resolve the newest completed Harbor trial before reading its artifacts."""
+    for result_path in _newest_first(job_dir.rglob("result.json")):
+        relative = result_path.relative_to(job_dir)
+        if "steps" in relative.parts or "verifier" in relative.parts:
+            continue
+        try:
+            payload = json.loads(result_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            continue
+        if isinstance(payload, dict) and _TRIAL_RESULT_KEYS.intersection(payload):
+            return result_path.parent
+
+    # Unit fixtures and interrupted Harbor versions may lack a result document.
+    # In that compatibility case only, anchor to the newest verifier artifact.
+    artifacts = _newest_first(
+        [
+            *job_dir.rglob("reward.json"),
+            *job_dir.rglob("reward-errors.json"),
+        ]
+    )
+    if artifacts:
+        return _trial_dir_for(artifacts[0], job_dir)
+    return job_dir
+
+
+def _newest_first(paths: Iterable[Path]) -> list[Path]:
+    """Materialize paths in descending mtime order."""
+    return sorted(paths, key=lambda path: path.stat().st_mtime, reverse=True)
+
+
+def _trial_dir_for(artifact: Path, job_dir: Path) -> Path:
+    """Resolve a reward/sidecar artifact to its containing Harbor trial."""
+    relative = artifact.relative_to(job_dir)
+    parts = relative.parts
+    # Multi-step Harbor layouts may give each step its own result.json. Split
+    # at the structural marker before consulting result files so a step can
+    # never masquerade as the trial root and hide its siblings' sidecars.
+    for marker in ("steps", "verifier"):
+        if marker in parts:
+            return job_dir.joinpath(*parts[: parts.index(marker)])
+
+    for parent in artifact.parents:
+        if parent == job_dir:
+            break
+        if (parent / "result.json").is_file():
+            return parent
+    return artifact.parent
 
 
 #: Re-exported, not defined here. The server-side gate (SPEC 3.4, ticket 010)
@@ -117,4 +378,16 @@ def read_reward(job_dir: Path) -> dict[str, float]:
 #: pass the gate on a laptop and fail it on the server with no way to say which
 #: answer was right. `NoMainScore` comes with it so callers keep catching an
 #: authoring defect rather than a bare ValueError.
-__all__ = ["NoMainScore", "harbor", "main_score", "read_reward", "require", "rewardkit"]
+__all__ = [
+    "EmptyRewardFile",
+    "InvalidRewardFile",
+    "NoMainScore",
+    "harbor",
+    "main_score",
+    "read_reward",
+    "read_reward_errors",
+    "resolve_trial_dir",
+    "require",
+    "rewardkit",
+    "secure_gate_run",
+]

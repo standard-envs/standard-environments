@@ -606,6 +606,31 @@ describe("trial extraction credential boundary", () => {
     });
   });
 
+  it("names scrubbed key collisions independently of source object order", () => {
+    const first = `sk-proj-${"FirstCredential9".repeat(2)}`;
+    const second = `sk-proj-${"SecondCredential8".repeat(2)}`;
+    const existingMarker = "«redacted:credential-key-1»";
+    const forward = redactArtifact({
+      [first]: "first",
+      [existingMarker]: "safe",
+      [second]: "second",
+    });
+    const reverse = redactArtifact({
+      [second]: "second",
+      [existingMarker]: "safe",
+      [first]: "first",
+    });
+
+    expect(forward).toEqual(reverse);
+    expect(forward).toEqual({
+      [existingMarker]: "safe",
+      "«redacted:credential-key-2»": "first",
+      "«redacted:credential-key-3»": "second",
+    });
+    expect(JSON.stringify(forward)).not.toContain(first);
+    expect(JSON.stringify(forward)).not.toContain(second);
+  });
+
   it("lets sensitive key context dominate partial hits and propagate through containers", () => {
     const partial = `renewable-prefix::${JWT}`;
     expect(

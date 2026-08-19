@@ -45,6 +45,8 @@ from __future__ import annotations
 
 import json
 import logging
+import math
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -65,7 +67,12 @@ from ge_api.db.tables import (
     Trial,
     TrialReward,
 )
+from ge_core.harbor.reward_errors import (
+    collect_reward_errors,
+    normalize_reward_error_kind,
+)
 from ge_core.models.market import CredentialSource
+from ge_core.models.trial import RewardStatus
 from ge_core.scrubber import is_sensitive_key, scrub_keyed_value
 from ge_core.scrubber import scrub as shape_scrub
 
@@ -115,12 +122,44 @@ def _scrubbed(
         return scrub(value)
     if isinstance(value, dict):
         scrubbed: dict[Any, Any] = {}
-        for index, (child_key, child) in enumerate(value.items(), start=1):
-            safe_key = scrub(child_key) if isinstance(child_key, str) else child_key
-            collision = index
-            while safe_key in scrubbed:
-                safe_key = f"[redacted:credential-key-{collision}]"
-                collision += 1
+        prepared = [
+            (
+                child_key,
+                child,
+                scrub(child_key) if isinstance(child_key, str) else child_key,
+            )
+            for child_key, child in value.items()
+        ]
+        groups: dict[Any, list[Any]] = {}
+        for child_key, _child, safe_key in prepared:
+            groups.setdefault(safe_key, []).append(child_key)
+        occupied_keys = set(groups)
+        collision_names: dict[tuple[Any, Any], str] = {}
+        next_rank = 1
+        colliding_keys = sorted(
+            (
+                (safe_key, raw_key)
+                for safe_key, raw_keys in groups.items()
+                if len(raw_keys) > 1
+                for raw_key in raw_keys
+            ),
+            key=lambda pair: (str(pair[0]), str(pair[1])),
+        )
+        for safe_key, raw_key in colliding_keys:
+            while True:
+                candidate = f"[redacted:credential-key-{next_rank}]"
+                next_rank += 1
+                if candidate not in occupied_keys:
+                    break
+            collision_names[(safe_key, raw_key)] = candidate
+            occupied_keys.add(candidate)
+        for child_key, child, safe_key in prepared:
+            collision_name = collision_names.get((safe_key, child_key))
+            if collision_name is not None:
+                # Allocation is derived from canonical raw-key ordering but
+                # skips every original safe key and every previously assigned
+                # marker. The stored name contains no raw key or digest.
+                safe_key = collision_name
             scrubbed[safe_key] = _scrubbed(
                 child,
                 scrub,
@@ -172,11 +211,47 @@ _JOB_STAT_COLUMNS = (
 
 
 @dataclass(slots=True)
+class QuarantinedTrial:
+    """A parseable trial refused without exposing any untrusted field value."""
+
+    trial_id: UUID | None
+    reason: str
+
+
+@dataclass(slots=True)
 class IngestSummary:
     job_id: UUID
     n_trials: int
     n_rewards: int
     n_cost_records: int
+    n_unreadable: int = 0
+    quarantined: tuple[QuarantinedTrial, ...] = ()
+
+    @property
+    def n_quarantined(self) -> int:
+        return len(self.quarantined)
+
+
+@dataclass(frozen=True, slots=True)
+class _TrialReadBatch:
+    trials: list[dict[str, Any]]
+    unreadable: int
+
+
+def _quarantine_reason(exc: BaseException) -> str:
+    """Return a stable, value-free category for an expected trial refusal."""
+    message = str(exc)
+    if "collide after credential redaction" in message:
+        return "reward-dimension-collision"
+    if "duplicate reward dimension" in message:
+        return "reward-dimension-conflict"
+    if "TrialResult has no id" in message or "TrialResult must be" in message:
+        return "invalid-trial-identity"
+    if "credential material" in message or "registered credential" in message:
+        return "credential-bearing-identity"
+    if "reward" in message:
+        return "invalid-reward-evidence"
+    return "invalid-trial-structure"
 
 
 def read_trial_results(output_dir: Path | str | None) -> list[dict[str, Any]]:
@@ -191,26 +266,38 @@ def read_trial_results(output_dir: Path | str | None) -> list[dict[str, Any]]:
     Unreadable files are skipped rather than fatal: one corrupt trial must not
     cost us the other four thousand.
     """
+    return _read_trial_results(output_dir).trials
+
+
+def _read_trial_results(output_dir: Path | str | None) -> _TrialReadBatch:
+    """Read trials and retain an explicit count of files that could not parse."""
     if output_dir is None:
-        return []
+        return _TrialReadBatch([], 0)
     root = Path(output_dir)
     if not root.is_dir():
-        return []
+        return _TrialReadBatch([], 0)
 
     trials: list[dict[str, Any]] = []
+    unreadable = 0
     for result_path in sorted(root.glob("*/result.json")):
         try:
             payload = json.loads(result_path.read_text())
         except (OSError, json.JSONDecodeError):
             logger.warning("skipping unreadable trial result at %s", result_path)
+            unreadable += 1
             continue
-        if not isinstance(payload, dict) or "id" not in payload:
+        if not isinstance(payload, dict):
+            logger.warning("skipping non-object trial result at %s", result_path)
+            unreadable += 1
             continue
         digest = _read_lock_digest(result_path.parent / "lock.json")
         if digest:
             payload["_lock_task_digest"] = digest
+        reward_errors = collect_reward_errors(result_path.parent)
+        if reward_errors:
+            payload["_ge_reward_errors"] = reward_errors
         trials.append(payload)
-    return trials
+    return _TrialReadBatch(trials, unreadable)
 
 
 def _read_lock_digest(lock_path: Path) -> str | None:
@@ -248,8 +335,11 @@ async def ingest_job_result(
     # them); fall back to the per-trial files, which is what a real `harbor run`
     # actually leaves behind.
     trial_results: list[dict[str, Any]] = result.get("trial_results") or []
+    n_unreadable = 0
     if not trial_results:
-        trial_results = read_trial_results(output_dir)
+        batch = _read_trial_results(output_dir)
+        trial_results = batch.trials
+        n_unreadable = batch.unreadable
 
     # The payload minus `trial_results`: those become rows, and duplicating a
     # 5,000-trial array in a jsonb column makes the row unreadable and the
@@ -281,26 +371,51 @@ async def ingest_job_result(
 
     n_rewards = 0
     n_costs = 0
+    n_trials = 0
+    quarantined: list[QuarantinedTrial] = []
     for trial_result in trial_results:
-        rewards, costed = await ingest_trial_result(
-            session,
-            trial_result,
-            job_id=job_id,
-            submitted_by=submitted_by,
-            litellm_key=litellm_key,
-            credential_id=credential_id,
-            credential_source=credential_source,
-            scrub=scrub,
+        trial_id = (
+            _uuid(trial_result.get("id")) if isinstance(trial_result, dict) else None
         )
+        try:
+            async with session.begin_nested():
+                if not isinstance(trial_result, dict):
+                    raise ValueError("TrialResult must be an object")
+                rewards, costed = await ingest_trial_result(
+                    session,
+                    trial_result,
+                    job_id=job_id,
+                    submitted_by=submitted_by,
+                    litellm_key=litellm_key,
+                    credential_id=credential_id,
+                    credential_source=credential_source,
+                    scrub=scrub,
+                )
+        except (TypeError, ValueError, OverflowError) as exc:
+            # Structural refusal is a property of this one untrusted document,
+            # not a reason to roll back thousands of valid siblings.  Keep the
+            # report deliberately value-free: an exception can mention a raw
+            # credential-shaped field even though no such value reached storage.
+            reason = _quarantine_reason(exc)
+            quarantined.append(QuarantinedTrial(trial_id=trial_id, reason=reason))
+            logger.warning(
+                "quarantined structurally invalid trial id=%s reason=%s",
+                trial_id or "unknown",
+                reason,
+            )
+            continue
+        n_trials += 1
         n_rewards += rewards
         n_costs += int(costed)
 
     await session.flush()
     return IngestSummary(
         job_id=job_id,
-        n_trials=len(trial_results),
+        n_trials=n_trials,
         n_rewards=n_rewards,
         n_cost_records=n_costs,
+        n_unreadable=n_unreadable,
+        quarantined=tuple(quarantined),
     )
 
 
@@ -469,57 +584,160 @@ async def _ingest_rewards(
     namespaced by step so two steps scoring the same dimension do not collide
     into one row and silently lose a score.
     """
-    rewards: dict[str, float] = {}
+    rewards: dict[str, dict[str, Any]] = {}
     raw_dimensions: dict[str, str] = {}
+    authoritative = False
 
-    def add(dimension: object, value: Any) -> None:
+    def numeric(value: Any) -> float:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError("reward values must be numeric")
+        number = float(value)
+        if not math.isfinite(number):
+            raise ValueError("reward values must be finite")
+        return number
+
+    def add(dimension: object, row: dict[str, Any]) -> None:
         raw_dimension = str(dimension)
         safe_dimension = scrub(raw_dimension)
-        numeric_value = float(value)
         previous_raw = raw_dimensions.get(safe_dimension)
         if previous_raw is not None and previous_raw != raw_dimension:
             raise ValueError("reward dimensions collide after credential redaction")
-        if safe_dimension in rewards and rewards[safe_dimension] != numeric_value:
+        row = {**row, "dimension": safe_dimension}
+        if safe_dimension in rewards and rewards[safe_dimension] != row:
             raise ValueError("duplicate reward dimension has conflicting values")
         raw_dimensions[safe_dimension] = raw_dimension
-        rewards[safe_dimension] = numeric_value
+        rewards[safe_dimension] = row
 
-    verifier_result = trial_result.get("verifier_result") or {}
-    if not isinstance(verifier_result, dict):
+    verifier_result = trial_result.get("verifier_result")
+    if verifier_result is None:
         verifier_result = {}
-    for dimension, value in (verifier_result.get("rewards") or {}).items():
-        add(dimension, value)
+    if not isinstance(verifier_result, dict):
+        raise ValueError("verifier_result must be an object")
+    root_rewards = verifier_result.get("rewards")
+    if isinstance(root_rewards, dict):
+        authoritative = True
+    elif root_rewards is None:
+        root_rewards = {}
+    else:
+        raise ValueError("verifier rewards must be an object")
+    for dimension, value in root_rewards.items():
+        add(
+            dimension,
+            {
+                "trial_id": trial_id,
+                "value": numeric(value),
+                "status": RewardStatus.SCORED.value,
+                "error": None,
+                "attempts": None,
+                "kind": None,
+            },
+        )
 
     steps = trial_result.get("step_results") or []
     if not isinstance(steps, list):
-        steps = []
+        raise ValueError("step_results must be an array")
+    step_names: list[str | None] = []
     for step in steps:
         if not isinstance(step, dict):
-            continue
-        step_name = step.get("step_name") or "step"
-        step_verifier = step.get("verifier_result") or {}
+            raise ValueError("step_results entries must be objects")
+        step_name = step.get("step_name")
+        if step_name is not None and not isinstance(step_name, str):
+            raise ValueError("step_name must be a string")
+        step_names.append(step_name if step_name and step_name.strip() else None)
+
+    name_counts = Counter(name for name in step_names if name is not None)
+    occupied_names = {name for name in step_names if name is not None}
+    namespaces: list[str] = []
+    for ordinal, step_name in enumerate(step_names, start=1):
+        if step_name is not None and name_counts[step_name] == 1:
+            namespace = step_name
+        else:
+            namespace = f"{step_name or 'step'}[{ordinal}]"
+            while namespace in occupied_names:
+                namespace = f"@{namespace}"
+        occupied_names.add(namespace)
+        namespaces.append(namespace)
+
+    for step, step_name in zip(steps, namespaces, strict=True):
+        step_verifier = step.get("verifier_result")
+        if step_verifier is None:
+            step_verifier = {}
         if not isinstance(step_verifier, dict):
-            continue
-        step_rewards = step_verifier.get("rewards") or {}
+            raise ValueError("step verifier_result must be an object")
+        step_rewards = step_verifier.get("rewards")
+        if isinstance(step_rewards, dict):
+            authoritative = True
+        elif step_rewards is None:
+            step_rewards = {}
+        else:
+            raise ValueError("step verifier rewards must be an object")
         for dimension, value in step_rewards.items():
-            add(f"{step_name}/{dimension}", value)
+            name = f"{step_name}/{dimension}"
+            add(
+                name,
+                {
+                    "trial_id": trial_id,
+                    "value": numeric(value),
+                    "status": RewardStatus.SCORED.value,
+                    "error": None,
+                    "attempts": None,
+                    "kind": None,
+                },
+            )
 
-    if not rewards:
+    error_outcomes = trial_result.get("_ge_reward_errors")
+    if isinstance(error_outcomes, dict):
+        authoritative = True
+    elif error_outcomes is None:
+        error_outcomes = {}
+    else:
+        raise ValueError("reward error outcomes must be an object")
+    for dimension, outcome in error_outcomes.items():
+        if not isinstance(dimension, str) or not isinstance(outcome, dict):
+            raise ValueError("reward error outcomes must use string object entries")
+        error = outcome.get("error")
+        if outcome.get("status") != RewardStatus.ERRORED.value:
+            raise ValueError("reward error outcome must have errored status")
+        if not isinstance(error, str) or not error.strip():
+            raise ValueError("reward error outcome must contain an error")
+        attempts = outcome.get("attempts")
+        if attempts is not None and (
+            isinstance(attempts, bool) or not isinstance(attempts, int) or attempts < 0
+        ):
+            raise ValueError("reward error attempts must be non-negative integers")
+        kind = normalize_reward_error_kind(outcome.get("kind"))
+        safe_dimension = scrub(dimension)
+        existing = rewards.get(safe_dimension)
+        if (
+            kind == "aggregate"
+            and raw_dimensions.get(safe_dimension) == dimension
+            and existing is not None
+            and existing["status"] == RewardStatus.SCORED.value
+        ):
+            continue
+        add(
+            dimension,
+            {
+                "trial_id": trial_id,
+                "value": None,
+                "status": RewardStatus.ERRORED.value,
+                "error": scrub(error),
+                "attempts": attempts,
+                "kind": kind,
+            },
+        )
+
+    # Replace rather than merge only when a regrade produced an authoritative
+    # scored/error map. Partial Harbor payloads are also re-ingested after
+    # collection failures; absence there says nothing about prior grades and
+    # must not erase rows already stored from complete evidence.
+    if not authoritative:
         return 0
-
-    # Replace rather than merge: a regrade produces a new authoritative reward
-    # map, and leaving a stale dimension behind would show a score the verifier
-    # no longer emits.
     await session.execute(
         sa.delete(TrialReward).where(TrialReward.trial_id == trial_id)
     )
-    await session.execute(
-        sa.insert(TrialReward),
-        [
-            {"trial_id": trial_id, "dimension": dimension, "value": value}
-            for dimension, value in rewards.items()
-        ],
-    )
+    if rewards:
+        await session.execute(sa.insert(TrialReward), list(rewards.values()))
     return len(rewards)
 
 

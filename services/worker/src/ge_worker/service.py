@@ -539,10 +539,12 @@ class JobService:
         job.last_error = current.error
         await store.ack(session, job, status=current.status)
         logger.info(
-            "job %s finished status=%s trials=%s",
+            "job %s finished status=%s trials=%s unreadable=%s quarantined=%s",
             job.job_id,
             current.status.value,
             ingested.n_trials if ingested else 0,
+            ingested.n_unreadable if ingested else 0,
+            ingested.n_quarantined if ingested else 0,
         )
         return PollOutcome(
             job_id=job.job_id,

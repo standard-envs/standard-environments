@@ -57,7 +57,7 @@ from ge_core.models.task import (
     gate_outcome,
     gate_passed,
 )
-from ge_core.models.trial import TrialRecord, TrialReward
+from ge_core.models.trial import RewardStatus, TrialRecord, TrialReward
 from ge_core.models.user import (
     Capability,
     Contributor,
@@ -96,6 +96,7 @@ __all__ = [
     "Review",
     "ReviewComment",
     "ReviewDecision",
+    "RewardStatus",
     "ReviewState",
     "Rfq",
     "RfqState",

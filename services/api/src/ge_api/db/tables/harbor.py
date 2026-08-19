@@ -251,6 +251,18 @@ class TrialReward(Base):
     __tablename__ = "trial_rewards"
     __table_args__ = (
         sa.Index("ix_trial_rewards_dimension_value", "dimension", "value"),
+        sa.CheckConstraint("status IN ('scored', 'errored')", name="status"),
+        sa.CheckConstraint(
+            "(status = 'scored' AND value IS NOT NULL AND error IS NULL "
+            "AND kind IS NULL) OR "
+            "(status = 'errored' AND value IS NULL AND error IS NOT NULL "
+            "AND btrim(error) <> '' "
+            "AND kind IS NOT NULL AND btrim(kind) <> '')",
+            name="outcome_shape",
+        ),
+        sa.CheckConstraint(
+            "attempts IS NULL OR attempts >= 0", name="attempts_nonnegative"
+        ),
     )
 
     trial_id: Mapped[UUID] = mapped_column(
@@ -259,7 +271,13 @@ class TrialReward(Base):
         primary_key=True,
     )
     dimension: Mapped[str] = mapped_column(sa.Text, primary_key=True)
-    value: Mapped[float] = mapped_column(sa.Float, nullable=False)
+    value: Mapped[float | None] = mapped_column(sa.Float)
+    status: Mapped[str] = mapped_column(
+        sa.Text, nullable=False, server_default="scored"
+    )
+    error: Mapped[str | None] = mapped_column(sa.Text)
+    attempts: Mapped[int | None] = mapped_column(sa.Integer)
+    kind: Mapped[str | None] = mapped_column(sa.Text)
 
 
 class Dataset(Base):

@@ -1,0 +1,797 @@
+"""The local validity gate: outcome vocabulary, void handling, and the pin.
+
+None of this needs Harbor. What it does need is to agree with the server, and
+the way it is written to guarantee that is by driving `ge_core`'s own
+`gate_outcome` through `LocalGate` -- so a test here that passes and a gate row
+there that disagrees is impossible by construction rather than by convention.
+The real `harbor run` half lives in `test_harbor_loop.py` behind the `harbor`
+marker.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from ge_cli import _gate, _harbor
+from ge_cli import main as main_module
+from ge_cli._gate import LocalGate, RungResult
+from ge_cli.main import app
+from ge_core.harbor import pin as pin_module
+from ge_core.harbor.errors import classify_exception
+from ge_core.harbor.pin import PinUnreadable, pinned_harbor_version
+from ge_core.models.task import GateError, GateOutcome, GateRung
+
+runner = CliRunner()
+
+NOW = datetime(2026, 8, 17, tzinfo=UTC)
+
+
+def _rung(rung: GateRung, reward: float | None, exceptions: int | None = 0, **kw):
+    return RungResult(rung=rung, reward=reward, exceptions=exceptions, **kw)
+
+
+def _gate_for(nop, oracle, **kw) -> LocalGate:
+    return LocalGate(
+        nop=nop,
+        oracle=oracle,
+        canary_present=kw.pop("canary_present", True),
+        schema_valid=kw.pop("schema_valid", True),
+        quality_check_passed=kw.pop("quality_check_passed", True),
+        checked_at=kw.pop("checked_at", NOW),
+        **kw,
+    )
+
+
+# --- the four SPEC 8.4b outcomes --------------------------------------------
+
+
+def test_a_clean_ladder_is_passing():
+    gate = _gate_for(_rung(GateRung.NOP, 0.0), _rung(GateRung.ORACLE, 1.0))
+    assert gate.outcome is GateOutcome.PASSING
+    assert gate.passed and gate.satisfied
+    assert "gradeable" in gate.meaning
+
+
+def test_a_scoring_nop_says_the_task_measures_nothing():
+    gate = _gate_for(_rung(GateRung.NOP, 0.5), RungResult(rung=GateRung.ORACLE))
+    assert gate.outcome is GateOutcome.NOP_POSITIVE
+    assert "not measuring anything" in gate.meaning
+
+
+def test_an_oracle_below_one_says_the_reference_solution_fails():
+    gate = _gate_for(_rung(GateRung.NOP, 0.0), _rung(GateRung.ORACLE, 0.0))
+    assert gate.outcome is GateOutcome.ORACLE_BELOW_ONE
+    assert "reference solution" in gate.meaning
+
+
+def test_a_rung_that_produced_no_reward_file_is_void_not_a_zero():
+    """The distinction the old rendering destroyed (`main.py` pre-011).
+
+    A void trial reported as `run failed: ...` under a red FAIL mark reads, to
+    anyone scanning output, as a score of zero. The reward must stay NULL and
+    the outcome must be `void`.
+    """
+    gate = _gate_for(
+        _rung(GateRung.NOP, 0.0),
+        RungResult(
+            rung=GateRung.ORACLE,
+            exceptions=1,
+            error=GateError.REWARD_FILE_MISSING,
+            detail="no reward.json",
+        ),
+    )
+    assert gate.outcome is GateOutcome.VOID
+    assert gate.document()["oracle_reward"] is None
+    assert gate.document()["gate_error"] == "reward_file_missing"
+    assert "void, not failed" in gate.meaning
+
+
+def test_void_outranks_a_nop_that_also_scored():
+    """Precedence is `GATE_OUTCOME_PRECEDENCE`'s, not this module's."""
+    gate = _gate_for(
+        _rung(GateRung.NOP, None, exceptions=1, error=GateError.IMAGE_UNRESOLVABLE),
+        RungResult(rung=GateRung.ORACLE),
+    )
+    assert gate.outcome is GateOutcome.VOID
+
+
+def test_skipping_the_runs_reports_not_run_rather_than_a_verdict():
+    gate = LocalGate(
+        canary_present=True, schema_valid=True, skipped=frozenset({"runs"})
+    )
+    assert gate.outcome is GateOutcome.NOT_RUN
+
+
+# --- skipped is not passed ---------------------------------------------------
+
+
+def test_a_skipped_quality_check_cannot_be_passing_but_does_not_fail_the_exit():
+    """The one place `passed` and the exit code part company.
+
+    `passed` is the database's five-of-five answer and `--json` reports it
+    unchanged, so CI and the server read one number. The exit code is the
+    laptop's question -- did anything I asked for fail -- and a check the
+    operator skipped did not.
+    """
+    gate = _gate_for(
+        _rung(GateRung.NOP, 0.0),
+        _rung(GateRung.ORACLE, 1.0),
+        quality_check_passed=False,
+        skipped=frozenset({"quality"}),
+    )
+    assert gate.outcome is GateOutcome.CHECKS_FAILED
+    assert gate.passed is False
+    assert gate.satisfied is True
+    assert "skipped check is not a passed one" in gate.meaning
+
+
+def test_a_quality_check_that_actually_failed_fails_the_exit():
+    gate = _gate_for(
+        _rung(GateRung.NOP, 0.0),
+        _rung(GateRung.ORACLE, 1.0),
+        quality_check_passed=False,
+    )
+    assert gate.outcome is GateOutcome.CHECKS_FAILED
+    assert gate.satisfied is False
+
+
+def test_a_skipped_check_does_not_hide_an_executed_structure_failure():
+    gate = _gate_for(
+        _rung(GateRung.NOP, 0.0),
+        _rung(GateRung.ORACLE, 1.0),
+        schema_valid=False,
+        quality_check_passed=False,
+        skipped=frozenset({"quality"}),
+    )
+    assert gate.outcome is GateOutcome.CHECKS_FAILED
+    assert "structural or profile validation failed" in gate.meaning
+    assert "was skipped" not in gate.meaning
+
+
+def test_skipped_runs_still_name_a_missing_canary():
+    gate = LocalGate(
+        canary_present=False,
+        schema_valid=True,
+        skipped=frozenset({"runs", "quality"}),
+    )
+    assert gate.outcome is GateOutcome.NOT_RUN
+    assert "instruction canary is missing" in gate.meaning
+
+
+# --- the JSON contract -------------------------------------------------------
+
+
+def test_the_json_document_carries_every_field_the_api_stores():
+    """`--json` is 009's read model, so CI and the server share a vocabulary."""
+    gate = _gate_for(_rung(GateRung.NOP, 0.0), _rung(GateRung.ORACLE, 1.0))
+    document = gate.document()
+    for key in (
+        "outcome",
+        "passed",
+        "nop_reward",
+        "oracle_reward",
+        "nop_exceptions",
+        "oracle_exceptions",
+        "gate_error",
+        "gate_error_detail",
+        "canary_present",
+        "schema_valid",
+        "quality_check_passed",
+        "quality_check_notes",
+        "checked_at",
+    ):
+        assert key in document, key
+    # The acceptance's rollup, beside the per-rung counts rather than instead
+    # of them: "which rung voided" is the question an author actually has.
+    assert document["exceptions"] == 0
+    assert json.loads(json.dumps(document))["outcome"] == "passing"
+
+
+def test_json_mode_prints_only_json(tmp_path: Path, monkeypatch):
+    """CI parses stdout, so a colour block in front of it is a broken contract."""
+    monkeypatch.setattr(
+        _gate,
+        "run_ladder",
+        lambda task_dir, **_kwargs: (
+            _rung(GateRung.NOP, 0.0),
+            _rung(GateRung.ORACLE, 1.0),
+            NOW,
+        ),
+    )
+    task_dir = tmp_path / "task"
+    task_dir.mkdir()
+    result = runner.invoke(
+        app, ["task", "validate", str(task_dir), "--skip-quality", "--json"]
+    )
+    document = json.loads(result.output)
+    assert document["nop_reward"] == 0.0
+    assert document["oracle_reward"] == 1.0
+
+
+# --- reading a real harbor job directory ------------------------------------
+
+
+def test_a_trial_exception_is_read_off_harbors_own_result_json(tmp_path: Path):
+    """The shape verified against harbor 0.21.0 output, not invented here."""
+    trial = tmp_path / "2026-01-01__00-00-00" / "demo__abc"
+    trial.mkdir(parents=True)
+    (trial / "result.json").write_text(
+        json.dumps(
+            {
+                "id": "t1",
+                "exception_info": {
+                    "exception_type": "FileNotFoundError",
+                    "exception_message": "Solution script not found",
+                },
+            }
+        )
+    )
+    thrown = _gate._trial_exception(trial)
+    assert thrown is not None
+    assert thrown.exception_type == "FileNotFoundError"
+    assert thrown.detail == "FileNotFoundError: Solution script not found"
+
+
+def test_a_clean_trial_reports_no_exception(tmp_path: Path):
+    trial = tmp_path / "job" / "demo__abc"
+    trial.mkdir(parents=True)
+    (trial / "result.json").write_text(json.dumps({"id": "t1", "exception_info": None}))
+    assert _gate._trial_exception(trial) is None
+
+
+def test_a_step_exception_cannot_replace_the_clean_trial_exception(tmp_path: Path):
+    trial = tmp_path / "job" / "demo__abc"
+    step = trial / "steps" / "analyze"
+    step.mkdir(parents=True)
+    (trial / "result.json").write_text(json.dumps({"id": "t1", "exception_info": None}))
+    (step / "result.json").write_text(
+        json.dumps(
+            {
+                "exception_info": {
+                    "exception_type": "HandledStepError",
+                    "exception_message": "step recovered",
+                }
+            }
+        )
+    )
+
+    assert _gate._trial_exception(trial) is None
+
+
+def _fake_harbor_artifacts(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    reward: object | None = None,
+    reward_text: str | None = None,
+    reward_errors: object | None = None,
+    exception_type: str | None = None,
+    exception_message: str = "",
+) -> None:
+    def fake(**kwargs: object):
+        jobs_dir = Path(str(kwargs["jobs_dir"]))
+        trial = jobs_dir / "job" / "demo__trial"
+        verifier = trial / "verifier"
+        verifier.mkdir(parents=True)
+        if reward_text is not None:
+            (verifier / "reward.json").write_text(reward_text)
+        elif reward is not None:
+            (verifier / "reward.json").write_text(json.dumps(reward))
+        if reward_errors is not None:
+            (verifier / "reward-errors.json").write_text(json.dumps(reward_errors))
+        (trial / "result.json").write_text(
+            json.dumps(
+                {
+                    "exception_info": (
+                        {
+                            "exception_type": exception_type,
+                            "exception_message": exception_message,
+                        }
+                        if exception_type
+                        else None
+                    )
+                }
+            )
+        )
+        # Newer job-level result documents have no verifier directory of their
+        # own; the CLI must still resolve the trial sidecar below them.
+        (trial.parent / "result.json").write_text(json.dumps({"stats": {}}))
+        return subprocess.CompletedProcess([], 0, "", "")
+
+    monkeypatch.setattr(_harbor, "secure_gate_run", fake)
+
+
+def test_terminal_dimension_error_voids_numeric_survivors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    _fake_harbor_artifacts(
+        monkeypatch,
+        reward={"programmatic": 1.0},
+        reward_errors={
+            "judged": {
+                "status": "errored",
+                "kind": "llm",
+                "error": "RateLimitError: provider overloaded",
+                "attempts": 3,
+            }
+        },
+    )
+
+    rung = _gate.run_rung(tmp_path, GateRung.ORACLE)
+
+    assert rung.reward is None
+    assert rung.exceptions == 1
+    assert rung.error is GateError.JUDGE_UNAVAILABLE
+    assert "judged" in (rung.detail or "")
+    assert "3 attempt" in (rung.detail or "")
+
+
+def test_gate_auto_consent_uses_only_the_secure_launcher(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PATH", "/trusted/bin:/usr/bin")
+    monkeypatch.setenv("OPENAI_API_KEY", "must-not-reach-harbor")
+    observed: dict[str, object] = {}
+
+    def fake(**kwargs: object) -> subprocess.CompletedProcess[str]:
+        observed.update(kwargs)
+        jobs_dir = Path(str(kwargs["jobs_dir"]))
+        trial = jobs_dir / "job" / "demo__trial"
+        verifier = trial / "verifier"
+        verifier.mkdir(parents=True)
+        (verifier / "reward.json").write_text('{"reward": 0.0}')
+        (trial / "result.json").write_text('{"exception_info": null}')
+        return subprocess.CompletedProcess([], 0, "", "")
+
+    monkeypatch.setattr(_harbor, "secure_gate_run", fake)
+
+    rung = _gate.run_rung(tmp_path, GateRung.NOP)
+
+    assert rung.reward == 0.0
+    assert observed["rung"] is GateRung.NOP
+    assert observed["task_dir"] == tmp_path
+    assert "OPENAI_API_KEY" not in _harbor.bootstrap_env()
+    assert _harbor.bootstrap_env()["PATH"] == os.environ["PATH"]
+
+
+def test_direct_harbor_api_refuses_detached_auto_consent() -> None:
+    with pytest.raises(ValueError, match="secure_gate_run"):
+        _harbor.harbor("run", "--yes", env={"PATH": "/trusted/bin"})
+
+
+def test_secure_gate_transports_exact_judge_secret_outside_argv_and_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    secret = "sk-local-gate-exact\nline=two"
+    source = tmp_path / "judge-source.json"
+    source.write_text(
+        json.dumps({"env": {"OPENAI_API_KEY": secret}, "unset": ["CODEX_HOME"]})
+    )
+    source.chmod(0o600)
+    task_dir = tmp_path / "task"
+    jobs_dir = tmp_path / "jobs"
+    task_dir.mkdir()
+    jobs_dir.mkdir()
+    monkeypatch.setenv("OPENAI_API_KEY", "ambient-must-not-cross")
+    monkeypatch.setattr(_harbor, "require", lambda *_args: "/usr/bin/true")
+    observed: dict[str, object] = {}
+
+    def fake_run(
+        command: list[str], **kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        observed["command"] = command
+        observed["env"] = kwargs["env"]
+        channel_path = Path(command[command.index("--verifier-channel") + 1])
+        observed["channel"] = json.loads(channel_path.read_text())
+        exit_path = Path(command[command.index("--exit-code") + 1])
+        log_path = Path(command[command.index("--log") + 1])
+        exit_path.write_text("0")
+        log_path.write_text("safe output")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    result = _harbor.secure_gate_run(
+        task_dir=task_dir,
+        rung=GateRung.ORACLE,
+        jobs_dir=jobs_dir,
+        judge="codex",
+        model="gpt-5.2",
+        judge_env_file=source,
+    )
+
+    command = observed["command"]
+    assert isinstance(command, list)
+    assert secret not in " ".join(command)
+    assert observed["env"] == {"PATH": os.environ["PATH"]}
+    assert observed["channel"] == {
+        "env": {
+            "OPENAI_API_KEY": secret,
+            "REWARDKIT_JUDGE": "codex",
+            "REWARDKIT_MODEL": "gpt-5.2",
+        },
+        "unset": ["CODEX_HOME"],
+    }
+    assert source.exists()
+    assert result.returncode == 0
+
+
+def test_secure_gate_refuses_deletion_only_force_value_without_echo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    value = "opaque-force-value"
+    source = tmp_path / "judge-source.json"
+    source.write_text(json.dumps({"env": {"CLAUDE_FORCE_OAUTH": value}, "unset": []}))
+    source.chmod(0o600)
+    task_dir = tmp_path / "task"
+    jobs_dir = tmp_path / "jobs"
+    task_dir.mkdir()
+    jobs_dir.mkdir()
+    monkeypatch.setattr(_harbor, "require", lambda *_args: "/usr/bin/true")
+
+    with pytest.raises(ValueError, match="CLAUDE_FORCE_OAUTH") as excinfo:
+        _harbor.secure_gate_run(
+            task_dir=task_dir,
+            rung=GateRung.ORACLE,
+            jobs_dir=jobs_dir,
+            judge_env_file=source,
+        )
+
+    assert value not in str(excinfo.value)
+
+
+def test_malformed_dimension_error_sidecar_matches_servers_reserved_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    _fake_harbor_artifacts(
+        monkeypatch,
+        reward={"programmatic": 1.0},
+        reward_errors={"judged": {"status": "errored", "attempts": 3}},
+    )
+
+    rung = _gate.run_rung(tmp_path, GateRung.ORACLE)
+
+    assert rung.reward is None
+    assert rung.exceptions == 1
+    assert rung.error is GateError.VERIFIER_FAILED
+    assert "__verifier__" in (rung.detail or "")
+    assert "unreadable or malformed" in (rung.detail or "")
+
+
+@pytest.mark.parametrize("reward_text", ["{not-json", '{"reward": "bad"}'])
+def test_malformed_reward_remains_verifier_failure_with_judge_sidecar(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    reward_text: str,
+):
+    _fake_harbor_artifacts(
+        monkeypatch,
+        reward_text=reward_text,
+        reward_errors={
+            "judged": {
+                "status": "errored",
+                "kind": "llm",
+                "error": "judge unavailable",
+                "attempts": 3,
+            }
+        },
+    )
+
+    rung = _gate.run_rung(tmp_path, GateRung.ORACLE)
+
+    assert rung.reward is None
+    assert rung.error is GateError.VERIFIER_FAILED
+    assert "reward" in (rung.detail or "")
+    assert "judge unavailable" not in (rung.detail or "")
+
+
+def test_explicit_verifier_dimension_error_is_not_mislabeled_as_judge(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    _fake_harbor_artifacts(
+        monkeypatch,
+        reward={"programmatic": 1.0},
+        reward_errors={
+            "configuration": {
+                "status": "errored",
+                "kind": "verifier",
+                "error": "verifier configuration is invalid",
+                "attempts": 0,
+            }
+        },
+    )
+
+    rung = _gate.run_rung(tmp_path, GateRung.ORACLE)
+
+    assert rung.reward is None
+    assert rung.error is GateError.VERIFIER_FAILED
+
+
+@pytest.mark.parametrize(
+    "kind",
+    ["programmatic", "aggregate", "pending", None, [], {}],
+    ids=["programmatic", "aggregate", "pending", "missing", "list", "object"],
+)
+def test_only_judge_kinds_are_classified_as_judge_unavailable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: object
+):
+    outcome: dict[str, object] = {
+        "status": "errored",
+        "error": "dimension did not produce trustworthy evidence",
+        "attempts": 0,
+    }
+    if kind is not None:
+        outcome["kind"] = kind
+    _fake_harbor_artifacts(
+        monkeypatch,
+        reward={"programmatic": 1.0},
+        reward_errors={"configuration": outcome},
+    )
+
+    rung = _gate.run_rung(tmp_path, GateRung.ORACLE)
+
+    assert rung.reward is None
+    assert rung.error is GateError.VERIFIER_FAILED
+
+
+def test_mixed_judge_and_verifier_errors_fail_closed_deterministically(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    _fake_harbor_artifacts(
+        monkeypatch,
+        reward={"programmatic": 1.0},
+        reward_errors={
+            "a-judge": {
+                "status": "errored",
+                "kind": "llm",
+                "error": "judge unavailable",
+                "attempts": 3,
+            },
+            "z-verifier": {
+                "status": "errored",
+                "kind": "programmatic",
+                "error": "programmatic verifier crashed",
+                "attempts": 0,
+            },
+        },
+    )
+
+    rung = _gate.run_rung(tmp_path, GateRung.ORACLE)
+
+    assert rung.error is GateError.VERIFIER_FAILED
+    assert "z-verifier" in (rung.detail or "")
+
+
+def test_cli_reader_collects_root_and_namespaced_step_errors(tmp_path: Path):
+    trial = tmp_path / "job" / "demo__trial"
+    root = trial / "verifier/reward-errors.json"
+    root.parent.mkdir(parents=True)
+    root.write_text(
+        json.dumps(
+            {
+                "root": {
+                    "status": "errored",
+                    "kind": "llm",
+                    "error": "root failure",
+                    "attempts": 1,
+                }
+            }
+        )
+    )
+    step = trial / "steps/analyze/verifier/reward-errors.json"
+    step.parent.mkdir(parents=True)
+    step.write_text(
+        json.dumps(
+            {
+                "judged": {
+                    "status": "errored",
+                    "kind": "llm",
+                    "error": "step failure",
+                    "attempts": 2,
+                }
+            }
+        )
+    )
+    # A step may carry its own result document. It is still not the trial root:
+    # the collector must see and namespace every sibling step from above it.
+    (step.parent.parent / "result.json").write_text(
+        json.dumps({"step_name": "analyze"})
+    )
+    (trial / "result.json").write_text(json.dumps({"exception_info": None}))
+    (trial.parent / "result.json").write_text(json.dumps({"stats": {}}))
+
+    errors = _harbor.read_reward_errors(tmp_path)
+
+    assert set(errors) == {"root", "analyze/judged"}
+
+
+@pytest.mark.parametrize(
+    "reward_text",
+    [
+        "{not-json",
+        "{}",
+        "[]",
+        '{"reward": "not-a-number"}',
+        '{"reward": 1.0, "note": "mixed invalid value"}',
+    ],
+)
+def test_bad_reward_file_is_a_structured_json_void(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reward_text: str
+):
+    _fake_harbor_artifacts(monkeypatch, reward_text=reward_text)
+
+    def ladder(task_dir: Path, **_kwargs: object):
+        return (
+            _gate.run_rung(task_dir, GateRung.NOP),
+            RungResult(rung=GateRung.ORACLE),
+            NOW,
+        )
+
+    monkeypatch.setattr(_gate, "run_ladder", ladder)
+    task_dir = tmp_path / "task"
+    task_dir.mkdir()
+    result = runner.invoke(
+        app, ["task", "validate", str(task_dir), "--skip-quality", "--json"]
+    )
+
+    document = json.loads(result.output)
+    assert result.exit_code == 1
+    assert document["outcome"] == "void"
+    assert document["nop_reward"] is None
+    assert document["gate_error"] == "verifier_failed"
+
+
+def test_unreadable_reward_file_has_a_typed_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    reward = tmp_path / "reward.json"
+    reward.write_text('{"reward": 1.0}')
+    original = Path.read_text
+
+    def unreadable(path: Path, *args, **kwargs):
+        if path == reward:
+            raise PermissionError("permission denied")
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", unreadable)
+    with pytest.raises(_harbor.InvalidRewardFile, match="permission denied"):
+        _harbor.read_reward(tmp_path)
+
+
+def test_unreadable_reward_file_is_a_structured_json_void(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    _fake_harbor_artifacts(monkeypatch, reward={"reward": 1.0})
+    original = Path.read_text
+
+    def unreadable(path: Path, *args, **kwargs):
+        if path.name == "reward.json":
+            raise PermissionError("permission denied")
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", unreadable)
+
+    def ladder(task_dir: Path, **_kwargs: object):
+        return (
+            _gate.run_rung(task_dir, GateRung.NOP),
+            RungResult(rung=GateRung.ORACLE),
+            NOW,
+        )
+
+    monkeypatch.setattr(_gate, "run_ladder", ladder)
+    task_dir = tmp_path / "task"
+    task_dir.mkdir()
+    result = runner.invoke(
+        app, ["task", "validate", str(task_dir), "--skip-quality", "--json"]
+    )
+
+    document = json.loads(result.output)
+    assert result.exit_code == 1
+    assert document["outcome"] == "void"
+    assert document["gate_error"] == "verifier_failed"
+    assert "permission denied" in document["gate_error_detail"]
+
+
+def test_exception_classification_uses_type_not_message(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    _fake_harbor_artifacts(
+        monkeypatch,
+        exception_type="FileNotFoundError",
+        exception_message="authentication policy file is missing",
+    )
+
+    rung = _gate.run_rung(tmp_path, GateRung.ORACLE)
+
+    assert rung.error is GateError.HARNESS_ERROR
+    assert "authentication policy" in (rung.detail or "")
+
+
+@pytest.mark.parametrize(
+    ("thrown", "code"),
+    [
+        ("RewardFileNotFoundError", GateError.REWARD_FILE_MISSING),
+        ("ImagePullError", GateError.IMAGE_UNRESOLVABLE),
+        ("JudgeUnavailable", GateError.JUDGE_UNAVAILABLE),
+        ("TrialTimeoutError", GateError.TIMEOUT),
+        ("FileNotFoundError", GateError.HARNESS_ERROR),
+    ],
+)
+def test_the_cli_classifies_exceptions_with_the_servers_taxonomy(thrown, code):
+    """One table in `ge-core`, so a failure gets one code wherever it is seen."""
+    assert classify_exception(thrown) is code
+
+
+# --- the harbor pin ----------------------------------------------------------
+
+
+def test_the_pin_is_read_from_ge_cores_own_metadata():
+    version = pinned_harbor_version()
+    declared = (
+        Path(__file__).parents[2] / "packages" / "ge-core" / "pyproject.toml"
+    ).read_text()
+    assert f'"harbor=={version}"' in declared
+
+
+@pytest.mark.parametrize(
+    ("requirement", "expected"),
+    [
+        ("harbor==0.21.0; extra == 'harbor'", "0.21.0"),
+        ('harbor==0.21.0; extra=="harbor"', "0.21.0"),
+        ("Harbor == 0.21.0 ; extra  ==  'Harbor'", "0.21.0"),
+    ],
+)
+def test_pin_parser_accepts_equivalent_metadata_spacing_and_spelling(
+    monkeypatch: pytest.MonkeyPatch, requirement: str, expected: str
+):
+    monkeypatch.setattr(pin_module, "requires", lambda _distribution: [requirement])
+    assert pin_module.pinned_harbor_version() == expected
+
+
+def test_doctor_fails_when_the_installed_harbor_is_not_the_pinned_one(monkeypatch):
+    """`ge doctor` has to say *which* harbor, not merely that there is one.
+
+    Our `tasks.digest` reimplements Harbor's content-digest algorithm (002), so
+    an unpinned Harbor stops trials resolving to tasks with no error anywhere.
+    """
+    monkeypatch.setattr(main_module, "pinned_harbor_version", lambda: "9.9.9")
+    finding = main_module._check_harbor_version()
+    assert finding.ok is False
+    assert "9.9.9" in finding.detail
+
+
+def test_doctor_says_so_when_the_pin_itself_cannot_be_read(monkeypatch):
+    def explode() -> str:
+        raise PinUnreadable("ge-core declares no `harbor` extra")
+
+    monkeypatch.setattr(main_module, "pinned_harbor_version", explode)
+    finding = main_module._check_harbor_version()
+    assert finding.ok is False
+    assert "cannot read the pin" in finding.detail
+
+
+def test_doctor_fails_when_a_present_tool_cannot_run(monkeypatch):
+    monkeypatch.setattr(
+        main_module,
+        "_check_harbor_version",
+        lambda: main_module.Finding("harbor", True, "0.21.0"),
+    )
+    monkeypatch.setattr(main_module.shutil, "which", lambda tool: f"/tools/{tool}")
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *_args, **_kwargs: subprocess.CompletedProcess(
+            args=[], returncode=1, stdout="", stderr="broken import"
+        ),
+    )
+
+    result = runner.invoke(app, ["doctor"])
+
+    assert result.exit_code == 1
+    assert "broken import" in result.output

@@ -35,11 +35,11 @@ not Harbor's (D11).
 
 **Void is not zero, and this is the only writer that can prove it.** 009 built the
 exception taxonomy; every row in the database still reads `not_run` because
-nothing ever wrote to it. A rung that threw produced no reward file, so it is
-recorded as one exception with the reward left NULL -- never as 0.0, which would
-be indistinguishable from a task a do-nothing agent legitimately failed (R9,
-SPEC 5.3a). A void nop also stops the ladder: a rung that could not answer has
-not established that anything is in order.
+nothing ever wrote to it. A rung that threw produced no trustworthy complete
+reward, so it is recorded as one exception with the reward left NULL -- never
+as 0.0, which would be indistinguishable from a task a do-nothing agent
+legitimately failed (R9, SPEC 5.3a). A void nop also stops the ladder: a rung
+that could not answer has not established that anything is in order.
 
 **What is still not live.** `quality_check_passed` is out of scope this wave
 (`harbor check` costs tokens and picks its own model), so it stays false and the
@@ -82,9 +82,13 @@ from ge_api.services.credentials import (
     select_credentials_for_job,
 )
 from ge_api.services.job_env import JobEnvRefused, build_job_env
+from ge_core.harbor.errors import classify_exception
+from ge_core.harbor.reward_errors import reward_error_category
 from ge_core.harbor.scoring import NoMainScore, main_score
 from ge_core.models.credential import CredentialRole
+from ge_core.models.task import RUNG_TARGETS as _RUNG_TARGETS
 from ge_core.models.task import GateError, GateRung
+from ge_core.models.trial import RewardStatus
 from ge_core.ports.meter import CostMeter, SpendRefused, enforce_ceiling
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
@@ -103,32 +107,10 @@ GATE_KIND = "validity_gate"
 NOP_AGENT = "nop"
 ORACLE_AGENT = "oracle"
 
-#: What each rung must score for the task to be well-formed. A task where a
-#: do-nothing agent scores above zero is rewarding something other than the
-#: work; one where the reference solution scores below one has a rubric nobody
-#: can satisfy.
-RUNG_TARGETS = {NOP_AGENT: 0.0, ORACLE_AGENT: 1.0}
-
-#: Harbor exception type -> our `GateError`. Substring match on the type name,
-#: because Harbor names its exceptions and we do not control that list; the
-#: catch-all is `HARNESS_ERROR` and it is honest rather than a guess. Ordered:
-#: the first match wins, so more specific names come first.
-_EXCEPTION_CODES: tuple[tuple[str, GateError], ...] = (
-    ("RewardFileNotFound", GateError.REWARD_FILE_MISSING),
-    ("RewardFileEmpty", GateError.REWARD_FILE_MISSING),
-    ("Timeout", GateError.TIMEOUT),
-    ("Judge", GateError.JUDGE_UNAVAILABLE),
-    ("RateLimit", GateError.JUDGE_UNAVAILABLE),
-    ("Overloaded", GateError.JUDGE_UNAVAILABLE),
-    ("Image", GateError.IMAGE_UNRESOLVABLE),
-    ("Pull", GateError.IMAGE_UNRESOLVABLE),
-    ("Build", GateError.IMAGE_UNRESOLVABLE),
-    ("Auth", GateError.CREDENTIALS_FAILED),
-    ("Credential", GateError.CREDENTIALS_FAILED),
-    ("Verifier", GateError.VERIFIER_FAILED),
-    ("Artifact", GateError.ARTIFACT_MISSING),
-    ("Container", GateError.CONTAINER_CRASHED),
-)
+#: Re-exported, not defined here (`ge_core.models.task`). The CLI's local gate
+#: compares against the same thresholds and climbs the ladder on the same one,
+#: so there is exactly one place the numbers live.
+RUNG_TARGETS = _RUNG_TARGETS
 
 
 class GateRunRefused(RuntimeError):
@@ -589,7 +571,7 @@ def _should_climb(
     if rung is not GateRung.NOP or gate_error is not None:
         return False
     nop = rungs[GateRung.NOP.value]
-    return nop.exceptions == 0 and nop.reward == RUNG_TARGETS[GateRung.NOP.value]
+    return nop.exceptions == 0 and nop.reward == RUNG_TARGETS[GateRung.NOP]
 
 
 async def _enqueue_oracle_rung(
@@ -670,8 +652,8 @@ async def _read_rungs(
 async def _read_rung(session: AsyncSession, trial: Trial) -> RungResult:
     """One rung: its reward, or the reason there is not one.
 
-    Three ways a rung produces no number, and all three are the same fact -- no
-    reward file, so the trial is void rather than failed (SPEC 5.3a, R9):
+    Every way a rung produces no trustworthy complete reward is void rather
+    than failed (SPEC 5.3a, R9):
 
     * Harbor recorded an exception on the trial.
     * The trial finished with no rewards at all.
@@ -686,19 +668,70 @@ async def _read_rung(session: AsyncSession, trial: Trial) -> RungResult:
         code, detail = _classify(trial.exception_type, trial)
         return RungResult(exceptions=1, error=code, detail=detail)
 
-    rewards = {
-        row.dimension: row.value
-        for row in (
+    reward_rows = list(
+        (
             await session.execute(
-                sa.select(TrialReward).where(TrialReward.trial_id == trial.trial_id)
+                sa.select(TrialReward)
+                .where(TrialReward.trial_id == trial.trial_id)
+                .order_by(TrialReward.dimension)
             )
         ).scalars()
-    }
-    if not rewards:
+    )
+    errored = [row for row in reward_rows if row.status == RewardStatus.ERRORED.value]
+    if errored:
+        verifier_errors = [
+            row
+            for row in errored
+            if reward_error_category(row.dimension, row.kind) == "verifier"
+        ]
+        judge_errors = [
+            row
+            for row in errored
+            if reward_error_category(row.dimension, row.kind) == "judge"
+        ]
+        aggregate_errors = [
+            row
+            for row in errored
+            if reward_error_category(row.dimension, row.kind) == "aggregate"
+        ]
+        candidates = (
+            verifier_errors if verifier_errors else [*aggregate_errors, *judge_errors]
+        )
+        headline = next(
+            (row for row in candidates if row.dimension == "reward"), candidates[0]
+        )
         return RungResult(
             exceptions=1,
-            error=GateError.REWARD_FILE_MISSING,
-            detail=f"trial {trial.trial_name} produced no reward",
+            error=(
+                GateError.VERIFIER_FAILED
+                if verifier_errors or not judge_errors
+                else GateError.JUDGE_UNAVAILABLE
+            ),
+            detail=(
+                f"trial {trial.trial_name} dimension {headline.dimension} errored"
+                f" after {headline.attempts or 0} attempt(s): {headline.error}"
+            ),
+        )
+    rewards = {row.dimension: row.value for row in reward_rows if row.value is not None}
+    if not rewards:
+        verifier_present = trial.harbor_payload.get(
+            "verifier_result"
+        ) is not None or any(
+            isinstance(step, dict) and step.get("verifier_result") is not None
+            for step in (trial.harbor_payload.get("step_results") or [])
+        )
+        return RungResult(
+            exceptions=1,
+            error=(
+                GateError.VERIFIER_FAILED
+                if verifier_present
+                else GateError.REWARD_FILE_MISSING
+            ),
+            detail=(
+                f"trial {trial.trial_name} produced no trustworthy complete reward"
+                if verifier_present
+                else f"trial {trial.trial_name} produced no reward file"
+            ),
         )
     try:
         return RungResult(reward=main_score(rewards), exceptions=0)
@@ -709,10 +742,8 @@ async def _read_rung(session: AsyncSession, trial: Trial) -> RungResult:
 
 
 def _classify(exception_type: str, trial: Trial) -> tuple[GateError, str]:
-    for fragment, code in _EXCEPTION_CODES:
-        if fragment.lower() in exception_type.lower():
-            return code, f"{trial.trial_name}: {exception_type}"
-    return GateError.HARNESS_ERROR, f"{trial.trial_name}: {exception_type}"
+    """Use the same Harbor exception taxonomy as the local CLI gate."""
+    return classify_exception(exception_type), f"{trial.trial_name}: {exception_type}"
 
 
 def _rung_failure(

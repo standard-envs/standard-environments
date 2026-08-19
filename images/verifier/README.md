@@ -12,11 +12,11 @@ instead.
 ## Build
 
 ```bash
-# Context is the repo root, because the build copies packages/ge-criteria.
-docker build -t ge-verifier:0.1.0 -f images/verifier/Dockerfile .
+# Context is the repo root, because the build copies ge-core and ge-criteria.
+docker build -t ge-verifier:0.3.0 -f images/verifier/Dockerfile .
 ```
 
-**Size: 1.17 GB** (linux/arm64). The breakdown, since it is worth knowing what
+**Size: 550 MB** (local linux/arm64 build). The breakdown, since it is worth knowing what
 you are paying for:
 
 | Component | Size | Removable? |
@@ -25,7 +25,8 @@ you are paying for:
 | `pandas` + `numpy` + `onnxruntime` + `fontTools` | ~220 MB | No — pulled by `markitdown` via `magika` |
 | `duckdb` | 50 MB | No — the database criteria |
 | `asyncpg`, `lxml`, `pillow`, `pypdf`, … | ~80 MB | No |
-| python:3.12-slim base + poppler | ~250 MB | No |
+| python:3.13-slim base + poppler | ~250 MB | No |
+| Node 24 + pinned Codex/Claude judge CLIs | build-dependent | No — approved agent judges shell out to them |
 
 `markitdown` arrives with `harbor-rewardkit[all]` and is what a **judge** uses
 to read a `.docx`/`.pdf`/`.xlsx` listed in `[judge] files`. Dropping to
@@ -41,7 +42,7 @@ context** (SPEC §5.3). So the image is selected by `tests/Dockerfile`:
 
 ```dockerfile
 # tests/Dockerfile
-FROM ge-verifier:0.1.0
+FROM ge-verifier:0.3.0
 COPY . /tests
 ```
 
@@ -56,7 +57,7 @@ artifacts = [{ source = "/app/output.csv" }]
 ```bash
 # tests/test.sh
 #!/bin/bash
-exec rewardkit /tests
+exec ge-rewardkit /tests
 ```
 
 `ge task init` writes all three.
@@ -92,12 +93,12 @@ Two layers, both deliberate:
   validate` fails a task that bases on `:latest`.
 
 `/etc/ge-verifier.json` inside the image records the image version, the Python
-version, and the resolved version of all 16 pinned packages, so a stored grade
+version, and the resolved version of all 17 pinned packages, so a stored grade
 can be traced to exactly what produced it without the registry still holding
 the tag:
 
 ```bash
-docker run --rm ge-verifier:0.1.0 cat /etc/ge-verifier.json
+docker run --rm ge-verifier:0.3.0 cat /etc/ge-verifier.json
 ```
 
 Bump `IMAGE_VERSION` and the tag together when any pin changes.
@@ -111,24 +112,50 @@ all registered with no shadowing, that `rewardkit --help` runs, and that
 
 ```
 ok: 23 built-in + 23 ge-criteria
-pdftoppm version 22.12.0
+pdftoppm version 25.03.0
 ```
 
 ## Verifying offline grading
 
 ```bash
 docker run --rm --network none \
-  -v /path/to/workspace:/app:ro \
-  -v $PWD/images/verifier/example/tests:/tests:ro \
-  -v /tmp/out:/out \
-  ge-verifier:0.1.0 \
-  rewardkit /tests --workspace /app --output /out/reward.json
+  -v $PWD/images/verifier/example:/tests:ro \
+  -v /tmp/out:/logs/verifier \
+  ge-verifier:0.3.0
 ```
 
-`example/tests/` grades a small workbook and exercises both a built-in and
-ge-criteria across two reward dimensions. With `--network none` it prints
-`correctness: 1.0 / formatting: 1.0 / reward: 1.0`.
+`example/tests/` exercises built-in and ge-criteria programmatic dimensions,
+plus a judged dimension with no credential. The judged dimension and aggregate
+are recorded as errored while `correctness` and `formatting` remain numeric in
+`reward.json`, proving a judge failure cannot erase unrelated results.
 
 litellm logs one warning under `--network none` — it tries to fetch a remote
 model-cost map and falls back to its local copy. It is harmless and does not
 affect programmatic criteria.
+
+`ge-rewardkit` preserves Rewardkit's discovery and aggregation contracts while
+isolating judge failures to their dimension. Numeric successes are written to
+`reward.json`; terminal judge failures are omitted there and recorded in
+`reward-errors.json` with their bounded attempt count. Empty declared evidence
+is a deterministic real zero without calling a reference-aware judge.
+
+### Credential-safe error output
+
+Verifier error/detail sidecars are scrubbed before their first write. Exact
+values for the platform-supported Anthropic, OpenAI/Codex, and Google judge
+environment variables are picked up automatically; provider/JWT shapes and
+credential-bearing JSON keys are also masked with the same markers as
+`ge_core.scrubber`.
+
+For another LiteLLM provider or a custom judge variable, mount a mode-0600 JSON
+array containing the exact credential values and either set
+`GE_REWARDKIT_REDACTION_FILE` to its path or pass
+`--redaction-file /path/to/values.json`. Values shorter than eight characters
+or with fewer than five distinct characters are refused, so an unsafe control
+value can never become a global substring replacement. The file is read before
+judge discovery and must be mounted read-only/private for the verifier's
+lifetime; no raw copy is written to the reward sidecars.
+
+Judge attempt timeouts come from each rubric's `judge.timeout`. Operators may
+override them with `--judge-attempt-timeout`, but the shared 570-second budget
+always caps the effective timeout below Harbor's 600-second outer limit.

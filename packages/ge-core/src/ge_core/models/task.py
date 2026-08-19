@@ -269,6 +269,21 @@ class GateRung(StrEnum):
     ORACLE = "oracle"
 
 
+#: What each rung must score for the task to be well-formed. A task where a
+#: do-nothing agent scores above zero is rewarding something other than the
+#: work; one where the reference solution scores below one has a rubric nobody
+#: can satisfy.
+#:
+#: Here rather than beside either caller, because both the CLI's local gate and
+#: the server's ladder compare against it *and* decide whether to climb on it.
+#: Two copies is two thresholds, and the day one moves a task passes on a laptop
+#: and fails on the server with no way to say which verdict was real -- the same
+#: reasoning as `harbor.scoring.main_score`. `GateRung` is a `StrEnum` and hashes
+#: as its value, so a caller holding Harbor's bare agent name can index this
+#: without converting.
+RUNG_TARGETS: dict[GateRung, float] = {GateRung.NOP: 0.0, GateRung.ORACLE: 1.0}
+
+
 class GateError(StrEnum):
     """Why the validity gate produced no trial result at all.
 

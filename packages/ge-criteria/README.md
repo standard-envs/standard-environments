@@ -2,8 +2,9 @@
 
 Domain criteria for general-environments, built **on** rewardkit rather than
 beside it. Rewardkit owns discovery, weighting, judge execution, aggregation,
-isolation, and the output contract. This package supplies only the domain logic
-its built-ins do not cover.
+and isolation. The platform invokes those contracts through `ge-rewardkit`, a
+thin runner that isolates terminal judge failures to their reward dimension and
+records them in `reward-errors.json` instead of turning them into numeric zeroes.
 
 ```python
 # tests/checks.py
@@ -83,6 +84,11 @@ uv add ge-criteria[structured]     # jsonschema, jsonpath-ng, icalendar
 Tasks normally install nothing: they reference the platform verifier image
 (`images/verifier`), which has all of it preinstalled so verification runs
 under `network_mode = "no-network"`.
+
+Run `ge-rewardkit /tests` inside that image. It accepts Rewardkit's usual
+single-directory CLI options. Empty declared evidence becomes a deterministic
+zero without a judge call; judge failures are omitted from `reward.json` and
+written to `reward-errors.json` with their attempt count.
 
 ## Three rewardkit contracts this package has to honour
 

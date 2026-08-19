@@ -1,4 +1,4 @@
-# Two subdirectories become two reward dimensions; this adds the aggregate.
+# Three subdirectories become three reward dimensions; this adds the aggregate.
 [[reward]]
 name = "reward"
 aggregation = "weighted_mean"

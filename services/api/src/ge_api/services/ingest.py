@@ -1510,16 +1510,29 @@ async def ingest_job(
         output_dir=job_dir,
     )
     report.rewards_written = summary.n_rewards
+    quarantined = {item.trial_id: item for item in summary.quarantined}
+    for outcome in report.outcomes:
+        if (
+            outcome.status not in {"incomplete", "unreadable"}
+            and outcome.trial_id in quarantined
+        ):
+            outcome.status = "failed"
+            outcome.reward_count = 0
+            outcome.detail = (
+                "trial result quarantined after structural validation "
+                f"({quarantined[outcome.trial_id].reason})"
+            )
 
     report.elapsed_seconds = time.monotonic() - started
     logger.info(
         "job %s: %d trials ingested, %d already indexed, %d incomplete, "
-        "%d unreadable, %d rewards, %.0fs",
+        "%d unreadable, %d quarantined, %d rewards, %.0fs",
         submission.job_id,
         report.ingested,
         report.already_indexed,
         report.incomplete,
         report.unreadable,
+        summary.n_quarantined,
         report.rewards_written,
         report.elapsed_seconds,
     )
