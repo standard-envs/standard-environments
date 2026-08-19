@@ -2,14 +2,16 @@
 set -eu
 
 repo_root=$(git rev-parse --show-toplevel)
+git_common_dir=$(git rev-parse --path-format=absolute --git-common-dir)
 cd "$repo_root"
+# Nested git commands in the test suite must not inherit this hook's repository.
+unset $(git rev-parse --local-env-vars)
 
 # The native migration suite owns its database for the duration of the gate.
 # Serialize hooks across worktrees from this clone so two pushes cannot race
 # destructive upgrade/downgrade tests against the same default database. Keep
 # the lock inside the clone-owned git directory, not shared /tmp. Prefer a
 # kernel-released flock; BSD/macOS shlock provides stale-PID recovery.
-git_common_dir=$(git rev-parse --path-format=absolute --git-common-dir)
 lock_file="$git_common_dir/ge-prepush.lock"
 lock_backend=
 gate_pid=

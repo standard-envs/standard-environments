@@ -1,0 +1,490 @@
+"""Small, file-backed contract between the worker and live SSE read side."""
+
+from __future__ import annotations
+
+import fcntl
+import json
+import os
+import re
+import stat
+from contextlib import suppress
+from enum import StrEnum
+from pathlib import Path
+from typing import Any
+from uuid import UUID, uuid4
+
+from pydantic import BaseModel, ConfigDict
+
+LIVE_DIR = ".ge-live"
+_TRIAL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,254}")
+_MAX_META_BYTES = 64 * 1024
+_MAX_CURSOR_BYTES = 8 * 1024
+_MAX_STEP_BYTES = 2 * 1024 * 1024
+_MAX_BATCH_BYTES = 8 * 1024 * 1024
+_MAX_TRAJECTORY_BYTES = 64 * 1024 * 1024
+
+
+class LiveStreamState(StrEnum):
+    SUPPORTED = "supported"
+    RUNNING = "running"
+    COMPLETE = "complete"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+    UNSUPPORTED = "unsupported"
+    DEGRADED = "degraded"
+
+
+class LiveStreamMeta(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    stream_ref: str
+    trial_name: str
+    agent_name: str
+    model_name: str | None = None
+    state: LiveStreamState
+    last_step_id: int = 0
+    estimated_cost_usd: float | None = None
+    total_tokens: int | None = None
+    trial_id: UUID | None = None
+    detail: str | None = None
+    # Reconciliation returns this to the caller, but it is never duplicated in
+    # meta.json: trajectory.json stays the one authoritative durable document.
+    authoritative_trajectory: dict[str, Any] | None = None
+
+
+class LiveTailCursor(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source: str
+    device: int
+    inode: int
+    offset: int
+    checkpoint_sha256: str
+    event_count: int
+
+
+class LiveStepBatch(BaseModel):
+    """One recoverable preview publication and its native source checkpoint."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    cursor: LiveTailCursor
+    steps: list[dict[str, Any]]
+    last_step_id: int
+    model_name: str | None = None
+    estimated_cost_usd: float | None = None
+    total_tokens: int | None = None
+
+
+def make_stream_ref(job_id: UUID | str, trial_name: str) -> str:
+    _validate_trial_name(trial_name)
+    return f"{UUID(str(job_id))}:{trial_name}"
+
+
+def parse_stream_ref(value: str) -> tuple[UUID, str]:
+    job, separator, trial_name = value.partition(":")
+    if not separator:
+        raise ValueError("not a live trial reference")
+    _validate_trial_name(trial_name)
+    return UUID(job), trial_name
+
+
+def live_directory(trial_dir: Path) -> Path:
+    return trial_dir / LIVE_DIR
+
+
+def write_meta(trial_dir: Path, meta: LiveStreamMeta) -> None:
+    _validate_meta_identity(trial_dir, meta)
+    payload = meta.model_dump_json(exclude={"authoritative_trajectory"}).encode()
+    if len(payload) > _MAX_META_BYTES:
+        raise ValueError("live stream metadata exceeds size limit")
+    _atomic_write_control(trial_dir, "meta.json", payload)
+
+
+def write_tail_cursor(trial_dir: Path, cursor: LiveTailCursor) -> None:
+    payload = cursor.model_dump_json().encode()
+    if len(payload) > _MAX_CURSOR_BYTES:
+        raise ValueError("live tail cursor exceeds size limit")
+    _atomic_write_control(trial_dir, "native-cursor.json", payload)
+
+
+def read_tail_cursor(trial_dir: Path) -> LiveTailCursor | None:
+    try:
+        payload = _read_control(trial_dir, "native-cursor.json", _MAX_CURSOR_BYTES)
+        return LiveTailCursor.model_validate_json(payload)
+    except (FileNotFoundError, OSError, ValueError, TypeError):
+        return None
+
+
+def remove_tail_cursor(trial_dir: Path) -> None:
+    try:
+        directory_fd = _open_live_directory(trial_dir, create=False)
+    except (FileNotFoundError, NotADirectoryError):
+        return
+    try:
+        with suppress(FileNotFoundError):
+            os.unlink("native-cursor.json", dir_fd=directory_fd)
+        os.fsync(directory_fd)
+    finally:
+        os.close(directory_fd)
+
+
+def write_authoritative(trial_dir: Path, trajectory: dict[str, Any]) -> None:
+    payload = json.dumps(trajectory, ensure_ascii=False, separators=(",", ":")).encode()
+    if len(payload) > _MAX_TRAJECTORY_BYTES:
+        raise ValueError("authoritative trajectory exceeds size limit")
+    _atomic_write_control(trial_dir, "trajectory.json", payload)
+
+
+def read_authoritative(trial_dir: Path) -> dict[str, Any] | None:
+    try:
+        value = json.loads(
+            _read_control(trial_dir, "trajectory.json", _MAX_TRAJECTORY_BYTES)
+        )
+    except (FileNotFoundError, OSError, ValueError, json.JSONDecodeError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def read_meta(trial_dir: Path) -> LiveStreamMeta | None:
+    try:
+        payload = _read_control(trial_dir, "meta.json", _MAX_META_BYTES)
+        meta = LiveStreamMeta.model_validate_json(payload)
+        _validate_meta_identity(trial_dir, meta)
+        return meta
+    except (FileNotFoundError, OSError, ValueError, TypeError):
+        return None
+
+
+def append_step(trial_dir: Path, step: dict[str, Any]) -> None:
+    data = (json.dumps(step, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
+    if len(data) > _MAX_STEP_BYTES:
+        raise ValueError("live trajectory step exceeds size limit")
+    _append_record(trial_dir, data)
+
+
+def append_step_batch(trial_dir: Path, batch: LiveStepBatch) -> None:
+    """Durably append steps and the offset that produced them as one record."""
+    if any(
+        len(json.dumps(step, ensure_ascii=False).encode()) > _MAX_STEP_BYTES
+        for step in batch.steps
+    ):
+        raise ValueError("live trajectory step exceeds size limit")
+    data = (batch.model_dump_json() + "\n").encode()
+    if len(data) > _MAX_BATCH_BYTES:
+        raise ValueError("live trajectory batch exceeds size limit")
+    _append_record(trial_dir, data)
+
+
+def read_steps(trial_dir: Path, *, after: int = 0) -> list[dict[str, Any]]:
+    steps: list[dict[str, Any]] = []
+    for record in _read_live_records(trial_dir):
+        candidates = (
+            record.get("steps")
+            if isinstance(record, dict) and "cursor" in record
+            else None
+        )
+        if candidates is None:
+            candidates = [record]
+        if not isinstance(candidates, list):
+            continue
+        for step in candidates:
+            step_id = step.get("step_id") if isinstance(step, dict) else None
+            if (
+                isinstance(step_id, int)
+                and len(
+                    json.dumps(step, ensure_ascii=False, separators=(",", ":")).encode()
+                )
+                <= _MAX_STEP_BYTES
+                and step_id > after
+            ):
+                steps.append(step)
+    return steps
+
+
+def read_latest_step_batch(trial_dir: Path) -> LiveStepBatch | None:
+    """Return the last complete valid batch; an incomplete crash tail is ignored."""
+    latest = None
+    for record in _read_live_records(trial_dir):
+        try:
+            if not isinstance(record, dict) or "cursor" not in record:
+                continue
+            latest = LiveStepBatch.model_validate(record)
+        except ValueError:
+            break
+    return latest
+
+
+def safe_trial_directory(output_dir: Path, trial_name: str) -> Path:
+    _validate_trial_name(trial_name)
+    root = output_dir.resolve()
+    candidate = root / trial_name
+    if candidate.is_symlink() or candidate.resolve().parent != root:
+        raise ValueError("unsafe trial directory")
+    return candidate
+
+
+def list_live_streams(output_dir: Path, job_id: UUID | str) -> list[LiveStreamMeta]:
+    try:
+        children = sorted(output_dir.iterdir())
+    except (FileNotFoundError, OSError):
+        return []
+    expected_job_id = UUID(str(job_id))
+    result: list[LiveStreamMeta] = []
+    for child in children:
+        if not child.is_dir() or child.is_symlink():
+            continue
+        meta = read_meta(child)
+        if meta is None:
+            continue
+        try:
+            stream_job_id, stream_trial = parse_stream_ref(meta.stream_ref)
+        except ValueError:
+            continue
+        if stream_job_id == expected_job_id and stream_trial == child.name:
+            result.append(meta)
+    return result
+
+
+def _validate_trial_name(value: str) -> None:
+    if not _TRIAL_NAME.fullmatch(value):
+        raise ValueError("invalid trial name")
+
+
+def _validate_meta_identity(trial_dir: Path, meta: LiveStreamMeta) -> None:
+    _validate_trial_name(meta.trial_name)
+    _, stream_trial = parse_stream_ref(meta.stream_ref)
+    if meta.trial_name != trial_dir.name or stream_trial != meta.trial_name:
+        raise ValueError("live stream identity does not match trial directory")
+
+
+def _atomic_write_control(trial_dir: Path, name: str, payload: bytes) -> None:
+    temporary = f".{name}.{uuid4().hex}.tmp"
+    directory_fd = _open_live_directory(trial_dir, create=True)
+    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
+    flags |= os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
+    try:
+        descriptor = os.open(temporary, flags, 0o600, dir_fd=directory_fd)
+        try:
+            _write_all(descriptor, payload)
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+        _verify_live_directory_identity(trial_dir, directory_fd)
+        os.replace(
+            temporary,
+            name,
+            src_dir_fd=directory_fd,
+            dst_dir_fd=directory_fd,
+        )
+        _verify_live_directory_identity(trial_dir, directory_fd)
+        os.fsync(directory_fd)
+    finally:
+        with suppress(FileNotFoundError):
+            os.unlink(temporary, dir_fd=directory_fd)
+        os.close(directory_fd)
+
+
+def _write_all(descriptor: int, payload: bytes) -> None:
+    view = memoryview(payload)
+    while view:
+        written = os.write(descriptor, view)
+        if written == 0:
+            raise OSError("short write while publishing live trajectory")
+        view = view[written:]
+
+
+def _append_record(trial_dir: Path, data: bytes) -> None:
+    directory_fd = _open_live_directory(trial_dir, create=True)
+    try:
+        descriptor = _open_control_file(
+            directory_fd, "steps.jsonl", os.O_CREAT | os.O_RDWR
+        )
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
+            size = os.fstat(descriptor).st_size
+            if size > _MAX_TRAJECTORY_BYTES:
+                raise ValueError("live trajectory exceeds size limit")
+            if size and os.pread(descriptor, 1, size - 1) != b"\n":
+                size = _last_record_boundary(descriptor, size)
+                os.ftruncate(descriptor, size)
+            if size + len(data) > _MAX_TRAJECTORY_BYTES:
+                raise ValueError("live trajectory exceeds size limit")
+            os.lseek(descriptor, 0, os.SEEK_END)
+            try:
+                _write_all(descriptor, data)
+                os.fsync(descriptor)
+                os.fsync(directory_fd)
+            except BaseException:
+                with suppress(OSError):
+                    os.ftruncate(descriptor, size)
+                    os.fsync(descriptor)
+                raise
+        finally:
+            os.close(descriptor)
+    finally:
+        os.close(directory_fd)
+
+
+def _last_record_boundary(descriptor: int, size: int) -> int:
+    remaining = size
+    while remaining:
+        length = min(remaining, 64 * 1024)
+        start = remaining - length
+        chunk = os.pread(descriptor, length, start)
+        boundary = chunk.rfind(b"\n")
+        if boundary >= 0:
+            return start + boundary + 1
+        remaining = start
+    return 0
+
+
+def _open_live_directory(trial_dir: Path, *, create: bool) -> int:
+    if (
+        not hasattr(os, "O_NOFOLLOW")
+        or not hasattr(os, "O_DIRECTORY")
+        or os.open not in os.supports_dir_fd
+    ):
+        raise ValueError("secure live trajectory storage is unavailable")
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
+    trial_fd = os.open(trial_dir, flags)
+    try:
+        trial_stat = os.fstat(trial_fd)
+        if not stat.S_ISDIR(trial_stat.st_mode) or trial_stat.st_uid != os.geteuid():
+            raise ValueError("unsafe trial directory")
+        if create:
+            try:
+                os.mkdir(LIVE_DIR, 0o700, dir_fd=trial_fd)
+                os.fsync(trial_fd)
+            except FileExistsError:
+                pass
+        live_fd = os.open(LIVE_DIR, flags, dir_fd=trial_fd)
+        try:
+            live_stat = os.fstat(live_fd)
+            if (
+                not stat.S_ISDIR(live_stat.st_mode)
+                or live_stat.st_uid != os.geteuid()
+                or not 2 <= live_stat.st_nlink <= 16
+            ):
+                raise ValueError("unsafe live trajectory directory")
+            if stat.S_IMODE(live_stat.st_mode) != 0o700:
+                os.fchmod(live_fd, 0o700)
+                if stat.S_IMODE(os.fstat(live_fd).st_mode) != 0o700:
+                    raise ValueError("unsafe live trajectory directory permissions")
+            verified_trial = os.fstat(trial_fd)
+            if (trial_stat.st_dev, trial_stat.st_ino) != (
+                verified_trial.st_dev,
+                verified_trial.st_ino,
+            ):
+                raise ValueError("trial directory identity changed")
+        except BaseException:
+            os.close(live_fd)
+            raise
+        return live_fd
+    finally:
+        os.close(trial_fd)
+
+
+def _open_control_file(directory_fd: int, name: str, flags: int) -> int:
+    descriptor = os.open(
+        name,
+        flags | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0),
+        0o600,
+        dir_fd=directory_fd,
+    )
+    file_stat = os.fstat(descriptor)
+    if (
+        not stat.S_ISREG(file_stat.st_mode)
+        or file_stat.st_uid != os.geteuid()
+        or file_stat.st_nlink != 1
+        or stat.S_IMODE(file_stat.st_mode) != 0o600
+    ):
+        os.close(descriptor)
+        raise ValueError("unsafe live trajectory control file")
+    return descriptor
+
+
+def _verify_live_directory_identity(trial_dir: Path, expected_fd: int) -> None:
+    current_fd = _open_live_directory(trial_dir, create=False)
+    try:
+        expected = os.fstat(expected_fd)
+        current = os.fstat(current_fd)
+        if (expected.st_dev, expected.st_ino) != (current.st_dev, current.st_ino):
+            raise ValueError("live trajectory directory identity changed")
+    finally:
+        os.close(current_fd)
+
+
+def _read_control(
+    trial_dir: Path, name: str, maximum: int, *, shared_lock: bool = False
+) -> bytes:
+    directory_fd = _open_live_directory(trial_dir, create=False)
+    try:
+        flags = os.O_RDWR if shared_lock else os.O_RDONLY
+        descriptor = _open_control_file(directory_fd, name, flags)
+        try:
+            if shared_lock:
+                fcntl.flock(descriptor, fcntl.LOCK_SH)
+            file_stat = os.fstat(descriptor)
+            if file_stat.st_size > maximum:
+                raise ValueError("live trajectory control file exceeds size limit")
+            payload = bytearray()
+            while len(payload) < file_stat.st_size:
+                chunk = os.read(
+                    descriptor, min(1024 * 1024, file_stat.st_size - len(payload))
+                )
+                if not chunk:
+                    break
+                payload.extend(chunk)
+            verified = os.fstat(descriptor)
+            if (
+                len(payload) != file_stat.st_size
+                or not stat.S_ISREG(verified.st_mode)
+                or verified.st_uid != os.geteuid()
+                or verified.st_nlink != 1
+                or stat.S_IMODE(verified.st_mode) != 0o600
+                or (
+                    verified.st_dev,
+                    verified.st_ino,
+                    verified.st_size,
+                    verified.st_mtime_ns,
+                    verified.st_ctime_ns,
+                )
+                != (
+                    file_stat.st_dev,
+                    file_stat.st_ino,
+                    file_stat.st_size,
+                    file_stat.st_mtime_ns,
+                    file_stat.st_ctime_ns,
+                )
+            ):
+                raise ValueError("live trajectory control file changed while read")
+            if shared_lock:
+                os.fsync(descriptor)
+                os.fsync(directory_fd)
+            return bytes(payload)
+        finally:
+            os.close(descriptor)
+    finally:
+        os.close(directory_fd)
+
+
+def _read_live_records(trial_dir: Path) -> list[dict[str, Any]]:
+    try:
+        payload = _read_control(
+            trial_dir, "steps.jsonl", _MAX_TRAJECTORY_BYTES, shared_lock=True
+        )
+    except (FileNotFoundError, OSError, ValueError):
+        return []
+    records: list[dict[str, Any]] = []
+    for raw_line in payload.splitlines(keepends=True):
+        if not raw_line.endswith(b"\n") or len(raw_line) > _MAX_BATCH_BYTES:
+            break
+        try:
+            record = json.loads(raw_line)
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            break
+        if not isinstance(record, dict):
+            break
+        records.append(record)
+    return records
