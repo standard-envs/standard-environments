@@ -28,6 +28,7 @@ from ge_core.live_trajectory import (
 )
 from ge_core.scrubber import scrub as shape_scrub
 from ge_core.scrubber import scrub_structure
+from ge_worker.live_cost import estimate_live_cost
 from ge_worker.native_tail import CodexNativeTailer, TailLimitError
 
 Scrub = Callable[[str], str]
@@ -42,7 +43,7 @@ class LiveTrialPublisher:
     """Bridge a native projector to the durable worker/SSE file contract."""
 
     def __init__(self, *, tailer: CodexNativeTailer | None = None) -> None:
-        self._tailer = tailer or CodexNativeTailer()
+        self._tailer = tailer or CodexNativeTailer(estimate_cost=estimate_live_cost)
 
     @property
     def active_tail_count(self) -> int:

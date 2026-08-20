@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+from collections import Counter
 from pathlib import Path
 from uuid import UUID
 
@@ -22,6 +24,47 @@ from ge_worker.native_tail import CodexNativeTailer
 from ge_worker.trial_watcher import TrialWatcher
 
 JOB_ID = UUID("11111111-2222-4333-8444-555555555555")
+FIXTURE = Path(__file__).parent / "data" / "codex_live"
+
+
+def _claimed(step: dict) -> dict:
+    return {key: step.get(key) for key in ("step_id", "timestamp", "source", "message")}
+
+
+def test_projection_matches_stored_atif() -> None:
+    from ge_core.codex_projection import CodexProjector, ProjectionState
+
+    lines = (FIXTURE / "native.jsonl").read_text().splitlines()
+    records = [json.loads(line) for line in lines]
+    stored = json.loads((FIXTURE / "trajectory.json").read_text())
+
+    projected = CodexProjector().project(lines)
+
+    assert len(records) == 269
+    assert Counter(record["type"] for record in records) == {
+        "session_meta": 1,
+        "event_msg": 106,
+        "response_item": 160,
+        "world_state": 1,
+        "turn_context": 1,
+    }
+    kind_sequence = "\n".join(record["type"] for record in records)
+    assert hashlib.sha256(kind_sequence.encode()).hexdigest() == (
+        "26639d1f581390a3de33e39999855b9ae2f5e0f0b44d11fafceabd4c5a9aa92e"
+    )
+    assert projected.state is ProjectionState.SUPPORTED
+    assert projected.agent == stored["agent"]
+    assert projected.agent["model_name"] == "gpt-5.4-mini"
+    assert len(projected.steps) == len(stored["steps"]) == 39
+    assert Counter(step["source"] for step in stored["steps"]) == {
+        "system": 1,
+        "user": 2,
+        "agent": 36,
+    }
+    assert [_claimed(step) for step in projected.steps] == [
+        _claimed(step) for step in stored["steps"]
+    ]
+    assert projected.total_tokens == 2_664_754
 
 
 def _event(event_type: str, payload: dict, *, timestamp: str = "t1") -> str:

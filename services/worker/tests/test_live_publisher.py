@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import stat
 import threading
@@ -322,6 +323,39 @@ def test_publish_writes_scrubbed_recoverable_batch_and_running_meta(
     }
     assert secret not in json.dumps(batch.model_dump())
     assert batch.steps[0]["message"] == "do not publish [redacted:openai-api-key]"
+
+
+def test_default_publisher_prices_known_model_usage(tmp_path: Path) -> None:
+    trial, native = _native_trial(tmp_path)
+    native.write_text(
+        _event("turn_context", {"model": "gpt-5-mini"})
+        + "\n"
+        + _event(
+            "event_msg",
+            {
+                "type": "token_count",
+                "info": {
+                    "total_token_usage": {
+                        "input_tokens": 1_900,
+                        "cached_input_tokens": 1_500,
+                        "output_tokens": 180,
+                        "total_tokens": 2_080,
+                    }
+                },
+            },
+        )
+        + "\n"
+    )
+
+    meta = LiveTrialPublisher().publish(
+        trial,
+        job_id=uuid4(),
+        agent_name="codex",
+    )
+
+    assert meta.estimated_cost_usd is not None
+    assert meta.estimated_cost_usd > 0
+    assert math.isfinite(meta.estimated_cost_usd)
 
 
 def test_unsupported_agent_is_explicit_and_never_tailed(tmp_path: Path) -> None:
