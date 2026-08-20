@@ -1,0 +1,752 @@
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+import ge_worker.native_tail as native_tail_module
+from ge_core.live_trajectory import (
+    LiveStepBatch,
+    LiveTailCursor,
+    append_step_batch,
+    write_tail_cursor,
+)
+from ge_worker.native_tail import CodexNativeTailer, TailLimitError
+
+
+def _event(event_type: str, payload: dict, *, timestamp: str = "t1") -> str:
+    return json.dumps(
+        {"timestamp": timestamp, "type": event_type, "payload": payload},
+        separators=(",", ":"),
+    )
+
+
+def _message(role: str, text: str, *, timestamp: str = "t1") -> str:
+    return _event(
+        "response_item",
+        {"type": "message", "role": role, "content": [{"text": text}]},
+        timestamp=timestamp,
+    )
+
+
+def _token_count(total: int = 42) -> str:
+    return _event(
+        "event_msg",
+        {
+            "type": "token_count",
+            "info": {"total_token_usage": {"total_tokens": total}},
+        },
+    )
+
+
+def _native_trial(tmp_path: Path, name: str = "task__trial") -> tuple[Path, Path]:
+    trial = tmp_path / name
+    sessions = trial / "agent" / "sessions" / "2026" / "08" / "19"
+    sessions.mkdir(parents=True)
+    return trial, sessions / "rollout.jsonl"
+
+
+def test_incremental_tail_commits_only_complete_projector_groups(
+    tmp_path: Path,
+) -> None:
+    estimates: list[tuple[str | None, dict]] = []
+    trial, native = _native_trial(tmp_path)
+    native.write_text(
+        _event("turn_context", {"model": "gpt-5-mini"})
+        + "\n"
+        + _message("user", "first", timestamp="t1")
+        + "\n"
+    )
+    tailer = CodexNativeTailer(
+        estimate_cost=lambda model, usage: estimates.append((model, usage)) or 0.25
+    )
+
+    first = tailer.tail(trial, last_step_id=0)
+    assert [step["message"] for step in first.projection.steps] == ["first"]
+    assert first.cursor is not None
+    first_offset = first.cursor.offset
+    assert first.cursor.event_count == 2
+
+    with native.open("a") as stream:
+        stream.write(_message("assistant", "pending", timestamp="t2"))
+    pending = tailer.tail(trial, last_step_id=1)
+    assert pending.projection.steps == []
+    assert pending.cursor is not None and pending.cursor.offset == first_offset
+
+    with native.open("a") as stream:
+        stream.write("\n" + _token_count() + "\n")
+    completed = tailer.tail(trial, last_step_id=1)
+    assert [step["message"] for step in completed.projection.steps] == ["pending"]
+    assert completed.projection.total_tokens == 42
+    assert completed.projection.estimated_cost_usd == 0.25
+    assert completed.cursor is not None and completed.cursor.event_count == 4
+    assert estimates == [("gpt-5-mini", {"total_tokens": 42})]
+
+
+def test_restart_resumes_from_durable_batch_without_replay(tmp_path: Path) -> None:
+    trial, native = _native_trial(tmp_path)
+    native.write_text(
+        _event("turn_context", {"model": "gpt-5-mini"})
+        + "\n"
+        + _token_count(42)
+        + "\n"
+        + _message("user", "first", timestamp="t1")
+        + "\n"
+    )
+
+    def estimate(_model, usage):
+        return usage["total_tokens"] / 100
+
+    first = CodexNativeTailer(estimate_cost=estimate).tail(trial, last_step_id=0)
+    assert first.cursor is not None
+    append_step_batch(
+        trial,
+        LiveStepBatch(
+            cursor=first.cursor,
+            steps=first.projection.steps,
+            last_step_id=1,
+            model_name=first.projection.agent["model_name"],
+            total_tokens=first.projection.total_tokens,
+            estimated_cost_usd=first.projection.estimated_cost_usd,
+        ),
+    )
+    with native.open("a") as stream:
+        stream.write(_message("user", "second", timestamp="t2") + "\n")
+
+    resumed = CodexNativeTailer().tail(trial, last_step_id=1)
+
+    assert resumed.projection.steps == [
+        {"step_id": 2, "timestamp": "t2", "source": "user", "message": "second"}
+    ]
+    assert resumed.cursor is not None
+    assert resumed.cursor.source == "agent/sessions/2026/08/19/rollout.jsonl"
+    assert resumed.cursor.checkpoint_sha256.startswith("sha256:")
+    assert resumed.cursor.event_count == 4
+    assert resumed.projection.agent["model_name"] == "gpt-5-mini"
+    assert resumed.projection.total_tokens == 42
+    assert resumed.projection.estimated_cost_usd == 0.42
+
+
+def test_fresh_usage_invalidates_restored_cost_without_identity_assumptions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trial, native = _native_trial(tmp_path)
+    native.write_text(_token_count(42) + "\n" + _message("user", "first") + "\n")
+    first = CodexNativeTailer().tail(trial, last_step_id=0)
+    assert first.cursor is not None
+    append_step_batch(
+        trial,
+        LiveStepBatch(
+            cursor=first.cursor,
+            steps=first.projection.steps,
+            last_step_id=1,
+            total_tokens=42,
+            estimated_cost_usd=0.42,
+        ),
+    )
+    with native.open("a") as stream:
+        stream.write(_event("mutate_usage", {}) + "\n")
+    original_feed = native_tail_module.IncrementalCodexProjector.feed_line
+
+    def mutate_in_place(projector, line: str, *, strict: bool = False):
+        if '"type":"mutate_usage"' in line:
+            assert projector.total_usage is not None
+            projector.total_usage["total_tokens"] = 84
+            return []
+        return original_feed(projector, line, strict=strict)
+
+    monkeypatch.setattr(
+        native_tail_module.IncrementalCodexProjector, "feed_line", mutate_in_place
+    )
+
+    resumed = CodexNativeTailer(
+        estimate_cost=lambda _model, usage: usage["total_tokens"] / 100
+    ).tail(trial, last_step_id=1)
+
+    assert resumed.projection.total_tokens == 84
+    assert resumed.projection.estimated_cost_usd == 0.84
+
+
+@pytest.mark.parametrize("last_step_id", [0, 2])
+def test_restart_refuses_a_cursor_with_a_different_step_generation(
+    tmp_path: Path, last_step_id: int
+) -> None:
+    trial, native = _native_trial(tmp_path)
+    native.write_text(_message("user", "first") + "\n")
+    first = CodexNativeTailer().tail(trial, last_step_id=0)
+    assert first.cursor is not None
+    append_step_batch(
+        trial,
+        LiveStepBatch(
+            cursor=first.cursor, steps=first.projection.steps, last_step_id=1
+        ),
+    )
+
+    with pytest.raises(TailLimitError, match="native cursor"):
+        CodexNativeTailer().tail(trial, last_step_id=last_step_id)
+
+
+def test_restart_after_rotation_resumes_with_the_next_step_id(tmp_path: Path) -> None:
+    trial, native = _native_trial(tmp_path)
+    native.write_text(_message("user", "before") + "\n")
+    first = CodexNativeTailer().tail(trial, last_step_id=0)
+    assert first.cursor is not None
+    append_step_batch(
+        trial,
+        LiveStepBatch(
+            cursor=first.cursor, steps=first.projection.steps, last_step_id=1
+        ),
+    )
+    replacement = native.with_suffix(".new")
+    replacement.write_text(_message("user", "after", timestamp="t2") + "\n")
+    replacement.replace(native)
+
+    resumed = CodexNativeTailer().tail(trial, last_step_id=1)
+
+    assert resumed.projection.steps == [
+        {"step_id": 2, "timestamp": "t2", "source": "user", "message": "after"}
+    ]
+
+
+def test_restart_after_switching_to_a_newer_named_log_keeps_generation(
+    tmp_path: Path,
+) -> None:
+    trial, native = _native_trial(tmp_path)
+    native.write_text(_message("user", "before") + "\n")
+    first = CodexNativeTailer().tail(trial, last_step_id=0)
+    assert first.cursor is not None
+    append_step_batch(
+        trial,
+        LiveStepBatch(
+            cursor=first.cursor, steps=first.projection.steps, last_step_id=1
+        ),
+    )
+    newer = native.parent / "zz-new-rollout.jsonl"
+    newer.write_text(_message("user", "after", timestamp="t2") + "\n")
+
+    resumed = CodexNativeTailer().tail(trial, last_step_id=1)
+
+    assert resumed.projection.steps == [
+        {"step_id": 2, "timestamp": "t2", "source": "user", "message": "after"}
+    ]
+    assert resumed.cursor is not None
+    assert resumed.cursor.source.endswith("zz-new-rollout.jsonl")
+
+
+def test_stale_in_memory_tailer_rebases_to_newer_durable_generation(
+    tmp_path: Path,
+) -> None:
+    trial, native = _native_trial(tmp_path)
+    native.write_text(_message("user", "first", timestamp="t1") + "\n")
+    stale = CodexNativeTailer()
+    first = stale.tail(trial, last_step_id=0)
+    assert first.cursor is not None
+    append_step_batch(
+        trial,
+        LiveStepBatch(
+            cursor=first.cursor,
+            steps=first.projection.steps,
+            last_step_id=1,
+        ),
+    )
+    with native.open("a") as stream:
+        stream.write(_message("user", "second", timestamp="t2") + "\n")
+    current = CodexNativeTailer().tail(trial, last_step_id=1)
+    assert current.cursor is not None
+    append_step_batch(
+        trial,
+        LiveStepBatch(
+            cursor=current.cursor,
+            steps=current.projection.steps,
+            last_step_id=2,
+        ),
+    )
+
+    reconciled = stale.tail(trial, last_step_id=2)
+
+    assert reconciled.projection.steps == []
+    assert reconciled.cursor == current.cursor
+
+
+def test_restart_without_matching_durable_cursor_never_replays(tmp_path: Path) -> None:
+    trial, native = _native_trial(tmp_path)
+    native.write_text(_message("user", "already published") + "\n")
+
+    with pytest.raises(TailLimitError, match="durable native cursor"):
+        CodexNativeTailer().tail(trial, last_step_id=1)
+
+
+def test_invalid_durable_cursor_fails_closed_even_at_generation_zero(
+    tmp_path: Path,
+) -> None:
+    trial, native = _native_trial(tmp_path)
+    native.write_text(_message("user", "must not replay") + "\n")
+    native_stat = native.stat()
+    write_tail_cursor(
+        trial,
+        LiveTailCursor(
+            source=str(native.relative_to(trial)),
+            device=native_stat.st_dev,
+            inode=native_stat.st_ino,
+            offset=native_stat.st_size,
+            checkpoint_sha256=f"sha256:{'0' * 64}",
+            event_count=1,
+        ),
+    )
+
+    with pytest.raises(TailLimitError, match="native cursor"):
+        CodexNativeTailer().tail(trial, last_step_id=0)
+
+
+def test_generationless_standalone_cursor_is_never_resume_authority(
+    tmp_path: Path,
+) -> None:
+    trial, native = _native_trial(tmp_path)
+    native.write_text(_message("user", "must not replay") + "\n")
+    cursor = CodexNativeTailer().tail(trial, last_step_id=0).cursor
+    assert cursor is not None
+    write_tail_cursor(trial, cursor)
+
+    with pytest.raises(TailLimitError, match="generationless"):
+        CodexNativeTailer().tail(trial, last_step_id=0)
+
+
+def test_rotation_resets_source_state_without_reusing_step_ids(tmp_path: Path) -> None:
+    trial, native = _native_trial(tmp_path)
+    native.write_text(_message("user", "before") + "\n")
+    tailer = CodexNativeTailer()
+    first = tailer.tail(trial, last_step_id=0)
+    assert first.projection.steps[0]["step_id"] == 1
+
+    replacement = native.with_suffix(".new")
+    replacement.write_text(_message("user", "after", timestamp="t2") + "\n")
+    replacement.replace(native)
+    rotated = tailer.tail(trial, last_step_id=1)
+
+    assert rotated.projection.steps == [
+        {"step_id": 2, "timestamp": "t2", "source": "user", "message": "after"}
+    ]
+
+
+def test_in_place_rewrite_of_committed_history_fails_closed(tmp_path: Path) -> None:
+    trial, native = _native_trial(tmp_path)
+    original = _message("user", "before") + "\n"
+    replacement = _message("user", "secret") + "\n"
+    assert len(original) == len(replacement)
+    native.write_text(original)
+    tailer = CodexNativeTailer()
+    assert tailer.tail(trial, last_step_id=0).projection.steps
+    native.write_text(replacement)
+
+    with pytest.raises(TailLimitError, match="history changed"):
+        tailer.tail(trial, last_step_id=1)
+
+
+@pytest.mark.parametrize("unsafe", ["hardlink", "fifo"])
+def test_native_source_refuses_unsafe_file_types_and_links(
+    tmp_path: Path, unsafe: str
+) -> None:
+    trial, native = _native_trial(tmp_path)
+    outside = tmp_path / "outside.jsonl"
+    outside.write_text(_message("user", "outside") + "\n")
+    if unsafe == "hardlink":
+        os.link(outside, native)
+    else:
+        os.mkfifo(native)
+
+    with pytest.raises(TailLimitError, match="safe regular file"):
+        CodexNativeTailer().tail(trial, last_step_id=0)
+
+
+def test_native_directory_symlink_is_refused_without_reading_outside(
+    tmp_path: Path,
+) -> None:
+    trial = tmp_path / "task__trial"
+    (trial / "agent").mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "rollout.jsonl").write_text(_message("user", "secret") + "\n")
+    (trial / "agent" / "sessions").symlink_to(outside, target_is_directory=True)
+
+    with pytest.raises(TailLimitError, match="safe directory"):
+        CodexNativeTailer().tail(trial, last_step_id=0)
+
+
+def test_world_writable_native_directory_is_refused(tmp_path: Path) -> None:
+    trial, native = _native_trial(tmp_path)
+    native.write_text(_message("user", "inside") + "\n")
+    native.parent.chmod(0o777)
+
+    with pytest.raises(TailLimitError, match="safe directory"):
+        CodexNativeTailer().tail(trial, last_step_id=0)
+
+
+def test_native_tailer_enforces_line_and_active_tail_bounds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first_trial, first_native = _native_trial(tmp_path, "first__trial")
+    first_native.write_text(_message("user", "long") + "\n")
+    monkeypatch.setattr(native_tail_module, "MAX_LINE_BYTES", 5)
+    with pytest.raises(TailLimitError, match="line length"):
+        CodexNativeTailer().tail(first_trial, last_step_id=0)
+
+    monkeypatch.setattr(native_tail_module, "MAX_LINE_BYTES", 256 * 1024)
+    monkeypatch.setattr(native_tail_module, "MAX_ACTIVE_TAILS", 1)
+    tailer = CodexNativeTailer()
+    tailer.tail(first_trial, last_step_id=0)
+    second_trial, second_native = _native_trial(tmp_path, "second__trial")
+    second_native.write_text(_message("user", "second") + "\n")
+    with pytest.raises(TailLimitError, match="active native tail limit"):
+        tailer.tail(second_trial, last_step_id=0)
+
+    tailer.evict(first_trial)
+    assert tailer.active_tail_count == 0
+    assert tailer.tail(second_trial, last_step_id=0).projection.steps
+
+
+def test_missing_trial_is_not_yet_available(tmp_path: Path) -> None:
+    result = CodexNativeTailer().tail(tmp_path / "not-created", last_step_id=0)
+
+    assert result.projection.steps == []
+    assert result.cursor is None
+    assert result.projection.agent == {
+        "name": "codex",
+        "version": "unknown",
+        "model_name": None,
+        "extra": {},
+    }
+
+
+def test_owner_file_from_group_writable_umask_is_tightened(tmp_path: Path) -> None:
+    previous = os.umask(0o002)
+    try:
+        trial, native = _native_trial(tmp_path)
+        native.write_text(_message("user", "safe") + "\n")
+    finally:
+        os.umask(previous)
+
+    result = CodexNativeTailer().tail(trial, last_step_id=0)
+
+    assert result.projection.steps[0]["message"] == "safe"
+    assert native.stat().st_mode & 0o022 == 0
+    assert all(
+        path.stat().st_mode & 0o020 for path in (trial, trial / "agent", native.parent)
+    )
+
+
+def test_only_selected_native_file_is_permission_tightened(tmp_path: Path) -> None:
+    previous = os.umask(0o002)
+    try:
+        trial, older = _native_trial(tmp_path)
+        older.write_text(_message("user", "older") + "\n")
+        newer = older.parent / "zz.jsonl"
+        newer.write_text(_message("user", "newer") + "\n")
+    finally:
+        os.umask(previous)
+
+    result = CodexNativeTailer().tail(trial, last_step_id=0)
+
+    assert result.projection.steps[0]["message"] == "newer"
+    assert older.stat().st_mode & 0o020
+    assert newer.stat().st_mode & 0o022 == 0
+
+
+def test_unrelated_symlinks_are_ignored(tmp_path: Path) -> None:
+    trial, native = _native_trial(tmp_path)
+    native.write_text(_message("user", "inside") + "\n")
+    outside = tmp_path / "outside"
+    outside.write_text("secret")
+    (native.parent / "editor.lock").symlink_to(outside)
+    (native.parent / "ignored.jsonl").symlink_to(outside)
+
+    result = CodexNativeTailer().tail(trial, last_step_id=0)
+
+    assert [step["message"] for step in result.projection.steps] == ["inside"]
+
+
+def test_dense_log_advances_in_event_bounded_polls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trial, native = _native_trial(tmp_path)
+    native.write_text("\n".join(_message("user", str(i)) for i in range(5)) + "\n")
+    monkeypatch.setattr(native_tail_module, "MAX_EVENTS_PER_POLL", 2)
+    tailer = CodexNativeTailer()
+
+    first = tailer.tail(trial, last_step_id=0)
+    second = tailer.tail(trial, last_step_id=2)
+    third = tailer.tail(trial, last_step_id=4)
+
+    assert [step["message"] for step in first.projection.steps] == ["0", "1"]
+    assert [step["message"] for step in second.projection.steps] == ["2", "3"]
+    assert [step["message"] for step in third.projection.steps] == ["4"]
+
+
+def test_checkpoint_reads_are_bounded_per_poll(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trial, native = _native_trial(tmp_path)
+    native.write_text(
+        "\n".join(_message("user", str(index)) for index in range(100)) + "\n"
+    )
+    original = native_tail_module._read_checkpoint
+    calls = 0
+
+    def tracking_checkpoint(descriptor: int, offset: int) -> str:
+        nonlocal calls
+        calls += 1
+        return original(descriptor, offset)
+
+    monkeypatch.setattr(native_tail_module, "_read_checkpoint", tracking_checkpoint)
+
+    result = CodexNativeTailer().tail(trial, last_step_id=0)
+
+    assert len(result.projection.steps) == 100
+    assert calls <= 4
+
+
+def test_wide_traversal_keeps_descriptor_use_bounded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trial = tmp_path / "task__trial"
+    sessions = trial / "agent" / "sessions"
+    sessions.mkdir(parents=True)
+    for index in range(64):
+        directory = sessions / f"{index:03d}"
+        directory.mkdir()
+        (directory / "rollout.jsonl").write_text(_message("user", str(index)) + "\n")
+    original_open = native_tail_module._open_at
+    original_close = os.close
+    opened: set[int] = set()
+    peak = 0
+
+    def tracking_open(name: str, flags: int, *, dir_fd: int) -> int:
+        nonlocal peak
+        descriptor = original_open(name, flags, dir_fd=dir_fd)
+        opened.add(descriptor)
+        peak = max(peak, len(opened))
+        return descriptor
+
+    def tracking_close(descriptor: int) -> None:
+        opened.discard(descriptor)
+        original_close(descriptor)
+
+    monkeypatch.setattr(native_tail_module, "_open_at", tracking_open)
+    monkeypatch.setattr(os, "close", tracking_close)
+
+    result = CodexNativeTailer().tail(trial, last_step_id=0)
+
+    assert result.projection.steps[0]["message"] == "63"
+    assert peak <= native_tail_module.MAX_NATIVE_DEPTH + 4
+    assert opened == set()
+
+
+def test_disappearing_candidate_does_not_sink_a_stable_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trial, stable = _native_trial(tmp_path)
+    stable.write_text(_message("user", "stable") + "\n")
+    transient = stable.parent / "later.jsonl"
+    transient.write_text(_message("user", "gone") + "\n")
+    original_open = native_tail_module._open_at
+
+    def disappear_before_open(name: str, flags: int, *, dir_fd: int) -> int:
+        if name == transient.name and transient.exists():
+            transient.unlink()
+        return original_open(name, flags, dir_fd=dir_fd)
+
+    monkeypatch.setattr(native_tail_module, "_open_at", disappear_before_open)
+
+    result = CodexNativeTailer().tail(trial, last_step_id=0)
+
+    assert result.projection.steps[0]["message"] == "stable"
+
+
+def test_candidate_is_inspected_before_previous_selection_is_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trial, older = _native_trial(tmp_path)
+    older.write_text(_message("user", "older") + "\n")
+    newer = older.parent / "zz.jsonl"
+    newer.write_text(_message("user", "newer") + "\n")
+    original_open = native_tail_module._open_at
+    original_fstat = os.fstat
+    original_close = os.close
+    names: dict[int, str] = {}
+    events: list[str] = []
+
+    def track_open(name: str, flags: int, *, dir_fd: int) -> int:
+        descriptor = original_open(name, flags, dir_fd=dir_fd)
+        names[descriptor] = name
+        return descriptor
+
+    def fail_new_fstat(descriptor: int):
+        if names.get(descriptor) == newer.name:
+            events.append("fstat:newer")
+            raise OSError("simulated inspection failure")
+        return original_fstat(descriptor)
+
+    def track_close(descriptor: int) -> None:
+        if names.get(descriptor) == older.name:
+            events.append("close:older")
+        original_close(descriptor)
+
+    monkeypatch.setattr(native_tail_module, "_open_at", track_open)
+    monkeypatch.setattr(os, "fstat", fail_new_fstat)
+    monkeypatch.setattr(os, "close", track_close)
+
+    with pytest.raises(TailLimitError, match="read safely"):
+        CodexNativeTailer().tail(trial, last_step_id=0)
+    assert events.index("fstat:newer") < events.index("close:older")
+
+
+def test_native_rewrite_during_pread_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trial, native = _native_trial(tmp_path)
+    original_payload = _message("user", "inside") + "\n"
+    replacement = _message("user", "secret") + "\n"
+    assert len(original_payload) == len(replacement)
+    native.write_text(original_payload)
+    original_pread = os.pread
+    replaced = False
+
+    def replace_during_read(descriptor: int, length: int, offset: int) -> bytes:
+        nonlocal replaced
+        payload = original_pread(descriptor, length, offset)
+        if offset == 0 and length == len(original_payload.encode()) and not replaced:
+            replaced = True
+            native.write_text(replacement)
+        return payload
+
+    monkeypatch.setattr(os, "pread", replace_during_read)
+
+    with pytest.raises(TailLimitError, match="changed while being read"):
+        CodexNativeTailer().tail(trial, last_step_id=0)
+
+
+def test_complete_malformed_line_fails_but_partial_line_waits(tmp_path: Path) -> None:
+    trial, native = _native_trial(tmp_path)
+    native.write_text('{"type":"response_item"')
+    tailer = CodexNativeTailer()
+
+    partial = tailer.tail(trial, last_step_id=0)
+    assert partial.projection.steps == []
+    assert partial.cursor is not None and partial.cursor.offset == 0
+
+    with native.open("a") as stream:
+        stream.write(" definitely-not-json}\n")
+    with pytest.raises(TailLimitError, match="malformed JSON"):
+        tailer.tail(trial, last_step_id=0)
+    assert tailer.active_tail_count == 0
+
+
+def test_descriptor_traversal_rejects_directory_swap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trial = tmp_path / "task__trial"
+    sessions = trial / "agent" / "sessions"
+    queued = sessions / "queued"
+    queued.mkdir(parents=True)
+    (queued / "inside.jsonl").write_text(_message("user", "inside") + "\n")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "escape.jsonl").write_text(_message("user", "secret") + "\n")
+    original_open = native_tail_module._open_at
+    swapped = False
+
+    def swap_before_open(name: str, flags: int, *, dir_fd: int) -> int:
+        nonlocal swapped
+        if name == "queued" and not swapped:
+            swapped = True
+            queued.rename(sessions / "original-queued")
+            queued.symlink_to(outside, target_is_directory=True)
+        return original_open(name, flags, dir_fd=dir_fd)
+
+    monkeypatch.setattr(native_tail_module, "_open_at", swap_before_open)
+
+    with pytest.raises(TailLimitError, match="read safely"):
+        CodexNativeTailer().tail(trial, last_step_id=0)
+    assert swapped
+
+
+def test_native_hardlink_added_during_read_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trial, native = _native_trial(tmp_path)
+    native.write_text(_message("user", "inside") + "\n")
+    original_pread = os.pread
+    linked = False
+
+    def link_during_read(descriptor: int, length: int, offset: int) -> bytes:
+        nonlocal linked
+        payload = original_pread(descriptor, length, offset)
+        if offset == 0 and not linked:
+            linked = True
+            os.link(native, tmp_path / "outside-hardlink.jsonl")
+        return payload
+
+    monkeypatch.setattr(os, "pread", link_during_read)
+
+    with pytest.raises(TailLimitError, match="safe regular file"):
+        CodexNativeTailer().tail(trial, last_step_id=0)
+    assert linked
+
+
+def test_native_source_and_traversal_counts_are_bounded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trial, native = _native_trial(tmp_path)
+    native.write_bytes(b"x" * 11)
+    monkeypatch.setattr(native_tail_module, "MAX_SOURCE_BYTES", 10)
+    with pytest.raises(TailLimitError, match="source size limit"):
+        CodexNativeTailer().tail(trial, last_step_id=0)
+
+    monkeypatch.setattr(native_tail_module, "MAX_SOURCE_BYTES", 1024)
+    monkeypatch.setattr(native_tail_module, "MAX_NATIVE_ENTRIES", 2)
+    native.write_text(_message("user", "inside") + "\n")
+    (native.parent / "one.txt").write_text("one")
+    (native.parent / "two.txt").write_text("two")
+    with pytest.raises(TailLimitError, match="entry limit"):
+        CodexNativeTailer().tail(trial, last_step_id=0)
+
+
+def test_unexpected_projection_failure_evicts_speculative_progress(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trial, native = _native_trial(tmp_path)
+    native.write_text(
+        _message("user", "must survive", timestamp="t1")
+        + "\n"
+        + _event("boom", {})
+        + "\n"
+    )
+    original_feed = native_tail_module.IncrementalCodexProjector.feed_line
+    failed = False
+
+    def fail_once(projector, line: str, *, strict: bool = False):
+        nonlocal failed
+        if '"type":"boom"' in line and not failed:
+            failed = True
+            raise RecursionError("hostile nested input")
+        return original_feed(projector, line, strict=strict)
+
+    monkeypatch.setattr(
+        native_tail_module.IncrementalCodexProjector, "feed_line", fail_once
+    )
+    tailer = CodexNativeTailer()
+
+    with pytest.raises(TailLimitError, match="projection failed"):
+        tailer.tail(trial, last_step_id=0)
+    retried = tailer.tail(trial, last_step_id=0)
+
+    assert retried.projection.steps == [
+        {
+            "step_id": 1,
+            "timestamp": "t1",
+            "source": "user",
+            "message": "must survive",
+        }
+    ]
+    assert retried.cursor is not None and retried.cursor.event_count == 2
