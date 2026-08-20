@@ -93,13 +93,13 @@ def test_control_round_trip_is_private_and_meta_does_not_duplicate_trajectory(
     )
 
     write_meta(trial, meta)
-    write_authoritative(trial, authoritative)
+    write_authoritative(trial, authoritative, stream_ref=meta.stream_ref)
     write_tail_cursor(trial, _cursor(offset=100, events=1))
 
     assert read_meta(trial) == meta.model_copy(
         update={"authoritative_trajectory": None}
     )
-    assert read_authoritative(trial) == authoritative
+    assert read_authoritative(trial, stream_ref=meta.stream_ref) == authoritative
     assert read_tail_cursor(trial) == _cursor(offset=100, events=1)
     assert stat.S_IMODE((trial / ".ge-live").stat().st_mode) == 0o700
     assert all(
@@ -369,10 +369,11 @@ def test_control_reads_reject_existing_and_racing_hardlinks(
 ) -> None:
     trial = _trial(tmp_path)
     trajectory = {"schema_version": "ATIF-v1.7", "secret": "must not escape"}
-    write_authoritative(trial, trajectory)
+    stream_ref = make_stream_ref(JOB_ID, trial.name)
+    write_authoritative(trial, trajectory, stream_ref=stream_ref)
     source = trial / ".ge-live" / "trajectory.json"
     os.link(source, tmp_path / "existing-hardlink.json")
-    assert read_authoritative(trial) is None
+    assert read_authoritative(trial, stream_ref=stream_ref) is None
 
     (tmp_path / "existing-hardlink.json").unlink()
     identity = (source.stat().st_dev, source.stat().st_ino)
@@ -389,8 +390,20 @@ def test_control_reads_reject_existing_and_racing_hardlinks(
 
     monkeypatch.setattr(os, "read", link_during_read)
 
-    assert read_authoritative(trial) is None
+    assert read_authoritative(trial, stream_ref=stream_ref) is None
     assert linked
+
+
+def test_authoritative_copy_is_bound_to_one_stream_identity(tmp_path: Path) -> None:
+    trial = _trial(tmp_path)
+    first = make_stream_ref(JOB_ID, trial.name)
+    second = make_stream_ref(uuid4(), trial.name)
+    trajectory = {"schema_version": "ATIF-v1.7", "steps": [{"message": "one"}]}
+
+    write_authoritative(trial, trajectory, stream_ref=first)
+
+    assert read_authoritative(trial, stream_ref=first) == trajectory
+    assert read_authoritative(trial, stream_ref=second) is None
 
 
 def test_control_read_rejects_symlink_replacement(

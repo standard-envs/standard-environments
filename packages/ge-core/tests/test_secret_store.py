@@ -40,6 +40,7 @@ from ge_core.scrubber import (
     is_sensitive_key,
     scrub,
     scrub_keyed_value,
+    scrub_structure,
 )
 
 #: Shaped like `claude setup-token` output; not one.
@@ -64,6 +65,27 @@ FAKE_CODEX_AUTH_JSON = json.dumps(
         "last_refresh": "2026-08-17T00:00:00Z",
     }
 )
+
+
+def test_scrub_structure_masks_composites_keys_and_keyed_values() -> None:
+    scrubber = Scrubber([FAKE_CODEX_AUTH_JSON, FAKE_OPENAI_KEY])
+    payload = {
+        "nested": json.loads(FAKE_CODEX_AUTH_JSON),
+        "refresh_token": "opaque-renewable-value",
+        FAKE_OPENAI_KEY: {"answer": f"echo {FAKE_OPENAI_KEY}"},
+        "score": 1.0,
+    }
+
+    scrubbed = scrub_structure(payload, scrubber)
+
+    assert scrubbed["nested"] == "[redacted:credential]"
+    assert scrubbed["refresh_token"] == "[redacted:keyed-secret]"
+    assert scrubbed["[redacted:openai-api-key]"]["answer"] == (
+        "echo [redacted:openai-api-key]"
+    )
+    assert scrubbed["score"] == 1.0
+    assert FAKE_CODEX_AUTH_JSON not in json.dumps(scrubbed)
+    assert FAKE_OPENAI_KEY not in json.dumps(scrubbed)
 
 
 # ── the store ──────────────────────────────────────────────────────────────

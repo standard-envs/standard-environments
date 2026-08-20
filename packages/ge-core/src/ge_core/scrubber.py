@@ -36,7 +36,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from importlib.resources import files
 from typing import Any
 
@@ -51,6 +51,7 @@ __all__ = [
     "hint",
     "is_sensitive_key",
     "scrub_keyed_value",
+    "scrub_structure",
     "scrub",
     "shape_label",
     "credential_shape_in",
@@ -275,6 +276,80 @@ def is_sensitive_key(key: str) -> bool:
     return normalized not in _SAFE_KEYS and (
         normalized in _SECRET_KEYS or normalized.endswith(_SECRET_KEY_SUFFIXES)
     )
+
+
+def scrub_structure(
+    value: Any,
+    scrubber: Callable[[str], str],
+    *,
+    containing_key: str | None = None,
+) -> Any:
+    """Mask credentials throughout a parsed JSON-compatible value.
+
+    Structured artifacts need key context and parsed-composite matching; a
+    scrub over ``json.dumps`` cannot safely provide either. Object keys are
+    scrubbed too, and collisions receive deterministic opaque names so one
+    credential-shaped key cannot overwrite another during masking.
+    """
+    if isinstance(value, (dict, list)):
+        scrub_composite = getattr(scrubber, "scrub_composite", None)
+        if callable(scrub_composite):
+            marker = scrub_composite(value)
+            if marker is not None:
+                return marker
+    keyed_context = containing_key is not None and is_sensitive_key(containing_key)
+    if isinstance(value, str):
+        if keyed_context:
+            assert containing_key is not None
+            return scrub_keyed_value(containing_key, value)
+        return scrubber(value)
+    if isinstance(value, dict):
+        prepared = [
+            (
+                child_key,
+                child,
+                scrubber(child_key) if isinstance(child_key, str) else child_key,
+            )
+            for child_key, child in value.items()
+        ]
+        groups: dict[Any, list[Any]] = {}
+        for child_key, _child, safe_key in prepared:
+            groups.setdefault(safe_key, []).append(child_key)
+        occupied_keys = set(groups)
+        collision_names: dict[tuple[Any, Any], str] = {}
+        next_rank = 1
+        colliding_keys = sorted(
+            (
+                (safe_key, raw_key)
+                for safe_key, raw_keys in groups.items()
+                if len(raw_keys) > 1
+                for raw_key in raw_keys
+            ),
+            key=lambda pair: (str(pair[0]), str(pair[1])),
+        )
+        for safe_key, raw_key in colliding_keys:
+            while True:
+                candidate = f"[redacted:credential-key-{next_rank}]"
+                next_rank += 1
+                if candidate not in occupied_keys:
+                    break
+            collision_names[(safe_key, raw_key)] = candidate
+            occupied_keys.add(candidate)
+        scrubbed: dict[Any, Any] = {}
+        for child_key, child, safe_key in prepared:
+            safe_key = collision_names.get((safe_key, child_key), safe_key)
+            scrubbed[safe_key] = scrub_structure(
+                child,
+                scrubber,
+                containing_key=containing_key if keyed_context else child_key,
+            )
+        return scrubbed
+    if isinstance(value, list):
+        return [
+            scrub_structure(child, scrubber, containing_key=containing_key)
+            for child in value
+        ]
+    return value
 
 
 def _preceding_backslashes(text: str, index: int) -> int:
