@@ -20,6 +20,8 @@ This is the opposite direction, and the two are deliberately not the same verb.
 
 from __future__ import annotations
 
+import asyncio
+from pathlib import Path
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -42,6 +44,7 @@ from ge_api.services.jobs import (
     submit_task_job,
 )
 from ge_api.services.visibility import visible_to
+from ge_core.live_trajectory import list_live_streams
 from ge_core.models.job_env import (
     refused_job_env_selector_names,
     safe_job_env_selectors,
@@ -55,6 +58,12 @@ async def _read(session: DbSession, job: JobSubmission) -> JobSubmissionRead:
     raw_env = {row.name: row.value for row in job.env}
     selector_env = safe_job_env_selectors(raw_env)
     refused_env_names = sorted(refused_job_env_selector_names(raw_env))
+    live_streams = (
+        await asyncio.to_thread(list_live_streams, Path(job.output_dir), job.job_id)
+        if job.output_dir
+        else []
+    )
+    live_trial_ids = [meta.stream_ref for meta in live_streams]
     return JobSubmissionRead(
         job_id=job.job_id,
         task_id=job.task_id,
@@ -71,6 +80,7 @@ async def _read(session: DbSession, job: JobSubmission) -> JobSubmissionRead:
                 .order_by(Trial.started_at.asc().nulls_last(), Trial.trial_id.asc())
             )
         ),
+        live_trial_ids=live_trial_ids,
         submitted_by=job.submitted_by,
         env=JobEnvSelectors.from_mapping(selector_env),
         refused_env_names=refused_env_names,

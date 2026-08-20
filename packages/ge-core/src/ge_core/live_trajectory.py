@@ -23,6 +23,8 @@ _MAX_CURSOR_BYTES = 8 * 1024
 _MAX_STEP_BYTES = 2 * 1024 * 1024
 _MAX_BATCH_BYTES = 8 * 1024 * 1024
 _MAX_TRAJECTORY_BYTES = 64 * 1024 * 1024
+_MAX_LIVE_OUTPUT_ENTRIES = 4096
+_MAX_LIVE_STREAMS = 256
 
 
 class LiveStreamState(StrEnum):
@@ -297,15 +299,47 @@ def safe_trial_directory(output_dir: Path, trial_name: str) -> Path:
 
 
 def list_live_streams(output_dir: Path, job_id: UUID | str) -> list[LiveStreamMeta]:
-    try:
-        children = sorted(output_dir.iterdir())
-    except (FileNotFoundError, OSError):
+    if (
+        not hasattr(os, "O_DIRECTORY")
+        or not hasattr(os, "O_NOFOLLOW")
+        or os.scandir not in os.supports_fd
+    ):
         return []
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    flags |= getattr(os, "O_CLOEXEC", 0)
+    try:
+        output_fd = os.open(output_dir, flags)
+    except OSError:
+        return []
+    try:
+        before = os.fstat(output_fd)
+        if not _safe_owned_directory(before):
+            return []
+        names: list[str] = []
+        entry_count = 0
+        with os.scandir(output_fd) as entries:
+            for entry in entries:
+                entry_count += 1
+                if entry_count > _MAX_LIVE_OUTPUT_ENTRIES:
+                    return []
+                if (
+                    entry.is_symlink()
+                    or not entry.is_dir(follow_symlinks=False)
+                    or not _TRIAL_NAME.fullmatch(entry.name)
+                ):
+                    continue
+                names.append(entry.name)
+                if len(names) > _MAX_LIVE_STREAMS:
+                    return []
+    except OSError:
+        return []
+    finally:
+        os.close(output_fd)
+
     expected_job_id = UUID(str(job_id))
     result: list[LiveStreamMeta] = []
-    for child in children:
-        if not child.is_dir() or child.is_symlink():
-            continue
+    for name in sorted(names):
+        child = output_dir / name
         meta = read_meta(child)
         if meta is None:
             continue
@@ -315,7 +349,32 @@ def list_live_streams(output_dir: Path, job_id: UUID | str) -> list[LiveStreamMe
             continue
         if stream_job_id == expected_job_id and stream_trial == child.name:
             result.append(meta)
+    try:
+        after = os.stat(output_dir, follow_symlinks=False)
+    except OSError:
+        return []
+    if _directory_identity(after) != _directory_identity(before):
+        return []
     return result
+
+
+def _safe_owned_directory(value: os.stat_result) -> bool:
+    return (
+        stat.S_ISDIR(value.st_mode)
+        and value.st_uid == os.geteuid()
+        and not stat.S_IMODE(value.st_mode) & 0o022
+    )
+
+
+def _directory_identity(value: os.stat_result) -> tuple[int, ...]:
+    return (
+        value.st_dev,
+        value.st_ino,
+        value.st_uid,
+        value.st_mode,
+        value.st_mtime_ns,
+        value.st_ctime_ns,
+    )
 
 
 def _validate_trial_name(value: str) -> None:
