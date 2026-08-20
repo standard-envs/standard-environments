@@ -397,8 +397,7 @@ def _open_at(name: str, flags: int, *, dir_fd: int) -> int:
 
 def _checkpoint_matches(descriptor: int, state: _TailState | None) -> bool:
     return state is not None and (
-        not state.checkpoint
-        or _read_checkpoint(descriptor, state.offset) == state.checkpoint
+        _read_checkpoint(descriptor, state.offset) == state.checkpoint
     )
 
 
