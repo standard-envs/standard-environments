@@ -125,7 +125,7 @@ def _discover_trials(output_dir: Path, *, job_id: UUID | str) -> list[_TrialCand
     except OSError as exc:
         raise TrialDiscoveryError("output directory is unavailable") from exc
     try:
-        _validate_directory(os.fstat(output_fd))
+        _validate_output_directory(os.fstat(output_fd))
         names: list[str] = []
         entry_count = 0
         with os.scandir(output_fd) as entries:
@@ -173,7 +173,7 @@ def _read_candidate(
     except OSError:
         return None
     try:
-        _validate_directory(os.fstat(trial_fd))
+        _validate_trial_directory(os.fstat(trial_fd))
         try:
             config = _read_config(trial_fd)
         except FileNotFoundError:
@@ -227,12 +227,20 @@ def _read_exact(descriptor: int, size: int) -> bytes:
     return bytes(payload)
 
 
-def _validate_directory(value: os.stat_result) -> None:
+def _validate_output_directory(value: os.stat_result) -> None:
     if (
         not stat.S_ISDIR(value.st_mode)
         or value.st_uid != os.geteuid()
         or stat.S_IMODE(value.st_mode) & 0o022
     ):
+        raise TrialDiscoveryError("unsafe live trial directory")
+
+
+def _validate_trial_directory(value: os.stat_result) -> None:
+    # Harbor deliberately chmods mounted trial directories to 0777. The strict
+    # parent dirfd anchors the entry; config authority comes from its separately
+    # validated, descriptor-relative regular file rather than directory mode.
+    if not stat.S_ISDIR(value.st_mode) or value.st_uid != os.geteuid():
         raise TrialDiscoveryError("unsafe live trial directory")
 
 

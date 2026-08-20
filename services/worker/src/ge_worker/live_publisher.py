@@ -14,6 +14,7 @@ from ge_core.live_trajectory import (
     LiveStreamState,
     append_step_batch,
     make_stream_ref,
+    parse_stream_ref,
     read_latest_step_batch,
     read_meta,
     write_meta,
@@ -226,12 +227,12 @@ class LiveTrialPublisher:
         stream_ref = make_stream_ref(job_id, trial.name)
         previous = read_meta(trial)
         published = read_latest_step_batch(trial)
-        if previous is not None and previous.stream_ref != stream_ref:
+        if previous is not None and not _same_stream(previous.stream_ref, stream_ref):
             self._tailer.evict(trial)
             raise ValueError("live stream job identity changed")
         if (
             published is not None
-            and published.stream_ref != stream_ref
+            and not _same_stream(published.stream_ref, stream_ref)
             and (published.stream_ref is not None or previous is None)
         ):
             self._tailer.evict(trial)
@@ -242,6 +243,15 @@ class LiveTrialPublisher:
             published.last_step_id if published is not None else 0,
         )
         return stream_ref, previous, published, last_step_id
+
+
+def _same_stream(value: str | None, expected: str) -> bool:
+    if value is None:
+        return False
+    try:
+        return parse_stream_ref(value) == parse_stream_ref(expected)
+    except ValueError:
+        return False
 
 
 def _safe_label(value: Any, scrub: Scrub) -> str | None:

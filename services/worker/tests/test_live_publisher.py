@@ -8,10 +8,12 @@ import pytest
 
 import ge_worker.live_publisher as publisher_module
 from ge_core.live_trajectory import (
+    LiveStreamMeta,
     LiveStreamState,
     read_latest_step_batch,
     read_meta,
     read_steps,
+    write_meta,
 )
 from ge_core.scrubber import Scrubber
 from ge_worker.live_publisher import LiveTrialPublisher
@@ -151,6 +153,33 @@ def test_existing_stream_cannot_be_rebound_to_another_job(tmp_path: Path) -> Non
     assert meta is not None
     assert meta.stream_ref == f"{first_job}:task__trial"
     assert [step["message"] for step in read_steps(trial)] == ["first"]
+
+
+def test_equivalent_noncanonical_uuid_stream_ref_is_normalized(
+    tmp_path: Path,
+) -> None:
+    trial = tmp_path / "task__trial"
+    trial.mkdir()
+    job_id = uuid4()
+    write_meta(
+        trial,
+        LiveStreamMeta(
+            stream_ref=f"{str(job_id).upper()}:{trial.name}",
+            trial_name=trial.name,
+            agent_name="codex",
+            state=LiveStreamState.RUNNING,
+        ),
+    )
+
+    meta = LiveTrialPublisher().publish_degraded(
+        trial,
+        job_id=job_id,
+        agent_name="codex",
+        detail="preview unavailable",
+    )
+
+    assert meta is not None
+    assert meta.stream_ref == f"{job_id}:{trial.name}"
 
 
 def test_meta_failure_recovers_from_durable_batch_without_replay(

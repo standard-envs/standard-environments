@@ -6,6 +6,7 @@ from pathlib import Path
 from uuid import UUID
 
 import pytest
+from harbor.models.trial.paths import TrialPaths
 
 import ge_worker.native_tail as native_tail_module
 import ge_worker.trial_watcher as watcher_module
@@ -76,6 +77,30 @@ def test_watch_job_discovers_trials_in_stable_order_and_publishes_states(
     assert read_steps(codex) == [
         {"step_id": 1, "timestamp": "t1", "source": "user", "message": "live"}
     ]
+
+
+def test_watch_job_accepts_pinned_harbor_mounted_directory_modes(
+    tmp_path: Path,
+) -> None:
+    output = tmp_path / "job"
+    paths = TrialPaths(output / "harbor-mounted")
+    paths.mkdir()
+    paths.config_path.write_text(
+        json.dumps({"agent": {"name": "codex", "model_name": "gpt-5-mini"}})
+    )
+    sessions = paths.agent_dir / "sessions" / "2026" / "08" / "20"
+    sessions.mkdir(parents=True)
+    (sessions / "rollout.jsonl").write_text(_message("user", "from Harbor") + "\n")
+    paths.chmod_dir()
+
+    assert paths.trial_dir.stat().st_mode & 0o777 == 0o777
+    assert paths.agent_dir.stat().st_mode & 0o777 == 0o777
+
+    watched = TrialWatcher().watch_job(output, job_id=JOB_ID)
+
+    assert len(watched) == 1
+    assert watched[0].state is LiveStreamState.RUNNING
+    assert [step["message"] for step in read_steps(paths.trial_dir)] == ["from Harbor"]
 
 
 def test_invalid_config_is_categorical_and_does_not_echo_content(
@@ -173,7 +198,7 @@ def test_unpublishable_trials_release_capacity_and_preserve_durable_state(
     assert [step["message"] for step in read_steps(first_trial)] == ["publish once"]
 
 
-@pytest.mark.parametrize("unavailable", ["removed", "unsafe"])
+@pytest.mark.parametrize("unavailable", ["removed", "unsafe_config"])
 def test_disappeared_or_unsafe_trial_releases_capacity_without_replay(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, unavailable: str
 ) -> None:
@@ -188,9 +213,14 @@ def test_disappeared_or_unsafe_trial_releases_capacity_without_replay(
     if unavailable == "removed":
         first_trial.rename(saved)
     else:
-        first_trial.chmod(0o777)
+        (first_trial / "config.json").chmod(0o666)
 
-    assert watcher.watch_job(first_output, job_id=JOB_ID) == []
+    unavailable_result = watcher.watch_job(first_output, job_id=JOB_ID)
+    if unavailable == "removed":
+        assert unavailable_result == []
+    else:
+        assert len(unavailable_result) == 1
+        assert unavailable_result[0].state is LiveStreamState.DEGRADED
     assert watcher.active_tail_count == 0
 
     second_output = tmp_path / "second-job"
@@ -205,7 +235,7 @@ def test_disappeared_or_unsafe_trial_releases_capacity_without_replay(
     if unavailable == "removed":
         saved.rename(first_trial)
     else:
-        first_trial.chmod(0o755)
+        (first_trial / "config.json").chmod(0o644)
     resumed = watcher.watch_job(first_output, job_id=JOB_ID)[0]
     assert resumed.last_step_id == 1
     assert [step["message"] for step in read_steps(first_trial)] == ["publish once"]
@@ -294,6 +324,17 @@ def test_symlink_output_root_is_refused_without_outside_mutation(
     linked.symlink_to(outside, target_is_directory=True)
 
     watched = TrialWatcher().watch_job(linked, job_id=JOB_ID)
+
+    assert watched == []
+    assert read_meta(trial) is None
+
+
+def test_world_writable_output_root_is_refused(tmp_path: Path) -> None:
+    output = tmp_path / "job"
+    trial = _trial(output, "real-trial", message="private")
+    output.chmod(0o777)
+
+    watched = TrialWatcher().watch_job(output, job_id=JOB_ID)
 
     assert watched == []
     assert read_meta(trial) is None

@@ -349,10 +349,12 @@ def _validate_native_stat(file_stat: os.stat_result) -> None:
 
 def _prepare_native_directory(descriptor: int) -> None:
     directory_stat = os.fstat(descriptor)
+    # Harbor's mounted trial/agent trees are intentionally 0777. Directory
+    # descriptors and O_NOFOLLOW pin traversal; native files remain bounded,
+    # single-link, owner-checked, and revalidated after every read.
     if (
         not stat.S_ISDIR(directory_stat.st_mode)
         or directory_stat.st_uid != os.geteuid()
-        or stat.S_IMODE(directory_stat.st_mode) & 0o002
     ):
         raise TailLimitError("native log is not in a safe directory")
 
