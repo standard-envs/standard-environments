@@ -102,6 +102,31 @@ const trialWireSchema = z.object({
   ),
 });
 
+const agentRosterPageWireSchema = z.object({
+  items: z.array(
+    z.object({
+      name: z.string().min(1),
+      state: z.enum(["available", "unavailable"]),
+      credential_provider: z
+        .enum(["anthropic", "openai", "google"])
+        .nullable(),
+      credential_kinds: z.array(z.enum(["oauth_subscription", "api_key"])),
+      satisfying_credential_id: z.string().uuid().nullable(),
+      satisfying_credential_source: z
+        .enum(["platform", "byo_oauth", "byo_api_key", "unknown"])
+        .nullable(),
+      reason: z.string().min(1).nullable(),
+      model_catalog: z.object({
+        state: z.enum(["runtime_default", "unknown"]),
+        choices: z.array(z.string()),
+      }),
+    }),
+  ),
+  total: z.number().int().nonnegative(),
+  limit: z.number().int().positive(),
+  offset: z.number().int().nonnegative(),
+});
+
 export function isApiTrialId(value: string): boolean {
   return z.string().uuid().safeParse(value).success;
 }
@@ -266,13 +291,40 @@ export async function fetchTrials(_taskId: string): Promise<readonly TrialSummar
   return delay(fixtures.trials);
 }
 
-export async function fetchAgentRoster(): Promise<Page<AgentRosterEntry>> {
-  return delay({
-    items: fixtures.agentRoster,
-    total: fixtures.agentRoster.length,
-    limit: 50,
-    offset: 0,
+export async function fetchAgentRoster(
+  devUserId: string,
+  signal?: AbortSignal,
+): Promise<Page<AgentRosterEntry>> {
+  const response = await fetch(`${API_BASE_URL}/agents`, {
+    method: "GET",
+    headers: { "X-Dev-User": devUserId },
+    signal,
   });
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(jobErrorDetail(payload, response.status));
+  const wire = agentRosterPageWireSchema.parse(payload);
+  return {
+    ...wire,
+    items: wire.items.map((agent) => ({
+      name: agent.name,
+      state: agent.state,
+      ...(agent.credential_provider
+        ? { credentialProvider: agent.credential_provider }
+        : {}),
+      credentialKinds: agent.credential_kinds,
+      ...(agent.satisfying_credential_id
+        ? { satisfyingCredentialId: agent.satisfying_credential_id }
+        : {}),
+      ...(agent.satisfying_credential_source
+        ? { satisfyingCredentialSource: agent.satisfying_credential_source }
+        : {}),
+      ...(agent.reason ? { reason: agent.reason } : {}),
+      modelCatalog: {
+        state: agent.model_catalog.state,
+        choices: agent.model_catalog.choices,
+      },
+    })),
+  };
 }
 
 async function fetchApiTrial(trialId: string, devUserId?: string) {

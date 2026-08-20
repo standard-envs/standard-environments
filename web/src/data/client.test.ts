@@ -324,27 +324,104 @@ describe("fetchCriteria / fetchTrials", () => {
 });
 
 describe("fetchAgentRoster", () => {
-  it("returns a bounded page with available and unavailable agents", async () => {
-    const page = await client.fetchAgentRoster();
-    const roster = page.items;
+  it("loads and maps the caller-specific server roster", async () => {
+    const fetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          items: [
+            {
+              name: "codex",
+              state: "available",
+              credential_provider: "openai",
+              credential_kinds: ["oauth_subscription", "api_key"],
+              satisfying_credential_id: "d13b3791-bba3-4ba8-a328-ad21f0696510",
+              satisfying_credential_source: "byo_oauth",
+              reason: null,
+              model_catalog: { state: "runtime_default", choices: [] },
+            },
+            {
+              name: "qwen-coder",
+              state: "unavailable",
+              credential_provider: "openai",
+              credential_kinds: ["api_key"],
+              satisfying_credential_id: null,
+              satisfying_credential_source: null,
+              reason: "Add a usable openai api_key credential to run this agent.",
+              model_catalog: { state: "runtime_default", choices: [] },
+            },
+          ],
+          total: 2,
+          limit: 50,
+          offset: 0,
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    vi.stubGlobal("fetch", fetch);
 
-    expect(roster.length).toBeGreaterThan(0);
-    expect(page).toMatchObject({
-      total: roster.length,
-      limit: 50,
-      offset: 0,
-    });
-    for (const agent of roster) {
+    const page = await client.fetchAgentRoster("dev-contributor");
+
+    expect(page).toMatchObject({ total: 2, limit: 50, offset: 0 });
+    expect(page.items).toEqual([
+      {
+        name: "codex",
+        state: "available",
+        credentialProvider: "openai",
+        credentialKinds: ["oauth_subscription", "api_key"],
+        satisfyingCredentialId: "d13b3791-bba3-4ba8-a328-ad21f0696510",
+        satisfyingCredentialSource: "byo_oauth",
+        modelCatalog: { state: "runtime_default", choices: [] },
+      },
+      {
+        name: "qwen-coder",
+        state: "unavailable",
+        credentialProvider: "openai",
+        credentialKinds: ["api_key"],
+        reason: "Add a usable openai api_key credential to run this agent.",
+        modelCatalog: { state: "runtime_default", choices: [] },
+      },
+    ]);
+    for (const agent of page.items) {
       expect(() => agentRosterSchema.parse(agent)).not.toThrow();
-      if (agent.state === "unavailable") expect(agent.reason).toBeTruthy();
     }
-    expect(roster.some((agent) => agent.state === "available")).toBe(true);
-    expect(roster.some((agent) => agent.state === "unavailable")).toBe(true);
+    expect(fetch).toHaveBeenCalledWith("http://localhost:8000/agents", {
+      method: "GET",
+      headers: { "X-Dev-User": "dev-contributor" },
+      signal: undefined,
+    });
+  });
+
+  it("rejects a malformed server roster instead of inventing availability", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            items: [{ name: "codex", state: "available" }],
+            total: 1,
+            limit: 50,
+            offset: 0,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      ),
+    );
+
+    await expect(client.fetchAgentRoster("dev-contributor")).rejects.toThrow();
   });
 
   it("does not disturb the cached trial replay", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({ items: [], total: 0, limit: 50, offset: 0 }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      ),
+    );
     const before = await client.fetchTrials(fixtures.TASK_ID);
-    await client.fetchAgentRoster();
+    await client.fetchAgentRoster("dev-contributor");
     const after = await client.fetchTrials(fixtures.TASK_ID);
 
     expect(after).toEqual(before);
