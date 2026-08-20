@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from uuid import uuid4
 
@@ -330,3 +332,36 @@ def test_float_step_id_cannot_advance_a_cursor_and_disappear_from_reads(
     recovered = publisher.publish(trial, job_id=uuid4(), agent_name="codex")
     assert recovered.last_step_id == 1
     assert [step["step_id"] for step in read_steps(trial)] == [1]
+
+
+def test_concurrent_publishers_cannot_append_the_same_steps_twice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trial, native = _native_trial(tmp_path)
+    native.write_text(_message("user", "publish once") + "\n")
+    (trial / ".ge-live").mkdir(mode=0o700)
+    (trial / ".ge-live" / "steps.jsonl").touch(mode=0o600)
+    original_append = publisher_module.append_step_batch
+    both_ready = threading.Barrier(2)
+
+    def synchronized_append(*args, **kwargs):
+        both_ready.wait(timeout=2)
+        return original_append(*args, **kwargs)
+
+    monkeypatch.setattr(publisher_module, "append_step_batch", synchronized_append)
+    job_id = uuid4()
+
+    def publish():
+        return LiveTrialPublisher().publish(trial, job_id=job_id, agent_name="codex")
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(publish) for _ in range(2)]
+        outcomes = []
+        for future in futures:
+            try:
+                outcomes.append(future.result(timeout=3))
+            except ValueError:
+                outcomes.append(None)
+
+    assert sum(outcome is not None for outcome in outcomes) == 1
+    assert [step["message"] for step in read_steps(trial)] == ["publish once"]

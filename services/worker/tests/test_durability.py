@@ -27,6 +27,7 @@ import signal
 import subprocess
 import sys
 import textwrap
+import threading
 from contextlib import suppress
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -53,6 +54,7 @@ from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
 from ge_worker import store
 from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings
+from ge_worker.trial_watcher import TrialWatcher
 
 
 class FakeRunner:
@@ -103,6 +105,50 @@ class FakeRunner:
         if self.collect_error is not None:
             raise self.collect_error
         return self.result or job_result([trial_result()])
+
+
+class RecordingTrialWatcher(TrialWatcher):
+    def __init__(self, *, fail: bool = False, sample: str | None = None) -> None:
+        self.calls: list[tuple[Path, UUID, str]] = []
+        self.retired: list[Path] = []
+        self.fail = fail
+        self.sample = sample or "sk-test-live-poll-secret-123456789"
+
+    def watch_job(self, output_dir, *, job_id, scrub):
+        if self.fail:
+            raise OSError("private path must not escape")
+        self.calls.append(
+            (
+                Path(output_dir),
+                UUID(str(job_id)),
+                scrub(self.sample),
+            )
+        )
+        return []
+
+    def retire_job(self, output_dir) -> None:
+        self.retired.append(Path(output_dir))
+
+
+class BlockingTrialWatcher(TrialWatcher):
+    def __init__(self) -> None:
+        self.entered = threading.Event()
+        self.release = threading.Event()
+        self.retired: list[Path] = []
+
+    def watch_job(self, output_dir, *, job_id, scrub):
+        self.entered.set()
+        if not self.release.wait(timeout=3):
+            raise TimeoutError("test did not release live watcher")
+        return []
+
+    def retire_job(self, output_dir) -> None:
+        self.retired.append(Path(output_dir))
+
+
+async def _drain_live_previews(service: JobService) -> None:
+    while service._preview_tasks:
+        await asyncio.gather(*tuple(service._preview_tasks.values()))
 
 
 class RefusingMeter:
@@ -160,7 +206,13 @@ def runner() -> FakeRunner:
 
 
 def make_service(
-    session, runner, worker_settings, *, meter=None, secrets=None
+    session,
+    runner,
+    worker_settings,
+    *,
+    meter=None,
+    secrets=None,
+    trial_watcher=None,
 ) -> JobService:
     """A `JobService` bound to the test session.
 
@@ -184,7 +236,12 @@ def make_service(
         def __call__(self):
             return _NonClosingSession(session)
 
-    return JobService(_Sessionmaker(), services, worker_settings)
+    return JobService(
+        _Sessionmaker(),
+        services,
+        worker_settings,
+        trial_watcher=trial_watcher,
+    )
 
 
 def test_job_submission_has_a_durable_cancellation_intent() -> None:
@@ -1386,7 +1443,8 @@ async def test_later_terminal_failure_cannot_rollback_an_earlier_terminal_job(
             return await super().collect(handle)
 
     runner = SecondCollectFails()
-    service = make_service(session, runner, worker_settings)
+    watcher = RecordingTrialWatcher()
+    service = make_service(session, runner, worker_settings, trial_watcher=watcher)
     first = await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
     second = await service.submit(session, {"jobs": []}, submitted_by="dev-lab")
     assert first.job_id != second.job_id
@@ -1395,12 +1453,14 @@ async def test_later_terminal_failure_cannot_rollback_an_earlier_terminal_job(
     for job in (first, second):
         job.status = RunStatus.RUNNING
         job.external_ref = "4242"
+        job.output_dir = f"/tmp/ge-runs/{job.job_id}/jobs/{job.job_id}"
         job.lease_token = uuid4()
         job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
         job.terminal_status = RunStatus.SUCCEEDED
     await session.commit()
 
     await service.tick()
+    await _drain_live_previews(service)
     await session.refresh(first)
     await session.refresh(second)
 
@@ -1408,6 +1468,7 @@ async def test_later_terminal_failure_cannot_rollback_an_earlier_terminal_job(
     assert first.lease_token is None
     assert second.status is RunStatus.RUNNING
     assert second.terminalization_attempts == 1
+    assert watcher.retired == [Path(first.output_dir)]
     assert (
         await session.scalar(
             sa.select(sa.func.count())
@@ -1606,7 +1667,8 @@ async def test_tick_bounds_cancellation_work(session, users, worker_settings) ->
     runner = FakeRunner()
     runner.collect_error = FileNotFoundError("cancelled run wrote no aggregate")
     bounded = worker_settings.model_copy(update={"max_cancellations_per_tick": 2})
-    service = make_service(session, runner, bounded)
+    watcher = RecordingTrialWatcher()
+    service = make_service(session, runner, bounded, trial_watcher=watcher)
     jobs: list[JobSubmission] = []
     for _ in range(5):
         await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
@@ -1618,11 +1680,13 @@ async def test_tick_bounds_cancellation_work(session, users, worker_settings) ->
     await session.flush()
 
     touched = await service.tick()
+    await _drain_live_previews(service)
 
     assert touched == 2
     assert sum(job.status is RunStatus.CANCELLED for job in jobs) == 2
     assert sum(job.status is RunStatus.RUNNING for job in jobs) == 3
     assert len(runner.cancellations) == 2
+    assert watcher.retired == [Path(job.output_dir) for job in jobs[:2]]
 
 
 async def test_deferred_cancellations_do_not_starve_later_active_request(
@@ -1980,6 +2044,189 @@ async def test_heartbeat_extends_a_long_running_job(
     outcome = await service.poll(session, job)
     assert outcome.status is RunStatus.RUNNING
     assert job.lease_expires_at > before - timedelta(seconds=5)
+
+
+async def test_running_poll_refreshes_live_preview_with_job_scrubber(
+    session, users, runner, worker_settings
+) -> None:
+    watcher = RecordingTrialWatcher()
+    service = make_service(session, runner, worker_settings, trial_watcher=watcher)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+    assert job is not None and job.output_dir is not None
+
+    outcome = await service.poll(session, job)
+    await _drain_live_previews(service)
+
+    assert outcome.status is RunStatus.RUNNING
+    assert watcher.calls == [
+        (
+            Path(job.output_dir),
+            job.job_id,
+            "[redacted:openai-api-key]",
+        )
+    ]
+
+
+async def test_running_poll_skips_preview_when_bound_secret_is_missing(
+    session, users, runner, worker_settings, tmp_path
+) -> None:
+    from ge_api.services.credentials import register_credential, revoke_credential
+    from ge_core.adapters.local_secrets import LocalFileSecretStore
+
+    opaque = "opaque-live-value-V7p4rN2xQ9mK6wT3"
+    store_ = LocalFileSecretStore(tmp_path / "secrets")
+    credential = await register_credential(
+        session,
+        store_,
+        user_id="dev-contributor",
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.API_KEY,
+        label="preview",
+        secret=opaque,
+        salt="test-salt",
+    )
+    watcher = RecordingTrialWatcher(sample=opaque)
+    service = make_service(
+        session,
+        runner,
+        worker_settings,
+        secrets=store_,
+        trial_watcher=watcher,
+    )
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+    assert job is not None
+    await _bind(session, job, credential)
+    await revoke_credential(
+        session,
+        store_,
+        credential_id=credential.credential_id,
+        user_id="dev-contributor",
+    )
+
+    outcome = await service.poll(session, job)
+    await _drain_live_previews(service)
+
+    assert outcome.status is RunStatus.RUNNING
+    assert watcher.calls == []
+
+
+async def test_terminal_poll_retires_live_preview_state(
+    session, users, runner, worker_settings
+) -> None:
+    watcher = RecordingTrialWatcher()
+    service = make_service(session, runner, worker_settings, trial_watcher=watcher)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+    assert job is not None and job.output_dir is not None
+    await service.poll(session, job)
+    await _drain_live_previews(service)
+
+    runner.status_value = RunStatus.SUCCEEDED
+    outcome = await service.poll(session, job)
+    await _drain_live_previews(service)
+
+    assert outcome.status is RunStatus.SUCCEEDED
+    assert watcher.retired == [Path(job.output_dir)]
+
+
+async def test_worker_sweeps_preview_state_after_another_worker_finishes_job(
+    session, users, runner, worker_settings
+) -> None:
+    """Terminal ownership on worker A must retire worker B's local watcher."""
+    watcher_a = RecordingTrialWatcher()
+    watcher_b = RecordingTrialWatcher()
+    service_a = make_service(session, runner, worker_settings, trial_watcher=watcher_a)
+    service_b = make_service(session, runner, worker_settings, trial_watcher=watcher_b)
+    await service_a.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service_a.claim_and_launch(session)
+    assert job is not None and job.output_dir is not None
+
+    await service_a.poll(session, job)
+    await service_b.poll(session, job)
+    await _drain_live_previews(service_a)
+    await _drain_live_previews(service_b)
+
+    runner.status_value = RunStatus.SUCCEEDED
+    outcome = await service_a.poll(session, job)
+    await session.commit()
+    await _drain_live_previews(service_a)
+    assert outcome.status is RunStatus.SUCCEEDED
+    assert watcher_a.retired == [Path(job.output_dir)]
+
+    await service_b.tick()
+    await _drain_live_previews(service_b)
+
+    assert watcher_b.retired == [Path(job.output_dir)]
+
+
+async def test_live_preview_failure_never_interrupts_job_heartbeat(
+    session, users, runner, worker_settings
+) -> None:
+    watcher = RecordingTrialWatcher(fail=True)
+    service = make_service(session, runner, worker_settings, trial_watcher=watcher)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+    assert job is not None
+    before = job.lease_expires_at
+    job.lease_expires_at = datetime.now(UTC) + timedelta(seconds=1)
+    await session.flush()
+
+    outcome = await service.poll(session, job)
+    await _drain_live_previews(service)
+
+    assert outcome.status is RunStatus.RUNNING
+    assert job.lease_expires_at > before - timedelta(seconds=5)
+
+
+async def test_running_poll_without_output_skips_live_preview(
+    session, users, runner, worker_settings
+) -> None:
+    watcher = RecordingTrialWatcher()
+    service = make_service(session, runner, worker_settings, trial_watcher=watcher)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+    assert job is not None
+    job.output_dir = None
+    await session.flush()
+
+    outcome = await service.poll(session, job)
+
+    assert outcome.status is RunStatus.RUNNING
+    assert watcher.calls == []
+
+
+async def test_blocking_live_preview_cannot_delay_heartbeat_or_cancellation(
+    session, users, worker_settings
+) -> None:
+    class CancellableRunner(FakeRunner):
+        async def runtime_state(self, job_id: UUID) -> RuntimeState:
+            return RuntimeState.ACTIVE
+
+    watcher = BlockingTrialWatcher()
+    runner = CancellableRunner()
+    service = make_service(session, runner, worker_settings, trial_watcher=watcher)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+    assert job is not None
+    job.lease_expires_at = datetime.now(UTC) + timedelta(seconds=1)
+    await session.flush()
+
+    running = await service.poll(session, job)
+    assert running.status is RunStatus.RUNNING
+    assert job.lease_expires_at > datetime.now(UTC) + timedelta(seconds=30)
+    assert await asyncio.to_thread(watcher.entered.wait, 1)
+
+    job.cancel_requested_at = datetime.now(UTC)
+    await session.flush()
+    cancelled = await service.poll(session, job)
+
+    assert cancelled.status is RunStatus.CANCELLED
+    assert runner.cancellations == [job.job_id]
+    watcher.release.set()
+    await _drain_live_previews(service)
+    assert watcher.retired == [Path(job.output_dir)]
 
 
 # --------------------------------------------------------------------------
@@ -2397,11 +2644,15 @@ async def test_giving_up_on_an_expired_lease_discards_the_material(
     refresh token pair -- stayed on disk permanently.
     """
     runner = FakeRunner()
-    service = make_service(session, runner, worker_settings)
+    watcher = RecordingTrialWatcher()
+    service = make_service(session, runner, worker_settings, trial_watcher=watcher)
     job = await service.submit(
         session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
     )
     await service.claim_and_launch(session)
+
+    await service.poll(session, job)
+    await _drain_live_previews(service)
 
     job.attempts = job.max_attempts
     job.lease_expires_at = datetime.now(UTC) - timedelta(minutes=5)
@@ -2411,10 +2662,12 @@ async def test_giving_up_on_an_expired_lease_discards_the_material(
     # driving it rather than calling the store directly is the point of this
     # test, since the discard is wired into `tick`, not into `reclaim_expired`.
     await service.tick()
+    await _drain_live_previews(service)
 
     await session.refresh(job)
     assert job.status is RunStatus.FAILED
     assert job.job_id in runner.discarded
+    assert watcher.retired == [Path(job.output_dir)]
 
 
 async def test_a_platform_run_still_gets_the_shape_scrubber(

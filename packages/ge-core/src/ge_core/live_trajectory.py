@@ -181,7 +181,7 @@ def append_step_batch(trial_dir: Path, batch: LiveStepBatch) -> None:
     data = (batch.model_dump_json() + "\n").encode()
     if len(data) > _MAX_BATCH_BYTES:
         raise ValueError("live trajectory batch exceeds size limit")
-    _append_record(trial_dir, data)
+    _append_record(trial_dir, data, batch=batch)
 
 
 def read_steps(trial_dir: Path, *, after: int = 0) -> list[dict[str, Any]]:
@@ -302,7 +302,9 @@ def _write_all(descriptor: int, payload: bytes) -> None:
         view = view[written:]
 
 
-def _append_record(trial_dir: Path, data: bytes) -> None:
+def _append_record(
+    trial_dir: Path, data: bytes, *, batch: LiveStepBatch | None = None
+) -> None:
     directory_fd = _open_live_directory(trial_dir, create=True)
     try:
         descriptor = _open_control_file(
@@ -316,6 +318,10 @@ def _append_record(trial_dir: Path, data: bytes) -> None:
             if size and os.pread(descriptor, 1, size - 1) != b"\n":
                 size = _last_record_boundary(descriptor, size)
                 os.ftruncate(descriptor, size)
+            if batch is not None and not _batch_append_is_current(
+                descriptor, size, batch
+            ):
+                return
             if size + len(data) > _MAX_TRAJECTORY_BYTES:
                 raise ValueError("live trajectory exceeds size limit")
             os.lseek(descriptor, 0, os.SEEK_END)
@@ -332,6 +338,83 @@ def _append_record(trial_dir: Path, data: bytes) -> None:
             os.close(descriptor)
     finally:
         os.close(directory_fd)
+
+
+def _batch_append_is_current(descriptor: int, size: int, batch: LiveStepBatch) -> bool:
+    """CAS a batch against the durable step cursor while holding the file lock."""
+    payload = os.pread(descriptor, size, 0) if size else b""
+    if len(payload) != size:
+        raise ValueError("live trajectory changed while checking its cursor")
+    latest_step_id = 0
+    latest_batch: LiveStepBatch | None = None
+    for raw_line in payload.splitlines():
+        try:
+            record = json.loads(raw_line)
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+            raise ValueError("live trajectory contains an invalid record") from exc
+        candidates = (
+            record.get("steps")
+            if isinstance(record, dict) and "cursor" in record
+            else None
+        )
+        if candidates is None:
+            candidates = [record]
+        if not isinstance(candidates, list):
+            raise ValueError("live trajectory contains an invalid record")
+        for step in candidates:
+            step_id = step.get("step_id") if isinstance(step, dict) else None
+            if type(step_id) is not int or step_id <= latest_step_id:
+                raise ValueError("live trajectory step identity is not monotonic")
+            latest_step_id = step_id
+        if isinstance(record, dict) and "cursor" in record:
+            # A legacy/plain step may carry a field named ``cursor``;
+            # read_latest_step_batch deliberately ignores that shape too.
+            with suppress(ValueError):
+                latest_batch = LiveStepBatch.model_validate(record)
+
+    incoming_ids = [step.get("step_id") for step in batch.steps]
+    if any(type(step_id) is not int for step_id in incoming_ids):
+        raise ValueError("live trajectory batch has an invalid step identity")
+    expected = list(range(latest_step_id + 1, latest_step_id + len(incoming_ids) + 1))
+    if incoming_ids != expected:
+        raise ValueError("live trajectory batch cursor is stale")
+    expected_last = incoming_ids[-1] if incoming_ids else latest_step_id
+    if batch.last_step_id != expected_last:
+        raise ValueError("live trajectory batch cursor does not match its steps")
+    if (
+        latest_batch is not None
+        and latest_batch.stream_ref is not None
+        and batch.stream_ref is not None
+        and latest_batch.stream_ref != batch.stream_ref
+    ):
+        raise ValueError("live trajectory batch job identity changed")
+    if latest_batch is not None:
+        previous_cursor = latest_batch.cursor
+        incoming_cursor = batch.cursor
+        same_source = (
+            previous_cursor.source,
+            previous_cursor.device,
+            previous_cursor.inode,
+        ) == (
+            incoming_cursor.source,
+            incoming_cursor.device,
+            incoming_cursor.inode,
+        )
+        if same_source and (
+            incoming_cursor.offset < previous_cursor.offset
+            or incoming_cursor.event_count < previous_cursor.event_count
+            or (
+                incoming_cursor.offset == previous_cursor.offset
+                and incoming_cursor.checkpoint_sha256
+                != previous_cursor.checkpoint_sha256
+            )
+        ):
+            raise ValueError("live trajectory native cursor is stale")
+    return not (
+        not incoming_ids
+        and latest_batch is not None
+        and latest_batch.cursor == batch.cursor
+    )
 
 
 def _last_record_boundary(descriptor: int, size: int) -> int:
