@@ -44,6 +44,7 @@ from ge_api.db.tables import Agent, Job, JobEnv, JobSubmission, Model, Trial
 from ge_api.services.jobs import request_job_cancellation
 from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.config import Settings
+from ge_core.live_trajectory import LiveStreamState, read_authoritative, read_meta
 from ge_core.models.credential import (
     CredentialKind,
     CredentialProvider,
@@ -108,11 +109,21 @@ class FakeRunner:
 
 
 class RecordingTrialWatcher(TrialWatcher):
-    def __init__(self, *, fail: bool = False, sample: str | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        fail: bool = False,
+        sample: str | None = None,
+        reconcile_fail: bool = False,
+    ) -> None:
         self.calls: list[tuple[Path, UUID, str]] = []
         self.retired: list[Path] = []
+        self.reconciliations: list[
+            tuple[Path, UUID, dict[str, UUID], LiveStreamState, str]
+        ] = []
         self.fail = fail
         self.sample = sample or "sk-test-live-poll-secret-123456789"
+        self.reconcile_fail = reconcile_fail
 
     def watch_job(self, output_dir, *, job_id, scrub):
         if self.fail:
@@ -128,6 +139,20 @@ class RecordingTrialWatcher(TrialWatcher):
 
     def retire_job(self, output_dir) -> None:
         self.retired.append(Path(output_dir))
+
+    def reconcile_job(self, output_dir, *, job_id, trial_ids, state, scrub):
+        if self.reconcile_fail:
+            raise OSError("private terminal path must not escape")
+        self.reconciliations.append(
+            (
+                Path(output_dir),
+                UUID(str(job_id)),
+                dict(trial_ids),
+                state,
+                scrub("sk-test-live-poll-secret-123456789"),
+            )
+        )
+        return []
 
 
 class BlockingTrialWatcher(TrialWatcher):
@@ -1609,15 +1634,27 @@ async def test_live_terminal_retry_lease_preserves_attempt_budget_across_workers
 
 
 async def test_missing_success_result_is_bounded_without_relaunch(
-    session, users, worker_settings
+    session, users, worker_settings, tmp_path
 ) -> None:
     runner = FakeRunner()
-    runner.status_value = RunStatus.SUCCEEDED
-    runner.collect_error = FileNotFoundError("result.json is not published")
     service = make_service(session, runner, worker_settings)
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
     job = await service.claim_and_launch(session)
     assert job is not None
+
+    output = tmp_path / "output"
+    trial = output / "preview-trial"
+    (trial / "agent").mkdir(parents=True)
+    (trial / "config.json").write_text(
+        json.dumps({"agent": {"name": "codex", "model_name": "gpt-5.2"}})
+    )
+    job.output_dir = str(output)
+    await service.poll(session, job)
+    await _drain_live_previews(service)
+    assert read_meta(trial).state is LiveStreamState.RUNNING
+
+    runner.status_value = RunStatus.SUCCEEDED
+    runner.collect_error = FileNotFoundError("result.json is not published")
 
     await service.poll(session, job)
     await session.commit()
@@ -1634,6 +1671,9 @@ async def test_missing_success_result_is_bounded_without_relaunch(
     assert job.status is RunStatus.FAILED
     assert len(runner.submissions) == 1
     assert "wrote no result" in (job.last_error or "")
+    meta = read_meta(trial)
+    assert meta is not None and meta.state is LiveStreamState.FAILED
+    assert meta.detail == "authoritative trajectory is unavailable"
 
 
 async def test_tick_attempts_a_deferred_cancellation_only_once(
@@ -2255,6 +2295,186 @@ async def test_a_finished_job_is_ingested_and_acked(
 
     assert await session.scalar(sa.select(sa.func.count()).select_from(Job)) == 1
     assert await session.scalar(sa.select(sa.func.count()).select_from(Trial)) == 2
+
+
+async def test_terminal_ingest_reconciles_live_preview_with_database_trial_ids(
+    session, users, runner, worker_settings
+) -> None:
+    runner.result = job_result([trial_result()])
+    watcher = RecordingTrialWatcher()
+    service = make_service(session, runner, worker_settings, trial_watcher=watcher)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+    assert job is not None and job.output_dir is not None
+    runner.status_value = RunStatus.SUCCEEDED
+
+    outcome = await service.poll(session, job)
+    stored_trial = await session.scalar(
+        sa.select(Trial).where(Trial.job_id == job.job_id)
+    )
+
+    assert outcome.status is RunStatus.SUCCEEDED
+    assert stored_trial is not None
+    assert watcher.reconciliations == [
+        (
+            Path(job.output_dir),
+            job.job_id,
+            {stored_trial.trial_name: stored_trial.trial_id},
+            LiveStreamState.COMPLETE,
+            "[redacted:openai-api-key]",
+        )
+    ]
+
+
+async def test_terminal_preview_failure_cannot_block_ack_or_secret_cleanup(
+    session, users, runner, worker_settings
+) -> None:
+    watcher = RecordingTrialWatcher(reconcile_fail=True)
+    service = make_service(session, runner, worker_settings, trial_watcher=watcher)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+    assert job is not None
+    runner.status_value = RunStatus.FAILED
+
+    outcome = await service.poll(session, job)
+
+    assert outcome.status is RunStatus.FAILED
+    assert job.status is RunStatus.FAILED
+    assert job.lease_token is None
+    assert runner.discarded == [job.job_id]
+
+
+async def test_ingest_failure_never_publishes_a_terminal_preview(
+    session, users, runner, worker_settings
+) -> None:
+    watcher = RecordingTrialWatcher()
+    service = make_service(session, runner, worker_settings, trial_watcher=watcher)
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job = await service.claim_and_launch(session)
+    assert job is not None
+    runner.status_value = RunStatus.SUCCEEDED
+    runner.collect_error = RuntimeError("transient result failure")
+
+    outcome = await service.poll(session, job)
+
+    assert outcome.status is RunStatus.RUNNING
+    assert watcher.reconciliations == []
+
+
+@pytest.mark.parametrize(
+    ("terminal", "live_state"),
+    [
+        (RunStatus.FAILED, LiveStreamState.FAILED),
+        (RunStatus.CANCELLED, LiveStreamState.CANCELLED),
+    ],
+)
+async def test_missing_result_uses_exact_credential_scrubber_for_terminal_preview(
+    session, users, runner, worker_settings, tmp_path, terminal, live_state
+) -> None:
+    from ge_api.services.credentials import register_credential
+    from ge_core.adapters.local_secrets import LocalFileSecretStore
+    from ge_core.scrubber import scrub as shape_scrub
+
+    secret = "opaque-vendor-token-94_XyZ!garden-satellite"
+    assert shape_scrub(secret) == secret
+    secrets = LocalFileSecretStore(tmp_path / "secrets")
+    credential = await register_credential(
+        session,
+        secrets,
+        user_id="dev-contributor",
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.API_KEY,
+        label="opaque exact-only credential",
+        secret=secret,
+        salt="test-salt",
+    )
+    service = make_service(session, runner, worker_settings, secrets=secrets)
+    job = await service.submit(
+        session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
+    )
+    await _bind(session, job, credential)
+    claimed = await service.claim_and_launch(session)
+    assert claimed is not None
+
+    output = tmp_path / "output"
+    trial = output / "opaque-trial"
+    (trial / "agent").mkdir(parents=True)
+    (trial / "config.json").write_text(
+        json.dumps({"agent": {"name": "codex", "model_name": "gpt-5.2"}})
+    )
+    (trial / "agent" / "trajectory.json").write_text(
+        json.dumps({"steps": [{"message": f"terminal echoed {secret}"}]})
+    )
+    job.output_dir = str(output)
+    runner.status_value = terminal
+    runner.collect_error = FileNotFoundError("aggregate result unavailable")
+
+    outcome = await service.poll(session, job)
+
+    assert outcome.status is terminal
+    meta = read_meta(trial)
+    assert meta is not None and meta.state is live_state
+    authoritative = read_authoritative(trial, stream_ref=meta.stream_ref)
+    assert authoritative is not None
+    rendered = json.dumps(authoritative)
+    assert secret not in rendered
+    assert "[redacted:credential]" in rendered
+
+
+async def test_revoked_bound_secret_cannot_leak_into_terminal_preview(
+    session, users, runner, worker_settings, tmp_path
+) -> None:
+    from ge_api.services.credentials import register_credential, revoke_credential
+    from ge_core.adapters.local_secrets import LocalFileSecretStore
+    from ge_core.scrubber import scrub as shape_scrub
+
+    secret = "opaque-revoked-value-94_XyZ!garden-satellite"
+    assert shape_scrub(secret) == secret
+    secrets = LocalFileSecretStore(tmp_path / "secrets")
+    credential = await register_credential(
+        session,
+        secrets,
+        user_id="dev-contributor",
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.API_KEY,
+        label="revoked preview credential",
+        secret=secret,
+        salt="test-salt",
+    )
+    service = make_service(session, runner, worker_settings, secrets=secrets)
+    job = await service.submit(
+        session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
+    )
+    await _bind(session, job, credential)
+    assert await service.claim_and_launch(session) is not None
+
+    output = tmp_path / "output"
+    trial = output / "revoked-trial"
+    (trial / "agent").mkdir(parents=True)
+    (trial / "config.json").write_text(
+        json.dumps({"agent": {"name": "codex", "model_name": "gpt-5.2"}})
+    )
+    (trial / "agent" / "trajectory.json").write_text(
+        json.dumps({"steps": [{"message": f"terminal echoed {secret}"}]})
+    )
+    job.output_dir = str(output)
+    await revoke_credential(
+        session,
+        secrets,
+        credential_id=credential.credential_id,
+        user_id="dev-contributor",
+    )
+    runner.status_value = RunStatus.FAILED
+    runner.collect_error = FileNotFoundError("aggregate result unavailable")
+
+    outcome = await service.poll(session, job)
+
+    assert outcome.status is RunStatus.FAILED
+    meta = read_meta(trial)
+    assert meta is not None and meta.state is LiveStreamState.FAILED
+    assert meta.detail == "authoritative trajectory is unavailable"
+    assert read_authoritative(trial, stream_ref=meta.stream_ref) is None
+    assert secret not in meta.model_dump_json()
 
 
 async def test_a_failed_job_still_keeps_the_trials_it_produced(

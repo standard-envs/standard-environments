@@ -40,7 +40,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ge_api.db.tables import JobSubmission, UserCredential
+from ge_api.db.tables import JobSubmission, Trial, UserCredential
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
@@ -56,6 +56,7 @@ from ge_api.services.gate import (
 )
 from ge_api.services.jobs import prepare_task_job
 from ge_core.adapters.factory import Services
+from ge_core.live_trajectory import LiveStreamState
 from ge_core.models.credential import (
     CredentialMaterial,
     CredentialRole,
@@ -76,6 +77,10 @@ logger = logging.getLogger(__name__)
 
 _RUNNER_UNAVAILABLE_WARNING_INTERVAL_SECONDS = 60.0
 _CAPACITY_EXHAUSTED_WARNING_INTERVAL_SECONDS = 60.0
+
+
+def _reject_untrusted_artifact(_value: str) -> str:
+    raise ValueError("exact terminal scrubber is unavailable")
 
 
 @dataclass(slots=True)
@@ -741,10 +746,20 @@ class JobService:
         # aggregate remains a normal cancellation through the FileNotFound path.
         ingested: IngestSummary | None = None
         try:
-            result = await self._services.runner.collect(handle)
             credential_source, scrub, provenance_id = await self._credential_provenance(
                 session, job
             )
+            terminal_scrub = await self._live_preview_scrubber(session, job)
+        except Exception as exc:  # noqa: BLE001 -- never publish without exact scrub
+            logger.exception("credential scrubber resolution failed for %s", job.job_id)
+            return await self._retry_after_terminal_error(
+                session,
+                job,
+                f"credential scrubber resolution failed: {type(exc).__name__}: {exc}",
+            )
+
+        try:
+            result = await self._services.runner.collect(handle)
             ingested = await ingest_job_result(
                 session,
                 job.job_id,
@@ -782,6 +797,17 @@ class JobService:
                     f"gate bookkeeping failed: {type(exc).__name__}: {exc}",
                 )
 
+        await self._reconcile_terminal_previews(
+            session,
+            job,
+            state={
+                RunStatus.SUCCEEDED: LiveStreamState.COMPLETE,
+                RunStatus.FAILED: LiveStreamState.FAILED,
+                RunStatus.CANCELLED: LiveStreamState.CANCELLED,
+            }[current.status],
+            scrub=terminal_scrub or _reject_untrusted_artifact,
+        )
+
         # Result persistence and gate bookkeeping precede credential cleanup.
         # A transient processing failure must retain everything needed to retry
         # the already-paid result, while the durable terminal marker guarantees
@@ -812,6 +838,46 @@ class JobService:
             ingested=ingested,
             error=current.error,
         )
+
+    async def _reconcile_terminal_previews(
+        self,
+        session: AsyncSession,
+        job: JobSubmission,
+        *,
+        state: LiveStreamState,
+        scrub: Callable[[str], str],
+    ) -> None:
+        if not job.output_dir:
+            return
+        try:
+            rows = await session.execute(
+                sa.select(Trial.trial_name, Trial.trial_id).where(
+                    Trial.job_id == job.job_id
+                )
+            )
+            trial_ids: dict[str, UUID] = {}
+            ambiguous: set[str] = set()
+            for trial_name, trial_id in rows:
+                if trial_name in trial_ids:
+                    ambiguous.add(trial_name)
+                else:
+                    trial_ids[trial_name] = trial_id
+            for trial_name in ambiguous:
+                trial_ids.pop(trial_name)
+            await asyncio.to_thread(
+                self._trial_watcher.reconcile_job,
+                Path(job.output_dir),
+                job_id=job.job_id,
+                trial_ids=trial_ids,
+                state=state,
+                scrub=scrub,
+            )
+        except Exception as exc:  # noqa: BLE001 -- telemetry cannot sink a job
+            logger.warning(
+                "terminal live trial reconciliation failed safely for %s (%s)",
+                job.job_id,
+                type(exc).__name__,
+            )
 
     async def _claim_and_finish_observed_terminal(
         self,
@@ -897,6 +963,12 @@ class JobService:
                     status=RunStatus.RUNNING,
                     error=f"gate bookkeeping failed: {type(exc).__name__}",
                 )
+        await self._reconcile_terminal_previews(
+            session,
+            job,
+            state=LiveStreamState.FAILED,
+            scrub=_reject_untrusted_artifact,
+        )
         if not self._discard_run_secrets(job):
             await store.heartbeat(
                 session, job, lease_seconds=self._settings.lease_seconds
