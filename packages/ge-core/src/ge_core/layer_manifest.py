@@ -1,0 +1,152 @@
+"""Canonical, validated manifests for directory-shaped CAS objects."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import PurePosixPath
+
+VERSION = 3
+LEGACY_VERSION = 2
+CONTENT_TYPE = "application/vnd.ge.layer-manifest+json"
+REGULAR_MODE = 0o644
+EXECUTABLE_MODE = 0o755
+_DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
+_MODE_TO_TEXT = {REGULAR_MODE: "0644", EXECUTABLE_MODE: "0755"}
+_TEXT_TO_MODE = {text: mode for mode, text in _MODE_TO_TEXT.items()}
+
+
+class LayerManifestError(ValueError):
+    """A manifest is malformed or describes an unsafe tree."""
+
+
+@dataclass(frozen=True, slots=True)
+class LayerEntry:
+    path: str
+    digest: str | None = None
+    size: int | None = None
+    directory: bool = False
+    mode: int | None = None
+
+
+def digest_bytes(data: bytes) -> str:
+    return f"sha256:{hashlib.sha256(data).hexdigest()}"
+
+
+def _path(raw: object) -> str:
+    if not isinstance(raw, str) or not raw or "\\" in raw:
+        raise LayerManifestError("layer path must be a non-empty POSIX path")
+    path = PurePosixPath(raw)
+    if (
+        path.is_absolute()
+        or raw != path.as_posix()
+        or any(part in {"", ".", ".."} for part in path.parts)
+    ):
+        raise LayerManifestError(f"unsafe noncanonical layer path: {raw!r}")
+    return raw
+
+
+def _mode(raw: object) -> int:
+    if not isinstance(raw, int) or isinstance(raw, bool) or raw not in _MODE_TO_TEXT:
+        raise LayerManifestError("file mode must be portable 0644 or 0755")
+    return raw
+
+
+def _encode(entries: Sequence[LayerEntry], *, version: int) -> bytes:
+    payload: list[dict[str, object]] = []
+    seen: set[str] = set()
+    files: set[str] = set()
+    for entry in sorted(entries, key=lambda item: item.path):
+        path = _path(entry.path)
+        if path in seen:
+            raise LayerManifestError(f"duplicate layer path: {path!r}")
+        if any(parent.as_posix() in files for parent in PurePosixPath(path).parents):
+            raise LayerManifestError(f"layer path is nested below a file: {path!r}")
+        if entry.directory and any(item.startswith(f"{path}/") for item in files):
+            raise LayerManifestError(f"directory follows a nested file: {path!r}")
+        seen.add(path)
+        if entry.directory:
+            if any(
+                value is not None for value in (entry.digest, entry.size, entry.mode)
+            ):
+                raise LayerManifestError("directory entries cannot carry file metadata")
+            payload.append({"dir": True, "path": path})
+            continue
+        if not isinstance(entry.digest, str) or not _DIGEST.fullmatch(entry.digest):
+            raise LayerManifestError(f"invalid digest for layer file {path!r}")
+        if (
+            not isinstance(entry.size, int)
+            or isinstance(entry.size, bool)
+            or entry.size < 0
+        ):
+            raise LayerManifestError(f"invalid size for layer file {path!r}")
+        files.add(path)
+        item: dict[str, object] = {
+            "digest": entry.digest,
+            "path": path,
+            "size": entry.size,
+        }
+        if version == VERSION:
+            item["mode"] = _MODE_TO_TEXT[_mode(entry.mode or REGULAR_MODE)]
+        payload.append(item)
+    return json.dumps(
+        {"entries": payload, "version": version},
+        separators=(",", ":"),
+        sort_keys=True,
+    ).encode()
+
+
+def encode_layer_manifest(entries: Sequence[LayerEntry]) -> bytes:
+    return _encode(entries, version=VERSION)
+
+
+def decode_layer_manifest(data: bytes) -> tuple[LayerEntry, ...]:
+    try:
+        raw = json.loads(data)
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise LayerManifestError("layer manifest is not UTF-8 JSON") from exc
+    if not isinstance(raw, Mapping) or set(raw) != {"entries", "version"}:
+        raise LayerManifestError("layer manifest has unexpected fields")
+    version = raw["version"]
+    if version not in {LEGACY_VERSION, VERSION}:
+        raise LayerManifestError(f"unsupported layer manifest version {version!r}")
+    if not isinstance(raw["entries"], list):
+        raise LayerManifestError("layer manifest entries must be a list")
+
+    entries: list[LayerEntry] = []
+    for item in raw["entries"]:
+        if not isinstance(item, Mapping):
+            raise LayerManifestError("layer entry must be an object")
+        directory = item.get("dir") is True
+        allowed = {"dir", "path"} if directory else {"digest", "path", "size"}
+        if not directory and version == VERSION:
+            allowed.add("mode")
+        if set(item) != allowed:
+            raise LayerManifestError("layer entry has unexpected fields")
+        mode = None
+        if not directory:
+            raw_mode = item.get("mode")
+            mode = (
+                REGULAR_MODE
+                if version == LEGACY_VERSION
+                else _TEXT_TO_MODE.get(raw_mode)
+                if isinstance(raw_mode, str)
+                else None
+            )
+            if mode is None:
+                raise LayerManifestError("file mode must be portable 0644 or 0755")
+        entries.append(
+            LayerEntry(
+                path=_path(item.get("path")),
+                digest=None if directory else item.get("digest"),
+                size=None if directory else item.get("size"),
+                directory=directory,
+                mode=mode,
+            )
+        )
+    if _encode(entries, version=version) != data:
+        raise LayerManifestError("layer manifest is not canonically encoded")
+    return tuple(entries)
