@@ -463,6 +463,7 @@ class TrialRead(ORMModel):
     agent_version: str | None
     model_name: str | None
     model_provider: str | None
+    credential_source: CredentialSource
     verifier_environment_mode: str | None
     exception_type: str | None
     started_at: datetime | None

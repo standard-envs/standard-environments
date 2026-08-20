@@ -30,6 +30,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from ge_core.models.common import Digest
+from ge_core.models.market import CredentialSource
 
 
 class TrialRecord(BaseModel):
@@ -67,6 +68,7 @@ class TrialRecord(BaseModel):
     # --- ours ---
     submitted_by: str | None = None  # -> User.user_id
     artifacts_digest: Digest | None = None  # trial output dir in object storage
+    credential_source: CredentialSource = CredentialSource.UNKNOWN
 
     #: The whole validated `TrialResult`, stored verbatim. Read fields from here
     #: rather than adding a column, unless you are about to query on them.

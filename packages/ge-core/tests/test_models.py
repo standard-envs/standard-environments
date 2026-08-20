@@ -24,6 +24,7 @@ from ge_core.models import (
     ValidityGateResult,
     can_transition,
 )
+from ge_core.models.market import CredentialSource
 
 
 def _task(**overrides) -> TaskRecord:
@@ -167,6 +168,7 @@ def test_trial_keeps_harbors_payload_whole() -> None:
     )
 
     assert trial.harbor_payload["some_field_from_a_future_harbor"] == {"nested": True}
+    assert trial.credential_source is CredentialSource.UNKNOWN
     assert trial.succeeded is False  # never finished
 
 

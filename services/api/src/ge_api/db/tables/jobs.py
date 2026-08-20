@@ -38,6 +38,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from ge_api.db.base import Base, Timestamp, created_at, pg_enum
 from ge_core.models.credential import CredentialRole
+from ge_core.models.market import CredentialSource
 from ge_core.ports.runner import RunStatus
 
 
@@ -212,6 +213,10 @@ class JobSubmission(Base):
     estimated_usd: Mapped[float | None] = mapped_column(sa.Float)
     #: The per-run virtual key model traffic was routed through (D10).
     litellm_key: Mapped[str | None] = mapped_column(sa.Text)
+    #: Immutable snapshot of the credential tier selected at launch.
+    credential_source: Mapped[CredentialSource | None] = mapped_column(
+        pg_enum(CredentialSource, "credential_source")
+    )
     #: Reviewed per-job environment selectors (tickets 101 and 022).
     #:
     #: Rows rather than a jsonb column, and the rule caught the first draft:

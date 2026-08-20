@@ -86,26 +86,9 @@ def _scrubbed(
     return scrub_structure(value, scrub, containing_key=containing_key)
 
 
-def _credential_source(
-    declared: CredentialSource | None, litellm_key: str | None
-) -> CredentialSource:
-    """Whose credential paid, from what the caller said or what the row shows.
-
-    A caller that knows says so and is believed. A caller that does not gets
-    the one inference available from data already on the row: a trial
-    attributed through one of our virtual LiteLLM keys was paid for by that
-    key, which is what `platform` means (D10, SPEC 5.3c). No key means we
-    cannot tell -- a BYO run has no key either -- and "cannot tell" is
-    `unknown`, which is ineligible.
-
-    The inference only ever runs *toward* ineligibility when it is uncertain,
-    which is the property that makes it safe to leave implicit. Reversing it --
-    defaulting to `platform` and requiring BYO callers to opt out -- would make
-    every un-taught writer produce a row that reads as metered.
-    """
-    if declared is not None:
-        return declared
-    return CredentialSource.PLATFORM if litellm_key else CredentialSource.UNKNOWN
+def _credential_source(declared: CredentialSource | None) -> CredentialSource:
+    """Return the launch snapshot, failing closed when none was recorded."""
+    return declared or CredentialSource.UNKNOWN
 
 
 #: Fields of `JobStats` promoted to columns on `jobs`. Listed rather than
@@ -255,6 +238,7 @@ async def ingest_job_result(
         batch = _read_trial_results(output_dir)
         trial_results = batch.trials
         n_unreadable = batch.unreadable
+    effective_source = _credential_source(credential_source)
 
     # The payload minus `trial_results`: those become rows, and duplicating a
     # 5,000-trial array in a jsonb column makes the row unreadable and the
@@ -303,7 +287,7 @@ async def ingest_job_result(
                     submitted_by=submitted_by,
                     litellm_key=litellm_key,
                     credential_id=credential_id,
-                    credential_source=credential_source,
+                    credential_source=effective_source,
                     scrub=scrub,
                 )
         except (TypeError, ValueError, OverflowError) as exc:
@@ -347,10 +331,10 @@ async def ingest_trial_result(
 ) -> tuple[int, bool]:
     """Write one `TrialResult`. Returns (rewards written, cost recorded).
 
-    *credential_source* is whose credential paid for the model spend (SPEC
-    5.3c, D14). Left `None`, it is inferred from `litellm_key` -- see
-    `_credential_source`, which only ever infers toward ineligibility.
+    *credential_source* is the durable launch snapshot of whose credential
+    paid for the model spend (SPEC 5.3c, D14). Missing provenance is unknown.
     """
+    effective_source = _credential_source(credential_source)
     raw_trial_id = trial_result.get("id")
     trial_id = _uuid(raw_trial_id)
     if trial_id is None:
@@ -441,13 +425,21 @@ async def ingest_trial_result(
         "n_output_tokens": n_output,
         "cost_usd": cost,
         "submitted_by": submitted_by,
+        "credential_source": effective_source,
         "harbor_payload": scrubbed_trial,
     }
 
     await session.execute(
         pg_insert(Trial)
         .values(**values)
-        .on_conflict_do_update(index_elements=[Trial.trial_id], set_=values)
+        .on_conflict_do_update(
+            index_elements=[Trial.trial_id],
+            set_={
+                key: value
+                for key, value in values.items()
+                if key != "credential_source"
+            },
+        )
     )
 
     # Reward dimensions need their raw identity until collision detection has
@@ -470,7 +462,7 @@ async def ingest_trial_result(
             "cost_usd": cost,
             "litellm_key": litellm_key,
             "credential_id": credential_id,
-            "credential_source": _credential_source(credential_source, litellm_key),
+            "credential_source": effective_source,
         }
         # Primary-keyed on trial_id, so `CostMeter.record`'s idempotency
         # requirement is enforced by the database rather than remembered.
@@ -478,7 +470,12 @@ async def ingest_trial_result(
             pg_insert(CostAttribution)
             .values(**cost_values)
             .on_conflict_do_update(
-                index_elements=[CostAttribution.trial_id], set_=cost_values
+                index_elements=[CostAttribution.trial_id],
+                set_={
+                    key: value
+                    for key, value in cost_values.items()
+                    if key != "credential_source"
+                },
             )
         )
         costed = True

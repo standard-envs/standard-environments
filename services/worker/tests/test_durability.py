@@ -2762,12 +2762,19 @@ async def test_credential_tier_lands_on_the_trial(
     await _bind(session, job, credential)
 
     await service.claim_and_launch(session)
+    assert job.credential_source is CredentialSource.BYO_OAUTH
+    # The launch snapshot, not mutable vault metadata, is terminal ingest's
+    # authority. Changing the row afterwards must not relabel completed work.
+    credential.kind = CredentialKind.API_KEY
+    await session.flush()
     finished.status_value = RunStatus.SUCCEEDED
     await service.poll(session, job)
 
     row = await session.get(CostAttribution, UUID(trial["id"]))
+    trial_row = await session.get(Trial, UUID(trial["id"]))
     assert row is not None
     assert row.credential_source is CredentialSource.BYO_OAUTH
+    assert trial_row.credential_source is CredentialSource.BYO_OAUTH
     assert not is_delivery_eligible(row.credential_source)
 
 

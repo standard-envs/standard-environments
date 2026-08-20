@@ -27,6 +27,8 @@ from uuid import UUID
 
 from pydantic import BaseModel
 
+from ge_core.models.market import CredentialSource
+
 
 class CostRecord(BaseModel):
     """Spend attributable to one trial.
@@ -50,6 +52,7 @@ class CostRecord(BaseModel):
     #: port as well as the table because a port and a table that disagree about
     #: a column produce a meter that silently drops the field on the way in.
     credential_id: UUID | None = None
+    credential_source: CredentialSource = CredentialSource.UNKNOWN
     recorded_at: datetime | None = None
 
 
