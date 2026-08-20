@@ -14,7 +14,6 @@ from ge_core.live_trajectory import (
     LiveStreamState,
     append_step_batch,
     make_stream_ref,
-    parse_stream_ref,
     read_latest_step_batch,
     read_meta,
     write_meta,
@@ -36,6 +35,59 @@ class LiveTrialPublisher:
     def active_tail_count(self) -> int:
         return self._tailer.active_tail_count
 
+    def evict(self, trial: Path) -> None:
+        """Release speculative native state without changing durable output."""
+        self._tailer.evict(trial)
+
+    def publish_degraded(
+        self,
+        trial: Path,
+        *,
+        job_id: UUID | str,
+        agent_name: str,
+        detail: str,
+        scrub: Scrub = shape_scrub,
+        publish_if_empty: bool = True,
+    ) -> LiveStreamMeta | None:
+        """Publish a categorical failure without rebinding durable job state."""
+        self._tailer.evict(trial)
+        stream_ref, previous, published, last_step_id = self._durable_state(
+            trial, job_id
+        )
+        if not publish_if_empty and previous is None and published is None:
+            return None
+        meta = LiveStreamMeta(
+            stream_ref=stream_ref,
+            trial_name=trial.name,
+            agent_name=_safe_label(agent_name, scrub) or "unknown",
+            model_name=(
+                published.model_name
+                if published is not None
+                else previous.model_name
+                if previous is not None
+                else None
+            ),
+            state=LiveStreamState.DEGRADED,
+            last_step_id=last_step_id,
+            estimated_cost_usd=(
+                published.estimated_cost_usd
+                if published is not None
+                else previous.estimated_cost_usd
+                if previous is not None
+                else None
+            ),
+            total_tokens=(
+                published.total_tokens
+                if published is not None
+                else previous.total_tokens
+                if previous is not None
+                else None
+            ),
+            detail=_safe_label(detail, scrub) or "live preview unavailable",
+        )
+        write_meta(trial, meta)
+        return meta
+
     def publish(
         self,
         trial: Path,
@@ -46,25 +98,8 @@ class LiveTrialPublisher:
         scrub: Scrub = shape_scrub,
     ) -> LiveStreamMeta:
         """Append one crash-recoverable batch, then advance visible metadata."""
-        stream_ref = make_stream_ref(job_id, trial.name)
-        previous = read_meta(trial)
-        published = read_latest_step_batch(trial)
-        if previous is not None and parse_stream_ref(previous.stream_ref)[0] != UUID(
-            str(job_id)
-        ):
-            self._tailer.evict(trial)
-            raise ValueError("live stream job identity changed")
-        if (
-            published is not None
-            and published.stream_ref != stream_ref
-            and (published.stream_ref is not None or previous is None)
-        ):
-            self._tailer.evict(trial)
-            raise ValueError("live batch job identity changed")
-        last_step_id = max(
-            0,
-            previous.last_step_id if previous is not None else 0,
-            published.last_step_id if published is not None else 0,
+        stream_ref, previous, published, last_step_id = self._durable_state(
+            trial, job_id
         )
         safe_agent_name = _safe_label(agent_name, scrub) or "unknown"
         safe_configured_model = _safe_label(model_name, scrub)
@@ -184,6 +219,29 @@ class LiveTrialPublisher:
             # Every storage/scrubbing failure must rebuild from durable state.
             self._tailer.evict(trial)
             raise
+
+    def _durable_state(
+        self, trial: Path, job_id: UUID | str
+    ) -> tuple[str, LiveStreamMeta | None, LiveStepBatch | None, int]:
+        stream_ref = make_stream_ref(job_id, trial.name)
+        previous = read_meta(trial)
+        published = read_latest_step_batch(trial)
+        if previous is not None and previous.stream_ref != stream_ref:
+            self._tailer.evict(trial)
+            raise ValueError("live stream job identity changed")
+        if (
+            published is not None
+            and published.stream_ref != stream_ref
+            and (published.stream_ref is not None or previous is None)
+        ):
+            self._tailer.evict(trial)
+            raise ValueError("live batch job identity changed")
+        last_step_id = max(
+            0,
+            previous.last_step_id if previous is not None else 0,
+            published.last_step_id if published is not None else 0,
+        )
+        return stream_ref, previous, published, last_step_id
 
 
 def _safe_label(value: Any, scrub: Scrub) -> str | None:
