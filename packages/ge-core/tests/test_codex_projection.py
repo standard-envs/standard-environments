@@ -1,0 +1,186 @@
+from __future__ import annotations
+
+import json
+
+import pytest
+
+import ge_core.codex_projection as projection_module
+from ge_core.codex_projection import (
+    CodexProjector,
+    IncrementalCodexProjector,
+    ProjectionState,
+    TailLimitError,
+    projector_for,
+)
+
+
+def _event(
+    event_type: str, payload: dict, *, timestamp: str = "2026-08-19T00:00:00Z"
+) -> str:
+    return json.dumps(
+        {"timestamp": timestamp, "type": event_type, "payload": payload},
+        separators=(",", ":"),
+    )
+
+
+def _message(role: str, text: str, *, timestamp: str) -> str:
+    return _event(
+        "response_item",
+        {"type": "message", "role": role, "content": [{"text": text}]},
+        timestamp=timestamp,
+    )
+
+
+def test_codex_projection_matches_harbor_grouping_and_metrics() -> None:
+    estimates: list[tuple[str | None, dict]] = []
+
+    def estimate(model: str | None, usage: dict) -> float:
+        estimates.append((model, usage))
+        return 0.0123
+
+    lines = [
+        _event(
+            "session_meta",
+            {"cli_version": "0.147.0", "originator": "codex_exec", "cwd": "/workspace"},
+        ),
+        _message("developer", "Platform instructions.", timestamp="t1"),
+        _message("user", "Inspect the sample.", timestamp="t2"),
+        _event("turn_context", {"model": "gpt-5-mini"}),
+        _message("assistant", "I will inspect it.", timestamp="t3"),
+        _event("response_item", {"type": "function_call", "name": "read_file"}),
+        _event("response_item", {"type": "function_call_output", "output": "ok"}),
+        _event(
+            "event_msg",
+            {
+                "type": "token_count",
+                "info": {
+                    "total_token_usage": {
+                        "input_tokens": 1000,
+                        "cached_input_tokens": 800,
+                        "output_tokens": 100,
+                        "total_tokens": 1100,
+                    }
+                },
+            },
+        ),
+        _message("assistant", "The sample is valid.", timestamp="t4"),
+        _event("event_msg", {"type": "task_complete"}),
+    ]
+
+    projected = CodexProjector(estimate_cost=estimate).project(lines)
+
+    assert projected.state is ProjectionState.SUPPORTED
+    assert projected.agent == {
+        "name": "codex",
+        "version": "0.147.0",
+        "model_name": "gpt-5-mini",
+        "extra": {"originator": "codex_exec", "cwd": "/workspace"},
+    }
+    assert [step["source"] for step in projected.steps] == [
+        "system",
+        "user",
+        "agent",
+        "agent",
+    ]
+    assert [step["message"] for step in projected.steps] == [
+        "Platform instructions.",
+        "Inspect the sample.",
+        "I will inspect it.",
+        "The sample is valid.",
+    ]
+    assert [step["step_id"] for step in projected.steps] == [1, 2, 3, 4]
+    assert projected.total_tokens == 1100
+    assert projected.estimated_cost_usd == 0.0123
+    assert estimates == [
+        (
+            "gpt-5-mini",
+            {
+                "input_tokens": 1000,
+                "cached_input_tokens": 800,
+                "output_tokens": 100,
+                "total_tokens": 1100,
+            },
+        )
+    ]
+
+
+def test_incremental_projection_preserves_pending_call_and_step_identity() -> None:
+    projector = IncrementalCodexProjector(next_step_id=7)
+
+    assert projector.feed_line(_message("assistant", "part one", timestamp="t1")) == []
+    assert (
+        projector.feed_line(
+            _event("response_item", {"type": "custom_tool_call", "name": "shell"})
+        )
+        == []
+    )
+    emitted = projector.feed_line(_message("user", "next turn", timestamp="t2"))
+
+    assert emitted == [
+        {"step_id": 7, "timestamp": "t1", "source": "agent", "message": "part one"},
+        {"step_id": 8, "timestamp": "t2", "source": "user", "message": "next turn"},
+    ]
+    assert projector.next_step_id == 9
+    assert not projector.has_pending
+
+
+def test_malformed_records_are_tolerated_only_outside_strict_tailing() -> None:
+    assert CodexProjector().project(["not-json"]).steps == []
+
+    with pytest.raises(TailLimitError, match="malformed JSON"):
+        IncrementalCodexProjector().feed_line("not-json", strict=True)
+
+
+def test_projection_bounds_pending_content_and_step_count(monkeypatch) -> None:
+    monkeypatch.setattr(projection_module, "MAX_PENDING_MESSAGE_BYTES", 3)
+    projector = IncrementalCodexProjector()
+    with pytest.raises(TailLimitError, match="pending message limit"):
+        projector.feed_line(_message("assistant", "four", timestamp="t1"))
+
+    monkeypatch.setattr(projection_module, "MAX_PREVIEW_STEPS", 0)
+    with pytest.raises(TailLimitError, match="step limit"):
+        IncrementalCodexProjector().feed_line(_message("user", "one", timestamp="t1"))
+
+    finalize_only = IncrementalCodexProjector()
+    with pytest.raises(TailLimitError, match="step limit"):
+        finalize_only.feed(
+            [_event("response_item", {"type": "function_call", "name": "shell"})],
+            finalize=True,
+        )
+
+
+def test_projection_refuses_oversized_native_line(monkeypatch) -> None:
+    monkeypatch.setattr(projection_module, "MAX_NATIVE_LINE_BYTES", 10)
+    with pytest.raises(TailLimitError, match="line limit"):
+        IncrementalCodexProjector().feed_line("{}" + "x" * 10)
+
+
+def test_projector_registry_is_explicit() -> None:
+    assert isinstance(projector_for("codex"), CodexProjector)
+    assert projector_for("claude-code") is None
+
+
+@pytest.mark.parametrize(
+    "estimate",
+    [
+        lambda _model, _usage: float("nan"),
+        lambda _model, _usage: -1.0,
+        lambda _model, _usage: (_ for _ in ()).throw(RuntimeError("pricing down")),
+    ],
+)
+def test_cost_estimation_is_best_effort(estimate) -> None:
+    projected = CodexProjector(estimate_cost=estimate).project(
+        [
+            _event("turn_context", {"model": "gpt-5-mini"}),
+            _event(
+                "event_msg",
+                {
+                    "type": "token_count",
+                    "info": {"total_token_usage": {"total_tokens": 10}},
+                },
+            ),
+        ]
+    )
+
+    assert projected.total_tokens == 10
+    assert projected.estimated_cost_usd is None
