@@ -5,9 +5,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as fixtures from "./fixtures";
 import * as api from "./client";
+import * as streamApi from "./trial-stream";
 import {
   queryKeys,
+  transcriptFromAtif,
   useAgentRoster,
+  useLiveTranscript,
   usePlatformRun,
   useTaskList,
   useWorkspace,
@@ -488,6 +491,311 @@ describe("useWorkspace without a trial", () => {
     await waitFor(() => expect(result.current.isLoading).toBe(false));
     expect(client.getQueryState(queryKeys.transcript(""))?.status).toBe("pending");
     expect(client.getQueryState(queryKeys.transcript(""))?.fetchStatus).toBe("idle");
+  });
+});
+
+describe("useWorkspace with a live trial", () => {
+  const liveRef = "7db115b0-5575-4d8a-a6f1-dd2481988ceb:codex-0";
+
+  it("streams preview data, resumes its cursor, and replaces it with terminal ATIF", async () => {
+    const fetchTranscript = vi.spyOn(api, "fetchTranscript");
+    const fetchGrade = vi.spyOn(api, "fetchGrade");
+    let calls = 0;
+    const stream = vi
+      .spyOn(streamApi, "streamTrial")
+      .mockImplementation(async (_reference, _user, onEvent, _signal, cursor) => {
+        calls += 1;
+        if (calls === 1) {
+          expect(cursor).toBeUndefined();
+          await onEvent({
+            type: "state",
+            data: {
+              stream_ref: liveRef,
+              trial_name: "codex-0",
+              agent_name: "codex",
+              model_name: "gpt-5.2",
+              state: "running",
+              last_step_id: 0,
+              estimated_cost_usd: 0.25,
+            },
+          });
+          await onEvent({
+            type: "step",
+            id: 1,
+            data: { step_id: 1, source: "agent", message: "working" },
+          });
+          throw new streamApi.TrialStreamError("disconnected", null, true);
+        }
+        expect(cursor).toBe(1);
+        await onEvent({
+          type: "complete",
+          data: {
+            state: "complete",
+            trial_id: "36af7554-ad7d-4141-b9bb-d31b12933aa0",
+            trajectory: {
+              schema_version: "ATIF-v1.7",
+              agent: { name: "codex", model_name: "gpt-5.2" },
+              steps: [
+                {
+                  step_id: 1,
+                  source: "agent",
+                  timestamp: "2026-08-19T09:00:00Z",
+                  message: "done",
+                },
+              ],
+              final_metrics: { total_cost_usd: 0.3 },
+            },
+          },
+        });
+      });
+    const { Wrapper } = wrapper();
+    const mounted = renderHook(
+      () => useWorkspace(fixtures.TASK_ID, liveRef, intents, "dev-contributor"),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() =>
+      expect(mounted.result.current.resources.transcript).toMatchObject({
+        trialId: "36af7554-ad7d-4141-b9bb-d31b12933aa0",
+        status: "complete",
+        costUsd: 0.3,
+        steps: [{ detail: "done" }],
+      }),
+    );
+    expect(stream).toHaveBeenCalledTimes(2);
+    expect(fetchTranscript).not.toHaveBeenCalled();
+    expect(fetchGrade).not.toHaveBeenCalled();
+    expect(mounted.result.current.resources.grade).toBeUndefined();
+  });
+
+  it("drops events from the prior identity immediately after an identity switch", async () => {
+    const listeners = new Map<
+      string,
+      (event: streamApi.TrialStreamEvent) => void | Promise<void>
+    >();
+    vi.spyOn(streamApi, "streamTrial").mockImplementation(
+      async (_reference, user, onEvent, signal) => {
+        listeners.set(user, onEvent);
+        await new Promise<void>((resolve) =>
+          signal?.addEventListener("abort", () => resolve(), { once: true }),
+        );
+      },
+    );
+    const { Wrapper } = wrapper();
+    const mounted = renderHook(
+      ({ user }) => useWorkspace(fixtures.TASK_ID, liveRef, intents, user),
+      { wrapper: Wrapper, initialProps: { user: "dev-contributor" } },
+    );
+    await waitFor(() => expect(listeners.has("dev-contributor")).toBe(true));
+    await act(async () => {
+      await listeners.get("dev-contributor")?.({
+        type: "step",
+        id: 1,
+        data: { step_id: 1, source: "agent", message: "old-user-content" },
+      });
+    });
+    await waitFor(() =>
+      expect(mounted.result.current.resources.transcript?.steps[0]?.detail).toBe(
+        "old-user-content",
+      ),
+    );
+
+    mounted.rerender({ user: "dev-lab" });
+    await waitFor(() => expect(listeners.has("dev-lab")).toBe(true));
+    expect(mounted.result.current.resources.transcript).toBeUndefined();
+    await act(async () => {
+      await listeners.get("dev-contributor")?.({
+        type: "complete",
+        data: {
+          state: "complete",
+          trial_id: null,
+          trajectory: {
+            schema_version: "ATIF-v1.7",
+            agent: { name: "codex" },
+            steps: [
+              { step_id: 1, source: "agent", message: "stale-private-content" },
+            ],
+          },
+        },
+      });
+      await listeners.get("dev-lab")?.({
+        type: "step",
+        id: 1,
+        data: { step_id: 1, source: "agent", message: "new-user-content" },
+      });
+    });
+
+    await waitFor(() =>
+      expect(mounted.result.current.resources.transcript?.steps[0]?.detail).toBe(
+        "new-user-content",
+      ),
+    );
+    expect(
+      JSON.stringify(mounted.result.current.resources.transcript),
+    ).not.toContain("stale-private-content");
+  });
+
+  it("stops after a non-retryable hidden stream without fixture fallback", async () => {
+    const stream = vi.spyOn(streamApi, "streamTrial").mockRejectedValue(
+      new streamApi.TrialStreamError("hidden", 404, false),
+    );
+    const fetchTranscript = vi.spyOn(api, "fetchTranscript");
+    const fetchGrade = vi.spyOn(api, "fetchGrade");
+    const { Wrapper } = wrapper();
+    const mounted = renderHook(
+      () => useWorkspace(fixtures.TASK_ID, liveRef, intents, "dev-contributor"),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() => expect(mounted.result.current.error).toBeInstanceOf(Error));
+    expect(stream).toHaveBeenCalledTimes(1);
+    expect(fetchTranscript).not.toHaveBeenCalled();
+    expect(fetchGrade).not.toHaveBeenCalled();
+  });
+
+  it("backs off repeated state-only reconnects instead of retrying at 10 Hz", async () => {
+    vi.useFakeTimers();
+    const stream = vi
+      .spyOn(streamApi, "streamTrial")
+      .mockImplementation(async (_reference, _user, onEvent) => {
+        await onEvent({
+          type: "state",
+          data: {
+            stream_ref: liveRef,
+            trial_name: "codex-0",
+            agent_name: "codex",
+            state: "running",
+            last_step_id: 0,
+          },
+        });
+        throw new streamApi.TrialStreamError("disconnected", null, true);
+      });
+    const { Wrapper } = wrapper();
+    const mounted = renderHook(
+      () => useLiveTranscript(liveRef, "dev-contributor"),
+      { wrapper: Wrapper },
+    );
+    await act(async () => Promise.resolve());
+    expect(stream).toHaveBeenCalledTimes(1);
+
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    expect(stream).toHaveBeenCalledTimes(2);
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    expect(stream).toHaveBeenCalledTimes(2);
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    expect(stream).toHaveBeenCalledTimes(3);
+
+    mounted.unmount();
+    vi.useRealTimers();
+  });
+
+  it("reconnects after a degraded preview and replaces it on completion", async () => {
+    vi.useFakeTimers();
+    let calls = 0;
+    const stream = vi
+      .spyOn(streamApi, "streamTrial")
+      .mockImplementation(async (_reference, _user, onEvent, _signal, cursor) => {
+        calls += 1;
+        if (calls === 1) {
+          expect(cursor).toBeUndefined();
+          await onEvent({
+            type: "degraded",
+            data: {
+              stream_ref: liveRef,
+              trial_name: "codex-0",
+              agent_name: "codex",
+              state: "degraded",
+              last_step_id: 0,
+              detail: "native preview temporarily unavailable",
+            },
+          });
+          throw new streamApi.TrialStreamError("disconnected", null, true);
+        }
+        expect(cursor).toBeUndefined();
+        await onEvent({
+          type: "state",
+          data: {
+            stream_ref: liveRef,
+            trial_name: "codex-0",
+            agent_name: "codex",
+            state: "running",
+            last_step_id: 0,
+          },
+        });
+        await onEvent({
+          type: "complete",
+          data: {
+            state: "complete",
+            trial_id: "36af7554-ad7d-4141-b9bb-d31b12933aa0",
+            trajectory: {
+              schema_version: "ATIF-v1.7",
+              agent: { name: "codex" },
+              steps: [{ step_id: 1, source: "agent", message: "recovered" }],
+            },
+          },
+        });
+      });
+    const { Wrapper } = wrapper();
+    const mounted = renderHook(
+      () => useLiveTranscript(liveRef, "dev-contributor"),
+      { wrapper: Wrapper },
+    );
+    await act(async () => Promise.resolve());
+    expect(mounted.result.current.transcript).toMatchObject({
+      status: "running",
+      steps: [
+        expect.objectContaining({ detail: "native preview temporarily unavailable" }),
+      ],
+    });
+
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+
+    expect(stream).toHaveBeenCalledTimes(2);
+    expect(mounted.result.current.transcript).toMatchObject({
+      trialId: "36af7554-ad7d-4141-b9bb-d31b12933aa0",
+      status: "complete",
+      steps: [expect.objectContaining({ detail: "recovered" })],
+    });
+    mounted.unmount();
+    vi.useRealTimers();
+  });
+
+  it("preserves keyed, encoded, and unkeyed tool observations", () => {
+    const transcript = transcriptFromAtif(
+      liveRef,
+      {
+        schema_version: "ATIF-v1.7",
+        agent: { name: "codex" },
+        steps: [
+          {
+            step_id: 1,
+            source: "agent",
+            tool_calls: [
+              { tool_call_id: "c1", function_name: "calc", arguments: {} },
+            ],
+            observation: {
+              results: [{ source_call_id: "c1", content: "object-result-42" }],
+            },
+          },
+          {
+            step_id: 2,
+            source: "agent",
+            observation:
+              '{"results":[{"source_call_id":"c2","content":"encoded-result"}]}',
+          },
+          {
+            step_id: 3,
+            source: "agent",
+            observation: "unkeyed-result",
+          },
+        ],
+      },
+      "running",
+    );
+
+    expect(JSON.stringify(transcript)).toContain("object-result-42");
+    expect(JSON.stringify(transcript)).toContain("encoded-result");
+    expect(JSON.stringify(transcript)).toContain("unkeyed-result");
   });
 });
 

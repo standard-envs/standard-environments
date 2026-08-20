@@ -52,7 +52,7 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
           </>
         ) : null}
         <Sep />
-        <span>{formatUsd(transcript.costUsd)}</span>
+        <span>{formatUsd(transcript.costUsd)}{running ? " estimated" : ""}</span>
       </div>
 
       {steps.map((step) => (

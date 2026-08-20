@@ -28,7 +28,7 @@ export function Workbench({ taskId }: { taskId: string }) {
   const { capabilities, identity } = useIdentity();
   const [chosenAgent, setChosenAgent] = useState<string>("");
   const run = usePlatformRun(taskId, identity.userId);
-  const activeTrial = run.job?.trialIds[0];
+  const activeTrial = run.job?.trialIds[0] ?? run.job?.liveTrialIds[0];
 
   /**
    * Navigation intents. Modules express "open this" and the host decides it

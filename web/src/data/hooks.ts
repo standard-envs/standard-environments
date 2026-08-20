@@ -9,12 +9,21 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
-import type { CredentialDraft } from "@/contracts";
+import type { CredentialDraft, Transcript, TranscriptStep } from "@/contracts";
+import type { AtifStep, AtifTrajectory } from "@/contracts/atif";
+import { parseObservation } from "@/lib/atif";
 import type { ActionEnvelope, ResourceEnvelope } from "@/modules/types";
 
 import * as api from "./client";
+import {
+  isLiveTrialReference,
+  streamTrial,
+  TrialStreamError,
+  type LiveTrialState,
+  type TrialStreamEvent,
+} from "./trial-stream";
 
 export const queryKeys = {
   taskList: () => ["tasks"] as const,
@@ -247,6 +256,7 @@ export function useWorkspace(
   devUserId?: string,
 ): Workspace {
   const queryClient = useQueryClient();
+  const liveReference = Boolean(trialId && isLiveTrialReference(trialId));
 
   const task = useQuery({
     queryKey: queryKeys.task(taskId),
@@ -266,12 +276,13 @@ export function useWorkspace(
   const transcript = useQuery({
     queryKey: queryKeys.transcript(trialId ?? "", devUserId),
     queryFn: () => api.fetchTranscript(trialId as string, devUserId),
-    enabled: Boolean(trialId),
+    enabled: Boolean(trialId) && !liveReference,
   });
+  const liveTranscript = useLiveTranscript(trialId, devUserId);
   const grade = useQuery({
     queryKey: queryKeys.grade(trialId ?? "", devUserId),
     queryFn: () => api.fetchGrade(trialId as string, devUserId),
-    enabled: Boolean(trialId),
+    enabled: Boolean(trialId) && !liveReference,
   });
 
   const setInstruction = useMutation({
@@ -311,10 +322,17 @@ export function useWorkspace(
       task: task.data,
       criteria: criteria.data,
       trials: trials.data,
-      transcript: transcript.data,
+      transcript: liveTranscript.transcript ?? transcript.data,
       grade: grade.data,
     }),
-    [task.data, criteria.data, trials.data, transcript.data, grade.data],
+    [
+      task.data,
+      criteria.data,
+      trials.data,
+      transcript.data,
+      liveTranscript.transcript,
+      grade.data,
+    ],
   );
 
   /**
@@ -369,10 +387,304 @@ export function useWorkspace(
   const queries = [task, criteria, trials, transcript, grade];
 
   return {
-    isLoading: queries.some((q) => q.isPending && q.fetchStatus !== "idle"),
-    error: (queries.find((q) => q.error)?.error as Error | undefined) ?? null,
+    isLoading:
+      queries.some((q) => q.isPending && q.fetchStatus !== "idle") ||
+      (liveReference && liveTranscript.isPending),
+    error:
+      (queries.find((q) => q.error)?.error as Error | undefined) ??
+      (liveReference ? liveTranscript.error : null),
     resources,
     actions,
+  };
+}
+
+interface LiveTranscriptResult {
+  readonly transcript?: Transcript;
+  readonly error: Error | null;
+  readonly isPending: boolean;
+}
+
+interface LiveTranscriptSnapshot extends LiveTranscriptResult {
+  readonly key: string;
+}
+
+/** Keep streaming mechanics in the host; modules still receive Transcript. */
+export function useLiveTranscript(
+  trialId: string | undefined,
+  devUserId: string | undefined,
+): LiveTranscriptResult {
+  const streamable = Boolean(
+    trialId &&
+      devUserId &&
+      (api.isApiTrialId(trialId) || isLiveTrialReference(trialId)),
+  );
+  const key = streamable ? `${devUserId}\u0000${trialId}` : "";
+  const [snapshot, setSnapshot] = useState<LiveTranscriptSnapshot>();
+
+  useEffect(() => {
+    if (!streamable || !trialId || !devUserId) return;
+    const controller = new AbortController();
+    let active = true;
+    let terminal = false;
+    let cursor: number | undefined;
+    const steps: AtifStep[] = [];
+    let state: LiveTrialState | undefined;
+    let latest: Transcript | undefined;
+    let retry = 0;
+    let previewTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const publish = (transcript: Transcript) => {
+      latest = transcript;
+      if (active) setSnapshot({ key, transcript, error: null, isPending: false });
+    };
+    const publishPreview = () => {
+      previewTimer = undefined;
+      if (!active || terminal) return;
+      publish(
+        transcriptFromAtif(
+          trialId,
+          previewTrajectory(state, steps),
+          "running",
+          state?.estimated_cost_usd,
+        ),
+      );
+    };
+    const schedulePreview = () => {
+      if (previewTimer === undefined) previewTimer = setTimeout(publishPreview, 50);
+    };
+    const onEvent = (event: TrialStreamEvent) => {
+      if (!active) return;
+      if (event.type === "state") {
+        state = event.data;
+        publish(
+          transcriptFromAtif(
+            trialId,
+            previewTrajectory(state, steps),
+            "running",
+            state.estimated_cost_usd,
+          ),
+        );
+        return;
+      }
+      if (event.type === "step") {
+        retry = 0;
+        cursor = event.id;
+        steps.push(event.data);
+        schedulePreview();
+        return;
+      }
+      if (event.type === "degraded") {
+        state = event.data;
+        if (previewTimer !== undefined) {
+          clearTimeout(previewTimer);
+          previewTimer = undefined;
+        }
+        const preview = transcriptFromAtif(
+          trialId,
+          previewTrajectory(state, steps),
+          "running",
+          state.estimated_cost_usd,
+        );
+        publish({
+          ...preview,
+          steps: [
+            ...preview.steps,
+            {
+              id: "degraded",
+              kind: "error",
+              name: "Live preview degraded",
+              detail: event.data.detail ?? "Live preview temporarily unavailable.",
+              durationMs: 0,
+            },
+          ],
+        });
+        return;
+      }
+
+      terminal = true;
+      retry = 0;
+      if (previewTimer !== undefined) clearTimeout(previewTimer);
+      if (
+        (event.type === "complete" ||
+          event.type === "failed" ||
+          event.type === "cancelled") &&
+        event.data.trajectory
+      ) {
+        publish(
+          transcriptFromAtif(
+            event.data.trial_id ?? trialId,
+            event.data.trajectory,
+            event.type === "complete" ? "complete" : "error",
+          ),
+        );
+        return;
+      }
+      if (event.type === "complete") return;
+      const eventState = event.type === "unsupported" ? event.data : state;
+      const preview = transcriptFromAtif(
+        trialId,
+        previewTrajectory(eventState, steps),
+        "error",
+        eventState?.estimated_cost_usd,
+      );
+      publish({
+        ...preview,
+        steps: [
+          ...preview.steps,
+          {
+            id: event.type,
+            kind: "error",
+            name:
+              event.type === "unsupported"
+                ? "Live preview unsupported"
+                : "Trial stream ended",
+            detail:
+              "detail" in event.data && event.data.detail
+                ? event.data.detail
+                : `The trial stream ended with state: ${event.type}.`,
+            durationMs: 0,
+          },
+        ],
+      });
+    };
+
+    const run = async () => {
+      while (active && !terminal) {
+        try {
+          await streamTrial(trialId, devUserId, onEvent, controller.signal, cursor);
+          retry = 0;
+        } catch (error) {
+          if (!active || controller.signal.aborted) return;
+          if (!(error instanceof TrialStreamError) || !error.retryable) {
+            setSnapshot({
+              key,
+              transcript: latest,
+              error:
+                error instanceof TrialStreamError
+                  ? error
+                  : new Error("Live trial stream failed"),
+              isPending: false,
+            });
+            return;
+          }
+          retry += 1;
+          await retryDelay(Math.min(100 * 2 ** (retry - 1), 2_000), controller.signal);
+        }
+      }
+    };
+    void run();
+    return () => {
+      active = false;
+      if (previewTimer !== undefined) clearTimeout(previewTimer);
+      controller.abort();
+    };
+  }, [devUserId, key, streamable, trialId]);
+
+  if (!streamable || snapshot?.key !== key) {
+    return { error: null, isPending: streamable };
+  }
+  return snapshot;
+}
+
+function previewTrajectory(
+  state: LiveTrialState | undefined,
+  steps: readonly AtifStep[],
+): AtifTrajectory {
+  return {
+    schema_version: "ATIF-v1.7-preview",
+    agent: {
+      name: state?.agent_name ?? "unknown",
+      model_name: state?.model_name ?? null,
+    },
+    steps,
+  };
+}
+
+function retryDelay(milliseconds: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = window.setTimeout(done, milliseconds);
+    signal.addEventListener("abort", done, { once: true });
+    function done() {
+      window.clearTimeout(timer);
+      signal.removeEventListener("abort", done);
+      resolve();
+    }
+  });
+}
+
+/** Convert validated ATIF transport data into the existing module contract. */
+export function transcriptFromAtif(
+  trialId: string,
+  trajectory: AtifTrajectory,
+  status: "running" | "complete" | "error",
+  estimatedCost?: number | null,
+): Transcript {
+  let first = Number.POSITIVE_INFINITY;
+  let last = Number.NEGATIVE_INFINITY;
+  let lastAgent: number | undefined;
+  for (const step of trajectory.steps) {
+    if (step.source === "agent") lastAgent = step.step_id;
+    const timestamp = step.timestamp ? Date.parse(step.timestamp) : Number.NaN;
+    if (Number.isFinite(timestamp)) {
+      first = Math.min(first, timestamp);
+      last = Math.max(last, timestamp);
+    }
+  }
+  const hasTimestamp = Number.isFinite(first);
+  if (!hasTimestamp) first = last = 0;
+  const converted: TranscriptStep[] = trajectory.steps.map((step) => {
+    if (step.source === "system" || step.source === "user") {
+      return {
+        id: String(step.step_id),
+        kind: "setup",
+        name: step.source === "system" ? "System context" : "User request",
+        detail: "Context collapsed",
+        durationMs: 0,
+        ...(step.message ? { payload: step.message } : {}),
+      };
+    }
+    const observations = parseObservation(step.observation);
+    const final = status === "complete" && step.step_id === lastAgent;
+    const tool = Boolean(step.tool_calls?.length || observations.length);
+    const payload = [
+      step.tool_calls?.length ? JSON.stringify(step.tool_calls) : "",
+      observations
+        .map((result) =>
+          result.source_call_id
+            ? `[${result.source_call_id}] ${result.content}`
+            : result.content,
+        )
+        .join("\n"),
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+    return {
+      id: String(step.step_id),
+      kind: tool ? "tool" : final ? "final" : "think",
+      name:
+        step.tool_calls?.[0]?.function_name ??
+        (observations.length > 0 ? "Tool result" : final ? "Final answer" : "Agent"),
+      detail:
+        step.message ??
+        (observations.length > 0
+          ? `${observations.length} tool result${observations.length === 1 ? "" : "s"}`
+          : ""),
+      durationMs: 0,
+      ...(payload ? { payload } : {}),
+    };
+  });
+  return {
+    trialId,
+    agent: trajectory.agent.name,
+    model: trajectory.agent.model_name ?? "unknown",
+    status,
+    startedAt:
+      hasTimestamp
+        ? new Date(first).toISOString()
+        : "1970-01-01T00:00:00.000Z",
+    durationMs: Math.max(last - first, 0),
+    costUsd: trajectory.final_metrics?.total_cost_usd ?? estimatedCost ?? 0,
+    steps: converted,
   };
 }
 

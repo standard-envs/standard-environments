@@ -6,6 +6,7 @@ const API_BASE_URL = (
 ).replace(/\/$/, "");
 
 const DEFAULT_MAX_FRAME_BYTES = 65 * 1024 * 1024;
+const LIVE_TRIAL_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$/;
 const encoder = new TextEncoder();
 
 const finiteNonnegative = z.number().finite().nonnegative();
@@ -180,6 +181,15 @@ export class TrialStreamError extends Error {
 interface StreamOptions {
   /** Test seam; production accepts the API's bounded 64 MiB terminal artifact. */
   readonly maxFrameBytes?: number;
+}
+
+export function isLiveTrialReference(value: string): boolean {
+  const separator = value.indexOf(":");
+  return (
+    separator > 0 &&
+    z.string().uuid().safeParse(value.slice(0, separator)).success &&
+    LIVE_TRIAL_NAME.test(value.slice(separator + 1))
+  );
 }
 
 /** Consume one authorized SSE response with backpressure and bounded framing. */
