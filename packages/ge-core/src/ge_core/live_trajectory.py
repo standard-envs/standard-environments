@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 LIVE_DIR = ".ge-live"
 _TRIAL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,254}")
@@ -73,6 +73,8 @@ class LiveStepBatch(BaseModel):
     steps: list[dict[str, Any]]
     last_step_id: int
     model_name: str | None = None
+    agent_version: str | None = None
+    agent_extra: dict[str, str] = Field(default_factory=dict)
     estimated_cost_usd: float | None = None
     total_tokens: int | None = None
 

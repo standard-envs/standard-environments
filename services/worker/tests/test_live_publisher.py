@@ -46,7 +46,16 @@ def test_publish_writes_scrubbed_recoverable_batch_and_running_meta(
     secret = "sk-test-live-publisher-secret-123456789"
     trial, native = _native_trial(tmp_path)
     native.write_text(
-        _event("turn_context", {"model": "gpt-5-mini"})
+        _event(
+            "session_meta",
+            {
+                "cli_version": "1.2.3",
+                "originator": "codex",
+                "cwd": f"/tmp/{secret}",
+            },
+        )
+        + "\n"
+        + _event("turn_context", {"model": "gpt-5-mini"})
         + "\n"
         + _message("user", f"do not publish {secret}")
         + "\n"
@@ -82,6 +91,11 @@ def test_publish_writes_scrubbed_recoverable_batch_and_running_meta(
     assert batch is not None
     assert batch.last_step_id == 1
     assert batch.cursor.source == "agent/sessions/2026/08/19/rollout.jsonl"
+    assert batch.agent_version == "1.2.3"
+    assert batch.agent_extra == {
+        "originator": "codex",
+        "cwd": "/tmp/[redacted:openai-api-key]",
+    }
     assert secret not in json.dumps(batch.model_dump())
     assert batch.steps[0]["message"] == "do not publish [redacted:openai-api-key]"
 

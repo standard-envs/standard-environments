@@ -93,6 +93,12 @@ class LiveTrialPublisher:
                 or (previous.model_name if previous is not None else None)
                 or safe_configured_model
             )
+            safe_agent_version = _safe_label(
+                result.projection.agent.get("version"), scrub
+            ) or (published.agent_version if published is not None else None)
+            safe_agent_extra = _safe_extra(
+                result.projection.agent.get("extra"), scrub
+            ) or (published.agent_extra if published is not None else {})
             estimated_cost = (
                 result.projection.estimated_cost_usd
                 if result.projection.estimated_cost_usd is not None
@@ -122,6 +128,8 @@ class LiveTrialPublisher:
                         steps=steps,
                         last_step_id=next_last_step_id,
                         model_name=safe_model_name,
+                        agent_version=safe_agent_version,
+                        agent_extra=safe_agent_extra,
                         estimated_cost_usd=estimated_cost,
                         total_tokens=total_tokens,
                     ),
@@ -183,6 +191,18 @@ def _safe_label(value: Any, scrub: Scrub) -> str | None:
         return None
     candidate = scrub(value)
     return candidate if len(candidate.encode()) <= _MAX_LABEL_BYTES else None
+
+
+def _safe_extra(value: Any, scrub: Scrub) -> dict[str, str]:
+    if not isinstance(value, dict):
+        return {}
+    safe: dict[str, str] = {}
+    for key, item in value.items():
+        safe_key = _safe_label(key, scrub)
+        safe_value = _safe_label(item, scrub)
+        if safe_key is not None and safe_value is not None:
+            safe[safe_key] = safe_value
+    return safe
 
 
 def _scrub_steps(
