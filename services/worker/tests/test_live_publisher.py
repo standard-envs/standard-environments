@@ -100,6 +100,52 @@ def test_terminal_publication_scrubs_and_seals_authoritative_trajectory(
     assert publisher.active_tail_count == 0
 
 
+def test_terminal_publication_is_idempotent_and_rejects_divergent_identity(
+    tmp_path: Path,
+) -> None:
+    trial, _native = _native_trial(tmp_path)
+    source = _authoritative_trajectory(
+        trial, {"steps": [{"message": "first terminal result"}]}
+    )
+    publisher = LiveTrialPublisher()
+    job_id = uuid4()
+    trial_id = uuid4()
+
+    sealed = publisher.publish_terminal(
+        trial,
+        job_id=job_id,
+        state=LiveStreamState.COMPLETE,
+        trial_id=trial_id,
+    )
+    source.write_text(json.dumps({"steps": [{"message": "later mutation"}]}))
+
+    repeated = publisher.publish_terminal(
+        trial,
+        job_id=job_id,
+        state=LiveStreamState.COMPLETE,
+        trial_id=trial_id,
+    )
+
+    assert repeated == sealed
+    assert read_authoritative(trial, stream_ref=sealed.stream_ref) == {
+        "steps": [{"message": "first terminal result"}]
+    }
+    with pytest.raises(ValueError, match="terminal publication identity changed"):
+        publisher.publish_terminal(
+            trial,
+            job_id=job_id,
+            state=LiveStreamState.FAILED,
+            trial_id=trial_id,
+        )
+    with pytest.raises(ValueError, match="terminal publication identity changed"):
+        publisher.publish_terminal(
+            trial,
+            job_id=job_id,
+            state=LiveStreamState.COMPLETE,
+            trial_id=uuid4(),
+        )
+
+
 def test_terminal_seal_waits_for_inflight_batch_and_blocks_later_batches(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

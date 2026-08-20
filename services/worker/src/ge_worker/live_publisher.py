@@ -19,6 +19,7 @@ from ge_core.live_trajectory import (
     live_publication_lock,
     make_stream_ref,
     parse_stream_ref,
+    read_authoritative,
     read_latest_step_batch,
     read_meta,
     remove_tail_cursor,
@@ -282,6 +283,16 @@ class LiveTrialPublisher:
         stream_ref, previous, published, last_step_id = self._durable_state(
             trial, job_id
         )
+        if previous is not None and previous.state in _TERMINAL_STATES:
+            if previous.state is not state or previous.trial_id != trial_id:
+                raise ValueError("terminal publication identity changed")
+            return previous.model_copy(
+                update={
+                    "authoritative_trajectory": read_authoritative(
+                        trial, stream_ref=stream_ref
+                    )
+                }
+            )
         trajectory = _read_authoritative_source(trial)
         authoritative: dict[str, Any] | None = None
         detail = None
