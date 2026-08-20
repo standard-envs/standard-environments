@@ -338,3 +338,20 @@ def test_world_writable_output_root_is_refused(tmp_path: Path) -> None:
 
     assert watched == []
     assert read_meta(trial) is None
+
+
+def test_retiring_a_job_releases_native_tail_capacity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(native_tail_module, "MAX_ACTIVE_TAILS", 1)
+    watcher = TrialWatcher()
+    first_output = tmp_path / "first-job"
+    _trial(first_output, "first", message="one")
+    second_output = tmp_path / "second-job"
+    _trial(second_output, "second", message="two")
+    assert watcher.watch_job(first_output, job_id=JOB_ID)[0].last_step_id == 1
+
+    watcher.retire_job(first_output)
+
+    assert watcher.active_tail_count == 0
+    assert watcher.watch_job(second_output, job_id=JOB_ID)[0].last_step_id == 1

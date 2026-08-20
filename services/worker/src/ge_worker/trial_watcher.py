@@ -53,6 +53,12 @@ class TrialWatcher:
     def active_tail_count(self) -> int:
         return self._publisher.active_tail_count
 
+    def retire_job(self, output_dir: Path) -> None:
+        """Release every speculative tail owned by one completed job."""
+        output_dir = Path(os.path.abspath(output_dir))
+        for trial in self._tracked_by_output.pop(output_dir, set()):
+            self._publisher.evict(trial)
+
     def watch_job(
         self,
         output_dir: Path,

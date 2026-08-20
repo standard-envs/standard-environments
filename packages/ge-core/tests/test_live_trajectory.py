@@ -323,6 +323,8 @@ def test_single_step_size_and_steps_field_round_trip_consistently(
     append_step(trial, step)
 
     assert read_steps(trial) == [step]
+    append_step_batch(trial, _batch(2))
+    assert read_steps(trial) == [step, _batch(2).steps[0]]
 
     batch_trial = _trial(tmp_path, "batch__trial")
     batch = _batch(1).model_copy(update={"steps": [step]})
@@ -337,6 +339,29 @@ def test_latest_batch_skips_complete_unrecognized_records(tmp_path: Path) -> Non
     append_step_batch(trial, _batch(3))
 
     assert read_latest_step_batch(trial) == _batch(3)
+
+
+def test_cursor_only_batch_cannot_regress_the_native_checkpoint(tmp_path: Path) -> None:
+    trial = _trial(tmp_path)
+    append_step_batch(trial, _batch(1))
+    advanced = LiveStepBatch(
+        cursor=_cursor(offset=500, events=5),
+        steps=[],
+        last_step_id=1,
+    )
+    append_step_batch(trial, advanced)
+
+    with pytest.raises(ValueError, match="native cursor is stale"):
+        append_step_batch(
+            trial,
+            LiveStepBatch(
+                cursor=_cursor(offset=400, events=4),
+                steps=[],
+                last_step_id=1,
+            ),
+        )
+
+    assert read_latest_step_batch(trial) == advanced
 
 
 def test_control_reads_reject_existing_and_racing_hardlinks(

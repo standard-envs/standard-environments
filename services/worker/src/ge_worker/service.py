@@ -64,11 +64,13 @@ from ge_core.models.credential import (
 from ge_core.models.market import CredentialSource
 from ge_core.ports.meter import enforce_ceiling
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
+from ge_core.ports.secrets import SecretNotFound
 from ge_core.scrubber import Scrubber
 from ge_core.scrubber import scrub as shape_scrub
 from ge_worker import store
 from ge_worker.ingest import IngestSummary, ingest_job_result
 from ge_worker.settings import WorkerSettings
+from ge_worker.trial_watcher import TrialWatcher
 
 logger = logging.getLogger(__name__)
 
@@ -94,10 +96,16 @@ class JobService:
         sessionmaker: async_sessionmaker[AsyncSession],
         services: Services,
         settings: WorkerSettings,
+        *,
+        trial_watcher: TrialWatcher | None = None,
     ) -> None:
         self._sessionmaker = sessionmaker
         self._services = services
         self._settings = settings
+        self._trial_watcher = trial_watcher or TrialWatcher()
+        self._preview_tasks: dict[UUID, asyncio.Task[None]] = {}
+        self._preview_outputs: dict[UUID, Path] = {}
+        self._retiring_previews: set[UUID] = set()
         self._last_runner_unavailable_warning_at: float | None = None
         self._last_capacity_exhausted_warning_at: float | None = None
 
@@ -903,6 +911,143 @@ class JobService:
 
     # -- poll ------------------------------------------------------------
 
+    async def _refresh_live_previews(self, job: JobSubmission) -> None:
+        """Best-effort telemetry using the exact job credential scrubber."""
+        if not job.output_dir:
+            return
+        try:
+            async with self._sessionmaker() as session:
+                scrub = await self._live_preview_scrubber(session, job)
+            if scrub is None:
+                logger.warning(
+                    "live trial preview skipped because bound credential "
+                    "material is unavailable for %s",
+                    job.job_id,
+                )
+                return
+            await asyncio.to_thread(
+                self._trial_watcher.watch_job,
+                Path(job.output_dir),
+                job_id=job.job_id,
+                scrub=scrub,
+            )
+        except Exception as exc:  # noqa: BLE001 -- polling must remain durable
+            logger.warning(
+                "live trial preview refresh failed safely for %s (%s)",
+                job.job_id,
+                type(exc).__name__,
+            )
+
+    async def _live_preview_scrubber(
+        self, session: AsyncSession, job: JobSubmission
+    ) -> Callable[[str], str] | None:
+        credential_ids = {
+            credential_id
+            for role in CredentialRole
+            if (credential_id := job.credential_for(role)) is not None
+        }
+        if not credential_ids:
+            return shape_scrub
+        if job.submitted_by is None:
+            return None
+        secrets: list[str] = []
+        for credential_id in credential_ids:
+            credential = await session.get(UserCredential, credential_id)
+            if credential is None or credential.user_id != job.submitted_by:
+                return None
+            try:
+                secrets.append(await self._services.secrets.get(credential.secret_ref))
+            except SecretNotFound:
+                return None
+        return Scrubber(secrets)
+
+    def _track_preview_task(self, job_id: UUID, task: asyncio.Task[None]) -> None:
+        self._preview_tasks[job_id] = task
+
+        def discard(finished: asyncio.Task[None]) -> None:
+            if self._preview_tasks.get(job_id) is finished:
+                self._preview_tasks.pop(job_id, None)
+
+        task.add_done_callback(discard)
+
+    def _schedule_live_preview(self, job: JobSubmission) -> None:
+        if not job.output_dir:
+            return
+        current = self._preview_tasks.get(job.job_id)
+        if current is not None and not current.done():
+            return
+        if len(self._preview_tasks) >= self._settings.max_running_jobs:
+            return
+        self._preview_outputs[job.job_id] = Path(job.output_dir)
+        task = asyncio.create_task(self._refresh_live_previews(job))
+        self._track_preview_task(job.job_id, task)
+
+    def _schedule_live_retirement(self, job: JobSubmission) -> None:
+        output_dir = (
+            Path(job.output_dir)
+            if job.output_dir
+            else self._preview_outputs.get(job.job_id)
+        )
+        self._schedule_live_retirement_for(job.job_id, output_dir)
+
+    def _schedule_live_retirement_for(
+        self, job_id: UUID, output_dir: Path | None
+    ) -> None:
+        if output_dir is None or job_id in self._retiring_previews:
+            return
+        previous = self._preview_tasks.get(job_id)
+        self._retiring_previews.add(job_id)
+
+        async def retire() -> None:
+            retired = False
+            try:
+                if previous is not None:
+                    await previous
+                await asyncio.to_thread(self._trial_watcher.retire_job, output_dir)
+                retired = True
+            except Exception as exc:  # noqa: BLE001 -- telemetry is best effort
+                logger.warning(
+                    "live trial preview retirement failed safely for %s (%s)",
+                    job_id,
+                    type(exc).__name__,
+                )
+            finally:
+                if retired and self._preview_outputs.get(job_id) == output_dir:
+                    self._preview_outputs.pop(job_id, None)
+                self._retiring_previews.discard(job_id)
+
+        self._track_preview_task(job_id, asyncio.create_task(retire()))
+
+    async def _sweep_live_previews(self, session: AsyncSession) -> None:
+        """Retire local watchers whose durable job is no longer live.
+
+        Another worker may own terminalization or lease exhaustion, so local
+        cleanup cannot depend solely on seeing that worker's poll outcome.
+        """
+        if not self._preview_outputs:
+            return
+        rows = await session.execute(
+            sa.select(
+                JobSubmission.job_id,
+                JobSubmission.status,
+                JobSubmission.terminal_status,
+            ).where(JobSubmission.job_id.in_(tuple(self._preview_outputs)))
+        )
+        live = {
+            job_id
+            for job_id, status, terminal_status in rows
+            if status is RunStatus.RUNNING and terminal_status is None
+        }
+        for job_id, output_dir in tuple(self._preview_outputs.items()):
+            if job_id not in live:
+                self._schedule_live_retirement_for(job_id, output_dir)
+
+    def _retire_live_if_terminal(
+        self, job: JobSubmission, outcome: PollOutcome
+    ) -> None:
+        if outcome.status not in (RunStatus.PENDING, RunStatus.RUNNING):
+            self._schedule_live_retirement(job)
+
     async def poll(self, session: AsyncSession, job: JobSubmission) -> PollOutcome:
         """Ask Harbor how a job is doing, and finish it if it has.
 
@@ -911,7 +1056,9 @@ class JobService:
         in-process state to lose.
         """
         if job.cancel_requested_at is not None:
-            return await self._finish_cancellation(session, job)
+            outcome = await self._finish_cancellation(session, job)
+            self._retire_live_if_terminal(job, outcome)
+            return outcome
 
         handle = RunHandle(
             job_id=job.job_id,
@@ -939,14 +1086,17 @@ class JobService:
             await store.heartbeat(
                 session, job, lease_seconds=self._settings.lease_seconds
             )
+            self._schedule_live_preview(job)
             return PollOutcome(job_id=job.job_id, status=RunStatus.RUNNING)
 
         # Commit Harbor's terminal observation before collect/ingest. A crash
         # at any later instruction is now a bookkeeping retry, never a lease
         # reclaim that can submit a second paid run.
-        return await self._claim_and_finish_observed_terminal(
+        outcome = await self._claim_and_finish_observed_terminal(
             session, job, handle, current
         )
+        self._retire_live_if_terminal(job, outcome)
+        return outcome
 
     # -- the loop --------------------------------------------------------
 
@@ -997,6 +1147,7 @@ class JobService:
                     break
                 attempted_cancellations.add(cancellation.job_id)
                 outcome = await self._finish_cancellation(session, cancellation)
+                self._retire_live_if_terminal(cancellation, outcome)
                 if outcome.status is RunStatus.RUNNING:
                     # A finite lane must not let the oldest UNKNOWN runtime
                     # consume every tick forever. The durable schedule gives
@@ -1040,7 +1191,10 @@ class JobService:
                         "error": terminal.terminal_error,
                     }
                 )
-                await self._finish_terminal(session, terminal, handle, current)
+                outcome = await self._finish_terminal(
+                    session, terminal, handle, current
+                )
+                self._retire_live_if_terminal(terminal, outcome)
                 # The retry path may roll back an aborted transaction, but it
                 # must never roll back an earlier job's trials or terminal ack.
                 await session.commit()
@@ -1182,6 +1336,7 @@ class JobService:
                 await session.commit()
                 touched += 1
 
+            await self._sweep_live_previews(session)
             await session.commit()
         return touched
 
