@@ -429,7 +429,7 @@ async def ingest_trial_result(
         "harbor_payload": scrubbed_trial,
     }
 
-    await session.execute(
+    persisted_source = await session.scalar(
         pg_insert(Trial)
         .values(**values)
         .on_conflict_do_update(
@@ -440,7 +440,10 @@ async def ingest_trial_result(
                 if key != "credential_source"
             },
         )
+        .returning(Trial.credential_source)
     )
+    if persisted_source is None:  # pragma: no cover -- NOT NULL + RETURNING
+        raise RuntimeError("trial credential provenance was not persisted")
 
     # Reward dimensions need their raw identity until collision detection has
     # compared it with the scrubbed key. Passing the already-walked document
@@ -462,7 +465,10 @@ async def ingest_trial_result(
             "cost_usd": cost,
             "litellm_key": litellm_key,
             "credential_id": credential_id,
-            "credential_source": effective_source,
+            # The trial is authoritative on replay. A costless first ingest
+            # may gain a cost row later, but the two provenance facts must not
+            # diverge merely because the caller now declares another source.
+            "credential_source": persisted_source,
         }
         # Primary-keyed on trial_id, so `CostMeter.record`'s idempotency
         # requirement is enforced by the database rather than remembered.

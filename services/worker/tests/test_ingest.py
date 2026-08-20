@@ -1148,6 +1148,32 @@ async def test_costless_trial_retains_credential_source(
     assert await session.get(CostAttribution, payload["id"]) is None
 
 
+async def test_costless_reingest_keeps_trial_and_later_cost_source_identical(
+    session, users, submission
+) -> None:
+    payload = trial_result(agent_result=None)
+    await ingest_job_result(
+        session,
+        submission.job_id,
+        job_result([payload]),
+        credential_source=CredentialSource.BYO_OAUTH,
+    )
+
+    payload["agent_result"] = trial_result()["agent_result"]
+    await ingest_job_result(
+        session,
+        submission.job_id,
+        job_result([payload]),
+        credential_source=CredentialSource.PLATFORM,
+    )
+
+    trial = await session.get(Trial, payload["id"])
+    cost = await session.get(CostAttribution, payload["id"])
+    await session.refresh(trial)
+    assert trial.credential_source is CredentialSource.BYO_OAUTH
+    assert cost.credential_source is CredentialSource.BYO_OAUTH
+
+
 async def test_harbor_payload_cannot_claim_credential_provenance(
     session, users, submission
 ) -> None:

@@ -80,6 +80,160 @@ def test_schema_matches_models(migrated_database: str) -> None:
     command.check(_alembic_config(migrated_database))
 
 
+def test_trial_provenance_and_submission_target_backfill(
+    migrated_database: str,
+) -> None:
+    """The 103 migration preserves known spend and existing RFQ intent."""
+    config = _alembic_config(migrated_database)
+    sync_url = migrated_database.replace("+asyncpg", "+psycopg")
+    engine = sa.create_engine(sync_url)
+    contributor = f"legacy-contributor-{uuid4()}"
+    lab = f"legacy-lab-{uuid4()}"
+    org = f"legacy-{uuid4()}"
+    task_review, task_rfq = uuid4(), uuid4()
+    trial_known, trial_unknown = uuid4(), uuid4()
+    job_id, rfq_id = uuid4(), uuid4()
+    digests = (
+        "sha256:" + task_review.hex * 2,
+        "sha256:" + task_rfq.hex * 2,
+    )
+
+    try:
+        command.downgrade(config, "104c1d2e3f4a")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "INSERT INTO users (user_id, role) VALUES "
+                    "(:contributor, 'contributor'::role), (:lab, 'lab'::role)"
+                ),
+                {"contributor": contributor, "lab": lab},
+            )
+            for (task_id, name), digest in zip(
+                ((task_review, "review"), (task_rfq, "rfq")), digests, strict=True
+            ):
+                connection.execute(
+                    sa.text(
+                        "INSERT INTO tasks (task_id, org, name, version, digest, "
+                        "archive_digest, state, contributor_id, title, domain) "
+                        "VALUES (:task, :org, :name, 1, :digest, :digest, "
+                        "'draft'::review_state, :contributor, :name, 'test')"
+                    ),
+                    {
+                        "task": task_id,
+                        "name": name,
+                        "digest": digest,
+                        "org": org,
+                        "contributor": contributor,
+                    },
+                )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO rfqs (rfq_id, lab_id, title, spec_markdown, state, "
+                    "target_volume, price_band_min_usd_cents, "
+                    "price_band_max_usd_cents) VALUES "
+                    "(:rfq, :lab, 'legacy rfq', 'spec', 'open'::rfq_state, 1, 1, 2)"
+                ),
+                {"rfq": rfq_id, "lab": lab},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO submissions "
+                    "(task_id, contributor_id, rfq_id, state) VALUES "
+                    "(:review, :contributor, NULL, 'submitted'::review_state), "
+                    "(:rfq_task, :contributor, :rfq, 'submitted'::review_state)"
+                ),
+                {
+                    "review": task_review,
+                    "rfq_task": task_rfq,
+                    "contributor": contributor,
+                    "rfq": rfq_id,
+                },
+            )
+            for trial_id in (trial_known, trial_unknown):
+                connection.execute(
+                    sa.text(
+                        "INSERT INTO trials "
+                        "(trial_id, trial_name, task_name, agent_name, harbor_payload) "
+                        "VALUES (:trial, :name, 'legacy-task', 'nop', '{}'::jsonb)"
+                    ),
+                    {"trial": trial_id, "name": str(trial_id)},
+                )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO cost_attribution (trial_id, credential_source) "
+                    "VALUES (:trial, 'byo_api_key'::credential_source)"
+                ),
+                {"trial": trial_known},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO job_submissions "
+                    "(job_id, status, harbor_job_config) "
+                    "VALUES (:job, 'pending'::run_status, '{}'::jsonb)"
+                ),
+                {"job": job_id},
+            )
+
+        command.upgrade(config, "head")
+
+        with engine.connect() as connection:
+            assert dict(
+                connection.execute(
+                    sa.text(
+                        "SELECT trial_id, credential_source::text FROM trials "
+                        "WHERE trial_id IN (:known, :unknown)"
+                    ),
+                    {"known": trial_known, "unknown": trial_unknown},
+                ).all()
+            ) == {trial_known: "byo_api_key", trial_unknown: "unknown"}
+            assert dict(
+                connection.execute(
+                    sa.text(
+                        "SELECT task_id, target::text FROM submissions "
+                        "WHERE task_id IN (:review, :rfq_task)"
+                    ),
+                    {"review": task_review, "rfq_task": task_rfq},
+                ).all()
+            ) == {task_review: "review_only", task_rfq: "rfq"}
+            assert (
+                connection.scalar(
+                    sa.text(
+                        "SELECT credential_source FROM job_submissions "
+                        "WHERE job_id = :job"
+                    ),
+                    {"job": job_id},
+                )
+                is None
+            )
+    finally:
+        command.upgrade(config, "head")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("DELETE FROM submissions WHERE task_id IN (:a, :b)"),
+                {"a": task_review, "b": task_rfq},
+            )
+            connection.execute(
+                sa.text("DELETE FROM rfqs WHERE rfq_id = :rfq"), {"rfq": rfq_id}
+            )
+            connection.execute(
+                sa.text("DELETE FROM trials WHERE trial_id IN (:a, :b)"),
+                {"a": trial_known, "b": trial_unknown},
+            )
+            connection.execute(
+                sa.text("DELETE FROM job_submissions WHERE job_id = :job"),
+                {"job": job_id},
+            )
+            connection.execute(
+                sa.text("DELETE FROM tasks WHERE task_id IN (:a, :b)"),
+                {"a": task_review, "b": task_rfq},
+            )
+            connection.execute(
+                sa.text("DELETE FROM users WHERE user_id IN (:a, :b)"),
+                {"a": contributor, "b": lab},
+            )
+        engine.dispose()
+
+
 def test_gate_oracle_authorization_preserves_only_active_legacy_ladders(
     migrated_database: str,
 ) -> None:
@@ -653,9 +807,10 @@ def test_plain_harbor_updates_survive_diagnostic_table_removal(
                 sa.text(
                     "INSERT INTO trials "
                     "(trial_id, trial_name, task_id, task_name, task_digest, "
-                    "agent_name, model_id, harbor_payload) VALUES "
+                    "agent_name, model_id, credential_source, harbor_payload) VALUES "
                     "(:trial_id, 'plain-trial', :task_id, 'plain-harbor/task', "
-                    ":digest, 'nop', :model_id, '{}'::jsonb)"
+                    ":digest, 'nop', :model_id, "
+                    "'unknown'::credential_source, '{}'::jsonb)"
                 ),
                 {
                     "trial_id": trial_id,
@@ -810,6 +965,67 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
     assert offenders == [("job_submissions", "harbor_job_config")], (
         f"unexpected jsonb in category B: {offenders}"
     )
+
+
+async def test_trial_provenance_and_submission_target_schema_contract(session) -> None:
+    """Ticket 103 provenance and delivery intent are database facts.
+
+    Trials must always retain the credential source used for their run, while a
+    queued job may not have selected its launch credentials yet. Submission
+    target is explicit and exactly coherent with the optional RFQ relationship;
+    deleting an RFQ must not silently rewrite that durable intent.
+    """
+    result = await session.execute(
+        sa.text(
+            "SELECT table_name, column_name, is_nullable, column_default, udt_name "
+            "FROM information_schema.columns "
+            "WHERE table_schema = 'public' AND ("
+            "(table_name = 'trials' AND column_name = 'credential_source') OR "
+            "(table_name = 'job_submissions' "
+            "AND column_name = 'credential_source') OR "
+            "(table_name = 'submissions' AND column_name = 'target'))"
+        )
+    )
+    columns = {
+        (table_name, column_name): (is_nullable, column_default, udt_name)
+        for table_name, column_name, is_nullable, column_default, udt_name in result
+    }
+    assert columns == {
+        ("trials", "credential_source"): ("NO", None, "credential_source"),
+        ("job_submissions", "credential_source"): (
+            "YES",
+            None,
+            "credential_source",
+        ),
+        ("submissions", "target"): ("NO", None, "submission_target"),
+    }
+
+    constraint = await session.scalar(
+        sa.text(
+            "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+            "WHERE conrelid = 'submissions'::regclass "
+            "AND conname = 'ck_submissions_target_matches_rfq'"
+        )
+    )
+    assert constraint is not None
+    assert "target = 'rfq'::submission_target" in constraint
+    assert "rfq_id IS NOT NULL" in constraint
+    assert "'review_only'::submission_target" in constraint
+    assert "'catalog'::submission_target" in constraint
+    assert "rfq_id IS NULL" in constraint
+
+    delete_action = await session.scalar(
+        sa.text(
+            "SELECT confdeltype::text FROM pg_constraint "
+            "WHERE conrelid = 'submissions'::regclass "
+            "AND confrelid = 'rfqs'::regclass "
+            "AND contype = 'f' AND conkey = ARRAY[("
+            "SELECT attnum FROM pg_attribute "
+            "WHERE attrelid = 'submissions'::regclass "
+            "AND attname = 'rfq_id')]::smallint[]"
+        )
+    )
+    assert delete_action == "r"
 
 
 def test_exactly_one_alembic_head() -> None:

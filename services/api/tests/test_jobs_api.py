@@ -34,6 +34,7 @@ from ge_api.testing import as_user, write_bundle
 from ge_core.adapters.factory import build_services
 from ge_core.adapters.noop_meter import NoopCostMeter
 from ge_core.config import MeterSettings, Settings
+from ge_core.models.market import CredentialSource
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunHandle, RunStatus, RuntimeState
@@ -411,6 +412,7 @@ async def test_job_status_includes_trial_ids_after_ingest(
             trial_name="widget__ticket104",
             task_name="acme/widget",
             agent_name="nop",
+            credential_source=CredentialSource.UNKNOWN,
             harbor_payload={},
         )
     )

@@ -272,6 +272,7 @@ async def test_revoked_credential_still_joins(
             trial_name="t-1",
             task_name="acme/widget",
             agent_name="claude-code",
+            credential_source=CredentialSource.UNKNOWN,
             harbor_payload={},
         )
     )

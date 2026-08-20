@@ -2735,6 +2735,10 @@
             ],
             "title": "Rfq Id"
           },
+          "target": {
+            "$ref": "#/components/schemas/SubmissionTarget",
+            "default": "review_only"
+          },
           "task_id": {
             "format": "uuid",
             "title": "Task Id",
@@ -2824,6 +2828,9 @@
             ],
             "title": "Supersedes Submission Id"
           },
+          "target": {
+            "$ref": "#/components/schemas/SubmissionTarget"
+          },
           "task": {
             "anyOf": [
               {
@@ -2844,6 +2851,7 @@
           "submission_id",
           "task_id",
           "contributor_id",
+          "target",
           "rfq_id",
           "state",
           "assigned_reviewer_id",
@@ -2925,6 +2933,9 @@
             ],
             "title": "Supersedes Submission Id"
           },
+          "target": {
+            "$ref": "#/components/schemas/SubmissionTarget"
+          },
           "task_id": {
             "format": "uuid",
             "title": "Task Id",
@@ -2935,6 +2946,7 @@
           "submission_id",
           "task_id",
           "contributor_id",
+          "target",
           "rfq_id",
           "state",
           "assigned_reviewer_id",
@@ -2945,6 +2957,16 @@
         ],
         "title": "SubmissionRead",
         "type": "object"
+      },
+      "SubmissionTarget": {
+        "description": "Why this task version is entering review.",
+        "enum": [
+          "review_only",
+          "rfq",
+          "catalog"
+        ],
+        "title": "SubmissionTarget",
+        "type": "string"
       },
       "TaskDetail": {
         "description": "A task plus everything a detail page needs in one round trip.",
@@ -3496,6 +3518,9 @@
             ],
             "title": "Cost Usd"
           },
+          "credential_source": {
+            "$ref": "#/components/schemas/CredentialSource"
+          },
           "dataset_source": {
             "anyOf": [
               {
@@ -3716,6 +3741,7 @@
           "agent_version",
           "model_name",
           "model_provider",
+          "credential_source",
           "verifier_environment_mode",
           "exception_type",
           "started_at",
@@ -3769,6 +3795,9 @@
               }
             ],
             "title": "Cost Usd"
+          },
+          "credential_source": {
+            "$ref": "#/components/schemas/CredentialSource"
           },
           "dataset_source": {
             "anyOf": [
@@ -3978,6 +4007,7 @@
           "agent_version",
           "model_name",
           "model_provider",
+          "credential_source",
           "verifier_environment_mode",
           "exception_type",
           "started_at",
