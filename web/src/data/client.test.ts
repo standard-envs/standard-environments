@@ -545,6 +545,9 @@ describe("platform jobs", () => {
           status: "succeeded",
           estimated_usd: 1.5,
           trial_ids: ["36af7554-ad7d-4141-b9bb-d31b12933aa0"],
+          live_trial_ids: [
+            "7db115b0-5575-4d8a-a6f1-dd2481988ceb:codex-0",
+          ],
         }),
         { status: 200, headers: { "content-type": "application/json" } },
       ),
@@ -558,6 +561,9 @@ describe("platform jobs", () => {
 
     expect(job.status).toBe("succeeded");
     expect(job.trialIds).toEqual(["36af7554-ad7d-4141-b9bb-d31b12933aa0"]);
+    expect(job.liveTrialIds).toEqual([
+      "7db115b0-5575-4d8a-a6f1-dd2481988ceb:codex-0",
+    ]);
     expect(fetch).toHaveBeenCalledWith(
       "http://localhost:8000/jobs/7db115b0-5575-4d8a-a6f1-dd2481988ceb",
       expect.objectContaining({

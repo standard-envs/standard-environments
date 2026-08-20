@@ -76,6 +76,7 @@ describe("usePlatformRun", () => {
     cancelRequestedAt: null,
     estimatedUsd: 1,
     trialIds: [],
+    liveTrialIds: [],
   };
 
   it("tracks a launched job through server authority without browser storage", async () => {
