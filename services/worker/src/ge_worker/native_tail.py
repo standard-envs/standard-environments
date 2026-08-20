@@ -169,6 +169,7 @@ class CodexNativeTailer:
         unread = file_stat.st_size - previous_offset
         read_size = min(unread, MAX_READ_BYTES_PER_POLL)
         chunk = os.pread(descriptor, read_size, previous_offset) if read_size else b""
+        chunk = _bounded_event_chunk(state.partial, chunk)
         state.offset += len(chunk)
         if chunk and not _read_suffix_matches(descriptor, chunk, state.offset):
             raise TailLimitError("native log changed while being read")
@@ -188,6 +189,7 @@ class CodexNativeTailer:
 
         steps: list[dict] = []
         line_offset = buffer_start
+        committed = False
         for line in lines:
             line_offset += len(line) + 1
             if line:
@@ -200,7 +202,11 @@ class CodexNativeTailer:
             if not state.projector.has_pending:
                 state.committed_offset = line_offset
                 state.committed_event_count = state.event_count
-                state.committed_checkpoint = _read_checkpoint(descriptor, line_offset)
+                committed = True
+        if committed:
+            state.committed_checkpoint = _read_checkpoint(
+                descriptor, state.committed_offset
+            )
         _verify_native_file(
             descriptor,
             identity,
@@ -240,86 +246,88 @@ def _open_native_log(trial: Path) -> tuple[Path, int, os.stat_result] | None:
     cloexec = getattr(os, "O_CLOEXEC", 0)
     directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | cloexec
     file_flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | cloexec
-    owned: set[int] = set()
-    files: list[tuple[Path, int, os.stat_result]] = []
+    roots: list[int] = []
+    selected: tuple[Path, int, os.stat_result] | None = None
     directory_count = 0
     entry_count = 0
+    file_count = 0
     try:
-        trial_fd = os.open(trial, directory_flags)
-        owned.add(trial_fd)
+        try:
+            trial_fd = os.open(trial, directory_flags)
+        except FileNotFoundError:
+            return None
+        roots.append(trial_fd)
         try:
             agent_fd = _open_at("agent", directory_flags, dir_fd=trial_fd)
-            owned.add(agent_fd)
+            roots.append(agent_fd)
             sessions_fd = _open_at("sessions", directory_flags, dir_fd=agent_fd)
-            owned.add(sessions_fd)
+            roots.append(sessions_fd)
         except FileNotFoundError:
-            _close_all(owned)
             return None
         except OSError as exc:
             raise TailLimitError("native log is not in a safe directory") from exc
-        pending: list[tuple[int, tuple[str, ...], int]] = [(sessions_fd, (), 0)]
-        while pending:
-            directory_fd, relative, depth = pending.pop()
+
+        def walk(directory_fd: int, relative: tuple[str, ...], depth: int) -> None:
+            nonlocal directory_count, entry_count, file_count, selected
             directory_count += 1
             if directory_count > MAX_NATIVE_DIRECTORIES:
                 raise TailLimitError("native log directory count limit exceeded")
-            try:
-                with os.scandir(directory_fd) as entries:
-                    for entry in entries:
-                        entry_count += 1
-                        if entry_count > MAX_NATIVE_ENTRIES:
-                            raise TailLimitError("native log entry limit exceeded")
-                        if entry.is_symlink():
-                            detail = (
-                                "native log is not a safe regular file"
-                                if entry.name.endswith(".jsonl")
-                                else "native log is not in a safe directory"
-                            )
-                            raise TailLimitError(detail)
-                        if entry.is_dir(follow_symlinks=False):
-                            if depth >= MAX_NATIVE_DEPTH:
-                                raise TailLimitError("native log depth limit exceeded")
-                            child_fd = _open_at(
-                                entry.name, directory_flags, dir_fd=directory_fd
-                            )
-                            owned.add(child_fd)
-                            pending.append(
-                                (child_fd, (*relative, entry.name), depth + 1)
-                            )
-                        elif entry.name.endswith(".jsonl"):
-                            descriptor = _open_at(
-                                entry.name, file_flags, dir_fd=directory_fd
-                            )
-                            owned.add(descriptor)
+            with os.scandir(directory_fd) as entries:
+                for entry in entries:
+                    entry_count += 1
+                    if entry_count > MAX_NATIVE_ENTRIES:
+                        raise TailLimitError("native log entry limit exceeded")
+                    if entry.is_symlink():
+                        detail = (
+                            "native log is not a safe regular file"
+                            if entry.name.endswith(".jsonl")
+                            else "native log is not in a safe directory"
+                        )
+                        raise TailLimitError(detail)
+                    if entry.is_dir(follow_symlinks=False):
+                        if depth >= MAX_NATIVE_DEPTH:
+                            raise TailLimitError("native log depth limit exceeded")
+                        child_fd = _open_at(
+                            entry.name, directory_flags, dir_fd=directory_fd
+                        )
+                        try:
+                            walk(child_fd, (*relative, entry.name), depth + 1)
+                        finally:
+                            os.close(child_fd)
+                    elif entry.name.endswith(".jsonl"):
+                        file_count += 1
+                        if file_count > MAX_NATIVE_FILES:
+                            raise TailLimitError("native log file count limit exceeded")
+                        descriptor = _open_at(
+                            entry.name, file_flags, dir_fd=directory_fd
+                        )
+                        try:
                             file_stat = os.fstat(descriptor)
                             _validate_native_stat(file_stat)
                             source = trial.joinpath(
                                 "agent", "sessions", *relative, entry.name
                             )
-                            files.append((source, descriptor, file_stat))
-                            if len(files) > MAX_NATIVE_FILES:
-                                raise TailLimitError(
-                                    "native log file count limit exceeded"
-                                )
-            finally:
-                os.close(directory_fd)
-                owned.discard(directory_fd)
+                            if selected is None or source > selected[0]:
+                                if selected is not None:
+                                    os.close(selected[1])
+                                selected = (source, descriptor, file_stat)
+                                descriptor = -1
+                        finally:
+                            if descriptor >= 0:
+                                os.close(descriptor)
+
+        walk(sessions_fd, (), 0)
     except TailLimitError:
-        _close_all(owned)
+        if selected is not None:
+            os.close(selected[1])
         raise
     except OSError as exc:
-        _close_all(owned)
+        if selected is not None:
+            os.close(selected[1])
         raise TailLimitError("native log directory cannot be read safely") from exc
-    if not files:
-        _close_all(owned)
-        return None
-    selected = max(files, key=lambda candidate: candidate[0])
-    for _, descriptor, _ in files:
-        if descriptor != selected[1]:
+    finally:
+        for descriptor in reversed(roots):
             os.close(descriptor)
-            owned.discard(descriptor)
-    owned.discard(selected[1])
-    _close_all(owned)
     return selected
 
 
@@ -355,12 +363,6 @@ def _open_at(name: str, flags: int, *, dir_fd: int) -> int:
     return os.open(name, flags, dir_fd=dir_fd)
 
 
-def _close_all(descriptors: set[int]) -> None:
-    for descriptor in descriptors:
-        os.close(descriptor)
-    descriptors.clear()
-
-
 def _checkpoint_matches(descriptor: int, state: _TailState) -> bool:
     return (
         not state.checkpoint
@@ -392,13 +394,35 @@ def _restore_tail_state(
         cursor_source.is_absolute()
         or ".." in cursor_source.parts
         or cursor_source != source.relative_to(trial)
-        or (cursor.device, cursor.inode) != identity
         or cursor.offset < 0
         or cursor.event_count < 0
         or cursor.event_count > MAX_SOURCE_EVENTS
         or not re.fullmatch(r"sha256:[0-9a-f]{64}", checkpoint)
     ):
         return None
+    if published is not None and published.last_step_id != last_step_id:
+        raise TailLimitError("durable native cursor step generation changed")
+    rotated = (cursor.device, cursor.inode) != identity or os.fstat(
+        descriptor
+    ).st_size < cursor.offset
+    if rotated:
+        cursor = LiveTailCursor(
+            source=cursor.source,
+            device=identity[0],
+            inode=identity[1],
+            offset=0,
+            checkpoint_sha256=_read_checkpoint(descriptor, 0),
+            event_count=0,
+        )
+        checkpoint = cursor.checkpoint_sha256
+    projector = IncrementalCodexProjector(
+        next_step_id=last_step_id + 1,
+        estimate_cost=estimate_cost,
+    )
+    if published is not None:
+        projector.model_name = published.model_name
+        if published.total_tokens is not None:
+            projector.total_usage = {"total_tokens": published.total_tokens}
     state = _TailState(
         source=source,
         identity=identity,
@@ -409,15 +433,30 @@ def _restore_tail_state(
         committed_offset=cursor.offset,
         committed_event_count=cursor.event_count,
         committed_checkpoint=checkpoint,
-        projector=IncrementalCodexProjector(
-            next_step_id=last_step_id + 1,
-            estimate_cost=estimate_cost,
-        ),
+        projector=projector,
     )
     return state if _checkpoint_matches(descriptor, state) else None
 
 
 def _read_checkpoint(descriptor: int, offset: int) -> str:
+    """Return a short concurrent-write fence; native content stays untrusted."""
     length = min(offset, _CHECKPOINT_BYTES)
     payload = os.pread(descriptor, length, offset - length) if length else b""
     return f"sha256:{hashlib.sha256(payload).hexdigest()}"
+
+
+def _bounded_event_chunk(partial: bytes, chunk: bytes) -> bytes:
+    """Stop at the event budget and leave the remaining bytes for the next poll."""
+    combined = partial + chunk
+    start = 0
+    events = 0
+    while True:
+        newline = combined.find(b"\n", start)
+        if newline < 0:
+            return chunk
+        if newline > start:
+            events += 1
+            if events == MAX_EVENTS_PER_POLL:
+                consumed = newline + 1 - len(partial)
+                return chunk[: max(0, consumed)]
+        start = newline + 1
