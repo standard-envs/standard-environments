@@ -49,6 +49,7 @@ export interface PlatformJob {
   readonly cancelRequestedAt: string | null;
   readonly estimatedUsd: number | null;
   readonly trialIds: readonly string[];
+  readonly liveTrialIds: readonly string[];
   readonly lastError?: string;
 }
 
@@ -76,6 +77,7 @@ const jobWireSchema = z.object({
   cancel_requested_at: z.string().nullable().default(null),
   estimated_usd: z.number().nonnegative().nullable().default(null),
   trial_ids: z.array(z.string().uuid()).default([]),
+  live_trial_ids: z.array(z.string().min(1)).default([]),
   last_error: z.string().nullable().optional(),
 });
 
@@ -145,6 +147,7 @@ async function parsedJobResponse(response: Response): Promise<PlatformJob> {
     cancelRequestedAt: wire.cancel_requested_at,
     estimatedUsd: wire.estimated_usd,
     trialIds: wire.trial_ids,
+    liveTrialIds: wire.live_trial_ids,
     ...(wire.last_error ? { lastError: wire.last_error } : {}),
   };
 }
