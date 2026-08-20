@@ -6,7 +6,7 @@ import json
 import logging
 import os
 import stat
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -14,6 +14,7 @@ from uuid import UUID
 
 from ge_core.live_trajectory import (
     LiveStreamMeta,
+    LiveStreamState,
     make_stream_ref,
 )
 from ge_core.scrubber import scrub as shape_scrub
@@ -118,6 +119,48 @@ class TrialWatcher:
                 logger.warning("live trial publication failed safely", exc_info=True)
                 continue
             results.append(meta)
+        return results
+
+    def reconcile_job(
+        self,
+        output_dir: Path,
+        *,
+        job_id: UUID | str,
+        trial_ids: Mapping[str, UUID],
+        state: LiveStreamState,
+        scrub: Callable[[str], str] = shape_scrub,
+    ) -> list[LiveStreamMeta]:
+        """Seal every discovered preview with its authoritative terminal data."""
+        output_dir = Path(os.path.abspath(output_dir))
+        previously_tracked = self._tracked_by_output.pop(output_dir, set())
+        try:
+            candidates = _discover_trials(output_dir, job_id=job_id)
+        except TrialDiscoveryError:
+            for trial in previously_tracked:
+                self._publisher.evict(trial)
+            logger.warning("terminal live trial discovery failed safely", exc_info=True)
+            return []
+
+        discovered = {candidate.path for candidate in candidates}
+        for trial in previously_tracked - discovered:
+            self._publisher.evict(trial)
+
+        results: list[LiveStreamMeta] = []
+        for candidate in candidates:
+            try:
+                results.append(
+                    self._publisher.publish_terminal(
+                        candidate.path,
+                        job_id=job_id,
+                        state=state,
+                        trial_id=trial_ids.get(candidate.path.name),
+                        scrub=scrub,
+                    )
+                )
+            except Exception:  # noqa: BLE001 -- isolate one untrusted trial
+                logger.warning(
+                    "terminal live trial publication failed safely", exc_info=True
+                )
         return results
 
 

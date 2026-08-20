@@ -10,7 +10,13 @@ from harbor.models.trial.paths import TrialPaths
 
 import ge_worker.native_tail as native_tail_module
 import ge_worker.trial_watcher as watcher_module
-from ge_core.live_trajectory import LiveStreamState, read_meta, read_steps
+from ge_core.live_trajectory import (
+    LiveStreamState,
+    read_authoritative,
+    read_meta,
+    read_steps,
+)
+from ge_core.scrubber import Scrubber
 from ge_worker.live_publisher import LiveTrialPublisher
 from ge_worker.native_tail import CodexNativeTailer
 from ge_worker.trial_watcher import TrialWatcher
@@ -101,6 +107,76 @@ def test_watch_job_accepts_pinned_harbor_mounted_directory_modes(
     assert len(watched) == 1
     assert watched[0].state is LiveStreamState.RUNNING
     assert [step["message"] for step in read_steps(paths.trial_dir)] == ["from Harbor"]
+
+
+def test_reconcile_job_publishes_scrubbed_authoritative_terminal_state(
+    tmp_path: Path,
+) -> None:
+    output = tmp_path / "job"
+    trial = _trial(output, "codex-trial", message="preview")
+    watcher = TrialWatcher()
+    watcher.watch_job(output, job_id=JOB_ID)
+    secret = "sk-test-terminal-watcher-secret-123456789"
+    (trial / "agent" / "trajectory.json").write_text(
+        json.dumps(
+            {
+                "steps": [{"message": f"authoritative {secret}"}],
+                "final_metrics": {"total_cost_usd": 0.5},
+            }
+        )
+    )
+    trial_id = UUID("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee")
+
+    reconciled = watcher.reconcile_job(
+        output,
+        job_id=JOB_ID,
+        trial_ids={trial.name: trial_id},
+        state=LiveStreamState.COMPLETE,
+        scrub=Scrubber([secret]),
+    )
+
+    assert len(reconciled) == 1
+    meta = reconciled[0]
+    assert meta.state is LiveStreamState.COMPLETE
+    assert meta.trial_id == trial_id
+    assert meta.estimated_cost_usd == 0.5
+    assert read_meta(trial) == meta.model_copy(
+        update={"authoritative_trajectory": None}
+    )
+    assert read_authoritative(trial, stream_ref=meta.stream_ref) == {
+        "steps": [{"message": "authoritative [redacted:openai-api-key]"}],
+        "final_metrics": {"total_cost_usd": 0.5},
+    }
+    assert watcher.active_tail_count == 0
+
+
+def test_reconcile_job_isolates_one_terminal_publication_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output = tmp_path / "job"
+    failed = _trial(output, "a-failed", message="one")
+    healthy = _trial(output, "b-healthy", message="two")
+    watcher = TrialWatcher()
+    watcher.watch_job(output, job_id=JOB_ID)
+    original = watcher._publisher.publish_terminal
+
+    def fail_first(trial: Path, **kwargs):
+        if trial == failed:
+            raise OSError("private detail must not escape")
+        return original(trial, **kwargs)
+
+    monkeypatch.setattr(watcher._publisher, "publish_terminal", fail_first)
+
+    reconciled = watcher.reconcile_job(
+        output,
+        job_id=JOB_ID,
+        trial_ids={},
+        state=LiveStreamState.FAILED,
+    )
+
+    assert [meta.trial_name for meta in reconciled] == [healthy.name]
+    assert read_meta(failed).state is LiveStreamState.RUNNING
+    assert read_meta(healthy).state is LiveStreamState.FAILED
 
 
 def test_invalid_config_is_categorical_and_does_not_echo_content(
