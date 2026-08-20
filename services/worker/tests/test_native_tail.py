@@ -124,6 +124,46 @@ def test_restart_resumes_from_durable_batch_without_replay(tmp_path: Path) -> No
     assert resumed.projection.estimated_cost_usd == 0.42
 
 
+def test_fresh_usage_invalidates_restored_cost_without_identity_assumptions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trial, native = _native_trial(tmp_path)
+    native.write_text(_token_count(42) + "\n" + _message("user", "first") + "\n")
+    first = CodexNativeTailer().tail(trial, last_step_id=0)
+    assert first.cursor is not None
+    append_step_batch(
+        trial,
+        LiveStepBatch(
+            cursor=first.cursor,
+            steps=first.projection.steps,
+            last_step_id=1,
+            total_tokens=42,
+            estimated_cost_usd=0.42,
+        ),
+    )
+    with native.open("a") as stream:
+        stream.write(_event("mutate_usage", {}) + "\n")
+    original_feed = native_tail_module.IncrementalCodexProjector.feed_line
+
+    def mutate_in_place(projector, line: str, *, strict: bool = False):
+        if '"type":"mutate_usage"' in line:
+            assert projector.total_usage is not None
+            projector.total_usage["total_tokens"] = 84
+            return []
+        return original_feed(projector, line, strict=strict)
+
+    monkeypatch.setattr(
+        native_tail_module.IncrementalCodexProjector, "feed_line", mutate_in_place
+    )
+
+    resumed = CodexNativeTailer(
+        estimate_cost=lambda _model, usage: usage["total_tokens"] / 100
+    ).tail(trial, last_step_id=1)
+
+    assert resumed.projection.total_tokens == 84
+    assert resumed.projection.estimated_cost_usd == 0.84
+
+
 @pytest.mark.parametrize("last_step_id", [0, 2])
 def test_restart_refuses_a_cursor_with_a_different_step_generation(
     tmp_path: Path, last_step_id: int
@@ -163,6 +203,31 @@ def test_restart_after_rotation_resumes_with_the_next_step_id(tmp_path: Path) ->
     assert resumed.projection.steps == [
         {"step_id": 2, "timestamp": "t2", "source": "user", "message": "after"}
     ]
+
+
+def test_restart_after_switching_to_a_newer_named_log_keeps_generation(
+    tmp_path: Path,
+) -> None:
+    trial, native = _native_trial(tmp_path)
+    native.write_text(_message("user", "before") + "\n")
+    first = CodexNativeTailer().tail(trial, last_step_id=0)
+    assert first.cursor is not None
+    append_step_batch(
+        trial,
+        LiveStepBatch(
+            cursor=first.cursor, steps=first.projection.steps, last_step_id=1
+        ),
+    )
+    newer = native.parent / "zz-new-rollout.jsonl"
+    newer.write_text(_message("user", "after", timestamp="t2") + "\n")
+
+    resumed = CodexNativeTailer().tail(trial, last_step_id=1)
+
+    assert resumed.projection.steps == [
+        {"step_id": 2, "timestamp": "t2", "source": "user", "message": "after"}
+    ]
+    assert resumed.cursor is not None
+    assert resumed.cursor.source.endswith("zz-new-rollout.jsonl")
 
 
 def test_stale_in_memory_tailer_rebases_to_newer_durable_generation(
@@ -225,16 +290,28 @@ def test_rotation_resets_source_state_without_reusing_step_ids(tmp_path: Path) -
     ]
 
 
-@pytest.mark.parametrize("unsafe", ["symlink", "hardlink", "fifo"])
+def test_in_place_rewrite_of_committed_history_fails_closed(tmp_path: Path) -> None:
+    trial, native = _native_trial(tmp_path)
+    original = _message("user", "before") + "\n"
+    replacement = _message("user", "secret") + "\n"
+    assert len(original) == len(replacement)
+    native.write_text(original)
+    tailer = CodexNativeTailer()
+    assert tailer.tail(trial, last_step_id=0).projection.steps
+    native.write_text(replacement)
+
+    with pytest.raises(TailLimitError, match="history changed"):
+        tailer.tail(trial, last_step_id=1)
+
+
+@pytest.mark.parametrize("unsafe", ["hardlink", "fifo"])
 def test_native_source_refuses_unsafe_file_types_and_links(
     tmp_path: Path, unsafe: str
 ) -> None:
     trial, native = _native_trial(tmp_path)
     outside = tmp_path / "outside.jsonl"
     outside.write_text(_message("user", "outside") + "\n")
-    if unsafe == "symlink":
-        native.symlink_to(outside)
-    elif unsafe == "hardlink":
+    if unsafe == "hardlink":
         os.link(outside, native)
     else:
         os.mkfifo(native)
@@ -252,6 +329,15 @@ def test_native_directory_symlink_is_refused_without_reading_outside(
     outside.mkdir()
     (outside / "rollout.jsonl").write_text(_message("user", "secret") + "\n")
     (trial / "agent" / "sessions").symlink_to(outside, target_is_directory=True)
+
+    with pytest.raises(TailLimitError, match="safe directory"):
+        CodexNativeTailer().tail(trial, last_step_id=0)
+
+
+def test_world_writable_native_directory_is_refused(tmp_path: Path) -> None:
+    trial, native = _native_trial(tmp_path)
+    native.write_text(_message("user", "inside") + "\n")
+    native.parent.chmod(0o777)
 
     with pytest.raises(TailLimitError, match="safe directory"):
         CodexNativeTailer().tail(trial, last_step_id=0)
@@ -305,6 +391,40 @@ def test_owner_file_from_group_writable_umask_is_tightened(tmp_path: Path) -> No
 
     assert result.projection.steps[0]["message"] == "safe"
     assert native.stat().st_mode & 0o022 == 0
+    assert all(
+        path.stat().st_mode & 0o022 == 0
+        for path in (trial, trial / "agent", native.parent)
+    )
+
+
+def test_only_selected_native_file_is_permission_tightened(tmp_path: Path) -> None:
+    previous = os.umask(0o002)
+    try:
+        trial, older = _native_trial(tmp_path)
+        older.write_text(_message("user", "older") + "\n")
+        newer = older.parent / "zz.jsonl"
+        newer.write_text(_message("user", "newer") + "\n")
+    finally:
+        os.umask(previous)
+
+    result = CodexNativeTailer().tail(trial, last_step_id=0)
+
+    assert result.projection.steps[0]["message"] == "newer"
+    assert older.stat().st_mode & 0o020
+    assert newer.stat().st_mode & 0o022 == 0
+
+
+def test_unrelated_symlinks_are_ignored(tmp_path: Path) -> None:
+    trial, native = _native_trial(tmp_path)
+    native.write_text(_message("user", "inside") + "\n")
+    outside = tmp_path / "outside"
+    outside.write_text("secret")
+    (native.parent / "editor.lock").symlink_to(outside)
+    (native.parent / "ignored.jsonl").symlink_to(outside)
+
+    result = CodexNativeTailer().tail(trial, last_step_id=0)
+
+    assert [step["message"] for step in result.projection.steps] == ["inside"]
 
 
 def test_dense_log_advances_in_event_bounded_polls(

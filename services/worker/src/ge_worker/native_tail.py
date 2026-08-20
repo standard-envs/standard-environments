@@ -22,16 +22,11 @@ from ge_core.live_trajectory import (
     read_tail_cursor,
 )
 
-MAX_SOURCE_BYTES = 64 * 1024 * 1024
-MAX_READ_BYTES_PER_POLL = 1024 * 1024
-MAX_LINE_BYTES = 256 * 1024
-MAX_SOURCE_EVENTS = 100_000
-MAX_EVENTS_PER_POLL = 10_000
-MAX_NATIVE_FILES = 256
-MAX_NATIVE_DIRECTORIES = 1_024
-MAX_NATIVE_ENTRIES = 4_096
-MAX_NATIVE_DEPTH = 16
-MAX_ACTIVE_TAILS = 256
+MAX_SOURCE_BYTES, MAX_READ_BYTES_PER_POLL = 64 * 1024 * 1024, 1024 * 1024
+MAX_LINE_BYTES, MAX_SOURCE_EVENTS = 256 * 1024, 100_000
+MAX_EVENTS_PER_POLL, MAX_NATIVE_FILES = 10_000, 256
+MAX_NATIVE_DIRECTORIES, MAX_NATIVE_ENTRIES = 1_024, 4_096
+MAX_NATIVE_DEPTH, MAX_ACTIVE_TAILS = 16, 256
 _CHECKPOINT_BYTES = 64
 
 
@@ -80,18 +75,11 @@ class CodexNativeTailer:
             raise
         if opened is None:
             self.evict(trial)
-            return NativeTailResult(
-                projection=Projection(
-                    state=ProjectionState.SUPPORTED,
-                    agent={
-                        "name": "codex",
-                        "version": "unknown",
-                        "model_name": None,
-                        "extra": {},
-                    },
-                ),
-                cursor=None,
+            projection = Projection(
+                state=ProjectionState.SUPPORTED,
+                agent=dict(name="codex", version="unknown", model_name=None, extra={}),
             )
+            return NativeTailResult(projection, None)
         source, descriptor, file_stat = opened
         try:
             return self._tail_open_file(
@@ -144,14 +132,15 @@ class CodexNativeTailer:
                 raise TailLimitError("durable native cursor is unavailable")
             if state is not None:
                 self._tails[trial] = state
-        reset = (
-            state is None
-            or state.source != source
-            or state.identity != identity
-            or file_stat.st_size < state.offset
-            or not _checkpoint_matches(descriptor, state)
+        continued = (
+            state is not None
+            and state.source == source
+            and state.identity == identity
+            and file_stat.st_size >= state.offset
         )
-        if reset:
+        if continued and not _checkpoint_matches(descriptor, state):
+            raise TailLimitError("native log committed history changed")
+        if not continued:
             state = _TailState(
                 source=source,
                 identity=identity,
@@ -193,7 +182,7 @@ class CodexNativeTailer:
             raise TailLimitError("native source event limit exceeded")
 
         steps: list[dict] = []
-        usage_before = state.projector.total_usage
+        cost_inputs = _cost_inputs(state.projector)
         line_offset = buffer_start
         committed = False
         for line in lines:
@@ -219,7 +208,7 @@ class CodexNativeTailer:
             offset=state.offset,
             checkpoint=state.checkpoint,
         )
-        if state.projector.total_usage is not usage_before:
+        if _cost_inputs(state.projector) != cost_inputs:
             state.restored_cost = None
         projection = state.projector.snapshot(steps)
         if state.restored_cost is not None:
@@ -240,6 +229,10 @@ def _cursor_for(trial: Path, state: _TailState) -> LiveTailCursor | None:
         checkpoint_sha256=state.committed_checkpoint,
         event_count=state.committed_event_count,
     )
+
+
+def _cost_inputs(projector: IncrementalCodexProjector) -> tuple[str | None, dict]:
+    return projector.model_name, dict(projector.total_usage or {})
 
 
 def _open_native_log(trial: Path) -> tuple[Path, int, os.stat_result] | None:
@@ -265,11 +258,14 @@ def _open_native_log(trial: Path) -> tuple[Path, int, os.stat_result] | None:
         except FileNotFoundError:
             return None
         roots.append(trial_fd)
+        _prepare_native_directory(trial_fd)
         try:
             agent_fd = _open_at("agent", directory_flags, dir_fd=trial_fd)
             roots.append(agent_fd)
+            _prepare_native_directory(agent_fd)
             sessions_fd = _open_at("sessions", directory_flags, dir_fd=agent_fd)
             roots.append(sessions_fd)
+            _prepare_native_directory(sessions_fd)
         except FileNotFoundError:
             return None
         except OSError as exc:
@@ -286,12 +282,7 @@ def _open_native_log(trial: Path) -> tuple[Path, int, os.stat_result] | None:
                     if entry_count > MAX_NATIVE_ENTRIES:
                         raise TailLimitError("native log entry limit exceeded")
                     if entry.is_symlink():
-                        detail = (
-                            "native log is not a safe regular file"
-                            if entry.name.endswith(".jsonl")
-                            else "native log is not in a safe directory"
-                        )
-                        raise TailLimitError(detail)
+                        continue
                     if entry.is_dir(follow_symlinks=False):
                         if depth >= MAX_NATIVE_DEPTH:
                             raise TailLimitError("native log depth limit exceeded")
@@ -302,6 +293,7 @@ def _open_native_log(trial: Path) -> tuple[Path, int, os.stat_result] | None:
                         except FileNotFoundError:
                             continue
                         try:
+                            _prepare_native_directory(child_fd)
                             walk(child_fd, (*relative, entry.name), depth + 1)
                         finally:
                             os.close(child_fd)
@@ -316,20 +308,21 @@ def _open_native_log(trial: Path) -> tuple[Path, int, os.stat_result] | None:
                         except FileNotFoundError:
                             continue
                         try:
-                            file_stat = _prepare_native_file(descriptor)
                             source = trial.joinpath(
                                 "agent", "sessions", *relative, entry.name
                             )
                             if selected is None or source > selected[0]:
                                 if selected is not None:
                                     os.close(selected[1])
-                                selected = (source, descriptor, file_stat)
+                                selected = (source, descriptor, os.fstat(descriptor))
                                 descriptor = -1
                         finally:
                             if descriptor >= 0:
                                 os.close(descriptor)
 
         walk(sessions_fd, (), 0)
+        if selected is not None:
+            selected = (selected[0], selected[1], _prepare_native_file(selected[1]))
     except TailLimitError:
         if selected is not None:
             os.close(selected[1])
@@ -352,6 +345,19 @@ def _validate_native_stat(file_stat: os.stat_result) -> None:
         or stat.S_IMODE(file_stat.st_mode) & 0o022
     ):
         raise TailLimitError("native log is not a safe regular file")
+
+
+def _prepare_native_directory(descriptor: int) -> None:
+    directory_stat = os.fstat(descriptor)
+    mode = stat.S_IMODE(directory_stat.st_mode)
+    owned_directory = (
+        stat.S_ISDIR(directory_stat.st_mode) and directory_stat.st_uid == os.geteuid()
+    )
+    if owned_directory and mode & 0o020 and not mode & 0o002:
+        os.fchmod(descriptor, mode & ~0o020)
+        directory_stat = os.fstat(descriptor)
+    if not owned_directory or stat.S_IMODE(directory_stat.st_mode) & 0o022:
+        raise TailLimitError("native log is not in a safe directory")
 
 
 def _prepare_native_file(descriptor: int) -> os.stat_result:
@@ -392,8 +398,8 @@ def _open_at(name: str, flags: int, *, dir_fd: int) -> int:
     return os.open(name, flags, dir_fd=dir_fd)
 
 
-def _checkpoint_matches(descriptor: int, state: _TailState) -> bool:
-    return (
+def _checkpoint_matches(descriptor: int, state: _TailState | None) -> bool:
+    return state is not None and (
         not state.checkpoint
         or _read_checkpoint(descriptor, state.offset) == state.checkpoint
     )
@@ -418,11 +424,11 @@ def _restore_tail_state(
     if cursor is None:
         return None
     cursor_source = Path(cursor.source)
+    current_source = source.relative_to(trial)
     checkpoint = cursor.checkpoint_sha256
     if (
         cursor_source.is_absolute()
         or ".." in cursor_source.parts
-        or cursor_source != source.relative_to(trial)
         or cursor.offset < 0
         or cursor.event_count < 0
         or cursor.event_count > MAX_SOURCE_EVENTS
@@ -431,9 +437,10 @@ def _restore_tail_state(
         return None
     if published is not None and published.last_step_id != last_step_id:
         raise TailLimitError("durable native cursor step generation changed")
-    rotated = (cursor.device, cursor.inode) != identity or os.fstat(
-        descriptor
-    ).st_size < cursor.offset
+    rotated = cursor_source != current_source or (
+        (cursor.device, cursor.inode) != identity
+        or os.fstat(descriptor).st_size < cursor.offset
+    )
     if rotated:
         cursor = LiveTailCursor(
             source=cursor.source,
