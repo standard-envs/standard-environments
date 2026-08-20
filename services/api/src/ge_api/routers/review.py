@@ -42,6 +42,7 @@ from ge_api.services.review import (
     decide,
     open_submission,
 )
+from ge_api.services.submission_eligibility import SubmissionEligibilityError
 from ge_core.models.review import ReviewState, SubmissionTargetError
 from ge_core.ports.identity import Capability
 
@@ -94,6 +95,10 @@ async def create_submission(
     except SubmissionTargetError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
+    except SubmissionEligibilityError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=exc.detail()
         ) from exc
     except IllegalTransition as exc:
         raise HTTPException(

@@ -15,6 +15,7 @@ from ge_core.models.diagnostics import (
     HintRung,
     MeasurementStatus,
 )
+from ge_core.models.market import CredentialSource
 from ge_core.models.task import GateError, GateOutcome, GateRung
 
 
@@ -369,7 +370,9 @@ class GateHistory(Base):
     __tablename__ = "gate_history"
     __table_args__ = (
         digest_check("digest"),
-        sa.UniqueConstraint("digest", "checked_at"),
+        sa.UniqueConstraint(
+            "history_id", "task_id", name="uq_gate_history_history_id_task_id"
+        ),
         sa.CheckConstraint(
             "gate_error IS NOT NULL OR gate_error_detail IS NULL",
             name="gate_error_detail_requires_code",
@@ -400,6 +403,7 @@ class GateHistoryRung(Base):
     __tablename__ = "gate_history_rungs"
     __table_args__ = (
         sa.UniqueConstraint("history_id", "rung"),
+        sa.UniqueConstraint("job_id", name="uq_gate_history_rungs_job_id"),
         sa.ForeignKeyConstraint(
             ["job_id"],
             ["job_submissions.job_id"],
@@ -439,6 +443,12 @@ class GateHistoryRung(Base):
         sa.Uuid,
         nullable=False,
         index=True,
+    )
+    job_credential_source: Mapped[CredentialSource | None] = mapped_column(
+        pg_enum(CredentialSource, "credential_source")
+    )
+    trial_credential_source: Mapped[CredentialSource | None] = mapped_column(
+        pg_enum(CredentialSource, "credential_source")
     )
     reward: Mapped[float | None] = mapped_column(sa.Float)
     exceptions: Mapped[int] = mapped_column(sa.Integer, nullable=False)

@@ -499,6 +499,7 @@ class SubmissionRead(ORMModel):
     contributor_id: str
     target: SubmissionTarget
     rfq_id: UUID | None
+    evidence_history_id: UUID | None
     state: ReviewState
     assigned_reviewer_id: str | None
     is_qualifying: bool

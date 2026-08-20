@@ -2780,6 +2780,18 @@
             ],
             "title": "Decided At"
           },
+          "evidence_history_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence History Id"
+          },
           "is_qualifying": {
             "title": "Is Qualifying",
             "type": "boolean"
@@ -2853,6 +2865,7 @@
           "contributor_id",
           "target",
           "rfq_id",
+          "evidence_history_id",
           "state",
           "assigned_reviewer_id",
           "is_qualifying",
@@ -2891,6 +2904,18 @@
               }
             ],
             "title": "Decided At"
+          },
+          "evidence_history_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence History Id"
           },
           "is_qualifying": {
             "title": "Is Qualifying",
@@ -2948,6 +2973,7 @@
           "contributor_id",
           "target",
           "rfq_id",
+          "evidence_history_id",
           "state",
           "assigned_reviewer_id",
           "is_qualifying",

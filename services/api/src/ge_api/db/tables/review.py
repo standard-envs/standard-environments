@@ -51,6 +51,12 @@ class Submission(Base):
             "(target IN ('review_only', 'catalog') AND rfq_id IS NULL)",
             name="target_matches_rfq",
         ),
+        sa.ForeignKeyConstraint(
+            ["evidence_history_id", "task_id"],
+            ["gate_history.history_id", "gate_history.task_id"],
+            name="fk_submissions_evidence_history_task",
+            ondelete="RESTRICT",
+        ),
         sa.Index("ix_submissions_state_submitted_at", "state", "submitted_at"),
     )
 
@@ -74,6 +80,9 @@ class Submission(Base):
         nullable=False,
         default=SubmissionTarget.REVIEW_ONLY,
     )
+    #: Immutable gate evidence this submission stood on. Nullable only for
+    #: rows created before ticket 103; application-created rows always set it.
+    evidence_history_id: Mapped[UUID | None] = mapped_column(sa.Uuid, index=True)
     state: Mapped[ReviewState] = mapped_column(
         pg_enum(ReviewState, "review_state"),
         nullable=False,

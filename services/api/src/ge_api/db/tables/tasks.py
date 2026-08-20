@@ -365,6 +365,12 @@ class ValidityGateResult(Base):
     __tablename__ = "validity_gate_results"
     __table_args__ = (
         digest_check("digest"),
+        sa.ForeignKeyConstraint(
+            ["evidence_history_id", "task_id"],
+            ["gate_history.history_id", "gate_history.task_id"],
+            name="fk_validity_gate_results_evidence_history_task",
+            ondelete="RESTRICT",
+        ),
         sa.CheckConstraint("nop_exceptions >= 0", name="nop_exceptions_non_negative"),
         sa.CheckConstraint(
             "oracle_exceptions >= 0", name="oracle_exceptions_non_negative"
@@ -423,6 +429,9 @@ class ValidityGateResult(Base):
     #: has never run and a gate that failed are different things, and the review
     #: queue needs to tell them apart.
     checked_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    #: The exact immutable history behind the current passing projection.
+    #: NULL for partial/nonpassing gates and legacy rows.
+    evidence_history_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
 
     #: COALESCE, not a bare comparison: `nop_reward` is NULL before the gate has
     #: run, and `NULL = 0.0` is NULL rather than false, so the unwrapped
@@ -551,4 +560,8 @@ class ValidityGateRun(Base):
         nullable=True,
         unique=True,
     )
+    #: Durable receipt for terminal gate bookkeeping. Unlike a passing history,
+    #: this exists for every outcome, so a delayed old failure cannot overwrite
+    #: a newer task verdict.
+    result_recorded_at: Mapped[datetime | None] = mapped_column(Timestamp)
     requested_at: Mapped[datetime] = created_at()

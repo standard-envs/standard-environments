@@ -18,12 +18,27 @@ principle, because there was no single machine to test.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.exc import DBAPIError
 
-from ge_api.db.tables import Review, ReviewComment, Submission, Task
+from ge_api.db.tables import (
+    GateHistory,
+    GateHistoryRung,
+    GateHistoryTrial,
+    Job,
+    JobSubmission,
+    Review,
+    ReviewComment,
+    Submission,
+    Task,
+    Trial,
+    ValidityGateResult,
+    ValidityGateRun,
+)
 from ge_api.services.bundles import archive_dir, ingest_bundle
 from ge_api.services.review import (
     IllegalTransition,
@@ -33,6 +48,7 @@ from ge_api.services.review import (
     transition,
 )
 from ge_api.testing import as_user, write_bundle
+from ge_core.models.market import CredentialSource
 from ge_core.models.review import (
     ALLOWED_TRANSITIONS,
     ReviewDecision,
@@ -40,6 +56,7 @@ from ge_core.models.review import (
     SubmissionTarget,
     SubmissionTargetError,
 )
+from ge_core.models.task import GateOutcome, GateRung
 from ge_core.ports.identity import Capability, Principal, Role
 
 CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
@@ -62,8 +79,172 @@ async def _task(session, storage, tmp_path, name="acme/widget"):
 
 async def _submission(session, storage, tmp_path, pass_gate, name="acme/widget"):
     task = await _task(session, storage, tmp_path, name)
-    await pass_gate(task.task_id)
+    await _passing_history(
+        session,
+        task,
+        nop_trial_source=CredentialSource.UNKNOWN,
+        oracle_trial_source=CredentialSource.UNKNOWN,
+    )
     return await open_submission(session, CONTRIBUTOR, task.task_id)
+
+
+def _eligibility_api():
+    """Import the wished-for public API without breaking unrelated collection."""
+    try:
+        from ge_api.services.submission_eligibility import (
+            SubmissionEligibilityError,
+            evaluate_submission_eligibility,
+        )
+    except ModuleNotFoundError:
+        pytest.fail(
+            "missing public ge_api.services.submission_eligibility API",
+            pytrace=False,
+        )
+    return evaluate_submission_eligibility, SubmissionEligibilityError
+
+
+async def _passing_history(
+    session,
+    task,
+    *,
+    nop_trial_source: CredentialSource,
+    oracle_trial_source: CredentialSource,
+    nop_job_source: CredentialSource | None = None,
+    oracle_job_source: CredentialSource | None = None,
+    nop_snapshot_source: CredentialSource | None = None,
+    checked_at: datetime | None = None,
+) -> GateHistory:
+    """Build one exact, passing two-rung history from real relational evidence."""
+    checked_at = checked_at or datetime.now(UTC)
+    await session.execute(
+        sa.update(ValidityGateResult)
+        .where(ValidityGateResult.task_id == task.task_id)
+        .values(
+            nop_reward=0.0,
+            oracle_reward=1.0,
+            nop_exceptions=0,
+            oracle_exceptions=0,
+            gate_error=None,
+            gate_error_detail=None,
+            canary_present=True,
+            schema_valid=True,
+            quality_check_passed=True,
+            checked_at=checked_at,
+        )
+    )
+    nop_job = JobSubmission(
+        harbor_job_config={},
+        credential_source=nop_job_source or nop_trial_source,
+    )
+    oracle_job = JobSubmission(
+        harbor_job_config={},
+        credential_source=oracle_job_source or oracle_trial_source,
+    )
+    session.add_all([nop_job, oracle_job])
+    await session.flush()
+    session.add_all(
+        [
+            ValidityGateRun(
+                job_id=nop_job.job_id,
+                task_id=task.task_id,
+                digest=task.digest,
+                rung=GateRung.NOP,
+            ),
+            ValidityGateRun(
+                job_id=oracle_job.job_id,
+                task_id=task.task_id,
+                digest=task.digest,
+                rung=GateRung.ORACLE,
+                predecessor_job_id=nop_job.job_id,
+            ),
+            Job(job_id=nop_job.job_id, harbor_payload={}),
+            Job(job_id=oracle_job.job_id, harbor_payload={}),
+        ]
+    )
+    await session.flush()
+
+    nop_trial = Trial(
+        trial_id=uuid4(),
+        job_id=nop_job.job_id,
+        trial_name="eligibility-nop",
+        task_id=task.task_id,
+        task_name=f"{task.org}/{task.name}",
+        task_digest=task.digest,
+        agent_name="nop",
+        credential_source=nop_trial_source,
+        finished_at=checked_at,
+        harbor_payload={},
+    )
+    oracle_trial = Trial(
+        trial_id=uuid4(),
+        job_id=oracle_job.job_id,
+        trial_name="eligibility-oracle",
+        task_id=task.task_id,
+        task_name=f"{task.org}/{task.name}",
+        task_digest=task.digest,
+        agent_name="oracle",
+        credential_source=oracle_trial_source,
+        finished_at=checked_at,
+        harbor_payload={},
+    )
+    history = GateHistory(
+        digest=task.digest,
+        task_id=task.task_id,
+        checked_at=checked_at,
+        outcome=GateOutcome.PASSING,
+        canary_present=True,
+        schema_valid=True,
+        quality_check_passed=True,
+        n_rungs=2,
+    )
+    session.add_all([nop_trial, oracle_trial, history])
+    await session.flush()
+
+    nop_rung = GateHistoryRung(
+        history_id=history.history_id,
+        rung=GateRung.NOP,
+        job_id=nop_job.job_id,
+        job_credential_source=(
+            nop_snapshot_source or nop_job_source or nop_trial_source
+        ),
+        trial_credential_source=nop_trial_source,
+        reward=0.0,
+        exceptions=0,
+        n_trials=1,
+    )
+    oracle_rung = GateHistoryRung(
+        history_id=history.history_id,
+        rung=GateRung.ORACLE,
+        job_id=oracle_job.job_id,
+        job_credential_source=oracle_job_source or oracle_trial_source,
+        trial_credential_source=oracle_trial_source,
+        reward=1.0,
+        exceptions=0,
+        n_trials=1,
+    )
+    session.add_all([nop_rung, oracle_rung])
+    await session.flush()
+    session.add_all(
+        [
+            GateHistoryTrial(
+                history_rung_id=nop_rung.history_rung_id,
+                trial_id=nop_trial.trial_id,
+            ),
+            GateHistoryTrial(
+                history_rung_id=oracle_rung.history_rung_id,
+                trial_id=oracle_trial.trial_id,
+            ),
+        ]
+    )
+    await session.flush()
+    await session.execute(
+        sa.update(ValidityGateResult)
+        .where(ValidityGateResult.task_id == task.task_id)
+        .values(evidence_history_id=history.history_id)
+    )
+    await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
+    await session.execute(sa.text("SET CONSTRAINTS ALL DEFERRED"))
+    return history
 
 
 # --------------------------------------------------------------------------
@@ -194,7 +375,12 @@ async def test_submission_defaults_to_review_only(
     session, users, bundle_storage, tmp_path, pass_gate
 ) -> None:
     task = await _task(session, bundle_storage, tmp_path)
-    await pass_gate(task.task_id)
+    await _passing_history(
+        session,
+        task,
+        nop_trial_source=CredentialSource.UNKNOWN,
+        oracle_trial_source=CredentialSource.UNKNOWN,
+    )
 
     submission = await open_submission(session, CONTRIBUTOR, task.task_id)
 
@@ -208,7 +394,12 @@ async def test_submission_persists_declared_catalog_target(
     session, users, bundle_storage, tmp_path, pass_gate
 ) -> None:
     task = await _task(session, bundle_storage, tmp_path)
-    await pass_gate(task.task_id)
+    await _passing_history(
+        session,
+        task,
+        nop_trial_source=CredentialSource.PLATFORM,
+        oracle_trial_source=CredentialSource.PLATFORM,
+    )
 
     submission = await open_submission(
         session, CONTRIBUTOR, task.task_id, target=SubmissionTarget.CATALOG
@@ -246,6 +437,176 @@ def test_submission_table_enforces_target_and_protects_rfq_history() -> None:
     assert "ck_submissions_target_matches_rfq" in constraints
     rfq_fk = next(iter(Submission.__table__.c.rfq_id.foreign_keys))
     assert rfq_fk.ondelete == "RESTRICT"
+
+
+@pytest.mark.parametrize(
+    "source", [CredentialSource.BYO_OAUTH, CredentialSource.UNKNOWN]
+)
+async def test_review_only_accepts_exact_nonplatform_gate_evidence(
+    session, users, bundle_storage, tmp_path, source
+) -> None:
+    task = await _task(session, bundle_storage, tmp_path)
+    history = await _passing_history(
+        session,
+        task,
+        nop_trial_source=source,
+        oracle_trial_source=source,
+    )
+    evaluate, _ = _eligibility_api()
+
+    result = await evaluate(session, task.task_id, SubmissionTarget.REVIEW_ONLY)
+
+    assert result.target is SubmissionTarget.REVIEW_ONLY
+    assert result.evidence_history_id == history.history_id
+
+
+@pytest.mark.parametrize("target", [SubmissionTarget.RFQ, SubmissionTarget.CATALOG])
+async def test_delivery_targets_require_and_accept_exact_platform_evidence(
+    session, users, bundle_storage, tmp_path, target
+) -> None:
+    task = await _task(session, bundle_storage, tmp_path)
+    history = await _passing_history(
+        session,
+        task,
+        nop_trial_source=CredentialSource.PLATFORM,
+        oracle_trial_source=CredentialSource.PLATFORM,
+    )
+    evaluate, _ = _eligibility_api()
+
+    result = await evaluate(session, task.task_id, target)
+
+    assert result.target is target
+    assert result.evidence_history_id == history.history_id
+
+
+async def test_submission_eligibility_fails_closed_without_exact_history(
+    session, users, bundle_storage, tmp_path, pass_gate
+) -> None:
+    task = await _task(session, bundle_storage, tmp_path)
+    await pass_gate(task.task_id)
+    evaluate, eligibility_error = _eligibility_api()
+
+    with pytest.raises(eligibility_error) as caught:
+        await evaluate(session, task.task_id, SubmissionTarget.REVIEW_ONLY)
+
+    assert caught.value.code == "submission_evidence_incomplete"
+
+
+async def test_submission_eligibility_rejects_job_trial_source_mismatch(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    task = await _task(session, bundle_storage, tmp_path)
+    await _passing_history(
+        session,
+        task,
+        nop_trial_source=CredentialSource.BYO_OAUTH,
+        oracle_trial_source=CredentialSource.PLATFORM,
+        nop_job_source=CredentialSource.PLATFORM,
+    )
+    evaluate, eligibility_error = _eligibility_api()
+
+    with pytest.raises(eligibility_error) as caught:
+        await evaluate(session, task.task_id, SubmissionTarget.CATALOG)
+
+    assert caught.value.code == "submission_evidence_mismatch"
+    assert caught.value.rung is GateRung.NOP
+
+
+async def test_delivery_target_rejects_matching_byo_evidence(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    task = await _task(session, bundle_storage, tmp_path)
+    await _passing_history(
+        session,
+        task,
+        nop_trial_source=CredentialSource.BYO_API_KEY,
+        oracle_trial_source=CredentialSource.BYO_API_KEY,
+    )
+    evaluate, eligibility_error = _eligibility_api()
+
+    with pytest.raises(eligibility_error) as caught:
+        await evaluate(session, task.task_id, SubmissionTarget.RFQ)
+
+    assert caught.value.code == "submission_evidence_not_platform"
+    assert caught.value.rung is GateRung.NOP
+    assert CredentialSource.BYO_API_KEY.value in str(caught.value)
+
+
+async def test_delivery_eligibility_uses_frozen_not_mutated_live_provenance(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    task = await _task(session, bundle_storage, tmp_path)
+    history = await _passing_history(
+        session,
+        task,
+        nop_trial_source=CredentialSource.BYO_OAUTH,
+        oracle_trial_source=CredentialSource.BYO_OAUTH,
+    )
+    job_ids = sa.select(GateHistoryRung.job_id).where(
+        GateHistoryRung.history_id == history.history_id
+    )
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id.in_(job_ids))
+        .values(credential_source=CredentialSource.PLATFORM)
+    )
+    await session.execute(
+        sa.update(Trial)
+        .where(Trial.task_id == task.task_id)
+        .values(credential_source=CredentialSource.PLATFORM)
+    )
+    await session.flush()
+    evaluate, eligibility_error = _eligibility_api()
+
+    with pytest.raises(eligibility_error) as caught:
+        await evaluate(session, task.task_id, SubmissionTarget.CATALOG)
+
+    assert caught.value.code == "submission_evidence_not_platform"
+    assert caught.value.observed_trial_source is CredentialSource.BYO_OAUTH
+    assert caught.value.observed_job_source is CredentialSource.BYO_OAUTH
+
+
+async def test_gate_history_refuses_forged_provenance_snapshot(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    task = await _task(session, bundle_storage, tmp_path)
+    savepoint = await session.begin_nested()
+
+    with pytest.raises(DBAPIError, match="credential provenance mismatch"):
+        await _passing_history(
+            session,
+            task,
+            nop_trial_source=CredentialSource.BYO_OAUTH,
+            oracle_trial_source=CredentialSource.BYO_OAUTH,
+            nop_snapshot_source=CredentialSource.PLATFORM,
+        )
+
+    await savepoint.rollback()
+
+
+async def test_open_submission_snapshots_evidence_without_later_retargeting(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    task = await _task(session, bundle_storage, tmp_path)
+    first = await _passing_history(
+        session,
+        task,
+        nop_trial_source=CredentialSource.UNKNOWN,
+        oracle_trial_source=CredentialSource.UNKNOWN,
+    )
+
+    submission = await open_submission(session, CONTRIBUTOR, task.task_id)
+    assert submission.evidence_history_id == first.history_id
+
+    await _passing_history(
+        session,
+        task,
+        nop_trial_source=CredentialSource.PLATFORM,
+        oracle_trial_source=CredentialSource.PLATFORM,
+        checked_at=first.checked_at + timedelta(seconds=1),
+    )
+    await session.refresh(submission)
+    assert submission.evidence_history_id == first.history_id
 
 
 # --------------------------------------------------------------------------
@@ -338,6 +699,32 @@ async def test_request_changes_routes_back_to_draft(
 # --------------------------------------------------------------------------
 
 
+async def test_http_returns_structured_eligibility_conflict(
+    client, session, users, bundle_storage, tmp_path
+) -> None:
+    task = await _task(session, bundle_storage, tmp_path)
+    await _passing_history(
+        session,
+        task,
+        nop_trial_source=CredentialSource.BYO_OAUTH,
+        oracle_trial_source=CredentialSource.BYO_OAUTH,
+    )
+
+    response = await client.post(
+        "/review/submissions",
+        json={"task_id": str(task.task_id), "target": "catalog"},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    detail = response.json()["detail"]
+    assert detail["code"] == "submission_evidence_not_platform"
+    assert detail["target"] == "catalog"
+    assert detail["rung"] == "nop"
+    assert detail["observed_trial_source"] == "byo_oauth"
+    assert detail["observed_job_source"] == "byo_oauth"
+
+
 @pytest.mark.parametrize(
     ("target", "rfq_id", "message"),
     [
@@ -379,7 +766,13 @@ async def test_illegal_transition_over_http_is_a_409_with_alternatives(
         headers=as_user("dev-contributor"),
     )
     task_id = created.json()["task"]["task_id"]
-    await pass_gate(task_id)
+    task = await session.get(Task, task_id)
+    await _passing_history(
+        session,
+        task,
+        nop_trial_source=CredentialSource.UNKNOWN,
+        oracle_trial_source=CredentialSource.UNKNOWN,
+    )
 
     submitted = await client.post(
         "/review/submissions",
