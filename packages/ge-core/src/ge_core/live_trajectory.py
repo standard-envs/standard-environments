@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 LIVE_DIR = ".ge-live"
 _TRIAL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,254}")
@@ -68,10 +68,13 @@ class LiveStepBatch(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    stream_ref: str | None = None
     cursor: LiveTailCursor
     steps: list[dict[str, Any]]
     last_step_id: int
     model_name: str | None = None
+    agent_version: str | None = None
+    agent_extra: dict[str, str] = Field(default_factory=dict)
     estimated_cost_usd: float | None = None
     total_tokens: int | None = None
 
@@ -165,6 +168,10 @@ def append_step(trial_dir: Path, step: dict[str, Any]) -> None:
 
 def append_step_batch(trial_dir: Path, batch: LiveStepBatch) -> None:
     """Durably append steps and the offset that produced them as one record."""
+    if batch.stream_ref is not None:
+        _, stream_trial = parse_stream_ref(batch.stream_ref)
+        if stream_trial != trial_dir.name:
+            raise ValueError("live batch identity does not match trial directory")
     if any(
         len(json.dumps(step, ensure_ascii=False, separators=(",", ":")).encode())
         > _MAX_STEP_BYTES

@@ -433,7 +433,7 @@ def _restore_tail_state(
         or not re.fullmatch(r"sha256:[0-9a-f]{64}", checkpoint)
     ):
         raise TailLimitError("durable native cursor is invalid")
-    if published is not None and published.last_step_id != last_step_id:
+    if published.last_step_id != last_step_id:
         raise TailLimitError("durable native cursor step generation changed")
     rotated = cursor_source != current_source or (
         (cursor.device, cursor.inode) != identity
@@ -453,10 +453,11 @@ def _restore_tail_state(
         next_step_id=last_step_id + 1,
         estimate_cost=estimate_cost,
     )
-    if published is not None:
-        projector.model_name = published.model_name
-        if published.total_tokens is not None:
-            projector.total_usage = {"total_tokens": published.total_tokens}
+    projector.model_name = published.model_name
+    projector.agent_version = published.agent_version or "unknown"
+    projector.agent_extra = dict(published.agent_extra)
+    if published.total_tokens is not None:
+        projector.total_usage = {"total_tokens": published.total_tokens}
     state = _TailState(
         source=source,
         identity=identity,
@@ -467,7 +468,7 @@ def _restore_tail_state(
         committed_offset=cursor.offset,
         committed_event_count=cursor.event_count,
         committed_checkpoint=checkpoint,
-        restored_cost=(published.estimated_cost_usd if published is not None else None),
+        restored_cost=published.estimated_cost_usd,
         projector=projector,
     )
     if not _checkpoint_matches(descriptor, state):
