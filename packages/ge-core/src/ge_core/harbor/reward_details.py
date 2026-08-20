@@ -1,0 +1,199 @@
+"""Parse RewardKit's normalized per-criterion evidence.
+
+Pinned ``harbor-rewardkit==0.1.7`` writes a mapping from reward dimension to
+either one detail object or a list of component detail objects.  Criterion ids
+are durable identities: this module never normalizes or redacts them because
+``gt_grades`` joins on the exact upstream value.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from ge_core.models.trial import RewardStatus
+from ge_core.scrubber import scrub as shape_scrub
+
+MAX_TEXT_BYTES = 8_192
+
+
+class InvalidRewardDetails(ValueError):
+    """Reward details cannot be persisted without changing their meaning."""
+
+
+@dataclass(frozen=True, slots=True)
+class CriterionResult:
+    dimension: str
+    criterion_id: str
+    criterion_name: str | None
+    score: float | None
+    weight: float | None
+    passed: bool | None
+    raw: str | None
+    reasoning: str | None
+    description: str | None
+    status: RewardStatus
+    error: str | None
+    attempts: int | None
+    kind: str | None
+    judge_agent: str | None
+    judge_model: str | None
+
+
+def _number(value: object, *, field: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise InvalidRewardDetails(f"criterion {field} must be numeric")
+    number = float(value)
+    if not math.isfinite(number):
+        raise InvalidRewardDetails(f"criterion {field} must be finite")
+    return number
+
+
+def _bounded(value: object, scrub: Callable[[str], str]) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        text = value
+    else:
+        text = json.dumps(value, sort_keys=True, separators=(",", ":"))
+    safe = scrub(text)
+    encoded = safe.encode("utf-8")
+    if len(encoded) <= MAX_TEXT_BYTES:
+        return safe
+    return encoded[:MAX_TEXT_BYTES].decode("utf-8", errors="ignore")
+
+
+def _optional_string(value: object) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def _detail_items(value: object) -> list[Mapping[str, Any]]:
+    if isinstance(value, Mapping):
+        return [value]
+    if isinstance(value, list):
+        if not all(isinstance(item, Mapping) for item in value):
+            raise InvalidRewardDetails("reward component details must be objects")
+        return value
+    return []
+
+
+def parse_reward_details(
+    document: object,
+    *,
+    scrub: Callable[[str], str] = shape_scrub,
+) -> list[CriterionResult]:
+    """Return one normalized row per criterion in a RewardKit document."""
+    if not isinstance(document, Mapping):
+        raise InvalidRewardDetails("reward-details must be an object")
+
+    rows: list[CriterionResult] = []
+    identities: set[tuple[str, str]] = set()
+    for raw_dimension, raw_detail in document.items():
+        if not isinstance(raw_dimension, str) or not raw_dimension:
+            raise InvalidRewardDetails("reward dimension must be a non-empty string")
+        dimension = scrub(raw_dimension)
+        if dimension != raw_dimension:
+            raise InvalidRewardDetails(
+                "reward dimension contains credential material; "
+                "refusing identity rewrite"
+            )
+
+        for detail in _detail_items(raw_detail):
+            criteria = detail.get("criteria")
+            if criteria is None:
+                continue
+            if not isinstance(criteria, list):
+                raise InvalidRewardDetails("reward criteria must be an array")
+            kind = _bounded(_optional_string(detail.get("kind")), scrub)
+            judge = detail.get("judge")
+            if not isinstance(judge, Mapping):
+                judge = {}
+            judge_agent = _bounded(_optional_string(judge.get("agent")), scrub)
+            judge_model = _bounded(_optional_string(judge.get("model")), scrub)
+            detail_attempts = detail.get("attempts")
+            if detail_attempts is not None and (
+                isinstance(detail_attempts, bool)
+                or not isinstance(detail_attempts, int)
+                or detail_attempts < 0
+            ):
+                raise InvalidRewardDetails(
+                    "reward detail attempts must be a non-negative integer"
+                )
+
+            for criterion in criteria:
+                if not isinstance(criterion, Mapping):
+                    raise InvalidRewardDetails("reward criterion must be an object")
+                criterion_id = criterion.get("id")
+                # RewardKit permits Score.id=None. Such a score has no durable
+                # identity and therefore cannot participate in calibration.
+                if criterion_id is None:
+                    continue
+                if not isinstance(criterion_id, str) or not criterion_id:
+                    raise InvalidRewardDetails(
+                        "criterion id must be a non-empty string"
+                    )
+                if scrub(criterion_id) != criterion_id:
+                    raise InvalidRewardDetails(
+                        "criterion id contains credential material; "
+                        "refusing identity rewrite"
+                    )
+                identity = (dimension, criterion_id)
+                if identity in identities:
+                    raise InvalidRewardDetails(
+                        "duplicate criterion id within one reward dimension"
+                    )
+                identities.add(identity)
+
+                error = _bounded(criterion.get("error"), scrub)
+                if error is not None and not error.strip():
+                    error = None
+                weight_value = criterion.get("weight")
+                weight = (
+                    _number(weight_value, field="weight")
+                    if weight_value is not None
+                    else None
+                )
+                if weight is not None and weight < 0:
+                    raise InvalidRewardDetails("criterion weight must be non-negative")
+
+                if error:
+                    status = RewardStatus.ERRORED
+                    score = None
+                    passed = None
+                    attempts = detail_attempts if detail_attempts is not None else 1
+                else:
+                    status = RewardStatus.SCORED
+                    score = _number(criterion.get("value"), field="value")
+                    passed = score > 0.0
+                    attempts = detail_attempts
+
+                rows.append(
+                    CriterionResult(
+                        dimension=dimension,
+                        criterion_id=criterion_id,
+                        criterion_name=_bounded(criterion.get("name"), scrub),
+                        score=score,
+                        weight=weight,
+                        passed=passed,
+                        raw=_bounded(criterion.get("raw"), scrub),
+                        reasoning=_bounded(criterion.get("reasoning"), scrub),
+                        description=_bounded(criterion.get("description"), scrub),
+                        status=status,
+                        error=error,
+                        attempts=attempts,
+                        kind=kind,
+                        judge_agent=judge_agent,
+                        judge_model=judge_model,
+                    )
+                )
+    return rows
+
+
+__all__ = [
+    "CriterionResult",
+    "InvalidRewardDetails",
+    "parse_reward_details",
+]
