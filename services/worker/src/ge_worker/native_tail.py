@@ -312,9 +312,10 @@ def _open_native_log(trial: Path) -> tuple[Path, int, os.stat_result] | None:
                                 "agent", "sessions", *relative, entry.name
                             )
                             if selected is None or source > selected[0]:
+                                file_stat = os.fstat(descriptor)
                                 if selected is not None:
                                     os.close(selected[1])
-                                selected = (source, descriptor, os.fstat(descriptor))
+                                selected = (source, descriptor, file_stat)
                                 descriptor = -1
                         finally:
                             if descriptor >= 0:
@@ -349,14 +350,11 @@ def _validate_native_stat(file_stat: os.stat_result) -> None:
 
 def _prepare_native_directory(descriptor: int) -> None:
     directory_stat = os.fstat(descriptor)
-    mode = stat.S_IMODE(directory_stat.st_mode)
-    owned_directory = (
-        stat.S_ISDIR(directory_stat.st_mode) and directory_stat.st_uid == os.geteuid()
-    )
-    if owned_directory and mode & 0o020 and not mode & 0o002:
-        os.fchmod(descriptor, mode & ~0o020)
-        directory_stat = os.fstat(descriptor)
-    if not owned_directory or stat.S_IMODE(directory_stat.st_mode) & 0o022:
+    if (
+        not stat.S_ISDIR(directory_stat.st_mode)
+        or directory_stat.st_uid != os.geteuid()
+        or stat.S_IMODE(directory_stat.st_mode) & 0o002
+    ):
         raise TailLimitError("native log is not in a safe directory")
 
 
@@ -434,7 +432,7 @@ def _restore_tail_state(
         or cursor.event_count > MAX_SOURCE_EVENTS
         or not re.fullmatch(r"sha256:[0-9a-f]{64}", checkpoint)
     ):
-        return None
+        raise TailLimitError("durable native cursor is invalid")
     if published is not None and published.last_step_id != last_step_id:
         raise TailLimitError("durable native cursor step generation changed")
     rotated = cursor_source != current_source or (
@@ -472,7 +470,9 @@ def _restore_tail_state(
         restored_cost=(published.estimated_cost_usd if published is not None else None),
         projector=projector,
     )
-    return state if _checkpoint_matches(descriptor, state) else None
+    if not _checkpoint_matches(descriptor, state):
+        raise TailLimitError("durable native cursor fence changed")
+    return state
 
 
 def _read_checkpoint(descriptor: int, offset: int) -> str:

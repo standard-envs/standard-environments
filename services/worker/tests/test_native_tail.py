@@ -7,7 +7,12 @@ from pathlib import Path
 import pytest
 
 import ge_worker.native_tail as native_tail_module
-from ge_core.live_trajectory import LiveStepBatch, append_step_batch
+from ge_core.live_trajectory import (
+    LiveStepBatch,
+    LiveTailCursor,
+    append_step_batch,
+    write_tail_cursor,
+)
 from ge_worker.native_tail import CodexNativeTailer, TailLimitError
 
 
@@ -273,6 +278,28 @@ def test_restart_without_matching_durable_cursor_never_replays(tmp_path: Path) -
         CodexNativeTailer().tail(trial, last_step_id=1)
 
 
+def test_invalid_durable_cursor_fails_closed_even_at_generation_zero(
+    tmp_path: Path,
+) -> None:
+    trial, native = _native_trial(tmp_path)
+    native.write_text(_message("user", "must not replay") + "\n")
+    native_stat = native.stat()
+    write_tail_cursor(
+        trial,
+        LiveTailCursor(
+            source=str(native.relative_to(trial)),
+            device=native_stat.st_dev,
+            inode=native_stat.st_ino,
+            offset=native_stat.st_size,
+            checkpoint_sha256=f"sha256:{'0' * 64}",
+            event_count=1,
+        ),
+    )
+
+    with pytest.raises(TailLimitError, match="durable native cursor"):
+        CodexNativeTailer().tail(trial, last_step_id=0)
+
+
 def test_rotation_resets_source_state_without_reusing_step_ids(tmp_path: Path) -> None:
     trial, native = _native_trial(tmp_path)
     native.write_text(_message("user", "before") + "\n")
@@ -392,8 +419,7 @@ def test_owner_file_from_group_writable_umask_is_tightened(tmp_path: Path) -> No
     assert result.projection.steps[0]["message"] == "safe"
     assert native.stat().st_mode & 0o022 == 0
     assert all(
-        path.stat().st_mode & 0o022 == 0
-        for path in (trial, trial / "agent", native.parent)
+        path.stat().st_mode & 0o020 for path in (trial, trial / "agent", native.parent)
     )
 
 
@@ -522,6 +548,44 @@ def test_disappearing_candidate_does_not_sink_a_stable_log(
     result = CodexNativeTailer().tail(trial, last_step_id=0)
 
     assert result.projection.steps[0]["message"] == "stable"
+
+
+def test_candidate_is_inspected_before_previous_selection_is_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trial, older = _native_trial(tmp_path)
+    older.write_text(_message("user", "older") + "\n")
+    newer = older.parent / "zz.jsonl"
+    newer.write_text(_message("user", "newer") + "\n")
+    original_open = native_tail_module._open_at
+    original_fstat = os.fstat
+    original_close = os.close
+    names: dict[int, str] = {}
+    events: list[str] = []
+
+    def track_open(name: str, flags: int, *, dir_fd: int) -> int:
+        descriptor = original_open(name, flags, dir_fd=dir_fd)
+        names[descriptor] = name
+        return descriptor
+
+    def fail_new_fstat(descriptor: int):
+        if names.get(descriptor) == newer.name:
+            events.append("fstat:newer")
+            raise OSError("simulated inspection failure")
+        return original_fstat(descriptor)
+
+    def track_close(descriptor: int) -> None:
+        if names.get(descriptor) == older.name:
+            events.append("close:older")
+        original_close(descriptor)
+
+    monkeypatch.setattr(native_tail_module, "_open_at", track_open)
+    monkeypatch.setattr(os, "fstat", fail_new_fstat)
+    monkeypatch.setattr(os, "close", track_close)
+
+    with pytest.raises(TailLimitError, match="read safely"):
+        CodexNativeTailer().tail(trial, last_step_id=0)
+    assert events.index("fstat:newer") < events.index("close:older")
 
 
 def test_native_rewrite_during_pread_is_refused(
