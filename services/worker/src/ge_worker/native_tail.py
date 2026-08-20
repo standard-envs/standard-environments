@@ -23,9 +23,8 @@ from ge_core.live_trajectory import (
 )
 
 MAX_SOURCE_BYTES, MAX_READ_BYTES_PER_POLL = 64 * 1024 * 1024, 1024 * 1024
-MAX_LINE_BYTES, MAX_SOURCE_EVENTS = 256 * 1024, 100_000
-MAX_EVENTS_PER_POLL, MAX_NATIVE_FILES = 10_000, 256
-MAX_NATIVE_DIRECTORIES, MAX_NATIVE_ENTRIES = 1_024, 4_096
+MAX_LINE_BYTES, MAX_SOURCE_EVENTS, MAX_EVENTS_PER_POLL = 256 * 1024, 100_000, 10_000
+MAX_NATIVE_FILES, MAX_NATIVE_DIRECTORIES, MAX_NATIVE_ENTRIES = 256, 1_024, 4_096
 MAX_NATIVE_DEPTH, MAX_ACTIVE_TAILS = 16, 256
 _CHECKPOINT_BYTES = 64
 
@@ -418,9 +417,11 @@ def _restore_tail_state(
     estimate_cost: CostEstimator | None,
 ) -> _TailState | None:
     published = read_latest_step_batch(trial)
-    cursor = published.cursor if published is not None else read_tail_cursor(trial)
-    if cursor is None:
+    if published is None and read_tail_cursor(trial) is not None:
+        raise TailLimitError("generationless native cursor cannot be resumed")
+    if published is None:
         return None
+    cursor = published.cursor
     cursor_source = Path(cursor.source)
     current_source = source.relative_to(trial)
     checkpoint = cursor.checkpoint_sha256

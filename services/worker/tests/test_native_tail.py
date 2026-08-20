@@ -184,7 +184,7 @@ def test_restart_refuses_a_cursor_with_a_different_step_generation(
         ),
     )
 
-    with pytest.raises(TailLimitError, match="durable native cursor"):
+    with pytest.raises(TailLimitError, match="native cursor"):
         CodexNativeTailer().tail(trial, last_step_id=last_step_id)
 
 
@@ -296,7 +296,20 @@ def test_invalid_durable_cursor_fails_closed_even_at_generation_zero(
         ),
     )
 
-    with pytest.raises(TailLimitError, match="durable native cursor"):
+    with pytest.raises(TailLimitError, match="native cursor"):
+        CodexNativeTailer().tail(trial, last_step_id=0)
+
+
+def test_generationless_standalone_cursor_is_never_resume_authority(
+    tmp_path: Path,
+) -> None:
+    trial, native = _native_trial(tmp_path)
+    native.write_text(_message("user", "must not replay") + "\n")
+    cursor = CodexNativeTailer().tail(trial, last_step_id=0).cursor
+    assert cursor is not None
+    write_tail_cursor(trial, cursor)
+
+    with pytest.raises(TailLimitError, match="generationless"):
         CodexNativeTailer().tail(trial, last_step_id=0)
 
 
