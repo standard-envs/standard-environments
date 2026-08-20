@@ -44,7 +44,7 @@ from ge_api.db.tables import (
     TrialReward,
 )
 from ge_core.models.catalog import ComponentKind, McpTransport, SecurityReviewState
-from ge_core.models.market import LedgerEntryKind, LicenseKind
+from ge_core.models.market import CredentialSource, LedgerEntryKind, LicenseKind
 from ge_core.ports.identity import Role
 
 
@@ -76,6 +76,7 @@ async def test_errored_reward_requires_nonblank_error_in_database(session) -> No
         trial_name="blank-error-probe",
         task_name="acme/probe",
         agent_name="nop",
+        credential_source=CredentialSource.UNKNOWN,
         harbor_payload={},
     )
     session.add(trial)
@@ -593,6 +594,7 @@ async def trial(session, users, task):
         task_name="acme/widget",
         agent_name="claude-code",
         submitted_by="dev-contributor",
+        credential_source=CredentialSource.UNKNOWN,
         harbor_payload={},
     )
     session.add(trial)

@@ -12,6 +12,7 @@ import pytest
 
 from ge_core.adapters.noop_meter import NoopCostMeter
 from ge_core.config import MeterSettings
+from ge_core.models.market import CredentialSource
 from ge_core.ports.meter import CostRecord, SpendCeiling, SpendRefused
 
 
@@ -129,6 +130,12 @@ def test_cost_record_uses_harbor_field_names() -> None:
         "n_output_tokens",
         "cost_usd",
     } <= fields
+
+
+def test_cost_record_carries_safe_credential_provenance() -> None:
+    assert CostRecord(trial_id=uuid4()).credential_source is CredentialSource.UNKNOWN
+    record = CostRecord(trial_id=uuid4(), credential_source=CredentialSource.BYO_OAUTH)
+    assert record.credential_source is CredentialSource.BYO_OAUTH
 
 
 def test_spend_refused_carries_the_decision() -> None:

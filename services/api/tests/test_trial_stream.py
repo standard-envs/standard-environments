@@ -21,6 +21,7 @@ from ge_core.live_trajectory import (
     write_authoritative,
     write_meta,
 )
+from ge_core.models.market import CredentialSource
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 
@@ -187,6 +188,7 @@ async def test_completed_trial_uuid_resolves_the_same_authoritative_stream(
             task_name=stream_task.qualified_name,
             agent_name="codex",
             submitted_by="dev-contributor",
+            credential_source=CredentialSource.UNKNOWN,
             harbor_payload={},
         )
     )
@@ -217,6 +219,7 @@ async def test_trial_uuid_must_match_the_worker_sealed_uuid(
                 task_name=stream_task.qualified_name,
                 agent_name="codex",
                 submitted_by="dev-contributor",
+                credential_source=CredentialSource.UNKNOWN,
                 harbor_payload={},
             )
         )

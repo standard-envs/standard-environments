@@ -45,7 +45,7 @@ from ge_core.models.credential import (
     CredentialProvider,
 )
 from ge_core.models.market import CredentialSource
-from ge_core.models.review import ReviewDecision, ReviewState
+from ge_core.models.review import ReviewDecision, ReviewState, SubmissionTarget
 from ge_core.models.task import (
     GateError,
     GateOutcome,
@@ -463,6 +463,7 @@ class TrialRead(ORMModel):
     agent_version: str | None
     model_name: str | None
     model_provider: str | None
+    credential_source: CredentialSource
     verifier_environment_mode: str | None
     exception_type: str | None
     started_at: datetime | None
@@ -496,6 +497,7 @@ class SubmissionRead(ORMModel):
     submission_id: UUID
     task_id: UUID
     contributor_id: str
+    target: SubmissionTarget
     rfq_id: UUID | None
     state: ReviewState
     assigned_reviewer_id: str | None
@@ -541,6 +543,7 @@ class SubmissionDetail(SubmissionRead):
 
 class SubmissionCreate(BaseModel):
     task_id: UUID
+    target: SubmissionTarget = SubmissionTarget.REVIEW_ONLY
     rfq_id: UUID | None = None
 
 

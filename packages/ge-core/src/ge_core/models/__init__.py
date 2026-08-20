@@ -53,7 +53,10 @@ from ge_core.models.review import (
     ReviewDecision,
     ReviewState,
     Submission,
+    SubmissionTarget,
+    SubmissionTargetError,
     can_transition,
+    validate_submission_target,
 )
 from ge_core.models.task import (
     GateError,
@@ -117,6 +120,8 @@ __all__ = [
     "Role",
     "SecurityReviewState",
     "Submission",
+    "SubmissionTarget",
+    "SubmissionTargetError",
     "TaskRecord",
     "TrialRecord",
     "TrialReward",
@@ -127,4 +132,5 @@ __all__ = [
     "can_transition",
     "gate_outcome",
     "gate_passed",
+    "validate_submission_target",
 ]

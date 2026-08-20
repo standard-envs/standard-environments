@@ -41,7 +41,9 @@ from ge_core.models.review import (
     ALLOWED_TRANSITIONS,
     ReviewDecision,
     ReviewState,
+    SubmissionTarget,
     can_transition,
+    validate_submission_target,
 )
 from ge_core.ports.identity import Capability, Principal
 
@@ -109,6 +111,7 @@ async def open_submission(
     principal: Principal,
     task_id: UUID,
     *,
+    target: SubmissionTarget = SubmissionTarget.REVIEW_ONLY,
     rfq_id: UUID | None = None,
 ) -> Submission:
     """Submit a task version for review.
@@ -124,6 +127,8 @@ async def open_submission(
     equivalent of, and it is the reason reviewers are not the ones discovering
     that a task measures nothing.
     """
+    validate_submission_target(target, rfq_id)
+
     task = await session.get(Task, task_id)
     if task is None:
         raise LookupError(f"no task {task_id}")
@@ -163,6 +168,7 @@ async def open_submission(
     submission = Submission(
         task_id=task_id,
         contributor_id=task.contributor_id,
+        target=target,
         rfq_id=rfq_id,
         state=ReviewState.SUBMITTED,
         is_qualifying=is_qualifying,

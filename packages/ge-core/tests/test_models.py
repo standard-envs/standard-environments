@@ -17,11 +17,14 @@ from ge_core.models import (
     LedgerEntry,
     LedgerEntryKind,
     ReviewState,
+    Submission,
+    SubmissionTarget,
     TaskRecord,
     TrialRecord,
     ValidityGateResult,
     can_transition,
 )
+from ge_core.models.market import CredentialSource
 
 
 def _task(**overrides) -> TaskRecord:
@@ -113,6 +116,39 @@ def test_every_state_has_a_transition_entry() -> None:
         assert can_transition(state, state) is False
 
 
+def _submission_model(**overrides) -> Submission:
+    values = {
+        "submission_id": uuid4(),
+        "task_id": uuid4(),
+        "contributor_id": "u1",
+    }
+    return Submission(**(values | overrides))
+
+
+def test_submission_target_defaults_to_review_only() -> None:
+    assert _submission_model().target is SubmissionTarget.REVIEW_ONLY
+
+
+@pytest.mark.parametrize(
+    ("target", "rfq_id"),
+    [
+        (SubmissionTarget.RFQ, None),
+        (SubmissionTarget.REVIEW_ONLY, uuid4()),
+        (SubmissionTarget.CATALOG, uuid4()),
+    ],
+)
+def test_submission_target_and_rfq_id_must_agree(target, rfq_id) -> None:
+    with pytest.raises(ValidationError, match="rfq_id"):
+        _submission_model(target=target, rfq_id=rfq_id)
+
+
+def test_rfq_submission_declares_its_target() -> None:
+    rfq_id = uuid4()
+    submission = _submission_model(target=SubmissionTarget.RFQ, rfq_id=rfq_id)
+    assert submission.target is SubmissionTarget.RFQ
+    assert submission.rfq_id == rfq_id
+
+
 # -- category A: Harbor's records ----------------------------------------
 
 
@@ -132,6 +168,7 @@ def test_trial_keeps_harbors_payload_whole() -> None:
     )
 
     assert trial.harbor_payload["some_field_from_a_future_harbor"] == {"nested": True}
+    assert trial.credential_source is CredentialSource.UNKNOWN
     assert trial.succeeded is False  # never finished
 
 

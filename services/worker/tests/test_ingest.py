@@ -1101,7 +1101,9 @@ async def test_every_credential_tier_round_trips(
     )
 
     row = await session.scalar(sa.select(CostAttribution))
+    trial = await session.scalar(sa.select(Trial))
     assert row.credential_source is source
+    assert trial.credential_source is source
     assert row.delivery_eligible is (source is CredentialSource.PLATFORM)
 
 
@@ -1123,19 +1125,123 @@ async def test_a_caller_that_says_nothing_gets_unknown_not_platform(
     )
 
     row = await session.scalar(sa.select(CostAttribution))
+    trial = await session.scalar(sa.select(Trial))
     assert row.credential_source is CredentialSource.UNKNOWN
+    assert trial.credential_source is CredentialSource.UNKNOWN
     assert not row.delivery_eligible
 
 
-async def test_a_trial_billed_through_our_key_is_platform_metered(
+async def test_costless_trial_retains_credential_source(
     session, users, submission
 ) -> None:
-    """The one inference available, and it is a recorded fact rather than a guess.
+    payload = trial_result(agent_result=None)
 
-    A trial attributed through one of our virtual LiteLLM keys was paid for by
-    that key, which is exactly what `platform` means (D10). A BYO run carries
-    no key, so the inference never runs the other way.
-    """
+    await ingest_job_result(
+        session,
+        submission.job_id,
+        job_result([payload]),
+        credential_source=CredentialSource.BYO_OAUTH,
+    )
+
+    trial = await session.get(Trial, payload["id"])
+    assert trial.credential_source is CredentialSource.BYO_OAUTH
+    assert await session.get(CostAttribution, payload["id"]) is None
+
+
+async def test_costless_reingest_keeps_trial_and_later_cost_source_identical(
+    session, users, submission
+) -> None:
+    payload = trial_result(agent_result=None)
+    await ingest_job_result(
+        session,
+        submission.job_id,
+        job_result([payload]),
+        credential_source=CredentialSource.BYO_OAUTH,
+    )
+
+    payload["agent_result"] = trial_result()["agent_result"]
+    await ingest_job_result(
+        session,
+        submission.job_id,
+        job_result([payload]),
+        credential_source=CredentialSource.PLATFORM,
+    )
+
+    trial = await session.get(Trial, payload["id"])
+    cost = await session.get(CostAttribution, payload["id"])
+    await session.refresh(trial)
+    assert trial.credential_source is CredentialSource.BYO_OAUTH
+    assert cost.credential_source is CredentialSource.BYO_OAUTH
+
+
+async def test_harbor_payload_cannot_claim_credential_provenance(
+    session, users, submission
+) -> None:
+    payload = trial_result(credential_source="platform")
+
+    await ingest_job_result(
+        session,
+        submission.job_id,
+        job_result([payload]),
+        credential_source=CredentialSource.BYO_OAUTH,
+    )
+
+    trial = await session.get(Trial, payload["id"])
+    cost = await session.get(CostAttribution, payload["id"])
+    assert trial.harbor_payload["credential_source"] == "platform"
+    assert trial.credential_source is CredentialSource.BYO_OAUTH
+    assert cost.credential_source is CredentialSource.BYO_OAUTH
+
+
+async def test_reingest_cannot_rewrite_credential_provenance(
+    session, users, submission
+) -> None:
+    payload = trial_result()
+    await ingest_job_result(
+        session,
+        submission.job_id,
+        job_result([payload]),
+        credential_source=CredentialSource.BYO_OAUTH,
+    )
+    await ingest_job_result(
+        session,
+        submission.job_id,
+        job_result([payload]),
+        credential_source=CredentialSource.PLATFORM,
+    )
+
+    trial = await session.get(Trial, payload["id"])
+    cost = await session.get(CostAttribution, payload["id"])
+    await session.refresh(trial)
+    await session.refresh(cost)
+    assert trial.credential_source is CredentialSource.BYO_OAUTH
+    assert cost.credential_source is CredentialSource.BYO_OAUTH
+
+
+async def test_trial_api_exposes_credential_source(
+    session, users, submission, client
+) -> None:
+    payload = trial_result()
+    await ingest_job_result(
+        session,
+        submission.job_id,
+        job_result([payload]),
+        submitted_by="dev-contributor",
+        credential_source=CredentialSource.BYO_API_KEY,
+    )
+
+    headers = {"X-Dev-User": "dev-contributor"}
+    listing = await client.get("/trials", headers=headers)
+    detail = await client.get(f"/trials/{payload['id']}", headers=headers)
+    assert listing.status_code == detail.status_code == 200
+    assert listing.json()["items"][0]["credential_source"] == "byo_api_key"
+    assert detail.json()["credential_source"] == "byo_api_key"
+
+
+async def test_a_key_without_a_launch_snapshot_is_unknown(
+    session, users, submission
+) -> None:
+    """A key alone is not authoritative evidence of who paid for the run."""
     await ingest_job_result(
         session,
         submission.job_id,
@@ -1145,11 +1251,13 @@ async def test_a_trial_billed_through_our_key_is_platform_metered(
     )
 
     row = await session.scalar(sa.select(CostAttribution))
-    assert row.credential_source is CredentialSource.PLATFORM
-    assert row.delivery_eligible
+    trial = await session.scalar(sa.select(Trial))
+    assert row.credential_source is CredentialSource.UNKNOWN
+    assert trial.credential_source is CredentialSource.UNKNOWN
+    assert not row.delivery_eligible
 
 
-async def test_an_explicit_byo_tier_beats_the_key_inference(
+async def test_an_explicit_byo_tier_beats_a_key_hint(
     session, users, submission
 ) -> None:
     """A caller that knows is believed.

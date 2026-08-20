@@ -60,7 +60,6 @@ from ge_core.live_trajectory import LiveStreamState
 from ge_core.models.credential import (
     CredentialMaterial,
     CredentialRole,
-    credential_source_for,
 )
 from ge_core.models.market import CredentialSource
 from ge_core.ports.meter import enforce_ceiling
@@ -376,6 +375,10 @@ class JobService:
             credential=credentials.get(CredentialRole.AGENT),
             judge_credential=credentials.get(CredentialRole.JUDGE),
         )
+        # Persist the exact tier selected for this process before external IO;
+        # terminal ingest must not re-derive provenance from mutable metadata.
+        job.credential_source = spec.credential_source
+        await session.commit()
         try:
             handle = await self._services.runner.submit(spec)
         except Exception as exc:  # noqa: BLE001 -- a launch failure is a nack
@@ -677,10 +680,7 @@ class JobService:
         Two things from one lookup because they need the same row and the same
         secrets, and doing them separately would read the vault twice per job.
 
-        The tier is derived from the credential's `kind` rather than passed in
-        by a caller, so it cannot disagree with what was injected. No credential
-        means `_credential_source` infers, and it only ever infers toward
-        ineligibility.
+        The tier is the immutable pre-launch snapshot of what was injected.
 
         **A scrubber is always returned, never None.** The exact-value half
         needs the submitter's secrets; the *shape* half needs nothing and is
@@ -708,19 +708,10 @@ class JobService:
         agent_credential_id = job.credential_for(CredentialRole.AGENT)
         provenance_id = agent_credential_id or job.credential_for(CredentialRole.JUDGE)
         if provenance_id is None or job.submitted_by is None:
-            source = (
-                CredentialSource.PLATFORM
-                if job.litellm_key
-                else CredentialSource.UNKNOWN
-            )
+            source = job.credential_source or CredentialSource.UNKNOWN
             return source, shape_scrub, None
 
-        credential = await session.get(UserCredential, provenance_id)
-        source = (
-            credential_source_for(credential.kind)
-            if credential is not None
-            else CredentialSource.UNKNOWN
-        )
+        source = job.credential_source or CredentialSource.UNKNOWN
         secrets = await live_secrets(
             session,
             self._services.secrets,

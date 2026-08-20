@@ -39,7 +39,8 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from ge_api.db.base import Base, Timestamp, created_at, digest_check
+from ge_api.db.base import Base, Timestamp, created_at, digest_check, pg_enum
+from ge_core.models.market import CredentialSource
 
 #: Harbor's own fallback when `-m gpt-5.4` is passed with no `<provider>/`
 #: prefix. Reusing their sentinel rather than NULL keeps the unique constraint
@@ -228,6 +229,9 @@ class Trial(Base):
         sa.Text, sa.ForeignKey("users.user_id", ondelete="SET NULL"), index=True
     )
     artifacts_digest: Mapped[str | None] = mapped_column(sa.Text)
+    credential_source: Mapped[CredentialSource] = mapped_column(
+        pg_enum(CredentialSource, "credential_source"), nullable=False
+    )
 
     harbor_payload: Mapped[dict[str, Any]] = mapped_column(
         JSONB, nullable=False, default=dict

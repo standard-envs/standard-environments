@@ -48,6 +48,7 @@ from ge_core.models.diagnostics import (
     HintRung,
     MeasurementStatus,
 )
+from ge_core.models.market import CredentialSource
 from ge_core.models.task import GateError, GateOutcome, GateRung, TaskVisibility
 
 DIAGNOSTIC_TABLES = {
@@ -114,6 +115,7 @@ async def _hint_curve(session, task: Task, *, score: float = 0.0) -> None:
             model_id=model.model_id,
             model_name=model.name,
             model_provider=model.provider,
+            credential_source=CredentialSource.UNKNOWN,
             harbor_payload={},
         )
         for index in range(3)
@@ -418,6 +420,7 @@ async def test_gate_history_parent_and_evidence_are_append_only(session, users) 
         task_digest=task.digest,
         job_id=nop_job.job_id,
         agent_name="nop",
+        credential_source=CredentialSource.UNKNOWN,
         harbor_payload={},
     )
     session.add_all([rung, trial])
@@ -554,6 +557,7 @@ async def test_hint_curve_evidence_cannot_cross_model_set_or_task(
         model_id=models[1].model_id,
         model_name=models[1].name,
         model_provider=models[1].provider,
+        credential_source=CredentialSource.UNKNOWN,
         harbor_payload={},
     )
     session.add_all([*members, run, wrong_trial])
@@ -620,6 +624,7 @@ async def test_gate_history_trial_is_exact_and_append_only(session, users) -> No
         task_name="acme/gate-b",
         task_digest=second.digest,
         agent_name="nop",
+        credential_source=CredentialSource.UNKNOWN,
         harbor_payload={},
     )
     session.add_all([history, wrong_trial])
@@ -668,6 +673,7 @@ async def test_failure_attribution_trial_belongs_to_run_model_set(
         model_id=excluded.model_id,
         model_name=excluded.name,
         model_provider=excluded.provider,
+        credential_source=CredentialSource.UNKNOWN,
         harbor_payload={},
     )
     run = FailureAttributionRun(
@@ -814,6 +820,7 @@ async def test_hint_evidence_requires_exact_agent_and_summary_member(
         model_id=included.model_id,
         model_name=included.name,
         model_provider=included.provider,
+        credential_source=CredentialSource.UNKNOWN,
         harbor_payload={},
     )
     session.add_all([member, run, trial])
@@ -973,6 +980,7 @@ async def test_gate_history_binds_exact_gate_job_trial_and_outcome(
         task_digest=task.digest,
         agent_name="nop",
         job_id=unrelated_job.job_id,
+        credential_source=CredentialSource.UNKNOWN,
         harbor_payload={},
     )
     session.add(unrelated_trial)
@@ -999,6 +1007,7 @@ async def test_gate_history_binds_exact_gate_job_trial_and_outcome(
             task_digest=task.digest,
             agent_name="nop",
             job_id=nop_job.job_id,
+            credential_source=CredentialSource.UNKNOWN,
             harbor_payload={},
         )
         session.add(trial)
@@ -1277,6 +1286,7 @@ async def test_discrimination_evidence_is_exactly_sealed_and_value_is_unbounded(
             model_id=model.model_id,
             model_name=model.name,
             model_provider=model.provider,
+            credential_source=CredentialSource.UNKNOWN,
             harbor_payload={},
         )
         for index in range(2)
@@ -1374,6 +1384,7 @@ async def test_calibration_is_bound_to_exact_task_digest(session, users) -> None
         task_name="acme/calibration-version",
         task_digest=first.digest,
         agent_name="nop",
+        credential_source=CredentialSource.UNKNOWN,
         harbor_payload={},
     )
     session.add(trial)
@@ -1433,6 +1444,7 @@ async def test_calibration_rejects_cross_task_evidence(session, users) -> None:
         task_name="acme/calibration-b",
         task_digest=actual.digest,
         agent_name="nop",
+        credential_source=CredentialSource.UNKNOWN,
         harbor_payload={},
     )
     session.add(trial)
@@ -1474,6 +1486,7 @@ async def test_unbound_calibration_does_not_block_later_trial_identity_resolutio
         trial_name="calibration-enrichment",
         task_name="acme/calibration-enrichment",
         agent_name="nop",
+        credential_source=CredentialSource.UNKNOWN,
         harbor_payload={},
     )
     session.add(trial)

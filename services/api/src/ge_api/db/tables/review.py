@@ -29,7 +29,7 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import Base, Timestamp, created_at, pg_enum
-from ge_core.models.review import ReviewDecision, ReviewState
+from ge_core.models.review import ReviewDecision, ReviewState, SubmissionTarget
 
 
 class Submission(Base):
@@ -46,6 +46,11 @@ class Submission(Base):
         # One submission per task version. A second one would mean two review
         # histories for the same immutable bytes.
         sa.UniqueConstraint("task_id"),
+        sa.CheckConstraint(
+            "(target = 'rfq' AND rfq_id IS NOT NULL) OR "
+            "(target IN ('review_only', 'catalog') AND rfq_id IS NULL)",
+            name="target_matches_rfq",
+        ),
         sa.Index("ix_submissions_state_submitted_at", "state", "submitted_at"),
     )
 
@@ -62,7 +67,12 @@ class Submission(Base):
         index=True,
     )
     rfq_id: Mapped[UUID | None] = mapped_column(
-        sa.Uuid, sa.ForeignKey("rfqs.rfq_id", ondelete="SET NULL"), index=True
+        sa.Uuid, sa.ForeignKey("rfqs.rfq_id", ondelete="RESTRICT"), index=True
+    )
+    target: Mapped[SubmissionTarget] = mapped_column(
+        pg_enum(SubmissionTarget, "submission_target"),
+        nullable=False,
+        default=SubmissionTarget.REVIEW_ONLY,
     )
     state: Mapped[ReviewState] = mapped_column(
         pg_enum(ReviewState, "review_state"),
