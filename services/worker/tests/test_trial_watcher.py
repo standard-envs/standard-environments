@@ -1,0 +1,340 @@
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from uuid import UUID
+
+import pytest
+from harbor.models.trial.paths import TrialPaths
+
+import ge_worker.native_tail as native_tail_module
+import ge_worker.trial_watcher as watcher_module
+from ge_core.live_trajectory import LiveStreamState, read_meta, read_steps
+from ge_worker.live_publisher import LiveTrialPublisher
+from ge_worker.native_tail import CodexNativeTailer
+from ge_worker.trial_watcher import TrialWatcher
+
+JOB_ID = UUID("11111111-2222-4333-8444-555555555555")
+
+
+def _event(event_type: str, payload: dict, *, timestamp: str = "t1") -> str:
+    return json.dumps(
+        {"timestamp": timestamp, "type": event_type, "payload": payload},
+        separators=(",", ":"),
+    )
+
+
+def _message(role: str, text: str, *, timestamp: str = "t1") -> str:
+    return _event(
+        "response_item",
+        {"type": "message", "role": role, "content": [{"text": text}]},
+        timestamp=timestamp,
+    )
+
+
+def _trial(
+    output: Path,
+    name: str,
+    *,
+    agent: str = "codex",
+    model: str | None = "gpt-5-mini",
+    message: str | None = None,
+) -> Path:
+    trial = output / name
+    trial.mkdir(parents=True)
+    (trial / "config.json").write_text(
+        json.dumps({"agent": {"name": agent, "model_name": model}})
+    )
+    if message is not None:
+        sessions = trial / "agent" / "sessions" / "2026" / "08" / "19"
+        sessions.mkdir(parents=True)
+        (sessions / "rollout.jsonl").write_text(_message("user", message) + "\n")
+    return trial
+
+
+def test_watch_job_discovers_trials_in_stable_order_and_publishes_states(
+    tmp_path: Path,
+) -> None:
+    output = tmp_path / "job"
+    codex = _trial(output, "b-codex", message="live")
+    unsupported = _trial(
+        output,
+        "a-claude",
+        agent="claude-code",
+        model="claude-sonnet-5",
+    )
+
+    watched = TrialWatcher().watch_job(output, job_id=JOB_ID)
+
+    assert [meta.trial_name for meta in watched] == ["a-claude", "b-codex"]
+    assert [meta.state for meta in watched] == [
+        LiveStreamState.UNSUPPORTED,
+        LiveStreamState.RUNNING,
+    ]
+    assert read_meta(unsupported) == watched[0]
+    assert read_meta(codex) == watched[1]
+    assert read_steps(codex) == [
+        {"step_id": 1, "timestamp": "t1", "source": "user", "message": "live"}
+    ]
+
+
+def test_watch_job_accepts_pinned_harbor_mounted_directory_modes(
+    tmp_path: Path,
+) -> None:
+    output = tmp_path / "job"
+    paths = TrialPaths(output / "harbor-mounted")
+    paths.mkdir()
+    paths.config_path.write_text(
+        json.dumps({"agent": {"name": "codex", "model_name": "gpt-5-mini"}})
+    )
+    sessions = paths.agent_dir / "sessions" / "2026" / "08" / "20"
+    sessions.mkdir(parents=True)
+    (sessions / "rollout.jsonl").write_text(_message("user", "from Harbor") + "\n")
+    paths.chmod_dir()
+
+    assert paths.trial_dir.stat().st_mode & 0o777 == 0o777
+    assert paths.agent_dir.stat().st_mode & 0o777 == 0o777
+
+    watched = TrialWatcher().watch_job(output, job_id=JOB_ID)
+
+    assert len(watched) == 1
+    assert watched[0].state is LiveStreamState.RUNNING
+    assert [step["message"] for step in read_steps(paths.trial_dir)] == ["from Harbor"]
+
+
+def test_invalid_config_is_categorical_and_does_not_echo_content(
+    tmp_path: Path,
+) -> None:
+    output = tmp_path / "job"
+    trial = output / "bad-config"
+    trial.mkdir(parents=True)
+    secret = "sk-test-invalid-config-secret-123456789"
+    (trial / "config.json").write_text("{" + secret)
+
+    watched = TrialWatcher().watch_job(output, job_id=JOB_ID)
+
+    assert len(watched) == 1
+    assert watched[0].state is LiveStreamState.DEGRADED
+    assert watched[0].agent_name == "unknown"
+    assert watched[0].detail == "trial configuration is unavailable"
+    assert secret not in watched[0].model_dump_json()
+
+
+def test_invalid_config_cannot_rebind_another_jobs_durable_steps(
+    tmp_path: Path,
+) -> None:
+    output = tmp_path / "job"
+    trial = _trial(output, "bound-trial", message="belongs to A")
+    watcher = TrialWatcher()
+    job_a = JOB_ID
+    job_b = UUID("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee")
+    first = watcher.watch_job(output, job_id=job_a)
+    assert len(first) == 1
+
+    (trial / "config.json").write_text("not-json")
+    rebound = watcher.watch_job(output, job_id=job_b)
+
+    assert rebound == []
+    meta = read_meta(trial)
+    assert meta is not None and meta.stream_ref == f"{job_a}:bound-trial"
+    assert [step["message"] for step in read_steps(trial)] == ["belongs to A"]
+    assert watcher.active_tail_count == 0
+
+
+def test_unpublishable_trials_release_capacity_and_preserve_durable_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(native_tail_module, "MAX_ACTIVE_TAILS", 1)
+    first_output = tmp_path / "first-job"
+    first_trial = _trial(first_output, "first", message="publish once")
+    native = next((first_trial / "agent" / "sessions").rglob("*.jsonl"))
+    with native.open("a") as stream:
+        stream.write(
+            _event(
+                "event_msg",
+                {
+                    "type": "token_count",
+                    "info": {"total_token_usage": {"total_tokens": 42}},
+                },
+            )
+            + "\n"
+        )
+    publisher = LiveTrialPublisher(
+        tailer=CodexNativeTailer(estimate_cost=lambda _model, _usage: 0.25)
+    )
+    watcher = TrialWatcher(publisher=publisher)
+    initial = watcher.watch_job(first_output, job_id=JOB_ID)[0]
+    assert watcher.active_tail_count == 1
+
+    (first_trial / "config.json").write_text("not-json")
+    degraded = watcher.watch_job(first_output, job_id=JOB_ID)[0]
+
+    assert degraded.state is LiveStreamState.DEGRADED
+    assert degraded.last_step_id == initial.last_step_id == 1
+    assert degraded.model_name == initial.model_name == "gpt-5-mini"
+    assert degraded.total_tokens == initial.total_tokens == 42
+    assert degraded.estimated_cost_usd == initial.estimated_cost_usd == 0.25
+    assert watcher.active_tail_count == 0
+
+    second_output = tmp_path / "second-job"
+    second_trial = _trial(second_output, "second", message="other job")
+    assert (
+        watcher.watch_job(second_output, job_id=JOB_ID)[0].state
+        is LiveStreamState.RUNNING
+    )
+    assert watcher.active_tail_count == 1
+
+    (second_trial / "config.json").unlink()
+    missing = watcher.watch_job(second_output, job_id=JOB_ID)
+    assert len(missing) == 1 and missing[0].state is LiveStreamState.DEGRADED
+    assert watcher.active_tail_count == 0
+
+    (first_trial / "config.json").write_text(
+        json.dumps({"agent": {"name": "codex", "model_name": "gpt-5-mini"}})
+    )
+    resumed = watcher.watch_job(first_output, job_id=JOB_ID)[0]
+    assert resumed.state is LiveStreamState.RUNNING
+    assert [step["message"] for step in read_steps(first_trial)] == ["publish once"]
+
+
+@pytest.mark.parametrize("unavailable", ["removed", "unsafe_config"])
+def test_disappeared_or_unsafe_trial_releases_capacity_without_replay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, unavailable: str
+) -> None:
+    monkeypatch.setattr(native_tail_module, "MAX_ACTIVE_TAILS", 1)
+    first_output = tmp_path / "first-job"
+    first_trial = _trial(first_output, "first", message="publish once")
+    watcher = TrialWatcher()
+    assert watcher.watch_job(first_output, job_id=JOB_ID)[0].last_step_id == 1
+    assert watcher.active_tail_count == 1
+
+    saved = tmp_path / "saved-first"
+    if unavailable == "removed":
+        first_trial.rename(saved)
+    else:
+        (first_trial / "config.json").chmod(0o666)
+
+    unavailable_result = watcher.watch_job(first_output, job_id=JOB_ID)
+    if unavailable == "removed":
+        assert unavailable_result == []
+    else:
+        assert len(unavailable_result) == 1
+        assert unavailable_result[0].state is LiveStreamState.DEGRADED
+    assert watcher.active_tail_count == 0
+
+    second_output = tmp_path / "second-job"
+    second_trial = _trial(second_output, "second", message="other job")
+    assert (
+        watcher.watch_job(second_output, job_id=JOB_ID)[0].state
+        is LiveStreamState.RUNNING
+    )
+    (second_trial / "config.json").unlink()
+    watcher.watch_job(second_output, job_id=JOB_ID)
+
+    if unavailable == "removed":
+        saved.rename(first_trial)
+    else:
+        (first_trial / "config.json").chmod(0o644)
+    resumed = watcher.watch_job(first_output, job_id=JOB_ID)[0]
+    assert resumed.last_step_id == 1
+    assert [step["message"] for step in read_steps(first_trial)] == ["publish once"]
+
+
+@pytest.mark.parametrize("kind", ["symlink", "hardlink", "fifo"])
+def test_unsafe_config_is_never_read_or_published(tmp_path: Path, kind: str) -> None:
+    output = tmp_path / "job"
+    trial = output / "unsafe-config"
+    trial.mkdir(parents=True)
+    outside = tmp_path / "outside.json"
+    secret = "sk-test-outside-config-secret-123456789"
+    outside.write_text(json.dumps({"agent": {"name": "codex", "secret": secret}}))
+    config = trial / "config.json"
+    if kind == "symlink":
+        config.symlink_to(outside)
+    elif kind == "hardlink":
+        os.link(outside, config)
+    else:
+        os.mkfifo(config)
+
+    watched = TrialWatcher().watch_job(output, job_id=JOB_ID)
+
+    assert len(watched) == 1
+    assert watched[0].state is LiveStreamState.DEGRADED
+    assert watched[0].detail == "trial configuration is unavailable"
+    assert secret not in watched[0].model_dump_json()
+
+
+def test_symlink_trial_is_skipped_without_touching_its_target(tmp_path: Path) -> None:
+    output = tmp_path / "job"
+    output.mkdir()
+    outside = _trial(tmp_path, "outside", message="private")
+    (output / "linked-trial").symlink_to(outside, target_is_directory=True)
+
+    watched = TrialWatcher().watch_job(output, job_id=JOB_ID)
+
+    assert watched == []
+    assert not (outside / ".ge-live").exists()
+
+
+def test_discovery_bound_fails_closed_before_any_trial_is_published(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output = tmp_path / "job"
+    first = _trial(output, "first", message="one")
+    second = _trial(output, "second", message="two")
+    monkeypatch.setattr(watcher_module, "MAX_TRIALS", 1)
+
+    watched = TrialWatcher().watch_job(output, job_id=JOB_ID)
+
+    assert watched == []
+    assert read_meta(first) is None
+    assert read_meta(second) is None
+
+
+def test_one_publication_failure_does_not_hide_a_sibling(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output = tmp_path / "job"
+    failed = _trial(output, "a-failed", message="one")
+    healthy = _trial(output, "b-healthy", message="two")
+    publisher = LiveTrialPublisher()
+    original_publish = publisher.publish
+
+    def fail_first(trial: Path, **kwargs):
+        if trial.name == failed.name:
+            raise OSError("injected publication failure")
+        return original_publish(trial, **kwargs)
+
+    monkeypatch.setattr(publisher, "publish", fail_first)
+
+    watched = TrialWatcher(publisher=publisher).watch_job(output, job_id=JOB_ID)
+
+    assert [meta.trial_name for meta in watched] == [healthy.name]
+    assert read_meta(failed) is None
+    assert read_meta(healthy) == watched[0]
+
+
+def test_symlink_output_root_is_refused_without_outside_mutation(
+    tmp_path: Path,
+) -> None:
+    outside = tmp_path / "outside"
+    trial = _trial(outside, "real-trial", message="private")
+    linked = tmp_path / "linked-output"
+    linked.symlink_to(outside, target_is_directory=True)
+
+    watched = TrialWatcher().watch_job(linked, job_id=JOB_ID)
+
+    assert watched == []
+    assert read_meta(trial) is None
+
+
+def test_world_writable_output_root_is_refused(tmp_path: Path) -> None:
+    output = tmp_path / "job"
+    trial = _trial(output, "real-trial", message="private")
+    output.chmod(0o777)
+
+    watched = TrialWatcher().watch_job(output, job_id=JOB_ID)
+
+    assert watched == []
+    assert read_meta(trial) is None

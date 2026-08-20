@@ -374,13 +374,16 @@ def test_native_directory_symlink_is_refused_without_reading_outside(
         CodexNativeTailer().tail(trial, last_step_id=0)
 
 
-def test_world_writable_native_directory_is_refused(tmp_path: Path) -> None:
+def test_world_writable_native_directory_uses_descriptor_and_file_authority(
+    tmp_path: Path,
+) -> None:
     trial, native = _native_trial(tmp_path)
     native.write_text(_message("user", "inside") + "\n")
     native.parent.chmod(0o777)
 
-    with pytest.raises(TailLimitError, match="safe directory"):
-        CodexNativeTailer().tail(trial, last_step_id=0)
+    result = CodexNativeTailer().tail(trial, last_step_id=0)
+
+    assert [step["message"] for step in result.projection.steps] == ["inside"]
 
 
 def test_native_tailer_enforces_line_and_active_tail_bounds(
