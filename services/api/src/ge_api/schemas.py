@@ -47,8 +47,10 @@ from ge_core.models.credential import (
 from ge_core.models.market import CredentialSource
 from ge_core.models.review import ReviewDecision, ReviewState, SubmissionTarget
 from ge_core.models.task import (
+    GateCredentialPolicy,
     GateError,
     GateOutcome,
+    GateRung,
     TaskProvenance,
     TaskVisibility,
 )
@@ -197,10 +199,30 @@ class ValidityGateRead(ORMModel):
         return self
 
 
+class CredentialProvenanceRungRead(BaseModel):
+    """Credential snapshots captured for one immutable gate rung."""
+
+    rung: GateRung
+    job_credential_source: CredentialSource | None
+    trial_credential_source: CredentialSource | None
+
+
+class CredentialProvenanceRead(BaseModel):
+    """Fail-closed commercial provenance for exact gate evidence."""
+
+    status: Literal["recorded", "not_recorded"] = "not_recorded"
+    evidence_history_id: UUID | None = None
+    commercial_delivery_eligible: bool = False
+    rungs: list[CredentialProvenanceRungRead] = Field(default_factory=list)
+
+
 class TaskDetail(TaskRead):
     """A task plus everything a detail page needs in one round trip."""
 
     validity_gate: ValidityGateRead | None = None
+    credential_provenance: CredentialProvenanceRead = Field(
+        default_factory=CredentialProvenanceRead
+    )
     #: Presigned (or file://) URL for the bundle archive. Always generated
     #: through the storage port, never assembled from a bucket name, so the
     #: bucket can stop being public without touching this response.
@@ -265,6 +287,7 @@ class GateRunRequest(BaseModel):
     """
 
     estimated_usd: float | None = Field(default=None, ge=0)
+    credential_policy: GateCredentialPolicy = GateCredentialPolicy.AUTO
     #: Parity with `POST /jobs` and with both CLI verbs. Without these the
     #: 409 this route returns ("name one explicitly with credential_id") named
     #: a field the request had no way to carry, so an R27 user holding two
@@ -272,6 +295,16 @@ class GateRunRequest(BaseModel):
     credential_id: UUID | None = None
     judge_credential_id: UUID | None = None
     env: JobEnvSelectors = Field(default_factory=JobEnvSelectors)
+
+    @model_validator(mode="after")
+    def platform_policy_excludes_byo_credentials(self) -> GateRunRequest:
+        if self.credential_policy is GateCredentialPolicy.PLATFORM_REQUIRED and (
+            self.credential_id is not None or self.judge_credential_id is not None
+        ):
+            raise ValueError(
+                "platform_required cannot be combined with BYO credential ids"
+            )
+        return self
 
 
 class GateRunRead(BaseModel):
@@ -311,7 +344,7 @@ class JobSubmitRequest(BaseModel):
     #:
     #: Null does **not** mean platform-metered: it means "pick mine", and the
     #: server selects the caller's unambiguous credential for the agents named,
-    #: falling back to platform metering when there is no unambiguous answer.
+    #: leaving the run unattributed when there is no unambiguous answer.
     #: Naming an id is how a contributor with several says which subscription
     #: this run should bill.
     credential_id: UUID | None = None
@@ -539,6 +572,9 @@ class ReviewRead(ORMModel):
 
 class SubmissionDetail(SubmissionRead):
     task: TaskRead | None = None
+    credential_provenance: CredentialProvenanceRead = Field(
+        default_factory=CredentialProvenanceRead
+    )
     reviews: list[ReviewRead] = Field(default_factory=list)
 
 

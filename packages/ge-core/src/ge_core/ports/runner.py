@@ -84,7 +84,8 @@ class JobSpec(BaseModel):
     #: The submitter's BYO credential for the agent phase (SPEC 5.3c,
     #: R14/R24). The runner delivers it through Harbor's agent-only channel;
     #: it must never be ambient where a contributed verifier can interpolate
-    #: it. `None` means the agent is platform-metered and `litellm_key` pays.
+    #: it. `None` means no agent credential was supplied; only a real
+    #: `litellm_key` identifies a platform-funded run.
     #:
     #: **This is where the precedence rule is written down.** `extra_env` and
     #: `litellm_key` were the only inputs before, and `_child_env` overwrote

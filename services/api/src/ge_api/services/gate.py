@@ -298,8 +298,8 @@ async def enqueue_gate_run_idempotent(
     and `oracle` are stock Harbor agents that spend nothing themselves, so it
     is tempting to treat a gate run as free -- but the oracle rung writes a
     gold answer and rewardkit then invokes the rubric's judge, which needs a
-    working model credential. A gate that ran platform-metered while the
-    contributor believed they were self-testing would be the D14 promise
+    working model credential. A gate that ran without attributable credentials
+    while the contributor believed they were self-testing would be the D14 promise
     broken in the direction that costs us money. No agent name can identify
     whose credential that should be, which is why selection falls back to the
     submitter's single unambiguous one.
@@ -312,9 +312,9 @@ async def enqueue_gate_run_idempotent(
     authenticate a judge nobody asked for.
 
     Selection needs no secret store: it reads rows and derives health, and the
-    plaintext is not touched until the worker launches. A user with no stored
-    credential gets a platform-metered gate exactly as before, which is what
-    keeps every existing caller and test working unchanged.
+    plaintext is not touched until the worker launches. A run with no bound
+    credential has unknown attribution; it must not be described as platform
+    spend unless a real platform provider supplied it.
     """
     locked_task = (
         await session.execute(

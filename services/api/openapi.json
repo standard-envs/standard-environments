@@ -938,6 +938,81 @@
         "title": "CredentialKind",
         "type": "string"
       },
+      "CredentialProvenanceRead": {
+        "description": "Fail-closed commercial provenance for exact gate evidence.",
+        "properties": {
+          "commercial_delivery_eligible": {
+            "default": false,
+            "title": "Commercial Delivery Eligible",
+            "type": "boolean"
+          },
+          "evidence_history_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence History Id"
+          },
+          "rungs": {
+            "items": {
+              "$ref": "#/components/schemas/CredentialProvenanceRungRead"
+            },
+            "title": "Rungs",
+            "type": "array"
+          },
+          "status": {
+            "default": "not_recorded",
+            "enum": [
+              "recorded",
+              "not_recorded"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "title": "CredentialProvenanceRead",
+        "type": "object"
+      },
+      "CredentialProvenanceRungRead": {
+        "description": "Credential snapshots captured for one immutable gate rung.",
+        "properties": {
+          "job_credential_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CredentialSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rung": {
+            "$ref": "#/components/schemas/GateRung"
+          },
+          "trial_credential_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CredentialSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "rung",
+          "job_credential_source",
+          "trial_credential_source"
+        ],
+        "title": "CredentialProvenanceRungRead",
+        "type": "object"
+      },
       "CredentialProvider": {
         "description": "Whose credential this is.\n\nThe three providers SPEC 5.3c's licensing table names. Deliberately *not*\n\"every provider Harbor's agent roster can reach\": an entry here is a claim\nthat we know which env vars satisfy it and what its terms permit, and a\nprovider we cannot say that about must not be offerable (102's `unknown`\nstate).",
         "enum": [
@@ -1206,6 +1281,15 @@
         "title": "FailureAttributionRunRead",
         "type": "object"
       },
+      "GateCredentialPolicy": {
+        "description": "Which credential provenance a requested gate run may use.",
+        "enum": [
+          "auto",
+          "platform_required"
+        ],
+        "title": "GateCredentialPolicy",
+        "type": "string"
+      },
       "GateError": {
         "description": "Why the validity gate produced no trial result at all.\n\nA taxonomy rather than free text because \"how many tasks voided, and on\nwhat\" is a question the authoring loop has to answer continuously (SPEC\n8.4b-i layer 2, 8.4d harness attribution). Free text answers it with a\n`LIKE '%image%'` that is wrong the first time someone rewords a message,\nand a void that cannot be counted cannot be excluded from metrics -- which\nis exactly what SPEC 8.4d requires of a harness-attributable failure.\n\nEvery member below is a failure mode the spec already observed or named;\nnone is invented. The catch-all exists so an unrecognised failure is\nrecorded honestly rather than forced into the nearest wrong bucket, and\n`gate_error_detail` carries the message the code cannot.",
         "enum": [
@@ -1426,6 +1510,10 @@
               }
             ],
             "title": "Credential Id"
+          },
+          "credential_policy": {
+            "$ref": "#/components/schemas/GateCredentialPolicy",
+            "default": "auto"
           },
           "env": {
             "$ref": "#/components/schemas/JobEnvSelectors"
@@ -2768,6 +2856,9 @@
             "title": "Contributor Id",
             "type": "string"
           },
+          "credential_provenance": {
+            "$ref": "#/components/schemas/CredentialProvenanceRead"
+          },
           "decided_at": {
             "anyOf": [
               {
@@ -3034,6 +3125,9 @@
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "credential_provenance": {
+            "$ref": "#/components/schemas/CredentialProvenanceRead"
           },
           "difficulty": {
             "anyOf": [
