@@ -280,7 +280,7 @@ async def submit_task_job(
     vault is only real if a submission path puts an id on the row -- before
     this, `job_submissions.credential_id` was NULL for every job any production
     caller created, so a contributor could register a credential, submit, and
-    watch the run go out platform-metered with nothing anywhere saying why.
+    watch the run go out unattributed with nothing anywhere saying why.
     A caller may name one explicitly; otherwise `select_credential_for_agents`
     picks the unambiguous one and returns None when there is no unambiguous
     answer, which leaves the pre-vault behaviour exactly intact.

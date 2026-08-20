@@ -46,6 +46,7 @@ from ge_api.services.credentials import (
     CredentialUnusable,
 )
 from ge_api.services.gate import GateRunRefused, enqueue_gate_run
+from ge_api.services.submission_eligibility import read_credential_provenance
 from ge_api.services.visibility import (
     VisibilityForbidden,
     grant_share,
@@ -55,7 +56,7 @@ from ge_api.services.visibility import (
 )
 from ge_core.models.job_env import safe_job_env_selectors
 from ge_core.models.review import ReviewState
-from ge_core.models.task import TaskProvenance, TaskVisibility
+from ge_core.models.task import GateCredentialPolicy, TaskProvenance, TaskVisibility
 from ge_core.ports.identity import Principal
 from ge_core.ports.meter import SpendRefused
 
@@ -189,6 +190,12 @@ async def get_task(
     detail.validity_gate = (
         ValidityGateRead.model_validate(gate) if gate is not None else None
     )
+    detail.credential_provenance = await read_credential_provenance(
+        session,
+        task,
+        gate.evidence_history_id if gate is not None else None,
+        checked_at=gate.checked_at if gate is not None else None,
+    )
     # Through the port, never assembled from a bucket name -- that is what lets
     # the bucket stop being public without touching this response. Addressed by
     # `archive_digest`: `digest` is Harbor's content hash, which names no object.
@@ -307,6 +314,22 @@ async def create_gate_run(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="only the task's author or an admin may queue a gate run",
+        )
+
+    if (
+        body is not None
+        and body.credential_policy is GateCredentialPolicy.PLATFORM_REQUIRED
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "platform_revalidation_unavailable",
+                "required_credential_source": "platform",
+                "message": (
+                    "Platform credential revalidation is unavailable until "
+                    "a platform provider is configured; no gate run was queued"
+                ),
+            },
         )
 
     requested = body.estimated_usd if body is not None else None

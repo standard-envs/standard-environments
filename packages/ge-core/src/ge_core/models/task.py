@@ -269,6 +269,13 @@ class GateRung(StrEnum):
     ORACLE = "oracle"
 
 
+class GateCredentialPolicy(StrEnum):
+    """Which credential provenance a requested gate run may use."""
+
+    AUTO = "auto"
+    PLATFORM_REQUIRED = "platform_required"
+
+
 #: What each rung must score for the task to be well-formed. A task where a
 #: do-nothing agent scores above zero is rewarding something other than the
 #: work; one where the reference solution scores below one has a rubric nobody

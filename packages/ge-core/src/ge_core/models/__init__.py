@@ -59,6 +59,7 @@ from ge_core.models.review import (
     validate_submission_target,
 )
 from ge_core.models.task import (
+    GateCredentialPolicy,
     GateError,
     GateOutcome,
     GateRung,
@@ -92,6 +93,7 @@ __all__ = [
     "ContributorStatus",
     "CredentialRequirement",
     "Digest",
+    "GateCredentialPolicy",
     "GateError",
     "GateOutcome",
     "GateRung",

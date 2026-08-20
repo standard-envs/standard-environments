@@ -42,7 +42,10 @@ from ge_api.services.review import (
     decide,
     open_submission,
 )
-from ge_api.services.submission_eligibility import SubmissionEligibilityError
+from ge_api.services.submission_eligibility import (
+    SubmissionEligibilityError,
+    read_credential_provenance,
+)
 from ge_core.models.review import ReviewState, SubmissionTargetError
 from ge_core.ports.identity import Capability
 
@@ -206,6 +209,10 @@ async def get_submission(
     )
     detail = SubmissionDetail.model_validate(submission)
     detail.task = TaskRead.model_validate(task) if task is not None else None
+    if task is not None:
+        detail.credential_provenance = await read_credential_provenance(
+            session, task, submission.evidence_history_id
+        )
     detail.reviews = [await _hydrate_review(session, r) for r in reviews]
     return detail
 

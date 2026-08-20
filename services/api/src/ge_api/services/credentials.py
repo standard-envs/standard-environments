@@ -87,7 +87,7 @@ __all__ = [
 #: would attach an Anthropic OAuth token to a Gemini run: the agent
 #: authenticates off something else entirely while `cost_attribution` records
 #: `byo_oauth`, which is wrong in the direction that decides delivery
-#: eligibility. Unknown must mean platform-metered, not a guess.
+#: eligibility. Unknown must remain unattributed, not be guessed as platform.
 #:
 #: These two earn the exception because their spend is the *verifier's* -- the
 #: gate's oracle rung invokes the rubric's judge -- and no agent name can
@@ -256,7 +256,7 @@ async def select_credentials_for_job(
 
     Both rules refuse ambiguity rather than picking. An empty dict is a real
     answer and the backwards-compatible one: no credentials means the run
-    proceeds platform-metered exactly as it did before this ticket.
+    remains unattributed unless a real platform provider supplies credentials.
     """
     selected: dict[CredentialRole, UserCredential] = {}
 

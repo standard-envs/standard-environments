@@ -421,8 +421,8 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help=(
             "Run on this stored credential (SPEC 5.3c). Omit to let the server "
-            "pick the submitter's unambiguous one, which falls back to "
-            "platform metering when there is no unambiguous answer."
+            "pick the submitter's unambiguous one. Without one, the run is "
+            "unattributed unless a platform provider is configured."
         ),
     )
     submit.add_argument(
@@ -1165,7 +1165,7 @@ async def _run_gate(args: argparse.Namespace) -> int:
     print(f"task              {task.qualified_name} v{task.version} ({task.task_id})")
     print(f"digest            {task.digest}")
     bound = {b.role.value: b.credential_id for b in job.credentials}
-    print(f"credentials       {bound or 'none (platform-metered)'}")
+    print(f"credentials       {bound or 'none (unattributed)'}")
     selectors = safe_job_env_selectors({row.name: row.value for row in job.env})
     print(f"selectors         {selectors or 'none'}")
     print(f"estimated         ${estimated_usd:.2f}")

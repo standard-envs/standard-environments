@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from enum import StrEnum
 from uuid import UUID
 
@@ -18,6 +19,10 @@ from ge_api.db.tables import (
     Trial,
     ValidityGateResult,
     ValidityGateRun,
+)
+from ge_api.schemas import (
+    CredentialProvenanceRead,
+    CredentialProvenanceRungRead,
 )
 from ge_core.models.market import CredentialSource, is_delivery_eligible
 from ge_core.models.review import SubmissionTarget
@@ -38,6 +43,31 @@ class SubmissionEligibility:
 
     target: SubmissionTarget
     evidence_history_id: UUID
+
+
+@dataclass(frozen=True, slots=True)
+class FrozenGateRung:
+    """One exact rung from an append-only gate-history snapshot."""
+
+    rung: GateRung
+    job_credential_source: CredentialSource | None
+    trial_credential_source: CredentialSource | None
+
+
+@dataclass(frozen=True, slots=True)
+class FrozenGateEvidence:
+    """Exact, structurally validated evidence from one GateHistory row."""
+
+    history_id: UUID
+    rungs: tuple[FrozenGateRung, ...]
+
+    @property
+    def commercial_delivery_eligible(self) -> bool:
+        return all(
+            is_delivery_eligible(rung.job_credential_source)
+            and is_delivery_eligible(rung.trial_credential_source)
+            for rung in self.rungs
+        )
 
 
 class SubmissionEligibilityError(ValueError):
@@ -97,44 +127,25 @@ class SubmissionEligibilityError(ValueError):
         return detail
 
 
-async def evaluate_submission_eligibility(
+async def resolve_frozen_gate_evidence(
     session: AsyncSession,
-    task_id: UUID,
-    target: SubmissionTarget,
-) -> SubmissionEligibility:
-    """Return exact evidence eligible for *target*, or fail closed.
+    task: Task,
+    evidence_history_id: UUID,
+    *,
+    target: SubmissionTarget = SubmissionTarget.REVIEW_ONLY,
+    checked_at: datetime | None = None,
+) -> FrozenGateEvidence:
+    """Resolve one exact append-only gate snapshot, or fail closed.
 
-    The task lock is the shared mutex with gate finalization. Once held, the
-    mutable gate projection cannot move while this function resolves and pins
-    its append-only history snapshot.
+    Mutable job and trial rows establish causal identity only. Credential
+    provenance always comes from the frozen GateHistoryRung columns.
     """
-    task = await session.scalar(
-        sa.select(Task).where(Task.task_id == task_id).with_for_update()
-    )
-    if task is None:
-        raise LookupError(f"no task {task_id}")
-
-    gate = await session.get(ValidityGateResult, task_id)
-    if gate is None:
-        raise SubmissionEligibilityError(SubmissionEligibilityCode.GATE_MISSING, target)
-    await session.refresh(gate)
-    if not gate.passed:
-        raise SubmissionEligibilityError(
-            SubmissionEligibilityCode.GATE_NOT_PASSING,
-            target,
-            gate_outcome=gate.outcome,
-        )
-    if gate.checked_at is None or gate.evidence_history_id is None:
-        raise SubmissionEligibilityError(
-            SubmissionEligibilityCode.EVIDENCE_INCOMPLETE, target
-        )
-
-    history = await session.get(GateHistory, gate.evidence_history_id)
+    history = await session.get(GateHistory, evidence_history_id)
     if (
         history is None
-        or history.task_id != task_id
+        or history.task_id != task.task_id
         or history.digest != task.digest
-        or history.checked_at != gate.checked_at
+        or (checked_at is not None and history.checked_at != checked_at)
         or history.outcome != GateOutcome.PASSING
     ):
         raise SubmissionEligibilityError(
@@ -180,21 +191,22 @@ async def evaluate_submission_eligibility(
             rung=GateRung.ORACLE,
         )
 
+    frozen_rungs: list[FrozenGateRung] = []
     for rung in GateRung:
         row = by_rung[rung]
         trial_source = row.GateHistoryRung.trial_credential_source
         job_source = row.GateHistoryRung.job_credential_source
         exact = (
             row.GateHistoryRung.n_trials == 1
-            and row.ValidityGateRun.task_id == task_id
+            and row.ValidityGateRun.task_id == task.task_id
             and row.ValidityGateRun.digest == task.digest
             and row.ValidityGateRun.rung == rung
             and row.Trial.job_id == row.GateHistoryRung.job_id
-            and row.Trial.task_id == task_id
+            and row.Trial.task_id == task.task_id
             and row.Trial.task_digest == task.digest
             and row.Trial.agent_name == rung.value
         )
-        if not exact:
+        if not exact or (job_source is not None and job_source != trial_source):
             raise SubmissionEligibilityError(
                 SubmissionEligibilityCode.EVIDENCE_MISMATCH,
                 target,
@@ -202,34 +214,104 @@ async def evaluate_submission_eligibility(
                 observed_trial_source=trial_source,
                 observed_job_source=job_source,
             )
-        if job_source is not None and job_source != trial_source:
-            raise SubmissionEligibilityError(
-                SubmissionEligibilityCode.EVIDENCE_MISMATCH,
-                target,
+        frozen_rungs.append(
+            FrozenGateRung(
                 rung=rung,
-                observed_trial_source=trial_source,
-                observed_job_source=job_source,
+                job_credential_source=job_source,
+                trial_credential_source=trial_source,
             )
-        if target is not SubmissionTarget.REVIEW_ONLY and job_source is None:
-            raise SubmissionEligibilityError(
-                SubmissionEligibilityCode.EVIDENCE_INCOMPLETE,
-                target,
-                rung=rung,
-                observed_trial_source=trial_source,
-            )
-        if target is not SubmissionTarget.REVIEW_ONLY and (
-            not is_delivery_eligible(trial_source)
-            or not is_delivery_eligible(job_source)
-        ):
-            raise SubmissionEligibilityError(
-                SubmissionEligibilityCode.EVIDENCE_NOT_PLATFORM,
-                target,
-                rung=rung,
-                observed_trial_source=trial_source,
-                observed_job_source=job_source,
-            )
+        )
+    return FrozenGateEvidence(history_id=history.history_id, rungs=tuple(frozen_rungs))
 
-    return SubmissionEligibility(
-        target=target,
-        evidence_history_id=history.history_id,
+
+async def read_credential_provenance(
+    session: AsyncSession,
+    task: Task,
+    evidence_history_id: UUID | None,
+    *,
+    checked_at: datetime | None = None,
+) -> CredentialProvenanceRead:
+    """Build the public fail-closed view of exact frozen gate evidence."""
+    if evidence_history_id is None:
+        return CredentialProvenanceRead()
+    try:
+        evidence = await resolve_frozen_gate_evidence(
+            session, task, evidence_history_id, checked_at=checked_at
+        )
+    except SubmissionEligibilityError:
+        return CredentialProvenanceRead()
+    return CredentialProvenanceRead(
+        status="recorded",
+        evidence_history_id=evidence.history_id,
+        commercial_delivery_eligible=evidence.commercial_delivery_eligible,
+        rungs=[
+            CredentialProvenanceRungRead(
+                rung=rung.rung,
+                job_credential_source=rung.job_credential_source,
+                trial_credential_source=rung.trial_credential_source,
+            )
+            for rung in evidence.rungs
+        ],
     )
+
+
+async def evaluate_submission_eligibility(
+    session: AsyncSession,
+    task_id: UUID,
+    target: SubmissionTarget,
+) -> SubmissionEligibility:
+    """Return exact evidence eligible for *target*, or fail closed.
+
+    The task lock is the shared mutex with gate finalization. Once held, the
+    mutable gate projection cannot move while this function resolves and pins
+    its append-only history snapshot.
+    """
+    task = await session.scalar(
+        sa.select(Task).where(Task.task_id == task_id).with_for_update()
+    )
+    if task is None:
+        raise LookupError(f"no task {task_id}")
+
+    gate = await session.get(ValidityGateResult, task_id)
+    if gate is None:
+        raise SubmissionEligibilityError(SubmissionEligibilityCode.GATE_MISSING, target)
+    await session.refresh(gate)
+    if not gate.passed:
+        raise SubmissionEligibilityError(
+            SubmissionEligibilityCode.GATE_NOT_PASSING,
+            target,
+            gate_outcome=gate.outcome,
+        )
+    if gate.checked_at is None or gate.evidence_history_id is None:
+        raise SubmissionEligibilityError(
+            SubmissionEligibilityCode.EVIDENCE_INCOMPLETE, target
+        )
+
+    evidence = await resolve_frozen_gate_evidence(
+        session,
+        task,
+        gate.evidence_history_id,
+        target=target,
+        checked_at=gate.checked_at,
+    )
+    if target is not SubmissionTarget.REVIEW_ONLY:
+        for rung in evidence.rungs:
+            if rung.job_credential_source is None:
+                raise SubmissionEligibilityError(
+                    SubmissionEligibilityCode.EVIDENCE_INCOMPLETE,
+                    target,
+                    rung=rung.rung,
+                    observed_trial_source=rung.trial_credential_source,
+                )
+            if not is_delivery_eligible(
+                rung.trial_credential_source
+            ) or not is_delivery_eligible(rung.job_credential_source):
+                raise SubmissionEligibilityError(
+                    SubmissionEligibilityCode.EVIDENCE_NOT_PLATFORM,
+                    target,
+                    rung=rung.rung,
+                    observed_trial_source=rung.trial_credential_source,
+                    observed_job_source=rung.job_credential_source,
+                )
+
+    return SubmissionEligibility(target=target, evidence_history_id=evidence.history_id)
