@@ -12,17 +12,133 @@ because a reward map inside jsonb cannot be queried across trials.
 
 from __future__ import annotations
 
-from typing import Annotated
+import asyncio
+import json
+from typing import Annotated, Any
 from uuid import UUID
 
 import sqlalchemy as sa
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, HTTPException, Query, Request, status
+from fastapi.responses import StreamingResponse
 
 from ge_api.db.tables import Trial, TrialReward
 from ge_api.deps import ApiConfig, CurrentUser, DbSession
 from ge_api.schemas import Page, TrialDetail, TrialRead, TrialRewardRead
+from ge_api.services.trial_stream import resolve_trial_stream
+from ge_core.live_trajectory import LiveStreamState, read_meta, read_steps
 
 router = APIRouter(prefix="/trials", tags=["trials"])
+
+
+class EventStreamResponse(StreamingResponse):
+    media_type = "text/event-stream"
+
+
+@router.get(
+    "/{trial_id}/stream",
+    summary="Live ATIF trajectory preview",
+    response_class=EventStreamResponse,
+)
+async def stream_trial(
+    request: Request,
+    principal: CurrentUser,
+    session: DbSession,
+    trial_id: str,
+) -> StreamingResponse:
+    """Stream normalized preview steps, then the worker-sealed ATIF document."""
+    resolved = await resolve_trial_stream(session, principal, trial_id)
+    if resolved is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
+        )
+    # Authorization is complete and the generator reads bounded scrubbed files.
+    # Release the database connection before a potentially long-lived stream.
+    await session.close()
+    try:
+        cursor = max(int(request.headers.get("last-event-id", "0")), 0)
+    except ValueError:
+        cursor = 0
+
+    async def events():
+        nonlocal cursor
+        previous_meta = resolved.meta
+        degraded_announced = False
+        yield _sse("state", _public_meta(previous_meta))
+        while True:
+            meta = await asyncio.to_thread(read_meta, resolved.trial_dir)
+            if meta is None:
+                yield _sse(
+                    "failed", {"state": "failed", "detail": "live preview unavailable"}
+                )
+                return
+            if meta.last_step_id > cursor:
+                steps = await asyncio.to_thread(
+                    read_steps, resolved.trial_dir, after=cursor
+                )
+                for step in steps:
+                    cursor = step["step_id"]
+                    yield _sse("step", step, event_id=cursor)
+            if meta != previous_meta:
+                yield _sse("state", _public_meta(meta))
+                previous_meta = meta
+            if meta.state is LiveStreamState.UNSUPPORTED:
+                yield _sse(meta.state.value, _public_meta(meta))
+                return
+            if meta.state is LiveStreamState.DEGRADED:
+                if not degraded_announced:
+                    yield _sse(meta.state.value, _public_meta(meta))
+                    degraded_announced = True
+            else:
+                degraded_announced = False
+            if meta.state is LiveStreamState.COMPLETE:
+                trajectory = await asyncio.to_thread(resolved.authoritative_trajectory)
+                if trajectory is None:
+                    yield _sse(
+                        "failed",
+                        {
+                            "state": "failed",
+                            "detail": "authoritative trajectory unavailable",
+                        },
+                    )
+                else:
+                    yield _sse(
+                        "complete",
+                        {
+                            "state": "complete",
+                            "trial_id": str(meta.trial_id) if meta.trial_id else None,
+                            "trajectory": trajectory,
+                        },
+                    )
+                return
+            if meta.state in {LiveStreamState.FAILED, LiveStreamState.CANCELLED}:
+                payload = _public_meta(meta)
+                trajectory = await asyncio.to_thread(resolved.authoritative_trajectory)
+                if trajectory is not None:
+                    payload["trajectory"] = trajectory
+                yield _sse(meta.state.value, payload)
+                return
+            if await request.is_disconnected():
+                return
+            await asyncio.sleep(0.5)
+
+    return EventStreamResponse(
+        events(),
+        headers={
+            "Cache-Control": "private, no-store",
+            "Vary": "X-Dev-User",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+def _public_meta(meta) -> dict[str, Any]:
+    return meta.model_dump(mode="json", exclude={"authoritative_trajectory"})
+
+
+def _sse(event: str, data: dict[str, Any], *, event_id: int | None = None) -> str:
+    prefix = f"id: {event_id}\n" if event_id is not None else ""
+    payload = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+    return f"{prefix}event: {event}\ndata: {payload}\n\n"
 
 
 @router.get("", response_model=Page[TrialRead], summary="Search trials")

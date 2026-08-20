@@ -1791,6 +1791,13 @@
             ],
             "title": "Last Error"
           },
+          "live_trial_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Live Trial Ids",
+            "type": "array"
+          },
           "refused_env_count": {
             "default": 0,
             "minimum": 0.0,
@@ -7219,6 +7226,65 @@
           }
         },
         "summary": "Per-dimension rewards for a trial",
+        "tags": [
+          "trials"
+        ]
+      }
+    },
+    "/trials/{trial_id}/stream": {
+      "get": {
+        "description": "Stream normalized preview steps, then the worker-sealed ATIF document.",
+        "operationId": "streamTrial",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trial_id",
+            "required": true,
+            "schema": {
+              "title": "Trial Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Live ATIF trajectory preview",
         "tags": [
           "trials"
         ]

@@ -345,6 +345,8 @@ class JobSubmissionRead(BaseModel):
     #: Populated as ingestion commits trials. Polling this field bridges the
     #: launch-to-result gap until ticket 105's live stream exists.
     trial_ids: list[UUID] = Field(default_factory=list)
+    #: Worker-published references exist before Harbor assigns durable UUIDs.
+    live_trial_ids: list[str] = Field(default_factory=list)
     submitted_by: str | None = None
     env: JobEnvSelectors = Field(default_factory=JobEnvSelectors)
     #: Historical/raw-insert rows may predate the exact selector registry.

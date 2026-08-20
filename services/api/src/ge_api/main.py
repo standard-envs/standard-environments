@@ -126,13 +126,17 @@ async def _validation_error_without_echo(
     )
 
 
-async def _private_job_read_cache_boundary(
+async def _private_read_cache_boundary(
     request: Request,
     call_next: Callable[[Request], Awaitable[Response]],
 ) -> Response:
-    """Keep principal-scoped job reads out of shared and inter-user caches."""
+    """Keep principal-scoped job and live-trial reads out of shared caches."""
     response = await call_next(request)
-    if request.method == "GET" and request.url.path.startswith("/jobs/"):
+    path = request.url.path
+    is_private_read = path.startswith("/jobs/") or (
+        path.startswith("/trials/") and path.endswith("/stream")
+    )
+    if request.method == "GET" and is_private_read:
         response.headers["Cache-Control"] = "private, no-store"
         vary = {
             item.strip()
@@ -166,7 +170,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
-    app.middleware("http")(_private_job_read_cache_boundary)
+    app.middleware("http")(_private_read_cache_boundary)
 
     # Registered before the routers so nothing can 422 with an echoed body.
     app.add_exception_handler(RequestValidationError, _validation_error_without_echo)

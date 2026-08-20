@@ -1,0 +1,390 @@
+from __future__ import annotations
+
+import asyncio
+import os
+import threading
+from pathlib import Path
+from uuid import UUID, uuid4
+
+import pytest
+
+from ge_api.db.tables import Job, JobSubmission, Task, Trial
+from ge_api.services.bundles import ingest_bundle
+from ge_api.services.trial_stream import resolve_trial_stream
+from ge_api.testing import as_user, write_bundle
+from ge_core.live_trajectory import (
+    LiveStreamMeta,
+    LiveStreamState,
+    append_step,
+    make_stream_ref,
+    read_meta,
+    write_authoritative,
+    write_meta,
+)
+from ge_core.ports.identity import Principal, Role
+from ge_core.ports.runner import RunStatus
+
+CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
+FINAL_TRIAL_ID = UUID("11111111-2222-4333-8444-555555555555")
+OTHER_TRIAL_ID = UUID("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee")
+
+
+@pytest.fixture
+async def stream_task(session, users, bundle_storage, tmp_path) -> Task:
+    result = await ingest_bundle(
+        session,
+        bundle_storage,
+        CONTRIBUTOR,
+        write_bundle(tmp_path / "bundle"),
+    )
+    return result.task
+
+
+async def _stream_job(session, task: Task, tmp_path: Path):
+    job_id = uuid4()
+    output = tmp_path / "jobs" / str(job_id)
+    trial = output / "widget__live"
+    trial.mkdir(parents=True)
+    job = JobSubmission(
+        job_id=job_id,
+        task_id=task.task_id,
+        env=[],
+        credentials=[],
+        submitted_by="dev-contributor",
+        status=RunStatus.RUNNING,
+        environment="docker",
+        harbor_job_config={},
+        output_dir=str(output),
+        external_ref="4242",
+    )
+    session.add(job)
+    await session.flush()
+    return job, trial
+
+
+def _terminal_stream(
+    job: JobSubmission,
+    trial: Path,
+    *,
+    state: LiveStreamState = LiveStreamState.COMPLETE,
+    trial_id: UUID | None = FINAL_TRIAL_ID,
+) -> str:
+    stream_ref = make_stream_ref(job.job_id, trial.name)
+    append_step(
+        trial,
+        {
+            "step_id": 1,
+            "timestamp": "2026-08-19T19:02:25Z",
+            "source": "user",
+            "message": "task",
+        },
+    )
+    append_step(
+        trial,
+        {
+            "step_id": 2,
+            "timestamp": "2026-08-19T19:02:26Z",
+            "source": "agent",
+            "message": "preview answer",
+        },
+    )
+    trajectory = {
+        "schema_version": "ATIF-v1.7",
+        "steps": [
+            {
+                "step_id": 1,
+                "timestamp": "2026-08-19T19:02:25Z",
+                "source": "user",
+                "message": "task",
+            },
+            {
+                "step_id": 2,
+                "timestamp": "2026-08-19T19:02:26Z",
+                "source": "agent",
+                "message": "authoritative answer",
+            },
+        ],
+        "final_metrics": {"total_cost_usd": 0.25, "total_steps": 2},
+    }
+    write_authoritative(trial, trajectory, stream_ref=stream_ref)
+    write_meta(
+        trial,
+        LiveStreamMeta(
+            stream_ref=stream_ref,
+            trial_name=trial.name,
+            agent_name="codex",
+            model_name="gpt-5.2",
+            state=state,
+            last_step_id=2,
+            trial_id=trial_id,
+        ),
+    )
+    return stream_ref
+
+
+async def test_job_read_discovers_live_stream_and_resume_returns_terminal_atif(
+    client, session, users, stream_task, tmp_path
+) -> None:
+    job, trial = await _stream_job(session, stream_task, tmp_path)
+    stream_ref = _terminal_stream(job, trial)
+
+    job_response = await client.get(
+        f"/jobs/{job.job_id}", headers=as_user("dev-contributor")
+    )
+    response = await client.get(
+        f"/trials/{stream_ref}/stream",
+        headers={**as_user("dev-contributor"), "Last-Event-ID": "1"},
+    )
+
+    assert job_response.status_code == 200, job_response.text
+    assert job_response.json()["live_trial_ids"] == [stream_ref]
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert response.headers["cache-control"] == "private, no-store"
+    assert response.headers["vary"].lower() == "x-dev-user"
+    assert response.headers["x-accel-buffering"] == "no"
+    assert "id: 1\n" not in response.text
+    assert response.text.count("id: 2\n") == 1
+    assert '"message":"preview answer"' in response.text
+    assert '"message":"authoritative answer"' in response.text
+    assert "event: complete" in response.text
+
+
+async def test_stream_auth_failures_are_private_and_do_not_poison_owner_read(
+    client, session, users, stream_task, tmp_path
+) -> None:
+    job, trial = await _stream_job(session, stream_task, tmp_path)
+    stream_ref = _terminal_stream(job, trial)
+    uri = f"/trials/{stream_ref}/stream"
+
+    unauthorized = await client.get(
+        uri, headers={"Authorization": "Bearer invalid-stream-token"}
+    )
+    hidden = await client.get(uri, headers=as_user("dev-reviewer"))
+    owner = await client.get(uri, headers=as_user("dev-contributor"))
+
+    assert unauthorized.status_code == 401
+    assert hidden.status_code == 404
+    for response in (unauthorized, hidden, owner):
+        assert response.headers["cache-control"] == "private, no-store"
+        assert response.headers["vary"].lower() == "x-dev-user"
+    assert owner.status_code == 200, owner.text
+    assert "authoritative answer" in owner.text
+
+
+async def test_completed_trial_uuid_resolves_the_same_authoritative_stream(
+    client, session, users, stream_task, tmp_path
+) -> None:
+    job, trial_dir = await _stream_job(session, stream_task, tmp_path)
+    _terminal_stream(job, trial_dir)
+    session.add(Job(job_id=job.job_id, harbor_payload={}, n_total_trials=1))
+    session.add(
+        Trial(
+            trial_id=FINAL_TRIAL_ID,
+            job_id=job.job_id,
+            trial_name=trial_dir.name,
+            task_id=stream_task.task_id,
+            task_name=stream_task.qualified_name,
+            agent_name="codex",
+            submitted_by="dev-contributor",
+            harbor_payload={},
+        )
+    )
+    await session.flush()
+
+    response = await client.get(
+        f"/trials/{FINAL_TRIAL_ID}/stream", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 200, response.text
+    assert "event: complete" in response.text
+    assert '"message":"authoritative answer"' in response.text
+
+
+async def test_trial_uuid_must_match_the_worker_sealed_uuid(
+    client, session, users, stream_task, tmp_path
+) -> None:
+    job, trial_dir = await _stream_job(session, stream_task, tmp_path)
+    _terminal_stream(job, trial_dir)
+    session.add(Job(job_id=job.job_id, harbor_payload={}, n_total_trials=2))
+    for trial_id in (FINAL_TRIAL_ID, OTHER_TRIAL_ID):
+        session.add(
+            Trial(
+                trial_id=trial_id,
+                job_id=job.job_id,
+                trial_name=trial_dir.name,
+                task_id=stream_task.task_id,
+                task_name=stream_task.qualified_name,
+                agent_name="codex",
+                submitted_by="dev-contributor",
+                harbor_payload={},
+            )
+        )
+    await session.flush()
+
+    assert await resolve_trial_stream(session, CONTRIBUTOR, str(OTHER_TRIAL_ID)) is None
+
+    matching = await client.get(
+        f"/trials/{FINAL_TRIAL_ID}/stream", headers=as_user("dev-contributor")
+    )
+    mismatched = await client.get(
+        f"/trials/{OTHER_TRIAL_ID}/stream", headers=as_user("dev-contributor")
+    )
+    meta = read_meta(trial_dir)
+    assert meta is not None
+    write_meta(trial_dir, meta.model_copy(update={"trial_id": None}))
+    missing = await client.get(
+        f"/trials/{FINAL_TRIAL_ID}/stream", headers=as_user("dev-contributor")
+    )
+
+    assert matching.status_code == 200
+    assert mismatched.status_code == 404
+    assert missing.status_code == 404
+
+
+@pytest.mark.parametrize("state", [LiveStreamState.FAILED, LiveStreamState.CANCELLED])
+async def test_non_success_terminal_stream_keeps_authoritative_atif(
+    client, session, users, stream_task, tmp_path, state
+) -> None:
+    job, trial = await _stream_job(session, stream_task, tmp_path)
+    stream_ref = _terminal_stream(job, trial, state=state)
+
+    response = await client.get(
+        f"/trials/{stream_ref}/stream", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 200, response.text
+    assert f"event: {state.value}" in response.text
+    assert f'"state":"{state.value}"' in response.text
+    assert '"message":"authoritative answer"' in response.text
+
+
+async def test_stream_refuses_a_hardlinked_authoritative_copy(
+    client, session, users, stream_task, tmp_path
+) -> None:
+    job, trial = await _stream_job(session, stream_task, tmp_path)
+    stream_ref = _terminal_stream(job, trial)
+    os.link(
+        trial / ".ge-live" / "trajectory.json",
+        tmp_path / "attacker-hardlink.json",
+    )
+
+    response = await client.get(
+        f"/trials/{stream_ref}/stream", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 200
+    assert "event: failed" in response.text
+    assert "authoritative trajectory unavailable" in response.text
+    assert "authoritative answer" not in response.text
+
+
+async def test_job_live_discovery_does_not_block_unrelated_requests(
+    client, session, users, stream_task, tmp_path, monkeypatch
+) -> None:
+    import ge_api.routers.jobs as jobs_router
+
+    job, _ = await _stream_job(session, stream_task, tmp_path)
+    entered = threading.Event()
+    release = threading.Event()
+    timed_out = False
+
+    def blocking_discovery(*_args):
+        nonlocal timed_out
+        entered.set()
+        if not release.wait(timeout=1):
+            timed_out = True
+        return []
+
+    monkeypatch.setattr(jobs_router, "list_live_streams", blocking_discovery)
+    request = asyncio.create_task(
+        client.get(f"/jobs/{job.job_id}", headers=as_user("dev-contributor"))
+    )
+    try:
+        for _ in range(100):
+            if entered.is_set():
+                break
+            await asyncio.sleep(0.01)
+        assert entered.is_set()
+        assert not timed_out
+        health = await client.get("/health")
+        assert health.status_code == 200
+    finally:
+        release.set()
+    response = await request
+    assert response.status_code == 200
+
+
+async def test_stream_file_reads_do_not_block_unrelated_requests(
+    client, session, users, stream_task, tmp_path, monkeypatch
+) -> None:
+    import ge_api.routers.trials as trials_router
+
+    job, trial = await _stream_job(session, stream_task, tmp_path)
+    stream_ref = _terminal_stream(job, trial)
+    entered = threading.Event()
+    release = threading.Event()
+    timed_out = False
+    original_read_steps = trials_router.read_steps
+
+    def blocking_read_steps(*args, **kwargs):
+        nonlocal timed_out
+        entered.set()
+        if not release.wait(timeout=1):
+            timed_out = True
+        return original_read_steps(*args, **kwargs)
+
+    monkeypatch.setattr(trials_router, "read_steps", blocking_read_steps)
+    request = asyncio.create_task(
+        client.get(f"/trials/{stream_ref}/stream", headers=as_user("dev-contributor"))
+    )
+    try:
+        for _ in range(100):
+            if entered.is_set():
+                break
+            await asyncio.sleep(0.01)
+        assert entered.is_set()
+        assert not timed_out
+        health = await client.get("/health")
+        assert health.status_code == 200
+    finally:
+        release.set()
+    response = await request
+    assert response.status_code == 200
+
+
+async def test_degraded_stream_recovers_on_the_same_connection(
+    client, session, users, stream_task, tmp_path, monkeypatch
+) -> None:
+    import ge_api.routers.trials as trials_router
+
+    job, trial = await _stream_job(session, stream_task, tmp_path)
+    stream_ref = _terminal_stream(
+        job, trial, state=LiveStreamState.DEGRADED, trial_id=None
+    )
+    degraded = read_meta(trial)
+    assert degraded is not None
+    running = degraded.model_copy(
+        update={"state": LiveStreamState.RUNNING, "detail": None}
+    )
+    complete = running.model_copy(
+        update={"state": LiveStreamState.COMPLETE, "trial_id": FINAL_TRIAL_ID}
+    )
+    states = iter((degraded, running, complete))
+    monkeypatch.setattr(trials_router, "read_meta", lambda _trial: next(states))
+
+    response = await client.get(
+        f"/trials/{stream_ref}/stream", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 200, response.text
+    assert "event: degraded" in response.text
+    assert '"state":"running"' in response.text
+    assert "event: complete" in response.text
+    assert '"message":"authoritative answer"' in response.text
+
+
+def test_stream_openapi_declares_only_sse_response(api_app) -> None:
+    operation = api_app.openapi()["paths"]["/trials/{trial_id}/stream"]["get"]
+
+    assert set(operation["responses"]["200"]["content"]) == {"text/event-stream"}

@@ -564,3 +564,40 @@ def test_safe_trial_and_listing_fail_closed_on_mismatched_identity(
     link.symlink_to(outside, target_is_directory=True)
     with pytest.raises(ValueError, match="unsafe trial directory"):
         safe_trial_directory(tmp_path, link.name)
+
+
+def test_live_stream_listing_fails_closed_at_output_and_trial_limits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = _trial(tmp_path, "first")
+    write_meta(
+        first,
+        LiveStreamMeta(
+            stream_ref=make_stream_ref(JOB_ID, first.name),
+            trial_name=first.name,
+            agent_name="codex",
+            state=LiveStreamState.RUNNING,
+        ),
+    )
+    (tmp_path / "one.txt").touch()
+    (tmp_path / "two.txt").touch()
+    monkeypatch.setattr(live_module, "_MAX_LIVE_OUTPUT_ENTRIES", 2)
+
+    assert list_live_streams(tmp_path, JOB_ID) == []
+
+    (tmp_path / "one.txt").unlink()
+    (tmp_path / "two.txt").unlink()
+    second = _trial(tmp_path, "second")
+    write_meta(
+        second,
+        LiveStreamMeta(
+            stream_ref=make_stream_ref(JOB_ID, second.name),
+            trial_name=second.name,
+            agent_name="codex",
+            state=LiveStreamState.RUNNING,
+        ),
+    )
+    monkeypatch.setattr(live_module, "_MAX_LIVE_OUTPUT_ENTRIES", 4096)
+    monkeypatch.setattr(live_module, "_MAX_LIVE_STREAMS", 1)
+
+    assert list_live_streams(tmp_path, JOB_ID) == []
