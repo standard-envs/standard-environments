@@ -47,7 +47,7 @@ import json
 import logging
 import math
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -65,8 +65,10 @@ from ge_api.db.tables import (
     Job,
     Model,
     Trial,
+    TrialCriterionResult,
     TrialReward,
 )
+from ge_core.harbor.reward_details import InvalidRewardDetails, parse_reward_details
 from ge_core.harbor.reward_errors import (
     collect_reward_errors,
     normalize_reward_error_kind,
@@ -194,8 +196,44 @@ def _read_trial_results(output_dir: Path | str | None) -> _TrialReadBatch:
         reward_errors = collect_reward_errors(result_path.parent)
         if reward_errors:
             payload["_ge_reward_errors"] = reward_errors
+        reward_details = _collect_reward_details(result_path.parent)
+        # Reading the completed on-disk trial is itself the authority marker.
+        # Absence means this terminal snapshot produced no criterion evidence;
+        # it must clear an older regrade rather than look like a partial replay.
+        payload["_ge_reward_details"] = reward_details or {}
         trials.append(payload)
     return _TrialReadBatch(trials, unreadable)
+
+
+def _collect_reward_details(trial_dir: Path) -> dict[str, Any] | None:
+    """Read root and step sidecars using TrialReward's dimension namespace."""
+    root = trial_dir / "verifier" / "reward-details.json"
+    paths = [root, *sorted(trial_dir.glob("steps/*/verifier/reward-details.json"))]
+    found = False
+    collected: dict[str, Any] = {}
+    for path in paths:
+        if not path.exists():
+            continue
+        found = True
+        try:
+            document = json.loads(path.read_text())
+        except (OSError, json.JSONDecodeError):
+            logger.warning("invalid reward details at %s", path)
+            return {}
+        if not isinstance(document, Mapping):
+            logger.warning("non-object reward details at %s", path)
+            return {}
+        prefix = None if path == root else path.parent.parent.name
+        for dimension, detail in document.items():
+            if not isinstance(dimension, str):
+                logger.warning("non-string reward dimension at %s", path)
+                return {}
+            namespaced = f"{prefix}/{dimension}" if prefix else dimension
+            if namespaced in collected:
+                logger.warning("duplicate reward dimension at %s", path)
+                return {}
+            collected[namespaced] = detail
+    return collected if found else None
 
 
 def _read_lock_digest(lock_path: Path) -> str | None:
@@ -426,7 +464,14 @@ async def ingest_trial_result(
         "cost_usd": cost,
         "submitted_by": submitted_by,
         "credential_source": effective_source,
-        "harbor_payload": scrubbed_trial,
+        # Criterion details are Category B rows. Keeping the internal sidecar
+        # alongside them in Harbor's Category A payload would create a second,
+        # unconstrained representation that can drift from the normalized one.
+        "harbor_payload": {
+            key: value
+            for key, value in scrubbed_trial.items()
+            if key != "_ge_reward_details"
+        },
     }
 
     persisted_source = await session.scalar(
@@ -451,6 +496,13 @@ async def ingest_trial_result(
     # silently defeat that guard. `_ingest_rewards` scrubs every dimension
     # before persistence and stores no other trial content.
     n_rewards = await _ingest_rewards(session, trial_id, trial_result, scrub=scrub)
+    await _ingest_criterion_results(
+        session,
+        trial_id,
+        trial_result,
+        exception_type=exception_info.get("exception_type"),
+        scrub=scrub,
+    )
 
     costed = False
     if any(v is not None for v in (n_input, n_cache, n_output, cost)):
@@ -487,6 +539,73 @@ async def ingest_trial_result(
         costed = True
 
     return n_rewards, costed
+
+
+async def _ingest_criterion_results(
+    session: AsyncSession,
+    trial_id: UUID,
+    trial_result: dict[str, Any],
+    *,
+    exception_type: object,
+    scrub: Callable[[str], str],
+) -> None:
+    """Replace criterion rows only from authoritative terminal evidence."""
+    has_sidecar = "_ge_reward_details" in trial_result
+    verifier_result = trial_result.get("verifier_result")
+    explicit_void = bool(exception_type) and verifier_result is None
+    if not has_sidecar and not explicit_void:
+        return
+
+    rows = []
+    if has_sidecar:
+        try:
+            rows = parse_reward_details(trial_result["_ge_reward_details"], scrub=scrub)
+        except InvalidRewardDetails:
+            # A present but invalid terminal document is authoritative absence,
+            # never permission to retain an older grader's criterion rows.
+            logger.warning("invalid reward details for trial %s", trial_id)
+
+    if rows:
+        terminal_dimensions = set(
+            await session.scalars(
+                sa.select(TrialReward.dimension).where(TrialReward.trial_id == trial_id)
+            )
+        )
+        if any(row.dimension not in terminal_dimensions for row in rows):
+            logger.warning(
+                "reward details do not bind to terminal dimensions for trial %s",
+                trial_id,
+            )
+            rows = []
+
+    await session.execute(
+        sa.delete(TrialCriterionResult).where(TrialCriterionResult.trial_id == trial_id)
+    )
+    if rows:
+        await session.execute(
+            sa.insert(TrialCriterionResult),
+            [
+                {
+                    "trial_id": trial_id,
+                    "dimension": row.dimension,
+                    "criterion_id": row.criterion_id,
+                    "criterion_name": row.criterion_name,
+                    "score": row.score,
+                    "weight": row.weight,
+                    "passed": row.passed,
+                    "raw": row.raw,
+                    "reasoning": row.reasoning,
+                    "description": row.description,
+                    "status": row.status.value,
+                    "error": row.error,
+                    "attempts": row.attempts,
+                    "kind": row.kind,
+                    "judge_agent": row.judge_agent,
+                    "judge_model": row.judge_model,
+                }
+                for row in rows
+            ],
+        )
 
 
 async def _ingest_rewards(

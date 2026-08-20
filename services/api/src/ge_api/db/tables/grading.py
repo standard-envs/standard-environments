@@ -31,6 +31,53 @@ from sqlalchemy.orm import Mapped, mapped_column
 from ge_api.db.base import Base, Timestamp, created_at, digest_check
 
 
+class TrialCriterionResult(Base):
+    """One RewardKit criterion outcome, keyed by its upstream identity.
+
+    Criterion ids are stored verbatim because ``gt_grades`` uses the same
+    ``(trial_id, criterion_id)`` identity. The dimension remains in the primary
+    key because separate rewards may legitimately use the same local id.
+    """
+
+    __tablename__ = "trial_criterion_results"
+    __table_args__ = (
+        sa.CheckConstraint("status IN ('scored', 'errored')", name="status"),
+        sa.CheckConstraint(
+            "(status = 'scored' AND score IS NOT NULL AND passed IS NOT NULL "
+            "AND error IS NULL) OR "
+            "(status = 'errored' AND score IS NULL AND passed IS NULL "
+            "AND error IS NOT NULL AND btrim(error) <> '')",
+            name="outcome_shape",
+        ),
+        sa.CheckConstraint("weight IS NULL OR weight >= 0", name="weight_nonnegative"),
+        sa.CheckConstraint(
+            "attempts IS NULL OR attempts >= 0", name="attempts_nonnegative"
+        ),
+        sa.Index("ix_trial_criterion_results_criterion_id", "criterion_id"),
+    )
+
+    trial_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("trials.trial_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    dimension: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    criterion_id: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    criterion_name: Mapped[str | None] = mapped_column(sa.Text)
+    score: Mapped[float | None] = mapped_column(sa.Float)
+    weight: Mapped[float | None] = mapped_column(sa.Float)
+    passed: Mapped[bool | None] = mapped_column(sa.Boolean)
+    raw: Mapped[str | None] = mapped_column(sa.Text)
+    reasoning: Mapped[str | None] = mapped_column(sa.Text)
+    description: Mapped[str | None] = mapped_column(sa.Text)
+    status: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    error: Mapped[str | None] = mapped_column(sa.Text)
+    attempts: Mapped[int | None] = mapped_column(sa.Integer)
+    kind: Mapped[str | None] = mapped_column(sa.Text)
+    judge_agent: Mapped[str | None] = mapped_column(sa.Text)
+    judge_model: Mapped[str | None] = mapped_column(sa.Text)
+
+
 class GtGrade(Base):
     """A human's score for one criterion on one trial.
 

@@ -46,6 +46,7 @@ from ge_api.db.tables.grading import (
     CalibrationPoint,
     CalibrationSummary,
     GtGrade,
+    TrialCriterionResult,
 )
 from ge_api.db.tables.harbor import (
     UNKNOWN_PROVIDER,
@@ -151,6 +152,7 @@ __all__ = [
     "TaskEnvironmentImage",
     "TaskShare",
     "Trial",
+    "TrialCriterionResult",
     "TrialReward",
     "User",
     "UserCredential",

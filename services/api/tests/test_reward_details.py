@@ -1,0 +1,449 @@
+"""RewardKit criterion evidence is normalized without changing Harbor rewards."""
+
+from __future__ import annotations
+
+import json
+from importlib.util import find_spec
+from pathlib import Path
+from uuid import UUID
+
+import pytest
+import sqlalchemy as sa
+
+import ge_api.db.tables as db_tables
+from ge_api.db.tables import Base, GtGrade, Trial, TrialReward
+from ge_api.services.results import ingest_trial_result, read_trial_results
+from ge_core.models.trial import RewardStatus
+from ge_core.scrubber import Scrubber
+
+TRIAL_ID = UUID("22222222-3333-4444-8555-666666666666")
+
+
+def _criterion_table():
+    return db_tables.TrialCriterionResult
+
+
+def _parse_reward_details(document, *, scrub):
+    from ge_core.harbor.reward_details import parse_reward_details
+
+    return parse_reward_details(document, scrub=scrub)
+
+
+def _details(
+    *, criterion_id: str = "ver_alpha", reasoning: str = "kept"
+) -> dict[str, object]:
+    """The object shape emitted by pinned harbor-rewardkit 0.1.7."""
+    return {
+        "mean_score": {
+            "score": 0.5,
+            "criteria": [
+                {
+                    "id": criterion_id,
+                    "name": "states_alpha",
+                    "value": 1,
+                    "raw": "yes",
+                    "weight": 2,
+                    "description": "States alpha",
+                    "reasoning": reasoning,
+                },
+                {
+                    "id": "ver_beta",
+                    "name": "states_beta",
+                    "value": 0,
+                    "raw": "no",
+                    "weight": 1,
+                    "description": "States beta",
+                    "reasoning": "the answer never mentioned beta",
+                },
+                {
+                    "id": "ver_timeout",
+                    "name": "states_gamma",
+                    "value": 0,
+                    "weight": 1,
+                    "description": "States gamma",
+                    "error": "LLM judge timed out after 900 seconds",
+                },
+            ],
+            "kind": "agent",
+            "judge": {"agent": "codex", "model": "gpt-5.4-mini"},
+        }
+    }
+
+
+def _trial_payload(
+    *, reward: float | None = 0.5, exception_type: str | None = None
+) -> dict[str, object]:
+    return {
+        "id": str(TRIAL_ID),
+        "task_name": "acme/widget",
+        "trial_name": "widget__criteria",
+        "agent_info": {"name": "codex", "version": "1"},
+        "verifier_result": (
+            {"rewards": {"mean_score": reward, "reward": reward}}
+            if reward is not None
+            else None
+        ),
+        "exception_info": (
+            {"exception_type": exception_type} if exception_type else None
+        ),
+    }
+
+
+def _write_terminal_trial(
+    root: Path,
+    payload: dict[str, object],
+    *,
+    details: dict[str, object] | None,
+) -> None:
+    trial_dir = root / str(payload["trial_name"])
+    verifier_dir = trial_dir / "verifier"
+    verifier_dir.mkdir(parents=True, exist_ok=True)
+    (trial_dir / "result.json").write_text(json.dumps(payload), encoding="utf-8")
+    (trial_dir / "lock.json").write_text(
+        json.dumps(
+            {
+                "schema_version": "1.0",
+                "task": {
+                    "name": "widget",
+                    "type": "local",
+                    "digest": "sha256:" + "e" * 64,
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    details_path = verifier_dir / "reward-details.json"
+    if details is None:
+        details_path.unlink(missing_ok=True)
+    else:
+        details_path.write_text(json.dumps(details), encoding="utf-8")
+
+
+def test_trial_criterion_results_table_is_registered() -> None:
+    assert "trial_criterion_results" in Base.metadata.tables
+
+
+async def test_trial_criterion_results_fk_uses_base_convention(session) -> None:
+    constraint_name = await session.scalar(
+        sa.text(
+            "SELECT conname FROM pg_constraint "
+            "WHERE conrelid = 'trial_criterion_results'::regclass "
+            "AND contype = 'f'"
+        )
+    )
+
+    assert constraint_name == "fk_trial_criterion_results_trial_id"
+
+
+def test_pinned_rewardkit_shapes_preserve_exact_ids_and_outcomes() -> None:
+    assert find_spec("ge_core.harbor.reward_details") is not None
+    rows = _parse_reward_details(_details(), scrub=Scrubber())
+
+    assert [(row.dimension, row.criterion_id) for row in rows] == [
+        ("mean_score", "ver_alpha"),
+        ("mean_score", "ver_beta"),
+        ("mean_score", "ver_timeout"),
+    ]
+    assert rows[0].status is RewardStatus.SCORED
+    assert rows[0].score == 1.0
+    assert rows[0].weight == 2.0
+    assert rows[0].passed is True
+    assert rows[0].raw == "yes"
+    assert rows[0].reasoning == "kept"
+    assert rows[0].kind == "agent"
+    assert rows[0].judge_agent == "codex"
+    assert rows[0].judge_model == "gpt-5.4-mini"
+    assert rows[1].passed is False
+    assert rows[2].status is RewardStatus.ERRORED
+    assert rows[2].score is None
+    assert rows[2].passed is None
+    assert rows[2].attempts == 1
+    assert "timed out" in (rows[2].error or "")
+
+    components = _parse_reward_details(
+        {
+            "quality": [
+                {"score": 1.0, "criteria": [{"id": "light", "value": 1}]},
+                {"score": 0.0, "criteria": [{"id": "heavy", "value": 0}]},
+            ]
+        },
+        scrub=Scrubber(),
+    )
+    assert [(row.dimension, row.criterion_id) for row in components] == [
+        ("quality", "light"),
+        ("quality", "heavy"),
+    ]
+
+
+def test_criterion_identity_is_never_scrubbed_or_invented() -> None:
+    secret_id = "sk-proj-" + "CriterionIdentity9" * 2
+    with pytest.raises(ValueError, match="credential material"):
+        _parse_reward_details(
+            _details(criterion_id=secret_id), scrub=Scrubber([secret_id])
+        )
+
+    assert (
+        _parse_reward_details(
+            {
+                "mean_score": {
+                    "score": 1.0,
+                    "criteria": [{"name": "unnamed", "value": 1}],
+                }
+            },
+            scrub=Scrubber(),
+        )
+        == []
+    )
+
+    secret = "sk-proj-" + "CriterionReasoning9" * 2
+    [first, *_] = _parse_reward_details(
+        _details(reasoning=f"judge echoed {secret} " + "x" * 20_000),
+        scrub=Scrubber([secret]),
+    )
+    assert secret not in (first.reasoning or "")
+    assert len((first.reasoning or "").encode()) <= 8_192
+
+
+def test_rewardkit_metadata_is_scrubbed_and_bounded() -> None:
+    secret = "sk-proj-" + "CriterionMetadata9" * 2
+    oversized = f"metadata-{secret}-" + "x" * 20_000
+    [row] = _parse_reward_details(
+        {
+            "mean_score": {
+                "score": 1.0,
+                "criteria": [{"id": "ver_metadata", "value": 1}],
+                "kind": oversized,
+                "judge": {"agent": oversized, "model": oversized},
+            }
+        },
+        scrub=Scrubber([secret]),
+    )
+
+    for value in (row.kind, row.judge_agent, row.judge_model):
+        assert value is not None
+        assert secret not in value
+        assert len(value.encode()) <= 8_192
+
+
+@pytest.mark.parametrize("error", ["", "   \t\n"])
+def test_blank_rewardkit_error_is_normalized_to_scored(error: str) -> None:
+    [row] = _parse_reward_details(
+        {
+            "mean_score": {
+                "score": 1.0,
+                "criteria": [{"id": "ver_blank_error", "value": 1, "error": error}],
+            }
+        },
+        scrub=Scrubber(),
+    )
+
+    assert row.status is RewardStatus.SCORED
+    assert row.score == 1.0
+    assert row.passed is True
+    assert row.error is None
+
+
+def test_terminal_reader_collects_reward_details_evidence(tmp_path) -> None:
+    payload = _trial_payload()
+    details = _details()
+    _write_terminal_trial(tmp_path, payload, details=details)
+
+    [terminal] = read_trial_results(tmp_path)
+
+    assert terminal["_ge_reward_details"] == details
+
+
+def test_terminal_reader_namespaces_step_reward_details(tmp_path) -> None:
+    payload = _trial_payload()
+    payload["verifier_result"] = None
+    payload["step_results"] = [
+        {
+            "step_name": "review",
+            "verifier_result": {"rewards": {"quality": 1.0}},
+        }
+    ]
+    _write_terminal_trial(tmp_path, payload, details=None)
+    step_verifier = (
+        tmp_path / str(payload["trial_name"]) / "steps" / "review" / "verifier"
+    )
+    step_verifier.mkdir(parents=True)
+    step_verifier.joinpath("reward-details.json").write_text(
+        json.dumps(
+            {
+                "quality": {
+                    "score": 1.0,
+                    "criteria": [{"id": "ver_review", "value": 1}],
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    [terminal] = read_trial_results(tmp_path)
+
+    assert terminal["_ge_reward_details"] == {
+        "review/quality": {
+            "score": 1.0,
+            "criteria": [{"id": "ver_review", "value": 1}],
+        }
+    }
+
+
+async def test_reward_details_ingest_is_per_criterion(session, users, tmp_path) -> None:
+    payload = _trial_payload()
+    _write_terminal_trial(tmp_path, payload, details=_details())
+
+    [terminal] = read_trial_results(tmp_path)
+    await ingest_trial_result(session, terminal, submitted_by="dev-contributor")
+
+    rewards = dict(
+        (
+            await session.execute(
+                sa.select(TrialReward.dimension, TrialReward.value).where(
+                    TrialReward.trial_id == TRIAL_ID
+                )
+            )
+        )
+        .tuples()
+        .all()
+    )
+    assert rewards == {"mean_score": 0.5, "reward": 0.5}
+    trial = await session.get(Trial, TRIAL_ID)
+    assert "_ge_reward_details" not in trial.harbor_payload
+
+    rows = list(
+        await session.scalars(
+            sa.select(_criterion_table()).order_by(_criterion_table().criterion_id)
+        )
+    )
+    assert [row.criterion_id for row in rows] == [
+        "ver_alpha",
+        "ver_beta",
+        "ver_timeout",
+    ]
+    alpha = rows[0]
+    assert alpha.dimension == "mean_score"
+    assert alpha.score == 1.0
+    assert alpha.weight == 2.0
+    assert alpha.passed is True
+    assert alpha.reasoning == "kept"
+
+
+async def test_reward_details_must_bind_to_a_terminal_dimension(
+    session, users, tmp_path
+) -> None:
+    payload = _trial_payload()
+    payload["verifier_result"] = {"rewards": {"other_score": 0.5}}
+    _write_terminal_trial(tmp_path, payload, details=_details())
+
+    [terminal] = read_trial_results(tmp_path)
+    await ingest_trial_result(session, terminal)
+
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(_criterion_table()))
+        == 0
+    )
+
+
+async def test_criterion_ids_join_to_gt_grades(session, users, tmp_path) -> None:
+    payload = _trial_payload()
+    _write_terminal_trial(tmp_path, payload, details=_details())
+    [terminal] = read_trial_results(tmp_path)
+    await ingest_trial_result(session, terminal, submitted_by="dev-contributor")
+    session.add(
+        GtGrade(
+            trial_id=TRIAL_ID,
+            criterion_id="ver_beta",
+            dimension="mean_score",
+            score=1.0,
+            is_binary=True,
+            grader_id="dev-reviewer",
+        )
+    )
+    await session.flush()
+
+    joined = (
+        await session.execute(
+            sa.select(
+                _criterion_table().criterion_id,
+                _criterion_table().score,
+                GtGrade.score,
+            ).join(
+                GtGrade,
+                sa.and_(
+                    GtGrade.trial_id == _criterion_table().trial_id,
+                    GtGrade.criterion_id == _criterion_table().criterion_id,
+                ),
+            )
+        )
+    ).tuples()
+    assert joined.all() == [("ver_beta", 0.0, 1.0)]
+
+
+async def test_ingest_is_idempotent_and_replaces_stale_criteria(
+    session, users, tmp_path
+) -> None:
+    payload = _trial_payload()
+    _write_terminal_trial(tmp_path, payload, details=_details())
+    [terminal] = read_trial_results(tmp_path)
+    await ingest_trial_result(session, terminal)
+    await ingest_trial_result(session, terminal)
+
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(_criterion_table()))
+        == 3
+    )
+
+    replacement = {
+        "mean_score": {
+            "score": 0.0,
+            "criteria": [{"id": "ver_new", "name": "new", "value": 0}],
+            "kind": "programmatic",
+        }
+    }
+    updated = _trial_payload(reward=0.0)
+    _write_terminal_trial(tmp_path, updated, details=replacement)
+    [terminal] = read_trial_results(tmp_path)
+    await ingest_trial_result(session, terminal)
+
+    rows = list(await session.scalars(sa.select(_criterion_table())))
+    assert [(row.criterion_id, row.score) for row in rows] == [("ver_new", 0.0)]
+
+
+async def test_terminal_snapshot_without_details_clears_stale_criteria(
+    session, users, tmp_path
+) -> None:
+    payload = _trial_payload()
+    _write_terminal_trial(tmp_path, payload, details=_details())
+    [terminal] = read_trial_results(tmp_path)
+    await ingest_trial_result(session, terminal)
+
+    _write_terminal_trial(tmp_path, payload, details=None)
+    [terminal] = read_trial_results(tmp_path)
+    await ingest_trial_result(session, terminal)
+
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(_criterion_table()))
+        == 0
+    )
+
+
+async def test_void_trial_yields_no_criterion_rows_and_a_void_state(
+    session, users, tmp_path
+) -> None:
+    payload = _trial_payload()
+    _write_terminal_trial(tmp_path, payload, details=_details())
+    [terminal] = read_trial_results(tmp_path)
+    await ingest_trial_result(session, terminal)
+
+    void = _trial_payload(reward=None, exception_type="RewardFileNotFoundError")
+    _write_terminal_trial(tmp_path, void, details=None)
+    [terminal] = read_trial_results(tmp_path)
+    await ingest_trial_result(session, terminal)
+
+    trial = await session.get(Trial, TRIAL_ID)
+    assert trial.exception_type == "RewardFileNotFoundError"
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(_criterion_table()))
+        == 0
+    )
