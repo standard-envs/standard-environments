@@ -37,6 +37,11 @@ from ge_api.db.tables import (
     Task,
     ValidityGateResult,
 )
+from ge_api.services.submission_eligibility import (
+    SubmissionEligibilityCode,
+    SubmissionEligibilityError,
+    evaluate_submission_eligibility,
+)
 from ge_core.models.review import (
     ALLOWED_TRANSITIONS,
     ReviewDecision,
@@ -129,7 +134,11 @@ async def open_submission(
     """
     validate_submission_target(target, rfq_id)
 
-    task = await session.get(Task, task_id)
+    # Shared mutex with gate finalization: a submission pins either the whole
+    # current verdict and its exact history, or the next one, never a mixture.
+    task = await session.scalar(
+        sa.select(Task).where(Task.task_id == task_id).with_for_update()
+    )
     if task is None:
         raise LookupError(f"no task {task_id}")
     if task.contributor_id != principal.user_id and not principal.is_admin:
@@ -146,6 +155,16 @@ async def open_submission(
         raise ReviewForbidden(
             f"task version {task_id} already has submission {existing.submission_id}"
         )
+
+    try:
+        eligibility = await evaluate_submission_eligibility(session, task_id, target)
+    except SubmissionEligibilityError as exc:
+        if exc.code in {
+            SubmissionEligibilityCode.GATE_MISSING,
+            SubmissionEligibilityCode.GATE_NOT_PASSING,
+        }:
+            raise IllegalTransition(ReviewState.DRAFT, ReviewState.SUBMITTED) from exc
+        raise
 
     # A contributor still in `qualifying` gets routed to the SPEC 8.3 gate
     # queue. Computed at submission time rather than read live, so a
@@ -170,6 +189,7 @@ async def open_submission(
         contributor_id=task.contributor_id,
         target=target,
         rfq_id=rfq_id,
+        evidence_history_id=eligibility.evidence_history_id,
         state=ReviewState.SUBMITTED,
         is_qualifying=is_qualifying,
         supersedes_submission_id=supersedes,

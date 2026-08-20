@@ -105,6 +105,7 @@ class Submission(BaseModel):
     contributor_id: str  # -> User.user_id
     target: SubmissionTarget = SubmissionTarget.REVIEW_ONLY
     rfq_id: UUID | None = None  # set when submitted against an RFQ (SPEC 8.2)
+    evidence_history_id: UUID | None = None
     state: ReviewState = ReviewState.SUBMITTED
     assigned_reviewer_id: str | None = None  # -> User.user_id, needs CAN_REVIEW
     is_qualifying: bool = False  # first submission, routed to the SPEC 8.3 gate

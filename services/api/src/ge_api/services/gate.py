@@ -55,16 +55,19 @@ import logging
 import re
 import tempfile
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
+    GateHistory,
+    GateHistoryRung,
+    GateHistoryTrial,
     JobCredential,
     JobSubmission,
     Task,
@@ -502,6 +505,10 @@ class RungResult:
     #: harness-level failure column and a rung that threw is an exception count.
     error: GateError | None = None
     detail: str | None = None
+    #: The exact trial selected by `_read_rungs`. A job can contain a Harbor
+    #: retry for the same agent; eligibility must stand on the result that
+    #: actually supplied the recorded score, not every sibling trial.
+    trial_id: UUID | None = None
 
 
 async def record_gate_result(
@@ -550,7 +557,9 @@ async def record_gate_result(
         return None
 
     job = await session.get(JobSubmission, job_id)
-    task = await session.get(Task, run.task_id)
+    task = await session.scalar(
+        sa.select(Task).where(Task.task_id == run.task_id).with_for_update()
+    )
     if task is None:
         raise GateRunRefused(
             f"gate run {job_id} names task {run.task_id}, which is gone"
@@ -564,6 +573,27 @@ async def record_gate_result(
             f"gate run {job_id} was aimed at digest {run.digest}, "
             f"but task {task.task_id} now reads {task.digest}"
         )
+
+    await session.refresh(run, attribute_names=["result_recorded_at"])
+    if run.result_recorded_at is not None:
+        return await session.get(ValidityGateResult, run.task_id)
+
+    # A terminal job is at-least-once work. Once its exact rung identity is in
+    # immutable history, a delayed replay must not rewrite the mutable current
+    # gate projection -- especially after a newer re-gate has completed.
+    recorded_history_id = await session.scalar(
+        sa.select(GateHistoryRung.history_id)
+        .join(GateHistory, GateHistory.history_id == GateHistoryRung.history_id)
+        .where(
+            GateHistoryRung.job_id == job_id,
+            GateHistory.task_id == run.task_id,
+            GateHistory.digest == run.digest,
+        )
+    )
+    if recorded_history_id is not None:
+        run.result_recorded_at = datetime.now(UTC)
+        await session.flush()
+        return await session.get(ValidityGateResult, run.task_id)
 
     # A pre-ladder row (`rung` NULL) carried both agents in one job. Read it the
     # way it was written rather than guessing a rung for it.
@@ -608,6 +638,8 @@ async def record_gate_result(
                     raise GateRunRefused(
                         "completed oracle rung has no recorded gate result"
                     )
+                run.result_recorded_at = datetime.now(UTC)
+                await session.flush()
                 return completed_gate
         except SpendRefused as exc:
             # The ladder stops here and says why. A gate that ran out of budget
@@ -644,6 +676,7 @@ async def record_gate_result(
 
     values["gate_error"] = gate_error
     values["gate_error_detail"] = gate_error_detail
+    values["evidence_history_id"] = None
     # The time the evidence was produced, not the time it was written, so
     # re-recording one job is a no-op rather than a row whose only change is a
     # clock reading -- which is what "idempotent" has to mean for an
@@ -671,6 +704,10 @@ async def record_gate_result(
     gate = await session.get(ValidityGateResult, task.task_id)
     if gate is not None:
         await session.refresh(gate)
+        history_id = await _record_passing_gate_history(session, gate, run, rungs)
+        if history_id is not None:
+            gate.evidence_history_id = history_id
+            await session.flush()
         logger.info(
             "gate %s rung %s wrote task %s: nop=%s oracle=%s outcome=%s%s",
             run.rung.value if run.rung else "both",
@@ -681,6 +718,8 @@ async def record_gate_result(
             gate.outcome.value,
             " (oracle queued)" if chain else "",
         )
+    run.result_recorded_at = datetime.now(UTC)
+    await session.flush()
     return gate
 
 
@@ -755,7 +794,9 @@ async def _read_rungs(
     """Both rungs, from the trials this job ingested."""
     rows = (
         await session.execute(
-            sa.select(Trial).where(Trial.job_id == job_id).order_by(Trial.started_at)
+            sa.select(Trial)
+            .where(Trial.job_id == job_id)
+            .order_by(Trial.started_at, Trial.finished_at, Trial.trial_id)
         )
     ).scalars()
 
@@ -776,8 +817,125 @@ async def _read_rungs(
         if trial.finished_at is not None:
             finished.append(trial.finished_at)
         rungs[agent] = await _read_rung(session, trial)
+        rungs[agent].trial_id = trial.trial_id
 
     return rungs, max(finished) if finished else None
+
+
+async def _record_passing_gate_history(
+    session: AsyncSession,
+    gate: ValidityGateResult,
+    run: ValidityGateRun,
+    current_rungs: dict[str, RungResult],
+) -> UUID | None:
+    """Append the exact evidence behind one passing ladder.
+
+    The mutable gate row is a read model. Delivery eligibility needs the two
+    immutable jobs and trials that produced that read model, so a later re-gate
+    cannot silently change what an already-open submission stood on.
+
+    Only the two-job ladder is recorded here. Pre-ladder rows have ``rung``
+    NULL and do not contain an exact predecessor relation; inventing one from
+    timestamps would turn ambiguous legacy data into confident provenance.
+    """
+    if (
+        not gate.passed
+        or gate.checked_at is None
+        or run.rung is not GateRung.ORACLE
+        or run.predecessor_job_id is None
+    ):
+        return None
+
+    nop_run = await session.get(ValidityGateRun, run.predecessor_job_id)
+    if (
+        nop_run is None
+        or nop_run.rung is not GateRung.NOP
+        or nop_run.task_id != run.task_id
+        or nop_run.digest != run.digest
+    ):
+        raise GateRunRefused(
+            f"oracle gate run {run.job_id} has no exact nop predecessor"
+        )
+
+    nop_rungs, _ = await _read_rungs(session, nop_run.job_id)
+    selected = (
+        (nop_run, GateRung.NOP, nop_rungs[GateRung.NOP.value]),
+        (run, GateRung.ORACLE, current_rungs[GateRung.ORACLE.value]),
+    )
+    for selected_run, rung, result in selected:
+        expected_reward = RUNG_TARGETS[rung]
+        if (
+            result.trial_id is None
+            or result.exceptions != 0
+            or result.reward != expected_reward
+        ):
+            raise GateRunRefused(
+                f"passing gate run {selected_run.job_id} lacks exact "
+                f"{rung.value} trial evidence"
+            )
+
+    history = GateHistory(
+        history_id=uuid4(),
+        digest=run.digest,
+        task_id=run.task_id,
+        checked_at=gate.checked_at,
+        outcome=gate.outcome,
+        canary_present=gate.canary_present,
+        schema_valid=gate.schema_valid,
+        quality_check_passed=gate.quality_check_passed,
+        quality_check_notes=gate.quality_check_notes,
+        gate_error=gate.gate_error,
+        gate_error_detail=gate.gate_error_detail,
+        n_rungs=2,
+    )
+    session.add(history)
+    await session.flush()
+
+    for selected_run, rung, result in selected:
+        selected_job = await session.get(JobSubmission, selected_run.job_id)
+        selected_trial = await session.get(Trial, result.trial_id)
+        if selected_job is None or selected_trial is None:
+            raise GateRunRefused(
+                f"passing gate run {selected_run.job_id} lost its exact evidence"
+            )
+        history_rung_id = uuid4()
+        session.add(
+            GateHistoryRung(
+                history_rung_id=history_rung_id,
+                history_id=history.history_id,
+                rung=rung,
+                job_id=selected_run.job_id,
+                job_credential_source=selected_job.credential_source,
+                trial_credential_source=selected_trial.credential_source,
+                reward=result.reward,
+                exceptions=result.exceptions,
+                n_trials=1,
+            )
+        )
+        session.add(
+            GateHistoryTrial(
+                history_rung_id=history_rung_id,
+                trial_id=result.trial_id,
+            )
+        )
+    await session.flush()
+    # The evidence-count/outcome checks are deferred so a parent and its child
+    # rows can be inserted together. Force only those checks here: otherwise a
+    # malformed snapshot fails at the worker's later outer commit, beyond the
+    # bounded terminalization retry/error path that called this function.
+    await session.execute(
+        sa.text(
+            "SET CONSTRAINTS trg_gate_history_complete, "
+            "trg_gate_rungs_complete, trg_gate_trials_complete IMMEDIATE"
+        )
+    )
+    await session.execute(
+        sa.text(
+            "SET CONSTRAINTS trg_gate_history_complete, "
+            "trg_gate_rungs_complete, trg_gate_trials_complete DEFERRED"
+        )
+    )
+    return history.history_id
 
 
 async def _read_rung(session: AsyncSession, trial: Trial) -> RungResult:

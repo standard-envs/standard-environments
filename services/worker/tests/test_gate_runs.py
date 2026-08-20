@@ -40,10 +40,10 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -51,6 +51,9 @@ from harbor_fixtures import gate_job_result, job_result, rung_job_result, rung_t
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables import (
+    GateHistory,
+    GateHistoryRung,
+    GateHistoryTrial,
     JobSubmission,
     Task,
     Trial,
@@ -138,6 +141,33 @@ def ladder(
         nop=overrides.get("nop_result", rung_job_result("nop", nop)),
         oracle=overrides.get("oracle_result", rung_job_result("oracle", oracle)),
     )
+
+
+def evidence_ladder(
+    digest: str, *, offset: timedelta = timedelta()
+) -> tuple[FakeRunner, dict[GateRung, UUID]]:
+    """Two trials per rung, with the later one supplying the gate verdict."""
+    started = datetime(2026, 8, 17, 10, 0, tzinfo=UTC) + offset
+    by_rung: dict[str, dict[str, Any]] = {}
+    selected: dict[GateRung, UUID] = {}
+    for rung, reward in ((GateRung.NOP, 0.0), (GateRung.ORACLE, 1.0)):
+        older = rung_trial(
+            rung.value,
+            reward,
+            _lock_task_digest=digest,
+            started_at=started.isoformat(),
+            finished_at=(started + timedelta(minutes=1)).isoformat(),
+        )
+        latest = rung_trial(
+            rung.value,
+            reward,
+            _lock_task_digest=digest,
+            started_at=(started + timedelta(minutes=2)).isoformat(),
+            finished_at=(started + timedelta(minutes=3)).isoformat(),
+        )
+        by_rung[rung.value] = job_result([older, latest])
+        selected[rung] = UUID(latest["id"])
+    return FakeRunner(**by_rung), selected
 
 
 class RefusingMeter:
@@ -237,9 +267,256 @@ async def run_gate(
     return gate
 
 
+async def gate_history_state(session, history: GateHistory) -> tuple:
+    rungs = list(
+        await session.scalars(
+            sa.select(GateHistoryRung)
+            .where(GateHistoryRung.history_id == history.history_id)
+            .order_by(GateHistoryRung.rung)
+        )
+    )
+    evidence = []
+    for rung in rungs:
+        trial_ids = tuple(
+            await session.scalars(
+                sa.select(GateHistoryTrial.trial_id)
+                .where(GateHistoryTrial.history_rung_id == rung.history_rung_id)
+                .order_by(GateHistoryTrial.trial_id)
+            )
+        )
+        evidence.append((rung.rung, rung.job_id, trial_ids))
+    return (
+        history.history_id,
+        history.checked_at,
+        history.outcome,
+        tuple(evidence),
+    )
+
+
+async def enable_passing_quality_check(session, task_id: UUID) -> None:
+    """Supply the already-completed fifth validity check for history tests."""
+    await session.execute(
+        sa.update(ValidityGateResult)
+        .where(ValidityGateResult.task_id == task_id)
+        .values(quality_check_passed=True)
+    )
+    await session.flush()
+
+
 # --------------------------------------------------------------------------
 # the acceptance pair
 # --------------------------------------------------------------------------
+
+
+async def test_completed_ladder_snapshots_exact_selected_gate_trials(
+    session, gated_task, bundle_storage, worker_settings, tmp_path
+) -> None:
+    runner, selected = evidence_ladder(gated_task.digest)
+    await enable_passing_quality_check(session, gated_task.task_id)
+
+    await run_gate(
+        session,
+        gated_task,
+        runner,
+        worker_settings,
+        bundle_storage=bundle_storage,
+        bundle_root=tmp_path / "bundles",
+    )
+
+    histories = list(
+        await session.scalars(
+            sa.select(GateHistory).where(GateHistory.task_id == gated_task.task_id)
+        )
+    )
+    assert len(histories) == 1
+    _, _, _, evidence = await gate_history_state(session, histories[0])
+    assert evidence == (
+        (GateRung.NOP, runner.submissions[0].job_id, (selected[GateRung.NOP],)),
+        (
+            GateRung.ORACLE,
+            runner.submissions[1].job_id,
+            (selected[GateRung.ORACLE],),
+        ),
+    )
+
+
+async def test_terminal_gate_replay_does_not_duplicate_history(
+    session, gated_task, bundle_storage, worker_settings, tmp_path
+) -> None:
+    runner, _ = evidence_ladder(gated_task.digest)
+    await enable_passing_quality_check(session, gated_task.task_id)
+    await run_gate(
+        session,
+        gated_task,
+        runner,
+        worker_settings,
+        bundle_storage=bundle_storage,
+        bundle_root=tmp_path / "bundles",
+    )
+
+    await _repoll_rung(
+        session, runner, worker_settings, bundle_storage, GateRung.ORACLE
+    )
+
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(GateHistory)
+            .where(GateHistory.task_id == gated_task.task_id)
+        )
+        == 1
+    )
+
+
+async def test_regate_appends_history_without_mutating_prior_evidence(
+    session, gated_task, bundle_storage, worker_settings, tmp_path
+) -> None:
+    first_runner, _ = evidence_ladder(gated_task.digest)
+    await enable_passing_quality_check(session, gated_task.task_id)
+    await run_gate(
+        session,
+        gated_task,
+        first_runner,
+        worker_settings,
+        bundle_storage=bundle_storage,
+        bundle_root=tmp_path / "bundles",
+    )
+    first = await session.scalar(
+        sa.select(GateHistory).where(GateHistory.task_id == gated_task.task_id)
+    )
+    assert first is not None
+    before = await gate_history_state(session, first)
+
+    second_runner, _ = evidence_ladder(gated_task.digest, offset=timedelta(days=1))
+    await run_gate(
+        session,
+        gated_task,
+        second_runner,
+        worker_settings,
+        bundle_storage=bundle_storage,
+        bundle_root=tmp_path / "bundles",
+    )
+
+    histories = list(
+        await session.scalars(
+            sa.select(GateHistory)
+            .where(GateHistory.task_id == gated_task.task_id)
+            .order_by(GateHistory.checked_at)
+        )
+    )
+    assert len(histories) == 2
+    assert await gate_history_state(session, histories[0]) == before
+    assert histories[1].history_id != histories[0].history_id
+
+    current = await session.get(ValidityGateResult, gated_task.task_id)
+    assert current is not None
+    await session.refresh(current)
+    latest = _snapshot(current)
+    await _repoll_rung(
+        session,
+        first_runner,
+        worker_settings,
+        bundle_storage,
+        GateRung.ORACLE,
+        job_id=first_runner.submissions[1].job_id,
+    )
+    await session.refresh(current)
+    assert _snapshot(current) == latest
+
+
+async def test_distinct_regates_with_the_same_finished_at_keep_distinct_history(
+    session, gated_task, bundle_storage, worker_settings, tmp_path
+) -> None:
+    """Harbor timestamps are evidence attributes, not causal identities."""
+    await enable_passing_quality_check(session, gated_task.task_id)
+    first_runner, _ = evidence_ladder(gated_task.digest)
+    second_runner, _ = evidence_ladder(gated_task.digest)
+
+    for runner in (first_runner, second_runner):
+        await run_gate(
+            session,
+            gated_task,
+            runner,
+            worker_settings,
+            bundle_storage=bundle_storage,
+            bundle_root=tmp_path / "same-finished-at-bundles",
+        )
+
+    histories = list(
+        await session.scalars(
+            sa.select(GateHistory).where(GateHistory.task_id == gated_task.task_id)
+        )
+    )
+    assert len(histories) == 2
+    oracle_jobs = set(
+        await session.scalars(
+            sa.select(GateHistoryRung.job_id).where(
+                GateHistoryRung.history_id.in_(h.history_id for h in histories),
+                GateHistoryRung.rung == GateRung.ORACLE,
+            )
+        )
+    )
+    assert oracle_jobs == {
+        first_runner.submissions[1].job_id,
+        second_runner.submissions[1].job_id,
+    }
+    second_history_id = await session.scalar(
+        sa.select(GateHistoryRung.history_id).where(
+            GateHistoryRung.job_id == second_runner.submissions[1].job_id
+        )
+    )
+    current = await session.get(ValidityGateResult, gated_task.task_id)
+    assert current is not None
+    assert current.evidence_history_id == second_history_id
+
+
+async def test_delayed_nonpassing_replay_cannot_regress_newer_passing_gate(
+    session, gated_task, bundle_storage, worker_settings, tmp_path
+) -> None:
+    """Every terminal rung needs a durable receipt, not only passing ones."""
+    await enable_passing_quality_check(session, gated_task.task_id)
+    older = ladder(nop=0.5)
+    await run_gate(
+        session,
+        gated_task,
+        older,
+        worker_settings,
+        bundle_storage=bundle_storage,
+        bundle_root=tmp_path / "older-nonpassing-bundles",
+    )
+    older_run = await session.get(ValidityGateRun, older.submissions[0].job_id)
+    assert older_run is not None and older_run.result_recorded_at is not None
+    assert not list(
+        await session.scalars(
+            sa.select(GateHistory).where(GateHistory.task_id == gated_task.task_id)
+        )
+    )
+
+    newer, _ = evidence_ladder(gated_task.digest, offset=timedelta(days=1))
+    await run_gate(
+        session,
+        gated_task,
+        newer,
+        worker_settings,
+        bundle_storage=bundle_storage,
+        bundle_root=tmp_path / "newer-passing-bundles",
+    )
+    current = await session.get(ValidityGateResult, gated_task.task_id)
+    assert current is not None
+    await session.refresh(current)
+    passing = _snapshot(current)
+
+    await _repoll_rung(
+        session,
+        older,
+        worker_settings,
+        bundle_storage,
+        GateRung.NOP,
+        job_id=older.submissions[0].job_id,
+    )
+
+    await session.refresh(current)
+    assert _snapshot(current) == passing
 
 
 async def test_gate_job_writes_rewards_and_is_idempotent(
@@ -1300,7 +1577,9 @@ async def test_a_layered_bundle_materialises_too(bundle_storage, tmp_path) -> No
     assert again == root
 
 
-async def _repoll_rung(session, runner, worker_settings, bundle_storage, rung):
+async def _repoll_rung(
+    session, runner, worker_settings, bundle_storage, rung, *, job_id=None
+):
     """Re-drive one rung's job through `poll`, lease and all.
 
     Selected by rung rather than by `submitted_at`: both jobs of a ladder are
@@ -1309,11 +1588,15 @@ async def _repoll_rung(session, runner, worker_settings, bundle_storage, rung):
     """
     from uuid import uuid4
 
-    job = await session.scalar(
+    statement = (
         sa.select(JobSubmission)
         .join(ValidityGateRun, ValidityGateRun.job_id == JobSubmission.job_id)
         .where(ValidityGateRun.rung == rung)
     )
+    if job_id is not None:
+        statement = statement.where(JobSubmission.job_id == job_id)
+    job = await session.scalar(statement)
+    assert job is not None
     job.status = RunStatus.RUNNING
     job.lease_token = uuid4()
     await session.flush()
@@ -1332,3 +1615,456 @@ def _snapshot(gate: ValidityGateResult) -> tuple:
         gate.checked_at,
         gate.passed,
     )
+
+
+async def test_concurrent_terminal_replays_leave_gate_history_and_projection_unchanged(
+    engine, bundle_storage, worker_settings, tmp_path
+) -> None:
+    """Two queue consumers may replay one terminal oracle at the same time.
+
+    The task row is the serialization point.  The first replay deliberately
+    holds it while the second session enters ``record_gate_result``; after the
+    lock is released both calls must observe the causal history row and return
+    without touching either that history or the mutable current projection.
+    ``xmin`` makes the latter assertion sensitive to a value-identical UPDATE.
+    """
+    from ge_api.services.gate import record_gate_result
+
+    user_id = f"gate-replay-concurrency-{uuid4()}"
+    principal = Principal(user_id=user_id, role=Role.CONTRIBUTOR)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    runner: FakeRunner | None = None
+    task_id: UUID | None = None
+
+    try:
+        async with factory() as setup:
+            await setup.execute(
+                sa.text(
+                    "INSERT INTO users (user_id, role) "
+                    "VALUES (:user, 'contributor'::role)"
+                ),
+                {"user": user_id},
+            )
+            result = await ingest_bundle(
+                setup,
+                bundle_storage,
+                principal,
+                write_bundle(tmp_path / "concurrent-terminal-replay"),
+            )
+            task = result.task
+            task_id = task.task_id
+            await enable_passing_quality_check(setup, task_id)
+            runner, _ = evidence_ladder(task.digest)
+            service = make_service(
+                setup, runner, worker_settings, storage=bundle_storage
+            )
+            await enqueue_gate_run(
+                setup,
+                task,
+                meter=service._services.meter,
+                bundle_root=tmp_path / "concurrent-terminal-replay-bundles",
+                submitted_by=user_id,
+                estimated_usd=0.25,
+            )
+            for _ in range(4):
+                await service.tick()
+                if await store.pending_count(setup, kinds=[GATE_KIND]) == 0:
+                    break
+            await setup.commit()
+
+        assert runner is not None
+        oracle_job_id = runner.submissions[1].job_id
+        async with factory() as before_session:
+            before_gate = await before_session.get(ValidityGateResult, task_id)
+            assert before_gate is not None
+            before = _snapshot(before_gate)
+            before_xmin = await before_session.scalar(
+                sa.text(
+                    "SELECT xmin::text FROM validity_gate_results WHERE task_id = :task"
+                ),
+                {"task": task_id},
+            )
+
+        first_has_lock = asyncio.Event()
+        second_entered = asyncio.Event()
+        release_first = asyncio.Event()
+
+        async def first_replay() -> None:
+            async with factory() as isolated:
+                await isolated.execute(sa.text("SET LOCAL lock_timeout = '2s'"))
+                locked = await isolated.scalar(
+                    sa.select(Task).where(Task.task_id == task_id).with_for_update()
+                )
+                assert locked is not None
+                first_has_lock.set()
+                await release_first.wait()
+                await record_gate_result(
+                    isolated, oracle_job_id, run_status=RunStatus.SUCCEEDED
+                )
+                await isolated.commit()
+
+        async def second_replay() -> None:
+            await first_has_lock.wait()
+            async with factory() as isolated:
+                await isolated.execute(sa.text("SET LOCAL lock_timeout = '2s'"))
+                second_entered.set()
+                await record_gate_result(
+                    isolated, oracle_job_id, run_status=RunStatus.SUCCEEDED
+                )
+                await isolated.commit()
+
+        first = asyncio.create_task(first_replay())
+        await asyncio.wait_for(first_has_lock.wait(), timeout=2)
+        second = asyncio.create_task(second_replay())
+        await asyncio.wait_for(second_entered.wait(), timeout=2)
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(asyncio.shield(second), timeout=0.1)
+        release_first.set()
+        await asyncio.wait_for(asyncio.gather(first, second), timeout=4)
+
+        async with factory() as verify:
+            histories = await verify.scalar(
+                sa.select(sa.func.count())
+                .select_from(GateHistory)
+                .where(GateHistory.task_id == task_id)
+            )
+            gate = await verify.get(ValidityGateResult, task_id)
+            assert gate is not None
+            after_xmin = await verify.scalar(
+                sa.text(
+                    "SELECT xmin::text FROM validity_gate_results WHERE task_id = :task"
+                ),
+                {"task": task_id},
+            )
+            assert histories == 1
+            assert _snapshot(gate) == before
+            assert after_xmin == before_xmin
+    finally:
+        if task_id is not None:
+            async with engine.begin() as cleanup:
+                # These rows are intentionally append-only in production.  A
+                # transaction-local trigger change is the narrow test-only
+                # escape hatch needed to remove this committed concurrency
+                # fixture without weakening the behavior under test.  It is
+                # rolled back automatically if any cleanup statement fails.
+                for table in (
+                    "gate_history_trials",
+                    "gate_history_rungs",
+                    "gate_history",
+                ):
+                    await cleanup.execute(
+                        sa.text(
+                            f"ALTER TABLE {table} DISABLE TRIGGER "
+                            f"trg_{table}_append_only"
+                        )
+                    )
+                await cleanup.execute(
+                    sa.text(
+                        "DELETE FROM gate_history_trials WHERE history_rung_id IN "
+                        "(SELECT r.history_rung_id FROM gate_history_rungs r "
+                        "JOIN gate_history h ON h.history_id = r.history_id "
+                        "WHERE h.task_id = :task)"
+                    ),
+                    {"task": task_id},
+                )
+                await cleanup.execute(
+                    sa.text(
+                        "DELETE FROM gate_history_rungs WHERE history_id IN "
+                        "(SELECT history_id FROM gate_history WHERE task_id = :task)"
+                    ),
+                    {"task": task_id},
+                )
+                await cleanup.execute(
+                    sa.text(
+                        "UPDATE validity_gate_results "
+                        "SET evidence_history_id = NULL WHERE task_id = :task"
+                    ),
+                    {"task": task_id},
+                )
+                await cleanup.execute(
+                    sa.text("DELETE FROM gate_history WHERE task_id = :task"),
+                    {"task": task_id},
+                )
+                await cleanup.execute(
+                    sa.text("DELETE FROM trials WHERE task_id = :task"),
+                    {"task": task_id},
+                )
+                await cleanup.execute(
+                    sa.text(
+                        "DELETE FROM agents AS a "
+                        "WHERE a.name IN ('nop', 'oracle') "
+                        "AND a.version = '1.0.0' "
+                        "AND NOT EXISTS ("
+                        "SELECT 1 FROM trials t WHERE t.agent_id = a.agent_id)"
+                    )
+                )
+                await cleanup.execute(
+                    sa.text("DELETE FROM validity_gate_runs WHERE task_id = :task"),
+                    {"task": task_id},
+                )
+                await cleanup.execute(
+                    sa.text("DELETE FROM job_submissions WHERE submitted_by = :user"),
+                    {"user": user_id},
+                )
+                await cleanup.execute(
+                    sa.text("DELETE FROM tasks WHERE task_id = :task"),
+                    {"task": task_id},
+                )
+                await cleanup.execute(
+                    sa.text("DELETE FROM users WHERE user_id = :user"),
+                    {"user": user_id},
+                )
+                for table in (
+                    "gate_history_trials",
+                    "gate_history_rungs",
+                    "gate_history",
+                ):
+                    await cleanup.execute(
+                        sa.text(
+                            f"ALTER TABLE {table} ENABLE TRIGGER "
+                            f"trg_{table}_append_only"
+                        )
+                    )
+
+
+async def test_submission_lock_pins_complete_history_before_concurrent_regate(
+    engine, bundle_storage, worker_settings, tmp_path
+) -> None:
+    """Submission winning the task mutex pins the old, complete ladder.
+
+    A fresh nop has already queued its oracle when submission acquires the task
+    lock.  The oracle terminalization then runs in a second native PostgreSQL
+    session and is forced to wait at gate finalization.  Once submission
+    commits, re-gating may append its new history, but it must not retarget the
+    already-open submission or leave it pointing at the mutable projection.
+    """
+    from ge_api.services.review import open_submission
+
+    user_id = f"submission-regate-concurrency-{uuid4()}"
+    principal = Principal(user_id=user_id, role=Role.CONTRIBUTOR)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    task_id: UUID | None = None
+
+    try:
+        async with factory() as setup:
+            await setup.execute(
+                sa.text(
+                    "INSERT INTO users (user_id, role) "
+                    "VALUES (:user, 'contributor'::role)"
+                ),
+                {"user": user_id},
+            )
+            result = await ingest_bundle(
+                setup,
+                bundle_storage,
+                principal,
+                write_bundle(tmp_path / "submission-regate-concurrency"),
+            )
+            task = result.task
+            task_id = task.task_id
+            await enable_passing_quality_check(setup, task_id)
+            first_runner, _ = evidence_ladder(task.digest)
+            first_service = make_service(
+                setup, first_runner, worker_settings, storage=bundle_storage
+            )
+            await enqueue_gate_run(
+                setup,
+                task,
+                meter=first_service._services.meter,
+                bundle_root=tmp_path / "submission-regate-first-bundles",
+                submitted_by=user_id,
+                estimated_usd=0.25,
+            )
+            for _ in range(4):
+                await first_service.tick()
+                if await store.pending_count(setup, kinds=[GATE_KIND]) == 0:
+                    break
+            await setup.commit()
+
+        async with factory() as prepare_regate:
+            task = await prepare_regate.get(Task, task_id)
+            assert task is not None
+            first_history_id = await prepare_regate.scalar(
+                sa.select(GateHistory.history_id).where(GateHistory.task_id == task_id)
+            )
+            assert first_history_id is not None
+            second_runner, _ = evidence_ladder(task.digest, offset=timedelta(days=1))
+            second_service = make_service(
+                prepare_regate,
+                second_runner,
+                worker_settings,
+                storage=bundle_storage,
+            )
+            await enqueue_gate_run(
+                prepare_regate,
+                task,
+                meter=second_service._services.meter,
+                bundle_root=tmp_path / "submission-regate-second-bundles",
+                submitted_by=user_id,
+                estimated_usd=0.25,
+            )
+            # Leave the new nop queued.  Submission can still see the complete
+            # old verdict while its task lock prevents this fresh ladder from
+            # clearing the oracle columns underneath eligibility evaluation.
+            assert await store.pending_count(prepare_regate, kinds=[GATE_KIND]) == 1
+            await prepare_regate.commit()
+
+        submission_has_lock = asyncio.Event()
+        finalizer_entered = asyncio.Event()
+        release_submission = asyncio.Event()
+
+        async def submit_first() -> UUID:
+            async with factory() as isolated:
+                await isolated.execute(sa.text("SET LOCAL lock_timeout = '2s'"))
+                task = await isolated.scalar(
+                    sa.select(Task).where(Task.task_id == task_id).with_for_update()
+                )
+                assert task is not None
+                submission = await open_submission(isolated, principal, task_id)
+                submission_has_lock.set()
+                await release_submission.wait()
+                await isolated.commit()
+                assert submission.evidence_history_id is not None
+                return submission.evidence_history_id
+
+        async def finalize_regate() -> None:
+            await submission_has_lock.wait()
+            async with factory() as isolated:
+                await isolated.execute(sa.text("SET LOCAL lock_timeout = '2s'"))
+                service = make_service(
+                    isolated,
+                    second_runner,
+                    worker_settings,
+                    storage=bundle_storage,
+                )
+                finalizer_entered.set()
+                # First tick finalizes nop and queues oracle; the second
+                # finalizes oracle and appends the new complete history.
+                await service.tick()
+                await service.tick()
+
+        submission_task = asyncio.create_task(submit_first())
+        submission_ready = asyncio.create_task(submission_has_lock.wait())
+        done, _ = await asyncio.wait(
+            {submission_task, submission_ready},
+            timeout=2,
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        if submission_task in done:
+            await submission_task
+        assert submission_ready in done, "submission did not acquire the task lock"
+        finalizer_task = asyncio.create_task(finalize_regate())
+        await asyncio.wait_for(finalizer_entered.wait(), timeout=2)
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(asyncio.shield(finalizer_task), timeout=0.1)
+        release_submission.set()
+        pinned_history_id, _ = await asyncio.wait_for(
+            asyncio.gather(submission_task, finalizer_task), timeout=4
+        )
+
+        async with factory() as verify:
+            histories = list(
+                await verify.scalars(
+                    sa.select(GateHistory)
+                    .where(GateHistory.task_id == task_id)
+                    .order_by(GateHistory.checked_at)
+                )
+            )
+            stored_evidence = await verify.scalar(
+                sa.text(
+                    "SELECT evidence_history_id FROM submissions WHERE task_id = :task"
+                ),
+                {"task": task_id},
+            )
+            current = await verify.get(ValidityGateResult, task_id)
+            assert current is not None
+            assert len(histories) == 2
+            assert pinned_history_id == first_history_id
+            assert stored_evidence == first_history_id
+            assert histories[0].history_id == first_history_id
+            assert histories[1].checked_at == current.checked_at
+    finally:
+        if task_id is not None:
+            async with engine.begin() as cleanup:
+                for table in (
+                    "gate_history_trials",
+                    "gate_history_rungs",
+                    "gate_history",
+                ):
+                    await cleanup.execute(
+                        sa.text(
+                            f"ALTER TABLE {table} DISABLE TRIGGER "
+                            f"trg_{table}_append_only"
+                        )
+                    )
+                await cleanup.execute(
+                    sa.text("DELETE FROM submissions WHERE task_id = :task"),
+                    {"task": task_id},
+                )
+                await cleanup.execute(
+                    sa.text(
+                        "DELETE FROM gate_history_trials WHERE history_rung_id IN "
+                        "(SELECT r.history_rung_id FROM gate_history_rungs r "
+                        "JOIN gate_history h ON h.history_id = r.history_id "
+                        "WHERE h.task_id = :task)"
+                    ),
+                    {"task": task_id},
+                )
+                await cleanup.execute(
+                    sa.text(
+                        "DELETE FROM gate_history_rungs WHERE history_id IN "
+                        "(SELECT history_id FROM gate_history WHERE task_id = :task)"
+                    ),
+                    {"task": task_id},
+                )
+                await cleanup.execute(
+                    sa.text(
+                        "UPDATE validity_gate_results "
+                        "SET evidence_history_id = NULL WHERE task_id = :task"
+                    ),
+                    {"task": task_id},
+                )
+                await cleanup.execute(
+                    sa.text("DELETE FROM gate_history WHERE task_id = :task"),
+                    {"task": task_id},
+                )
+                await cleanup.execute(
+                    sa.text("DELETE FROM trials WHERE task_id = :task"),
+                    {"task": task_id},
+                )
+                await cleanup.execute(
+                    sa.text(
+                        "DELETE FROM agents AS a "
+                        "WHERE a.name IN ('nop', 'oracle') "
+                        "AND a.version = '1.0.0' "
+                        "AND NOT EXISTS ("
+                        "SELECT 1 FROM trials t WHERE t.agent_id = a.agent_id)"
+                    )
+                )
+                await cleanup.execute(
+                    sa.text("DELETE FROM validity_gate_runs WHERE task_id = :task"),
+                    {"task": task_id},
+                )
+                await cleanup.execute(
+                    sa.text("DELETE FROM job_submissions WHERE submitted_by = :user"),
+                    {"user": user_id},
+                )
+                await cleanup.execute(
+                    sa.text("DELETE FROM tasks WHERE task_id = :task"),
+                    {"task": task_id},
+                )
+                await cleanup.execute(
+                    sa.text("DELETE FROM users WHERE user_id = :user"),
+                    {"user": user_id},
+                )
+                for table in (
+                    "gate_history_trials",
+                    "gate_history_rungs",
+                    "gate_history",
+                ):
+                    await cleanup.execute(
+                        sa.text(
+                            f"ALTER TABLE {table} ENABLE TRIGGER "
+                            f"trg_{table}_append_only"
+                        )
+                    )

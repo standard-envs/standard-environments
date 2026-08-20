@@ -983,7 +983,14 @@ async def test_trial_provenance_and_submission_target_schema_contract(session) -
             "(table_name = 'trials' AND column_name = 'credential_source') OR "
             "(table_name = 'job_submissions' "
             "AND column_name = 'credential_source') OR "
-            "(table_name = 'submissions' AND column_name = 'target'))"
+            "(table_name = 'gate_history_rungs' AND column_name IN "
+            "('job_credential_source', 'trial_credential_source')) OR "
+            "(table_name = 'validity_gate_runs' "
+            "AND column_name = 'result_recorded_at') OR "
+            "(table_name = 'validity_gate_results' "
+            "AND column_name = 'evidence_history_id') OR "
+            "(table_name = 'submissions' "
+            "AND column_name IN ('target', 'evidence_history_id')))"
         )
     )
     columns = {
@@ -997,7 +1004,28 @@ async def test_trial_provenance_and_submission_target_schema_contract(session) -
             None,
             "credential_source",
         ),
+        ("gate_history_rungs", "job_credential_source"): (
+            "YES",
+            None,
+            "credential_source",
+        ),
+        ("gate_history_rungs", "trial_credential_source"): (
+            "YES",
+            None,
+            "credential_source",
+        ),
+        ("validity_gate_runs", "result_recorded_at"): (
+            "YES",
+            None,
+            "timestamptz",
+        ),
+        ("validity_gate_results", "evidence_history_id"): (
+            "YES",
+            None,
+            "uuid",
+        ),
         ("submissions", "target"): ("NO", None, "submission_target"),
+        ("submissions", "evidence_history_id"): ("YES", None, "uuid"),
     }
 
     constraint = await session.scalar(
@@ -1026,6 +1054,43 @@ async def test_trial_provenance_and_submission_target_schema_contract(session) -
         )
     )
     assert delete_action == "r"
+
+    evidence_fk = await session.scalar(
+        sa.text(
+            "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+            "WHERE conrelid = 'submissions'::regclass "
+            "AND conname = 'fk_submissions_evidence_history_task'"
+        )
+    )
+    assert evidence_fk is not None
+    assert "(evidence_history_id, task_id)" in evidence_fk
+    assert "gate_history(history_id, task_id)" in evidence_fk
+    assert "ON DELETE RESTRICT" in evidence_fk
+
+    current_evidence_fk = await session.scalar(
+        sa.text(
+            "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+            "WHERE conrelid = 'validity_gate_results'::regclass "
+            "AND conname = 'fk_validity_gate_results_evidence_history_task'"
+        )
+    )
+    assert current_evidence_fk is not None
+    assert "(evidence_history_id, task_id)" in current_evidence_fk
+    assert "gate_history(history_id, task_id)" in current_evidence_fk
+    assert "ON DELETE RESTRICT" in current_evidence_fk
+
+    history_uniques = set(
+        await session.scalars(
+            sa.text(
+                "SELECT conname FROM pg_constraint "
+                "WHERE conrelid IN "
+                "('gate_history'::regclass, 'gate_history_rungs'::regclass) "
+                "AND contype = 'u'"
+            )
+        )
+    )
+    assert "uq_gate_history_rungs_job_id" in history_uniques
+    assert "uq_gate_history_digest_checked_at" not in history_uniques
 
 
 def test_exactly_one_alembic_head() -> None:

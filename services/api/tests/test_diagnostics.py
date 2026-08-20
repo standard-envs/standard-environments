@@ -453,7 +453,7 @@ async def test_gate_history_parent_and_evidence_are_append_only(session, users) 
         await savepoint.rollback()
 
 
-async def test_gate_history_has_one_snapshot_per_digest_and_checked_at(
+async def test_gate_history_timestamp_is_not_a_snapshot_identity(
     session, users
 ) -> None:
     task = await _task(session, name="gate-identity", digest="sha256:" + "f" * 64)
@@ -468,12 +468,14 @@ async def test_gate_history_has_one_snapshot_per_digest_and_checked_at(
         quality_check_passed=True,
         n_rungs=1,
     )
-    session.add(GateHistory(**values))
+    first = GateHistory(**values)
+    session.add(first)
     await session.flush()
     savepoint = await session.begin_nested()
-    session.add(GateHistory(**values))
-    with pytest.raises((IntegrityError, DBAPIError), match="duplicate key"):
-        await session.flush()
+    second = GateHistory(**values)
+    session.add(second)
+    await session.flush()
+    assert second.history_id != first.history_id
     await savepoint.rollback()
 
 
