@@ -52,6 +52,7 @@ class _TailState:
     committed_offset: int
     committed_event_count: int
     committed_checkpoint: str
+    restored_cost: float | None
     projector: IncrementalCodexProjector
 
 
@@ -82,7 +83,12 @@ class CodexNativeTailer:
             return NativeTailResult(
                 projection=Projection(
                     state=ProjectionState.SUPPORTED,
-                    agent={"name": "codex"},
+                    agent={
+                        "name": "codex",
+                        "version": "unknown",
+                        "model_name": None,
+                        "extra": {},
+                    },
                 ),
                 cursor=None,
             )
@@ -156,6 +162,7 @@ class CodexNativeTailer:
                 committed_offset=0,
                 committed_event_count=0,
                 committed_checkpoint=_read_checkpoint(descriptor, 0),
+                restored_cost=None,
                 projector=IncrementalCodexProjector(
                     next_step_id=last_step_id + 1,
                     estimate_cost=self._estimate_cost,
@@ -182,12 +189,11 @@ class CodexNativeTailer:
         nonempty = [line for line in lines if line]
         if any(len(line) > MAX_LINE_BYTES for line in nonempty):
             raise TailLimitError("native line length limit exceeded")
-        if len(nonempty) > MAX_EVENTS_PER_POLL:
-            raise TailLimitError("native per-poll event limit exceeded")
         if state.event_count + len(nonempty) > MAX_SOURCE_EVENTS:
             raise TailLimitError("native source event limit exceeded")
 
         steps: list[dict] = []
+        usage_before = state.projector.total_usage
         line_offset = buffer_start
         committed = False
         for line in lines:
@@ -213,10 +219,12 @@ class CodexNativeTailer:
             offset=state.offset,
             checkpoint=state.checkpoint,
         )
-        return NativeTailResult(
-            projection=state.projector.snapshot(steps),
-            cursor=_cursor_for(trial, state),
-        )
+        if state.projector.total_usage is not usage_before:
+            state.restored_cost = None
+        projection = state.projector.snapshot(steps)
+        if state.restored_cost is not None:
+            projection.estimated_cost_usd = state.restored_cost
+        return NativeTailResult(projection=projection, cursor=_cursor_for(trial, state))
 
 
 def _cursor_for(trial: Path, state: _TailState) -> LiveTailCursor | None:
@@ -287,9 +295,12 @@ def _open_native_log(trial: Path) -> tuple[Path, int, os.stat_result] | None:
                     if entry.is_dir(follow_symlinks=False):
                         if depth >= MAX_NATIVE_DEPTH:
                             raise TailLimitError("native log depth limit exceeded")
-                        child_fd = _open_at(
-                            entry.name, directory_flags, dir_fd=directory_fd
-                        )
+                        try:
+                            child_fd = _open_at(
+                                entry.name, directory_flags, dir_fd=directory_fd
+                            )
+                        except FileNotFoundError:
+                            continue
                         try:
                             walk(child_fd, (*relative, entry.name), depth + 1)
                         finally:
@@ -298,12 +309,14 @@ def _open_native_log(trial: Path) -> tuple[Path, int, os.stat_result] | None:
                         file_count += 1
                         if file_count > MAX_NATIVE_FILES:
                             raise TailLimitError("native log file count limit exceeded")
-                        descriptor = _open_at(
-                            entry.name, file_flags, dir_fd=directory_fd
-                        )
                         try:
-                            file_stat = os.fstat(descriptor)
-                            _validate_native_stat(file_stat)
+                            descriptor = _open_at(
+                                entry.name, file_flags, dir_fd=directory_fd
+                            )
+                        except FileNotFoundError:
+                            continue
+                        try:
+                            file_stat = _prepare_native_file(descriptor)
                             source = trial.joinpath(
                                 "agent", "sessions", *relative, entry.name
                             )
@@ -339,6 +352,22 @@ def _validate_native_stat(file_stat: os.stat_result) -> None:
         or stat.S_IMODE(file_stat.st_mode) & 0o022
     ):
         raise TailLimitError("native log is not a safe regular file")
+
+
+def _prepare_native_file(descriptor: int) -> os.stat_result:
+    file_stat = os.fstat(descriptor)
+    mode = stat.S_IMODE(file_stat.st_mode)
+    if (
+        stat.S_ISREG(file_stat.st_mode)
+        and file_stat.st_uid == os.geteuid()
+        and file_stat.st_nlink == 1
+        and mode & 0o020
+        and not mode & 0o002
+    ):
+        os.fchmod(descriptor, mode & ~0o020)
+        file_stat = os.fstat(descriptor)
+    _validate_native_stat(file_stat)
+    return file_stat
 
 
 def _verify_native_file(
@@ -433,6 +462,7 @@ def _restore_tail_state(
         committed_offset=cursor.offset,
         committed_event_count=cursor.event_count,
         committed_checkpoint=checkpoint,
+        restored_cost=(published.estimated_cost_usd if published is not None else None),
         projector=projector,
     )
     return state if _checkpoint_matches(descriptor, state) else None

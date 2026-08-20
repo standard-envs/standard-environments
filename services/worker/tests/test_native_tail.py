@@ -110,7 +110,7 @@ def test_restart_resumes_from_durable_batch_without_replay(tmp_path: Path) -> No
     with native.open("a") as stream:
         stream.write(_message("user", "second", timestamp="t2") + "\n")
 
-    resumed = CodexNativeTailer(estimate_cost=estimate).tail(trial, last_step_id=1)
+    resumed = CodexNativeTailer().tail(trial, last_step_id=1)
 
     assert resumed.projection.steps == [
         {"step_id": 2, "timestamp": "t2", "source": "user", "message": "second"}
@@ -285,6 +285,26 @@ def test_missing_trial_is_not_yet_available(tmp_path: Path) -> None:
 
     assert result.projection.steps == []
     assert result.cursor is None
+    assert result.projection.agent == {
+        "name": "codex",
+        "version": "unknown",
+        "model_name": None,
+        "extra": {},
+    }
+
+
+def test_owner_file_from_group_writable_umask_is_tightened(tmp_path: Path) -> None:
+    previous = os.umask(0o002)
+    try:
+        trial, native = _native_trial(tmp_path)
+        native.write_text(_message("user", "safe") + "\n")
+    finally:
+        os.umask(previous)
+
+    result = CodexNativeTailer().tail(trial, last_step_id=0)
+
+    assert result.projection.steps[0]["message"] == "safe"
+    assert native.stat().st_mode & 0o022 == 0
 
 
 def test_dense_log_advances_in_event_bounded_polls(
@@ -361,6 +381,27 @@ def test_wide_traversal_keeps_descriptor_use_bounded(
     assert result.projection.steps[0]["message"] == "63"
     assert peak <= native_tail_module.MAX_NATIVE_DEPTH + 4
     assert opened == set()
+
+
+def test_disappearing_candidate_does_not_sink_a_stable_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trial, stable = _native_trial(tmp_path)
+    stable.write_text(_message("user", "stable") + "\n")
+    transient = stable.parent / "later.jsonl"
+    transient.write_text(_message("user", "gone") + "\n")
+    original_open = native_tail_module._open_at
+
+    def disappear_before_open(name: str, flags: int, *, dir_fd: int) -> int:
+        if name == transient.name and transient.exists():
+            transient.unlink()
+        return original_open(name, flags, dir_fd=dir_fd)
+
+    monkeypatch.setattr(native_tail_module, "_open_at", disappear_before_open)
+
+    result = CodexNativeTailer().tail(trial, last_step_id=0)
+
+    assert result.projection.steps[0]["message"] == "stable"
 
 
 def test_native_rewrite_during_pread_is_refused(
