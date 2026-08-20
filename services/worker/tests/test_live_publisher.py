@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import os
+import stat
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -12,6 +14,7 @@ import ge_worker.live_publisher as publisher_module
 from ge_core.live_trajectory import (
     LiveStreamMeta,
     LiveStreamState,
+    read_authoritative,
     read_latest_step_batch,
     read_meta,
     read_steps,
@@ -42,6 +45,223 @@ def _native_trial(tmp_path: Path) -> tuple[Path, Path]:
     sessions = trial / "agent" / "sessions" / "2026" / "08" / "19"
     sessions.mkdir(parents=True)
     return trial, sessions / "rollout.jsonl"
+
+
+def _authoritative_trajectory(trial: Path, payload: dict) -> Path:
+    agent = trial / "agent"
+    agent.mkdir(parents=True, exist_ok=True)
+    source = agent / "trajectory.json"
+    source.write_text(json.dumps(payload))
+    return source
+
+
+def test_terminal_publication_scrubs_and_seals_authoritative_trajectory(
+    tmp_path: Path,
+) -> None:
+    secret = "sk-test-terminal-publisher-secret-123456789"
+    trial, native = _native_trial(tmp_path)
+    native.write_text(_message("assistant", "preview") + "\n")
+    publisher = LiveTrialPublisher()
+    job_id = uuid4()
+    trial_id = uuid4()
+    publisher.publish(trial, job_id=job_id, agent_name="codex")
+    _authoritative_trajectory(
+        trial,
+        {
+            "steps": [{"message": f"authoritative {secret}"}],
+            "final_metrics": {"total_cost_usd": 0.75},
+            "refresh_token": "opaque-renewable-value",
+        },
+    )
+    # Harbor 0.21 makes mounted trial/agent directories writable so its
+    # container can publish the terminal trajectory. File authority remains
+    # strict; the surrounding directories must match the pinned runtime mode.
+    trial.chmod(0o777)
+    (trial / "agent").chmod(0o777)
+
+    meta = publisher.publish_terminal(
+        trial,
+        job_id=job_id,
+        state=LiveStreamState.COMPLETE,
+        trial_id=trial_id,
+        scrub=Scrubber([secret]),
+    )
+
+    assert meta.state is LiveStreamState.COMPLETE
+    assert meta.trial_id == trial_id
+    assert meta.estimated_cost_usd == 0.75
+    authoritative = read_authoritative(trial, stream_ref=meta.stream_ref)
+    assert authoritative == {
+        "steps": [{"message": "authoritative [redacted:openai-api-key]"}],
+        "final_metrics": {"total_cost_usd": 0.75},
+        "refresh_token": "[redacted:keyed-secret]",
+    }
+    assert meta.authoritative_trajectory == authoritative
+    assert publisher.active_tail_count == 0
+
+
+def test_terminal_publication_is_idempotent_and_rejects_divergent_identity(
+    tmp_path: Path,
+) -> None:
+    trial, _native = _native_trial(tmp_path)
+    source = _authoritative_trajectory(
+        trial, {"steps": [{"message": "first terminal result"}]}
+    )
+    publisher = LiveTrialPublisher()
+    job_id = uuid4()
+    trial_id = uuid4()
+
+    sealed = publisher.publish_terminal(
+        trial,
+        job_id=job_id,
+        state=LiveStreamState.COMPLETE,
+        trial_id=trial_id,
+    )
+    source.write_text(json.dumps({"steps": [{"message": "later mutation"}]}))
+
+    repeated = publisher.publish_terminal(
+        trial,
+        job_id=job_id,
+        state=LiveStreamState.COMPLETE,
+        trial_id=trial_id,
+    )
+
+    assert repeated == sealed
+    assert read_authoritative(trial, stream_ref=sealed.stream_ref) == {
+        "steps": [{"message": "first terminal result"}]
+    }
+    with pytest.raises(ValueError, match="terminal publication identity changed"):
+        publisher.publish_terminal(
+            trial,
+            job_id=job_id,
+            state=LiveStreamState.FAILED,
+            trial_id=trial_id,
+        )
+    with pytest.raises(ValueError, match="terminal publication identity changed"):
+        publisher.publish_terminal(
+            trial,
+            job_id=job_id,
+            state=LiveStreamState.COMPLETE,
+            trial_id=uuid4(),
+        )
+
+
+def test_terminal_seal_waits_for_inflight_batch_and_blocks_later_batches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trial, native = _native_trial(tmp_path)
+    native.write_text(_message("user", "first") + "\n")
+    publisher = LiveTrialPublisher()
+    job_id = uuid4()
+    publisher.publish(trial, job_id=job_id, agent_name="codex")
+    _authoritative_trajectory(trial, {"steps": [{"message": "final"}]})
+    with native.open("a") as stream:
+        stream.write(_message("user", "before terminal") + "\n")
+
+    original_append = publisher_module.append_step_batch
+    append_ready = threading.Event()
+    release_append = threading.Event()
+
+    def delayed_append(path, batch):
+        append_ready.set()
+        assert release_append.wait(timeout=2)
+        return original_append(path, batch)
+
+    monkeypatch.setattr(publisher_module, "append_step_batch", delayed_append)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        running = pool.submit(
+            publisher.publish,
+            trial,
+            job_id=job_id,
+            agent_name="codex",
+        )
+        assert append_ready.wait(timeout=2)
+        terminal = pool.submit(
+            publisher.publish_terminal,
+            trial,
+            job_id=job_id,
+            state=LiveStreamState.COMPLETE,
+            trial_id=uuid4(),
+        )
+        assert not terminal.done()
+        release_append.set()
+        assert running.result(timeout=2).state is LiveStreamState.RUNNING
+        terminal_meta = terminal.result(timeout=2)
+
+    assert terminal_meta.state is LiveStreamState.COMPLETE
+    assert terminal_meta.last_step_id == 2
+    assert [step["step_id"] for step in read_steps(trial)] == [1, 2]
+
+    with native.open("a") as stream:
+        stream.write(_message("user", "after terminal") + "\n")
+    repeated = publisher.publish(trial, job_id=job_id, agent_name="codex")
+
+    assert repeated.state is LiveStreamState.COMPLETE
+    assert [step["step_id"] for step in read_steps(trial)] == [1, 2]
+
+
+@pytest.mark.parametrize("unsafe_kind", ["symlink", "hardlink", "writable"])
+def test_unsafe_authoritative_source_never_reaches_live_storage(
+    tmp_path: Path, unsafe_kind: str
+) -> None:
+    trial, native = _native_trial(tmp_path)
+    native.write_text(_message("assistant", "preview") + "\n")
+    publisher = LiveTrialPublisher()
+    job_id = uuid4()
+    publisher.publish(trial, job_id=job_id, agent_name="codex")
+    outside = tmp_path / "outside.json"
+    outside.write_text(json.dumps({"steps": [{"message": "outside-secret"}]}))
+    source = trial / "agent" / "trajectory.json"
+    if unsafe_kind == "symlink":
+        source.symlink_to(outside)
+    elif unsafe_kind == "hardlink":
+        os.link(outside, source)
+    else:
+        source.write_text(outside.read_text())
+        source.chmod(0o666)
+
+    meta = publisher.publish_terminal(
+        trial,
+        job_id=job_id,
+        state=LiveStreamState.FAILED,
+        trial_id=uuid4(),
+    )
+
+    assert meta.state is LiveStreamState.FAILED
+    assert meta.detail == "authoritative trajectory is unavailable"
+    assert read_authoritative(trial, stream_ref=meta.stream_ref) is None
+    assert "outside-secret" not in json.dumps(meta.model_dump(mode="json"))
+    if unsafe_kind != "writable":
+        assert stat.S_IMODE(outside.stat().st_mode) == 0o644
+
+
+def test_terminal_scrub_failure_is_categorical_and_still_seals_stream(
+    tmp_path: Path,
+) -> None:
+    trial, native = _native_trial(tmp_path)
+    native.write_text(_message("assistant", "preview") + "\n")
+    publisher = LiveTrialPublisher()
+    job_id = uuid4()
+    publisher.publish(trial, job_id=job_id, agent_name="codex")
+    _authoritative_trajectory(trial, {"steps": [{"message": "secret"}]})
+
+    def broken_scrubber(_value: str) -> str:
+        raise RuntimeError("must not escape")
+
+    meta = publisher.publish_terminal(
+        trial,
+        job_id=job_id,
+        state=LiveStreamState.COMPLETE,
+        trial_id=uuid4(),
+        scrub=broken_scrubber,
+    )
+
+    assert meta.state is LiveStreamState.COMPLETE
+    assert meta.detail == "authoritative trajectory is unavailable"
+    assert read_authoritative(trial, stream_ref=meta.stream_ref) is None
+    assert read_meta(trial) == meta.model_copy(
+        update={"authoritative_trajectory": None}
+    )
 
 
 def test_publish_writes_scrubbed_recoverable_batch_and_running_meta(
@@ -334,21 +554,16 @@ def test_float_step_id_cannot_advance_a_cursor_and_disappear_from_reads(
     assert [step["step_id"] for step in read_steps(trial)] == [1]
 
 
+@pytest.mark.parametrize("attempt", range(32))
 def test_concurrent_publishers_cannot_append_the_same_steps_twice(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, attempt: int
 ) -> None:
-    trial, native = _native_trial(tmp_path)
+    attempt_root = tmp_path / str(attempt)
+    attempt_root.mkdir()
+    trial, native = _native_trial(attempt_root)
     native.write_text(_message("user", "publish once") + "\n")
     (trial / ".ge-live").mkdir(mode=0o700)
     (trial / ".ge-live" / "steps.jsonl").touch(mode=0o600)
-    original_append = publisher_module.append_step_batch
-    both_ready = threading.Barrier(2)
-
-    def synchronized_append(*args, **kwargs):
-        both_ready.wait(timeout=2)
-        return original_append(*args, **kwargs)
-
-    monkeypatch.setattr(publisher_module, "append_step_batch", synchronized_append)
     job_id = uuid4()
 
     def publish():
@@ -356,12 +571,8 @@ def test_concurrent_publishers_cannot_append_the_same_steps_twice(
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         futures = [pool.submit(publish) for _ in range(2)]
-        outcomes = []
-        for future in futures:
-            try:
-                outcomes.append(future.result(timeout=3))
-            except ValueError:
-                outcomes.append(None)
+        outcomes = [future.result(timeout=3) for future in futures]
 
-    assert sum(outcome is not None for outcome in outcomes) == 1
+    assert len(outcomes) == 2
+    assert all(outcome.last_step_id == 1 for outcome in outcomes)
     assert [step["message"] for step in read_steps(trial)] == ["publish once"]

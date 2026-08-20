@@ -73,8 +73,8 @@ from ge_core.harbor.reward_errors import (
 )
 from ge_core.models.market import CredentialSource
 from ge_core.models.trial import RewardStatus
-from ge_core.scrubber import is_sensitive_key, scrub_keyed_value
 from ge_core.scrubber import scrub as shape_scrub
+from ge_core.scrubber import scrub_structure
 
 logger = logging.getLogger(__name__)
 
@@ -82,93 +82,8 @@ logger = logging.getLogger(__name__)
 def _scrubbed(
     value: Any, scrub: Callable[[str], str], *, containing_key: str | None = None
 ) -> Any:
-    """Mask credentials in every string leaf of a Harbor payload.
-
-    **Walks the structure rather than scrubbing the serialised document, and
-    that distinction is a real leak rather than a style choice.** Scrubbing
-    `json.dumps(payload)` shows the scrubber JSON-*encoded* text while the
-    store holds the raw secret, so any secret containing a quote, a backslash,
-    or a newline never matches -- and a Codex `auth.json` is nothing but those.
-    The access token inside it was masked only incidentally, by the `oauth-jwt`
-    shape pattern, while the refresh token and account id came through
-    verbatim. That is precisely the partial-composite leak the exact-value pass
-    exists to close.
-
-    Walking preserves numbers and rewrites an object key only when that key is
-    itself credential material. Raw keys are served strings too; retaining a
-    token there would bypass the same boundary as retaining it in a value.
-
-    `scrub` is required, not optional. A run with no BYO credential still needs
-    the shape pass -- an agent echoing its environment leaks whatever the host
-    had, which is exactly the case a vault-less run cannot mask by value. A
-    shape-only scrubber is one regex sweep and the platform path pays it
-    gladly.
-    """
-    if isinstance(value, (dict, list)):
-        scrub_composite = getattr(scrub, "scrub_composite", None)
-        if callable(scrub_composite):
-            marker = scrub_composite(value)
-            if marker is not None:
-                return marker
-    keyed_context = containing_key is not None and is_sensitive_key(containing_key)
-    if isinstance(value, str):
-        # A structured payload separates the key from its value, while the
-        # keyed regex intentionally matches JSON syntax. Key context dominates
-        # a partial shape hit: masking only a JWT substring could leave the
-        # opaque, renewable prefix of the same credential behind.
-        if keyed_context:
-            assert containing_key is not None
-            return scrub_keyed_value(containing_key, value)
-        return scrub(value)
-    if isinstance(value, dict):
-        scrubbed: dict[Any, Any] = {}
-        prepared = [
-            (
-                child_key,
-                child,
-                scrub(child_key) if isinstance(child_key, str) else child_key,
-            )
-            for child_key, child in value.items()
-        ]
-        groups: dict[Any, list[Any]] = {}
-        for child_key, _child, safe_key in prepared:
-            groups.setdefault(safe_key, []).append(child_key)
-        occupied_keys = set(groups)
-        collision_names: dict[tuple[Any, Any], str] = {}
-        next_rank = 1
-        colliding_keys = sorted(
-            (
-                (safe_key, raw_key)
-                for safe_key, raw_keys in groups.items()
-                if len(raw_keys) > 1
-                for raw_key in raw_keys
-            ),
-            key=lambda pair: (str(pair[0]), str(pair[1])),
-        )
-        for safe_key, raw_key in colliding_keys:
-            while True:
-                candidate = f"[redacted:credential-key-{next_rank}]"
-                next_rank += 1
-                if candidate not in occupied_keys:
-                    break
-            collision_names[(safe_key, raw_key)] = candidate
-            occupied_keys.add(candidate)
-        for child_key, child, safe_key in prepared:
-            collision_name = collision_names.get((safe_key, child_key))
-            if collision_name is not None:
-                # Allocation is derived from canonical raw-key ordering but
-                # skips every original safe key and every previously assigned
-                # marker. The stored name contains no raw key or digest.
-                safe_key = collision_name
-            scrubbed[safe_key] = _scrubbed(
-                child,
-                scrub,
-                containing_key=containing_key if keyed_context else child_key,
-            )
-        return scrubbed
-    if isinstance(value, list):
-        return [_scrubbed(v, scrub, containing_key=containing_key) for v in value]
-    return value
+    """Compatibility name for the shared structured artifact scrubber."""
+    return scrub_structure(value, scrub, containing_key=containing_key)
 
 
 def _credential_source(

@@ -7,7 +7,8 @@ import json
 import os
 import re
 import stat
-from contextlib import suppress
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
@@ -32,6 +33,11 @@ class LiveStreamState(StrEnum):
     CANCELLED = "cancelled"
     UNSUPPORTED = "unsupported"
     DEGRADED = "degraded"
+
+
+_TERMINAL_STATES = frozenset(
+    {LiveStreamState.COMPLETE, LiveStreamState.FAILED, LiveStreamState.CANCELLED}
+)
 
 
 class LiveStreamMeta(BaseModel):
@@ -96,12 +102,47 @@ def live_directory(trial_dir: Path) -> Path:
     return trial_dir / LIVE_DIR
 
 
-def write_meta(trial_dir: Path, meta: LiveStreamMeta) -> None:
+@contextmanager
+def live_publication_lock(trial_dir: Path) -> Iterator[None]:
+    """Serialize preview batches and terminal sealing across processes."""
+    directory_fd = _open_live_directory(trial_dir, create=True)
+    try:
+        lock_fd = _open_control_file(
+            directory_fd, "publication.lock", os.O_CREAT | os.O_RDWR
+        )
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_EX)
+            yield
+        finally:
+            os.close(lock_fd)
+    finally:
+        os.close(directory_fd)
+
+
+def write_meta(trial_dir: Path, meta: LiveStreamMeta) -> LiveStreamMeta:
+    """Publish metadata without allowing terminal state to regress to live."""
     _validate_meta_identity(trial_dir, meta)
     payload = meta.model_dump_json(exclude={"authoritative_trajectory"}).encode()
     if len(payload) > _MAX_META_BYTES:
         raise ValueError("live stream metadata exceeds size limit")
-    _atomic_write_control(trial_dir, "meta.json", payload)
+    directory_fd = _open_live_directory(trial_dir, create=True)
+    try:
+        lock_fd = _open_control_file(directory_fd, "meta.lock", os.O_CREAT | os.O_RDWR)
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_EX)
+            current = read_meta(trial_dir)
+            if (
+                current is not None
+                and current.state in _TERMINAL_STATES
+                and meta.state not in _TERMINAL_STATES
+            ):
+                return current
+            _atomic_write_control(trial_dir, "meta.json", payload)
+            return meta
+        finally:
+            os.close(lock_fd)
+    finally:
+        os.close(directory_fd)
 
 
 def write_tail_cursor(trial_dir: Path, cursor: LiveTailCursor) -> None:
@@ -132,21 +173,44 @@ def remove_tail_cursor(trial_dir: Path) -> None:
         os.close(directory_fd)
 
 
-def write_authoritative(trial_dir: Path, trajectory: dict[str, Any]) -> None:
-    payload = json.dumps(trajectory, ensure_ascii=False, separators=(",", ":")).encode()
+def write_authoritative(
+    trial_dir: Path, trajectory: dict[str, Any], *, stream_ref: str
+) -> None:
+    _, stream_trial = parse_stream_ref(stream_ref)
+    if stream_trial != trial_dir.name:
+        raise ValueError("authoritative trajectory identity does not match trial")
+    payload = json.dumps(
+        {"stream_ref": stream_ref, "trajectory": trajectory},
+        ensure_ascii=False,
+        separators=(",", ":"),
+        allow_nan=False,
+    ).encode()
     if len(payload) > _MAX_TRAJECTORY_BYTES:
         raise ValueError("authoritative trajectory exceeds size limit")
     _atomic_write_control(trial_dir, "trajectory.json", payload)
 
 
-def read_authoritative(trial_dir: Path) -> dict[str, Any] | None:
+def read_authoritative(trial_dir: Path, *, stream_ref: str) -> dict[str, Any] | None:
+    try:
+        _, stream_trial = parse_stream_ref(stream_ref)
+    except (TypeError, ValueError):
+        return None
+    if stream_trial != trial_dir.name:
+        return None
     try:
         value = json.loads(
             _read_control(trial_dir, "trajectory.json", _MAX_TRAJECTORY_BYTES)
         )
     except (FileNotFoundError, OSError, ValueError, json.JSONDecodeError):
         return None
-    return value if isinstance(value, dict) else None
+    if (
+        not isinstance(value, dict)
+        or set(value) != {"stream_ref", "trajectory"}
+        or value.get("stream_ref") != stream_ref
+        or not isinstance(value.get("trajectory"), dict)
+    ):
+        return None
+    return value["trajectory"]
 
 
 def read_meta(trial_dir: Path) -> LiveStreamMeta | None:
@@ -477,12 +541,24 @@ def _open_live_directory(trial_dir: Path, *, create: bool) -> int:
 
 
 def _open_control_file(directory_fd: int, name: str, flags: int) -> int:
-    descriptor = os.open(
-        name,
-        flags | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0),
-        0o600,
-        dir_fd=directory_fd,
-    )
+    descriptor = None
+    for attempt in range(3):
+        try:
+            descriptor = os.open(
+                name,
+                flags | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0),
+                0o600,
+                dir_fd=directory_fd,
+            )
+            break
+        except FileNotFoundError:
+            if not flags & os.O_CREAT or attempt == 2:
+                raise
+            # macOS can report a transient ENOENT when two descriptors race to
+            # create the same dirfd-relative control file. Revalidate that the
+            # directory itself still exists before retrying the idempotent open.
+            os.fstat(directory_fd)
+    assert descriptor is not None
     file_stat = os.fstat(descriptor)
     if (
         not stat.S_ISREG(file_stat.st_mode)

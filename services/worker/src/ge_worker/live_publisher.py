@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import math
+import os
+import stat
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -13,17 +16,26 @@ from ge_core.live_trajectory import (
     LiveStreamMeta,
     LiveStreamState,
     append_step_batch,
+    live_publication_lock,
     make_stream_ref,
     parse_stream_ref,
+    read_authoritative,
     read_latest_step_batch,
     read_meta,
+    remove_tail_cursor,
+    write_authoritative,
     write_meta,
 )
 from ge_core.scrubber import scrub as shape_scrub
+from ge_core.scrubber import scrub_structure
 from ge_worker.native_tail import CodexNativeTailer, TailLimitError
 
 Scrub = Callable[[str], str]
 _MAX_LABEL_BYTES = 1024
+_MAX_AUTHORITATIVE_BYTES = 64 * 1024 * 1024
+_TERMINAL_STATES = frozenset(
+    {LiveStreamState.COMPLETE, LiveStreamState.FAILED, LiveStreamState.CANCELLED}
+)
 
 
 class LiveTrialPublisher:
@@ -86,8 +98,7 @@ class LiveTrialPublisher:
             ),
             detail=_safe_label(detail, scrub) or "live preview unavailable",
         )
-        write_meta(trial, meta)
-        return meta
+        return write_meta(trial, meta)
 
     def publish(
         self,
@@ -98,10 +109,31 @@ class LiveTrialPublisher:
         model_name: str | None = None,
         scrub: Scrub = shape_scrub,
     ) -> LiveStreamMeta:
+        with live_publication_lock(trial):
+            return self._publish_locked(
+                trial,
+                job_id=job_id,
+                agent_name=agent_name,
+                model_name=model_name,
+                scrub=scrub,
+            )
+
+    def _publish_locked(
+        self,
+        trial: Path,
+        *,
+        job_id: UUID | str,
+        agent_name: str,
+        model_name: str | None,
+        scrub: Scrub,
+    ) -> LiveStreamMeta:
         """Append one crash-recoverable batch, then advance visible metadata."""
         stream_ref, previous, published, last_step_id = self._durable_state(
             trial, job_id
         )
+        if previous is not None and previous.state in _TERMINAL_STATES:
+            self._tailer.evict(trial)
+            return previous
         safe_agent_name = _safe_label(agent_name, scrub) or "unknown"
         safe_configured_model = _safe_label(model_name, scrub)
 
@@ -115,8 +147,7 @@ class LiveTrialPublisher:
                 state=LiveStreamState.UNSUPPORTED,
                 last_step_id=last_step_id,
             )
-            write_meta(trial, meta)
-            return meta
+            return write_meta(trial, meta)
 
         try:
             result = self._tailer.tail(trial, last_step_id=last_step_id)
@@ -180,8 +211,7 @@ class LiveTrialPublisher:
                 estimated_cost_usd=estimated_cost,
                 total_tokens=total_tokens,
             )
-            write_meta(trial, meta)
-            return meta
+            return write_meta(trial, meta)
         except TailLimitError as exc:
             self._tailer.evict(trial)
             meta = LiveStreamMeta(
@@ -213,13 +243,123 @@ class LiveTrialPublisher:
                 ),
                 detail=str(exc),
             )
-            write_meta(trial, meta)
-            return meta
+            return write_meta(trial, meta)
         except Exception:
             # The projector may have consumed bytes that were not published.
             # Every storage/scrubbing failure must rebuild from durable state.
             self._tailer.evict(trial)
             raise
+
+    def publish_terminal(
+        self,
+        trial: Path,
+        *,
+        job_id: UUID | str,
+        state: LiveStreamState,
+        trial_id: UUID | None,
+        scrub: Scrub = shape_scrub,
+    ) -> LiveStreamMeta:
+        with live_publication_lock(trial):
+            return self._publish_terminal_locked(
+                trial,
+                job_id=job_id,
+                state=state,
+                trial_id=trial_id,
+                scrub=scrub,
+            )
+
+    def _publish_terminal_locked(
+        self,
+        trial: Path,
+        *,
+        job_id: UUID | str,
+        state: LiveStreamState,
+        trial_id: UUID | None,
+        scrub: Scrub,
+    ) -> LiveStreamMeta:
+        """Seal a stream and replace its preview with trusted Harbor output."""
+        if state not in _TERMINAL_STATES:
+            raise ValueError("terminal publication requires a terminal state")
+        stream_ref, previous, published, last_step_id = self._durable_state(
+            trial, job_id
+        )
+        if previous is not None and previous.state in _TERMINAL_STATES:
+            if previous.state is not state or previous.trial_id != trial_id:
+                raise ValueError("terminal publication identity changed")
+            return previous.model_copy(
+                update={
+                    "authoritative_trajectory": read_authoritative(
+                        trial, stream_ref=stream_ref
+                    )
+                }
+            )
+        trajectory = _read_authoritative_source(trial)
+        authoritative: dict[str, Any] | None = None
+        detail = None
+        try:
+            if trajectory is not None:
+                try:
+                    candidate = scrub_structure(trajectory, scrub)
+                    if not isinstance(candidate, dict):
+                        raise ValueError("authoritative trajectory has invalid shape")
+                    authoritative = candidate
+                    write_authoritative(trial, authoritative, stream_ref=stream_ref)
+                except Exception:  # noqa: BLE001 -- categorical telemetry only
+                    authoritative = None
+                    detail = "authoritative trajectory is unavailable"
+            else:
+                detail = "authoritative trajectory is unavailable"
+            metrics = (
+                authoritative.get("final_metrics")
+                if authoritative is not None
+                else None
+            )
+            raw_cost = (
+                metrics.get("total_cost_usd") if isinstance(metrics, dict) else None
+            )
+            cost: float | None = None
+            if isinstance(raw_cost, (int, float)) and not isinstance(raw_cost, bool):
+                candidate_cost = float(raw_cost)
+                if math.isfinite(candidate_cost) and candidate_cost >= 0:
+                    cost = candidate_cost
+            meta = LiveStreamMeta(
+                stream_ref=stream_ref,
+                trial_name=trial.name,
+                agent_name=previous.agent_name if previous is not None else "unknown",
+                model_name=(
+                    published.model_name
+                    if published is not None
+                    else previous.model_name
+                    if previous is not None
+                    else None
+                ),
+                state=state,
+                last_step_id=last_step_id,
+                estimated_cost_usd=(
+                    cost
+                    if cost is not None
+                    else published.estimated_cost_usd
+                    if published is not None
+                    else previous.estimated_cost_usd
+                    if previous is not None
+                    else None
+                ),
+                total_tokens=(
+                    published.total_tokens
+                    if published is not None
+                    else previous.total_tokens
+                    if previous is not None
+                    else None
+                ),
+                trial_id=trial_id,
+                detail=detail,
+                authoritative_trajectory=authoritative,
+            )
+            durable = write_meta(trial, meta)
+            return durable
+        finally:
+            self._tailer.evict(trial)
+            remove_tail_cursor(trial)
 
     def _durable_state(
         self, trial: Path, job_id: UUID | str
@@ -271,6 +411,76 @@ def _safe_extra(value: Any, scrub: Scrub) -> dict[str, str]:
         if safe_key is not None and safe_value is not None:
             safe[safe_key] = safe_value
     return safe
+
+
+def _read_authoritative_source(trial: Path) -> dict[str, Any] | None:
+    if (
+        not hasattr(os, "O_DIRECTORY")
+        or not hasattr(os, "O_NOFOLLOW")
+        or os.open not in os.supports_dir_fd
+    ):
+        return None
+    directory_flags = (
+        os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
+    )
+    file_flags = (
+        os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
+    )
+    descriptors: list[int] = []
+    try:
+        trial_fd = os.open(trial, directory_flags)
+        descriptors.append(trial_fd)
+        agent_fd = os.open("agent", directory_flags, dir_fd=trial_fd)
+        descriptors.append(agent_fd)
+        source_fd = os.open("trajectory.json", file_flags, dir_fd=agent_fd)
+        descriptors.append(source_fd)
+        trial_stat = os.fstat(trial_fd)
+        agent_stat = os.fstat(agent_fd)
+        before = os.fstat(source_fd)
+        if (
+            not stat.S_ISDIR(trial_stat.st_mode)
+            or not stat.S_ISDIR(agent_stat.st_mode)
+            or not stat.S_ISREG(before.st_mode)
+            or trial_stat.st_uid != os.geteuid()
+            or agent_stat.st_uid != os.geteuid()
+            or before.st_uid != os.geteuid()
+            or stat.S_IMODE(before.st_mode) & 0o022
+            or before.st_nlink != 1
+            or before.st_size < 0
+            or before.st_size > _MAX_AUTHORITATIVE_BYTES
+        ):
+            return None
+        payload = bytearray()
+        while len(payload) < before.st_size:
+            chunk = os.read(source_fd, before.st_size - len(payload))
+            if not chunk:
+                return None
+            payload.extend(chunk)
+        if os.read(source_fd, 1):
+            return None
+        after = os.fstat(source_fd)
+        if _source_snapshot(after) != _source_snapshot(before):
+            return None
+        value = json.loads(payload)
+        return value if isinstance(value, dict) else None
+    except (FileNotFoundError, OSError, UnicodeDecodeError, ValueError, RecursionError):
+        return None
+    finally:
+        for descriptor in reversed(descriptors):
+            os.close(descriptor)
+
+
+def _source_snapshot(value: os.stat_result) -> tuple[int, ...]:
+    return (
+        value.st_dev,
+        value.st_ino,
+        value.st_uid,
+        value.st_mode,
+        value.st_nlink,
+        value.st_size,
+        value.st_mtime_ns,
+        value.st_ctime_ns,
+    )
 
 
 def _scrub_steps(
