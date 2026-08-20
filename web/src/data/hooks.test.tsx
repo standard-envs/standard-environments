@@ -797,6 +797,46 @@ describe("useWorkspace with a live trial", () => {
     expect(JSON.stringify(transcript)).toContain("encoded-result");
     expect(JSON.stringify(transcript)).toContain("unkeyed-result");
   });
+
+  it("redacts credential-shaped and keyed values before rendering live ATIF", () => {
+    const secret = `sk-ant-api03-${"Z".repeat(40)}`;
+    const transcript = transcriptFromAtif(
+      liveRef,
+      {
+        schema_version: "ATIF-v1.7",
+        agent: { name: "codex" },
+        steps: [
+          {
+            step_id: 1,
+            source: "agent",
+            message: `exporting ${secret}`,
+            tool_calls: [
+              {
+                tool_call_id: "c1",
+                function_name: "bash",
+                arguments: {
+                  env: { headers: [`Authorization: ${secret}`] },
+                  api_key: "short-opaque-value",
+                },
+              },
+            ],
+            observation: {
+              results: [
+                { source_call_id: "c1", content: `echo ${secret}` },
+              ],
+            },
+          },
+        ],
+      },
+      "running",
+    );
+    const rendered = JSON.stringify(transcript);
+
+    expect(rendered).not.toContain(secret);
+    expect(rendered).not.toContain("short-opaque-value");
+    expect(rendered).toContain("redacted:anthropic-api-key");
+    expect(rendered).toContain("redacted:keyed-secret");
+  });
 });
 
 describe("errors", () => {

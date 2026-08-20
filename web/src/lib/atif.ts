@@ -152,7 +152,11 @@ export function isFailureContent(content: string): boolean {
  * string leaves under a shared sensitive-key policy are masked whole even
  * when short; the structural key supplies the evidence that entropy cannot.
  */
-export { CREDENTIAL_PATTERNS, redactSecrets } from "./credential-patterns.mjs";
+export {
+  CREDENTIAL_PATTERNS,
+  redactArtifact,
+  redactSecrets,
+} from "./credential-patterns.mjs";
 
 import {
   redactArtifact,

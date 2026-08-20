@@ -13,7 +13,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import type { CredentialDraft, Transcript, TranscriptStep } from "@/contracts";
 import type { AtifStep, AtifTrajectory } from "@/contracts/atif";
-import { parseObservation } from "@/lib/atif";
+import { parseObservation, redactArtifact, redactSecrets } from "@/lib/atif";
 import type { ActionEnvelope, ResourceEnvelope } from "@/modules/types";
 
 import * as api from "./client";
@@ -640,19 +640,21 @@ export function transcriptFromAtif(
         name: step.source === "system" ? "System context" : "User request",
         detail: "Context collapsed",
         durationMs: 0,
-        ...(step.message ? { payload: step.message } : {}),
+        ...(step.message ? { payload: redactSecrets(step.message) } : {}),
       };
     }
     const observations = parseObservation(step.observation);
     const final = status === "complete" && step.step_id === lastAgent;
     const tool = Boolean(step.tool_calls?.length || observations.length);
     const payload = [
-      step.tool_calls?.length ? JSON.stringify(step.tool_calls) : "",
+      step.tool_calls?.length
+        ? JSON.stringify(redactArtifact(step.tool_calls))
+        : "",
       observations
         .map((result) =>
           result.source_call_id
-            ? `[${result.source_call_id}] ${result.content}`
-            : result.content,
+            ? `[${result.source_call_id}] ${redactSecrets(result.content)}`
+            : redactSecrets(result.content),
         )
         .join("\n"),
     ]
@@ -665,7 +667,7 @@ export function transcriptFromAtif(
         step.tool_calls?.[0]?.function_name ??
         (observations.length > 0 ? "Tool result" : final ? "Final answer" : "Agent"),
       detail:
-        step.message ??
+        (step.message ? redactSecrets(step.message) : null) ??
         (observations.length > 0
           ? `${observations.length} tool result${observations.length === 1 ? "" : "s"}`
           : ""),
