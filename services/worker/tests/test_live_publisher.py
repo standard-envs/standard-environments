@@ -157,7 +157,15 @@ def test_meta_failure_recovers_from_durable_batch_without_replay(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     trial, native = _native_trial(tmp_path)
-    native.write_text(_message("user", "first", timestamp="t1") + "\n")
+    native.write_text(
+        _event(
+            "session_meta",
+            {"cli_version": "1.2.3", "originator": "codex", "cwd": "/workspace"},
+        )
+        + "\n"
+        + _message("user", "first", timestamp="t1")
+        + "\n"
+    )
     publisher = LiveTrialPublisher()
     job_id = uuid4()
     original_write_meta = publisher_module.write_meta
@@ -183,6 +191,10 @@ def test_meta_failure_recovers_from_durable_batch_without_replay(
 
     assert recovered.last_step_id == 2
     assert [step["message"] for step in read_steps(trial)] == ["first", "second"]
+    recovered_batch = read_latest_step_batch(trial)
+    assert recovered_batch is not None
+    assert recovered_batch.agent_version == "1.2.3"
+    assert recovered_batch.agent_extra == {"originator": "codex", "cwd": "/workspace"}
 
 
 def test_batch_survives_meta_crash_without_becoming_rebindable(
