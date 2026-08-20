@@ -13,6 +13,9 @@ dependencies = [
     "asyncpg==0.31.0",
     "pydantic==2.13.4",
     "pydantic-settings==2.15.0",
+    # Price running previews from the same pinned catalog Harbor uses. The
+    # completed trajectory remains authoritative.
+    "litellm==1.97.0",
 ]
 
 [build-system]

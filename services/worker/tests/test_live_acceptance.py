@@ -1,0 +1,264 @@
+"""Acceptance seam from HTTP submission through a local Harbor process."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import sys
+import textwrap
+from contextlib import suppress
+from dataclasses import replace
+from pathlib import Path
+from uuid import UUID
+
+from harbor_fixtures import job_result, trial_result
+
+from ge_api.services.bundles import ingest_bundle
+from ge_api.testing import as_user, write_bundle
+from ge_core.adapters.factory import build_services
+from ge_core.adapters.local_runner import LocalHarborRunner
+from ge_core.config import RunnerSettings, Settings
+from ge_core.live_trajectory import LiveStreamState, read_authoritative, read_meta
+from ge_core.ports.identity import Principal, Role
+from ge_core.ports.runner import RunStatus
+from ge_worker.service import JobService
+from ge_worker.settings import WorkerSettings
+
+CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
+FIXTURE = Path(__file__).parent / "data" / "codex_live"
+
+
+class _Sessionmaker:
+    def __init__(self, session) -> None:
+        self._session = session
+
+    def __call__(self):
+        return _NonClosingSession(self._session)
+
+
+class _NonClosingSession:
+    def __init__(self, session) -> None:
+        self._session = session
+
+    async def __aenter__(self):
+        return self._session
+
+    async def __aexit__(self, *_exc) -> None:
+        return None
+
+
+async def _wait_for(path: Path) -> None:
+    deadline = asyncio.get_running_loop().time() + 5
+    while not path.exists():
+        if asyncio.get_running_loop().time() >= deadline:
+            raise AssertionError(f"timed out waiting for {path.name}")
+        await asyncio.sleep(0.01)
+
+
+def _write_harbor_process(
+    path: Path,
+    *,
+    result: dict,
+    running: Path,
+    release: Path,
+) -> None:
+    native = FIXTURE / "native.jsonl"
+    trajectory = FIXTURE / "trajectory.json"
+    path.write_text(
+        textwrap.dedent(
+            f"""\
+            #!{sys.executable}
+            import json
+            import pathlib
+            import shutil
+            import sys
+            import time
+            import yaml
+
+            args = sys.argv[1:]
+            config_path = pathlib.Path(args[args.index("-c") + 1])
+            config = yaml.safe_load(config_path.read_text())
+            output = pathlib.Path(config["jobs_dir"]) / config["job_name"]
+            trial = output / "widget__live"
+            sessions = trial / "agent" / "sessions" / "2026" / "08" / "17"
+            sessions.mkdir(parents=True)
+            (trial / "config.json").write_text(
+                '{{"agent":{{"name":"codex","model_name":"gpt-5.4-mini"}}}}'
+            )
+            shutil.copyfile({str(native)!r}, sessions / "rollout.jsonl")
+            pathlib.Path({str(running)!r}).write_text("ready")
+            while not pathlib.Path({str(release)!r}).exists():
+                time.sleep(0.01)
+            authoritative = json.loads(pathlib.Path({str(trajectory)!r}).read_text())
+            authoritative["authoritative_marker"] = "terminal-only"
+            authoritative["steps"][-1]["message"] = (
+                "Authoritative terminal replacement."
+            )
+            (trial / "agent" / "trajectory.json").write_text(
+                json.dumps(authoritative)
+            )
+            (output / "result.json").write_text({json.dumps(result)!r})
+            """
+        )
+    )
+    path.chmod(0o755)
+
+
+async def test_http_job_runs_local_harbor_and_publishes_live_then_terminal_atif(
+    client,
+    api_app,
+    session,
+    users,
+    bundle_storage,
+    tmp_path: Path,
+) -> None:
+    ingested = await ingest_bundle(
+        session,
+        bundle_storage,
+        CONTRIBUTOR,
+        write_bundle(tmp_path / "bundle"),
+    )
+    task = ingested.task
+    running = tmp_path / "harbor-running"
+    release = tmp_path / "release-harbor"
+    trial_id = UUID("11111111-2222-4333-8444-555555555555")
+    result_trial = trial_result(
+        id=str(trial_id),
+        trial_name="widget__live",
+        task_name=task.qualified_name,
+        _lock_task_digest=task.archive_digest,
+        config={"trial_name": "widget__live"},
+        agent_info={
+            "name": "codex",
+            "version": "0.147.0",
+            "model_info": {"name": "gpt-5.4-mini", "provider": "openai"},
+        },
+    )
+    harbor = tmp_path / "harbor"
+    _write_harbor_process(
+        harbor,
+        result=job_result([result_trial]),
+        running=running,
+        release=release,
+    )
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        runner=RunnerSettings(work_dir=tmp_path / "runner", harbor_bin=str(harbor)),
+    )
+    runner = LocalHarborRunner(settings.runner_work_dir, harbor_bin=str(harbor))
+    services = replace(
+        build_services(settings),
+        runner=runner,
+        storage=bundle_storage,
+    )
+    api_app.state.services = services
+    worker = JobService(
+        _Sessionmaker(session),
+        services,
+        WorkerSettings(lease_seconds=60, poll_interval_seconds=0.01),
+    )
+    job_id: UUID | None = None
+    stream_request: asyncio.Task | None = None
+    try:
+        submitted = await client.post(
+            "/jobs",
+            json={"task_id": str(task.task_id), "agents": ["codex"]},
+            headers=as_user("dev-contributor"),
+        )
+        assert submitted.status_code == 202, submitted.text
+        job_id = UUID(submitted.json()["job_id"])
+        job = await worker.claim_and_launch(session)
+        assert job is not None and job.job_id == job_id
+        await _wait_for(running)
+
+        running_outcome = await worker.poll(session, job)
+        assert running_outcome.status is RunStatus.RUNNING
+        trial_dir = Path(job.output_dir) / "widget__live"
+        deadline = asyncio.get_running_loop().time() + 5
+        while (meta := read_meta(trial_dir)) is None:
+            if asyncio.get_running_loop().time() >= deadline:
+                raise AssertionError("live metadata was not published")
+            await asyncio.sleep(0.01)
+        assert meta.state is LiveStreamState.RUNNING
+        assert meta.total_tokens == 2_664_754
+        assert meta.estimated_cost_usd is not None and meta.estimated_cost_usd > 0
+
+        running_job = await client.get(
+            f"/jobs/{job_id}", headers=as_user("dev-contributor")
+        )
+        assert running_job.status_code == 200, running_job.text
+        assert running_job.json()["live_trial_ids"] == [meta.stream_ref]
+
+        # The stream endpoint deliberately closes its request session after
+        # authorization. This proxy keeps the shared transactional fixture
+        # usable while the same HTTP connection remains open during polling.
+        from ge_api.deps import get_session
+
+        class _NoCloseSession:
+            def __getattr__(self, name):
+                return getattr(session, name)
+
+            async def close(self) -> None:
+                return None
+
+        async def stream_session():
+            yield _NoCloseSession()
+
+        api_app.dependency_overrides[get_session] = stream_session
+        stream_request = asyncio.create_task(
+            client.get(
+                f"/trials/{meta.stream_ref}/stream",
+                headers={**as_user("dev-contributor"), "Last-Event-ID": "35"},
+            )
+        )
+        await asyncio.sleep(0.1)
+        still_running = read_meta(trial_dir)
+        assert still_running is not None
+        assert still_running.state is LiveStreamState.RUNNING
+        assert not stream_request.done()
+
+        release.write_text("finish")
+        await _wait_for(runner.job_dir(job_id) / "exit_code")
+        terminal = await worker.poll(session, job)
+        assert terminal.status is RunStatus.SUCCEEDED
+
+        await session.refresh(job)
+        assert job.status is RunStatus.SUCCEEDED
+        sealed = read_meta(trial_dir)
+        assert sealed is not None
+        assert sealed.state is LiveStreamState.COMPLETE
+        assert sealed.trial_id == trial_id
+        authoritative = read_authoritative(trial_dir, stream_ref=sealed.stream_ref)
+        assert authoritative is not None
+        assert (
+            sealed.estimated_cost_usd
+            == authoritative["final_metrics"]["total_cost_usd"]
+        )
+        assert authoritative["authoritative_marker"] == "terminal-only"
+        assert authoritative["steps"][-1]["message"] == (
+            "Authoritative terminal replacement."
+        )
+
+        streamed = await asyncio.wait_for(stream_request, timeout=5)
+        assert streamed.status_code == 200, streamed.text
+        assert '"state":"running"' in streamed.text
+        assert "id: 35\n" not in streamed.text
+        assert streamed.text.count("id: 36\n") == 1
+        assert streamed.text.count("id: 39\n") == 1
+        assert '"message":"Sanitized message 828."' in streamed.text
+        assert '"authoritative_marker":"terminal-only"' in streamed.text
+        assert '"message":"Authoritative terminal replacement."' in streamed.text
+        assert streamed.text.index("event: step") < streamed.text.index(
+            "event: complete"
+        )
+    finally:
+        release.write_text("cleanup")
+        if stream_request is not None and not stream_request.done():
+            stream_request.cancel()
+            with suppress(asyncio.CancelledError):
+                await stream_request
+        if job_id is not None:
+            with suppress(Exception):
+                handle = runner.read_handle(job_id)
+                if handle is not None:
+                    await runner.cancel(handle)
