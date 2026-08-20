@@ -37,7 +37,7 @@ export const queryKeys = {
   trialTask: (trialId: string, devUserId: string) =>
     ["trial", trialId, devUserId, "task"] as const,
   credentials: () => ["credentials"] as const,
-  agents: () => ["agents"] as const,
+  agents: (devUserId: string) => ["agents", devUserId] as const,
   job: (jobId: string, devUserId = "") => ["job", jobId, devUserId] as const,
   launchTask: (taskId: string, devUserId: string) =>
     ["launch-task", taskId, devUserId] as const,
@@ -221,10 +221,10 @@ export function useTaskList() {
   return useQuery({ queryKey: queryKeys.taskList(), queryFn: api.fetchTaskList });
 }
 
-export function useAgentRoster() {
+export function useAgentRoster(devUserId: string) {
   return useQuery({
-    queryKey: queryKeys.agents(),
-    queryFn: api.fetchAgentRoster,
+    queryKey: queryKeys.agents(devUserId),
+    queryFn: ({ signal }) => api.fetchAgentRoster(devUserId, signal),
     select: (page) => page.items,
   });
 }

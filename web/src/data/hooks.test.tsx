@@ -60,7 +60,7 @@ describe("queryKeys", () => {
     expect(queryKeys.trials("t1")).toEqual(["task", "t1", "trials"]);
     expect(queryKeys.transcript("r1", "u1")).toEqual(["trial", "r1", "u1", "transcript"]);
     expect(queryKeys.grade("r1", "u1")).toEqual(["trial", "r1", "u1", "grade"]);
-    expect(queryKeys.agents()).toEqual(["agents"]);
+    expect(queryKeys.agents("u1")).toEqual(["agents", "u1"]);
     expect(queryKeys.job("j1", "u1")).toEqual(["job", "j1", "u1"]);
   });
 
@@ -410,15 +410,46 @@ describe("usePlatformRun", () => {
 });
 
 describe("useAgentRoster", () => {
-  it("resolves independently from the workspace replay cache", async () => {
-    const { Wrapper } = wrapper();
-    const { result } = renderHook(() => useAgentRoster(), { wrapper: Wrapper });
-
-    expect(result.current.isPending).toBe(true);
-    await waitFor(() => expect(result.current.data).toBeDefined());
-    expect(result.current.data?.some((agent) => agent.state === "unavailable")).toBe(
-      true,
+  it("isolates the roster cache when the viewer identity changes", async () => {
+    const roster = vi.spyOn(api, "fetchAgentRoster").mockImplementation(
+      async (devUserId: string) => ({
+        items: [
+          {
+            name: devUserId === "dev-contributor" ? "codex" : "claude-code",
+            state: "available",
+            credentialKinds: ["oauth_subscription"],
+            modelCatalog: { state: "runtime_default", choices: [] },
+          },
+        ],
+        total: 1,
+        limit: 50,
+        offset: 0,
+      }),
     );
+    const { client, Wrapper } = wrapper({ gcTime: Infinity });
+    const mounted = renderHook(
+      ({ devUserId }) => useAgentRoster(devUserId),
+      { initialProps: { devUserId: "dev-contributor" }, wrapper: Wrapper },
+    );
+
+    await waitFor(() =>
+      expect(mounted.result.current.data?.[0]?.name).toBe("codex"),
+    );
+    mounted.rerender({ devUserId: "dev-reviewer" });
+    await waitFor(() =>
+      expect(mounted.result.current.data?.[0]?.name).toBe("claude-code"),
+    );
+
+    expect(roster.mock.calls.map(([userId]) => userId)).toEqual([
+      "dev-contributor",
+      "dev-reviewer",
+    ]);
+    expect(
+      client.getQueryData(queryKeys.agents("dev-contributor")),
+    ).toMatchObject({ items: [{ name: "codex" }] });
+    expect(client.getQueryData(queryKeys.agents("dev-reviewer"))).toMatchObject({
+      items: [{ name: "claude-code" }],
+    });
   });
 });
 

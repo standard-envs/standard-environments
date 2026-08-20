@@ -16,7 +16,7 @@ import { StateChip } from "@/components/state-chip";
 import { AgentSelector } from "@/components/agent-selector";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
-import type { GateCheck } from "@/contracts";
+import type { AgentRosterEntry, GateCheck } from "@/contracts";
 import { useAgentRoster, usePlatformRun, useWorkspace } from "@/data/hooks";
 import { workbenchLayout } from "@/data/layouts";
 import { useIdentity } from "@/lib/identity";
@@ -50,12 +50,9 @@ export function Workbench({ taskId }: { taskId: string }) {
     intents,
     identity.userId,
   );
-  const agents = useAgentRoster();
+  const agents = useAgentRoster(identity.userId);
   const roster = agents.data ?? [];
-  const selectedAgent =
-    (chosenAgent && roster.some((agent) => agent.name === chosenAgent)
-      ? chosenAgent
-      : roster.find((agent) => agent.state === "available")?.name) ?? "";
+  const selectedAgent = selectAvailableAgent(roster, chosenAgent);
 
   const task = resources.task;
   const startPlatformRun = run.start;
@@ -197,6 +194,20 @@ export function Workbench({ taskId }: { taskId: string }) {
         </span>
       </footer>
     </div>
+  );
+}
+
+export function selectAvailableAgent(
+  roster: readonly AgentRosterEntry[],
+  chosenAgent: string,
+): string {
+  return (
+    (chosenAgent &&
+    roster.some(
+      (agent) => agent.name === chosenAgent && agent.state === "available",
+    )
+      ? chosenAgent
+      : roster.find((agent) => agent.state === "available")?.name) ?? ""
   );
 }
 

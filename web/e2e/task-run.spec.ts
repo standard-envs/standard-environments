@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 
 /**
  * The core path: open a task, launch a platform job, read transcript and grade.
@@ -12,7 +12,45 @@ import { expect, test } from "@playwright/test";
 
 const TASK = "q3-ledger-reconcile";
 
+async function routeAgentRoster(target: BrowserContext | Page) {
+  await target.route("http://localhost:8000/agents", async (route) => {
+    const request = route.request();
+    const headers = {
+      "access-control-allow-origin": request.headers().origin ?? "*",
+      "access-control-allow-headers": "x-dev-user",
+      "access-control-allow-methods": "GET,OPTIONS",
+      "content-type": "application/json",
+    };
+    if (request.method() === "OPTIONS") {
+      await route.fulfill({ status: 204, headers });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      headers,
+      body: JSON.stringify({
+        items: [
+          {
+            name: "claude-code",
+            state: "available",
+            credential_provider: "anthropic",
+            credential_kinds: ["oauth_subscription", "api_key"],
+            satisfying_credential_id: "9a9e3327-38ae-451e-a486-cebc7ce60ff5",
+            satisfying_credential_source: "platform",
+            reason: null,
+            model_catalog: { state: "runtime_default", choices: [] },
+          },
+        ],
+        total: 1,
+        limit: 50,
+        offset: 0,
+      }),
+    });
+  });
+}
+
 test("open a task, start a run, see the transcript and the grade", async ({ page }) => {
+  await routeAgentRoster(page);
   const apiRequests: Array<{ method: string; body: unknown; devUser: string | undefined }> = [];
   let launched = false;
   let terminal = false;
@@ -169,6 +207,7 @@ test("open a task, start a run, see the transcript and the grade", async ({ page
 });
 
 test("a read-only identity loses the write affordances", async ({ page }) => {
+  await routeAgentRoster(page);
   await page.goto("/tasks");
 
   await expect(page.getByText("Read-only identity")).toHaveCount(0);
@@ -186,6 +225,7 @@ test("a read-only identity loses the write affordances", async ({ page }) => {
 });
 
 test("simultaneous tabs converge on the server-authoritative active job", async ({ context }) => {
+  await routeAgentRoster(context);
   const taskId = "a3f9c1d8-4be2-477c-9a1c-3d5e7f9a1b3c";
   const jobId = "7db115b0-5575-4d8a-a6f1-dd2481988ceb";
   let posts = 0;

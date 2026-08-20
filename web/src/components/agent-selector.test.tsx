@@ -27,16 +27,16 @@ const roster: readonly AgentRosterEntry[] = [
 
 describe("AgentSelector", () => {
   it("disables unavailable agents and renders the server reason verbatim", () => {
+    const reason = "Add a usable openai api_key credential to run this agent.";
     render(
       <AgentSelector agents={roster} value="codex" onChange={vi.fn()} />,
     );
 
-    expect(screen.getByRole("option", { name: /qwen-coder/ })).toBeDisabled();
-    expect(
-      screen.getByText(
-        "Add a usable openai api_key credential to run this agent.",
-      ),
-    ).toBeInTheDocument();
+    const unavailable = screen.getByRole("option", {
+      name: `qwen-coder — ${reason}`,
+    });
+    expect(unavailable).toBeDisabled();
+    expect(unavailable).toHaveAttribute("title", reason);
   });
 
   it("keeps an available selection enabled", () => {
