@@ -22,7 +22,7 @@ from datetime import datetime
 from enum import StrEnum
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class ReviewState(StrEnum):
@@ -69,6 +69,29 @@ class ReviewDecision(StrEnum):
     REJECT = "reject"
 
 
+class SubmissionTarget(StrEnum):
+    """Why this task version is entering review."""
+
+    REVIEW_ONLY = "review_only"
+    RFQ = "rfq"
+    CATALOG = "catalog"
+
+
+class SubmissionTargetError(ValueError):
+    """A declared target disagrees with the submission's RFQ relation."""
+
+
+def validate_submission_target(target: SubmissionTarget, rfq_id: UUID | None) -> None:
+    """Require RFQ intent and an RFQ relation to be declared together."""
+    if target is SubmissionTarget.RFQ and rfq_id is None:
+        raise SubmissionTargetError("submission target 'rfq' requires rfq_id")
+    if target is not SubmissionTarget.RFQ and rfq_id is not None:
+        raise SubmissionTargetError(
+            f"submission target {target.value!r} does not accept rfq_id; "
+            "declare target 'rfq'"
+        )
+
+
 class Submission(BaseModel):
     """A contributor offering one task version for review.
 
@@ -80,6 +103,7 @@ class Submission(BaseModel):
     submission_id: UUID
     task_id: UUID  # -> TaskRecord.task_id (a specific version)
     contributor_id: str  # -> User.user_id
+    target: SubmissionTarget = SubmissionTarget.REVIEW_ONLY
     rfq_id: UUID | None = None  # set when submitted against an RFQ (SPEC 8.2)
     state: ReviewState = ReviewState.SUBMITTED
     assigned_reviewer_id: str | None = None  # -> User.user_id, needs CAN_REVIEW
@@ -87,6 +111,11 @@ class Submission(BaseModel):
     supersedes_submission_id: UUID | None = None
     submitted_at: datetime | None = None
     decided_at: datetime | None = None
+
+    @model_validator(mode="after")
+    def _target_matches_rfq(self) -> Submission:
+        validate_submission_target(self.target, self.rfq_id)
+        return self
 
 
 class ReviewComment(BaseModel):

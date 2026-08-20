@@ -18,6 +18,8 @@ principle, because there was no single machine to test.
 
 from __future__ import annotations
 
+from uuid import uuid4
+
 import pytest
 import sqlalchemy as sa
 
@@ -31,7 +33,13 @@ from ge_api.services.review import (
     transition,
 )
 from ge_api.testing import as_user, write_bundle
-from ge_core.models.review import ALLOWED_TRANSITIONS, ReviewDecision, ReviewState
+from ge_core.models.review import (
+    ALLOWED_TRANSITIONS,
+    ReviewDecision,
+    ReviewState,
+    SubmissionTarget,
+    SubmissionTargetError,
+)
 from ge_core.ports.identity import Capability, Principal, Role
 
 CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
@@ -182,6 +190,64 @@ async def test_one_submission_per_task_version(
         await open_submission(session, CONTRIBUTOR, submission.task_id)
 
 
+async def test_submission_defaults_to_review_only(
+    session, users, bundle_storage, tmp_path, pass_gate
+) -> None:
+    task = await _task(session, bundle_storage, tmp_path)
+    await pass_gate(task.task_id)
+
+    submission = await open_submission(session, CONTRIBUTOR, task.task_id)
+
+    assert submission.target is SubmissionTarget.REVIEW_ONLY
+    stored = await session.get(Submission, submission.submission_id)
+    assert stored is not None
+    assert stored.target is SubmissionTarget.REVIEW_ONLY
+
+
+async def test_submission_persists_declared_catalog_target(
+    session, users, bundle_storage, tmp_path, pass_gate
+) -> None:
+    task = await _task(session, bundle_storage, tmp_path)
+    await pass_gate(task.task_id)
+
+    submission = await open_submission(
+        session, CONTRIBUTOR, task.task_id, target=SubmissionTarget.CATALOG
+    )
+
+    assert submission.target is SubmissionTarget.CATALOG
+    stored = await session.get(Submission, submission.submission_id)
+    assert stored is not None
+    assert stored.target is SubmissionTarget.CATALOG
+
+
+@pytest.mark.parametrize(
+    ("target", "rfq_id", "message"),
+    [
+        (SubmissionTarget.RFQ, None, "requires rfq_id"),
+        (SubmissionTarget.REVIEW_ONLY, uuid4(), "does not accept rfq_id"),
+        (SubmissionTarget.CATALOG, uuid4(), "does not accept rfq_id"),
+    ],
+)
+async def test_service_refuses_an_incoherent_submission_target(
+    session, users, target, rfq_id, message
+) -> None:
+    with pytest.raises(SubmissionTargetError, match=message):
+        await open_submission(
+            session,
+            CONTRIBUTOR,
+            uuid4(),
+            target=target,
+            rfq_id=rfq_id,
+        )
+
+
+def test_submission_table_enforces_target_and_protects_rfq_history() -> None:
+    constraints = {constraint.name for constraint in Submission.__table__.constraints}
+    assert "ck_submissions_target_matches_rfq" in constraints
+    rfq_fk = next(iter(Submission.__table__.c.rfq_id.foreign_keys))
+    assert rfq_fk.ondelete == "RESTRICT"
+
+
 # --------------------------------------------------------------------------
 # decisions
 # --------------------------------------------------------------------------
@@ -272,6 +338,31 @@ async def test_request_changes_routes_back_to_draft(
 # --------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize(
+    ("target", "rfq_id", "message"),
+    [
+        ("rfq", None, "requires rfq_id"),
+        ("review_only", str(uuid4()), "does not accept rfq_id"),
+        ("catalog", str(uuid4()), "does not accept rfq_id"),
+    ],
+)
+async def test_http_refuses_an_incoherent_submission_target(
+    client, users, target, rfq_id, message
+) -> None:
+    body = {"task_id": str(uuid4()), "target": target}
+    if rfq_id is not None:
+        body["rfq_id"] = rfq_id
+
+    response = await client.post(
+        "/review/submissions",
+        json=body,
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert message in response.json()["detail"]
+
+
 async def test_illegal_transition_over_http_is_a_409_with_alternatives(
     client, session, users, bundle_storage, tmp_path, pass_gate
 ) -> None:
@@ -296,6 +387,7 @@ async def test_illegal_transition_over_http_is_a_409_with_alternatives(
         headers=as_user("dev-contributor"),
     )
     assert submitted.status_code == 201, submitted.text
+    assert submitted.json()["target"] == "review_only"
     submission_id = submitted.json()["submission_id"]
 
     # `submitted -> accepted` skips `in_review`, which the machine forbids.

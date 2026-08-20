@@ -42,7 +42,7 @@ from ge_api.services.review import (
     decide,
     open_submission,
 )
-from ge_core.models.review import ReviewState
+from ge_core.models.review import ReviewState, SubmissionTargetError
 from ge_core.ports.identity import Capability
 
 router = APIRouter(prefix="/review", tags=["review"])
@@ -77,7 +77,11 @@ async def create_submission(
     """
     try:
         submission = await open_submission(
-            session, principal, body.task_id, rfq_id=body.rfq_id
+            session,
+            principal,
+            body.task_id,
+            target=body.target,
+            rfq_id=body.rfq_id,
         )
     except LookupError as exc:
         raise HTTPException(
@@ -86,6 +90,10 @@ async def create_submission(
     except ReviewForbidden as exc:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)
+        ) from exc
+    except SubmissionTargetError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
         ) from exc
     except IllegalTransition as exc:
         raise HTTPException(
