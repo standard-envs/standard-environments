@@ -371,6 +371,34 @@ async def test_one_submission_per_task_version(
         await open_submission(session, CONTRIBUTOR, submission.task_id)
 
 
+async def test_existing_submission_refusal_survives_incomplete_current_evidence(
+    session, users, bundle_storage, tmp_path, pass_gate
+) -> None:
+    submission = await _submission(session, bundle_storage, tmp_path, pass_gate)
+    gate = await session.get(ValidityGateResult, submission.task_id)
+    assert gate is not None
+    gate.evidence_history_id = None
+    await session.flush()
+    await session.refresh(gate)
+
+    with pytest.raises(ReviewForbidden, match="already has submission"):
+        await open_submission(session, CONTRIBUTOR, submission.task_id)
+
+
+async def test_nonpassing_gate_guard_still_precedes_existing_submission_refusal(
+    session, users, bundle_storage, tmp_path, pass_gate
+) -> None:
+    submission = await _submission(session, bundle_storage, tmp_path, pass_gate)
+    gate = await session.get(ValidityGateResult, submission.task_id)
+    assert gate is not None
+    gate.quality_check_passed = False
+    await session.flush()
+    await session.refresh(gate)
+
+    with pytest.raises(IllegalTransition):
+        await open_submission(session, CONTRIBUTOR, submission.task_id)
+
+
 async def test_submission_defaults_to_review_only(
     session, users, bundle_storage, tmp_path, pass_gate
 ) -> None:

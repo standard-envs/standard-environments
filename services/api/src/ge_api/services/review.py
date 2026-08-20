@@ -148,6 +148,14 @@ async def open_submission(
     if gate is None or not gate.passed:
         raise IllegalTransition(ReviewState.DRAFT, ReviewState.SUBMITTED)
 
+    existing = await session.scalar(
+        sa.select(Submission).where(Submission.task_id == task_id)
+    )
+    if existing is not None:
+        raise ReviewForbidden(
+            f"task version {task_id} already has submission {existing.submission_id}"
+        )
+
     try:
         eligibility = await evaluate_submission_eligibility(session, task_id, target)
     except SubmissionEligibilityError as exc:
@@ -157,14 +165,6 @@ async def open_submission(
         }:
             raise IllegalTransition(ReviewState.DRAFT, ReviewState.SUBMITTED) from exc
         raise
-
-    existing = await session.scalar(
-        sa.select(Submission).where(Submission.task_id == task_id)
-    )
-    if existing is not None:
-        raise ReviewForbidden(
-            f"task version {task_id} already has submission {existing.submission_id}"
-        )
 
     # A contributor still in `qualifying` gets routed to the SPEC 8.3 gate
     # queue. Computed at submission time rather than read live, so a
