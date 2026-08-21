@@ -782,6 +782,41 @@
         "title": "CatalogAppCreate",
         "type": "object"
       },
+      "CatalogAppCredentialRead": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "env_var": {
+            "title": "Env Var",
+            "type": "string"
+          },
+          "required": {
+            "title": "Required",
+            "type": "boolean"
+          },
+          "third_party_api": {
+            "title": "Third Party Api",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "env_var",
+          "description",
+          "required",
+          "third_party_api"
+        ],
+        "title": "CatalogAppCredentialRead",
+        "type": "object"
+      },
       "CatalogAppRead": {
         "properties": {
           "app_id": {
@@ -812,6 +847,13 @@
             "title": "Created At",
             "type": "string"
           },
+          "credentials": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogAppCredentialRead"
+            },
+            "title": "Credentials",
+            "type": "array"
+          },
           "description": {
             "anyOf": [
               {
@@ -822,6 +864,13 @@
               }
             ],
             "title": "Description"
+          },
+          "domains": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Domains",
+            "type": "array"
           },
           "image_ref": {
             "anyOf": [
@@ -905,6 +954,13 @@
             ],
             "title": "State Dump Path"
           },
+          "tools": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogAppToolRead"
+            },
+            "title": "Tools",
+            "type": "array"
+          },
           "transport": {
             "$ref": "#/components/schemas/McpTransport"
           },
@@ -940,6 +996,9 @@
           "url",
           "image_ref",
           "install_lines",
+          "domains",
+          "tools",
+          "credentials",
           "is_stateful",
           "seed_data_digest",
           "state_dump_command",
@@ -948,6 +1007,36 @@
           "created_at"
         ],
         "title": "CatalogAppRead",
+        "type": "object"
+      },
+      "CatalogAppToolRead": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "is_destructive": {
+            "title": "Is Destructive",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "is_destructive"
+        ],
+        "title": "CatalogAppToolRead",
         "type": "object"
       },
       "ClaudeJobEnvSelectors": {

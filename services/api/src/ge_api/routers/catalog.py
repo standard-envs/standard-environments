@@ -19,6 +19,7 @@ process, not by the submitter.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Annotated
 from uuid import UUID
 
@@ -35,7 +36,9 @@ from ge_api.db.tables import (
 from ge_api.deps import Admin, ApiConfig, Contributor, CurrentUser, DbSession
 from ge_api.schemas import (
     CatalogAppCreate,
+    CatalogAppCredentialRead,
     CatalogAppRead,
+    CatalogAppToolRead,
     ComponentCreate,
     ComponentRead,
     Page,
@@ -43,6 +46,74 @@ from ge_api.schemas import (
 from ge_core.models.catalog import ComponentKind, SecurityReviewState
 
 router = APIRouter(prefix="/catalog", tags=["catalog"])
+
+
+async def _app_reads(
+    session: DbSession, apps: Sequence[CatalogApp]
+) -> list[CatalogAppRead]:
+    """Project selector metadata in three bounded queries for a whole page."""
+    if not apps:
+        return []
+    app_ids = [app.app_id for app in apps]
+    domains = (
+        await session.scalars(
+            sa.select(CatalogAppDomain)
+            .where(CatalogAppDomain.app_id.in_(app_ids))
+            .order_by(CatalogAppDomain.app_id, CatalogAppDomain.domain)
+        )
+    ).all()
+    tools = (
+        await session.scalars(
+            sa.select(CatalogAppTool)
+            .where(CatalogAppTool.app_id.in_(app_ids))
+            .order_by(CatalogAppTool.app_id, CatalogAppTool.name)
+        )
+    ).all()
+    credentials = (
+        await session.scalars(
+            sa.select(CatalogAppCredential)
+            .where(CatalogAppCredential.app_id.in_(app_ids))
+            .order_by(CatalogAppCredential.app_id, CatalogAppCredential.env_var)
+        )
+    ).all()
+
+    by_domain: dict[UUID, list[str]] = {app_id: [] for app_id in app_ids}
+    by_tool: dict[UUID, list[CatalogAppTool]] = {app_id: [] for app_id in app_ids}
+    by_credential: dict[UUID, list[CatalogAppCredential]] = {
+        app_id: [] for app_id in app_ids
+    }
+    for domain in domains:
+        by_domain[domain.app_id].append(domain.domain)
+    for tool in tools:
+        by_tool[tool.app_id].append(tool)
+    for credential in credentials:
+        by_credential[credential.app_id].append(credential)
+
+    projected: list[CatalogAppRead] = []
+    child_fields = {"domains", "tools", "credentials"}
+    for app in apps:
+        values = {
+            name: getattr(app, name)
+            for name in CatalogAppRead.model_fields
+            if name not in child_fields
+        }
+        projected.append(
+            CatalogAppRead.model_validate(
+                {
+                    **values,
+                    "domains": by_domain[app.app_id],
+                    "tools": [
+                        CatalogAppToolRead.model_validate(row)
+                        for row in by_tool[app.app_id]
+                    ],
+                    "credentials": [
+                        CatalogAppCredentialRead.model_validate(row)
+                        for row in by_credential[app.app_id]
+                    ],
+                }
+            )
+        )
+    return projected
 
 
 @router.get("/apps", response_model=Page[CatalogAppRead], summary="List catalog apps")
@@ -83,15 +154,17 @@ async def list_apps(
     total = await session.scalar(
         sa.select(sa.func.count()).select_from(CatalogApp).where(where)
     )
-    rows = await session.scalars(
-        sa.select(CatalogApp)
-        .where(where)
-        .order_by(CatalogApp.slug, CatalogApp.version)
-        .limit(limit)
-        .offset(offset)
+    rows = list(
+        await session.scalars(
+            sa.select(CatalogApp)
+            .where(where)
+            .order_by(CatalogApp.slug, CatalogApp.version)
+            .limit(limit)
+            .offset(offset)
+        )
     )
     return Page(
-        items=[CatalogAppRead.model_validate(row) for row in rows],
+        items=await _app_reads(session, rows),
         total=total or 0,
         limit=limit,
         offset=offset,
@@ -172,7 +245,7 @@ async def create_app(
             )
         )
     await session.flush()
-    return CatalogAppRead.model_validate(app)
+    return (await _app_reads(session, [app]))[0]
 
 
 @router.post(
@@ -218,7 +291,7 @@ async def review_app(
     app.reviewed_by = admin.user_id
     app.reviewed_at = datetime.now(UTC)
     await session.flush()
-    return CatalogAppRead.model_validate(app)
+    return (await _app_reads(session, [app]))[0]
 
 
 @router.get(

@@ -637,6 +637,19 @@ class CredentialIn(BaseModel):
     third_party_api: bool = False
 
 
+class CatalogAppToolRead(ORMModel):
+    name: str
+    description: str | None
+    is_destructive: bool
+
+
+class CatalogAppCredentialRead(ORMModel):
+    env_var: str
+    description: str | None
+    required: bool
+    third_party_api: bool
+
+
 class CatalogAppCreate(BaseModel):
     """A curated application (SPEC 5.3).
 
@@ -684,6 +697,9 @@ class CatalogAppRead(ORMModel):
     url: str | None
     image_ref: str | None
     install_lines: list[str]
+    domains: list[str]
+    tools: list[CatalogAppToolRead]
+    credentials: list[CatalogAppCredentialRead]
     is_stateful: bool
     seed_data_digest: str | None
     state_dump_command: str | None
