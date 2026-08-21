@@ -57,19 +57,16 @@ import pathspec
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import Task, ValidityGateResult
+from ge_api.db.tables import Task, TaskDraft, ValidityGateResult
 from ge_api.gate_diagnostics import (
     INVALID_TASK_NAME_MESSAGE,
     MISSING_REQUIRED_FILE_MESSAGES,
 )
 from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.harbor.scaffold import instruction_has_canary
 from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
-
-#: Harbor's canary marker. Its presence in `instruction.md` is check 3 of the
-#: SPEC 3.4 gate: benchmark content must be identifiable in a training corpus.
-CANARY_MARKER = "t-bench-canary"
 
 #: Our additive profile table in `task.toml`. SPEC 3.2 still writes it `[ng]`;
 #: ruling R30 settles it as `ge`, which `ge_core.models.task` and the `ge` CLI
@@ -201,6 +198,24 @@ class BundleError(ValueError):
     """
 
 
+class TaskIdentityInAuthoring(BundleError):
+    """Immutable ingest cannot mint an identity with an open new-task draft."""
+
+
+async def lock_task_identity(session: AsyncSession, org: str, name: str) -> None:
+    """Serialize decisions about one Harbor ``org/name`` until transaction end.
+
+    Both immutable bundle ingest and new-task authoring use this lock.  Without
+    one shared namespace, two sessions can both observe an unused identity (or
+    the same maximum version) and only discover the race as a late unique-key
+    failure after writing content to CAS.
+    """
+    await session.execute(
+        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:task_identity, 0))"),
+        {"task_identity": f"ge:task:{org}/{name}"},
+    )
+
+
 @dataclass(slots=True)
 class BundleMetadata:
     """Everything promoted out of a bundle, and nothing else.
@@ -278,17 +293,7 @@ def parse_bundle(root: Path) -> BundleMetadata:
     if not org or not name:
         errors.append(INVALID_TASK_NAME_MESSAGE)
 
-    instruction = root / "instruction.md"
-    instruction_text = (
-        instruction.read_text(encoding="utf-8", errors="replace")
-        if instruction.is_file()
-        else ""
-    )
-    # The canary can sit in either file; Harbor's own template puts it in the
-    # task.toml header comment and the instruction. Either counts.
-    canary_present = CANARY_MARKER in instruction_text or CANARY_MARKER in (
-        task_toml.read_text(encoding="utf-8", errors="replace")
-    )
+    canary_present = instruction_has_canary(root)
 
     return BundleMetadata(
         org=org,
@@ -412,6 +417,22 @@ async def ingest_bundle(
     """
     metadata = parse_bundle(source_dir)
     digest = harbor_content_digest(source_dir)
+
+    await lock_task_identity(session, metadata.org, metadata.name)
+
+    open_new_draft = await session.scalar(
+        sa.select(sa.literal(True)).where(
+            sa.exists().where(
+                TaskDraft.org == metadata.org,
+                TaskDraft.name == metadata.name,
+                TaskDraft.base_task_id.is_(None),
+            )
+        )
+    )
+    if open_new_draft:
+        raise TaskIdentityInAuthoring(
+            f"task identity {metadata.qualified_name!r} has an open new-task draft"
+        )
 
     # Deterministic re-pack, so identical content lands on one blob.
     stored = (

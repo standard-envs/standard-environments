@@ -378,6 +378,35 @@ async def test_re_ingest_skips_instead_of_duplicating(
     assert await session.scalar(sa.select(sa.func.count()).select_from(Dataset)) == 1
 
 
+async def test_open_authoring_identity_is_not_reported_as_unparseable(
+    session, users, bundle_storage, tmp_path: Path, capsys
+) -> None:
+    from ge_api.cli import _print_dataset_report
+    from ge_api.services.authoring import create_or_resume_new_draft
+
+    await create_or_resume_new_draft(
+        session,
+        bundle_storage,
+        Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR),
+        org="apex-agents",
+        name="alpha",
+    )
+    root = write_dataset(tmp_path / "ds", ["alpha"])
+
+    report = await ingest_dataset(session, bundle_storage, ADMIN, root)
+
+    assert report.failed == 1
+    assert report.outcomes[0].status == "identity_conflict"
+    assert report.outcomes[0].detail == (
+        "task identity is unavailable for immutable ingest"
+    )
+    _print_dataset_report(report)
+    assert (
+        "[identity_conflict] apex-agents/alpha: "
+        "task identity is unavailable for immutable ingest"
+    ) in capsys.readouterr().out
+
+
 async def test_resume_after_interruption_completes_the_rest(
     session, users, bundle_storage, tmp_path: Path
 ) -> None:

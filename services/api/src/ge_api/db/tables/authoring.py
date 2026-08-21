@@ -26,6 +26,14 @@ class TaskDraft(Base):
             use_alter=True,
         ),
         sa.Index("ix_task_drafts_contributor_created", "contributor_id", "created_at"),
+        sa.Index(
+            "uq_task_drafts_new_identity",
+            "contributor_id",
+            "org",
+            "name",
+            unique=True,
+            postgresql_where=sa.text("base_task_id IS NULL"),
+        ),
     )
 
     draft_id: Mapped[UUID] = mapped_column(

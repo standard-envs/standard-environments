@@ -120,13 +120,8 @@ def _author(task_dir: Path) -> None:
         encoding="utf-8",
     )
     config = task_dir / "task.toml"
-    text = config.read_text(encoding="utf-8")
-    assert "artifacts = []" in text, "harbor's template no longer seeds `artifacts`"
-    config.write_text(
-        text.replace(
-            "artifacts = []", 'artifacts = [{ source = "/app/output.txt" }]', 1
-        ),
-        encoding="utf-8",
+    assert 'artifacts = [{ source = "/app/output.txt" }]' in config.read_text(
+        encoding="utf-8"
     )
 
 
@@ -188,13 +183,15 @@ def test_full_loop_on_a_scaffolded_task(tmp_path: Path):
         == "not_run"
     )
 
-    # A *bare* scaffold cannot pass, and says which half is missing. The stub
-    # `solve.sh` writes nothing, so the oracle grades an empty workspace: nop
-    # 0.0 and oracle 0.0 is `oracle_below_one`, not `passing`.
+    # The deterministic scaffold is a real free canary: nop does nothing and
+    # scores 0.0, while its seeded oracle solution creates the declared output
+    # and scores 1.0. Authors replace both files, but a broken execution or
+    # verifier topology is visible before they do.
     bare = _validate(task_dir, tmp_path, expected_exit=1)
     assert bare["nop_reward"] == 0.0
-    assert bare["oracle_reward"] == 0.0
-    assert bare["outcome"] == "oracle_below_one"
+    assert bare["oracle_reward"] == 1.0
+    assert bare["satisfied"] is True
+    assert bare["outcome"] == "checks_failed"
 
     _author(task_dir)
 

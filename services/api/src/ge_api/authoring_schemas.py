@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 type AuthoringErrorCode = Literal[
     "authoring_not_found",
@@ -63,6 +63,14 @@ class AuthoringFileWrite(BaseModel):
 
     expected_revision_id: UUID
     content: str
+
+
+class NewAuthoringDraftCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    org: str = Field(min_length=1, max_length=255)
+    name: str = Field(min_length=1, max_length=255)
+    description: str = Field(default="", max_length=10_000)
 
 
 class AuthoringErrorRead(BaseModel):

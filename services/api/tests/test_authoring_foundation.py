@@ -170,3 +170,52 @@ async def test_one_task_version_cannot_fork_two_authoring_drafts(
                 current_revision_id=uuid4(),
             )
         )
+
+
+async def test_one_contributor_cannot_have_two_new_drafts_for_one_identity(
+    session, users
+) -> None:
+    first_draft_id, first_revision_id = uuid4(), uuid4()
+    first = TaskDraft(
+        draft_id=first_draft_id,
+        contributor_id=CONTRIBUTOR.user_id,
+        org="acme",
+        name="new-widget",
+        base_task_id=None,
+        current_revision_id=first_revision_id,
+    )
+    first_revision = DraftRevision(
+        revision_id=first_revision_id,
+        draft_id=first_draft_id,
+        parent_revision_id=None,
+        sequence=1,
+        manifest_digest="sha256:" + "1" * 64,
+        harbor_digest="sha256:" + "2" * 64,
+        created_by=CONTRIBUTOR.user_id,
+    )
+    session.add_all([first, first_revision])
+    await session.flush()
+
+    second_draft_id, second_revision_id = uuid4(), uuid4()
+    async with _rejected(session, "new_identity"):
+        session.add_all(
+            [
+                TaskDraft(
+                    draft_id=second_draft_id,
+                    contributor_id=CONTRIBUTOR.user_id,
+                    org="acme",
+                    name="new-widget",
+                    base_task_id=None,
+                    current_revision_id=second_revision_id,
+                ),
+                DraftRevision(
+                    revision_id=second_revision_id,
+                    draft_id=second_draft_id,
+                    parent_revision_id=None,
+                    sequence=1,
+                    manifest_digest="sha256:" + "3" * 64,
+                    harbor_digest="sha256:" + "4" * 64,
+                    created_by=CONTRIBUTOR.user_id,
+                ),
+            ]
+        )

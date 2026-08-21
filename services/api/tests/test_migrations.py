@@ -1136,3 +1136,18 @@ def test_authoring_migration_header_matches_the_executable_graph() -> None:
         f"migration {revision.revision} documents parent {documented_parent!r} "
         f"but down_revision is {revision.down_revision!r}"
     )
+
+
+async def test_new_task_draft_identity_index_is_unique_and_partial(session) -> None:
+    definition = await session.scalar(
+        sa.text(
+            "SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' "
+            "AND tablename = 'task_drafts' "
+            "AND indexname = 'uq_task_drafts_new_identity'"
+        )
+    )
+
+    assert definition is not None
+    assert "CREATE UNIQUE INDEX" in definition
+    assert "(contributor_id, org, name)" in definition
+    assert "WHERE (base_task_id IS NULL)" in definition

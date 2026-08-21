@@ -1466,7 +1466,14 @@ def _print_dataset_report(report: DatasetIngestReport) -> None:
     problems = [
         o
         for o in report.outcomes
-        if o.status in {"failed", "missing", "unparseable", "digest_mismatch"}
+        if o.status
+        in {
+            "failed",
+            "missing",
+            "unparseable",
+            "digest_mismatch",
+            "identity_conflict",
+        }
     ]
     if problems:
         print(f"\nproblems ({len(problems)}):")

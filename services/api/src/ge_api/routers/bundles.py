@@ -25,7 +25,12 @@ from fastapi import APIRouter, File, HTTPException, Response, UploadFile, status
 from ge_api.db.tables import Task, ValidityGateResult
 from ge_api.deps import Contributor, DbSession, Storage
 from ge_api.schemas import BundleIngestResponse, TaskRead, ValidityGateRead
-from ge_api.services.bundles import BundleError, extract_upload, ingest_bundle
+from ge_api.services.bundles import (
+    BundleError,
+    TaskIdentityInAuthoring,
+    extract_upload,
+    ingest_bundle,
+)
 from ge_api.services.visibility import visible_to
 
 router = APIRouter(prefix="/bundles", tags=["bundles"])
@@ -40,6 +45,20 @@ MAX_BUNDLE_BYTES = 256 * 1024 * 1024
     "",
     response_model=BundleIngestResponse,
     status_code=status.HTTP_201_CREATED,
+    responses={
+        409: {
+            "description": "Task identity has an open new-task draft",
+            "content": {
+                "application/json": {
+                    "schema": {
+                        "type": "object",
+                        "properties": {"detail": {"type": "string"}},
+                        "required": ["detail"],
+                    }
+                }
+            },
+        }
+    },
     summary="Ingest a task bundle",
 )
 async def ingest(
@@ -70,6 +89,11 @@ async def ingest(
         try:
             root = extract_upload(payload, Path(tmp))
             result = await ingest_bundle(session, storage, principal, root)
+        except TaskIdentityInAuthoring as exc:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="task identity is unavailable for immutable ingest",
+            ) from exc
         except BundleError as exc:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
