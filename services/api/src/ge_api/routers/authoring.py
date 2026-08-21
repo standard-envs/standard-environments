@@ -3,10 +3,12 @@ from __future__ import annotations
 from typing import Annotated, Any
 from uuid import UUID
 
+import sqlalchemy as sa
 from fastapi import APIRouter, Query, status
 
 from ge_api.authoring_schemas import (
     AuthenticationErrorRead,
+    AuthoringDraftDetailRead,
     AuthoringDraftRead,
     AuthoringErrorRead,
     AuthoringFileRead,
@@ -22,6 +24,7 @@ from ge_api.authoring_schemas import (
     DraftValidityGateRead,
     NewAuthoringDraftCreate,
 )
+from ge_api.db.tables import Submission
 from ge_api.deps import (
     ApiConfig,
     Contributor,
@@ -65,6 +68,7 @@ from ge_api.services.gate import (
     enqueue_draft_gate_run_idempotent,
 )
 from ge_core.models.job_env import safe_job_env_selectors
+from ge_core.models.review import ReviewState
 from ge_core.models.task import GateCredentialPolicy
 from ge_core.ports.meter import SpendRefused
 
@@ -119,6 +123,23 @@ def _draft_response(draft: AuthoringDraft) -> AuthoringDraftRead:
     )
 
 
+async def _draft_detail_response(
+    session: DbSession, draft: AuthoringDraft
+) -> AuthoringDraftDetailRead:
+    submission = await session.scalar(
+        sa.select(Submission).where(
+            Submission.draft_revision_id == draft.current_revision_id
+        )
+    )
+    return AuthoringDraftDetailRead(
+        **_draft_response(draft).model_dump(),
+        contributor_id=draft.contributor_id,
+        updated_at=draft.updated_at,
+        state=submission.state if submission is not None else ReviewState.DRAFT,
+        submission_id=(submission.submission_id if submission is not None else None),
+    )
+
+
 def _draft_gate_response(state: DraftRevisionGate) -> DraftRevisionGateRead:
     revision = state.revision
     gate = (
@@ -147,7 +168,7 @@ def _criteria_response(projection: DraftCriteriaProjection) -> DraftCriteriaRead
 
 @router.post(
     "/drafts",
-    response_model=AuthoringDraftRead,
+    response_model=AuthoringDraftDetailRead,
     responses=_NEW_DRAFT_ERRORS,
     summary="Create or resume a new task authoring draft",
 )
@@ -156,8 +177,9 @@ async def create_new_authoring_draft(
     principal: Contributor,
     session: DbSession,
     storage: Storage,
-) -> AuthoringDraftRead:
-    return _draft_response(
+) -> AuthoringDraftDetailRead:
+    return await _draft_detail_response(
+        session,
         await create_or_resume_new_draft(
             session,
             storage,
@@ -165,13 +187,13 @@ async def create_new_authoring_draft(
             org=body.org,
             name=body.name,
             description=body.description,
-        )
+        ),
     )
 
 
 @router.post(
     "/tasks/{task_id}/drafts",
-    response_model=AuthoringDraftRead,
+    response_model=AuthoringDraftDetailRead,
     responses=_ERROR_RESPONSES,
     summary="Create or resume an authoring draft",
 )
@@ -180,9 +202,26 @@ async def create_authoring_draft(
     session: DbSession,
     storage: Storage,
     task_id: UUID,
-) -> AuthoringDraftRead:
-    return _draft_response(
-        await create_or_resume_draft(session, storage, principal, task_id)
+) -> AuthoringDraftDetailRead:
+    return await _draft_detail_response(
+        session,
+        await create_or_resume_draft(session, storage, principal, task_id),
+    )
+
+
+@router.get(
+    "/drafts/{draft_id}",
+    response_model=AuthoringDraftDetailRead,
+    responses=_READ_ERRORS,
+    summary="Read the current private authoring draft",
+)
+async def read_authoring_draft(
+    principal: CurrentUser,
+    session: DbSession,
+    draft_id: UUID,
+) -> AuthoringDraftDetailRead:
+    return await _draft_detail_response(
+        session, await get_draft(session, principal, draft_id)
     )
 
 
