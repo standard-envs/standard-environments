@@ -63,6 +63,12 @@ class DraftCriteriaProjection:
 
 
 @dataclass(frozen=True, slots=True)
+class CriteriaProjection:
+    aggregation: Aggregation
+    criteria: tuple[CriterionProjection, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class _ProgrammaticRecord:
     projection: CriterionProjection
     expression: ast.stmt
@@ -431,6 +437,36 @@ def _aggregation(value: object) -> Aggregation:
     return cast(Aggregation, value)
 
 
+def project_criteria_sources(
+    sources: list[tuple[str, str]],
+) -> CriteriaProjection:
+    criteria: list[CriterionProjection] = []
+    try:
+        for path, source in sources:
+            if path.endswith(".toml"):
+                criteria.extend(_judge_criteria(source, path))
+        for path, source in sources:
+            if path.endswith(".py"):
+                criteria.extend(
+                    record.projection for record in _programmatic_records(source, path)
+                )
+        criterion_ids = [criterion.id for criterion in criteria]
+        if len(criterion_ids) != len(set(criterion_ids)):
+            raise ValueError("criterion id appears more than once")
+        aggregation = _overall_aggregation(dict(sources))
+    except (
+        MemoryError,
+        OverflowError,
+        RecursionError,
+        SyntaxError,
+        TypeError,
+        UnicodeError,
+        ValueError,
+    ):
+        raise AuthoringValidationError("criteria projection is invalid") from None
+    return CriteriaProjection(aggregation=aggregation, criteria=tuple(criteria))
+
+
 async def read_draft_criteria(
     session: AsyncSession,
     storage: ObjectStorage,
@@ -469,34 +505,11 @@ async def read_draft_criteria(
             entry.path,
         )
         sources.append((entry.path, file.content))
-    criteria: list[CriterionProjection] = []
-    try:
-        for path, source in sources:
-            if path.endswith(".toml"):
-                criteria.extend(_judge_criteria(source, path))
-        for path, source in sources:
-            if path.endswith(".py"):
-                criteria.extend(
-                    record.projection for record in _programmatic_records(source, path)
-                )
-        criterion_ids = [criterion.id for criterion in criteria]
-        if len(criterion_ids) != len(set(criterion_ids)):
-            raise ValueError("criterion id appears more than once")
-        aggregation = _overall_aggregation(dict(sources))
-    except (
-        MemoryError,
-        OverflowError,
-        RecursionError,
-        SyntaxError,
-        TypeError,
-        UnicodeError,
-        ValueError,
-    ):
-        raise AuthoringValidationError("criteria projection is invalid") from None
+    projection = project_criteria_sources(sources)
     return DraftCriteriaProjection(
         revision_id=draft.current_revision_id,
-        aggregation=aggregation,
-        criteria=tuple(criteria),
+        aggregation=projection.aggregation,
+        criteria=projection.criteria,
     )
 
 

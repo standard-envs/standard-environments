@@ -24,7 +24,10 @@ from fastapi.responses import StreamingResponse
 from ge_api.db.tables import Trial, TrialReward
 from ge_api.deps import ApiConfig, CurrentUser, DbSession
 from ge_api.schemas import Page, TrialDetail, TrialRead, TrialRewardRead
-from ge_api.services.trial_stream import resolve_trial_stream
+from ge_api.services.trial_stream import (
+    may_continue_trial_stream,
+    resolve_trial_stream,
+)
 from ge_core.live_trajectory import LiveStreamState, read_meta, read_steps
 
 router = APIRouter(prefix="/trials", tags=["trials"])
@@ -65,6 +68,10 @@ async def stream_trial(
         degraded_announced = False
         yield _sse("state", _public_meta(previous_meta))
         while True:
+            if not await may_continue_trial_stream(session, principal, resolved):
+                await session.close()
+                return
+            await session.close()
             meta = await asyncio.to_thread(read_meta, resolved.trial_dir)
             if meta is None:
                 yield _sse(

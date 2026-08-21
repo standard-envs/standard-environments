@@ -846,6 +846,184 @@ async def test_two_sessions_serialize_draft_decisions_on_submission_row(
         await admin_engine.dispose()
 
 
+async def test_successor_approval_and_edit_share_task_then_draft_lock_order(
+    database_url: str,
+    bundle_storage,
+    tmp_path: Path,
+) -> None:
+    """Approval waits on Task before Draft, so a sealed edit cannot deadlock it."""
+    from alembic import command
+    from alembic.config import Config
+
+    database_name = f"ge_draft_approval_edit_{uuid4().hex}"
+    source_url = sa.engine.make_url(database_url)
+    admin_url = source_url.set(database="postgres")
+    race_url = source_url.set(database=database_name)
+    admin_engine = create_async_engine(
+        admin_url, isolation_level="AUTOCOMMIT", poolclass=sa.pool.NullPool
+    )
+    race_engine = create_async_engine(race_url, poolclass=sa.pool.NullPool)
+    created_database = False
+    approval_task: asyncio.Task[Any] | None = None
+
+    def migrate() -> None:
+        config = Config(str(API_ROOT / "alembic.ini"))
+        config.set_main_option("script_location", str(API_ROOT / "migrations"))
+        sync_url = race_url.render_as_string(hide_password=False).replace(
+            "+asyncpg", "+psycopg"
+        )
+        config.cmd_opts = Namespace(x=[f"url={sync_url}"])
+        command.upgrade(config, "head")
+
+    contributor_id = f"approval-edit-contributor-{uuid4().hex}"
+    reviewer_id = f"approval-edit-reviewer-{uuid4().hex}"
+    contributor = Principal(user_id=contributor_id, role=Role.CONTRIBUTOR)
+    reviewer = Principal(
+        user_id=reviewer_id,
+        role=Role.CONTRIBUTOR,
+        capabilities=frozenset({Capability.CAN_REVIEW}),
+    )
+    factory = async_sessionmaker(race_engine, expire_on_commit=False)
+    try:
+        async with admin_engine.connect() as admin:
+            await admin.exec_driver_sql(f'CREATE DATABASE "{database_name}"')
+        created_database = True
+        await asyncio.to_thread(migrate)
+
+        async with factory() as setup:
+            setup.add_all(
+                [
+                    User(
+                        user_id=contributor_id,
+                        role=Role.CONTRIBUTOR,
+                        display_name="Approval Edit Contributor",
+                    ),
+                    User(
+                        user_id=reviewer_id,
+                        role=Role.CONTRIBUTOR,
+                        display_name="Approval Edit Reviewer",
+                    ),
+                ]
+            )
+            await setup.flush()
+            setup.add_all(
+                [
+                    Contributor(user_id=contributor_id, handle=contributor_id),
+                    UserCapability(
+                        user_id=reviewer_id, capability=Capability.CAN_REVIEW
+                    ),
+                ]
+            )
+            await setup.flush()
+            base = (
+                await ingest_bundle(
+                    setup,
+                    bundle_storage,
+                    contributor,
+                    write_bundle(
+                        tmp_path / "approval-edit-base",
+                        name=f"race/approval-edit-{uuid4().hex}",
+                    ),
+                    layered=True,
+                )
+            ).task
+            draft = await create_or_resume_draft(
+                setup, bundle_storage, contributor, base.task_id
+            )
+            draft = await write_draft_file(
+                setup,
+                bundle_storage,
+                contributor,
+                draft.draft_id,
+                "instruction.md",
+                "A successor revision awaiting approval.\n",
+                expected_revision=draft.current_revision_id,
+            )
+            await _mark_static_checks_passing(setup, draft)
+            await _drive_ladder(
+                setup,
+                bundle_storage,
+                draft,
+                tmp_path / "approval-edit-bundles",
+                principal=contributor,
+            )
+            submission = await open_submission(
+                setup,
+                contributor,
+                draft_id=draft.draft_id,
+                expected_revision_id=draft.current_revision_id,
+            )
+            await claim(setup, submission, reviewer)
+            base_task_id = base.task_id
+            draft_id = draft.draft_id
+            revision_id = draft.current_revision_id
+            submission_id = submission.submission_id
+            await setup.commit()
+
+        async with factory() as editor, factory() as approver, factory() as observer:
+            await editor.execute(sa.text("SET LOCAL lock_timeout = '3s'"))
+            await approver.execute(sa.text("SET LOCAL lock_timeout = '3s'"))
+            await editor.execute(
+                sa.select(Task).where(Task.task_id == base_task_id).with_for_update()
+            )
+            submission = await approver.get(Submission, submission_id)
+            assert submission is not None
+            approval_pid = await approver.scalar(sa.text("SELECT pg_backend_pid()"))
+            approval_task = asyncio.create_task(
+                decide(
+                    approver,
+                    submission,
+                    reviewer,
+                    ReviewDecision.APPROVE,
+                    storage=bundle_storage,
+                )
+            )
+
+            wait_event = None
+            for _ in range(100):
+                wait_event = await observer.scalar(
+                    sa.text(
+                        "SELECT wait_event_type FROM pg_stat_activity WHERE pid = :pid"
+                    ).bindparams(pid=approval_pid)
+                )
+                if wait_event == "Lock":
+                    break
+                await asyncio.sleep(0.01)
+            assert wait_event == "Lock", "approval never waited on the base Task"
+
+            with pytest.raises(AuthoringConflict, match="sealed"):
+                await write_draft_file(
+                    editor,
+                    bundle_storage,
+                    contributor,
+                    draft_id,
+                    "instruction.md",
+                    "must not edit a submitted revision\n",
+                    expected_revision=revision_id,
+                )
+            await editor.rollback()
+            await approval_task
+            await approver.commit()
+
+            assert (
+                await observer.scalar(sa.select(sa.func.count()).select_from(Task)) == 2
+            )
+            accepted = await observer.get(Submission, submission_id)
+            assert accepted is not None and accepted.state is ReviewState.ACCEPTED
+    finally:
+        if approval_task is not None and not approval_task.done():
+            approval_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await approval_task
+        await race_engine.dispose()
+        if created_database:
+            async with admin_engine.connect() as admin:
+                await admin.exec_driver_sql(
+                    f'DROP DATABASE "{database_name}" WITH (FORCE)'
+                )
+        await admin_engine.dispose()
+
+
 async def test_direct_ingest_ignores_an_accepted_draft_reservation(
     client, session, users, bundle_storage, tmp_path: Path
 ) -> None:

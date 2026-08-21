@@ -313,22 +313,11 @@ async def enqueue_draft_gate_run_idempotent(
     **kwargs: Any,
 ) -> GateEnqueueResult:
     """Queue a gate against the exact current revision the caller observed."""
-    draft = await session.scalar(
-        sa.select(TaskDraft)
-        .where(
-            TaskDraft.draft_id == draft_id,
-            sa.or_(
-                TaskDraft.contributor_id == principal.user_id,
-                sa.true() if principal.is_admin else sa.false(),
-            ),
-        )
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
-    if draft is None:
-        from ge_api.services.authoring import AuthoringNotFound
+    # Import locally because authoring owns the shared draft authorization
+    # predicate and also imports gate helpers for materialization.
+    from ge_api.services.authoring import get_draft
 
-        raise AuthoringNotFound(f"no draft {draft_id}")
+    draft = await get_draft(session, principal, draft_id, for_update=True)
     if draft.current_revision_id != expected_revision_id:
         from ge_api.services.authoring import AuthoringConflict
 

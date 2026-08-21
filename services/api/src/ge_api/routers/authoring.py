@@ -23,6 +23,8 @@ from ge_api.authoring_schemas import (
     DraftRevisionGateRead,
     DraftValidityGateRead,
     NewAuthoringDraftCreate,
+    TaskCriteriaRead,
+    TaskWorkspaceRead,
 )
 from ge_api.db.tables import Submission
 from ge_api.deps import (
@@ -33,7 +35,7 @@ from ge_api.deps import (
     DbSession,
     Storage,
 )
-from ge_api.schemas import JobEnvSelectors
+from ge_api.schemas import JobEnvSelectors, TaskRead, ValidityGateRead
 from ge_api.services.authoring import (
     AuthoringActionRefused,
     AuthoringConflict,
@@ -67,6 +69,7 @@ from ge_api.services.gate import (
     draft_quality_credential_id,
     enqueue_draft_gate_run_idempotent,
 )
+from ge_api.services.task_workspace import read_task_workspace as load_task_workspace
 from ge_core.models.job_env import safe_job_env_selectors
 from ge_core.models.review import ReviewState
 from ge_core.models.task import GateCredentialPolicy
@@ -140,7 +143,9 @@ async def _draft_detail_response(
     )
 
 
-def _draft_gate_response(state: DraftRevisionGate) -> DraftRevisionGateRead:
+def _draft_gate_response(
+    state: DraftRevisionGate, *, estimated_usd: float
+) -> DraftRevisionGateRead:
     revision = state.revision
     gate = (
         DraftValidityGateRead.model_validate(state.gate).model_copy(
@@ -158,12 +163,51 @@ def _draft_gate_response(state: DraftRevisionGate) -> DraftRevisionGateRead:
         sequence=revision.sequence,
         manifest_digest=revision.manifest_digest,
         harbor_digest=revision.harbor_digest,
+        estimated_usd=estimated_usd,
+        active_job_id=(state.active_job.job_id if state.active_job else None),
+        active_job_status=(state.active_job.status if state.active_job else None),
+        active_live_trial_ids=(
+            list(state.active_job.live_trial_ids) if state.active_job else []
+        ),
         validity_gate=gate,
     )
 
 
 def _criteria_response(projection: DraftCriteriaProjection) -> DraftCriteriaRead:
     return DraftCriteriaRead.model_validate(projection)
+
+
+@router.get(
+    "/tasks/{task_id}/workspace",
+    response_model=TaskWorkspaceRead,
+    responses=_READ_ERRORS,
+    summary="Read one visible immutable task as an authoring workspace",
+)
+async def read_task_workspace(
+    principal: CurrentUser,
+    session: DbSession,
+    storage: Storage,
+    services: CoreServices,
+    task_id: UUID,
+) -> TaskWorkspaceRead:
+    workspace = await load_task_workspace(
+        session,
+        storage,
+        services.settings.bundle_root,
+        principal,
+        task_id,
+    )
+    return TaskWorkspaceRead(
+        task=TaskRead.model_validate(workspace.task),
+        validity_gate=(
+            ValidityGateRead.model_validate(workspace.validity_gate)
+            if workspace.validity_gate is not None
+            else None
+        ),
+        instruction=workspace.instruction,
+        criteria=TaskCriteriaRead.model_validate(workspace.criteria),
+        can_edit=workspace.can_edit,
+    )
 
 
 @router.post(
@@ -478,12 +522,13 @@ async def create_draft_gate_run(
 @router.get(
     "/drafts/{draft_id}/revisions/{revision_id}/gate",
     response_model=DraftRevisionGateRead,
-    responses=_READ_ERRORS,
+    responses=_ERROR_RESPONSES,
     summary="Read the validity gate for one exact draft revision",
 )
 async def get_draft_revision_gate(
     principal: CurrentUser,
     session: DbSession,
+    settings: ApiConfig,
     draft_id: UUID,
     revision_id: UUID,
 ) -> DraftRevisionGateRead:
@@ -493,5 +538,8 @@ async def get_draft_revision_gate(
             principal,
             draft_id,
             revision_id,
-        )
+        ),
+        estimated_usd=(
+            settings.gate_estimated_usd + settings.gate_quality_estimated_usd
+        ),
     )

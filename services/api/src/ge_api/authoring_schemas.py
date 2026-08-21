@@ -18,7 +18,13 @@ from ge_api.gate_diagnostics import (
     GateSchemaDiagnostic,
     schema_diagnostics_from_notes,
 )
-from ge_api.schemas import AuthoringRevisionRead, GateRunRequest, JobEnvSelectors
+from ge_api.schemas import (
+    AuthoringRevisionRead,
+    GateRunRequest,
+    JobEnvSelectors,
+    TaskRead,
+    ValidityGateRead,
+)
 from ge_core.models.review import ReviewState
 from ge_core.models.task import GateError, GateOutcome
 from ge_core.ports.runner import RunStatus
@@ -113,14 +119,25 @@ class DraftCriterionRead(BaseModel):
     shared: bool
 
 
-class DraftCriteriaRead(BaseModel):
+class TaskCriteriaRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
-    revision_id: UUID
     aggregation: Literal[
         "weighted_mean", "all_pass", "any_pass", "threshold", "required_pass"
     ]
     criteria: list[DraftCriterionRead]
+
+
+class DraftCriteriaRead(TaskCriteriaRead):
+    revision_id: UUID
+
+
+class TaskWorkspaceRead(BaseModel):
+    task: TaskRead
+    validity_gate: ValidityGateRead | None
+    instruction: str
+    criteria: TaskCriteriaRead
+    can_edit: bool
 
 
 class DraftCriterionUpdate(BaseModel):
@@ -217,4 +234,13 @@ class DraftRevisionGateRead(BaseModel):
     sequence: int
     manifest_digest: str
     harbor_digest: str
+    estimated_usd: float = Field(
+        ge=0,
+        description=(
+            "Configured total for the next gate when estimate overrides are omitted."
+        ),
+    )
+    active_job_id: UUID | None = None
+    active_job_status: RunStatus | None = None
+    active_live_trial_ids: list[str]
     validity_gate: DraftValidityGateRead | None = None

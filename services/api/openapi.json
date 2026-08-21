@@ -1535,9 +1535,9 @@
           }
         },
         "required": [
-          "revision_id",
           "aggregation",
-          "criteria"
+          "criteria",
+          "revision_id"
         ],
         "title": "DraftCriteriaRead",
         "type": "object"
@@ -1794,10 +1794,45 @@
       },
       "DraftRevisionGateRead": {
         "properties": {
+          "active_job_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Job Id"
+          },
+          "active_job_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "active_live_trial_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Active Live Trial Ids",
+            "type": "array"
+          },
           "draft_id": {
             "format": "uuid",
             "title": "Draft Id",
             "type": "string"
+          },
+          "estimated_usd": {
+            "description": "Configured total for the next gate when estimate overrides are omitted.",
+            "minimum": 0.0,
+            "title": "Estimated Usd",
+            "type": "number"
           },
           "harbor_digest": {
             "title": "Harbor Digest",
@@ -1832,7 +1867,9 @@
           "revision_id",
           "sequence",
           "manifest_digest",
-          "harbor_digest"
+          "harbor_digest",
+          "estimated_usd",
+          "active_live_trial_ids"
         ],
         "title": "DraftRevisionGateRead",
         "type": "object"
@@ -4043,6 +4080,34 @@
         "title": "SubmissionTarget",
         "type": "string"
       },
+      "TaskCriteriaRead": {
+        "properties": {
+          "aggregation": {
+            "enum": [
+              "weighted_mean",
+              "all_pass",
+              "any_pass",
+              "threshold",
+              "required_pass"
+            ],
+            "title": "Aggregation",
+            "type": "string"
+          },
+          "criteria": {
+            "items": {
+              "$ref": "#/components/schemas/DraftCriterionRead"
+            },
+            "title": "Criteria",
+            "type": "array"
+          }
+        },
+        "required": [
+          "aggregation",
+          "criteria"
+        ],
+        "title": "TaskCriteriaRead",
+        "type": "object"
+      },
       "TaskDetail": {
         "description": "A task plus everything a detail page needs in one round trip.",
         "properties": {
@@ -4565,6 +4630,43 @@
         ],
         "title": "TaskVisibility",
         "type": "string"
+      },
+      "TaskWorkspaceRead": {
+        "properties": {
+          "can_edit": {
+            "title": "Can Edit",
+            "type": "boolean"
+          },
+          "criteria": {
+            "$ref": "#/components/schemas/TaskCriteriaRead"
+          },
+          "instruction": {
+            "title": "Instruction",
+            "type": "string"
+          },
+          "task": {
+            "$ref": "#/components/schemas/TaskRead"
+          },
+          "validity_gate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ValidityGateRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "task",
+          "validity_gate",
+          "instruction",
+          "criteria",
+          "can_edit"
+        ],
+        "title": "TaskWorkspaceRead",
+        "type": "object"
       },
       "TrialDetail": {
         "description": "A trial with its rewards and the full Harbor document.\n\n`harbor_payload` is exposed deliberately: it is the whole validated\n`TrialResult`, and a client that needs a field we did not promote should\nread it from here rather than wait for us to add a column.",
@@ -7161,6 +7263,16 @@
             },
             "description": "Resource not visible"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Authoring conflict"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -9469,6 +9581,102 @@
         "summary": "Move a task along the visibility ladder",
         "tags": [
           "tasks"
+        ]
+      }
+    },
+    "/tasks/{task_id}/workspace": {
+      "get": {
+        "operationId": "readTaskWorkspace",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskWorkspaceRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthenticationErrorRead"
+                }
+              }
+            },
+            "description": "Authentication required",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Resource not visible"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Invalid authoring input"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Layered authoring storage unavailable"
+          }
+        },
+        "summary": "Read one visible immutable task as an authoring workspace",
+        "tags": [
+          "authoring"
         ]
       }
     },

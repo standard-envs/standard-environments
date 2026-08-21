@@ -3,14 +3,24 @@ from __future__ import annotations
 import asyncio
 import os
 import threading
+from contextlib import suppress
 from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
 
-from ge_api.db.tables import Job, JobSubmission, Task, Trial
+from ge_api.db.tables import (
+    Job,
+    JobSubmission,
+    Task,
+    TaskShare,
+    Trial,
+    ValidityGateRun,
+)
+from ge_api.services.authoring import create_or_resume_draft
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.trial_stream import resolve_trial_stream
+from ge_api.services.visibility import revoke_share
 from ge_api.testing import as_user, write_bundle
 from ge_core.live_trajectory import (
     LiveStreamMeta,
@@ -22,10 +32,12 @@ from ge_core.live_trajectory import (
     write_meta,
 )
 from ge_core.models.market import CredentialSource
+from ge_core.models.task import GateRung, TaskVisibility
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 
 CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
+REVIEWER = Principal(user_id="dev-reviewer", role=Role.CONTRIBUTOR)
 FINAL_TRIAL_ID = UUID("11111111-2222-4333-8444-555555555555")
 OTHER_TRIAL_ID = UUID("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee")
 
@@ -173,6 +185,116 @@ async def test_stream_auth_failures_are_private_and_do_not_poison_owner_read(
     assert "authoritative answer" in owner.text
 
 
+async def test_draft_gate_stream_follows_current_editor_authorization(
+    api_app, client, session, users, bundle_storage, tmp_path
+) -> None:
+    from ge_api.deps import get_session
+
+    class _NoCloseSession:
+        def __getattr__(self, name):
+            return getattr(session, name)
+
+        async def close(self) -> None:
+            return None
+
+    async def stream_session():
+        yield _NoCloseSession()
+
+    api_app.dependency_overrides[get_session] = stream_session
+    task = (
+        await ingest_bundle(
+            session,
+            bundle_storage,
+            CONTRIBUTOR,
+            write_bundle(tmp_path / "draft-stream-bundle", name="stream/draft"),
+            layered=True,
+        )
+    ).task
+    task.visibility = TaskVisibility.COLLABORATIVE
+    session.add(
+        TaskShare(
+            task_id=task.task_id,
+            user_id="dev-reviewer",
+            can_edit=True,
+            granted_by="dev-contributor",
+        )
+    )
+    draft = await create_or_resume_draft(
+        session, bundle_storage, CONTRIBUTOR, task.task_id
+    )
+    job_id = uuid4()
+    output = tmp_path / "draft-stream-jobs" / str(job_id)
+    trial_dir = output / "nop__live"
+    trial_dir.mkdir(parents=True)
+    job = JobSubmission(
+        job_id=job_id,
+        task_id=None,
+        env=[],
+        credentials=[],
+        submitted_by="dev-reviewer",
+        status=RunStatus.RUNNING,
+        environment="docker",
+        harbor_job_config={},
+        output_dir=str(output),
+        external_ref="draft-stream",
+    )
+    session.add(job)
+    await session.flush()
+    session.add(
+        ValidityGateRun(
+            job_id=job_id,
+            task_id=None,
+            draft_revision_id=draft.current_revision_id,
+            digest=draft.harbor_digest,
+            rung=GateRung.NOP,
+            oracle_authorized=False,
+            quality_estimated_usd=0.0,
+        )
+    )
+    await session.flush()
+    stream_ref = _terminal_stream(job, trial_dir, state=LiveStreamState.RUNNING)
+    gate_path = f"/drafts/{draft.draft_id}/revisions/{draft.current_revision_id}/gate"
+    stream_path = f"/trials/{stream_ref}/stream"
+
+    owner_gate = await client.get(gate_path, headers=as_user("dev-contributor"))
+    editor_gate = await client.get(gate_path, headers=as_user("dev-reviewer"))
+    assert owner_gate.status_code == 200, owner_gate.text
+    assert owner_gate.json()["active_live_trial_ids"] == [stream_ref]
+    assert editor_gate.status_code == 200, editor_gate.text
+    assert editor_gate.json()["active_live_trial_ids"] == [stream_ref]
+    assert await resolve_trial_stream(session, CONTRIBUTOR, stream_ref) is not None
+    assert await resolve_trial_stream(session, REVIEWER, stream_ref) is not None
+
+    active_stream = asyncio.create_task(
+        client.get(stream_path, headers=as_user("dev-reviewer"))
+    )
+    try:
+        await asyncio.sleep(0.1)
+        assert not active_stream.done()
+        assert await revoke_share(session, task, CONTRIBUTOR, "dev-reviewer")
+        revoked_open_stream = await asyncio.wait_for(
+            asyncio.shield(active_stream), timeout=2
+        )
+    finally:
+        if not active_stream.done():
+            running = read_meta(trial_dir)
+            assert running is not None
+            write_meta(
+                trial_dir,
+                running.model_copy(update={"state": LiveStreamState.COMPLETE}),
+            )
+            with suppress(asyncio.CancelledError, TimeoutError):
+                await active_stream
+
+    assert revoked_open_stream.status_code == 200
+    assert '"state":"running"' in revoked_open_stream.text
+    assert "event: complete" not in revoked_open_stream.text
+    revoked_gate = await client.get(gate_path, headers=as_user("dev-reviewer"))
+    revoked_stream = await client.get(stream_path, headers=as_user("dev-reviewer"))
+    assert revoked_gate.status_code == 404
+    assert revoked_stream.status_code == 404
+
+
 async def test_completed_trial_uuid_resolves_the_same_authoritative_stream(
     client, session, users, stream_task, tmp_path
 ) -> None:
@@ -201,6 +323,33 @@ async def test_completed_trial_uuid_resolves_the_same_authoritative_stream(
     assert response.status_code == 200, response.text
     assert "event: complete" in response.text
     assert '"message":"authoritative answer"' in response.text
+
+
+async def test_ordinary_completed_trial_uuid_remains_owned_by_the_trial_submitter(
+    session, users, stream_task, tmp_path
+) -> None:
+    job, trial_dir = await _stream_job(session, stream_task, tmp_path)
+    _terminal_stream(job, trial_dir)
+    session.add(Job(job_id=job.job_id, harbor_payload={}, n_total_trials=1))
+    session.add(
+        Trial(
+            trial_id=FINAL_TRIAL_ID,
+            job_id=job.job_id,
+            trial_name=trial_dir.name,
+            task_id=stream_task.task_id,
+            task_name=stream_task.qualified_name,
+            agent_name="codex",
+            submitted_by="dev-reviewer",
+            credential_source=CredentialSource.UNKNOWN,
+            harbor_payload={},
+        )
+    )
+    await session.flush()
+
+    assert await resolve_trial_stream(session, CONTRIBUTOR, str(FINAL_TRIAL_ID)) is None
+    assert (
+        await resolve_trial_stream(session, REVIEWER, str(FINAL_TRIAL_ID)) is not None
+    )
 
 
 async def test_trial_uuid_must_match_the_worker_sealed_uuid(
