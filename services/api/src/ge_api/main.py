@@ -45,6 +45,7 @@ from ge_api.routers import (
     settings as settings_router,
 )
 from ge_api.services.authoring import (
+    AuthoringActionRefused,
     AuthoringConflict,
     AuthoringError,
     AuthoringNotFound,
@@ -174,6 +175,10 @@ async def _authoring_error_response(request: Request, exc: Exception) -> JSONRes
         status_code = status.HTTP_503_SERVICE_UNAVAILABLE
         code = "layered_authoring_unavailable"
         detail = str(exc)
+    elif isinstance(exc, AuthoringActionRefused):
+        status_code = exc.status_code
+        code = exc.code
+        detail = str(exc)
     else:  # pragma: no cover - registration below names every concrete error
         raise AssertionError(f"unhandled authoring error: {type(exc).__name__}")
     payload = AuthoringErrorRead(
@@ -238,6 +243,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
         AuthoringConflict,
         AuthoringValidationError,
         AuthoringStorageUnavailable,
+        AuthoringActionRefused,
     ):
         app.add_exception_handler(error_type, _authoring_error_response)
 

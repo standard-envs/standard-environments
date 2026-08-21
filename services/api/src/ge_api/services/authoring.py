@@ -11,17 +11,25 @@ import tempfile
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import cast
+from typing import Literal, cast
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import DraftRevision, Task, TaskDraft
+from ge_api.db.tables import (
+    DraftRevision,
+    DraftRevisionGateResult,
+    Task,
+    TaskDraft,
+)
 from ge_api.services.bundles import (
+    BundleError,
     harbor_content_digest,
     is_harbor_ignored_path,
     lock_task_identity,
+    parse_bundle,
 )
 from ge_api.services.gate import materialise_bundle
 from ge_core.harbor.scaffold import build_task_scaffold, write_task_scaffold
@@ -83,6 +91,29 @@ class AuthoringStorageUnavailable(AuthoringError, RuntimeError):
     code = "layered_authoring_unavailable"
 
 
+type AuthoringActionCode = Literal[
+    "spend_refused",
+    "credential_conflict",
+    "gate_run_refused",
+    "platform_revalidation_unavailable",
+]
+
+
+class AuthoringActionRefused(AuthoringError, RuntimeError):
+    """A well-formed private authoring action cannot proceed categorically."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: AuthoringActionCode,
+        status_code: int,
+    ) -> None:
+        super().__init__(message)
+        self.code = code
+        self.status_code = status_code
+
+
 @dataclass(frozen=True, slots=True)
 class AuthoringDraft:
     draft_id: UUID
@@ -108,6 +139,13 @@ class AuthoringFile:
     revision_id: UUID
     path: str
     content: str
+
+
+@dataclass(frozen=True, slots=True)
+class DraftRevisionGate:
+    draft_id: UUID
+    revision: DraftRevision
+    gate: DraftRevisionGateResult | None
 
 
 def _require_layered_storage(storage: object) -> ObjectStorage:
@@ -466,6 +504,104 @@ async def get_draft(
 ) -> AuthoringDraft:
     draft = await _draft_row(session, principal, draft_id)
     return _snapshot(draft, await _current_revision(session, draft))
+
+
+async def seed_draft_gate_projection(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    draft_id: UUID,
+    expected_revision_id: UUID,
+) -> DraftRevisionGate:
+    """Record only static checks proven from one locked immutable revision."""
+    storage = _require_layered_storage(storage)
+    try:
+        draft, revision = await _locked_revision(
+            session,
+            principal,
+            draft_id,
+            expected_revision_id,
+        )
+    except AuthoringConflict as exc:
+        raise AuthoringConflict(
+            "draft changed since it was read; reload before gating",
+            current_revision_id=exc.current_revision_id,
+        ) from exc
+
+    with tempfile.TemporaryDirectory(prefix="ge-draft-gate-static-") as temporary:
+        root = Path(temporary) / "bundle"
+        try:
+            await storage.materialise_dir(revision.manifest_digest, root)
+        except OSError as exc:
+            raise AuthoringStorageUnavailable(
+                "layered authoring storage could not read the draft revision"
+            ) from exc
+        if harbor_content_digest(root) != revision.harbor_digest:
+            raise AuthoringConflict("draft revision digest no longer matches its bytes")
+        try:
+            metadata = parse_bundle(root)
+        except BundleError as exc:
+            raise AuthoringValidationError(
+                "draft revision is not a valid Harbor bundle"
+            ) from exc
+
+    if (metadata.org, metadata.name) != (draft.org, draft.name):
+        raise AuthoringConflict("draft revision task identity no longer matches")
+    notes = "; ".join(metadata.schema_errors) if metadata.schema_errors else None
+    await session.execute(
+        pg_insert(DraftRevisionGateResult)
+        .values(
+            revision_id=revision.revision_id,
+            digest=revision.harbor_digest,
+            canary_present=metadata.canary_present,
+            schema_valid=metadata.schema_valid,
+            quality_check_passed=False,
+            quality_check_notes=notes,
+        )
+        .on_conflict_do_update(
+            index_elements=[DraftRevisionGateResult.revision_id],
+            set_={
+                "canary_present": metadata.canary_present,
+                "schema_valid": metadata.schema_valid,
+                "quality_check_notes": notes,
+            },
+        )
+    )
+    gate = await session.scalar(
+        sa.select(DraftRevisionGateResult)
+        .where(DraftRevisionGateResult.revision_id == revision.revision_id)
+        .execution_options(populate_existing=True)
+    )
+    if gate is None:  # pragma: no cover - INSERT .. RETURNING is not needed here
+        raise RuntimeError("draft gate projection was not persisted")
+    return DraftRevisionGate(
+        draft_id=draft.draft_id,
+        revision=revision,
+        gate=gate,
+    )
+
+
+async def read_draft_revision_gate(
+    session: AsyncSession,
+    principal: Principal,
+    draft_id: UUID,
+    revision_id: UUID,
+) -> DraftRevisionGate:
+    """Read gate state for exactly one visible immutable draft revision."""
+    draft = await _draft_row(session, principal, draft_id)
+    revision = await session.scalar(
+        sa.select(DraftRevision).where(
+            DraftRevision.draft_id == draft.draft_id,
+            DraftRevision.revision_id == revision_id,
+        )
+    )
+    if revision is None:
+        raise AuthoringNotFound(f"draft has no revision {revision_id}")
+    return DraftRevisionGate(
+        draft_id=draft.draft_id,
+        revision=revision,
+        gate=await session.get(DraftRevisionGateResult, revision.revision_id),
+    )
 
 
 async def list_draft_tree(
