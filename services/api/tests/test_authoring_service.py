@@ -22,6 +22,7 @@ from ge_api.db.tables import (
     DraftRevision,
     Task,
     TaskDraft,
+    TaskShare,
     User,
 )
 from ge_api.services.authoring import (
@@ -38,7 +39,9 @@ from ge_api.services.authoring import (
     write_draft_file,
 )
 from ge_api.services.bundles import harbor_content_digest, ingest_bundle
+from ge_api.services.visibility import revoke_share
 from ge_api.testing import API_ROOT, write_bundle
+from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 
 OWNER = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
@@ -417,10 +420,14 @@ async def test_two_sessions_serialize_on_the_draft_row_and_one_writer_conflicts(
             initial = await create_or_resume_draft(
                 setup, bundle_storage, principal, task.task_id
             )
+            task_id = task.task_id
             draft_id = initial.draft_id
             await setup.commit()
 
         async with factory() as winner, factory() as loser, factory() as observer:
+            await winner.execute(
+                sa.select(Task).where(Task.task_id == task_id).with_for_update()
+            )
             await winner.execute(
                 sa.select(TaskDraft)
                 .where(TaskDraft.draft_id == draft_id)
@@ -486,6 +493,141 @@ async def test_two_sessions_serialize_on_the_draft_row_and_one_writer_conflicts(
                 await admin.exec_driver_sql(
                     f'DROP DATABASE "{database_name}" WITH (FORCE)'
                 )
+        await admin_engine.dispose()
+
+
+async def test_share_revocation_serializes_before_a_collaborator_write(
+    database_url: str, bundle_storage, tmp_path: Path
+) -> None:
+    """A committed revocation wins before a waiting write can append history."""
+    from alembic import command
+    from alembic.config import Config
+
+    database_name = f"ge_authoring_revoke_{uuid4().hex}"
+    source_url = sa.engine.make_url(database_url)
+    admin_url = source_url.set(database="postgres")
+    race_url = source_url.set(database=database_name)
+    admin_engine = create_async_engine(
+        admin_url, isolation_level="AUTOCOMMIT", poolclass=sa.pool.NullPool
+    )
+    race_engine = create_async_engine(race_url, poolclass=sa.pool.NullPool)
+    created_database = False
+
+    def migrate() -> None:
+        config = Config(str(API_ROOT / "alembic.ini"))
+        config.set_main_option("script_location", str(API_ROOT / "migrations"))
+        sync_url = race_url.render_as_string(hide_password=False).replace(
+            "+asyncpg", "+psycopg"
+        )
+        config.cmd_opts = Namespace(x=[f"url={sync_url}"])
+        command.upgrade(config, "head")
+
+    owner_id = f"authoring-owner-{uuid4().hex}"
+    editor_id = f"authoring-editor-{uuid4().hex}"
+    owner = Principal(user_id=owner_id, role=Role.CONTRIBUTOR)
+    editor = Principal(user_id=editor_id, role=Role.CONTRIBUTOR)
+    factory = async_sessionmaker(race_engine, expire_on_commit=False)
+    writer_task = None
+    try:
+        async with admin_engine.connect() as admin:
+            await admin.exec_driver_sql(f'CREATE DATABASE "{database_name}"')
+        created_database = True
+        await asyncio.to_thread(migrate)
+
+        async with factory() as setup:
+            setup.add_all(
+                [
+                    User(user_id=owner_id, role=Role.CONTRIBUTOR, display_name="Owner"),
+                    User(
+                        user_id=editor_id,
+                        role=Role.CONTRIBUTOR,
+                        display_name="Editor",
+                    ),
+                ]
+            )
+            await setup.flush()
+            task = (
+                await ingest_bundle(
+                    setup,
+                    bundle_storage,
+                    owner,
+                    write_bundle(
+                        tmp_path / "revoke-race-bundle",
+                        name=f"revoke/{uuid4().hex}",
+                    ),
+                    layered=True,
+                )
+            ).task
+            task.visibility = TaskVisibility.COLLABORATIVE
+            setup.add(
+                TaskShare(
+                    task_id=task.task_id,
+                    user_id=editor_id,
+                    can_edit=True,
+                    granted_by=owner_id,
+                )
+            )
+            initial = await create_or_resume_draft(
+                setup, bundle_storage, owner, task.task_id
+            )
+            task_id = task.task_id
+            draft_id = initial.draft_id
+            revision_id = initial.current_revision_id
+            await setup.commit()
+
+        async with factory() as revoker, factory() as writer, factory() as observer:
+            task = await revoker.get(Task, task_id)
+            assert task is not None
+            assert await revoke_share(revoker, task, owner, editor_id)
+
+            writer_pid = await writer.scalar(sa.text("SELECT pg_backend_pid()"))
+            writer_task = asyncio.create_task(
+                write_draft_file(
+                    writer,
+                    bundle_storage,
+                    editor,
+                    draft_id,
+                    "instruction.md",
+                    "must not land after revocation\n",
+                    expected_revision=revision_id,
+                )
+            )
+
+            wait_event = None
+            for _ in range(100):
+                wait_event = await observer.scalar(
+                    sa.text(
+                        "SELECT wait_event_type FROM pg_stat_activity WHERE pid = :pid"
+                    ).bindparams(pid=writer_pid)
+                )
+                if wait_event == "Lock":
+                    break
+                if writer_task.done():
+                    break
+                await asyncio.sleep(0.01)
+            assert wait_event == "Lock", "collaborator write did not wait on revocation"
+
+            await revoker.commit()
+            with pytest.raises(AuthoringNotFound):
+                await writer_task
+            await writer.rollback()
+            assert (
+                await observer.scalar(
+                    sa.select(sa.func.count())
+                    .select_from(DraftRevision)
+                    .where(DraftRevision.draft_id == draft_id)
+                )
+                == 1
+            )
+    finally:
+        if writer_task is not None and not writer_task.done():
+            writer_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await writer_task
+        await race_engine.dispose()
+        if created_database:
+            async with admin_engine.connect() as admin:
+                await admin.exec_driver_sql(f'DROP DATABASE "{database_name}"')
         await admin_engine.dispose()
 
 

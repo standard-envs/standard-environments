@@ -23,8 +23,11 @@ from ge_api.db.tables import (
 )
 from ge_api.deps import get_object_storage
 from ge_api.main import create_app
+from ge_api.settings import ApiSettings, get_api_settings
 from ge_api.testing import as_user
 from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.task import GateRung
+from ge_core.ports.runner import RunStatus
 
 
 def _assert_private(response) -> None:
@@ -125,10 +128,14 @@ def test_openapi_pins_draft_gate_operations_statuses_and_schemas() -> None:
     assert get["responses"]["200"]["content"]["application/json"]["schema"] == {
         "$ref": "#/components/schemas/DraftRevisionGateRead"
     }
-    assert {"401", "404", "422"}.issubset(get["responses"])
+    assert {"401", "404", "409", "422"}.issubset(get["responses"])
     read_schema = document["components"]["schemas"]["DraftRevisionGateRead"]
     assert {
+        "active_job_id",
+        "active_job_status",
+        "active_live_trial_ids",
         "draft_id",
+        "estimated_usd",
         "revision_id",
         "sequence",
         "manifest_digest",
@@ -260,6 +267,22 @@ async def test_post_seeds_the_exact_revision_and_idempotently_queues_no_task(
     assert await _gate_row_counts(session) == (1, 1, 1)
     assert await session.scalar(sa.select(sa.func.count()).select_from(Task)) == 0
 
+    read_path = f"/drafts/{draft['draft_id']}/revisions/{revision_id}/gate"
+    active = await client.get(read_path, headers=as_user(users["contributor"]))
+    assert active.status_code == 200, active.text
+    assert active.json()["estimated_usd"] == 0.5
+    assert active.json()["active_job_id"] == payload["job_id"]
+    assert active.json()["active_job_status"] == "pending"
+
+    job = await session.get(JobSubmission, job_id)
+    assert job is not None
+    job.status = RunStatus.SUCCEEDED
+    await session.flush()
+    terminal = await client.get(read_path, headers=as_user(users["contributor"]))
+    assert terminal.status_code == 200, terminal.text
+    assert terminal.json()["active_job_id"] is None
+    assert terminal.json()["active_job_status"] is None
+
 
 async def test_stale_post_returns_the_winning_revision_and_writes_nothing(
     client, session, users
@@ -292,6 +315,94 @@ async def test_stale_post_returns_the_winning_revision_and_writes_nothing(
     }
     _assert_private(response)
     assert await _gate_row_counts(session) == before == (0, 0, 0)
+
+
+async def test_exact_gate_read_quotes_the_same_server_defaults_post_enforces(
+    api_app,
+    client,
+    session,
+    users,
+) -> None:
+    settings = ApiSettings(
+        gate_estimated_usd=0.31,
+        gate_quality_estimated_usd=0.22,
+    )
+    api_app.dependency_overrides[get_api_settings] = lambda: settings
+    draft = await _create_draft(client, users, name="configured-gate-estimate")
+    credential = await _quality_credential(session, users)
+    revision_id = draft["current"]["revision_id"]
+    read_path = f"/drafts/{draft['draft_id']}/revisions/{revision_id}/gate"
+
+    quote = await client.get(read_path, headers=as_user(users["contributor"]))
+    queued = await client.post(
+        f"/drafts/{draft['draft_id']}/gate",
+        headers=as_user(users["contributor"]),
+        json={
+            "expected_revision_id": revision_id,
+            "credential_id": str(credential.credential_id),
+        },
+    )
+
+    assert quote.status_code == 200, quote.text
+    assert quote.json()["estimated_usd"] == 0.53
+    assert queued.status_code == 202, queued.text
+    assert queued.json()["estimated_usd"] == 0.53
+    assert queued.json()["quality_estimated_usd"] == 0.22
+    job = await session.get(JobSubmission, UUID(queued.json()["job_id"]))
+    run = await session.get(ValidityGateRun, UUID(queued.json()["job_id"]))
+    assert job is not None and job.estimated_usd == 0.53
+    assert run is not None and run.quality_estimated_usd == 0.22
+
+
+async def test_exact_gate_read_fails_closed_on_multiple_active_stages(
+    client, session, users
+) -> None:
+    draft = await _create_draft(client, users, name="duplicate-active-gate")
+    credential = await _quality_credential(session, users)
+    queued = await client.post(
+        f"/drafts/{draft['draft_id']}/gate",
+        headers=as_user(users["contributor"]),
+        json={
+            **_gate_request(draft["current"]["revision_id"]),
+            "credential_id": str(credential.credential_id),
+        },
+    )
+    assert queued.status_code == 202, queued.text
+
+    duplicate = JobSubmission(
+        kind="validity_gate",
+        submitted_by=users["contributor"],
+        status=RunStatus.PENDING,
+        environment="docker",
+        harbor_job_config={},
+        estimated_usd=0.0,
+    )
+    session.add(duplicate)
+    await session.flush()
+    session.add(
+        ValidityGateRun(
+            job_id=duplicate.job_id,
+            task_id=None,
+            draft_revision_id=UUID(draft["current"]["revision_id"]),
+            digest=draft["current"]["harbor_digest"],
+            quality_estimated_usd=0.0,
+            rung=GateRung.NOP,
+            oracle_authorized=False,
+        )
+    )
+    await session.flush()
+
+    response = await client.get(
+        f"/drafts/{draft['draft_id']}/revisions/{draft['current']['revision_id']}/gate",
+        headers=as_user(users["contributor"]),
+    )
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "authoring_conflict"
+    assert response.json()["detail"] == (
+        "multiple active gate jobs exist for this draft revision"
+    )
+    _assert_private(response)
 
 
 async def test_exact_historical_read_survives_edit_and_is_private_to_owner_or_admin(

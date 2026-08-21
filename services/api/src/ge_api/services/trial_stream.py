@@ -10,7 +10,14 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import JobSubmission, Trial
+from ge_api.db.tables import (
+    DraftQualityCheckRun,
+    DraftRevision,
+    JobSubmission,
+    Trial,
+    ValidityGateRun,
+)
+from ge_api.services.authoring import AuthoringNotFound, get_draft
 from ge_core.live_trajectory import (
     LiveStreamMeta,
     make_stream_ref,
@@ -26,9 +33,67 @@ from ge_core.ports.identity import Principal
 class ResolvedTrialStream:
     trial_dir: Path
     meta: LiveStreamMeta
+    job_id: UUID
+    draft_id: UUID | None
 
     def authoritative_trajectory(self) -> dict[str, Any] | None:
         return read_authoritative(self.trial_dir, stream_ref=self.meta.stream_ref)
+
+
+async def _may_read_job_stream(
+    session: AsyncSession,
+    principal: Principal,
+    job: JobSubmission,
+    trial: Trial | None,
+) -> tuple[bool, UUID | None]:
+    gate_revision_id = await session.scalar(
+        sa.select(ValidityGateRun.draft_revision_id).where(
+            ValidityGateRun.job_id == job.job_id
+        )
+    )
+    quality_revision_id = await session.scalar(
+        sa.select(DraftQualityCheckRun.revision_id).where(
+            DraftQualityCheckRun.job_id == job.job_id
+        )
+    )
+    revision_ids = {
+        revision_id
+        for revision_id in (gate_revision_id, quality_revision_id)
+        if revision_id is not None
+    }
+    if len(revision_ids) > 1:
+        return False, None
+    if revision_ids:
+        revision_id = next(iter(revision_ids))
+        draft_id = await session.scalar(
+            sa.select(DraftRevision.draft_id).where(
+                DraftRevision.revision_id == revision_id
+            )
+        )
+        if draft_id is None:
+            return False, None
+        try:
+            await get_draft(session, principal, draft_id)
+        except AuthoringNotFound:
+            return False, None
+        return True, draft_id
+    submitted_by = trial.submitted_by if trial is not None else job.submitted_by
+    return principal.is_admin or submitted_by == principal.user_id, None
+
+
+async def may_continue_trial_stream(
+    session: AsyncSession,
+    principal: Principal,
+    resolved: ResolvedTrialStream,
+) -> bool:
+    """Recheck mutable draft authorization while an SSE connection is open."""
+    if resolved.draft_id is None:
+        return True
+    try:
+        await get_draft(session, principal, resolved.draft_id)
+    except AuthoringNotFound:
+        return False
+    return True
 
 
 async def resolve_trial_stream(
@@ -36,6 +101,7 @@ async def resolve_trial_stream(
 ) -> ResolvedTrialStream | None:
     """Resolve a live reference or ingested UUID without revealing ownership."""
     requested_trial_id: UUID | None = None
+    trial: Trial | None = None
     try:
         job_id, trial_name = parse_stream_ref(reference)
     except ValueError:
@@ -44,14 +110,7 @@ async def resolve_trial_stream(
         except ValueError:
             return None
         requested_trial_id = trial_id
-        trial = await session.scalar(
-            sa.select(Trial).where(
-                Trial.trial_id == trial_id,
-                sa.true()
-                if principal.is_admin
-                else Trial.submitted_by == principal.user_id,
-            )
-        )
+        trial = await session.get(Trial, trial_id)
         if trial is None or trial.job_id is None:
             return None
         job_id, trial_name = trial.job_id, trial.trial_name
@@ -59,7 +118,8 @@ async def resolve_trial_stream(
     job = await session.get(JobSubmission, job_id)
     if job is None or job.output_dir is None:
         return None
-    if not principal.is_admin and job.submitted_by != principal.user_id:
+    authorized, draft_id = await _may_read_job_stream(session, principal, job, trial)
+    if not authorized:
         return None
 
     try:
@@ -73,4 +133,9 @@ async def resolve_trial_stream(
         or (requested_trial_id is not None and meta.trial_id != requested_trial_id)
     ):
         return None
-    return ResolvedTrialStream(trial_dir=trial_dir, meta=meta)
+    return ResolvedTrialStream(
+        trial_dir=trial_dir,
+        meta=meta,
+        job_id=job_id,
+        draft_id=draft_id,
+    )

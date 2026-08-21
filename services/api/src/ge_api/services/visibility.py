@@ -102,11 +102,10 @@ async def may_edit(session: AsyncSession, task: Task, principal: Principal) -> b
     the two questions have different answers for the same row: a `shared` user
     reads and cannot write.
 
-    Nothing in this wave calls it from a route, for the honest reason that no
-    task-edit route exists yet: edits happen by re-ingesting a bundle, which
-    keys on `contributor_id`. It is written and tested now so that the first
-    edit path has one function to call rather than a rule to re-derive -- which
-    is the same reason `TaskProvenance.is_sellable` exists.
+    Authoring uses this predicate for both the immutable workspace projection
+    and every base-backed draft operation, so a share downgrade or revocation
+    changes read/write capability without copying authorization state into the
+    draft row.
     """
     if principal.is_admin or task.contributor_id == principal.user_id:
         return True
@@ -116,8 +115,25 @@ async def may_edit(session: AsyncSession, task: Task, principal: Principal) -> b
         # grant must agree, so downgrading the task revokes every write without
         # touching a share row.
         return False
-    share = await session.get(TaskShare, (task.task_id, principal.user_id))
-    return share is not None and share.can_edit
+    can_edit = await session.scalar(
+        sa.select(TaskShare.can_edit).where(
+            TaskShare.task_id == task.task_id,
+            TaskShare.user_id == principal.user_id,
+        )
+    )
+    return bool(can_edit)
+
+
+async def _locked_task(session: AsyncSession, task: Task) -> Task:
+    locked = await session.scalar(
+        sa.select(Task)
+        .where(Task.task_id == task.task_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked is None:
+        raise RuntimeError(f"task {task.task_id} disappeared during visibility update")
+    return locked
 
 
 def assert_user_settable(value: TaskVisibility) -> None:
@@ -150,6 +166,7 @@ async def set_visibility(
     a task and deciding who else may see it are different rights, and conflating
     them would let a single collaborator publish work with several authors.
     """
+    task = await _locked_task(session, task)
     if task.contributor_id != principal.user_id and not principal.is_admin:
         raise VisibilityForbidden(
             "only the contributor who authored a task version may change its visibility"
@@ -179,6 +196,7 @@ async def grant_share(
     published a private task would be exactly the accident R1 exists to
     prevent.
     """
+    task = await _locked_task(session, task)
     if task.contributor_id != principal.user_id and not principal.is_admin:
         raise VisibilityForbidden(
             "only the contributor who authored a task version may share it"
@@ -209,6 +227,7 @@ async def revoke_share(
     session: AsyncSession, task: Task, principal: Principal, user_id: str
 ) -> bool:
     """Withdraw a share. Returns False when there was nothing to withdraw."""
+    task = await _locked_task(session, task)
     if task.contributor_id != principal.user_id and not principal.is_admin:
         raise VisibilityForbidden(
             "only the contributor who authored a task version may revoke a share of it"

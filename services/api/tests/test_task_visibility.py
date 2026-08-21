@@ -32,6 +32,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
+from ge_api.authoring_schemas import TaskWorkspaceRead
 from ge_api.db.tables import Task, TaskShare, ValidityGateResult
 from ge_api.schemas import Page, TaskDetail, TaskRead
 from ge_api.services.visibility import may_edit
@@ -704,6 +705,10 @@ async def test_admin_sees_everything(session, users, client) -> None:
 TASK_READ_ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/tasks"): "visible_to in list_tasks, on both the page and the count",
     ("GET", "/tasks/{task_id}"): "visible_to in get_task",
+    (
+        "GET",
+        "/tasks/{task_id}/workspace",
+    ): "visible_to in read_task_workspace before bundle materialization",
     ("GET", "/tasks/{org}/{name}/versions"): "visible_to in list_versions",
     ("POST", "/bundles"): "ingest; the caller authored what comes back",
     ("GET", "/bundles/{digest}"): "visible_to in get_bundle",
@@ -714,7 +719,7 @@ TASK_READ_ROUTES: dict[tuple[str, str], str] = {
 }
 
 #: Response models that carry a task row out of the service.
-_TASK_BEARING = {TaskRead, TaskDetail, Page[TaskRead]}
+_TASK_BEARING = {TaskRead, TaskDetail, TaskWorkspaceRead, Page[TaskRead]}
 
 
 def _task_bearing_routes(app) -> set[tuple[str, str]]:
@@ -773,6 +778,7 @@ async def test_canary_would_catch_an_unfiltered_route(session, users, client) ->
 
     probes = {
         f"/tasks/{task.task_id}": lambda r: r.status_code == 404,
+        f"/tasks/{task.task_id}/workspace": lambda r: r.status_code == 404,
         "/tasks/acme/widget/versions": lambda r: r.json()["total"] == 0,
         f"/bundles/{DIGEST_A}": lambda r: r.status_code == 404,
         "/tasks": lambda r: r.json()["total"] == 0,

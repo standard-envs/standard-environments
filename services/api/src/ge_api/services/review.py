@@ -452,14 +452,30 @@ async def _seal_draft_submission(
     )
     if existing is not None:
         raise IllegalTransition(locked.state, ReviewState.ACCEPTED)
-    draft = await session.scalar(
+    draft_subject = await session.scalar(
         sa.select(TaskDraft)
         .join(DraftRevision, DraftRevision.draft_id == TaskDraft.draft_id)
         .where(DraftRevision.revision_id == locked.draft_revision_id)
+    )
+    if draft_subject is None:
+        raise IllegalTransition(ReviewState.DRAFT, ReviewState.ACCEPTED)
+    base_task: Task | None = None
+    if draft_subject.base_task_id is not None:
+        # Authoring mutations take Task before TaskDraft so visibility/share
+        # revocation serializes with writes. Approval must use the same order.
+        base_task = await session.scalar(
+            sa.select(Task)
+            .where(Task.task_id == draft_subject.base_task_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    draft = await session.scalar(
+        sa.select(TaskDraft)
+        .where(TaskDraft.draft_id == draft_subject.draft_id)
         .with_for_update()
         .execution_options(populate_existing=True)
     )
-    if draft is None:
+    if draft is None or draft.base_task_id != draft_subject.base_task_id:
         raise IllegalTransition(ReviewState.DRAFT, ReviewState.ACCEPTED)
     revision = await session.scalar(
         sa.select(DraftRevision)
@@ -498,7 +514,6 @@ async def _seal_draft_submission(
         sa.select(Task.task_id).where(Task.digest == revision.harbor_digest)
     ):
         raise IllegalTransition(locked.state, ReviewState.ACCEPTED)
-    base_task: Task | None = None
     if draft.base_task_id is None:
         if await session.scalar(
             sa.select(Task.task_id).where(
@@ -508,12 +523,6 @@ async def _seal_draft_submission(
             raise IllegalTransition(ReviewState.DRAFT, ReviewState.ACCEPTED)
         version = 1
     else:
-        base_task = await session.scalar(
-            sa.select(Task)
-            .where(Task.task_id == draft.base_task_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
         if (
             base_task is None
             or base_task.superseded_by_task_id is not None

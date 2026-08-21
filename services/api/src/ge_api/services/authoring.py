@@ -7,6 +7,7 @@ index is a later workflow with its own verification and approval boundary.
 
 from __future__ import annotations
 
+import asyncio
 import tempfile
 import tomllib
 from dataclasses import dataclass
@@ -28,6 +29,7 @@ from ge_api.db.tables import (
     Task,
     TaskDraft,
     TrialCriterionResult,
+    ValidityGateRun,
 )
 from ge_api.services.bundles import (
     BundleError,
@@ -37,6 +39,7 @@ from ge_api.services.bundles import (
     parse_bundle,
 )
 from ge_api.services.gate import materialise_bundle
+from ge_api.services.visibility import may_edit
 from ge_core.harbor.scaffold import build_task_scaffold, write_task_scaffold
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
@@ -47,6 +50,7 @@ from ge_core.layer_manifest import (
     digest_bytes,
     encode_layer_manifest,
 )
+from ge_core.live_trajectory import list_live_streams
 from ge_core.models.review import ReviewState
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
@@ -157,6 +161,14 @@ class DraftRevisionGate:
     gate: DraftRevisionGateResult | None
     quality_check_status: RunStatus | None = None
     quality_failed_criteria: tuple[str, ...] = ()
+    active_job: ActiveDraftGateJob | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ActiveDraftGateJob:
+    job_id: UUID
+    status: RunStatus
+    live_trial_ids: tuple[str, ...] = ()
 
 
 async def _quality_state(
@@ -185,6 +197,52 @@ async def _quality_state(
             )
         )
     return (job.status if job is not None else None), failed
+
+
+async def _active_draft_gate_job(
+    session: AsyncSession, revision_id: UUID
+) -> ActiveDraftGateJob | None:
+    associated_jobs = sa.union_all(
+        sa.select(ValidityGateRun.job_id).where(
+            ValidityGateRun.draft_revision_id == revision_id
+        ),
+        sa.select(DraftQualityCheckRun.job_id).where(
+            DraftQualityCheckRun.revision_id == revision_id
+        ),
+    )
+    rows = (
+        await session.execute(
+            sa.select(
+                JobSubmission.job_id,
+                JobSubmission.status,
+                JobSubmission.output_dir,
+            )
+            .where(
+                JobSubmission.job_id.in_(associated_jobs),
+                JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
+            )
+            .order_by(JobSubmission.submitted_at.desc(), JobSubmission.job_id.desc())
+            .limit(2)
+        )
+    ).all()
+    if len(rows) > 1:
+        raise AuthoringConflict(
+            "multiple active gate jobs exist for this draft revision"
+        )
+    if not rows:
+        return None
+    job_id, status, output_dir = rows[0]
+    live_trial_ids = (
+        tuple(
+            meta.stream_ref
+            for meta in await asyncio.to_thread(
+                list_live_streams, Path(output_dir), job_id
+            )
+        )
+        if output_dir
+        else ()
+    )
+    return ActiveDraftGateJob(job_id, status, live_trial_ids)
 
 
 def _require_layered_storage(storage: object) -> ObjectStorage:
@@ -259,19 +317,39 @@ async def _draft_row(
     *,
     for_update: bool = False,
 ) -> TaskDraft:
-    statement = sa.select(TaskDraft).where(
-        TaskDraft.draft_id == draft_id,
-        sa.or_(
-            TaskDraft.contributor_id == principal.user_id,
-            sa.true() if principal.is_admin else sa.false(),
-        ),
+    async def base_task(draft: TaskDraft, *, lock: bool = False) -> Task | None:
+        if draft.base_task_id is None:
+            return None
+        statement = sa.select(Task).where(Task.task_id == draft.base_task_id)
+        if lock:
+            statement = statement.with_for_update()
+        return await session.scalar(statement.execution_options(populate_existing=True))
+
+    async def visible(draft: TaskDraft, task: Task | None) -> bool:
+        if principal.is_admin or draft.contributor_id == principal.user_id:
+            return True
+        if task is None:
+            return False
+        return await may_edit(session, task, principal)
+
+    draft = await session.get(TaskDraft, draft_id)
+    task = await base_task(draft) if draft is not None else None
+    if draft is None or not await visible(draft, task):
+        raise AuthoringNotFound(f"no draft {draft_id}")
+    if not for_update:
+        return draft
+
+    # Visibility/share mutations take the Task lock. Take the same lock first,
+    # then the draft lock, so a revocation either precedes this write or waits
+    # until it is complete; it can never commit halfway through authorization.
+    task = await base_task(draft, lock=True)
+    draft = await session.scalar(
+        sa.select(TaskDraft)
+        .where(TaskDraft.draft_id == draft_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
-    if for_update:
-        statement = statement.with_for_update().execution_options(
-            populate_existing=True
-        )
-    draft = await session.scalar(statement)
-    if draft is None:
+    if draft is None or not await visible(draft, task):
         raise AuthoringNotFound(f"no draft {draft_id}")
     return draft
 
@@ -434,9 +512,7 @@ async def create_or_resume_draft(
         .with_for_update()
         .execution_options(populate_existing=True)
     )
-    if task is None or (
-        task.contributor_id != principal.user_id and not principal.is_admin
-    ):
+    if task is None or not await may_edit(session, task, principal):
         raise AuthoringNotFound(f"no task {base_task_id}")
     if task.superseded_by_task_id is not None:
         raise AuthoringConflict("only the current immutable task version is editable")
@@ -664,12 +740,14 @@ async def read_draft_revision_gate(
         raise AuthoringNotFound(f"draft has no revision {revision_id}")
     gate = await session.get(DraftRevisionGateResult, revision.revision_id)
     quality_status, failed = await _quality_state(session, gate)
+    active_job = await _active_draft_gate_job(session, revision.revision_id)
     return DraftRevisionGate(
         draft_id=draft.draft_id,
         revision=revision,
         gate=gate,
         quality_check_status=quality_status,
         quality_failed_criteria=failed,
+        active_job=active_job,
     )
 
 
