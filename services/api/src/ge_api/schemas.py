@@ -106,6 +106,7 @@ class TaskRead(ORMModel):
     task_id: UUID
     org: str
     name: str
+    version: int
     #: Harbor's content digest -- the identity, and what trials join on.
     digest: str
     #: Where the bytes live in object storage. An address, not an identity.
