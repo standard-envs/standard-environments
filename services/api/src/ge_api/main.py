@@ -144,8 +144,10 @@ async def _validation_error_without_echo(
 
 
 def _is_authoring_path(path: str) -> bool:
-    return path.startswith("/drafts/") or (
-        path.startswith("/tasks/") and path.endswith("/drafts")
+    return (
+        path == "/drafts"
+        or path.startswith("/drafts/")
+        or (path.startswith("/tasks/") and path.endswith("/drafts"))
     )
 
 

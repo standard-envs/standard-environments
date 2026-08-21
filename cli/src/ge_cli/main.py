@@ -18,13 +18,14 @@ from ge_cli import _gate, _harbor, _profile
 from ge_cli._gate import LocalGate, RungResult
 from ge_cli._profile import Finding
 from ge_core.harbor.pin import PinUnreadable, pinned_harbor_version
+from ge_core.harbor.scaffold import build_task_scaffold, write_task_scaffold
 
 app = typer.Typer(
     name="ge",
     help=(
         "The general-environments CLI -- a thin wrapper over `harbor`.\n\n"
         "Adds the ge task profile, the submission validity gate, and grading "
-        "via resilient ge-rewardkit. Everything else shells out to harbor, so "
+        "via resilient ge-rewardkit. Execution shells out to harbor, so "
         "a ge task stays runnable by stock `harbor run`."
     ),
     no_args_is_help=True,
@@ -63,7 +64,7 @@ def task_init(
         "--org",
         help=(
             "Organization. Required unless `name` is already `org/name` -- "
-            "harbor prompts for it otherwise, which breaks scripted use."
+            "the deterministic scaffold never prompts for missing identity."
         ),
     ),
     tasks_dir: Path = typer.Option(
@@ -95,65 +96,41 @@ def task_init(
         ),
     ),
 ) -> None:
-    """Scaffold a task: `harbor task init` plus the ge profile.
-
-    The harbor half is not reimplemented -- this shells out for the scaffold
-    and then layers our additions on top, so a harbor upgrade that changes the
-    template is picked up for free.
-    """
-    args = [
-        "task",
-        "init",
-        name,
-        "--tasks-dir",
-        str(tasks_dir),
-        "--include-canary-strings",
-    ]
+    """Write the same pinned Harbor-native scaffold used by API authoring."""
     if org:
-        args += ["--org", org]
+        qualified = f"{org}/{name}"
     elif "/" not in name:
         typer.secho(
             "error: pass --org, or name the task `org/name`. Without one, "
-            "`harbor task init` prompts and the command cannot be scripted.",
+            "the task identity would be incomplete.",
             fg=typer.colors.RED,
             err=True,
         )
         raise typer.Exit(code=2)
-    if description:
-        args += ["--description", description]
-
-    result = _harbor.harbor(*args)
-    if result.returncode != 0:
-        raise typer.Exit(code=result.returncode)
-
-    task_dir = tasks_dir / name.split("/")[-1]
-    if not task_dir.is_dir():
+    else:
+        qualified = name
+    scaffold_org, _, scaffold_name = qualified.partition("/")
+    try:
+        scaffold = build_task_scaffold(
+            org=scaffold_org,
+            name=scaffold_name,
+            description=description or "",
+            verifier_image=verifier_image,
+            shared_verifier=shared_verifier,
+            no_network=no_network,
+        )
+        task_dir = tasks_dir / scaffold.name
+        write_task_scaffold(scaffold, task_dir)
+    except (FileExistsError, RuntimeError, ValueError) as exc:
         typer.secho(
-            f"warning: harbor did not create {task_dir}; skipping ge profile. "
-            "Apply it by hand or re-run with the right --tasks-dir.",
-            fg=typer.colors.YELLOW,
+            f"error: cannot initialise task: {exc}",
+            fg=typer.colors.RED,
             err=True,
         )
-        raise typer.Exit(code=1)
-
-    added = _profile.apply_profile(task_dir, no_network=no_network)
-    _profile.write_test_sh(task_dir)
-    _profile.write_example_criteria(task_dir)
-    if not shared_verifier:
-        _profile.write_verifier_dockerfile(task_dir, verifier_image=verifier_image)
-
-    # There used to be a cleanup here for a `tests/test_outputs.py` pytest stub.
-    # It was dead: harbor 0.21.0 keeps that file at
-    # `cli/template-task/pytest-tests/test_outputs.py`, and `harbor task init`
-    # does not copy `pytest-tests/` into a scaffolded task at all -- verified by
-    # listing both the template and a fresh scaffold. Deleting a file that is
-    # never there is not harmless: it tells the next reader that harbor emits
-    # two grading systems, and they will design around a problem that does not
-    # exist. If a future harbor does ship it, the loop test's scaffold assertions
-    # are where that shows up.
+        raise typer.Exit(code=2) from exc
 
     typer.secho(f"\nInitialised {task_dir}", fg=typer.colors.GREEN)
-    typer.echo("  ge profile: " + ("added" if added else "already present, left alone"))
+    typer.echo("  ge profile: added")
     if shared_verifier:
         typer.echo("  Verifier:   shared (grades in the agent's container)")
     else:

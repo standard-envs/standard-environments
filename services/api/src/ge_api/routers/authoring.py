@@ -14,11 +14,13 @@ from ge_api.authoring_schemas import (
     AuthoringRevisionRead,
     AuthoringTreeEntryRead,
     AuthoringTreeRead,
+    NewAuthoringDraftCreate,
 )
-from ge_api.deps import CurrentUser, DbSession, Storage
+from ge_api.deps import Contributor, CurrentUser, DbSession, Storage
 from ge_api.services.authoring import (
     AuthoringDraft,
     create_or_resume_draft,
+    create_or_resume_new_draft,
     list_draft_tree,
     read_draft_file,
     write_draft_file,
@@ -50,6 +52,10 @@ _ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
 _READ_ERRORS = {
     code: response for code, response in _ERROR_RESPONSES.items() if code != 409
 }
+_NEW_DRAFT_ERRORS = {
+    **_ERROR_RESPONSES,
+    403: {"model": AuthenticationErrorRead, "description": "Contributor required"},
+}
 
 
 def _draft_response(draft: AuthoringDraft) -> AuthoringDraftRead:
@@ -64,6 +70,30 @@ def _draft_response(draft: AuthoringDraft) -> AuthoringDraftRead:
             manifest_digest=draft.manifest_digest,
             harbor_digest=draft.harbor_digest,
         ),
+    )
+
+
+@router.post(
+    "/drafts",
+    response_model=AuthoringDraftRead,
+    responses=_NEW_DRAFT_ERRORS,
+    summary="Create or resume a new task authoring draft",
+)
+async def create_new_authoring_draft(
+    body: NewAuthoringDraftCreate,
+    principal: Contributor,
+    session: DbSession,
+    storage: Storage,
+) -> AuthoringDraftRead:
+    return _draft_response(
+        await create_or_resume_new_draft(
+            session,
+            storage,
+            principal,
+            org=body.org,
+            name=body.name,
+            description=body.description,
+        )
     )
 
 

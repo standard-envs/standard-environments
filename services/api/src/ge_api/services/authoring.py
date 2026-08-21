@@ -18,8 +18,13 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import DraftRevision, Task, TaskDraft
-from ge_api.services.bundles import harbor_content_digest, is_harbor_ignored_path
+from ge_api.services.bundles import (
+    harbor_content_digest,
+    is_harbor_ignored_path,
+    lock_task_identity,
+)
 from ge_api.services.gate import materialise_bundle
+from ge_core.harbor.scaffold import build_task_scaffold, write_task_scaffold
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
     REGULAR_MODE,
@@ -372,6 +377,83 @@ async def create_or_resume_draft(
         sequence=1,
         manifest_digest=stored.digest,
         harbor_digest=task.digest,
+        created_by=principal.user_id,
+    )
+    session.add_all([draft, revision])
+    await session.flush()
+    return _snapshot(draft, revision)
+
+
+async def create_or_resume_new_draft(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    *,
+    org: str,
+    name: str,
+    description: str = "",
+) -> AuthoringDraft:
+    """Create one private, unminted draft from the shared Harbor scaffold."""
+    storage = _require_layered_storage(storage)
+    try:
+        scaffold = build_task_scaffold(
+            org=org,
+            name=name,
+            description=description,
+        )
+    except ValueError as exc:
+        raise AuthoringValidationError(str(exc)) from exc
+
+    await lock_task_identity(session, scaffold.org, scaffold.name)
+    task_exists = await session.scalar(
+        sa.select(sa.literal(True)).where(
+            sa.exists().where(
+                Task.org == scaffold.org,
+                Task.name == scaffold.name,
+            )
+        )
+    )
+    if task_exists:
+        raise AuthoringConflict("task identity is unavailable for new-task authoring")
+
+    existing = await session.scalar(
+        sa.select(TaskDraft).where(
+            TaskDraft.contributor_id == principal.user_id,
+            TaskDraft.org == scaffold.org,
+            TaskDraft.name == scaffold.name,
+            TaskDraft.base_task_id.is_(None),
+        )
+    )
+    if existing is not None:
+        return _snapshot(existing, await _current_revision(session, existing))
+
+    with tempfile.TemporaryDirectory(prefix="ge-new-task-") as temporary:
+        root = Path(temporary) / scaffold.name
+        write_task_scaffold(scaffold, root)
+        harbor_digest = harbor_content_digest(root)
+        try:
+            stored = await storage.put_dir_layered(root)
+        except OSError as exc:
+            raise AuthoringStorageUnavailable(
+                "layered authoring storage could not persist the new task scaffold"
+            ) from exc
+
+    draft_id, revision_id = uuid4(), uuid4()
+    draft = TaskDraft(
+        draft_id=draft_id,
+        contributor_id=principal.user_id,
+        org=scaffold.org,
+        name=scaffold.name,
+        base_task_id=None,
+        current_revision_id=revision_id,
+    )
+    revision = DraftRevision(
+        revision_id=revision_id,
+        draft_id=draft_id,
+        parent_revision_id=None,
+        sequence=1,
+        manifest_digest=stored.digest,
+        harbor_digest=harbor_digest,
         created_by=principal.user_id,
     )
     session.add_all([draft, revision])

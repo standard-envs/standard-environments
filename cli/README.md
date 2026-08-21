@@ -2,17 +2,18 @@
 
 A **thin wrapper over `harbor`** (SPEC §4), not a replacement for it. `ge` owns
 four things — the ge task profile, the submission validity gate, our grading
-entry point, and platform I/O — and shells out for everything else.
+entry point, and platform I/O — and leaves task execution to Harbor.
 
-Nothing here imports harbor. Every interaction is a subprocess, which is what
-keeps `ge` from drifting into a second runner and keeps a ge task runnable by
+Nothing here imports Harbor. Task initialization uses ge-core's reviewed
+snapshot of the pinned Harbor scaffold so the CLI and API write identical
+bytes; execution remains a subprocess and every ge task stays runnable by
 stock `harbor run`.
 
 ## Commands
 
 | Command | What it does | What it shells out to |
 | --- | --- | --- |
-| `ge task init <name>` | Scaffold a task, then add the `[ge]` profile, a pinned verifier image, and `tests/test.sh` | `harbor task init` |
+| `ge task init <name>` | Write the shared pinned Harbor-native scaffold used by API authoring | — |
 | `ge task validate [dir]` | The §3.4 validity gate — five checks, non-zero exit on failure | `harbor run -a nop`, `harbor run -a oracle`, `harbor check` |
 | `ge run -t <task> -a <agent> -m <model>` | Run a task and write the `runs/` sidecar | `harbor run` |
 | `ge grade [tests]` | Score a workspace; also what a generated `test.sh` calls in-container | `ge-rewardkit` |
@@ -46,7 +47,7 @@ ambient environment. Automated Harbor consent is intentionally unavailable to
 generic CLI callers; the validity gate owns the only `--yes` path and couples
 it to that sanitized launch boundary.
 
-## What `ge task init` adds on top of harbor
+## What `ge task init` writes
 
 ```toml
 # task.toml

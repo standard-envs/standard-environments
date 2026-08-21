@@ -175,6 +175,7 @@ from ge_api.db.tables import (
 )
 from ge_api.services.bundles import (
     BundleError,
+    TaskIdentityInAuthoring,
     harbor_content_digest,
     ingest_bundle,
     parse_bundle,
@@ -290,7 +291,7 @@ class TaskOutcome:
     manifest_digest: str | None = None
     computed_digest: str | None = None
     #: "ingested" | "already_indexed" | "digest_mismatch" | "missing"
-    #: | "unparseable" | "verified" (dry run) | "failed"
+    #: | "unparseable" | "identity_conflict" | "verified" (dry run) | "failed"
     status: str = "failed"
     size_bytes: int = 0
     detail: str | None = None
@@ -402,7 +403,14 @@ class DatasetIngestReport:
         return sum(
             1
             for o in self.outcomes
-            if o.status in {"failed", "missing", "unparseable", "digest_mismatch"}
+            if o.status
+            in {
+                "failed",
+                "missing",
+                "unparseable",
+                "digest_mismatch",
+                "identity_conflict",
+            }
         )
 
     @property
@@ -759,6 +767,10 @@ async def _ingest_one_task(
         result = await ingest_bundle(
             session, storage, principal, task_dir, layered=layered
         )
+    except TaskIdentityInAuthoring:
+        outcome.status = "identity_conflict"
+        outcome.detail = "task identity is unavailable for immutable ingest"
+        return outcome
     except BundleError as exc:
         outcome.status = "unparseable"
         outcome.detail = str(exc)
