@@ -27,6 +27,11 @@ export const criteriaListManifest = defineModule({
   version: "1.0.0",
   configSchema: criteriaListConfigSchema,
   requires: ["criteria"],
-  writes: ["criteria.setWeight", "criteria.remove", "ui.openCriterion"],
+  writes: [
+    "criteria.setWeight",
+    "criteria.setStatement",
+    "criteria.remove",
+    "ui.openCriterion",
+  ],
   load: () => import("./module"),
 });

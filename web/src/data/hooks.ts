@@ -17,6 +17,7 @@ import { parseObservation, redactArtifact, redactSecrets } from "@/lib/atif";
 import type { ActionEnvelope, ResourceEnvelope } from "@/modules/types";
 
 import * as api from "./client";
+import * as authoringApi from "./authoring-client";
 import {
   isLiveTrialReference,
   streamTrial,
@@ -28,6 +29,8 @@ import {
 export const queryKeys = {
   taskList: () => ["tasks"] as const,
   task: (taskId: string | undefined) => ["task", taskId ?? ""] as const,
+  authoringWorkspace: (taskId: string | undefined, devUserId: string | undefined) =>
+    ["task", taskId ?? "", devUserId ?? "", "authoring"] as const,
   criteria: (taskId: string | undefined) => ["task", taskId ?? "", "criteria"] as const,
   trials: (taskId: string | undefined) => ["task", taskId ?? "", "trials"] as const,
   transcript: (trialId: string, devUserId = "") =>
@@ -254,19 +257,29 @@ export function useWorkspace(
   trialId: string | undefined,
   intents: NavigationIntents,
   devUserId?: string,
+  mode: "preview" | "authoring" = "preview",
 ): Workspace {
   const queryClient = useQueryClient();
   const liveReference = Boolean(trialId && isLiveTrialReference(trialId));
+  const authoringMode = mode === "authoring";
+  const authoringKey = queryKeys.authoringWorkspace(taskId, devUserId);
+
+  const authoring = useQuery({
+    queryKey: authoringKey,
+    queryFn: () =>
+      authoringApi.loadAuthoringWorkspace(taskId as string, devUserId as string),
+    enabled: authoringMode && Boolean(taskId) && Boolean(devUserId),
+  });
 
   const task = useQuery({
     queryKey: queryKeys.task(taskId),
     queryFn: () => api.fetchTask(taskId as string),
-    enabled: Boolean(taskId),
+    enabled: Boolean(taskId) && !authoringMode,
   });
   const criteria = useQuery({
     queryKey: queryKeys.criteria(taskId),
     queryFn: () => api.fetchCriteria(taskId as string),
-    enabled: Boolean(taskId),
+    enabled: Boolean(taskId) && !authoringMode,
   });
   const trials = useQuery({
     queryKey: queryKeys.trials(taskId),
@@ -285,30 +298,119 @@ export function useWorkspace(
     enabled: Boolean(trialId) && !liveReference,
   });
 
-  const setInstruction = useMutation({
-    mutationFn: (instruction: string) => api.setTaskInstruction(taskId as string, instruction),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.task(taskId) }),
+  const setInstruction = useMutation<
+    authoringApi.AuthoringWorkspace | undefined,
+    Error,
+    string
+  >({
+    mutationFn: async (instruction: string) => {
+      if (!authoringMode) {
+        await api.setTaskInstruction(taskId as string, instruction);
+        return undefined;
+      }
+      const workspace = queryClient.getQueryData<authoringApi.AuthoringWorkspace>(
+        authoringKey,
+      );
+      if (!workspace || !devUserId) throw new Error("Authoring workspace is not loaded.");
+      return await authoringApi.writeAuthoringInstruction(
+        workspace,
+        instruction,
+        devUserId,
+      );
+    },
+    onSuccess: (workspace) => {
+      if (authoringMode && workspace) {
+        queryClient.setQueryData(authoringKey, workspace);
+      } else {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.task(taskId) });
+      }
+    },
   });
   const setTitle = useMutation({
     mutationFn: (title: string) => api.setTaskTitle(taskId as string, title),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.task(taskId) }),
   });
-  const setWeight = useMutation({
-    mutationFn: ({ id, weight }: { id: string; weight: number }) =>
-      api.setCriterionWeight(taskId as string, id, weight),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: queryKeys.criteria(taskId) }),
+  const setWeight = useMutation<
+    authoringApi.AuthoringWorkspace | undefined,
+    Error,
+    { id: string; weight: number }
+  >({
+    mutationFn: async ({ id, weight }) => {
+      if (!authoringMode) {
+        await api.setCriterionWeight(taskId as string, id, weight);
+        return undefined;
+      }
+      const workspace = queryClient.getQueryData<authoringApi.AuthoringWorkspace>(
+        authoringKey,
+      );
+      if (!workspace || !devUserId) throw new Error("Authoring workspace is not loaded.");
+      return await authoringApi.updateAuthoringCriterion(
+        workspace,
+        id,
+        { weight },
+        devUserId,
+      );
+    },
+    onSuccess: (workspace) => {
+      if (authoringMode && workspace) {
+        queryClient.setQueryData(authoringKey, workspace);
+      } else {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.criteria(taskId) });
+      }
+    },
   });
-  const setStatement = useMutation({
-    mutationFn: ({ id, statement }: { id: string; statement: string }) =>
-      api.setCriterionStatement(taskId as string, id, statement),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: queryKeys.criteria(taskId) }),
+  const setStatement = useMutation<
+    authoringApi.AuthoringWorkspace | undefined,
+    Error,
+    { id: string; statement: string }
+  >({
+    mutationFn: async ({ id, statement }) => {
+      if (!authoringMode) {
+        await api.setCriterionStatement(taskId as string, id, statement);
+        return undefined;
+      }
+      const workspace = queryClient.getQueryData<authoringApi.AuthoringWorkspace>(
+        authoringKey,
+      );
+      if (!workspace || !devUserId) throw new Error("Authoring workspace is not loaded.");
+      return await authoringApi.updateAuthoringCriterion(
+        workspace,
+        id,
+        { statement },
+        devUserId,
+      );
+    },
+    onSuccess: (workspace) => {
+      if (authoringMode && workspace) {
+        queryClient.setQueryData(authoringKey, workspace);
+      } else {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.criteria(taskId) });
+      }
+    },
   });
-  const removeCriterion = useMutation({
-    mutationFn: (id: string) => api.removeCriterion(taskId as string, id),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: queryKeys.criteria(taskId) }),
+  const removeCriterion = useMutation<
+    authoringApi.AuthoringWorkspace | undefined,
+    Error,
+    string
+  >({
+    mutationFn: async (id: string) => {
+      if (!authoringMode) {
+        await api.removeCriterion(taskId as string, id);
+        return undefined;
+      }
+      const workspace = queryClient.getQueryData<authoringApi.AuthoringWorkspace>(
+        authoringKey,
+      );
+      if (!workspace || !devUserId) throw new Error("Authoring workspace is not loaded.");
+      return await authoringApi.removeAuthoringCriterion(workspace, id, devUserId);
+    },
+    onSuccess: (workspace) => {
+      if (authoringMode && workspace) {
+        queryClient.setQueryData(authoringKey, workspace);
+      } else {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.criteria(taskId) });
+      }
+    },
   });
   const setGroundTruth = useMutation({
     mutationFn: ({ id, score }: { id: string; score: number }) =>
@@ -319,13 +421,15 @@ export function useWorkspace(
 
   const resources: ResourceEnvelope = useMemo(
     () => ({
-      task: task.data,
-      criteria: criteria.data,
+      task: authoringMode ? authoring.data?.task : task.data,
+      criteria: authoringMode ? authoring.data?.criteria : criteria.data,
       trials: trials.data,
       transcript: liveTranscript.transcript ?? transcript.data,
       grade: grade.data,
     }),
     [
+      authoring.data,
+      authoringMode,
       task.data,
       criteria.data,
       trials.data,
@@ -384,7 +488,7 @@ export function useWorkspace(
     ],
   );
 
-  const queries = [task, criteria, trials, transcript, grade];
+  const queries = [authoring, task, criteria, trials, transcript, grade];
 
   return {
     isLoading:

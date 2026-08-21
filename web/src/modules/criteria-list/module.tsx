@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 
-import type { Criterion } from "@/contracts";
+import type { Criterion, JsonValue } from "@/contracts";
 import { Chip, Glyph } from "@/components/ui/chip";
 import { cn } from "@/lib/utils";
 
@@ -12,7 +12,10 @@ import type { CriteriaListConfig } from "./manifest";
 type Props = ModuleProps<
   CriteriaListConfig,
   "criteria",
-  "criteria.setWeight" | "criteria.remove" | "ui.openCriterion"
+  | "criteria.setWeight"
+  | "criteria.setStatement"
+  | "criteria.remove"
+  | "ui.openCriterion"
 >;
 
 export default function CriteriaList({
@@ -80,8 +83,11 @@ export default function CriteriaList({
                 criterion={criterion}
                 config={config}
                 canWrite={capabilities.canWrite}
-                onWeight={(w) => void actions["criteria.setWeight"](criterion.id, w)}
-                onRemove={() => void actions["criteria.remove"](criterion.id)}
+                onWeight={(w) => actions["criteria.setWeight"](criterion.id, w)}
+                onStatement={(statement) =>
+                  actions["criteria.setStatement"](criterion.id, statement)
+                }
+                onRemove={() => actions["criteria.remove"](criterion.id)}
                 onOpen={() => actions["ui.openCriterion"](criterion.id)}
               />
             ))}
@@ -103,8 +109,9 @@ interface RowProps {
   criterion: Criterion;
   config: CriteriaListConfig;
   canWrite: boolean;
-  onWeight: (weight: number) => void;
-  onRemove: () => void;
+  onWeight: (weight: number) => Promise<void>;
+  onStatement: (statement: string) => Promise<void>;
+  onRemove: () => Promise<void>;
   onOpen: () => void;
 }
 
@@ -114,11 +121,59 @@ function CriterionRow({
   config,
   canWrite,
   onWeight,
+  onStatement,
   onRemove,
   onOpen,
 }: RowProps) {
   const [open, setOpen] = useState(config.defaultExpanded);
+  const [statement, setStatement] = useState(criterion.statement);
+  const [seenStatement, setSeenStatement] = useState(criterion.statement);
+  const [weight, setWeight] = useState(String(criterion.weight));
+  const [seenWeight, setSeenWeight] = useState(criterion.weight);
+  const [saveError, setSaveError] = useState<string>();
   const isJudge = criterion.kind === "judge";
+
+  if (criterion.statement !== seenStatement) {
+    setSeenStatement(criterion.statement);
+    setStatement(criterion.statement);
+  }
+  if (criterion.weight !== seenWeight) {
+    setSeenWeight(criterion.weight);
+    setWeight(String(criterion.weight));
+  }
+
+  const commitStatement = async (value: string) => {
+    try {
+      await onStatement(value);
+      setSaveError(undefined);
+    } catch (error) {
+      setStatement((current) =>
+        current === value ? criterion.statement : current,
+      );
+      setSaveError(authoringErrorMessage(error));
+    }
+  };
+
+  const commitWeight = async (value: number) => {
+    try {
+      await onWeight(value);
+      setSaveError(undefined);
+    } catch (error) {
+      setWeight((current) =>
+        Number(current) === value ? String(criterion.weight) : current,
+      );
+      setSaveError(authoringErrorMessage(error));
+    }
+  };
+
+  const remove = async () => {
+    try {
+      await onRemove();
+      setSaveError(undefined);
+    } catch (error) {
+      setSaveError(authoringErrorMessage(error));
+    }
+  };
 
   return (
     <div className="mb-[7px] overflow-hidden rounded-[var(--radius)] border border-border bg-panel">
@@ -153,6 +208,25 @@ function CriterionRow({
           id={`${instanceId}-${criterion.id}-body`}
           className="border-t border-border-soft px-[11px] pb-3 pl-[37px] pt-2.5"
         >
+          {canWrite ? (
+            <label className="mb-2.5 block">
+              <span className="sr-only">criterion statement {criterion.id}</span>
+              <textarea
+                value={statement}
+                rows={2}
+                onChange={(event) => setStatement(event.target.value)}
+                onBlur={() => {
+                  if (statement !== criterion.statement) {
+                    void commitStatement(statement);
+                  }
+                }}
+                className={cn(
+                  "w-full resize-y rounded-[5px] border border-border bg-panel px-2 py-1.5",
+                  "text-[12px] leading-relaxed text-text focus:border-accent focus:outline-none",
+                )}
+              />
+            </label>
+          ) : null}
           <dl className="grid grid-cols-[88px_1fr] gap-x-3 gap-y-1.5 text-[12px]">
             <Kv label="kind">{isJudge ? "llm_judge" : "programmatic"}</Kv>
             <Kv label="reward fn">{criterion.fn}</Kv>
@@ -160,7 +234,7 @@ function CriterionRow({
             <Kv label="dimension">{criterion.dimension || "(root)"}</Kv>
             {Object.entries(criterion.config).map(([k, v]) => (
               <Kv key={k} label={k}>
-                {String(v)}
+                {formatJsonValue(v)}
               </Kv>
             ))}
           </dl>
@@ -188,9 +262,17 @@ function CriterionRow({
                   type="number"
                   min={0}
                   step={1}
-                  value={criterion.weight}
+                  value={weight}
                   disabled={!canWrite}
-                  onChange={(e) => onWeight(Number(e.target.value))}
+                  onChange={(event) => setWeight(event.target.value)}
+                  onBlur={() => {
+                    const parsed = Number(weight);
+                    if (weight !== "" && Number.isFinite(parsed) && parsed >= 0) {
+                      if (parsed !== criterion.weight) void commitWeight(parsed);
+                    } else {
+                      setWeight(String(criterion.weight));
+                    }
+                  }}
                   className={cn(
                     "h-6 w-14 rounded-[5px] border border-border bg-panel px-1.5 text-right font-mono text-[11.5px] text-text",
                     "focus:border-accent focus:outline-none disabled:opacity-50",
@@ -209,17 +291,31 @@ function CriterionRow({
             {canWrite ? (
               <button
                 type="button"
-                onClick={onRemove}
+                onClick={() => void remove()}
                 className="rounded-[5px] px-2 py-1 font-mono text-[11px] text-faint hover:bg-err-dim hover:text-err"
               >
                 remove
               </button>
             ) : null}
           </div>
+          {saveError ? (
+            <p role="alert" className="mt-2 text-[11px] text-err">
+              {saveError}
+            </p>
+          ) : null}
         </div>
       ) : null}
     </div>
   );
+}
+
+function formatJsonValue(value: JsonValue): string {
+  if (typeof value === "string") return value;
+  return typeof value === "object" ? JSON.stringify(value) : String(value);
+}
+
+function authoringErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : "Criterion change was not saved.";
 }
 
 function Kv({ label, children }: { label: string; children: React.ReactNode }) {

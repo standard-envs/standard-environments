@@ -1,0 +1,422 @@
+import { z } from "zod";
+
+import type { CriteriaSet, GateCheck, JsonValue, Task } from "@/contracts";
+
+const API_BASE_URL = (
+  process.env.NEXT_PUBLIC_GE_API_URL ?? "http://localhost:8000"
+).replace(/\/$/, "");
+
+const uuid = z.string().uuid();
+const digest = z.string().regex(/^sha256:[0-9a-f]{64}$/);
+const reviewState = z.enum([
+  "draft",
+  "validated",
+  "submitted",
+  "in_review",
+  "changes_requested",
+  "accepted",
+  "rejected",
+]);
+
+const gateWireSchema = z.object({
+  nop_reward: z.number().nullable(),
+  oracle_reward: z.number().nullable(),
+  nop_exceptions: z.number().int().nonnegative().nullable(),
+  oracle_exceptions: z.number().int().nonnegative().nullable(),
+  gate_error: z
+    .enum(["cancelled", "void_trial", "runner_error", "harness_error"])
+    .nullable(),
+  canary_present: z.boolean(),
+  schema_valid: z.boolean(),
+  quality_check_passed: z.boolean(),
+  checked_at: z.string().datetime({ offset: true }).nullable(),
+  passed: z.boolean(),
+  outcome: z.enum([
+    "void",
+    "not_run",
+    "nop_positive",
+    "oracle_below_one",
+    "checks_failed",
+    "passing",
+  ]),
+});
+
+const taskWireSchema = z.object({
+  task_id: uuid,
+  org: z.string().min(1),
+  name: z.string().min(1),
+  version: z.number().int().positive(),
+  digest,
+  state: reviewState,
+  contributor_id: z.string().min(1),
+  title: z.string().min(1),
+  domain: z.string(),
+  task_format_version: z.string().nullable(),
+  profile_version: z.string().nullable(),
+  app_slugs: z.array(z.string().min(1)),
+  created_at: z.string().datetime({ offset: true }),
+  validity_gate: gateWireSchema.nullable().default(null),
+});
+
+const revisionWireSchema = z.object({
+  revision_id: uuid,
+  sequence: z.number().int().positive(),
+  manifest_digest: digest,
+  harbor_digest: digest,
+});
+
+const draftWireSchema = z.object({
+  draft_id: uuid,
+  base_task_id: uuid.nullable(),
+  org: z.string().min(1),
+  name: z.string().min(1),
+  current: revisionWireSchema,
+});
+
+const draftGateWireSchema = revisionWireSchema.extend({
+  draft_id: uuid,
+  validity_gate: gateWireSchema.extend({ revision_id: uuid }).nullable().default(null),
+});
+
+const fileWireSchema = z.object({
+  revision_id: uuid,
+  path: z.string().min(1),
+  content: z.string(),
+});
+
+const jsonValue: z.ZodType<JsonValue> = z.lazy(() =>
+  z.union([
+    z.string(),
+    z.number(),
+    z.boolean(),
+    z.null(),
+    z.array(jsonValue),
+    z.record(z.string(), jsonValue),
+  ]),
+);
+
+const rubricWireSchema = z.object({
+  type: z.enum(["binary", "likert", "numeric"]),
+  judge: z.string(),
+  prompt: z.string(),
+  files: z.array(z.string()),
+  negated: z.boolean(),
+  optional: z.boolean(),
+});
+
+const criteriaWireSchema = z.object({
+  revision_id: uuid,
+  aggregation: z.enum([
+    "weighted_mean",
+    "all_pass",
+    "any_pass",
+    "threshold",
+    "required_pass",
+  ]),
+  criteria: z.array(
+    z.object({
+      id: z.string().min(1),
+      statement: z.string(),
+      kind: z.enum(["programmatic", "judge"]),
+      path: z.string().min(1),
+      dimension: z.string(),
+      function: z.string().min(1),
+      config: z.record(z.string(), jsonValue),
+      weight: z.number().nonnegative(),
+      rubric: rubricWireSchema.nullable(),
+      shared: z.boolean(),
+    }),
+  ),
+});
+
+export interface AuthoringWorkspace {
+  readonly draftId: string;
+  readonly revisionId: string;
+  readonly task: Task;
+  readonly criteria: CriteriaSet;
+}
+
+async function authoringJson(path: string, devUserId: string, init?: RequestInit) {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    method: "GET",
+    ...init,
+    headers: {
+      "X-Dev-User": devUserId,
+      ...init?.headers,
+    },
+  });
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(authoringError(payload, response.status));
+  return payload;
+}
+
+function authoringError(payload: unknown, status: number): string {
+  if (payload && typeof payload === "object" && "detail" in payload) {
+    const detail = payload.detail;
+    if (typeof detail === "string") return detail;
+  }
+  return `Authoring request failed with HTTP ${status}`;
+}
+
+function gateStatus(
+  gate: z.infer<typeof gateWireSchema> | null,
+  passed: boolean,
+): GateCheck["status"] {
+  if (!gate?.checked_at) return "pending";
+  return passed ? "pass" : "fail";
+}
+
+function gateChecks(gate: z.infer<typeof gateWireSchema> | null): GateCheck[] {
+  return [
+    {
+      id: "schema",
+      label: "schema + canary",
+      status: gateStatus(gate, !!gate?.schema_valid && !!gate.canary_present),
+    },
+    {
+      id: "nop",
+      label: "nop 0.0",
+      status: gateStatus(
+        gate,
+        gate?.nop_reward === 0 && (gate.nop_exceptions ?? 0) === 0,
+      ),
+    },
+    {
+      id: "oracle",
+      label: "oracle 1.0",
+      status: gateStatus(
+        gate,
+        gate?.oracle_reward === 1 && (gate.oracle_exceptions ?? 0) === 0,
+      ),
+    },
+    {
+      id: "quality",
+      label: "quality check",
+      status: gateStatus(
+        gate,
+        !!gate?.quality_check_passed && gate.gate_error === null,
+      ),
+    },
+  ];
+}
+
+function mapCriteria(wire: z.infer<typeof criteriaWireSchema>): CriteriaSet {
+  return {
+    aggregation: wire.aggregation,
+    criteria: wire.criteria.map((criterion) => ({
+      id: criterion.id,
+      statement: criterion.statement,
+      kind: criterion.kind,
+      weight: criterion.weight,
+      path: criterion.path,
+      dimension: criterion.dimension,
+      fn: criterion.function,
+      config: criterion.config,
+      ...(criterion.rubric ? { rubric: criterion.rubric } : {}),
+      shared: criterion.shared,
+    })),
+  };
+}
+
+export async function loadAuthoringWorkspace(
+  taskId: string,
+  devUserId: string,
+): Promise<AuthoringWorkspace> {
+  const task = taskWireSchema.parse(
+    await authoringJson(`/tasks/${taskId}`, devUserId),
+  );
+  const draft = draftWireSchema.parse(
+    await authoringJson(`/tasks/${taskId}/drafts`, devUserId, { method: "POST" }),
+  );
+  const [file, criteria, draftGate] = await Promise.all([
+    authoringJson(`/drafts/${draft.draft_id}/files/instruction.md`, devUserId).then(
+      (payload) => fileWireSchema.parse(payload),
+    ),
+    authoringJson(`/drafts/${draft.draft_id}/criteria`, devUserId).then((payload) =>
+      criteriaWireSchema.parse(payload),
+    ),
+    authoringJson(
+      `/drafts/${draft.draft_id}/revisions/${draft.current.revision_id}/gate`,
+      devUserId,
+    ).then((payload) => draftGateWireSchema.parse(payload)),
+  ]);
+  const revisionId = draft.current.revision_id;
+  if (
+    file.revision_id !== revisionId ||
+    criteria.revision_id !== revisionId ||
+    draftGate.revision_id !== revisionId ||
+    (draftGate.validity_gate &&
+      draftGate.validity_gate.revision_id !== revisionId)
+  ) {
+    throw new Error("Authoring workspace changed while it was loading; reload it.");
+  }
+
+  return {
+    draftId: draft.draft_id,
+    revisionId,
+    task: {
+      id: task.task_id,
+      org: task.org,
+      name: task.name,
+      version: String(task.version),
+      digest: draft.current.harbor_digest,
+      title: task.title,
+      instruction: file.content,
+      domain: task.domain,
+      harborVersion: task.task_format_version ?? task.profile_version ?? "unknown",
+      contributorId: task.contributor_id,
+      updatedAt: task.created_at,
+      apps: task.app_slugs.map((slug) => ({ id: slug, name: slug })),
+      gate: gateChecks(draftGate.validity_gate),
+      state: task.state,
+    },
+    criteria: mapCriteria(criteria),
+  };
+}
+
+export async function writeAuthoringInstruction(
+  workspace: AuthoringWorkspace,
+  instruction: string,
+  devUserId: string,
+): Promise<AuthoringWorkspace> {
+  const draft = draftWireSchema.parse(
+    await authoringJson(
+      `/drafts/${workspace.draftId}/files/instruction.md`,
+      devUserId,
+      {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          expected_revision_id: workspace.revisionId,
+          content: instruction,
+        }),
+      },
+    ),
+  );
+  const [criteria, draftGate] = await Promise.all([
+    authoringJson(`/drafts/${workspace.draftId}/criteria`, devUserId).then(
+      (payload) => criteriaWireSchema.parse(payload),
+    ),
+    readRevisionGate(workspace.draftId, draft.current.revision_id, devUserId),
+  ]);
+  if (
+    criteria.revision_id !== draft.current.revision_id ||
+    draftGate.revision_id !== draft.current.revision_id
+  ) {
+    throw new Error("Authoring workspace changed while it was loading; reload it.");
+  }
+  return {
+    ...workspace,
+    revisionId: draft.current.revision_id,
+    task: {
+      ...workspace.task,
+      digest: draft.current.harbor_digest,
+      instruction,
+      gate: gateChecks(draftGate.validity_gate),
+    },
+    criteria: mapCriteria(criteria),
+  };
+}
+
+export interface CriterionChanges {
+  readonly statement?: string;
+  readonly weight?: number;
+}
+
+export async function updateAuthoringCriterion(
+  workspace: AuthoringWorkspace,
+  criterionId: string,
+  changes: CriterionChanges,
+  devUserId: string,
+): Promise<AuthoringWorkspace> {
+  const criteria = criteriaWireSchema.parse(
+    await authoringJson(
+      `/drafts/${workspace.draftId}/criteria/${encodeURIComponent(criterionId)}`,
+      devUserId,
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          expected_revision_id: workspace.revisionId,
+          ...changes,
+        }),
+      },
+    ),
+  );
+  const [file, draftGate] = await Promise.all([
+    authoringJson(
+      `/drafts/${workspace.draftId}/files/instruction.md`,
+      devUserId,
+    ).then((payload) => fileWireSchema.parse(payload)),
+    readRevisionGate(workspace.draftId, criteria.revision_id, devUserId),
+  ]);
+  if (
+    file.revision_id !== criteria.revision_id ||
+    draftGate.revision_id !== criteria.revision_id
+  ) {
+    throw new Error("Authoring workspace changed while it was loading; reload it.");
+  }
+  return {
+    ...workspace,
+    revisionId: criteria.revision_id,
+    task: {
+      ...workspace.task,
+      digest: draftGate.harbor_digest,
+      instruction: file.content,
+      gate: gateChecks(draftGate.validity_gate),
+    },
+    criteria: mapCriteria(criteria),
+  };
+}
+
+export async function removeAuthoringCriterion(
+  workspace: AuthoringWorkspace,
+  criterionId: string,
+  devUserId: string,
+): Promise<AuthoringWorkspace> {
+  const query = new URLSearchParams({
+    expected_revision_id: workspace.revisionId,
+  });
+  const criteria = criteriaWireSchema.parse(
+    await authoringJson(
+      `/drafts/${workspace.draftId}/criteria/${encodeURIComponent(criterionId)}?${query}`,
+      devUserId,
+      { method: "DELETE" },
+    ),
+  );
+  const [file, draftGate] = await Promise.all([
+    authoringJson(
+      `/drafts/${workspace.draftId}/files/instruction.md`,
+      devUserId,
+    ).then((payload) => fileWireSchema.parse(payload)),
+    readRevisionGate(workspace.draftId, criteria.revision_id, devUserId),
+  ]);
+  if (
+    file.revision_id !== criteria.revision_id ||
+    draftGate.revision_id !== criteria.revision_id
+  ) {
+    throw new Error("Authoring workspace changed while it was loading; reload it.");
+  }
+  return {
+    ...workspace,
+    revisionId: criteria.revision_id,
+    task: {
+      ...workspace.task,
+      digest: draftGate.harbor_digest,
+      instruction: file.content,
+      gate: gateChecks(draftGate.validity_gate),
+    },
+    criteria: mapCriteria(criteria),
+  };
+}
+
+function readRevisionGate(
+  draftId: string,
+  revisionId: string,
+  devUserId: string,
+) {
+  return authoringJson(
+    `/drafts/${draftId}/revisions/${revisionId}/gate`,
+    devUserId,
+  ).then((payload) => draftGateWireSchema.parse(payload));
+}

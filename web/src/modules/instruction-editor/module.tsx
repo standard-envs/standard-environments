@@ -23,6 +23,7 @@ export default function InstructionEditor({
 }: Props) {
   const committed = data.task.instruction;
   const [draft, setDraft] = useState(committed);
+  const draftRef = useRef(committed);
   const [state, setState] = useState<SaveState>("clean");
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [seen, setSeen] = useState(committed);
@@ -33,22 +34,39 @@ export default function InstructionEditor({
   // done during render so there is no intermediate paint showing stale text.
   if (committed !== seen) {
     setSeen(committed);
-    if (state === "clean") setDraft(committed);
+    if (state === "clean") {
+      setDraft(committed);
+    }
   }
 
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  useEffect(() => {
+    draftRef.current = draft;
+  }, [draft]);
+
+  const hasUncommittedChanges = draft !== committed && state !== "clean";
+  useEffect(() => {
+    if (!hasUncommittedChanges) return;
+    const preventNavigation = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener("beforeunload", preventNavigation);
+    return () => window.removeEventListener("beforeunload", preventNavigation);
+  }, [hasUncommittedChanges]);
 
   const save = async (value: string) => {
     setState("saving");
     try {
       await actions["task.setInstruction"](value);
-      setState("clean");
+      setState(draftRef.current === value ? "clean" : "dirty");
     } catch {
-      setState("error");
+      setState(draftRef.current === value ? "error" : "dirty");
     }
   };
 
   const onChange = (value: string) => {
+    draftRef.current = value;
     setDraft(value);
     setState("dirty");
     if (timer.current) clearTimeout(timer.current);
@@ -98,7 +116,11 @@ export default function InstructionEditor({
           <div className="mt-2 flex items-center gap-2 rounded-[var(--radius)] border border-warn bg-warn-dim px-2.5 py-1.5 text-[11.5px] text-warn">
             <span>Unsaved changes</span>
             <div className="flex-1" />
-            <Button size="sm" variant="ghost" onClick={() => { setDraft(committed); setState("clean"); }}>
+            <Button size="sm" variant="ghost" onClick={() => {
+              draftRef.current = committed;
+              setDraft(committed);
+              setState("clean");
+            }}>
               Revert
             </Button>
             <Button size="sm" onClick={() => void save(draft)}>
