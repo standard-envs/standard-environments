@@ -40,7 +40,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ge_api.db.tables import JobSubmission, Trial, UserCredential
+from ge_api.db.tables import JobSubmission, Trial, UserCredential, ValidityGateRun
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
@@ -751,6 +751,12 @@ class JobService:
 
         try:
             result = await self._services.runner.collect(handle)
+            resolve_task_by_digest = True
+            if job.kind == GATE_KIND:
+                gate_run = await session.get(ValidityGateRun, job.job_id)
+                resolve_task_by_digest = not (
+                    gate_run is not None and gate_run.draft_revision_id is not None
+                )
             ingested = await ingest_job_result(
                 session,
                 job.job_id,
@@ -761,6 +767,7 @@ class JobService:
                 credential_source=credential_source,
                 scrub=scrub,
                 output_dir=job.output_dir,
+                resolve_task_by_digest=resolve_task_by_digest,
             )
         except FileNotFoundError as exc:
             if current.status is RunStatus.SUCCEEDED:

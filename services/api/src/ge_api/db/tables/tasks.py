@@ -62,6 +62,7 @@ class Task(Base):
     __table_args__ = (
         sa.UniqueConstraint("org", "name", "version"),
         sa.UniqueConstraint("digest"),
+        sa.UniqueConstraint("task_id", "digest", name="uq_tasks_task_id_digest"),
         digest_check("digest"),
         digest_check("archive_digest"),
         sa.CheckConstraint("version >= 1", name="version_positive"),
@@ -519,7 +520,25 @@ class ValidityGateRun(Base):
     """
 
     __tablename__ = "validity_gate_runs"
-    __table_args__ = (digest_check("digest"),)
+    __table_args__ = (
+        digest_check("digest"),
+        sa.CheckConstraint(
+            "num_nonnulls(task_id, draft_revision_id) = 1",
+            name="exactly_one_subject",
+        ),
+        sa.ForeignKeyConstraint(
+            ("task_id", "digest"),
+            ("tasks.task_id", "tasks.digest"),
+            name="fk_validity_gate_runs_task_digest",
+            ondelete="CASCADE",
+        ),
+        sa.ForeignKeyConstraint(
+            ("draft_revision_id", "digest"),
+            ("draft_revisions.revision_id", "draft_revisions.harbor_digest"),
+            name="fk_validity_gate_runs_draft_revision_digest",
+            ondelete="RESTRICT",
+        ),
+    )
 
     #: The queue row this gate run *is*. Primary key, so a job gates at most
     #: one task and the association cannot be duplicated by a retry.
@@ -530,10 +549,14 @@ class ValidityGateRun(Base):
     )
     #: Indexed because "has this task been gated, and by what" is the question
     #: the review queue asks, and it asks it by task.
-    task_id: Mapped[UUID] = mapped_column(
+    task_id: Mapped[UUID | None] = mapped_column(
         sa.Uuid,
-        sa.ForeignKey("tasks.task_id", ondelete="CASCADE"),
-        nullable=False,
+        nullable=True,
+        index=True,
+    )
+    draft_revision_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid,
+        nullable=True,
         index=True,
     )
     digest: Mapped[str] = mapped_column(sa.Text, nullable=False)

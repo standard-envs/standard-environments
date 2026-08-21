@@ -15,6 +15,7 @@ from ge_api.db.base import Base
 from ge_api.db.tables.authoring import (
     DRAFT_REVISION_APPEND_ONLY_TRIGGER,
     DraftRevision,
+    DraftRevisionGateResult,
     TaskDraft,
 )
 from ge_api.db.tables.catalog import (
@@ -116,6 +117,7 @@ __all__ = [
     "CostAttribution",
     "Dataset",
     "DraftRevision",
+    "DraftRevisionGateResult",
     "DiagnosticModelSet",
     "DiagnosticModelSetMember",
     "DiscriminationEvidence",

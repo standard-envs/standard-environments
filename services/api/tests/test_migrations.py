@@ -81,6 +81,261 @@ def test_schema_matches_models(migrated_database: str) -> None:
     command.check(_alembic_config(migrated_database))
 
 
+def test_draft_gate_migration_binds_legacy_history_and_restores_append_only(
+    migrated_database: str,
+) -> None:
+    """A nullable legacy subject is attributed without weakening immutability."""
+    config = _alembic_config(migrated_database)
+    sync_url = migrated_database.replace("+asyncpg", "+psycopg")
+    engine = sa.create_engine(sync_url)
+    user_id = f"legacy-draft-gate-{uuid4()}"
+    task_id, job_id, history_id, history_rung_id = (
+        uuid4(),
+        uuid4(),
+        uuid4(),
+        uuid4(),
+    )
+    digest = "sha256:" + "d" * 64
+
+    try:
+        command.downgrade(config, "108b1c2d3e4f")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "INSERT INTO users (user_id, role) "
+                    "VALUES (:user, 'contributor'::role)"
+                ),
+                {"user": user_id},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO tasks (task_id, org, name, version, digest, "
+                    "archive_digest, state, contributor_id, title, domain) VALUES "
+                    "(:task, 'legacy', 'draft-gate', 1, :digest, :digest, "
+                    "'draft'::review_state, :user, 'legacy draft gate', 'test')"
+                ),
+                {"task": task_id, "digest": digest, "user": user_id},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO job_submissions "
+                    "(job_id, submitted_by, status, harbor_job_config) VALUES "
+                    "(:job, :user, 'succeeded'::run_status, '{}'::jsonb)"
+                ),
+                {"job": job_id, "user": user_id},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO validity_gate_runs (job_id, task_id, digest, rung) "
+                    "VALUES (:job, :task, :digest, 'nop'::gate_rung)"
+                ),
+                {"job": job_id, "task": task_id, "digest": digest},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO gate_history "
+                    "(history_id, digest, task_id, checked_at, outcome, "
+                    "canary_present, schema_valid, quality_check_passed, n_rungs) "
+                    "VALUES (:history, :digest, NULL, now(), "
+                    "'oracle_below_one'::gate_outcome, true, true, true, 1)"
+                ),
+                {"history": history_id, "digest": digest},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO gate_history_rungs "
+                    "(history_rung_id, history_id, rung, job_id, reward, "
+                    "exceptions, n_trials) VALUES "
+                    "(:history_rung, :history, 'nop'::gate_rung, :job, 0.0, 0, 0)"
+                ),
+                {
+                    "history_rung": history_rung_id,
+                    "history": history_id,
+                    "job": job_id,
+                },
+            )
+
+        command.upgrade(config, "head")
+        with engine.connect() as connection:
+            assert (
+                connection.scalar(
+                    sa.text(
+                        "SELECT task_id FROM gate_history WHERE history_id = :history"
+                    ),
+                    {"history": history_id},
+                )
+                == task_id
+            )
+
+        with (
+            pytest.raises(sa.exc.DBAPIError) as caught,
+            engine.begin() as connection,
+        ):
+            connection.execute(
+                sa.text(
+                    "UPDATE gate_history SET checked_at = now() "
+                    "WHERE history_id = :history"
+                ),
+                {"history": history_id},
+            )
+        assert caught.value.orig.sqlstate == "23000"
+    finally:
+        command.upgrade(config, "head")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "ALTER TABLE gate_history_rungs DISABLE TRIGGER "
+                    "trg_gate_history_rungs_append_only"
+                )
+            )
+            connection.execute(
+                sa.text(
+                    "ALTER TABLE gate_history DISABLE TRIGGER "
+                    "trg_gate_history_append_only"
+                )
+            )
+            connection.execute(
+                sa.text(
+                    "DELETE FROM gate_history_rungs "
+                    "WHERE history_rung_id = :history_rung"
+                ),
+                {"history_rung": history_rung_id},
+            )
+            connection.execute(
+                sa.text("DELETE FROM gate_history WHERE history_id = :history"),
+                {"history": history_id},
+            )
+            connection.execute(
+                sa.text(
+                    "ALTER TABLE gate_history ENABLE TRIGGER "
+                    "trg_gate_history_append_only"
+                )
+            )
+            connection.execute(
+                sa.text(
+                    "ALTER TABLE gate_history_rungs ENABLE TRIGGER "
+                    "trg_gate_history_rungs_append_only"
+                )
+            )
+            connection.execute(
+                sa.text("DELETE FROM job_submissions WHERE job_id = :job"),
+                {"job": job_id},
+            )
+            connection.execute(
+                sa.text("DELETE FROM tasks WHERE task_id = :task"),
+                {"task": task_id},
+            )
+            connection.execute(
+                sa.text("DELETE FROM users WHERE user_id = :user"),
+                {"user": user_id},
+            )
+        engine.dispose()
+
+
+def test_draft_gate_migration_refuses_lossy_downgrade(
+    migrated_database: str,
+) -> None:
+    """The task-only parent schema must never erase immutable draft evidence."""
+    config = _alembic_config(migrated_database)
+    sync_url = migrated_database.replace("+asyncpg", "+psycopg")
+    engine = sa.create_engine(sync_url)
+    user_id = f"draft-gate-downgrade-{uuid4()}"
+    draft_id, revision_id = uuid4(), uuid4()
+    digest = "sha256:" + "e" * 64
+
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "INSERT INTO users (user_id, role) "
+                    "VALUES (:user, 'contributor'::role)"
+                ),
+                {"user": user_id},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO task_drafts "
+                    "(draft_id, contributor_id, org, name, current_revision_id) "
+                    "VALUES (:draft, :user, 'migration', 'downgrade', :revision)"
+                ),
+                {"draft": draft_id, "user": user_id, "revision": revision_id},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO draft_revisions "
+                    "(revision_id, draft_id, sequence, manifest_digest, "
+                    "harbor_digest, created_by) VALUES "
+                    "(:revision, :draft, 1, :digest, :digest, :user)"
+                ),
+                {
+                    "revision": revision_id,
+                    "draft": draft_id,
+                    "digest": digest,
+                    "user": user_id,
+                },
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO draft_revision_gate_results (revision_id, digest) "
+                    "VALUES (:revision, :digest)"
+                ),
+                {"revision": revision_id, "digest": digest},
+            )
+
+        with pytest.raises(sa.exc.DBAPIError, match="immutable draft gate evidence"):
+            command.downgrade(config, "108b1c2d3e4f")
+    finally:
+        command.upgrade(config, "head")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "DELETE FROM draft_revision_gate_results "
+                    "WHERE revision_id = :revision"
+                ),
+                {"revision": revision_id},
+            )
+            connection.execute(
+                sa.text(
+                    "ALTER TABLE task_drafts DROP CONSTRAINT "
+                    "fk_task_drafts_current_revision_same_draft"
+                )
+            )
+            connection.execute(
+                sa.text(
+                    "ALTER TABLE draft_revisions DISABLE TRIGGER "
+                    "trg_draft_revisions_append_only"
+                )
+            )
+            connection.execute(
+                sa.text("DELETE FROM draft_revisions WHERE revision_id = :revision"),
+                {"revision": revision_id},
+            )
+            connection.execute(
+                sa.text("DELETE FROM task_drafts WHERE draft_id = :draft"),
+                {"draft": draft_id},
+            )
+            connection.execute(
+                sa.text(
+                    "ALTER TABLE draft_revisions ENABLE TRIGGER "
+                    "trg_draft_revisions_append_only"
+                )
+            )
+            connection.execute(
+                sa.text(
+                    "ALTER TABLE task_drafts ADD CONSTRAINT "
+                    "fk_task_drafts_current_revision_same_draft "
+                    "FOREIGN KEY (draft_id, current_revision_id) "
+                    "REFERENCES draft_revisions(draft_id, revision_id) "
+                    "ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED"
+                )
+            )
+            connection.execute(
+                sa.text("DELETE FROM users WHERE user_id = :user"),
+                {"user": user_id},
+            )
+        engine.dispose()
+
+
 def test_trial_provenance_and_submission_target_backfill(
     migrated_database: str,
 ) -> None:

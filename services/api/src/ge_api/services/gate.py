@@ -65,17 +65,21 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
+    DraftRevision,
+    DraftRevisionGateResult,
     GateHistory,
     GateHistoryRung,
     GateHistoryTrial,
     JobCredential,
     JobSubmission,
     Task,
+    TaskDraft,
     Trial,
     TrialReward,
     ValidityGateResult,
     ValidityGateRun,
 )
+from ge_api.services.bundles import harbor_content_digest, parse_bundle
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
@@ -92,6 +96,7 @@ from ge_core.models.credential import CredentialRole
 from ge_core.models.task import RUNG_TARGETS as _RUNG_TARGETS
 from ge_core.models.task import GateError, GateRung
 from ge_core.models.trial import RewardStatus
+from ge_core.ports.identity import Principal
 from ge_core.ports.meter import CostMeter, SpendRefused, enforce_ceiling
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
@@ -252,9 +257,83 @@ class GateEnqueueResult:
     created: bool
 
 
+@dataclass(frozen=True, slots=True)
+class _GateSubject:
+    """One immutable bundle identity accepted by the shared gate machinery."""
+
+    task_id: UUID | None
+    draft_revision_id: UUID | None
+    digest: str
+    archive_digest: str
+    org: str
+    name: str
+
+
+def _run_matches_subject(run: ValidityGateRun, subject: _GateSubject) -> bool:
+    return (
+        run.task_id == subject.task_id
+        and run.draft_revision_id == subject.draft_revision_id
+        and run.digest == subject.digest
+    )
+
+
+async def enqueue_draft_gate_run_idempotent(
+    session: AsyncSession,
+    draft_id: UUID,
+    *,
+    expected_revision_id: UUID,
+    principal: Principal,
+    **kwargs: Any,
+) -> GateEnqueueResult:
+    """Queue a gate against the exact current revision the caller observed."""
+    draft = await session.scalar(
+        sa.select(TaskDraft)
+        .where(
+            TaskDraft.draft_id == draft_id,
+            sa.or_(
+                TaskDraft.contributor_id == principal.user_id,
+                sa.true() if principal.is_admin else sa.false(),
+            ),
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if draft is None:
+        from ge_api.services.authoring import AuthoringNotFound
+
+        raise AuthoringNotFound(f"no draft {draft_id}")
+    if draft.current_revision_id != expected_revision_id:
+        from ge_api.services.authoring import AuthoringConflict
+
+        raise AuthoringConflict(
+            "draft changed since it was read; reload before gating",
+            current_revision_id=draft.current_revision_id,
+        )
+    revision = await session.get(DraftRevision, expected_revision_id)
+    if revision is None or revision.draft_id != draft.draft_id:
+        raise GateRunRefused(f"draft {draft_id} has no valid current revision")
+    requested_submitter = kwargs.pop("submitted_by", None)
+    if requested_submitter not in (None, principal.user_id):
+        raise GateRunRefused("draft gate submitter must match authorized principal")
+    subject = _GateSubject(
+        task_id=None,
+        draft_revision_id=revision.revision_id,
+        digest=revision.harbor_digest,
+        archive_digest=revision.manifest_digest,
+        org=draft.org,
+        name=draft.name,
+    )
+    return await enqueue_gate_run_idempotent(
+        session,
+        subject,
+        submitted_by=principal.user_id,
+        **kwargs,
+    )
+
+
 async def enqueue_gate_run_idempotent(
     session: AsyncSession,
-    task: Task,
+    task: Task | _GateSubject,
     *,
     meter: CostMeter,
     bundle_root: Path,
@@ -316,17 +395,25 @@ async def enqueue_gate_run_idempotent(
     credential has unknown attribution; it must not be described as platform
     spend unless a real platform provider supplied it.
     """
-    locked_task = (
-        await session.execute(
-            sa.select(Task).where(Task.task_id == task.task_id).with_for_update()
+    if isinstance(task, Task):
+        locked_task = (
+            await session.execute(
+                sa.select(Task).where(Task.task_id == task.task_id).with_for_update()
+            )
+        ).scalar_one_or_none()
+        if locked_task is None:
+            raise GateRunRefused("task no longer exists")
+        task = _GateSubject(
+            task_id=locked_task.task_id,
+            draft_revision_id=None,
+            digest=locked_task.digest,
+            archive_digest=locked_task.archive_digest or "",
+            org=locked_task.org,
+            name=locked_task.name,
         )
-    ).scalar_one_or_none()
-    if locked_task is None:
-        raise GateRunRefused("task no longer exists")
-    task = locked_task
     if not task.archive_digest:
         raise GateRunRefused(
-            f"task {task.task_id} has no archive_digest; there is no bundle to gate"
+            "gate subject has no storage digest; there is no bundle to gate"
         )
 
     predecessor_replay: tuple[JobSubmission, ValidityGateRun] | None = None
@@ -336,7 +423,7 @@ async def enqueue_gate_run_idempotent(
         predecessor_run = await session.get(ValidityGateRun, predecessor_job_id)
         if (
             predecessor_run is None
-            or predecessor_run.task_id != task.task_id
+            or not _run_matches_subject(predecessor_run, task)
             or predecessor_run.rung is not GateRung.NOP
         ):
             raise GateRunRefused(
@@ -359,7 +446,10 @@ async def enqueue_gate_run_idempotent(
         sa.select(JobSubmission, ValidityGateRun)
         .join(ValidityGateRun, ValidityGateRun.job_id == JobSubmission.job_id)
         .where(
-            ValidityGateRun.task_id == task.task_id,
+            ValidityGateRun.task_id.is_not_distinct_from(task.task_id),
+            ValidityGateRun.draft_revision_id.is_not_distinct_from(
+                task.draft_revision_id
+            ),
             JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
         )
         .order_by(JobSubmission.submitted_at.desc())
@@ -455,6 +545,7 @@ async def enqueue_gate_run_idempotent(
         ValidityGateRun(
             job_id=job.job_id,
             task_id=task.task_id,
+            draft_revision_id=task.draft_revision_id,
             digest=task.digest,
             rung=rung,
             oracle_authorized=oracle_authorized,
@@ -462,7 +553,12 @@ async def enqueue_gate_run_idempotent(
         )
     )
     await session.flush()
-    logger.info("queued %s rung %s for task %s", rung.value, job.job_id, task.task_id)
+    logger.info(
+        "queued %s rung %s for gate subject %s",
+        rung.value,
+        job.job_id,
+        task.task_id or task.draft_revision_id,
+    )
     return GateEnqueueResult(job=job, created=True)
 
 
@@ -485,13 +581,38 @@ async def prepare_gate_run(
     """
     run = await session.get(ValidityGateRun, job.job_id)
     if run is None:
-        raise GateRunRefused(f"job {job.job_id} is a gate run with no task recorded")
-    task = await session.get(Task, run.task_id)
-    if task is None or not task.archive_digest:
-        raise GateRunRefused(f"gate run {job.job_id} names a task with no bundle")
+        raise GateRunRefused(f"job {job.job_id} has no gate subject recorded")
+    draft: TaskDraft | None = None
+    if run.task_id is not None:
+        task = await session.get(Task, run.task_id)
+        if task is None or not task.archive_digest:
+            raise GateRunRefused(f"gate run {job.job_id} names a task with no bundle")
+        storage_digest = task.archive_digest
+    else:
+        revision = await session.get(DraftRevision, run.draft_revision_id)
+        if revision is None:
+            raise GateRunRefused(
+                f"gate run {job.job_id} names a missing draft revision"
+            )
+        draft = await session.get(TaskDraft, revision.draft_id)
+        if draft is None:
+            raise GateRunRefused(
+                f"gate run {job.job_id} names a draft revision with no draft"
+            )
+        storage_digest = revision.manifest_digest
 
     root = Path(job.harbor_job_config["tasks"][0]["path"]).parent
-    return await materialise_bundle(storage, task.archive_digest, root)
+    materialised = await materialise_bundle(storage, storage_digest, root)
+    if draft is not None:
+        actual = harbor_content_digest(materialised)
+        if actual != run.digest:
+            raise GateRunRefused(
+                f"draft gate materialised digest {actual}, expected {run.digest}"
+            )
+        metadata = parse_bundle(materialised)
+        if (metadata.org, metadata.name) != (draft.org, draft.name):
+            raise GateRunRefused("draft gate materialised task identity changed")
+    return materialised
 
 
 @dataclass(slots=True)
@@ -511,6 +632,70 @@ class RungResult:
     trial_id: UUID | None = None
 
 
+GateProjection = ValidityGateResult | DraftRevisionGateResult
+
+
+async def _locked_run_subject(
+    session: AsyncSession, run: ValidityGateRun
+) -> _GateSubject:
+    if run.task_id is not None:
+        task = await session.scalar(
+            sa.select(Task)
+            .where(Task.task_id == run.task_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if task is None or not task.archive_digest:
+            raise GateRunRefused(f"gate run {run.job_id} names a task with no bundle")
+        subject = _GateSubject(
+            task_id=task.task_id,
+            draft_revision_id=None,
+            digest=task.digest,
+            archive_digest=task.archive_digest,
+            org=task.org,
+            name=task.name,
+        )
+    else:
+        revision = await session.scalar(
+            sa.select(DraftRevision)
+            .where(DraftRevision.revision_id == run.draft_revision_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if revision is None:
+            raise GateRunRefused(
+                f"gate run {run.job_id} names a missing draft revision"
+            )
+        draft = await session.get(TaskDraft, revision.draft_id)
+        if draft is None:
+            raise GateRunRefused(
+                f"gate run {run.job_id} names a draft revision with no draft"
+            )
+        subject = _GateSubject(
+            task_id=None,
+            draft_revision_id=revision.revision_id,
+            digest=revision.harbor_digest,
+            archive_digest=revision.manifest_digest,
+            org=draft.org,
+            name=draft.name,
+        )
+    if subject.digest != run.digest:
+        raise GateRunRefused(
+            f"gate run {run.job_id} was aimed at digest {run.digest}, "
+            f"but its subject now reads {subject.digest}"
+        )
+    return subject
+
+
+async def _gate_projection(
+    session: AsyncSession, subject: _GateSubject
+) -> GateProjection | None:
+    if subject.task_id is not None:
+        return await session.get(ValidityGateResult, subject.task_id)
+    assert subject.draft_revision_id is not None
+    return await session.get(DraftRevisionGateResult, subject.draft_revision_id)
+
+
 async def record_gate_result(
     session: AsyncSession,
     job_id: UUID,
@@ -518,7 +703,7 @@ async def record_gate_result(
     run_status: RunStatus,
     run_error: str | None = None,
     meter: CostMeter | None = None,
-) -> ValidityGateResult | None:
+) -> GateProjection | None:
     """Write what one finished rung proved, and climb the ladder if it earned it.
 
     Reads the trials the job already ingested rather than re-parsing Harbor's
@@ -557,26 +742,11 @@ async def record_gate_result(
         return None
 
     job = await session.get(JobSubmission, job_id)
-    task = await session.scalar(
-        sa.select(Task).where(Task.task_id == run.task_id).with_for_update()
-    )
-    if task is None:
-        raise GateRunRefused(
-            f"gate run {job_id} names task {run.task_id}, which is gone"
-        )
-    if task.digest != run.digest:
-        # Cannot happen through `ingest_bundle` -- editing a task writes a new
-        # row with a new id -- and asserted anyway, because the cost of being
-        # wrong here is a review queue that trusts a gate run against different
-        # bytes.
-        raise GateRunRefused(
-            f"gate run {job_id} was aimed at digest {run.digest}, "
-            f"but task {task.task_id} now reads {task.digest}"
-        )
+    subject = await _locked_run_subject(session, run)
 
     await session.refresh(run, attribute_names=["result_recorded_at"])
     if run.result_recorded_at is not None:
-        return await session.get(ValidityGateResult, run.task_id)
+        return await _gate_projection(session, subject)
 
     # A terminal job is at-least-once work. Once its exact rung identity is in
     # immutable history, a delayed replay must not rewrite the mutable current
@@ -586,14 +756,15 @@ async def record_gate_result(
         .join(GateHistory, GateHistory.history_id == GateHistoryRung.history_id)
         .where(
             GateHistoryRung.job_id == job_id,
-            GateHistory.task_id == run.task_id,
+            GateHistory.task_id.is_not_distinct_from(run.task_id),
+            GateHistory.draft_revision_id.is_not_distinct_from(run.draft_revision_id),
             GateHistory.digest == run.digest,
         )
     )
     if recorded_history_id is not None:
         run.result_recorded_at = datetime.now(UTC)
         await session.flush()
-        return await session.get(ValidityGateResult, run.task_id)
+        return await _gate_projection(session, subject)
 
     # A pre-ladder row (`rung` NULL) carried both agents in one job. Read it the
     # way it was written rather than guessing a rung for it.
@@ -619,7 +790,7 @@ async def record_gate_result(
 
     if chain and meter is not None and job is not None:
         try:
-            oracle = await _enqueue_oracle_rung(session, run, task, job, meter=meter)
+            oracle = await _enqueue_oracle_rung(session, run, subject, job, meter=meter)
             terminal_statuses = (
                 RunStatus.SUCCEEDED,
                 RunStatus.FAILED,
@@ -633,7 +804,7 @@ async def record_gate_result(
                 # rung. Replaying nop terminal bookkeeping is a task-level
                 # no-op too: clearing oracle fields here would regress a final
                 # verdict back to an in-progress ladder.
-                completed_gate = await session.get(ValidityGateResult, task.task_id)
+                completed_gate = await _gate_projection(session, subject)
                 if completed_gate is None:
                     raise GateRunRefused(
                         "completed oracle rung has no recorded gate result"
@@ -683,11 +854,25 @@ async def record_gate_result(
     # at-least-once queue. NULL while the ladder is still climbing.
     values["checked_at"] = None if chain or resumable else finished_at
 
+    projection_type = (
+        ValidityGateResult if subject.task_id is not None else DraftRevisionGateResult
+    )
+    projection_id: dict[str, UUID]
+    if subject.task_id is not None:
+        projection_id = {"task_id": subject.task_id}
+    else:
+        assert subject.draft_revision_id is not None
+        projection_id = {"revision_id": subject.draft_revision_id}
+    conflict_column = (
+        ValidityGateResult.task_id
+        if subject.task_id is not None
+        else DraftRevisionGateResult.revision_id
+    )
     await session.execute(
-        pg_insert(ValidityGateResult)
+        pg_insert(projection_type)
         .values(
-            task_id=task.task_id,
-            digest=task.digest,
+            **projection_id,
+            digest=subject.digest,
             canary_present=False,
             schema_valid=False,
             **values,
@@ -697,11 +882,11 @@ async def record_gate_result(
         # row existed. Either way `task_id` is the primary key, which is what
         # makes "re-gating an unchanged digest updates the existing row" a
         # property of the schema rather than of this function.
-        .on_conflict_do_update(index_elements=[ValidityGateResult.task_id], set_=values)
+        .on_conflict_do_update(index_elements=[conflict_column], set_=values)
     )
     await session.flush()
 
-    gate = await session.get(ValidityGateResult, task.task_id)
+    gate = await _gate_projection(session, subject)
     if gate is not None:
         await session.refresh(gate)
         history_id = await _record_passing_gate_history(session, gate, run, rungs)
@@ -712,7 +897,7 @@ async def record_gate_result(
             "gate %s rung %s wrote task %s: nop=%s oracle=%s outcome=%s%s",
             run.rung.value if run.rung else "both",
             job_id,
-            task.task_id,
+            subject.task_id or subject.draft_revision_id,
             gate.nop_reward,
             gate.oracle_reward,
             gate.outcome.value,
@@ -745,7 +930,7 @@ def _should_climb(
 async def _enqueue_oracle_rung(
     session: AsyncSession,
     run: ValidityGateRun,
-    task: Task,
+    task: _GateSubject,
     nop_job: JobSubmission,
     *,
     meter: CostMeter,
@@ -824,7 +1009,7 @@ async def _read_rungs(
 
 async def _record_passing_gate_history(
     session: AsyncSession,
-    gate: ValidityGateResult,
+    gate: GateProjection,
     run: ValidityGateRun,
     current_rungs: dict[str, RungResult],
 ) -> UUID | None:
@@ -851,6 +1036,7 @@ async def _record_passing_gate_history(
         nop_run is None
         or nop_run.rung is not GateRung.NOP
         or nop_run.task_id != run.task_id
+        or nop_run.draft_revision_id != run.draft_revision_id
         or nop_run.digest != run.digest
     ):
         raise GateRunRefused(
@@ -878,6 +1064,7 @@ async def _record_passing_gate_history(
         history_id=uuid4(),
         digest=run.digest,
         task_id=run.task_id,
+        draft_revision_id=run.draft_revision_id,
         checked_at=gate.checked_at,
         outcome=gate.outcome,
         canary_present=gate.canary_present,

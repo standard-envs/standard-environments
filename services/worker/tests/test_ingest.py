@@ -611,6 +611,19 @@ async def test_trials_resolve_to_the_task_they_ran(
     assert trial.task_id == indexed_task.task_id
 
 
+async def test_trial_ingest_can_preserve_a_digest_without_resolving_a_task(
+    session, users, indexed_task
+) -> None:
+    """A draft gate may share bytes with a Task without becoming that Task."""
+    payload = trial_result(_lock_task_digest=indexed_task.digest)
+
+    await ingest_trial_result(session, payload, resolve_task_by_digest=False)
+
+    trial = await session.get(Trial, payload["id"])
+    assert trial.task_digest == indexed_task.digest
+    assert trial.task_id is None
+
+
 async def test_an_unknown_digest_still_records_the_trial(session, users) -> None:
     """A local task we never indexed is a legitimate case.
 
