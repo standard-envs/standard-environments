@@ -554,9 +554,12 @@ async def create_or_resume_new_draft(
 
 
 async def get_draft(
-    session: AsyncSession, principal: Principal, draft_id: UUID
+    session: AsyncSession,
+    principal: Principal,
+    draft_id: UUID,
+    for_update: bool = False,
 ) -> AuthoringDraft:
-    draft = await _draft_row(session, principal, draft_id)
+    draft = await _draft_row(session, principal, draft_id, for_update=for_update)
     return _snapshot(draft, await _current_revision(session, draft))
 
 
@@ -831,6 +834,50 @@ async def write_draft_file(
     )
     revision = await _append_manifest_revision(
         session, storage, principal, draft, current, updated
+    )
+    return _snapshot(draft, revision)
+
+
+async def delete_draft_file(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    draft_id: UUID,
+    raw_path: str,
+    *,
+    expected_revision: UUID,
+) -> AuthoringDraft:
+    storage = _require_layered_storage(storage)
+    path = _editable_path(raw_path)
+    if path in {"instruction.md", "task.toml"}:
+        raise AuthoringValidationError(f"draft file {path} is required")
+    draft, current = await _locked_revision(
+        session, principal, draft_id, expected_revision
+    )
+    await _require_editable_revision(session, current.revision_id)
+    entries = await _manifest_entries(storage, current)
+    await _reject_ignored(storage, entries, path)
+    existing = next(
+        (entry for entry in entries if entry.path == path and not entry.directory),
+        None,
+    )
+    if existing is None:
+        raise AuthoringNotFound(f"draft has no file {path}")
+    updated = [entry for entry in entries if entry.path != path]
+    for parent in PurePosixPath(path).parents:
+        relative = parent.as_posix()
+        if relative in {".", "tests", "solution"}:
+            break
+        prefix = f"{relative}/"
+        if not any(entry.path.startswith(prefix) for entry in updated):
+            updated = [entry for entry in updated if entry.path != relative]
+    revision = await _append_manifest_revision(
+        session,
+        storage,
+        principal,
+        draft,
+        current,
+        updated,
     )
     return _snapshot(draft, revision)
 

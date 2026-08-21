@@ -53,6 +53,7 @@ from ge_api.services.authoring import (
     revert_draft,
     write_draft_file,
 )
+from ge_api.services.authoring_criteria import remove_draft_criterion
 from ge_api.services.bundles import (
     TaskIdentityInAuthoring,
     harbor_content_digest,
@@ -891,6 +892,21 @@ async def test_submitted_draft_is_sealed_until_changes_are_resubmitted(
     draft = await create_or_resume_new_draft(
         session, bundle_storage, OWNER, org="runtime", name="sealed-revision"
     )
+    draft = await write_draft_file(
+        session,
+        bundle_storage,
+        OWNER,
+        draft.draft_id,
+        "tests/quality/rubric.toml",
+        """[judge]
+judge = "claude-code"
+
+[[criterion]]
+id = "sealed-judge"
+description = "This rubric is pinned by submission."
+""",
+        expected_revision=draft.current_revision_id,
+    )
     await _mark_static_checks_passing(session, draft)
     await _drive_ladder(session, bundle_storage, draft, tmp_path / "sealed-bundles")
     credential = await _quality_credential(session)
@@ -931,6 +947,15 @@ async def test_submitted_draft_is_sealed_until_changes_are_resubmitted(
                 OWNER,
                 draft.draft_id,
                 draft.current_revision_id,
+                expected_revision=draft.current_revision_id,
+            )
+        with pytest.raises(AuthoringConflict, match="sealed"):
+            await remove_draft_criterion(
+                session,
+                bundle_storage,
+                OWNER,
+                draft.draft_id,
+                "sealed-judge",
                 expected_revision=draft.current_revision_id,
             )
 

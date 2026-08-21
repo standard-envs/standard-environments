@@ -1,0 +1,742 @@
+from __future__ import annotations
+
+import ast
+import json
+import math
+import re
+import tomllib
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import PurePosixPath
+from typing import Literal, cast
+from uuid import UUID
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.services.authoring import (
+    AuthoringValidationError,
+    delete_draft_file,
+    get_draft,
+    list_draft_tree,
+    read_draft_file,
+    write_draft_file,
+)
+from ge_api.services.rewardkit_calls import JsonValue, project_call, project_literal
+from ge_core.ports.identity import Principal
+from ge_core.ports.storage import ObjectStorage
+
+type Aggregation = Literal[
+    "weighted_mean", "all_pass", "any_pass", "threshold", "required_pass"
+]
+_AGGREGATIONS = ("weighted_mean", "all_pass", "any_pass", "threshold", "required_pass")
+
+
+@dataclass(frozen=True, slots=True)
+class JudgeRubricProjection:
+    type: Literal["binary", "likert", "numeric"]
+    judge: str
+    prompt: str
+    files: tuple[str, ...] = ()
+    negated: bool = False
+    optional: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class CriterionProjection:
+    id: str
+    statement: str
+    kind: Literal["programmatic", "judge"]
+    path: str
+    dimension: str
+    function: str
+    config: dict[str, JsonValue]
+    weight: float
+    rubric: JudgeRubricProjection | None = None
+    shared: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class DraftCriteriaProjection:
+    revision_id: UUID
+    aggregation: Aggregation
+    criteria: tuple[CriterionProjection, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _ProgrammaticRecord:
+    projection: CriterionProjection
+    expression: ast.stmt
+    call: ast.Call | None
+
+
+@dataclass(frozen=True, slots=True)
+class _CustomFactory:
+    name: str
+    description: str | None
+    shared: bool
+    parameters: tuple[str, ...]
+    defaults: dict[str, JsonValue]
+
+
+def _decorator(
+    node: ast.expr, aliases: set[str], direct_names: set[str]
+) -> tuple[str | None, bool] | None:
+    call = node if isinstance(node, ast.Call) else None
+    target = call.func if call is not None else node
+    recognized = (
+        isinstance(target, ast.Attribute)
+        and isinstance(target.value, ast.Name)
+        and target.value.id in aliases
+        and target.attr == "criterion"
+    ) or (isinstance(target, ast.Name) and target.id in direct_names)
+    if not recognized:
+        return None
+    if call is None:
+        return None, False
+    if call.args or any(
+        keyword.arg not in {"description", "shared"} for keyword in call.keywords
+    ):
+        raise ValueError("custom criterion decorator is invalid")
+    values = {keyword.arg: project_literal(keyword.value) for keyword in call.keywords}
+    description = values.get("description")
+    shared = values.get("shared", False)
+    if description is not None and not isinstance(description, str):
+        raise ValueError("custom criterion decorator is invalid")
+    if not isinstance(shared, bool):
+        raise ValueError("custom criterion decorator is invalid")
+    return description, shared
+
+
+def _custom_factories(
+    tree: ast.Module, aliases: set[str], direct_names: set[str]
+) -> dict[str, _CustomFactory]:
+    factories: dict[str, _CustomFactory] = {}
+    for statement in tree.body:
+        if not isinstance(statement, ast.FunctionDef):
+            continue
+        matches = [
+            parsed
+            for decorator in statement.decorator_list
+            if (parsed := _decorator(decorator, aliases, direct_names)) is not None
+        ]
+        if not matches:
+            continue
+        if len(matches) != 1:
+            raise ValueError("custom criterion decorator is invalid")
+        if (
+            statement.args.posonlyargs
+            or statement.args.vararg is not None
+            or statement.args.kwonlyargs
+            or statement.args.kwarg is not None
+            or not statement.args.args
+            or statement.args.args[0].arg != "workspace"
+        ):
+            raise ValueError("custom criterion signature is unsupported")
+        parameters = tuple(argument.arg for argument in statement.args.args[1:])
+        defaults: dict[str, JsonValue] = {}
+        if statement.args.defaults:
+            default_names = parameters[-len(statement.args.defaults) :]
+            defaults = {
+                name: project_literal(value)
+                for name, value in zip(
+                    default_names, statement.args.defaults, strict=True
+                )
+            }
+        description, shared = matches[0]
+        factories[statement.name] = _CustomFactory(
+            statement.name, description, shared, parameters, defaults
+        )
+    return factories
+
+
+def _project_custom_call(
+    call: ast.Call, factory: _CustomFactory, path: str, dimension: str
+) -> CriterionProjection:
+    if any(isinstance(argument, ast.Starred) for argument in call.args) or any(
+        keyword.arg is None for keyword in call.keywords
+    ):
+        raise ValueError("custom criterion call is invalid")
+    if len(call.args) > len(factory.parameters):
+        raise ValueError("custom criterion call is invalid")
+    values = dict(factory.defaults)
+    supplied: set[str] = set()
+    for name, node in zip(factory.parameters, call.args, strict=False):
+        values[name] = project_literal(node)
+        supplied.add(name)
+    metadata: dict[str, JsonValue] = {}
+    for keyword in call.keywords:
+        assert keyword.arg is not None
+        if keyword.arg in {"name", "weight", "isolated"}:
+            metadata[keyword.arg] = project_literal(keyword.value)
+        elif keyword.arg in factory.parameters and keyword.arg not in supplied:
+            values[keyword.arg] = project_literal(keyword.value)
+            supplied.add(keyword.arg)
+        else:
+            raise ValueError("custom criterion call is invalid")
+    if any(name not in values for name in factory.parameters):
+        raise ValueError("custom criterion call is invalid")
+    criterion_name = metadata.get("name")
+    weight = metadata.get("weight", 1.0)
+    isolated = metadata.get("isolated")
+    if (
+        (
+            criterion_name is not None
+            and (not isinstance(criterion_name, str) or not criterion_name)
+        )
+        or isinstance(weight, bool)
+        or not isinstance(weight, (int, float))
+        or not math.isfinite(float(weight))
+        or not 0 <= float(weight) <= 10_000
+        or (isolated is not None and not isinstance(isolated, bool))
+    ):
+        raise ValueError("custom criterion call is invalid")
+    first = values.get(factory.parameters[0], "") if factory.parameters else ""
+    statement = factory.description or factory.name
+    try:
+        statement = statement.format(**values)
+    except (IndexError, KeyError, ValueError):
+        raise ValueError("custom criterion description is invalid") from None
+    config = dict(values)
+    if isolated is not None:
+        config["isolated"] = isolated
+    return CriterionProjection(
+        criterion_name
+        or (f"{factory.name}:{str(first)[:50]}" if values else factory.name),
+        statement,
+        "programmatic",
+        path,
+        dimension,
+        f"custom.{factory.name}",
+        config,
+        float(weight),
+        shared=factory.shared,
+    )
+
+
+def _programmatic_records(source: str, path: str) -> tuple[_ProgrammaticRecord, ...]:
+    tree = ast.parse(source, filename=path)
+    aliases: set[str] = set()
+    direct_decorators: set[str] = set()
+    for statement in tree.body:
+        if isinstance(statement, ast.Import):
+            for alias in statement.names:
+                if alias.name.startswith("rewardkit"):
+                    if alias.name not in {"rewardkit", "rewardkit.criteria"}:
+                        raise ValueError("RewardKit import form is unsupported")
+                    aliases.add(alias.asname or "rewardkit")
+        elif isinstance(statement, ast.ImportFrom) and (
+            statement.module or ""
+        ).startswith("rewardkit"):
+            if statement.module != "rewardkit":
+                raise ValueError("RewardKit import form is unsupported")
+            for alias in statement.names:
+                if alias.name == "criteria":
+                    aliases.add(alias.asname or alias.name)
+                elif alias.name == "criterion":
+                    direct_decorators.add(alias.asname or alias.name)
+                else:
+                    raise ValueError("RewardKit import form is unsupported")
+    factories = _custom_factories(tree, aliases, direct_decorators)
+    dimension = path.removeprefix("tests/").rsplit("/", 1)[0]
+    if dimension == path.removeprefix("tests/"):
+        dimension = "reward"
+    top_level_calls = {
+        id(statement.value)
+        for statement in tree.body
+        if isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call)
+    }
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or id(node) in top_level_calls:
+            continue
+        function = node.func
+        rewardkit_call = (
+            isinstance(function, ast.Attribute)
+            and isinstance(function.value, ast.Name)
+            and function.value.id in aliases
+            and function.attr != "criterion"
+        )
+        custom_call = isinstance(function, ast.Name) and function.id in factories
+        if rewardkit_call or custom_call:
+            raise ValueError(
+                "criteria must be registered by top-level call expressions"
+            )
+    records: list[_ProgrammaticRecord] = []
+    for statement in tree.body:
+        if isinstance(statement, ast.FunctionDef) and statement.name in factories:
+            factory = factories[statement.name]
+            if not factory.parameters and not factory.shared:
+                projection = _project_custom_call(
+                    ast.Call(
+                        func=ast.Name(id=factory.name),
+                        args=[],
+                        keywords=[],
+                    ),
+                    factory,
+                    path,
+                    dimension,
+                )
+                records.append(_ProgrammaticRecord(projection, statement, None))
+            continue
+        if not isinstance(statement, ast.Expr) or not isinstance(
+            statement.value, ast.Call
+        ):
+            continue
+        call = statement.value
+        if (
+            isinstance(call.func, ast.Attribute)
+            and isinstance(call.func.value, ast.Name)
+            and call.func.value.id in aliases
+        ):
+            projected = project_call(call, call.func.attr)
+            first_value = next(
+                iter(projected.arguments.values()), projected.criterion_id
+            )
+            projection = CriterionProjection(
+                id=projected.criterion_id,
+                statement=f"rk.{projected.function} ({first_value})",
+                kind="programmatic",
+                path=path,
+                dimension=dimension,
+                function=f"rk.{projected.function}",
+                config=projected.arguments,
+                weight=projected.weight,
+            )
+        elif isinstance(call.func, ast.Name) and call.func.id in factories:
+            projection = _project_custom_call(
+                call, factories[call.func.id], path, dimension
+            )
+        else:
+            continue
+        records.append(_ProgrammaticRecord(projection, statement, call))
+    return tuple(records)
+
+
+def _judge_criteria(source: str, path: str) -> tuple[CriterionProjection, ...]:
+    raw = tomllib.loads(source)
+    judge_table = raw.get("judge")
+    criterion_tables = raw.get("criterion")
+    if judge_table is None and criterion_tables is None:
+        return ()
+    if not isinstance(judge_table, Mapping) or not isinstance(criterion_tables, list):
+        raise ValueError("judge rubric is invalid")
+    judge = judge_table.get("judge", "anthropic/claude-sonnet-4-6")
+    model = judge_table.get("model", judge)
+    mode = judge_table.get("mode", "batched")
+    if not all(isinstance(value, str) for value in (judge, model, mode)):
+        raise ValueError("judge rubric is invalid")
+    if mode not in {"batched", "individual"}:
+        raise ValueError("judge rubric is invalid")
+    scoring = raw.get("scoring", {})
+    if not isinstance(scoring, Mapping):
+        raise ValueError("judge rubric is invalid")
+    aggregation = scoring.get("aggregation", "weighted_mean")
+    if aggregation not in _AGGREGATIONS:
+        raise ValueError("judge rubric is invalid")
+    dimension = path.removeprefix("tests/").split("/", 1)[0]
+    projected: list[CriterionProjection] = []
+    for item in criterion_tables:
+        if not isinstance(item, Mapping):
+            raise ValueError("judge rubric is invalid")
+        criterion_id = item.get("id") or item.get("name")
+        description = item.get("description", "")
+        output_type = item.get("type", "binary")
+        weight = item.get("weight", 1.0)
+        files = item.get("files", [])
+        if (
+            not isinstance(criterion_id, str)
+            or not criterion_id
+            or not isinstance(description, str)
+            or output_type not in {"binary", "likert", "numeric"}
+            or isinstance(weight, bool)
+            or not isinstance(weight, (int, float))
+            or not math.isfinite(float(weight))
+            or not 0 <= float(weight) <= 10_000
+            or not isinstance(files, list)
+            or any(not isinstance(file, str) or not file for file in files)
+        ):
+            raise ValueError("judge rubric is invalid")
+        negated = item.get("negate", False)
+        optional = item.get("optional", False)
+        if not isinstance(negated, bool) or not isinstance(optional, bool):
+            raise ValueError("judge rubric is invalid")
+        projected.append(
+            CriterionProjection(
+                id=criterion_id,
+                statement=description,
+                kind="judge",
+                path=path,
+                dimension=dimension,
+                function="rk.llm_judge",
+                config={
+                    "aggregation": str(aggregation),
+                    "mode": mode,
+                    "model": model,
+                },
+                weight=float(weight),
+                rubric=JudgeRubricProjection(
+                    type=output_type,
+                    judge=judge,
+                    prompt=description,
+                    files=tuple(files),
+                    negated=negated,
+                    optional=optional,
+                ),
+            )
+        )
+    if (
+        aggregation == "required_pass"
+        and projected
+        and all(item.rubric is not None and item.rubric.optional for item in projected)
+    ):
+        raise ValueError("judge rubric is invalid")
+    if (
+        judge not in {"claude-code", "codex"}
+        and mode == "batched"
+        and any(item.rubric is not None and item.rubric.files for item in projected)
+    ):
+        raise ValueError("judge rubric is invalid")
+    return tuple(projected)
+
+
+def _overall_aggregation(sources: Mapping[str, str]) -> Aggregation:
+    source = sources.get("tests/reward.toml")
+    if source is None:
+        return "weighted_mean"
+    raw = tomllib.loads(source)
+    rewards = raw.get("reward")
+    if rewards is None:
+        scoring = raw.get("scoring", {})
+        if not isinstance(scoring, Mapping):
+            raise ValueError("reward aggregation is invalid")
+        return _aggregation(scoring.get("aggregation", "weighted_mean"))
+    if not isinstance(rewards, list) or any(
+        not isinstance(item, Mapping) for item in rewards
+    ):
+        raise ValueError("reward aggregation is invalid")
+    projected: dict[str, Aggregation] = {}
+    for item in rewards:
+        assert isinstance(item, Mapping)
+        name = item.get("name")
+        if not isinstance(name, str) or not name or name in projected:
+            raise ValueError("reward aggregation is invalid")
+        projected[name] = _aggregation(item.get("aggregation", "weighted_mean"))
+    if len(projected) == 1:
+        return next(iter(projected.values()))
+    return projected.get("reward", "weighted_mean")
+
+
+def _aggregation(value: object) -> Aggregation:
+    if value not in _AGGREGATIONS:
+        raise ValueError("reward aggregation is invalid")
+    return cast(Aggregation, value)
+
+
+async def read_draft_criteria(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    draft_id: UUID,
+) -> DraftCriteriaProjection:
+    draft = await get_draft(session, principal, draft_id, for_update=True)
+    entries = await list_draft_tree(session, storage, principal, draft_id)
+    dimensions = {
+        parts[1]
+        for entry in entries
+        if entry.directory
+        and len(parts := PurePosixPath(entry.path).parts) == 2
+        and parts[0] == "tests"
+        and not parts[1].startswith((".", "__"))
+    }
+    sources: list[tuple[str, str]] = []
+    for entry in entries:
+        if entry.directory or not entry.path.startswith("tests/"):
+            continue
+        parts = PurePosixPath(entry.path).parts
+        is_python = entry.path.endswith(".py") and (
+            (not dimensions and len(parts) == 2)
+            or (len(parts) == 3 and parts[1] in dimensions)
+        )
+        is_toml = entry.path == "tests/reward.toml" or (
+            len(parts) == 3 and parts[1] in dimensions and parts[2] == "rubric.toml"
+        )
+        if not (is_python or is_toml):
+            continue
+        file = await read_draft_file(
+            session,
+            storage,
+            principal,
+            draft_id,
+            entry.path,
+        )
+        sources.append((entry.path, file.content))
+    criteria: list[CriterionProjection] = []
+    try:
+        for path, source in sources:
+            if path.endswith(".toml"):
+                criteria.extend(_judge_criteria(source, path))
+        for path, source in sources:
+            if path.endswith(".py"):
+                criteria.extend(
+                    record.projection for record in _programmatic_records(source, path)
+                )
+        criterion_ids = [criterion.id for criterion in criteria]
+        if len(criterion_ids) != len(set(criterion_ids)):
+            raise ValueError("criterion id appears more than once")
+        aggregation = _overall_aggregation(dict(sources))
+    except (
+        MemoryError,
+        OverflowError,
+        RecursionError,
+        SyntaxError,
+        TypeError,
+        UnicodeError,
+        ValueError,
+    ):
+        raise AuthoringValidationError("criteria projection is invalid") from None
+    return DraftCriteriaProjection(
+        revision_id=draft.current_revision_id,
+        aggregation=aggregation,
+        criteria=tuple(criteria),
+    )
+
+
+_CRITERION_HEADER = re.compile(r"(?m)^\[\[criterion\]\]\s*$")
+_DESCRIPTION = re.compile(r'(?ms)^description\s*=\s*(""".*?"""|\'\'\'.*?\'\'\'|[^\n]*)')
+
+
+def _judge_block(text: str, criterion_id: str) -> tuple[int, int]:
+    starts = list(_CRITERION_HEADER.finditer(text))
+    for index, match in enumerate(starts):
+        end = starts[index + 1].start() if index + 1 < len(starts) else len(text)
+        block = text[match.start() : end]
+        try:
+            item = tomllib.loads(block)["criterion"][0]
+        except (KeyError, IndexError, TypeError, tomllib.TOMLDecodeError):
+            continue
+        if (
+            isinstance(item, Mapping)
+            and (item.get("id") or item.get("name")) == criterion_id
+        ):
+            return match.start(), end
+    raise AuthoringValidationError("criterion does not exist")
+
+
+def _source_offset(source: str, line_number: int, byte_column: int) -> int:
+    lines = re.findall(r"[^\r\n]*(?:\r\n|\r|\n|$)", source)
+    line = lines[line_number - 1]
+    prefix = line.encode("utf-8")[:byte_column].decode("utf-8")
+    return sum(len(item) for item in lines[: line_number - 1]) + len(prefix)
+
+
+def _rewrite_programmatic_weight(
+    source: str, path: str, criterion_id: str, weight: float
+) -> str:
+    record = next(
+        (
+            item
+            for item in _programmatic_records(source, path)
+            if item.projection.id == criterion_id
+        ),
+        None,
+    )
+    if record is None:
+        raise AuthoringValidationError("criterion does not exist")
+    if record.call is None:
+        raise AuthoringValidationError(
+            "automatically registered custom criterion weight is fixed"
+        )
+    keyword = next(
+        (item for item in record.call.keywords if item.arg == "weight"), None
+    )
+    if keyword is not None:
+        assert keyword.value.end_lineno is not None
+        assert keyword.value.end_col_offset is not None
+        start = _source_offset(source, keyword.value.lineno, keyword.value.col_offset)
+        end = _source_offset(
+            source, keyword.value.end_lineno, keyword.value.end_col_offset
+        )
+        return source[:start] + repr(weight) + source[end:]
+    assert record.call.end_lineno is not None and record.call.end_col_offset is not None
+    end = _source_offset(source, record.call.end_lineno, record.call.end_col_offset) - 1
+    trailing = re.search(r",(?:[ \t]*(?:#[^\n]*)?\n)*[ \t]*$", source[:end])
+    if trailing is not None:
+        insertion = trailing.start()
+        return source[:insertion] + f", weight={weight!r}" + source[insertion:]
+    separator = ", " if record.call.args or record.call.keywords else ""
+    return source[:end] + f"{separator}weight={weight!r}" + source[end:]
+
+
+def _remove_programmatic_call(source: str, path: str, criterion_id: str) -> str:
+    record = next(
+        (
+            item
+            for item in _programmatic_records(source, path)
+            if item.projection.id == criterion_id
+        ),
+        None,
+    )
+    if record is None:
+        raise AuthoringValidationError("criterion does not exist")
+    assert record.expression.end_lineno is not None
+    lines = re.findall(r"[^\r\n]*(?:\r\n|\r|\n|$)", source)
+    decorators = getattr(record.expression, "decorator_list", ())
+    first_line = min([record.expression.lineno, *(item.lineno for item in decorators)])
+    start = sum(len(line) for line in lines[: first_line - 1])
+    end = sum(len(line) for line in lines[: record.expression.end_lineno])
+    return source[:start] + source[end:]
+
+
+async def update_draft_criterion(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    draft_id: UUID,
+    criterion_id: str,
+    *,
+    expected_revision: UUID,
+    statement: str | None = None,
+    weight: float | None = None,
+) -> DraftCriteriaProjection:
+    if statement is None and weight is None:
+        raise AuthoringValidationError("criterion update is empty")
+    if weight is not None and (
+        isinstance(weight, bool)
+        or not math.isfinite(weight)
+        or not 0 <= weight <= 10_000
+    ):
+        raise AuthoringValidationError("criterion weight is invalid")
+    projection = await read_draft_criteria(session, storage, principal, draft_id)
+    criterion = next(
+        (item for item in projection.criteria if item.id == criterion_id), None
+    )
+    if criterion is None:
+        raise AuthoringValidationError("criterion does not exist")
+    source = await read_draft_file(
+        session, storage, principal, draft_id, criterion.path
+    )
+    if criterion.kind == "programmatic":
+        if statement is not None:
+            raise AuthoringValidationError(
+                "programmatic criterion statements are derived from executable Python"
+            )
+        assert weight is not None
+        updated = _rewrite_programmatic_weight(
+            source.content, criterion.path, criterion_id, weight
+        )
+        await write_draft_file(
+            session,
+            storage,
+            principal,
+            draft_id,
+            criterion.path,
+            updated,
+            expected_revision=expected_revision,
+        )
+        return await read_draft_criteria(session, storage, principal, draft_id)
+    start, end = _judge_block(source.content, criterion_id)
+    block = source.content[start:end]
+    if statement is not None:
+        block, count = re.subn(
+            _DESCRIPTION,
+            lambda _: f"description = {json.dumps(statement, ensure_ascii=False)}",
+            block,
+            count=1,
+        )
+        if count != 1:
+            raise AuthoringValidationError("criterion description is missing")
+    if weight is not None:
+        description = _DESCRIPTION.search(block)
+        if description is None:
+            raise AuthoringValidationError("criterion description is missing")
+        prefix, suffix = block[: description.end()], block[description.end() :]
+        suffix, count = re.subn(
+            r"(?m)^weight\s*=.*$", f"weight = {weight!r}", suffix, count=1
+        )
+        block = prefix + (suffix if count else f"\nweight = {weight!r}" + suffix)
+    updated = source.content[:start] + block + source.content[end:]
+    try:
+        tomllib.loads(updated)
+    except tomllib.TOMLDecodeError:
+        raise AuthoringValidationError("rubric update is invalid") from None
+    await write_draft_file(
+        session,
+        storage,
+        principal,
+        draft_id,
+        criterion.path,
+        updated,
+        expected_revision=expected_revision,
+    )
+    return await read_draft_criteria(session, storage, principal, draft_id)
+
+
+async def remove_draft_criterion(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    draft_id: UUID,
+    criterion_id: str,
+    *,
+    expected_revision: UUID,
+) -> DraftCriteriaProjection:
+    projection = await read_draft_criteria(session, storage, principal, draft_id)
+    criterion = next(
+        (item for item in projection.criteria if item.id == criterion_id), None
+    )
+    if criterion is None:
+        raise AuthoringValidationError("criterion does not exist")
+    if criterion.kind == "programmatic":
+        source = await read_draft_file(
+            session, storage, principal, draft_id, criterion.path
+        )
+        updated = _remove_programmatic_call(
+            source.content, criterion.path, criterion_id
+        )
+        await write_draft_file(
+            session,
+            storage,
+            principal,
+            draft_id,
+            criterion.path,
+            updated,
+            expected_revision=expected_revision,
+        )
+        return await read_draft_criteria(session, storage, principal, draft_id)
+    same_file = [item for item in projection.criteria if item.path == criterion.path]
+    if len(same_file) != 1:
+        source = await read_draft_file(
+            session, storage, principal, draft_id, criterion.path
+        )
+        start, end = _judge_block(source.content, criterion_id)
+        block = source.content[start:end]
+        description = _DESCRIPTION.search(block)
+        scoring = source.content.find(
+            "\n[scoring]", start + (description.end() if description else 0), end
+        )
+        removal_end = scoring + 1 if scoring >= 0 else end
+        while removal_end > start:
+            line_start = source.content.rfind("\n", 0, removal_end - 1) + 1
+            line = source.content[line_start:removal_end].strip()
+            if line and not line.startswith("#"):
+                break
+            removal_end = line_start
+        updated = source.content[:start] + source.content[removal_end:]
+        await write_draft_file(
+            session,
+            storage,
+            principal,
+            draft_id,
+            criterion.path,
+            updated,
+            expected_revision=expected_revision,
+        )
+        return await read_draft_criteria(session, storage, principal, draft_id)
+    await delete_draft_file(
+        session,
+        storage,
+        principal,
+        draft_id,
+        criterion.path,
+        expected_revision=expected_revision,
+    )
+    return await read_draft_criteria(session, storage, principal, draft_id)
