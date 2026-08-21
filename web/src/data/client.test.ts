@@ -565,6 +565,8 @@ describe("platform jobs", () => {
     const job = await client.startRun({
       taskId: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
       agent: "codex",
+      model: "openai/gpt-5.4",
+      credentialId: "9a9e3327-38ae-451e-a486-cebc7ce60ff5",
       devUserId: "dev-contributor",
     });
 
@@ -586,6 +588,8 @@ describe("platform jobs", () => {
     expect(JSON.parse(init.body as string)).toEqual({
       task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
       agents: ["codex"],
+      models: ["openai/gpt-5.4"],
+      credential_id: "9a9e3327-38ae-451e-a486-cebc7ce60ff5",
     });
   });
 

@@ -2,6 +2,9 @@
 
 from pathlib import Path
 
+import pytest
+from pydantic import ValidationError
+
 from ge_api.main import create_app, lifespan
 from ge_api.settings import ApiSettings
 from ge_api.testing import configure_test_database_url
@@ -41,3 +44,14 @@ def test_test_database_configuration_invalidates_preimported_settings(
     configure_test_database_url("postgresql+asyncpg://ge:ge@localhost:5432/ge_test_ci")
 
     assert get_api_settings().database_url.endswith("/ge_test_ci")
+
+
+def test_credential_model_catalog_keys_must_be_unique() -> None:
+    duplicate = {
+        "provider": "openai",
+        "kind": "oauth_subscription",
+        "choices": ["openai/gpt-5.4"],
+    }
+
+    with pytest.raises(ValidationError, match="provider/kind keys must be unique"):
+        ApiSettings(credential_model_catalogs=[duplicate, duplicate])

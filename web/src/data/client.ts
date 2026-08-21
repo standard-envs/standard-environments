@@ -56,6 +56,8 @@ export interface PlatformJob {
 export interface StartRunInput {
   readonly taskId: string;
   readonly agent: string;
+  readonly model?: string;
+  readonly credentialId?: string;
   readonly devUserId: string;
 }
 
@@ -117,7 +119,7 @@ const agentRosterPageWireSchema = z.object({
         .nullable(),
       reason: z.string().min(1).nullable(),
       model_catalog: z.object({
-        state: z.enum(["runtime_default", "unknown"]),
+        state: z.enum(["runtime_default", "credential_derived", "unknown"]),
         choices: z.array(z.string()),
       }),
     }),
@@ -206,7 +208,12 @@ export async function startRun(input: StartRunInput): Promise<PlatformJob> {
       "content-type": "application/json",
       "X-Dev-User": input.devUserId,
     },
-    body: JSON.stringify({ task_id: taskId, agents: [input.agent] }),
+    body: JSON.stringify({
+      task_id: taskId,
+      agents: [input.agent],
+      ...(input.model ? { models: [input.model] } : {}),
+      ...(input.credentialId ? { credential_id: input.credentialId } : {}),
+    }),
   });
 }
 

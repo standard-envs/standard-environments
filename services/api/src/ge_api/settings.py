@@ -20,9 +20,59 @@ already has.
 from __future__ import annotations
 
 from functools import lru_cache
+from typing import Annotated
 
-from pydantic import Field
+from pydantic import BaseModel, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from ge_core.models.credential import CredentialKind, CredentialProvider
+
+
+class CredentialModelCatalog(BaseModel):
+    """Selectable models proven for one exact credential pathway."""
+
+    provider: CredentialProvider
+    kind: CredentialKind
+    choices: list[Annotated[str, Field(min_length=1)]] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def choices_are_unique(self) -> CredentialModelCatalog:
+        if len(self.choices) != len(set(self.choices)):
+            raise ValueError("credential model choices must be unique")
+        return self
+
+
+def _default_credential_model_catalogs() -> list[CredentialModelCatalog]:
+    """Models supported by the credential paths this release materialises."""
+    openai = ["openai/gpt-5.4-mini", "openai/gpt-5.4"]
+    anthropic = ["anthropic/claude-sonnet-4-6"]
+    return [
+        CredentialModelCatalog(
+            provider=CredentialProvider.OPENAI,
+            kind=CredentialKind.OAUTH_SUBSCRIPTION,
+            choices=list(openai),
+        ),
+        CredentialModelCatalog(
+            provider=CredentialProvider.OPENAI,
+            kind=CredentialKind.API_KEY,
+            choices=list(openai),
+        ),
+        CredentialModelCatalog(
+            provider=CredentialProvider.ANTHROPIC,
+            kind=CredentialKind.OAUTH_SUBSCRIPTION,
+            choices=list(anthropic),
+        ),
+        CredentialModelCatalog(
+            provider=CredentialProvider.ANTHROPIC,
+            kind=CredentialKind.API_KEY,
+            choices=list(anthropic),
+        ),
+        CredentialModelCatalog(
+            provider=CredentialProvider.GOOGLE,
+            kind=CredentialKind.API_KEY,
+            choices=["google/gemini-2.5-pro"],
+        ),
+    ]
 
 
 class ApiSettings(BaseSettings):
@@ -68,6 +118,25 @@ class ApiSettings(BaseSettings):
     #: asks for. An unbounded list endpoint is a denial of service with good
     #: intentions.
     max_page_size: int = 200
+    #: Model discovery is credential-path-specific. A model proven for an
+    #: OpenAI API key must never be advertised for OpenAI OAuth (or another
+    #: provider) merely because the agent name overlaps.
+    credential_model_catalogs: list[CredentialModelCatalog] = Field(
+        default_factory=_default_credential_model_catalogs
+    )
+
+    @model_validator(mode="after")
+    def credential_model_catalog_keys_are_unique(self) -> ApiSettings:
+        keys = [
+            (catalog.provider, catalog.kind)
+            for catalog in self.credential_model_catalogs
+        ]
+        if len(keys) != len(set(keys)):
+            raise ValueError(
+                "credential model catalog provider/kind keys must be unique"
+            )
+        return self
+
     #: Pre-flight spend estimate for one validity gate run when the caller does
     #: not supply one, in USD. A gate is two trials: nop needs no judge at all
     #: and oracle needs one only if the task's verifier calls one, so the real

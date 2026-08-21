@@ -97,10 +97,9 @@ export const MIN_CREDENTIAL_LENGTH = 8;
 /* ── Native Harbor agents (ticket 102) ────────────────────────────────── */
 
 export interface AgentModelCatalog {
-  /** Harbor 0.21 exposes no authoritative selectable-model registry.
-   *  `runtime_default` means omitting a model is supported, not that the
-   *  historical names in trial rows are choices. */
-  readonly state: "runtime_default" | "unknown";
+  /** `credential_derived` choices belong only to the unique runnable
+   * credential selected by the server for this agent. */
+  readonly state: "runtime_default" | "credential_derived" | "unknown";
   readonly choices: readonly string[];
 }
 

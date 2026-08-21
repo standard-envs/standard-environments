@@ -27,6 +27,16 @@ from ge_core.models.credential import (
 )
 
 
+def _assert_private_roster(response: httpx.Response) -> None:
+    assert response.headers["cache-control"] == "private, no-store"
+    vary = {
+        item.strip().lower()
+        for item in response.headers["vary"].split(",")
+        if item.strip()
+    }
+    assert vary == {"x-dev-user"}
+
+
 async def test_no_credentials_keeps_only_credentialless_agents_available(
     client: httpx.AsyncClient, users: dict[str, str], monkeypatch
 ) -> None:
@@ -36,6 +46,7 @@ async def test_no_credentials_keeps_only_credentialless_agents_available(
     response = await client.get("/agents", headers=as_user(users["contributor"]))
 
     assert response.status_code == 200, response.text
+    _assert_private_roster(response)
     page = response.json()
     roster = page["items"]
     assert page == {
@@ -98,6 +109,7 @@ async def test_roster_never_returns_credential_material(
     response = await client.get("/agents", headers=headers)
 
     assert response.status_code == 200, response.text
+    _assert_private_roster(response)
     assert secret not in response.text
     assert secret[:20] not in response.text
     assert "secret_ref" not in response.text
@@ -452,6 +464,96 @@ async def test_oauth_licensing_is_agent_specific_not_provider_wide(
     assert by_name["qwen-coder"]["credential_kinds"] == ["api_key"]
 
 
+async def test_unique_satisfying_credential_scopes_public_model_choices(
+    api_app,
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+) -> None:
+    """The public selector must never advertise another credential's models."""
+    from ge_api.deps import get_api_settings
+    from ge_api.settings import ApiSettings
+
+    api_app.dependency_overrides[get_api_settings] = lambda: ApiSettings(
+        credential_model_catalogs=[
+            {
+                "provider": "openai",
+                "kind": "oauth_subscription",
+                "choices": ["openai/gpt-5.4-mini", "openai/gpt-5.4"],
+            },
+            {
+                "provider": "openai",
+                "kind": "api_key",
+                "choices": ["openai/api-key-only-canary"],
+            },
+            {
+                "provider": "anthropic",
+                "kind": "oauth_subscription",
+                "choices": ["anthropic/claude-sonnet-4-6"],
+            },
+        ]
+    )
+    credential_id = await _register(
+        client,
+        users,
+        provider="openai",
+        kind="oauth_subscription",
+        label="codex subscription",
+        secret=json.dumps(
+            {
+                "tokens": {
+                    "access_token": "eyJhbGciOiJSUzI1NiJ9.payload.signature",
+                    "refresh_token": "rt_" + "Dq7Lm2v" * 6,
+                }
+            }
+        ),
+    )
+
+    response = await client.get("/agents", headers=as_user(users["contributor"]))
+
+    assert response.status_code == 200, response.text
+    by_name = {entry["name"]: entry for entry in response.json()["items"]}
+    assert by_name["codex"]["satisfying_credential_id"] == credential_id
+    assert by_name["codex"]["model_catalog"] == {
+        "state": "credential_derived",
+        "choices": ["openai/gpt-5.4-mini", "openai/gpt-5.4"],
+    }
+    assert by_name["claude-code"]["satisfying_credential_id"] is None
+    assert by_name["claude-code"]["model_catalog"]["choices"] == []
+
+
+async def test_default_catalog_makes_unique_codex_credential_launchable(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+) -> None:
+    """Production defaults must not advertise a Codex launch with no model."""
+    credential_id = await _register(
+        client,
+        users,
+        provider="openai",
+        kind="oauth_subscription",
+        label="codex subscription",
+        secret=json.dumps(
+            {
+                "tokens": {
+                    "access_token": "eyJhbGciOiJSUzI1NiJ9.payload.signature",
+                    "refresh_token": "rt_" + "E4pLm7q" * 6,
+                }
+            }
+        ),
+    )
+
+    response = await client.get("/agents", headers=as_user(users["contributor"]))
+
+    assert response.status_code == 200, response.text
+    codex = next(item for item in response.json()["items"] if item["name"] == "codex")
+    assert codex["satisfying_credential_id"] == credential_id
+    assert codex["model_catalog"]["state"] == "credential_derived"
+    assert codex["model_catalog"]["choices"]
+    assert all(
+        choice.startswith("openai/") for choice in codex["model_catalog"]["choices"]
+    )
+
+
 async def test_api_keys_only_satisfy_matching_declared_providers(
     client: httpx.AsyncClient, users: dict[str, str]
 ) -> None:
@@ -471,6 +573,44 @@ async def test_api_keys_only_satisfy_matching_declared_providers(
     assert by_name["qwen-coder"]["state"] == "available"
     assert by_name["claude-code"]["state"] == "unavailable"
     assert by_name["gemini-cli"]["state"] == "unavailable"
+
+
+async def test_ambiguous_credentials_never_publish_configured_model_choices(
+    api_app,
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+) -> None:
+    from ge_api.deps import get_api_settings
+    from ge_api.settings import ApiSettings
+
+    api_app.dependency_overrides[get_api_settings] = lambda: ApiSettings(
+        credential_model_catalogs=[
+            {
+                "provider": "openai",
+                "kind": "api_key",
+                "choices": ["openai/ambiguity-canary"],
+            }
+        ]
+    )
+    for label, suffix in (("first", "A1b2C3d"), ("second", "Z9y8X7w")):
+        await _register(
+            client,
+            users,
+            provider="openai",
+            kind="api_key",
+            label=label,
+            secret="sk-proj-" + suffix * 7,
+        )
+
+    response = await client.get("/agents", headers=as_user(users["contributor"]))
+
+    by_name = {entry["name"]: entry for entry in response.json()["items"]}
+    assert by_name["codex"]["satisfying_credential_id"] is None
+    assert by_name["codex"]["model_catalog"] == {
+        "state": "runtime_default",
+        "choices": [],
+    }
+    assert "ambiguity-canary" not in response.text
 
 
 async def test_multiple_satisfying_credentials_disable_without_silent_selection(

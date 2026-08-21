@@ -133,6 +133,7 @@ async def test_job_submit_uses_the_configured_estimate_inputs(
 
     assert captured["estimated_tokens_per_trial"] == 234_567
     assert captured["blended_usd_per_million_tokens"] == 21.5
+    assert captured["model_catalogs"] == api_settings.credential_model_catalogs
 
 
 async def _async_value(value):

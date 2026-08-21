@@ -10,7 +10,7 @@
         "type": "string"
       },
       "AgentModelCatalogRead": {
-        "description": "Honest model choice state from the pinned runtime.\n\nHarbor 0.21 has no authoritative model catalog.  ``runtime_default`` means\nthe agent declares a fixed provider and accepts an omitted model; it does\nnot turn historical trial model names into choices.  ``unknown`` is the\nfail-closed state for provider-selectable or unloadable agents.",
+        "description": "Honest model choice state from the pinned runtime.\n\nHarbor 0.21 has no authoritative model catalog.  ``runtime_default`` means\nthe agent declares a fixed provider and accepts an omitted model; it does\nnot turn historical trial model names into choices. ``credential_derived``\nmeans every choice belongs to the caller's one runnable credential for the\nexact provider/kind path. ``unknown`` is the fail-closed state for\nprovider-selectable or unloadable agents.",
         "properties": {
           "choices": {
             "items": {
@@ -3226,9 +3226,10 @@
         "type": "object"
       },
       "ModelCatalogState": {
-        "description": "What the pinned runtime can honestly say about selectable models.",
+        "description": "What the API can honestly say about selectable models.",
         "enum": [
           "runtime_default",
+          "credential_derived",
           "unknown"
         ],
         "title": "ModelCatalogState",

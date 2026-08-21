@@ -153,7 +153,7 @@ export function usePlatformRun(taskId: string, devUserId: string) {
 
   const launchAsync = launch.mutateAsync;
   const start = useCallback(
-    async (agent: string) => {
+    async (agent: string, model?: string, credentialId?: string) => {
       const requestKey = `${taskId}\u0000${devUserId}`;
       setPending((current) => ({
         ...current,
@@ -161,7 +161,13 @@ export function usePlatformRun(taskId: string, devUserId: string) {
       }));
       setLaunchErrors((current) => ({ ...current, [requestKey]: null }));
       try {
-        const launchedJob = await launchAsync({ taskId, agent, devUserId });
+        const launchedJob = await launchAsync({
+          taskId,
+          agent,
+          ...(model ? { model } : {}),
+          ...(credentialId ? { credentialId } : {}),
+          devUserId,
+        });
         await queryClient.invalidateQueries({
           queryKey: queryKeys.activeRun(taskId, devUserId),
         });

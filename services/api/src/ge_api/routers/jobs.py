@@ -150,6 +150,7 @@ async def create_job(
             judge_credential_id=body.judge_credential_id,
             env=body.env.as_mapping(),
             models=body.models,
+            model_catalogs=settings.credential_model_catalogs,
             n_attempts=body.n_attempts,
             submitted_by=principal.user_id,
             estimated_usd=body.estimated_usd,
