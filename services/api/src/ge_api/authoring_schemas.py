@@ -4,7 +4,15 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    field_validator,
+    model_validator,
+)
 
 from ge_api.gate_diagnostics import (
     GateSchemaDiagnostic,
@@ -69,6 +77,56 @@ class AuthoringFileWrite(BaseModel):
 
     expected_revision_id: UUID
     content: str
+
+
+class JudgeRubricRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    type: Literal["binary", "likert", "numeric"]
+    judge: str
+    prompt: str
+    files: list[str]
+    negated: bool
+    optional: bool
+
+
+class DraftCriterionRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    statement: str
+    kind: Literal["programmatic", "judge"]
+    path: str
+    dimension: str
+    function: str
+    config: dict[str, JsonValue]
+    weight: float
+    rubric: JudgeRubricRead | None
+    shared: bool
+
+
+class DraftCriteriaRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    revision_id: UUID
+    aggregation: Literal[
+        "weighted_mean", "all_pass", "any_pass", "threshold", "required_pass"
+    ]
+    criteria: list[DraftCriterionRead]
+
+
+class DraftCriterionUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_revision_id: UUID
+    statement: str | None = None
+    weight: float | None = Field(default=None, ge=0, le=10_000)
+
+    @model_validator(mode="after")
+    def require_one_change(self) -> DraftCriterionUpdate:
+        if self.statement is None and self.weight is None:
+            raise ValueError("criterion update is empty")
+        return self
 
 
 class NewAuthoringDraftCreate(BaseModel):

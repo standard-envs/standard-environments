@@ -1440,6 +1440,150 @@
         "title": "DiscriminationRunRead",
         "type": "object"
       },
+      "DraftCriteriaRead": {
+        "properties": {
+          "aggregation": {
+            "enum": [
+              "weighted_mean",
+              "all_pass",
+              "any_pass",
+              "threshold",
+              "required_pass"
+            ],
+            "title": "Aggregation",
+            "type": "string"
+          },
+          "criteria": {
+            "items": {
+              "$ref": "#/components/schemas/DraftCriterionRead"
+            },
+            "title": "Criteria",
+            "type": "array"
+          },
+          "revision_id": {
+            "format": "uuid",
+            "title": "Revision Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision_id",
+          "aggregation",
+          "criteria"
+        ],
+        "title": "DraftCriteriaRead",
+        "type": "object"
+      },
+      "DraftCriterionRead": {
+        "properties": {
+          "config": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "title": "Config",
+            "type": "object"
+          },
+          "dimension": {
+            "title": "Dimension",
+            "type": "string"
+          },
+          "function": {
+            "title": "Function",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "programmatic",
+              "judge"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "rubric": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JudgeRubricRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "shared": {
+            "title": "Shared",
+            "type": "boolean"
+          },
+          "statement": {
+            "title": "Statement",
+            "type": "string"
+          },
+          "weight": {
+            "title": "Weight",
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "statement",
+          "kind",
+          "path",
+          "dimension",
+          "function",
+          "config",
+          "weight",
+          "rubric",
+          "shared"
+        ],
+        "title": "DraftCriterionRead",
+        "type": "object"
+      },
+      "DraftCriterionUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_revision_id": {
+            "format": "uuid",
+            "title": "Expected Revision Id",
+            "type": "string"
+          },
+          "statement": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Statement"
+          },
+          "weight": {
+            "anyOf": [
+              {
+                "maximum": 10000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight"
+          }
+        },
+        "required": [
+          "expected_revision_id"
+        ],
+        "title": "DraftCriterionUpdate",
+        "type": "object"
+      },
       "DraftGateRunRead": {
         "properties": {
           "digest": {
@@ -2645,6 +2789,53 @@
           "agents"
         ],
         "title": "JobSubmitRequest",
+        "type": "object"
+      },
+      "JsonValue": {},
+      "JudgeRubricRead": {
+        "properties": {
+          "files": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "judge": {
+            "title": "Judge",
+            "type": "string"
+          },
+          "negated": {
+            "title": "Negated",
+            "type": "boolean"
+          },
+          "optional": {
+            "title": "Optional",
+            "type": "boolean"
+          },
+          "prompt": {
+            "title": "Prompt",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "binary",
+              "likert",
+              "numeric"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "judge",
+          "prompt",
+          "files",
+          "negated",
+          "optional"
+        ],
+        "title": "JudgeRubricRead",
         "type": "object"
       },
       "McpToolIn": {
@@ -3951,6 +4142,10 @@
               }
             ]
           },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          },
           "visibility": {
             "$ref": "#/components/schemas/TaskVisibility"
           }
@@ -3959,6 +4154,7 @@
           "task_id",
           "org",
           "name",
+          "version",
           "digest",
           "archive_digest",
           "state",
@@ -4253,6 +4449,10 @@
             "title": "Title",
             "type": "string"
           },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          },
           "visibility": {
             "$ref": "#/components/schemas/TaskVisibility"
           }
@@ -4261,6 +4461,7 @@
           "task_id",
           "org",
           "name",
+          "version",
           "digest",
           "archive_digest",
           "state",
@@ -6014,6 +6215,350 @@
           }
         },
         "summary": "Create or resume a new task authoring draft",
+        "tags": [
+          "authoring"
+        ]
+      }
+    },
+    "/drafts/{draft_id}/criteria": {
+      "get": {
+        "operationId": "readAuthoringCriteria",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "draft_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Draft Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftCriteriaRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthenticationErrorRead"
+                }
+              }
+            },
+            "description": "Authentication required",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Resource not visible"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Invalid authoring input"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Layered authoring storage unavailable"
+          }
+        },
+        "summary": "Project RewardKit criteria from the current draft revision",
+        "tags": [
+          "authoring"
+        ]
+      }
+    },
+    "/drafts/{draft_id}/criteria/{criterion_id}": {
+      "delete": {
+        "operationId": "removeAuthoringCriterion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "draft_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Draft Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "criterion_id",
+            "required": true,
+            "schema": {
+              "title": "Criterion Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expected_revision_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Expected Revision Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftCriteriaRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthenticationErrorRead"
+                }
+              }
+            },
+            "description": "Authentication required",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Resource not visible"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Authoring conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Invalid authoring input"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Layered authoring storage unavailable"
+          }
+        },
+        "summary": "Append a revision removing one RewardKit criterion",
+        "tags": [
+          "authoring"
+        ]
+      },
+      "patch": {
+        "operationId": "updateAuthoringCriterion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "draft_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Draft Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "criterion_id",
+            "required": true,
+            "schema": {
+              "title": "Criterion Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftCriterionUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftCriteriaRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthenticationErrorRead"
+                }
+              }
+            },
+            "description": "Authentication required",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Resource not visible"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Authoring conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Invalid authoring input"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Layered authoring storage unavailable"
+          }
+        },
+        "summary": "Append a revision updating one RewardKit criterion",
         "tags": [
           "authoring"
         ]

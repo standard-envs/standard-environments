@@ -14,6 +14,8 @@ from ge_api.authoring_schemas import (
     AuthoringRevisionRead,
     AuthoringTreeEntryRead,
     AuthoringTreeRead,
+    DraftCriteriaRead,
+    DraftCriterionUpdate,
     DraftGateRunRead,
     DraftGateRunRequest,
     DraftRevisionGateRead,
@@ -43,6 +45,12 @@ from ge_api.services.authoring import (
     read_draft_revision_gate,
     seed_draft_gate_projection,
     write_draft_file,
+)
+from ge_api.services.authoring_criteria import (
+    DraftCriteriaProjection,
+    read_draft_criteria,
+    remove_draft_criterion,
+    update_draft_criterion,
 )
 from ge_api.services.credentials import (
     CredentialForbidden,
@@ -131,6 +139,10 @@ def _draft_gate_response(state: DraftRevisionGate) -> DraftRevisionGateRead:
         harbor_digest=revision.harbor_digest,
         validity_gate=gate,
     )
+
+
+def _criteria_response(projection: DraftCriteriaProjection) -> DraftCriteriaRead:
+    return DraftCriteriaRead.model_validate(projection)
 
 
 @router.post(
@@ -239,6 +251,77 @@ async def write_authoring_file(
         expected_revision=body.expected_revision_id,
     )
     return _draft_response(draft)
+
+
+@router.get(
+    "/drafts/{draft_id}/criteria",
+    response_model=DraftCriteriaRead,
+    responses=_READ_ERRORS,
+    summary="Project RewardKit criteria from the current draft revision",
+)
+async def read_authoring_criteria(
+    principal: CurrentUser,
+    session: DbSession,
+    storage: Storage,
+    draft_id: UUID,
+) -> DraftCriteriaRead:
+    return _criteria_response(
+        await read_draft_criteria(session, storage, principal, draft_id)
+    )
+
+
+@router.patch(
+    "/drafts/{draft_id}/criteria/{criterion_id}",
+    response_model=DraftCriteriaRead,
+    responses=_ERROR_RESPONSES,
+    summary="Append a revision updating one RewardKit criterion",
+)
+async def update_authoring_criterion(
+    body: DraftCriterionUpdate,
+    principal: CurrentUser,
+    session: DbSession,
+    storage: Storage,
+    draft_id: UUID,
+    criterion_id: str,
+) -> DraftCriteriaRead:
+    return _criteria_response(
+        await update_draft_criterion(
+            session,
+            storage,
+            principal,
+            draft_id,
+            criterion_id,
+            expected_revision=body.expected_revision_id,
+            statement=body.statement,
+            weight=body.weight,
+        )
+    )
+
+
+@router.delete(
+    "/drafts/{draft_id}/criteria/{criterion_id}",
+    response_model=DraftCriteriaRead,
+    responses=_ERROR_RESPONSES,
+    summary="Append a revision removing one RewardKit criterion",
+)
+async def remove_authoring_criterion(
+    principal: CurrentUser,
+    session: DbSession,
+    storage: Storage,
+    draft_id: UUID,
+    criterion_id: str,
+    expected_revision_id: Annotated[UUID, Query()],
+) -> DraftCriteriaRead:
+    return _criteria_response(
+        await remove_draft_criterion(
+            session,
+            storage,
+            principal,
+            draft_id,
+            criterion_id,
+            expected_revision=expected_revision_id,
+        )
+    )
 
 
 @router.post(
