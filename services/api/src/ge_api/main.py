@@ -26,10 +26,12 @@ from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from starlette.responses import Response
 
+from ge_api.authoring_schemas import AuthoringErrorCode, AuthoringErrorRead
 from ge_api.db.session import dispose_engine, get_sessionmaker
 from ge_api.deps import build_bundle_storage
 from ge_api.routers import (
     agents,
+    authoring,
     bundles,
     catalog,
     diagnostics,
@@ -41,6 +43,13 @@ from ge_api.routers import (
 )
 from ge_api.routers import (
     settings as settings_router,
+)
+from ge_api.services.authoring import (
+    AuthoringConflict,
+    AuthoringError,
+    AuthoringNotFound,
+    AuthoringStorageUnavailable,
+    AuthoringValidationError,
 )
 from ge_api.settings import ApiSettings, get_api_settings
 from ge_core.adapters.factory import build_services
@@ -112,11 +121,19 @@ async def _validation_error_without_echo(
     `loc`, and `msg` -- which is what a client needs to fix its request; the
     value it just sent is not something it needs handed back.
     """
-    del request
     assert isinstance(exc, RequestValidationError)
+    if _is_authoring_path(request.url.path):
+        payload = AuthoringErrorRead(
+            code="request_validation",
+            detail="request validation failed",
+        )
+        return JSONResponse(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            content=jsonable_encoder(payload),
+        )
     errors = exc.errors()
     return JSONResponse(
-        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
         content={
             "detail": [
                 {k: v for k, v in error.items() if k not in ("input", "ctx", "url")}
@@ -126,17 +143,57 @@ async def _validation_error_without_echo(
     )
 
 
-async def _private_read_cache_boundary(
+def _is_authoring_path(path: str) -> bool:
+    return path.startswith("/drafts/") or (
+        path.startswith("/tasks/") and path.endswith("/drafts")
+    )
+
+
+async def _authoring_error_response(request: Request, exc: Exception) -> JSONResponse:
+    """Translate service failures without leaking private resource existence."""
+    del request
+    assert isinstance(exc, AuthoringError)
+    current_revision_id = None
+    code: AuthoringErrorCode
+    if isinstance(exc, AuthoringNotFound):
+        status_code = status.HTTP_404_NOT_FOUND
+        code = "authoring_not_found"
+        detail = "authoring resource not found"
+    elif isinstance(exc, AuthoringConflict):
+        status_code = status.HTTP_409_CONFLICT
+        current_revision_id = exc.current_revision_id
+        code = "revision_conflict" if current_revision_id else "authoring_conflict"
+        detail = str(exc)
+    elif isinstance(exc, AuthoringValidationError):
+        status_code = status.HTTP_422_UNPROCESSABLE_CONTENT
+        code = "authoring_validation"
+        detail = str(exc)
+    elif isinstance(exc, AuthoringStorageUnavailable):
+        status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+        code = "layered_authoring_unavailable"
+        detail = str(exc)
+    else:  # pragma: no cover - registration below names every concrete error
+        raise AssertionError(f"unhandled authoring error: {type(exc).__name__}")
+    payload = AuthoringErrorRead(
+        code=code,
+        detail=detail,
+        current_revision_id=current_revision_id,
+    )
+    return JSONResponse(status_code=status_code, content=jsonable_encoder(payload))
+
+
+async def _private_cache_boundary(
     request: Request,
     call_next: Callable[[Request], Awaitable[Response]],
 ) -> Response:
-    """Keep principal-scoped job and live-trial reads out of shared caches."""
+    """Keep every principal-scoped response out of shared caches."""
     response = await call_next(request)
     path = request.url.path
-    is_private_read = path.startswith("/jobs/") or (
-        path.startswith("/trials/") and path.endswith("/stream")
+    existing_private_read = request.method == "GET" and (
+        path.startswith("/jobs/")
+        or (path.startswith("/trials/") and path.endswith("/stream"))
     )
-    if request.method == "GET" and is_private_read:
+    if existing_private_read or _is_authoring_path(path):
         response.headers["Cache-Control"] = "private, no-store"
         vary = {
             item.strip()
@@ -170,15 +227,23 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
-    app.middleware("http")(_private_read_cache_boundary)
+    app.middleware("http")(_private_cache_boundary)
 
     # Registered before the routers so nothing can 422 with an echoed body.
     app.add_exception_handler(RequestValidationError, _validation_error_without_echo)
+    for error_type in (
+        AuthoringNotFound,
+        AuthoringConflict,
+        AuthoringValidationError,
+        AuthoringStorageUnavailable,
+    ):
+        app.add_exception_handler(error_type, _authoring_error_response)
 
     app.include_router(health.router)
     app.include_router(agents.router)
     app.include_router(bundles.router)
     app.include_router(tasks.router)
+    app.include_router(authoring.router)
     app.include_router(diagnostics.router)
     app.include_router(trials.router)
     app.include_router(jobs.router)
