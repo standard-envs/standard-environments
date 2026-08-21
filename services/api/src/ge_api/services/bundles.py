@@ -426,6 +426,9 @@ async def ingest_bundle(
                 TaskDraft.org == metadata.org,
                 TaskDraft.name == metadata.name,
                 TaskDraft.base_task_id.is_(None),
+                ~sa.exists().where(
+                    Task.source_draft_revision_id == TaskDraft.current_revision_id,
+                ),
             )
         )
     )

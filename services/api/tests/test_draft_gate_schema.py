@@ -16,6 +16,8 @@ from ge_core.models.task import TaskVisibility
 
 DIGEST_A = "sha256:" + "a1" * 32
 DIGEST_B = "sha256:" + "b2" * 32
+DIGEST_C = "sha256:" + "c3" * 32
+DIGEST_D = "sha256:" + "d4" * 32
 
 
 @asynccontextmanager
@@ -40,6 +42,24 @@ async def _task(session, *, digest: str = DIGEST_A) -> Task:
         digest=digest,
         contributor_id="dev-contributor",
         title="Task gate subject",
+        domain="office",
+        visibility=TaskVisibility.PRIVATE,
+    )
+    session.add(task)
+    await session.flush()
+    return task
+
+
+async def _promoted_task(session, revision: DraftRevision) -> Task:
+    task = Task(
+        org="acme",
+        name=f"promoted-{uuid4().hex}",
+        version=1,
+        digest=revision.harbor_digest,
+        archive_digest=revision.manifest_digest,
+        source_draft_revision_id=revision.revision_id,
+        contributor_id="dev-contributor",
+        title="Promoted draft gate subject",
         domain="office",
         visibility=TaskVisibility.PRIVATE,
     )
@@ -110,6 +130,7 @@ async def _insert_history(
     digest: str,
     task_id: UUID | None = None,
     revision_id: UUID | None = None,
+    outcome: str = "nop_positive",
 ) -> UUID:
     history_id = uuid4()
     await session.execute(
@@ -118,7 +139,7 @@ async def _insert_history(
             "(history_id, digest, task_id, draft_revision_id, checked_at, outcome, "
             "canary_present, schema_valid, quality_check_passed, n_rungs) "
             "VALUES (:history_id, :digest, :task_id, :revision_id, :checked_at, "
-            "'nop_positive', true, true, true, 1)"
+            ":outcome, true, true, true, 1)"
         ),
         {
             "history_id": history_id,
@@ -126,6 +147,7 @@ async def _insert_history(
             "task_id": task_id,
             "revision_id": revision_id,
             "checked_at": datetime.now(UTC),
+            "outcome": outcome,
         },
     )
     return history_id
@@ -191,11 +213,18 @@ async def test_gate_subject_schema_is_explicit_and_revision_digest_bound(
                 {"table": table},
             )
         )
+    validity_gate_definitions = constraints["validity_gate_runs"]
+    assert any(
+        "num_nonnulls(task_id, draft_revision_id) = 1" in definition
+        for definition in validity_gate_definitions
+    )
+    history_definitions = constraints["gate_history"]
+    assert any(
+        "num_nonnulls(task_id, draft_revision_id) >= 1" in definition
+        and "num_nonnulls(task_id, draft_revision_id) <= 2" in definition
+        for definition in history_definitions
+    )
     for table, definitions in constraints.items():
-        assert any(
-            "num_nonnulls(task_id, draft_revision_id) = 1" in definition
-            for definition in definitions
-        ), f"{table} has no exactly-one-subject constraint"
         assert any(
             "FOREIGN KEY (draft_revision_id, digest)" in definition
             and "draft_revisions(revision_id, harbor_digest)" in definition
@@ -261,6 +290,16 @@ async def test_gate_rows_require_exactly_one_subject(
     _, revision = await _revision(session)
     task_id = task.task_id if subject_shape == "both" else None
     revision_id = revision.revision_id if subject_shape == "both" else None
+
+    if table == "gate_history" and subject_shape == "both":
+        async with _rejected(session, "23000"):
+            await _insert_history(
+                session,
+                task_id=task_id,
+                revision_id=revision_id,
+                digest=DIGEST_A,
+            )
+        return
 
     async with _rejected(session, "23514"):
         if table == "validity_gate_runs":
@@ -444,4 +483,89 @@ async def test_draft_gate_evidence_keeps_history_and_subject_identity_immutable(
                 "WHERE revision_id = :revision_id"
             ),
             {"digest": DIGEST_B, "revision_id": revision.revision_id},
+        )
+
+
+async def test_gate_history_allows_only_exact_passing_draft_promotion(
+    session, users
+) -> None:
+    """Raw writes can add ordinary subjects but only seal a passing draft once."""
+    task = await _task(session)
+    _, revision = await _revision(session, harbor_digest=DIGEST_B)
+    await _insert_history(session, task_id=task.task_id, digest=task.digest)
+    history_id = await _insert_history(
+        session,
+        revision_id=revision.revision_id,
+        digest=revision.harbor_digest,
+        outcome="passing",
+    )
+    promoted = await _promoted_task(session, revision)
+
+    await session.execute(
+        sa.text(
+            "UPDATE gate_history SET task_id = :task_id WHERE history_id = :history_id"
+        ),
+        {"task_id": promoted.task_id, "history_id": history_id},
+    )
+
+    second_history_id = await _insert_history(
+        session,
+        revision_id=revision.revision_id,
+        digest=revision.harbor_digest,
+        outcome="passing",
+    )
+    async with _rejected(session, "23505"):
+        await session.execute(
+            sa.text(
+                "UPDATE gate_history SET task_id = :task_id "
+                "WHERE history_id = :history_id"
+            ),
+            {"task_id": promoted.task_id, "history_id": second_history_id},
+        )
+
+    for statement in (
+        "UPDATE gate_history SET history_id = :other_history_id "
+        "WHERE history_id = :history_id",
+        "UPDATE gate_history SET task_id = NULL WHERE history_id = :history_id",
+        "UPDATE gate_history SET checked_at = now() WHERE history_id = :history_id",
+        "DELETE FROM gate_history WHERE history_id = :history_id",
+    ):
+        async with _rejected(session, "23000"):
+            await session.execute(
+                sa.text(statement),
+                {"history_id": history_id, "other_history_id": uuid4()},
+            )
+
+    _, forged_revision = await _revision(session, harbor_digest=DIGEST_C)
+    async with _rejected(session, "23503"):
+        session.add(
+            Task(
+                org="acme",
+                name=f"forged-source-{uuid4().hex}",
+                version=1,
+                digest=forged_revision.harbor_digest,
+                archive_digest=revision.manifest_digest,
+                source_draft_revision_id=forged_revision.revision_id,
+                contributor_id="dev-contributor",
+                title="Forged promoted source",
+                domain="office",
+                visibility=TaskVisibility.PRIVATE,
+            )
+        )
+        await session.flush()
+
+    _, nonpassing_revision = await _revision(session, harbor_digest=DIGEST_D)
+    nonpassing_history_id = await _insert_history(
+        session,
+        revision_id=nonpassing_revision.revision_id,
+        digest=nonpassing_revision.harbor_digest,
+    )
+    nonpassing_task = await _promoted_task(session, nonpassing_revision)
+    async with _rejected(session, "23000"):
+        await session.execute(
+            sa.text(
+                "UPDATE gate_history SET task_id = :task_id "
+                "WHERE history_id = :history_id"
+            ),
+            {"task_id": nonpassing_task.task_id, "history_id": nonpassing_history_id},
         )

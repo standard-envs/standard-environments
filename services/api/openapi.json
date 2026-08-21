@@ -250,6 +250,7 @@
         "type": "object"
       },
       "AuthoringRevisionRead": {
+        "description": "The immutable revision pinned by a draft review submission.",
         "properties": {
           "harbor_digest": {
             "title": "Harbor Digest",
@@ -3431,6 +3432,30 @@
       },
       "SubmissionCreate": {
         "properties": {
+          "draft_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draft Id"
+          },
+          "expected_revision_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Revision Id"
+          },
           "rfq_id": {
             "anyOf": [
               {
@@ -3448,14 +3473,18 @@
             "default": "review_only"
           },
           "task_id": {
-            "format": "uuid",
-            "title": "Task Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Id"
           }
         },
-        "required": [
-          "task_id"
-        ],
         "title": "SubmissionCreate",
         "type": "object"
       },
@@ -3490,6 +3519,28 @@
               }
             ],
             "title": "Decided At"
+          },
+          "draft_revision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AuthoringRevisionRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "draft_revision_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draft Revision Id"
           },
           "evidence_history_id": {
             "anyOf": [
@@ -3565,14 +3616,22 @@
             ]
           },
           "task_id": {
-            "format": "uuid",
-            "title": "Task Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Id"
           }
         },
         "required": [
           "submission_id",
           "task_id",
+          "draft_revision_id",
           "contributor_id",
           "target",
           "rfq_id",
@@ -3615,6 +3674,18 @@
               }
             ],
             "title": "Decided At"
+          },
+          "draft_revision_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draft Revision Id"
           },
           "evidence_history_id": {
             "anyOf": [
@@ -3673,14 +3744,22 @@
             "$ref": "#/components/schemas/SubmissionTarget"
           },
           "task_id": {
-            "format": "uuid",
-            "title": "Task Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Id"
           }
         },
         "required": [
           "submission_id",
           "task_id",
+          "draft_revision_id",
           "contributor_id",
           "target",
           "rfq_id",
@@ -7215,6 +7294,111 @@
         ]
       }
     },
+    "/review/submissions/{submission_id}/files/{path}": {
+      "get": {
+        "operationId": "pinnedSubmissionFile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "submission_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Submission Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringFileRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthenticationErrorRead"
+                }
+              }
+            },
+            "description": "Authentication required",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Resource not visible"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Invalid authoring input"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Layered authoring storage unavailable"
+          }
+        },
+        "summary": "Pinned Submission File",
+        "tags": [
+          "review"
+        ]
+      }
+    },
     "/review/submissions/{submission_id}/resubmit": {
       "post": {
         "description": "`changes_requested -> draft`.\n\nThe submission goes back to draft rather than straight to submitted,\nbecause the fix is a new digest and therefore a new task version and a new\nsubmission. This transition closes the old thread; it does not reopen it.",
@@ -7270,6 +7454,125 @@
           }
         },
         "summary": "Return a changes-requested submission to draft",
+        "tags": [
+          "review"
+        ]
+      }
+    },
+    "/review/submissions/{submission_id}/tree": {
+      "get": {
+        "operationId": "pinnedSubmissionTree",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "submission_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Submission Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 250,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringTreeRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthenticationErrorRead"
+                }
+              }
+            },
+            "description": "Authentication required",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Resource not visible"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Invalid authoring input"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Layered authoring storage unavailable"
+          }
+        },
+        "summary": "Pinned Submission Tree",
         "tags": [
           "review"
         ]

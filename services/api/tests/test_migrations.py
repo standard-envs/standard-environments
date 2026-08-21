@@ -336,6 +336,159 @@ def test_draft_gate_migration_refuses_lossy_downgrade(
         engine.dispose()
 
 
+def test_draft_approval_downgrade_refuses_and_preserves_review_evidence(
+    migrated_database: str,
+) -> None:
+    """PR36 must refuse, not erase, every newly durable approval subject."""
+    config = _alembic_config(migrated_database)
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    user_id = f"draft-approval-downgrade-{uuid4()}"
+    draft_id, revision_id, task_id, submission_id = (
+        uuid4(),
+        uuid4(),
+        uuid4(),
+        uuid4(),
+    )
+    digest = "sha256:" + uuid4().hex * 2
+    manifest_digest = "sha256:" + uuid4().hex * 2
+    name = f"approval-{task_id.hex}"
+
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "INSERT INTO users (user_id, role) VALUES (:user, 'contributor')"
+                ),
+                {"user": user_id},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO task_drafts "
+                    "(draft_id, contributor_id, org, name, current_revision_id) "
+                    "VALUES (:draft, :user, 'migration', :name, :revision)"
+                ),
+                {
+                    "draft": draft_id,
+                    "user": user_id,
+                    "name": name,
+                    "revision": revision_id,
+                },
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO draft_revisions "
+                    "(revision_id, draft_id, sequence, manifest_digest, harbor_digest, "
+                    "created_by) "
+                    "VALUES (:revision, :draft, 1, :manifest, :digest, :user)"
+                ),
+                {
+                    "revision": revision_id,
+                    "draft": draft_id,
+                    "manifest": manifest_digest,
+                    "digest": digest,
+                    "user": user_id,
+                },
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO tasks "
+                    "(task_id, org, name, version, digest, archive_digest, "
+                    "source_draft_revision_id, state, contributor_id, title, domain) "
+                    "VALUES (:task, 'migration', :name, 1, :digest, :manifest, "
+                    ":revision, 'draft', :user, 'approval', 'test')"
+                ),
+                {
+                    "task": task_id,
+                    "digest": digest,
+                    "manifest": manifest_digest,
+                    "name": name,
+                    "revision": revision_id,
+                    "user": user_id,
+                },
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO submissions "
+                    "(submission_id, draft_revision_id, contributor_id, target, state) "
+                    "VALUES (:submission, :revision, :user, 'review_only', 'submitted')"
+                ),
+                {
+                    "submission": submission_id,
+                    "revision": revision_id,
+                    "user": user_id,
+                },
+            )
+
+        with pytest.raises(sa.exc.DBAPIError, match="promoted draft review data"):
+            command.downgrade(config, "108d1e2f3a4b")
+
+        with engine.connect() as connection:
+            counts = connection.execute(
+                sa.text(
+                    "SELECT "
+                    "(SELECT count(*) FROM submissions "
+                    "WHERE submission_id = :submission), "
+                    "(SELECT count(*) FROM tasks WHERE task_id = :task "
+                    " AND source_draft_revision_id = :revision)"
+                ),
+                {
+                    "submission": submission_id,
+                    "task": task_id,
+                    "revision": revision_id,
+                },
+            ).one()
+        assert counts == (1, 1)
+    finally:
+        command.upgrade(config, "head")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("DELETE FROM submissions WHERE submission_id = :submission"),
+                {"submission": submission_id},
+            )
+            connection.execute(
+                sa.text("DELETE FROM tasks WHERE task_id = :task"), {"task": task_id}
+            )
+            connection.execute(
+                sa.text(
+                    "ALTER TABLE task_drafts DROP CONSTRAINT "
+                    "fk_task_drafts_current_revision_same_draft"
+                )
+            )
+            connection.execute(
+                sa.text(
+                    "ALTER TABLE draft_revisions DISABLE TRIGGER "
+                    "trg_draft_revisions_append_only"
+                )
+            )
+            connection.execute(
+                sa.text("DELETE FROM draft_revisions WHERE revision_id = :revision"),
+                {"revision": revision_id},
+            )
+            connection.execute(
+                sa.text("DELETE FROM task_drafts WHERE draft_id = :draft"),
+                {"draft": draft_id},
+            )
+            connection.execute(
+                sa.text(
+                    "ALTER TABLE draft_revisions ENABLE TRIGGER "
+                    "trg_draft_revisions_append_only"
+                )
+            )
+            connection.execute(
+                sa.text(
+                    "ALTER TABLE task_drafts ADD CONSTRAINT "
+                    "fk_task_drafts_current_revision_same_draft "
+                    "FOREIGN KEY (draft_id, current_revision_id) "
+                    "REFERENCES draft_revisions(draft_id, revision_id) "
+                    "ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED"
+                )
+            )
+            connection.execute(
+                sa.text("DELETE FROM users WHERE user_id = :user"), {"user": user_id}
+            )
+        engine.dispose()
+
+
 def test_draft_quality_migration_refuses_to_drop_paid_evidence(
     migrated_database: str,
 ) -> None:

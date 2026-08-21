@@ -63,6 +63,27 @@ class Task(Base):
         sa.UniqueConstraint("org", "name", "version"),
         sa.UniqueConstraint("digest"),
         sa.UniqueConstraint("task_id", "digest", name="uq_tasks_task_id_digest"),
+        sa.UniqueConstraint(
+            "task_id",
+            "source_draft_revision_id",
+            "digest",
+            name="uq_tasks_task_source_draft_digest",
+        ),
+        sa.UniqueConstraint("source_draft_revision_id"),
+        sa.CheckConstraint(
+            "source_draft_revision_id IS NULL OR archive_digest IS NOT NULL",
+            name="source_draft_requires_archive",
+        ),
+        sa.ForeignKeyConstraint(
+            ("source_draft_revision_id", "digest", "archive_digest"),
+            (
+                "draft_revisions.revision_id",
+                "draft_revisions.harbor_digest",
+                "draft_revisions.manifest_digest",
+            ),
+            name="fk_tasks_source_draft_revision_exact",
+            ondelete="RESTRICT",
+        ),
         digest_check("digest"),
         digest_check("archive_digest"),
         sa.CheckConstraint("version >= 1", name="version_positive"),
@@ -105,6 +126,8 @@ class Task(Base):
     #: storage. An address, not an identity. Nullable because a task can be
     #: indexed from a manifest before its archive is uploaded.
     archive_digest: Mapped[str | None] = mapped_column(sa.Text, index=True)
+    #: Set only when review seals an immutable authored revision into this task.
+    source_draft_revision_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
 
     state: Mapped[ReviewState] = mapped_column(
         pg_enum(ReviewState, "review_state"),

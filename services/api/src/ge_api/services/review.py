@@ -23,7 +23,9 @@ disagreeing about whether a task is accepted, so `transition()` writes both.
 
 from __future__ import annotations
 
+import tempfile
 from datetime import UTC, datetime
+from pathlib import Path
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -31,12 +33,24 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
     Contributor,
+    DraftQualityCheckRun,
+    DraftRevision,
+    DraftRevisionGateResult,
+    GateHistory,
     Review,
     ReviewComment,
     Submission,
     Task,
+    TaskDraft,
     ValidityGateResult,
 )
+from ge_api.services.bundles import (
+    BundleError,
+    harbor_content_digest,
+    lock_task_identity,
+    parse_bundle,
+)
+from ge_api.services.gate import materialise_bundle
 from ge_api.services.submission_eligibility import (
     SubmissionEligibilityCode,
     SubmissionEligibilityError,
@@ -50,7 +64,9 @@ from ge_core.models.review import (
     can_transition,
     validate_submission_target,
 )
+from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.ports.identity import Capability, Principal
+from ge_core.ports.storage import ObjectStorage
 
 #: What each decision means for the pipeline. A mapping rather than a chain of
 #: ifs so that adding a decision is a row here and a member in `ge_core`, and
@@ -104,9 +120,12 @@ async def transition(
 
     # One lifecycle, two rows. Keeping them in step here rather than leaving it
     # to callers is why the catalog and the review queue cannot disagree.
-    await session.execute(
-        sa.update(Task).where(Task.task_id == submission.task_id).values(state=target)
-    )
+    if submission.task_id is not None:
+        await session.execute(
+            sa.update(Task)
+            .where(Task.task_id == submission.task_id)
+            .values(state=target)
+        )
     await session.flush()
     return submission
 
@@ -114,8 +133,10 @@ async def transition(
 async def open_submission(
     session: AsyncSession,
     principal: Principal,
-    task_id: UUID,
+    task_id: UUID | None = None,
     *,
+    draft_id: UUID | None = None,
+    expected_revision_id: UUID | None = None,
     target: SubmissionTarget = SubmissionTarget.REVIEW_ONLY,
     rfq_id: UUID | None = None,
 ) -> Submission:
@@ -133,6 +154,19 @@ async def open_submission(
     that a task measures nothing.
     """
     validate_submission_target(target, rfq_id)
+    if task_id is None:
+        if draft_id is None or expected_revision_id is None:
+            raise ValueError(
+                "draft submissions require draft_id and expected_revision_id"
+            )
+        return await _open_draft_submission(
+            session,
+            principal,
+            draft_id,
+            expected_revision_id,
+            target=target,
+            rfq_id=rfq_id,
+        )
 
     # Shared mutex with gate finalization: a submission pins either the whole
     # current verdict and its exact history, or the next one, never a mixture.
@@ -148,9 +182,13 @@ async def open_submission(
     if gate is None or not gate.passed:
         raise IllegalTransition(ReviewState.DRAFT, ReviewState.SUBMITTED)
 
-    existing = await session.scalar(
-        sa.select(Submission).where(Submission.task_id == task_id)
-    )
+    submission_subject = Submission.task_id == task_id
+    if task.source_draft_revision_id is not None:
+        submission_subject = sa.or_(
+            submission_subject,
+            Submission.draft_revision_id == task.source_draft_revision_id,
+        )
+    existing = await session.scalar(sa.select(Submission).where(submission_subject))
     if existing is not None:
         raise ReviewForbidden(
             f"task version {task_id} already has submission {existing.submission_id}"
@@ -205,6 +243,103 @@ async def open_submission(
     return submission
 
 
+async def _open_draft_submission(
+    session: AsyncSession,
+    principal: Principal,
+    draft_id: UUID,
+    expected_revision_id: UUID,
+    *,
+    target: SubmissionTarget,
+    rfq_id: UUID | None,
+) -> Submission:
+    """Pin a currently passing immutable draft revision for review, never a Task."""
+    if target is not SubmissionTarget.REVIEW_ONLY or rfq_id is not None:
+        raise ReviewForbidden("draft submissions are review_only")
+    draft = await session.scalar(
+        sa.select(TaskDraft)
+        .where(TaskDraft.draft_id == draft_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if draft is None:
+        raise LookupError(f"no draft {draft_id}")
+    if draft.contributor_id != principal.user_id and not principal.is_admin:
+        raise LookupError(f"no draft {draft_id}")
+    revision = await session.scalar(
+        sa.select(DraftRevision)
+        .where(DraftRevision.revision_id == draft.current_revision_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if revision is None or revision.revision_id != expected_revision_id:
+        raise IllegalTransition(ReviewState.DRAFT, ReviewState.SUBMITTED)
+    gate = await session.scalar(
+        sa.select(DraftRevisionGateResult)
+        .where(DraftRevisionGateResult.revision_id == revision.revision_id)
+        .with_for_update()
+    )
+    if gate is None or not gate.passed or gate.evidence_history_id is None:
+        raise IllegalTransition(ReviewState.DRAFT, ReviewState.SUBMITTED)
+    history = await session.scalar(
+        sa.select(GateHistory).where(
+            GateHistory.history_id == gate.evidence_history_id,
+            GateHistory.draft_revision_id == revision.revision_id,
+            GateHistory.task_id.is_(None),
+            GateHistory.digest == revision.harbor_digest,
+        )
+    )
+    if history is None:
+        raise IllegalTransition(ReviewState.DRAFT, ReviewState.SUBMITTED)
+    if gate.quality_check_job_id is None or not await session.scalar(
+        sa.select(DraftQualityCheckRun.job_id).where(
+            DraftQualityCheckRun.job_id == gate.quality_check_job_id,
+            DraftQualityCheckRun.revision_id == revision.revision_id,
+            DraftQualityCheckRun.evidence_history_id == history.history_id,
+        )
+    ):
+        raise IllegalTransition(ReviewState.DRAFT, ReviewState.SUBMITTED)
+    if await session.scalar(
+        sa.select(Submission.submission_id).where(
+            Submission.draft_revision_id == revision.revision_id
+        )
+    ):
+        raise ReviewForbidden(
+            f"draft revision {revision.revision_id} already has a submission"
+        )
+    contributor = await session.get(Contributor, draft.contributor_id)
+    supersedes = await session.scalar(
+        sa.select(Submission.submission_id)
+        .join(DraftRevision, Submission.draft_revision_id == DraftRevision.revision_id)
+        .join(TaskDraft, DraftRevision.draft_id == TaskDraft.draft_id)
+        .where(
+            DraftRevision.draft_id == draft.draft_id,
+            TaskDraft.org == draft.org,
+            TaskDraft.name == draft.name,
+            DraftRevision.sequence < revision.sequence,
+        )
+        .order_by(DraftRevision.sequence.desc())
+    )
+    if supersedes is None and draft.base_task_id is not None:
+        supersedes = await session.scalar(
+            sa.select(Submission.submission_id)
+            .join(Task, Task.source_draft_revision_id == Submission.draft_revision_id)
+            .where(Task.task_id == draft.base_task_id)
+        )
+    submission = Submission(
+        draft_revision_id=revision.revision_id,
+        contributor_id=draft.contributor_id,
+        target=target,
+        evidence_history_id=history.history_id,
+        state=ReviewState.SUBMITTED,
+        is_qualifying=contributor is not None
+        and contributor.status.value == "qualifying",
+        supersedes_submission_id=supersedes,
+    )
+    session.add(submission)
+    await session.flush()
+    return submission
+
+
 async def claim(
     session: AsyncSession, submission: Submission, principal: Principal
 ) -> Submission:
@@ -235,6 +370,7 @@ async def decide(
     summary: str | None = None,
     comments: list[tuple[str | None, str]] | None = None,
     time_spent_seconds: int | None = None,
+    storage: ObjectStorage | None = None,
 ) -> Review:
     """Record a verdict and move the submission.
 
@@ -242,10 +378,23 @@ async def decide(
     calibration signal as much as about fairness: judge-vs-GT agreement is
     worthless if the GT came from the person being measured.
     """
+    locked = await session.scalar(
+        sa.select(Submission)
+        .where(Submission.submission_id == submission.submission_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked is None:
+        raise IllegalTransition(ReviewState.DRAFT, DECISION_TARGET[decision])
+    submission = locked
     if not principal.has(Capability.CAN_REVIEW):
         raise ReviewForbidden("reviewing requires the can_review capability")
     if submission.contributor_id == principal.user_id:
         raise ReviewForbidden("a contributor may not review their own submission")
+    if decision is ReviewDecision.APPROVE and submission.draft_revision_id is not None:
+        if storage is None:
+            raise RuntimeError("draft approval requires bundle storage")
+        await _seal_draft_submission(session, submission, principal, storage)
 
     review = Review(
         submission_id=submission.submission_id,
@@ -271,6 +420,169 @@ async def decide(
     await _update_contributor_counts(session, submission, decision)
     await session.flush()
     return review
+
+
+async def _seal_draft_submission(
+    session: AsyncSession,
+    submission: Submission,
+    principal: Principal,
+    storage: ObjectStorage,
+) -> Task:
+    """Mint exactly one immutable task from the submission's pinned revision."""
+    locked = await session.scalar(
+        sa.select(Submission)
+        .where(Submission.submission_id == submission.submission_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if (
+        locked is None
+        or locked.draft_revision_id is None
+        or locked.state is not ReviewState.IN_REVIEW
+        or (
+            locked.assigned_reviewer_id is not None
+            and locked.assigned_reviewer_id != principal.user_id
+            and not principal.is_admin
+        )
+        or locked.contributor_id == principal.user_id
+    ):
+        raise IllegalTransition(ReviewState.DRAFT, ReviewState.ACCEPTED)
+    existing = await session.scalar(
+        sa.select(Task).where(Task.source_draft_revision_id == locked.draft_revision_id)
+    )
+    if existing is not None:
+        raise IllegalTransition(locked.state, ReviewState.ACCEPTED)
+    draft = await session.scalar(
+        sa.select(TaskDraft)
+        .join(DraftRevision, DraftRevision.draft_id == TaskDraft.draft_id)
+        .where(DraftRevision.revision_id == locked.draft_revision_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if draft is None:
+        raise IllegalTransition(ReviewState.DRAFT, ReviewState.ACCEPTED)
+    revision = await session.scalar(
+        sa.select(DraftRevision)
+        .where(DraftRevision.revision_id == locked.draft_revision_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if revision is None:
+        raise IllegalTransition(ReviewState.DRAFT, ReviewState.ACCEPTED)
+    gate = await session.scalar(
+        sa.select(DraftRevisionGateResult)
+        .where(DraftRevisionGateResult.revision_id == revision.revision_id)
+        .with_for_update()
+    )
+    history = await session.get(GateHistory, locked.evidence_history_id)
+    if (
+        gate is None
+        or not gate.passed
+        or gate.evidence_history_id != locked.evidence_history_id
+        or history is None
+        or history.task_id is not None
+        or history.draft_revision_id != revision.revision_id
+        or history.digest != revision.harbor_digest
+    ):
+        raise IllegalTransition(ReviewState.DRAFT, ReviewState.ACCEPTED)
+    if gate.quality_check_job_id is None or not await session.scalar(
+        sa.select(DraftQualityCheckRun.job_id).where(
+            DraftQualityCheckRun.job_id == gate.quality_check_job_id,
+            DraftQualityCheckRun.revision_id == revision.revision_id,
+            DraftQualityCheckRun.evidence_history_id == history.history_id,
+        )
+    ):
+        raise IllegalTransition(ReviewState.DRAFT, ReviewState.ACCEPTED)
+    await lock_task_identity(session, draft.org, draft.name)
+    if await session.scalar(
+        sa.select(Task.task_id).where(Task.digest == revision.harbor_digest)
+    ):
+        raise IllegalTransition(locked.state, ReviewState.ACCEPTED)
+    base_task: Task | None = None
+    if draft.base_task_id is None:
+        if await session.scalar(
+            sa.select(Task.task_id).where(
+                Task.org == draft.org, Task.name == draft.name
+            )
+        ):
+            raise IllegalTransition(ReviewState.DRAFT, ReviewState.ACCEPTED)
+        version = 1
+    else:
+        base_task = await session.scalar(
+            sa.select(Task)
+            .where(Task.task_id == draft.base_task_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if (
+            base_task is None
+            or base_task.superseded_by_task_id is not None
+            or (base_task.org, base_task.name) != (draft.org, draft.name)
+            or base_task.contributor_id != draft.contributor_id
+        ):
+            raise IllegalTransition(ReviewState.DRAFT, ReviewState.ACCEPTED)
+        version = base_task.version + 1
+    with tempfile.TemporaryDirectory(prefix="ge-draft-seal-") as temporary:
+        root = await materialise_bundle(
+            storage, revision.manifest_digest, Path(temporary)
+        )
+        if harbor_content_digest(root) != revision.harbor_digest:
+            raise IllegalTransition(ReviewState.DRAFT, ReviewState.ACCEPTED)
+        try:
+            metadata = parse_bundle(root)
+        except BundleError as exc:
+            raise IllegalTransition(ReviewState.DRAFT, ReviewState.ACCEPTED) from exc
+    if (metadata.org, metadata.name) != (draft.org, draft.name):
+        raise IllegalTransition(ReviewState.DRAFT, ReviewState.ACCEPTED)
+    provenance = base_task.provenance if base_task else TaskProvenance.CONTRIBUTED
+    visibility = base_task.visibility if base_task else TaskVisibility.PRIVATE
+    task = Task(
+        org=draft.org,
+        name=draft.name,
+        version=version,
+        digest=revision.harbor_digest,
+        archive_digest=revision.manifest_digest,
+        source_draft_revision_id=revision.revision_id,
+        state=ReviewState.ACCEPTED,
+        provenance=provenance,
+        visibility=visibility,
+        contributor_id=draft.contributor_id,
+        title=metadata.title,
+        summary=metadata.summary,
+        domain=metadata.domain,
+        difficulty=metadata.difficulty,
+        tags=metadata.tags,
+        profile_version=metadata.profile_version,
+        task_format_version=metadata.task_format_version,
+        has_structured_prompt=metadata.has_structured_prompt,
+        has_golden_trajectory=metadata.has_golden_trajectory,
+        app_slugs=metadata.app_slugs,
+    )
+    session.add(task)
+    await session.flush()
+    if base_task is not None:
+        base_task.superseded_by_task_id = task.task_id
+    history.task_id = task.task_id
+    session.add(
+        ValidityGateResult(
+            task_id=task.task_id,
+            digest=revision.harbor_digest,
+            nop_reward=gate.nop_reward,
+            oracle_reward=gate.oracle_reward,
+            canary_present=gate.canary_present,
+            schema_valid=gate.schema_valid,
+            quality_check_passed=gate.quality_check_passed,
+            quality_check_notes=gate.quality_check_notes,
+            nop_exceptions=gate.nop_exceptions,
+            oracle_exceptions=gate.oracle_exceptions,
+            gate_error=gate.gate_error,
+            gate_error_detail=gate.gate_error_detail,
+            checked_at=gate.checked_at,
+            evidence_history_id=history.history_id,
+        )
+    )
+    await session.flush()
+    return task
 
 
 async def _update_contributor_counts(

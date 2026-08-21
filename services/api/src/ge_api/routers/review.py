@@ -17,14 +17,22 @@ a role would resurrect the subrole system it exists to delete.
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import UUID
 
 import sqlalchemy as sa
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, HTTPException, Query, Response, status
 
-from ge_api.db.tables import Review, ReviewComment, Submission, Task
-from ge_api.deps import ApiConfig, CurrentUser, DbSession, Reviewer
+from ge_api.authoring_schemas import (
+    AuthenticationErrorRead,
+    AuthoringErrorRead,
+    AuthoringFileRead,
+    AuthoringRevisionRead,
+    AuthoringTreeEntryRead,
+    AuthoringTreeRead,
+)
+from ge_api.db.tables import DraftRevision, Review, ReviewComment, Submission, Task
+from ge_api.deps import ApiConfig, CurrentUser, DbSession, Reviewer, Storage
 from ge_api.schemas import (
     DecisionCreate,
     Page,
@@ -34,6 +42,11 @@ from ge_api.schemas import (
     SubmissionDetail,
     SubmissionRead,
     TaskRead,
+)
+from ge_api.services.authoring import (
+    AuthoringNotFound,
+    list_draft_revision_tree,
+    read_draft_revision_file,
 )
 from ge_api.services.review import (
     IllegalTransition,
@@ -50,6 +63,20 @@ from ge_core.models.review import ReviewState, SubmissionTargetError
 from ge_core.ports.identity import Capability
 
 router = APIRouter(prefix="/review", tags=["review"])
+
+_PINNED_ASSET_ERRORS: dict[int | str, dict[str, Any]] = {
+    401: {
+        "model": AuthenticationErrorRead,
+        "description": "Authentication required",
+        "headers": {"WWW-Authenticate": {"schema": {"type": "string"}}},
+    },
+    404: {"model": AuthoringErrorRead, "description": "Resource not visible"},
+    422: {"model": AuthoringErrorRead, "description": "Invalid authoring input"},
+    503: {
+        "model": AuthoringErrorRead,
+        "description": "Layered authoring storage unavailable",
+    },
+}
 
 
 def _conflict(exc: IllegalTransition) -> HTTPException:
@@ -84,6 +111,8 @@ async def create_submission(
             session,
             principal,
             body.task_id,
+            draft_id=body.draft_id,
+            expected_revision_id=body.expected_revision_id,
             target=body.target,
             rfq_id=body.rfq_id,
         )
@@ -201,7 +230,15 @@ async def get_submission(
             detail=f"no submission {submission_id}",
         )
 
-    task = await session.get(Task, submission.task_id)
+    task = (
+        await session.get(Task, submission.task_id)
+        if submission.task_id is not None
+        else await session.scalar(
+            sa.select(Task).where(
+                Task.source_draft_revision_id == submission.draft_revision_id
+            )
+        )
+    )
     reviews = await session.scalars(
         sa.select(Review)
         .where(Review.submission_id == submission_id)
@@ -209,12 +246,88 @@ async def get_submission(
     )
     detail = SubmissionDetail.model_validate(submission)
     detail.task = TaskRead.model_validate(task) if task is not None else None
+    if submission.draft_revision_id is not None:
+        revision = await session.get(DraftRevision, submission.draft_revision_id)
+        if revision is not None:
+            detail.draft_revision = AuthoringRevisionRead(
+                revision_id=revision.revision_id,
+                sequence=revision.sequence,
+                manifest_digest=revision.manifest_digest,
+                harbor_digest=revision.harbor_digest,
+            )
     if task is not None:
         detail.credential_provenance = await read_credential_provenance(
             session, task, submission.evidence_history_id
         )
     detail.reviews = [await _hydrate_review(session, r) for r in reviews]
     return detail
+
+
+async def _pinned_draft_revision(
+    session: DbSession, principal: CurrentUser, submission_id: UUID
+) -> DraftRevision:
+    submission = await session.get(Submission, submission_id)
+    if (
+        submission is None
+        or submission.draft_revision_id is None
+        or (
+            submission.contributor_id != principal.user_id
+            and not principal.has(Capability.CAN_REVIEW)
+        )
+    ):
+        raise AuthoringNotFound("submission not found")
+    revision = await session.get(DraftRevision, submission.draft_revision_id)
+    if revision is None:
+        raise AuthoringNotFound("submission not found")
+    return revision
+
+
+@router.get(
+    "/submissions/{submission_id}/tree",
+    response_model=AuthoringTreeRead,
+    responses=_PINNED_ASSET_ERRORS,
+)
+async def pinned_submission_tree(
+    principal: CurrentUser,
+    session: DbSession,
+    storage: Storage,
+    response: Response,
+    submission_id: UUID,
+    limit: Annotated[int, Query(ge=1, le=500)] = 250,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> AuthoringTreeRead:
+    revision = await _pinned_draft_revision(session, principal, submission_id)
+    entries = await list_draft_revision_tree(storage, revision)
+    response.headers["Cache-Control"] = "private, no-store"
+    return AuthoringTreeRead(
+        entries=[
+            AuthoringTreeEntryRead.model_validate(item)
+            for item in entries[offset : offset + limit]
+        ],
+        total=len(entries),
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get(
+    "/submissions/{submission_id}/files/{path:path}",
+    response_model=AuthoringFileRead,
+    responses=_PINNED_ASSET_ERRORS,
+)
+async def pinned_submission_file(
+    principal: CurrentUser,
+    session: DbSession,
+    storage: Storage,
+    response: Response,
+    submission_id: UUID,
+    path: str,
+) -> AuthoringFileRead:
+    revision = await _pinned_draft_revision(session, principal, submission_id)
+    response.headers["Cache-Control"] = "private, no-store"
+    return AuthoringFileRead.model_validate(
+        await read_draft_revision_file(storage, revision, path)
+    )
 
 
 @router.post(
@@ -247,6 +360,7 @@ async def claim_submission(
 async def create_decision(
     reviewer: Reviewer,
     session: DbSession,
+    storage: Storage,
     submission_id: UUID,
     body: DecisionCreate,
 ) -> ReviewRead:
@@ -261,6 +375,7 @@ async def create_decision(
             summary=body.summary,
             comments=[(c.anchor, c.body) for c in body.comments],
             time_spent_seconds=body.time_spent_seconds,
+            storage=storage,
         )
     except IllegalTransition as exc:
         raise _conflict(exc) from exc

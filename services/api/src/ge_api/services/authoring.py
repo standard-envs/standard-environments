@@ -23,6 +23,7 @@ from ge_api.db.tables import (
     DraftRevision,
     DraftRevisionGateResult,
     JobSubmission,
+    Submission,
     Task,
     TaskDraft,
     TrialCriterionResult,
@@ -45,6 +46,7 @@ from ge_core.layer_manifest import (
     digest_bytes,
     encode_layer_manifest,
 )
+from ge_core.models.review import ReviewState
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
@@ -290,6 +292,24 @@ async def _locked_revision(
             current_revision_id=current.revision_id,
         )
     return draft, current
+
+
+async def _require_editable_revision(session: AsyncSession, revision_id: UUID) -> None:
+    locked = await session.scalar(
+        sa.select(Submission.submission_id).where(
+            Submission.draft_revision_id == revision_id,
+            Submission.state.in_(
+                [
+                    ReviewState.SUBMITTED,
+                    ReviewState.IN_REVIEW,
+                    ReviewState.CHANGES_REQUESTED,
+                    ReviewState.ACCEPTED,
+                ]
+            ),
+        )
+    )
+    if locked is not None:
+        raise AuthoringConflict("submitted draft revisions are sealed from editing")
 
 
 async def _manifest_entries(
@@ -666,6 +686,24 @@ async def list_draft_tree(
     )
 
 
+async def list_draft_revision_tree(
+    storage: ObjectStorage, revision: DraftRevision
+) -> tuple[AuthoringTreeEntry, ...]:
+    """Read one immutable revision; callers must authorize before invoking."""
+    storage = _require_layered_storage(storage)
+    return tuple(
+        AuthoringTreeEntry(
+            path=entry.path,
+            directory=entry.directory,
+            digest=entry.digest,
+            size_bytes=entry.size,
+        )
+        for entry in sorted(
+            await _manifest_entries(storage, revision), key=lambda item: item.path
+        )
+    )
+
+
 async def read_draft_file(
     session: AsyncSession,
     storage: ObjectStorage,
@@ -677,6 +715,19 @@ async def read_draft_file(
     path = _canonical_path(raw_path)
     draft = await _draft_row(session, principal, draft_id)
     revision = await _current_revision(session, draft)
+    data = await _read_entry(storage, await _manifest_entries(storage, revision), path)
+    try:
+        content = data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise AuthoringValidationError(f"draft file {path} is not UTF-8 text") from exc
+    return AuthoringFile(revision_id=revision.revision_id, path=path, content=content)
+
+
+async def read_draft_revision_file(
+    storage: ObjectStorage, revision: DraftRevision, raw_path: str
+) -> AuthoringFile:
+    storage = _require_layered_storage(storage)
+    path = _canonical_path(raw_path)
     data = await _read_entry(storage, await _manifest_entries(storage, revision), path)
     try:
         content = data.decode("utf-8")
@@ -742,6 +793,7 @@ async def write_draft_file(
     draft, current = await _locked_revision(
         session, principal, draft_id, expected_revision
     )
+    await _require_editable_revision(session, current.revision_id)
     if path == "task.toml":
         _enforce_task_identity(data, draft)
     entries = await _manifest_entries(storage, current)
@@ -796,6 +848,7 @@ async def revert_draft(
     draft, current = await _locked_revision(
         session, principal, draft_id, expected_revision
     )
+    await _require_editable_revision(session, current.revision_id)
     target = await session.scalar(
         sa.select(DraftRevision).where(
             DraftRevision.draft_id == draft.draft_id,

@@ -64,6 +64,12 @@ class DraftRevision(Base):
             "harbor_digest",
             name="uq_draft_revisions_revision_id_harbor_digest",
         ),
+        sa.UniqueConstraint(
+            "revision_id",
+            "harbor_digest",
+            "manifest_digest",
+            name="uq_draft_revisions_revision_harbor_manifest",
+        ),
         sa.ForeignKeyConstraint(
             ("draft_id", "parent_revision_id"),
             ("draft_revisions.draft_id", "draft_revisions.revision_id"),

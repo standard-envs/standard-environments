@@ -10,7 +10,7 @@ from ge_api.gate_diagnostics import (
     GateSchemaDiagnostic,
     schema_diagnostics_from_notes,
 )
-from ge_api.schemas import GateRunRequest, JobEnvSelectors
+from ge_api.schemas import AuthoringRevisionRead, GateRunRequest, JobEnvSelectors
 from ge_core.models.task import GateError, GateOutcome
 from ge_core.ports.runner import RunStatus
 
@@ -30,13 +30,6 @@ type AuthoringErrorCode = Literal[
 
 class AuthenticationErrorRead(BaseModel):
     detail: str
-
-
-class AuthoringRevisionRead(BaseModel):
-    revision_id: UUID
-    sequence: int
-    manifest_digest: str
-    harbor_digest: str
 
 
 class AuthoringDraftRead(BaseModel):

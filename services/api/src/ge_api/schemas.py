@@ -526,9 +526,19 @@ class TrialDetail(TrialRead):
 # --------------------------------------------------------------------------
 
 
+class AuthoringRevisionRead(BaseModel):
+    """The immutable revision pinned by a draft review submission."""
+
+    revision_id: UUID
+    sequence: int
+    manifest_digest: str
+    harbor_digest: str
+
+
 class SubmissionRead(ORMModel):
     submission_id: UUID
-    task_id: UUID
+    task_id: UUID | None
+    draft_revision_id: UUID | None
     contributor_id: str
     target: SubmissionTarget
     rfq_id: UUID | None
@@ -572,6 +582,7 @@ class ReviewRead(ORMModel):
 
 class SubmissionDetail(SubmissionRead):
     task: TaskRead | None = None
+    draft_revision: AuthoringRevisionRead | None = None
     credential_provenance: CredentialProvenanceRead = Field(
         default_factory=CredentialProvenanceRead
     )
@@ -579,9 +590,25 @@ class SubmissionDetail(SubmissionRead):
 
 
 class SubmissionCreate(BaseModel):
-    task_id: UUID
+    task_id: UUID | None = None
+    draft_id: UUID | None = None
+    expected_revision_id: UUID | None = None
     target: SubmissionTarget = SubmissionTarget.REVIEW_ONLY
     rfq_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def _has_one_subject(self) -> SubmissionCreate:
+        draft_selector = (
+            self.draft_id is not None or self.expected_revision_id is not None
+        )
+        if (self.task_id is None) == (self.draft_id is None) or (
+            draft_selector
+            and (self.draft_id is None or self.expected_revision_id is None)
+        ):
+            raise ValueError(
+                "provide task_id or draft_id with expected_revision_id, but not both"
+            )
+        return self
 
 
 class DecisionCreate(BaseModel):
