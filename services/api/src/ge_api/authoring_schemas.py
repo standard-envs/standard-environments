@@ -12,6 +12,7 @@ from ge_api.gate_diagnostics import (
 )
 from ge_api.schemas import GateRunRequest, JobEnvSelectors
 from ge_core.models.task import GateError, GateOutcome
+from ge_core.ports.runner import RunStatus
 
 type AuthoringErrorCode = Literal[
     "authoring_not_found",
@@ -95,6 +96,12 @@ class DraftGateRunRequest(GateRunRequest):
     model_config = ConfigDict(extra="forbid")
 
     expected_revision_id: UUID
+    estimated_usd: float | None = Field(
+        default=None, ge=0, description="NOP and oracle ladder estimate."
+    )
+    quality_estimated_usd: float | None = Field(
+        default=None, ge=0, description="Claude quality-check estimate."
+    )
 
 
 class DraftGateRunRead(BaseModel):
@@ -104,7 +111,12 @@ class DraftGateRunRead(BaseModel):
     digest: str
     kind: str
     status: str
-    estimated_usd: float | None = None
+    estimated_usd: float | None = Field(
+        default=None, description="Whole draft-gate workflow estimate."
+    )
+    quality_estimated_usd: float | None = Field(
+        default=None, description="Quality-check allocation within the workflow."
+    )
     env: JobEnvSelectors = Field(default_factory=JobEnvSelectors)
 
 
@@ -121,6 +133,9 @@ class DraftValidityGateRead(BaseModel):
     canary_present: bool
     schema_valid: bool
     quality_check_passed: bool
+    quality_check_job_id: UUID | None = None
+    quality_check_status: RunStatus | None = None
+    quality_failed_criteria: list[str] = Field(default_factory=list)
     schema_diagnostics: list[GateSchemaDiagnostic] = Field(
         default_factory=list,
         validation_alias=AliasChoices("schema_diagnostics", "quality_check_notes"),

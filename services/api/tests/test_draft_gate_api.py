@@ -18,11 +18,13 @@ from ge_api.db.tables import (
     JobSubmission,
     Task,
     TaskDraft,
+    UserCredential,
     ValidityGateRun,
 )
 from ge_api.deps import get_object_storage
 from ge_api.main import create_app
 from ge_api.testing import as_user
+from ge_core.models.credential import CredentialKind, CredentialProvider
 
 
 def _assert_private(response) -> None:
@@ -46,7 +48,26 @@ async def _create_draft(client, users, *, name: str) -> dict:
 
 
 def _gate_request(revision_id: str) -> dict:
-    return {"expected_revision_id": revision_id, "estimated_usd": 0.0}
+    return {
+        "expected_revision_id": revision_id,
+        "estimated_usd": 0.0,
+        "quality_estimated_usd": 0.0,
+    }
+
+
+async def _quality_credential(session, users) -> UserCredential:
+    credential = UserCredential(
+        user_id=users["contributor"],
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label="quality-api",
+        secret_ref=f"test:quality-api-{uuid4()}",
+        fingerprint=uuid4().hex,
+        hint="test credential",
+    )
+    session.add(credential)
+    await session.flush()
+    return credential
 
 
 async def _gate_row_counts(session) -> tuple[int, int, int]:
@@ -84,6 +105,7 @@ def test_openapi_pins_draft_gate_operations_statuses_and_schemas() -> None:
     request_schema = document["components"]["schemas"]["DraftGateRunRequest"]
     assert "expected_revision_id" in request_schema["required"]
     assert request_schema["properties"]["expected_revision_id"]["format"] == "uuid"
+    assert "quality_estimated_usd" in request_schema["properties"]
 
     queued_schema = document["components"]["schemas"]["DraftGateRunRead"]
     assert {
@@ -94,6 +116,7 @@ def test_openapi_pins_draft_gate_operations_statuses_and_schemas() -> None:
         "kind",
         "status",
         "estimated_usd",
+        "quality_estimated_usd",
         "env",
     }.issubset(queued_schema["properties"])
 
@@ -112,6 +135,10 @@ def test_openapi_pins_draft_gate_operations_statuses_and_schemas() -> None:
         "harbor_digest",
         "validity_gate",
     }.issubset(read_schema["properties"])
+    gate_schema = document["components"]["schemas"]["DraftValidityGateRead"]
+    assert {"quality_check_job_id", "quality_check_status"}.issubset(
+        gate_schema["properties"]
+    )
 
 
 async def test_post_requires_an_expected_revision_without_writing(
@@ -164,13 +191,37 @@ async def test_platform_required_is_private_and_writes_nothing(
     assert await _gate_row_counts(session) == (0, 0, 0)
 
 
+async def test_auto_policy_without_a_claude_credential_refuses_before_queueing(
+    client, session, users
+) -> None:
+    draft = await _create_draft(client, users, name="quality-credential-required")
+
+    response = await client.post(
+        f"/drafts/{draft['draft_id']}/gate",
+        headers=as_user(users["contributor"]),
+        json=_gate_request(draft["current"]["revision_id"]),
+    )
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "credential_conflict"
+    assert "claude-code credential" in response.json()["detail"]
+    _assert_private(response)
+    assert await _gate_row_counts(session) == (0, 0, 0)
+
+
 async def test_post_seeds_the_exact_revision_and_idempotently_queues_no_task(
     client, session, users
 ) -> None:
     draft = await _create_draft(client, users, name="exact-enqueue")
     revision_id = draft["current"]["revision_id"]
+    credential = await _quality_credential(session, users)
     path = f"/drafts/{draft['draft_id']}/gate"
-    request = _gate_request(revision_id)
+    request = {
+        **_gate_request(revision_id),
+        "estimated_usd": 0.2,
+        "quality_estimated_usd": 0.3,
+        "credential_id": str(credential.credential_id),
+    }
 
     first = await client.post(path, headers=as_user(users["contributor"]), json=request)
     second = await client.post(
@@ -188,7 +239,8 @@ async def test_post_seeds_the_exact_revision_and_idempotently_queues_no_task(
         "digest": draft["current"]["harbor_digest"],
         "kind": "validity_gate",
         "status": "pending",
-        "estimated_usd": 0.0,
+        "estimated_usd": 0.5,
+        "quality_estimated_usd": 0.3,
         "env": {},
     }
     for response in (first, second):
@@ -201,6 +253,7 @@ async def test_post_seeds_the_exact_revision_and_idempotently_queues_no_task(
     assert run.task_id is None
     assert str(run.draft_revision_id) == revision_id
     assert run.digest == draft["current"]["harbor_digest"]
+    assert run.quality_estimated_usd == 0.3
     assert projection is not None
     assert projection.digest == draft["current"]["harbor_digest"]
     assert projection.quality_check_passed is False
@@ -246,10 +299,14 @@ async def test_exact_historical_read_survives_edit_and_is_private_to_owner_or_ad
 ) -> None:
     draft = await _create_draft(client, users, name="historical-read")
     original = draft["current"]
+    credential = await _quality_credential(session, users)
     queued = await client.post(
         f"/drafts/{draft['draft_id']}/gate",
         headers=as_user(users["contributor"]),
-        json=_gate_request(original["revision_id"]),
+        json={
+            **_gate_request(original["revision_id"]),
+            "credential_id": str(credential.credential_id),
+        },
     )
     assert queued.status_code == 202, queued.text
     edited = await client.put(
@@ -287,6 +344,8 @@ async def test_exact_historical_read_survives_edit_and_is_private_to_owner_or_ad
     assert gate["revision_id"] == original["revision_id"]
     assert gate["digest"] == original["harbor_digest"]
     assert gate["quality_check_passed"] is False
+    assert gate["quality_check_job_id"] is None
+    assert gate["quality_check_status"] is None
     assert gate["checked_at"] is None
     assert gate["outcome"] == "not_run"
     assert gate["schema_diagnostics"] == []
@@ -302,6 +361,7 @@ async def test_corrupt_materialised_revision_is_refused_without_enqueue(
     client, api_app, session, users, bundle_storage
 ) -> None:
     draft = await _create_draft(client, users, name="corrupt-materialise")
+    credential = await _quality_credential(session, users)
 
     class _CorruptingStorage:
         def __getattr__(self, name: str):
@@ -316,7 +376,10 @@ async def test_corrupt_materialised_revision_is_refused_without_enqueue(
     response = await client.post(
         f"/drafts/{draft['draft_id']}/gate",
         headers=as_user(users["contributor"]),
-        json=_gate_request(draft["current"]["revision_id"]),
+        json={
+            **_gate_request(draft["current"]["revision_id"]),
+            "credential_id": str(credential.credential_id),
+        },
     )
 
     assert response.status_code == 409
@@ -330,6 +393,7 @@ async def test_manifest_identity_mismatch_is_refused_without_enqueue(
     client, session, users
 ) -> None:
     source = await _create_draft(client, users, name="source-identity")
+    credential = await _quality_credential(session, users)
     source_revision = source["current"]
     draft_id, revision_id = uuid4(), uuid4()
     session.add_all(
@@ -358,7 +422,10 @@ async def test_manifest_identity_mismatch_is_refused_without_enqueue(
     response = await client.post(
         f"/drafts/{draft_id}/gate",
         headers=as_user(users["contributor"]),
-        json=_gate_request(str(revision_id)),
+        json={
+            **_gate_request(str(revision_id)),
+            "credential_id": str(credential.credential_id),
+        },
     )
 
     assert response.status_code == 409

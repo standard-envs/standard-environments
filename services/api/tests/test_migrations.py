@@ -336,6 +336,137 @@ def test_draft_gate_migration_refuses_lossy_downgrade(
         engine.dispose()
 
 
+def test_draft_quality_migration_refuses_to_drop_paid_evidence(
+    migrated_database: str,
+) -> None:
+    config = _alembic_config(migrated_database)
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    user_id = f"draft-quality-downgrade-{uuid4()}"
+    draft_id, revision_id, oracle_id, quality_id = (uuid4() for _ in range(4))
+    digest = "sha256:" + "d" * 64
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "INSERT INTO users (user_id, role) "
+                    "VALUES (:user, 'contributor'::role)"
+                ),
+                {"user": user_id},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO task_drafts "
+                    "(draft_id, contributor_id, org, name, current_revision_id) "
+                    "VALUES (:draft, :user, 'migration', 'quality', :revision)"
+                ),
+                {"draft": draft_id, "user": user_id, "revision": revision_id},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO draft_revisions "
+                    "(revision_id, draft_id, sequence, manifest_digest, "
+                    "harbor_digest, created_by) VALUES "
+                    "(:revision, :draft, 1, :digest, :digest, :user)"
+                ),
+                {
+                    "revision": revision_id,
+                    "draft": draft_id,
+                    "digest": digest,
+                    "user": user_id,
+                },
+            )
+            for job_id in (oracle_id, quality_id):
+                connection.execute(
+                    sa.text(
+                        "INSERT INTO job_submissions "
+                        "(job_id, kind, submitted_by, status, harbor_job_config) "
+                        "VALUES (:job, 'validity_gate', :user, 'pending', '{}')"
+                    ),
+                    {"job": job_id, "user": user_id},
+                )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO validity_gate_runs "
+                    "(job_id, draft_revision_id, digest, rung, oracle_authorized) "
+                    "VALUES (:job, :revision, :digest, 'oracle', true)"
+                ),
+                {"job": oracle_id, "revision": revision_id, "digest": digest},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO draft_quality_check_runs "
+                    "(job_id, revision_id, digest, predecessor_oracle_job_id, "
+                    "harbor_version, agent, model, rubric_digest, prompt_digest, "
+                    "output_digest) VALUES (:quality, :revision, :digest, :oracle, "
+                    "'0.21.0', 'claude-code', 'claude-sonnet-4-6', :digest, "
+                    ":digest, :digest)"
+                ),
+                {
+                    "quality": quality_id,
+                    "revision": revision_id,
+                    "digest": digest,
+                    "oracle": oracle_id,
+                },
+            )
+
+        with pytest.raises(sa.exc.DBAPIError, match="durable draft quality evidence"):
+            command.downgrade(config, "108c1d2e3f4a")
+    finally:
+        command.upgrade(config, "head")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("DELETE FROM draft_quality_check_runs WHERE job_id = :job"),
+                {"job": quality_id},
+            )
+            connection.execute(
+                sa.text("DELETE FROM validity_gate_runs WHERE job_id = :job"),
+                {"job": oracle_id},
+            )
+            connection.execute(
+                sa.text("DELETE FROM job_submissions WHERE job_id IN (:a, :b)"),
+                {"a": oracle_id, "b": quality_id},
+            )
+            connection.execute(
+                sa.text(
+                    "ALTER TABLE task_drafts DROP CONSTRAINT "
+                    "fk_task_drafts_current_revision_same_draft"
+                )
+            )
+            connection.execute(
+                sa.text(
+                    "ALTER TABLE draft_revisions DISABLE TRIGGER "
+                    "trg_draft_revisions_append_only"
+                )
+            )
+            connection.execute(
+                sa.text("DELETE FROM draft_revisions WHERE revision_id = :revision"),
+                {"revision": revision_id},
+            )
+            connection.execute(
+                sa.text("DELETE FROM task_drafts WHERE draft_id = :draft"),
+                {"draft": draft_id},
+            )
+            connection.execute(
+                sa.text(
+                    "ALTER TABLE draft_revisions ENABLE TRIGGER "
+                    "trg_draft_revisions_append_only"
+                )
+            )
+            connection.execute(
+                sa.text(
+                    "ALTER TABLE task_drafts ADD CONSTRAINT "
+                    "fk_task_drafts_current_revision_same_draft "
+                    "FOREIGN KEY (draft_id, current_revision_id) "
+                    "REFERENCES draft_revisions(draft_id, revision_id) "
+                    "ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED"
+                )
+            )
+            connection.execute(
+                sa.text("DELETE FROM users WHERE user_id = :user"), {"user": user_id}
+            )
+        engine.dispose()
+
+
 def test_trial_provenance_and_submission_target_backfill(
     migrated_database: str,
 ) -> None:

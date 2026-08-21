@@ -215,6 +215,85 @@ def test_json_mode_prints_only_json(tmp_path: Path, monkeypatch):
     assert document["oracle_reward"] == 1.0
 
 
+def _fake_quality_report(monkeypatch, report: dict | None):
+    def fake(*args: str, **_kwargs: object):
+        if report is not None and "--jobs-dir" in args:
+            jobs_dir = Path(args[args.index("--jobs-dir") + 1])
+            job_name = args[args.index("--job-name") + 1]
+            output = jobs_dir / job_name
+            output.mkdir(parents=True)
+            (output / "check_report.json").write_text(json.dumps(report))
+        return subprocess.CompletedProcess(
+            args, 0, stdout="harbor completed", stderr=""
+        )
+
+    monkeypatch.setattr(_harbor, "harbor", fake)
+
+
+def test_quality_gate_reads_failed_criteria_instead_of_trusting_exit_zero(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    _fake_quality_report(
+        monkeypatch,
+        {
+            "results": [
+                {
+                    "task_name": "demo",
+                    "error": None,
+                    "checks": {
+                        "correctness": {"outcome": "pass", "explanation": "ok"},
+                        "robustness": {"outcome": "fail", "explanation": "broken"},
+                    },
+                }
+            ]
+        },
+    )
+
+    result = main_module._gate_quality(tmp_path, "claude-sonnet-4-6")
+
+    assert not result.ok
+    assert result.detail == "failed criteria: robustness"
+
+
+def test_quality_gate_accepts_pass_and_not_applicable_criteria(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    _fake_quality_report(
+        monkeypatch,
+        {
+            "results": [
+                {
+                    "task_name": "demo",
+                    "error": None,
+                    "checks": {
+                        "correctness": {"outcome": "pass", "explanation": "ok"},
+                        "state": {
+                            "outcome": "not_applicable",
+                            "explanation": "stateless",
+                        },
+                    },
+                }
+            ]
+        },
+    )
+
+    result = main_module._gate_quality(tmp_path, "claude-sonnet-4-6")
+
+    assert result.ok
+    assert result.detail == "quality rubric passed"
+
+
+def test_quality_gate_fails_closed_when_harbor_omits_its_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    _fake_quality_report(monkeypatch, None)
+
+    result = main_module._gate_quality(tmp_path, "claude-sonnet-4-6")
+
+    assert not result.ok
+    assert result.detail == "quality report is unavailable"
+
+
 # --- reading a real harbor job directory ------------------------------------
 
 

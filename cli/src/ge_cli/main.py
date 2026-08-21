@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import tempfile
 from pathlib import Path
 
 import typer
@@ -338,11 +339,60 @@ def _gate_quality(task_dir: Path, model: str) -> Finding:
     ships that as `harbor check`, with a default rubric and a pluggable one, so
     the port is a delegation.
     """
-    result = _harbor.harbor("check", str(task_dir), "--model", model, capture=True)
-    if result.returncode == 0:
+    with tempfile.TemporaryDirectory(prefix="ge-quality-") as raw_jobs_dir:
+        jobs_dir = Path(raw_jobs_dir)
+        job_name = "quality"
+        result = _harbor.harbor(
+            "check",
+            str(task_dir),
+            "--model",
+            model,
+            "--jobs-dir",
+            str(jobs_dir),
+            "--job-name",
+            job_name,
+            capture=True,
+        )
+        if result.returncode != 0:
+            tail = (result.stdout or result.stderr or "").strip().splitlines()[-3:]
+            return Finding(
+                "harbor check", False, " / ".join(tail) or "quality check failed"
+            )
+
+        report_path = jobs_dir / job_name / "check_report.json"
+        if not report_path.is_file():
+            return Finding("harbor check", False, "quality report is unavailable")
+        try:
+            report = json.loads(report_path.read_text())
+            results = report["results"]
+            if not isinstance(results, list) or len(results) != 1:
+                raise ValueError("expected one result")
+            checked = results[0]
+            if not isinstance(checked, dict) or checked.get("error"):
+                raise ValueError("quality check errored")
+            checks = checked["checks"]
+            if not isinstance(checks, dict) or not checks:
+                raise ValueError("quality checks are missing")
+            outcomes = {
+                name: check["outcome"]
+                for name, check in checks.items()
+                if isinstance(name, str) and isinstance(check, dict)
+            }
+            if len(outcomes) != len(checks) or not set(outcomes.values()) <= {
+                "pass",
+                "fail",
+                "not_applicable",
+            }:
+                raise ValueError("quality outcomes are invalid")
+        except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError):
+            return Finding("harbor check", False, "quality report is invalid")
+
+        failed = sorted(name for name, outcome in outcomes.items() if outcome == "fail")
+        if failed:
+            return Finding(
+                "harbor check", False, f"failed criteria: {', '.join(failed)}"
+            )
         return Finding("harbor check", True, "quality rubric passed")
-    tail = (result.stdout or result.stderr or "").strip().splitlines()[-3:]
-    return Finding("harbor check", False, " / ".join(tail) or "quality rubric failed")
 
 
 # --- ge run ------------------------------------------------------------------

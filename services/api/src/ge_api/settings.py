@@ -76,6 +76,7 @@ class ApiSettings(BaseSettings):
     #: would make the §5.5 refusal ceremonial. Replace it with a measured
     #: number once 015 has run the gate against a real apex task.
     gate_estimated_usd: float = 0.25
+    gate_quality_estimated_usd: float = 0.25
     #: Deliberately crude pre-flight estimate for an ordinary Harbor trial.
     #: Until 110 provides historical task/model observations, the only honest
     #: inputs available before launch are fan-out and an explicit token/rate

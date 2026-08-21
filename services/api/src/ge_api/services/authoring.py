@@ -19,10 +19,13 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
+    DraftQualityCheckRun,
     DraftRevision,
     DraftRevisionGateResult,
+    JobSubmission,
     Task,
     TaskDraft,
+    TrialCriterionResult,
 )
 from ge_api.services.bundles import (
     BundleError,
@@ -43,6 +46,7 @@ from ge_core.layer_manifest import (
     encode_layer_manifest,
 )
 from ge_core.ports.identity import Principal
+from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
 
 MAX_FILE_BYTES = 2 * 1024 * 1024
@@ -146,6 +150,36 @@ class DraftRevisionGate:
     draft_id: UUID
     revision: DraftRevision
     gate: DraftRevisionGateResult | None
+    quality_check_status: RunStatus | None = None
+    quality_failed_criteria: tuple[str, ...] = ()
+
+
+async def _quality_state(
+    session: AsyncSession, gate: DraftRevisionGateResult | None
+) -> tuple[RunStatus | None, tuple[str, ...]]:
+    if gate is None or gate.quality_check_job_id is None:
+        return None, ()
+    job = await session.get(JobSubmission, gate.quality_check_job_id)
+    quality = await session.get(DraftQualityCheckRun, gate.quality_check_job_id)
+    failed: tuple[str, ...] = ()
+    if (
+        quality is not None
+        and quality.result_recorded_at is not None
+        and quality.trial_id is not None
+    ):
+        failed = tuple(
+            await session.scalars(
+                sa.select(TrialCriterionResult.criterion_id)
+                .where(
+                    TrialCriterionResult.trial_id == quality.trial_id,
+                    TrialCriterionResult.dimension == "quality",
+                    TrialCriterionResult.status == "scored",
+                    TrialCriterionResult.score == 0.0,
+                )
+                .order_by(TrialCriterionResult.criterion_id)
+            )
+        )
+    return (job.status if job is not None else None), failed
 
 
 def _require_layered_storage(storage: object) -> ObjectStorage:
@@ -574,10 +608,13 @@ async def seed_draft_gate_projection(
     )
     if gate is None:  # pragma: no cover - INSERT .. RETURNING is not needed here
         raise RuntimeError("draft gate projection was not persisted")
+    quality_status, failed = await _quality_state(session, gate)
     return DraftRevisionGate(
         draft_id=draft.draft_id,
         revision=revision,
         gate=gate,
+        quality_check_status=quality_status,
+        quality_failed_criteria=failed,
     )
 
 
@@ -597,10 +634,14 @@ async def read_draft_revision_gate(
     )
     if revision is None:
         raise AuthoringNotFound(f"draft has no revision {revision_id}")
+    gate = await session.get(DraftRevisionGateResult, revision.revision_id)
+    quality_status, failed = await _quality_state(session, gate)
     return DraftRevisionGate(
         draft_id=draft.draft_id,
         revision=revision,
-        gate=await session.get(DraftRevisionGateResult, revision.revision_id),
+        gate=gate,
+        quality_check_status=quality_status,
+        quality_failed_criteria=failed,
     )
 
 
