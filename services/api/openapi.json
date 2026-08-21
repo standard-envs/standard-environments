@@ -107,6 +107,246 @@
         "title": "AgentRosterRead",
         "type": "object"
       },
+      "AuthenticationErrorRead": {
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "AuthenticationErrorRead",
+        "type": "object"
+      },
+      "AuthoringDraftRead": {
+        "properties": {
+          "base_task_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Task Id"
+          },
+          "current": {
+            "$ref": "#/components/schemas/AuthoringRevisionRead"
+          },
+          "draft_id": {
+            "format": "uuid",
+            "title": "Draft Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "org": {
+            "title": "Org",
+            "type": "string"
+          }
+        },
+        "required": [
+          "draft_id",
+          "base_task_id",
+          "org",
+          "name",
+          "current"
+        ],
+        "title": "AuthoringDraftRead",
+        "type": "object"
+      },
+      "AuthoringErrorCode": {
+        "enum": [
+          "authoring_not_found",
+          "authoring_conflict",
+          "revision_conflict",
+          "authoring_validation",
+          "request_validation",
+          "layered_authoring_unavailable"
+        ],
+        "type": "string"
+      },
+      "AuthoringErrorRead": {
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/AuthoringErrorCode"
+          },
+          "current_revision_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Revision Id"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "detail"
+        ],
+        "title": "AuthoringErrorRead",
+        "type": "object"
+      },
+      "AuthoringFileRead": {
+        "properties": {
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "revision_id": {
+            "format": "uuid",
+            "title": "Revision Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision_id",
+          "path",
+          "content"
+        ],
+        "title": "AuthoringFileRead",
+        "type": "object"
+      },
+      "AuthoringFileWrite": {
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "expected_revision_id": {
+            "format": "uuid",
+            "title": "Expected Revision Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expected_revision_id",
+          "content"
+        ],
+        "title": "AuthoringFileWrite",
+        "type": "object"
+      },
+      "AuthoringRevisionRead": {
+        "properties": {
+          "harbor_digest": {
+            "title": "Harbor Digest",
+            "type": "string"
+          },
+          "manifest_digest": {
+            "title": "Manifest Digest",
+            "type": "string"
+          },
+          "revision_id": {
+            "format": "uuid",
+            "title": "Revision Id",
+            "type": "string"
+          },
+          "sequence": {
+            "title": "Sequence",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision_id",
+          "sequence",
+          "manifest_digest",
+          "harbor_digest"
+        ],
+        "title": "AuthoringRevisionRead",
+        "type": "object"
+      },
+      "AuthoringTreeEntryRead": {
+        "properties": {
+          "digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Digest"
+          },
+          "directory": {
+            "title": "Directory",
+            "type": "boolean"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
+          }
+        },
+        "required": [
+          "path",
+          "directory",
+          "digest",
+          "size_bytes"
+        ],
+        "title": "AuthoringTreeEntryRead",
+        "type": "object"
+      },
+      "AuthoringTreeRead": {
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/AuthoringTreeEntryRead"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "entries",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "AuthoringTreeRead",
+        "type": "object"
+      },
       "Body_ingest": {
         "properties": {
           "bundle": {
@@ -5186,6 +5426,353 @@
         ]
       }
     },
+    "/drafts/{draft_id}/files/{path}": {
+      "get": {
+        "operationId": "readAuthoringFile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "draft_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Draft Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringFileRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthenticationErrorRead"
+                }
+              }
+            },
+            "description": "Authentication required",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Resource not visible"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Invalid authoring input"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Layered authoring storage unavailable"
+          }
+        },
+        "summary": "Read a text file from the current draft revision",
+        "tags": [
+          "authoring"
+        ]
+      },
+      "put": {
+        "operationId": "writeAuthoringFile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "draft_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Draft Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthoringFileWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringDraftRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthenticationErrorRead"
+                }
+              }
+            },
+            "description": "Authentication required",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Resource not visible"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Authoring conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Invalid authoring input"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Layered authoring storage unavailable"
+          }
+        },
+        "summary": "Append a revision replacing one editable text file",
+        "tags": [
+          "authoring"
+        ]
+      }
+    },
+    "/drafts/{draft_id}/tree": {
+      "get": {
+        "operationId": "listAuthoringTree",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "draft_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Draft Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 250,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringTreeRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthenticationErrorRead"
+                }
+              }
+            },
+            "description": "Authentication required",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Resource not visible"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Invalid authoring input"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Layered authoring storage unavailable"
+          }
+        },
+        "summary": "Browse the current draft tree",
+        "tags": [
+          "authoring"
+        ]
+      }
+    },
     "/health": {
       "get": {
         "description": "Liveness. Deliberately dependency-free apart from settings.",
@@ -6660,6 +7247,112 @@
         "summary": "Measured diagnostics for one exact task version",
         "tags": [
           "tasks"
+        ]
+      }
+    },
+    "/tasks/{task_id}/drafts": {
+      "post": {
+        "operationId": "createAuthoringDraft",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringDraftRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthenticationErrorRead"
+                }
+              }
+            },
+            "description": "Authentication required",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Resource not visible"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Authoring conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Invalid authoring input"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Layered authoring storage unavailable"
+          }
+        },
+        "summary": "Create or resume an authoring draft",
+        "tags": [
+          "authoring"
         ]
       }
     },
