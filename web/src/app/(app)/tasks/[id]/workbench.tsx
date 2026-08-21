@@ -49,6 +49,7 @@ export function Workbench({ taskId }: { taskId: string }) {
     activeTrial,
     intents,
     identity.userId,
+    "authoring",
   );
   const agents = useAgentRoster(identity.userId);
   const roster = agents.data ?? [];

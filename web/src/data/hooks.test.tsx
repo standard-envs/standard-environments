@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as fixtures from "./fixtures";
 import * as api from "./client";
+import * as authoringApi from "./authoring-client";
 import * as streamApi from "./trial-stream";
 import {
   queryKeys,
@@ -522,6 +523,73 @@ describe("useWorkspace without a trial", () => {
     await waitFor(() => expect(result.current.isLoading).toBe(false));
     expect(client.getQueryState(queryKeys.transcript(""))?.status).toBe("pending");
     expect(client.getQueryState(queryKeys.transcript(""))?.fetchStatus).toBe("idle");
+  });
+});
+
+describe("useWorkspace authoring mode", () => {
+  it("loads the real revision-scoped workspace and replaces its cache after a write", async () => {
+    const initial: authoringApi.AuthoringWorkspace = {
+      draftId: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+      revisionId: "36af7554-ad7d-4141-b9bb-d31b12933aa0",
+      task: { ...fixtures.task, instruction: "Server instruction" },
+      criteria: { ...fixtures.criteria, criteria: [...fixtures.criteria.criteria] },
+    };
+    const updated: authoringApi.AuthoringWorkspace = {
+      ...initial,
+      revisionId: "6b914e4b-d3ca-439f-b208-1d37e5d3a5d2",
+      task: { ...initial.task, instruction: "Saved instruction" },
+    };
+    const load = vi
+      .spyOn(authoringApi, "loadAuthoringWorkspace")
+      .mockResolvedValue(initial);
+    const write = vi
+      .spyOn(authoringApi, "writeAuthoringInstruction")
+      .mockResolvedValue(updated);
+    const fixtureTask = vi.spyOn(api, "fetchTask");
+    const fixtureCriteria = vi.spyOn(api, "fetchCriteria");
+    const { client, Wrapper } = wrapper();
+    const mounted = renderHook(
+      () =>
+        useWorkspace(
+          fixtures.TASK_ID,
+          undefined,
+          intents,
+          "dev-contributor",
+          "authoring",
+        ),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() =>
+      expect(mounted.result.current.resources.task?.instruction).toBe(
+        "Server instruction",
+      ),
+    );
+    expect(load).toHaveBeenCalledWith(fixtures.TASK_ID, "dev-contributor");
+    expect(fixtureTask).not.toHaveBeenCalled();
+    expect(fixtureCriteria).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await mounted.result.current.actions["task.setInstruction"]?.(
+        "Saved instruction",
+      );
+    });
+
+    expect(write).toHaveBeenCalledWith(
+      initial,
+      "Saved instruction",
+      "dev-contributor",
+    );
+    await waitFor(() =>
+      expect(mounted.result.current.resources.task?.instruction).toBe(
+        "Saved instruction",
+      ),
+    );
+    expect(
+      client.getQueryData(
+        queryKeys.authoringWorkspace(fixtures.TASK_ID, "dev-contributor"),
+      ),
+    ).toEqual(updated);
   });
 });
 

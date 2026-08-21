@@ -11,6 +11,120 @@ import { expect, test, type BrowserContext, type Page } from "@playwright/test";
  */
 
 const TASK = "q3-ledger-reconcile";
+const TASK_ID = "a3f9c1d8-4be2-477c-9a1c-3d5e7f9a1b3c";
+const DRAFT_ID = "7db115b0-5575-4d8a-a6f1-dd2481988ceb";
+const REVISION_ID = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
+const TASK_DIGEST = `sha256:${"a".repeat(64)}`;
+const MANIFEST_DIGEST = `sha256:${"b".repeat(64)}`;
+const HARBOR_DIGEST = `sha256:${"c".repeat(64)}`;
+
+function corsHeaders(request: { headers(): Record<string, string> }) {
+  return {
+    "access-control-allow-origin": request.headers().origin ?? "*",
+    "access-control-allow-headers": "content-type,x-dev-user",
+    "access-control-allow-methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
+    "content-type": "application/json",
+  };
+}
+
+async function routeAuthoringWorkspace(target: BrowserContext | Page) {
+  await target.route("http://localhost:8000/tasks/**", async (route) => {
+    const request = route.request();
+    const headers = corsHeaders(request);
+    if (request.method() === "OPTIONS") {
+      await route.fulfill({ status: 204, headers });
+      return;
+    }
+    const isDraftCreate = request.url().endsWith(`/tasks/${TASK_ID}/drafts`);
+    await route.fulfill({
+      status: 200,
+      headers,
+      body: JSON.stringify(
+        isDraftCreate
+          ? {
+              draft_id: DRAFT_ID,
+              base_task_id: TASK_ID,
+              org: "bookkeeping",
+              name: TASK,
+              current: {
+                revision_id: REVISION_ID,
+                sequence: 1,
+                manifest_digest: MANIFEST_DIGEST,
+                harbor_digest: HARBOR_DIGEST,
+              },
+            }
+          : {
+              task_id: TASK_ID,
+              org: "bookkeeping",
+              name: TASK,
+              version: 3,
+              digest: TASK_DIGEST,
+              state: "draft",
+              contributor_id: "dev-contributor",
+              title: "Q3 ledger reconciliation",
+              domain: "accounting",
+              task_format_version: "0.21.0",
+              profile_version: "0.21.0",
+              app_slugs: ["filesystem", "sheets", "ledger"],
+              created_at: "2026-08-19T09:00:00Z",
+              validity_gate: null,
+            },
+      ),
+    });
+  });
+  await target.route("http://localhost:8000/drafts/**", async (route) => {
+    const request = route.request();
+    const headers = corsHeaders(request);
+    if (request.method() === "OPTIONS") {
+      await route.fulfill({ status: 204, headers });
+      return;
+    }
+    const url = request.url();
+    let body: unknown;
+    if (url.endsWith("/files/instruction.md")) {
+      body = {
+        revision_id: REVISION_ID,
+        path: "instruction.md",
+        content:
+          "Reconcile the Q3 general ledger against the bank statement and explain every variance.",
+      };
+    } else if (url.endsWith("/criteria")) {
+      body = {
+        revision_id: REVISION_ID,
+        aggregation: "weighted_mean",
+        criteria: [
+          {
+            id: "balance_ties",
+            statement:
+              "Reconciled balance ties to the bank statement to the cent",
+            kind: "programmatic",
+            path: "tests/ledger/balance_ties.py",
+            dimension: "ledger",
+            function: "rk.spreadsheet_cell_equals",
+            config: {
+              target: "reconciliation.xlsx!B42",
+              compare: "final",
+              tolerance: "0.00",
+            },
+            weight: 2,
+            rubric: null,
+            shared: false,
+          },
+        ],
+      };
+    } else {
+      body = {
+        draft_id: DRAFT_ID,
+        revision_id: REVISION_ID,
+        sequence: 1,
+        manifest_digest: MANIFEST_DIGEST,
+        harbor_digest: HARBOR_DIGEST,
+        validity_gate: null,
+      };
+    }
+    await route.fulfill({ status: 200, headers, body: JSON.stringify(body) });
+  });
+}
 
 async function routeAgentRoster(target: BrowserContext | Page) {
   await target.route("http://localhost:8000/agents", async (route) => {
@@ -51,22 +165,10 @@ async function routeAgentRoster(target: BrowserContext | Page) {
 
 test("open a task, start a run, see the transcript and the grade", async ({ page }) => {
   await routeAgentRoster(page);
+  await routeAuthoringWorkspace(page);
   const apiRequests: Array<{ method: string; body: unknown; devUser: string | undefined }> = [];
   let launched = false;
   let terminal = false;
-  await page.route("http://localhost:8000/tasks/**", async (route) => {
-    const request = route.request();
-    await route.fulfill({
-      status: 200,
-      headers: {
-        "access-control-allow-origin": request.headers().origin ?? "*",
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({
-        task_id: "a3f9c1d8-4be2-477c-9a1c-3d5e7f9a1b3c",
-      }),
-    });
-  });
   await page.route("http://localhost:8000/trials/**", async (route) => {
     const request = route.request();
     await route.fulfill({
@@ -208,6 +310,7 @@ test("open a task, start a run, see the transcript and the grade", async ({ page
 
 test("a read-only identity loses the write affordances", async ({ page }) => {
   await routeAgentRoster(page);
+  await routeAuthoringWorkspace(page);
   await page.goto("/tasks");
 
   await expect(page.getByText("Read-only identity")).toHaveCount(0);
@@ -226,7 +329,8 @@ test("a read-only identity loses the write affordances", async ({ page }) => {
 
 test("simultaneous tabs converge on the server-authoritative active job", async ({ context }) => {
   await routeAgentRoster(context);
-  const taskId = "a3f9c1d8-4be2-477c-9a1c-3d5e7f9a1b3c";
+  await routeAuthoringWorkspace(context);
+  const taskId = TASK_ID;
   const jobId = "7db115b0-5575-4d8a-a6f1-dd2481988ceb";
   let posts = 0;
   let launched = false;
@@ -235,13 +339,6 @@ test("simultaneous tabs converge on the server-authoritative active job", async 
     releasePosts = resolve;
   });
 
-  await context.route("http://localhost:8000/tasks/**", async (route) => {
-    await route.fulfill({
-      status: 200,
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ task_id: taskId }),
-    });
-  });
   await context.route("http://localhost:8000/jobs**", async (route) => {
     const request = route.request();
     const cors = {

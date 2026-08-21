@@ -1,0 +1,140 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+
+import type { CriteriaSet } from "@/contracts";
+import type { ModuleCapabilities } from "../types";
+
+import { criteriaListConfigSchema } from "./manifest";
+import CriteriaList from "./module";
+
+const CAPS: ModuleCapabilities = { canWrite: true, canReview: false, isAdmin: false };
+const criteria: CriteriaSet = {
+  aggregation: "weighted_mean",
+  criteria: [
+    {
+      id: "ledger",
+      statement: "The ledger is reconciled",
+      kind: "judge",
+      weight: 1,
+      path: "tests/ledger/rubric.toml",
+      dimension: "ledger",
+      fn: "judge",
+      config: {
+        files: ["/app/output.json"],
+        bounds: { min: 0, max: 1 },
+      },
+    },
+  ],
+};
+
+describe("CriteriaList", () => {
+  it("renders nested RewardKit configuration as JSON instead of object coercion", () => {
+    render(
+      <CriteriaList
+        instanceId="criteria"
+        config={criteriaListConfigSchema.parse({ defaultExpanded: true })}
+        data={{ criteria }}
+        actions={{
+          "criteria.setWeight": vi.fn(async () => {}),
+          "criteria.setStatement": vi.fn(async () => {}),
+          "criteria.remove": vi.fn(async () => {}),
+          "ui.openCriterion": vi.fn(),
+        }}
+        capabilities={CAPS}
+      />,
+    );
+
+    expect(screen.getByText('["/app/output.json"]')).toBeInTheDocument();
+    expect(screen.getByText('{"min":0,"max":1}')).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent("[object Object]");
+  });
+
+  it("commits an edited criterion statement through the module action", async () => {
+    const user = userEvent.setup();
+    const setStatement = vi.fn(async () => {});
+    render(
+      <CriteriaList
+        instanceId="criteria"
+        config={criteriaListConfigSchema.parse({ defaultExpanded: true })}
+        data={{ criteria }}
+        actions={{
+          "criteria.setWeight": vi.fn(async () => {}),
+          "criteria.setStatement": setStatement,
+          "criteria.remove": vi.fn(async () => {}),
+          "ui.openCriterion": vi.fn(),
+        }}
+        capabilities={CAPS}
+      />,
+    );
+
+    const statement = screen.getByLabelText("criterion statement ledger");
+    await user.clear(statement);
+    await user.type(statement, "The reconciled ledger balances");
+    await user.tab();
+
+    expect(setStatement).toHaveBeenCalledWith(
+      "ledger",
+      "The reconciled ledger balances",
+    );
+  });
+
+  it("commits one weight change on blur instead of one revision per keystroke", async () => {
+    const user = userEvent.setup();
+    const setWeight = vi.fn(async () => {});
+    render(
+      <CriteriaList
+        instanceId="criteria"
+        config={criteriaListConfigSchema.parse({ defaultExpanded: true })}
+        data={{ criteria }}
+        actions={{
+          "criteria.setWeight": setWeight,
+          "criteria.setStatement": vi.fn(async () => {}),
+          "criteria.remove": vi.fn(async () => {}),
+          "ui.openCriterion": vi.fn(),
+        }}
+        capabilities={CAPS}
+      />,
+    );
+
+    const weight = screen.getByRole("spinbutton", { name: "weight" });
+    await user.clear(weight);
+    await user.type(weight, "3");
+    expect(setWeight).not.toHaveBeenCalled();
+    await user.tab();
+
+    expect(setWeight).toHaveBeenCalledTimes(1);
+    expect(setWeight).toHaveBeenCalledWith("ledger", 3);
+  });
+
+  it("rolls back and reports a rejected criterion save", async () => {
+    const user = userEvent.setup();
+    const setStatement = vi.fn(async () => {
+      throw new Error("Draft changed in another tab");
+    });
+    render(
+      <CriteriaList
+        instanceId="criteria"
+        config={criteriaListConfigSchema.parse({ defaultExpanded: true })}
+        data={{ criteria }}
+        actions={{
+          "criteria.setWeight": vi.fn(async () => {}),
+          "criteria.setStatement": setStatement,
+          "criteria.remove": vi.fn(async () => {}),
+          "ui.openCriterion": vi.fn(),
+        }}
+        capabilities={CAPS}
+      />,
+    );
+
+    const statement = screen.getByLabelText("criterion statement ledger");
+    await user.clear(statement);
+    await user.type(statement, "A value that was not persisted");
+    await user.tab();
+
+    await waitFor(() => expect(statement).toHaveValue(criteria.criteria[0]?.statement));
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Draft changed in another tab",
+    );
+  });
+});

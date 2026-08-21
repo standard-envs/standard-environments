@@ -147,8 +147,10 @@ export interface GateCheck {
 export interface AppRef {
   readonly id: string;
   readonly name: string;
-  readonly image: string;
-  readonly stateful: boolean;
+  /** Present only when the catalog detail API has supplied it. */
+  readonly image?: string;
+  /** Present only when the catalog detail API has supplied it. */
+  readonly stateful?: boolean;
 }
 
 export interface Task {
@@ -191,12 +193,22 @@ export interface TaskSummary {
 export type CriterionKind = "programmatic" | "judge";
 
 export interface JudgeRubric {
-  /** `binary` or `likert`, per rewardkit's judge-criteria reference. */
-  readonly type: "binary" | "likert";
+  /** RewardKit's supported rubric result shape. */
+  readonly type: "binary" | "likert" | "numeric";
   readonly judge: string;
   readonly prompt: string;
+  readonly files?: readonly string[];
   readonly negated?: boolean;
+  readonly optional?: boolean;
 }
+
+export type JsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | readonly JsonValue[]
+  | { readonly [key: string]: JsonValue };
 
 export interface Criterion {
   readonly id: string;
@@ -213,7 +225,7 @@ export interface Criterion {
   /** Built-in or custom reward function name (`rk.file_exists`, …). */
   readonly fn: string;
   /** Free-form per-function config, rendered as a key/value table. */
-  readonly config: Readonly<Record<string, string | number | boolean>>;
+  readonly config: Readonly<Record<string, JsonValue>>;
   readonly rubric?: JudgeRubric;
   readonly shared?: boolean;
 }
