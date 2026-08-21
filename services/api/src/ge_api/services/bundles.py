@@ -108,6 +108,18 @@ _HASHED_FILES = ("task.toml", "instruction.md", "README.md")
 _HASHED_DIRS = ("environment", "tests", "solution", "steps")
 
 
+def is_harbor_ignored_path(
+    relative: str, *, gitignore_lines: list[str] | None = None
+) -> bool:
+    """Return whether Harbor omits one canonical bundle path from its digest."""
+    return _harbor_ignore_spec(gitignore_lines).match_file(relative)
+
+
+def _harbor_ignore_spec(lines: list[str] | None = None) -> pathspec.PathSpec:
+    patterns = list(_DEFAULT_IGNORES) if lines is None else lines
+    return pathspec.PathSpec.from_lines("gitignore", patterns)
+
+
 def collect_hashed_files(root: Path) -> list[Path]:
     """The files that contribute to a bundle's Harbor digest.
 
@@ -136,8 +148,10 @@ def collect_hashed_files(root: Path) -> list[Path]:
         if gitignore.is_file()
         else list(_DEFAULT_IGNORES)
     )
-    spec = pathspec.PathSpec.from_lines("gitignore", lines)
-    files = [f for f in files if not spec.match_file(f.relative_to(root).as_posix())]
+    ignore_spec = _harbor_ignore_spec(lines)
+    files = [
+        f for f in files if not ignore_spec.match_file(f.relative_to(root).as_posix())
+    ]
     files.sort(key=lambda p: p.relative_to(root).as_posix())
     return files
 

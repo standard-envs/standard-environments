@@ -1,0 +1,571 @@
+"""Immutable, bundle-native draft authoring.
+
+A draft is a mutable pointer to an append-only chain of layered CAS manifests.
+Editing never creates or updates a ``Task``: promotion into the immutable task
+index is a later workflow with its own verification and approval boundary.
+"""
+
+from __future__ import annotations
+
+import tempfile
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+from typing import cast
+from uuid import UUID, uuid4
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import DraftRevision, Task, TaskDraft
+from ge_api.services.bundles import harbor_content_digest, is_harbor_ignored_path
+from ge_api.services.gate import materialise_bundle
+from ge_core.layer_manifest import (
+    CONTENT_TYPE,
+    REGULAR_MODE,
+    LayerEntry,
+    LayerManifestError,
+    decode_layer_manifest,
+    digest_bytes,
+    encode_layer_manifest,
+)
+from ge_core.ports.identity import Principal
+from ge_core.ports.storage import ObjectStorage
+
+MAX_FILE_BYTES = 2 * 1024 * 1024
+MAX_MANIFEST_BYTES = 16 * 1024 * 1024
+MAX_TREE_ENTRIES = 100_000
+MAX_PATH_BYTES = 1024
+MAX_PATH_COMPONENT_BYTES = 255
+
+_EDITABLE_ROOTS = frozenset({"instruction.md", "task.toml"})
+_EDITABLE_DIRS = frozenset({"tests", "solution"})
+_STORAGE_CAPABILITIES = (
+    "get_bytes",
+    "put_bytes",
+    "put_dir_layered",
+    "materialise_dir",
+)
+
+
+class AuthoringError(Exception):
+    """Base class for stable service-layer failures."""
+
+
+class AuthoringNotFound(AuthoringError, LookupError):
+    """The caller cannot see the requested task, draft, revision, or file."""
+
+
+class AuthoringConflict(AuthoringError, RuntimeError):
+    """The requested mutation is incompatible with current durable state."""
+
+    status_code = 409
+
+    def __init__(
+        self, message: str, *, current_revision_id: UUID | None = None
+    ) -> None:
+        super().__init__(message)
+        self.current_revision_id = current_revision_id
+
+
+class AuthoringValidationError(AuthoringError, ValueError):
+    """Contributor input is outside the bounded text-authoring contract."""
+
+
+class AuthoringStorageUnavailable(AuthoringError, RuntimeError):
+    """The configured object store cannot safely host layered draft revisions."""
+
+    code = "layered_authoring_unavailable"
+
+
+@dataclass(frozen=True, slots=True)
+class AuthoringDraft:
+    draft_id: UUID
+    base_task_id: UUID | None
+    org: str
+    name: str
+    current_revision_id: UUID
+    sequence: int
+    manifest_digest: str
+    harbor_digest: str
+
+
+@dataclass(frozen=True, slots=True)
+class AuthoringTreeEntry:
+    path: str
+    directory: bool
+    digest: str | None
+    size_bytes: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class AuthoringFile:
+    revision_id: UUID
+    path: str
+    content: str
+
+
+def _require_layered_storage(storage: object) -> ObjectStorage:
+    missing = [
+        name
+        for name in _STORAGE_CAPABILITIES
+        if not callable(getattr(storage, name, None))
+    ]
+    if missing:
+        raise AuthoringStorageUnavailable(
+            "draft authoring requires layered object storage capabilities: "
+            + ", ".join(missing)
+        )
+    return cast(ObjectStorage, storage)
+
+
+def _snapshot(draft: TaskDraft, revision: DraftRevision) -> AuthoringDraft:
+    return AuthoringDraft(
+        draft_id=draft.draft_id,
+        base_task_id=draft.base_task_id,
+        org=draft.org,
+        name=draft.name,
+        current_revision_id=revision.revision_id,
+        sequence=revision.sequence,
+        manifest_digest=revision.manifest_digest,
+        harbor_digest=revision.harbor_digest,
+    )
+
+
+def _canonical_path(raw: str) -> str:
+    if not raw or "\\" in raw:
+        raise AuthoringValidationError("bundle path must be a non-empty POSIX path")
+    try:
+        encoded = raw.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise AuthoringValidationError("bundle path must be valid UTF-8") from exc
+    path = PurePosixPath(raw)
+    if (
+        "\x00" in raw
+        or path.is_absolute()
+        or raw != path.as_posix()
+        or any(part in {"", ".", ".."} for part in path.parts)
+        or len(encoded) > MAX_PATH_BYTES
+        or any(
+            len(part.encode("utf-8")) > MAX_PATH_COMPONENT_BYTES for part in path.parts
+        )
+    ):
+        raise AuthoringValidationError(f"unsafe noncanonical bundle path: {raw!r}")
+    return raw
+
+
+def _editable_path(raw: str) -> str:
+    path = _canonical_path(raw)
+    if (
+        path not in _EDITABLE_ROOTS
+        and PurePosixPath(path).parts[0] not in _EDITABLE_DIRS
+    ):
+        raise AuthoringValidationError(
+            "authoring may edit instruction.md, task.toml, tests/**, or solution/**"
+        )
+    if path in _EDITABLE_DIRS:
+        raise AuthoringValidationError(f"{path} is a directory, not an editable file")
+    return path
+
+
+async def _draft_row(
+    session: AsyncSession,
+    principal: Principal,
+    draft_id: UUID,
+    *,
+    for_update: bool = False,
+) -> TaskDraft:
+    statement = sa.select(TaskDraft).where(
+        TaskDraft.draft_id == draft_id,
+        sa.or_(
+            TaskDraft.contributor_id == principal.user_id,
+            sa.true() if principal.is_admin else sa.false(),
+        ),
+    )
+    if for_update:
+        statement = statement.with_for_update().execution_options(
+            populate_existing=True
+        )
+    draft = await session.scalar(statement)
+    if draft is None:
+        raise AuthoringNotFound(f"no draft {draft_id}")
+    return draft
+
+
+async def _current_revision(session: AsyncSession, draft: TaskDraft) -> DraftRevision:
+    revision = await session.get(DraftRevision, draft.current_revision_id)
+    if revision is None or revision.draft_id != draft.draft_id:
+        raise RuntimeError(f"draft {draft.draft_id} has no valid current revision")
+    return revision
+
+
+async def _locked_revision(
+    session: AsyncSession,
+    principal: Principal,
+    draft_id: UUID,
+    expected_revision: UUID,
+) -> tuple[TaskDraft, DraftRevision]:
+    draft = await _draft_row(session, principal, draft_id, for_update=True)
+    current = await _current_revision(session, draft)
+    if current.revision_id != expected_revision:
+        raise AuthoringConflict(
+            "draft changed since it was read; reload before saving",
+            current_revision_id=current.revision_id,
+        )
+    return draft, current
+
+
+async def _manifest_entries(
+    storage: ObjectStorage, revision: DraftRevision
+) -> tuple[LayerEntry, ...]:
+    raw = await storage.get_bytes(revision.manifest_digest)
+    if len(raw) > MAX_MANIFEST_BYTES:
+        raise AuthoringValidationError("draft manifest exceeds 16 MiB")
+    if digest_bytes(raw) != revision.manifest_digest:
+        raise AuthoringValidationError(
+            "draft manifest does not match its content address"
+        )
+    try:
+        entries = decode_layer_manifest(raw)
+    except LayerManifestError as exc:
+        raise AuthoringValidationError(str(exc)) from exc
+    if len(entries) > MAX_TREE_ENTRIES:
+        raise AuthoringValidationError("draft tree has too many entries")
+    return entries
+
+
+async def _read_entry(
+    storage: ObjectStorage, entries: tuple[LayerEntry, ...], path: str
+) -> bytes:
+    if any(item.path == path and item.directory for item in entries):
+        raise AuthoringValidationError(f"{path} is a directory, not a text file")
+    entry = next(
+        (item for item in entries if item.path == path and not item.directory), None
+    )
+    if entry is None or entry.digest is None or entry.size is None:
+        raise AuthoringNotFound(f"draft has no file {path}")
+    if entry.size > MAX_FILE_BYTES:
+        raise AuthoringValidationError(f"draft file {path} exceeds 2 MiB")
+    data = await storage.get_bytes(entry.digest)
+    if len(data) != entry.size or digest_bytes(data) != entry.digest:
+        raise AuthoringValidationError(
+            f"draft file {path} does not match its content address"
+        )
+    return data
+
+
+async def _reject_ignored(
+    storage: ObjectStorage, entries: tuple[LayerEntry, ...], path: str
+) -> None:
+    gitignore = next(
+        (item for item in entries if item.path == ".gitignore" and not item.directory),
+        None,
+    )
+    lines: list[str] | None = None
+    if gitignore is not None:
+        assert gitignore.digest is not None and gitignore.size is not None
+        if gitignore.size > MAX_FILE_BYTES:
+            raise AuthoringValidationError("draft .gitignore exceeds 2 MiB")
+        raw = await storage.get_bytes(gitignore.digest)
+        if len(raw) != gitignore.size or digest_bytes(raw) != gitignore.digest:
+            raise AuthoringValidationError(
+                "draft .gitignore does not match its content address"
+            )
+        try:
+            lines = raw.decode("utf-8").splitlines()
+        except UnicodeDecodeError as exc:
+            raise AuthoringValidationError("draft .gitignore is not UTF-8") from exc
+    if is_harbor_ignored_path(path, gitignore_lines=lines):
+        raise AuthoringValidationError(f"draft file {path} is ignored by Harbor")
+
+
+def _enforce_rewardkit_policy(entries: tuple[LayerEntry, ...], path: str) -> None:
+    target = PurePosixPath(path)
+    if target.parts[0] != "tests" or target.suffix.lower() != ".toml":
+        return
+    canonical = path == "tests/reward.toml" or (
+        len(target.parts) == 3
+        and target.name == "rubric.toml"
+        and not target.parts[1].startswith((".", "__"))
+    )
+    siblings = [
+        entry.path
+        for entry in entries
+        if not entry.directory
+        and entry.path != path
+        and PurePosixPath(entry.path).parent == target.parent
+        and PurePosixPath(entry.path).suffix.lower() == ".toml"
+    ]
+    if not canonical or siblings:
+        raise AuthoringValidationError(
+            "this editor's RewardKit authoring policy allows tests/reward.toml "
+            "and one tests/<dimension>/rubric.toml per dimension; other TOML "
+            "layouts are ambiguous here"
+        )
+
+
+def _enforce_task_identity(data: bytes, draft: TaskDraft) -> None:
+    try:
+        raw = tomllib.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+        raise AuthoringValidationError(
+            "task.toml must remain valid UTF-8 TOML"
+        ) from exc
+    expected = f"{draft.org}/{draft.name}"
+    task = raw.get("task")
+    if not isinstance(task, dict) or task.get("name") != expected:
+        raise AuthoringValidationError(
+            f"task.toml identity [task].name must remain {expected!r}"
+        )
+
+
+async def create_or_resume_draft(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    base_task_id: UUID,
+) -> AuthoringDraft:
+    storage = _require_layered_storage(storage)
+    task = await session.scalar(
+        sa.select(Task)
+        .where(Task.task_id == base_task_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if task is None or (
+        task.contributor_id != principal.user_id and not principal.is_admin
+    ):
+        raise AuthoringNotFound(f"no task {base_task_id}")
+    if task.superseded_by_task_id is not None:
+        raise AuthoringConflict("only the current immutable task version is editable")
+    existing = await session.scalar(
+        sa.select(TaskDraft).where(TaskDraft.base_task_id == task.task_id)
+    )
+    if existing is not None:
+        return _snapshot(existing, await _current_revision(session, existing))
+    if task.archive_digest is None:
+        raise AuthoringValidationError(
+            "task bundle is indexed but absent from object storage"
+        )
+
+    with tempfile.TemporaryDirectory(prefix="ge-authoring-seed-") as temporary:
+        source = await materialise_bundle(storage, task.archive_digest, Path(temporary))
+        if harbor_content_digest(source) != task.digest:
+            raise AuthoringValidationError(
+                "stored task bundle does not match its Harbor digest"
+            )
+        stored = await storage.put_dir_layered(source)
+
+    draft_id, revision_id = uuid4(), uuid4()
+    draft = TaskDraft(
+        draft_id=draft_id,
+        contributor_id=task.contributor_id,
+        org=task.org,
+        name=task.name,
+        base_task_id=task.task_id,
+        current_revision_id=revision_id,
+    )
+    revision = DraftRevision(
+        revision_id=revision_id,
+        draft_id=draft_id,
+        parent_revision_id=None,
+        sequence=1,
+        manifest_digest=stored.digest,
+        harbor_digest=task.digest,
+        created_by=principal.user_id,
+    )
+    session.add_all([draft, revision])
+    await session.flush()
+    return _snapshot(draft, revision)
+
+
+async def get_draft(
+    session: AsyncSession, principal: Principal, draft_id: UUID
+) -> AuthoringDraft:
+    draft = await _draft_row(session, principal, draft_id)
+    return _snapshot(draft, await _current_revision(session, draft))
+
+
+async def list_draft_tree(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    draft_id: UUID,
+) -> tuple[AuthoringTreeEntry, ...]:
+    storage = _require_layered_storage(storage)
+    draft = await _draft_row(session, principal, draft_id)
+    revision = await _current_revision(session, draft)
+    entries = await _manifest_entries(storage, revision)
+    return tuple(
+        AuthoringTreeEntry(
+            path=entry.path,
+            directory=entry.directory,
+            digest=entry.digest,
+            size_bytes=entry.size,
+        )
+        for entry in sorted(entries, key=lambda item: item.path)
+    )
+
+
+async def read_draft_file(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    draft_id: UUID,
+    raw_path: str,
+) -> AuthoringFile:
+    storage = _require_layered_storage(storage)
+    path = _canonical_path(raw_path)
+    draft = await _draft_row(session, principal, draft_id)
+    revision = await _current_revision(session, draft)
+    data = await _read_entry(storage, await _manifest_entries(storage, revision), path)
+    try:
+        content = data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise AuthoringValidationError(f"draft file {path} is not UTF-8 text") from exc
+    return AuthoringFile(revision_id=revision.revision_id, path=path, content=content)
+
+
+async def _append_manifest_revision(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    draft: TaskDraft,
+    current: DraftRevision,
+    entries: list[LayerEntry],
+) -> DraftRevision:
+    manifest = encode_layer_manifest(entries)
+    manifest_digest = digest_bytes(manifest)
+    if manifest_digest == current.manifest_digest:
+        return current
+    stored = await storage.put_bytes(manifest, content_type=CONTENT_TYPE)
+    if stored.digest != manifest_digest:
+        raise AuthoringValidationError(
+            "object storage returned the wrong manifest digest"
+        )
+    with tempfile.TemporaryDirectory(prefix="ge-authoring-digest-") as temporary:
+        root = Path(temporary) / "bundle"
+        await storage.materialise_dir(manifest_digest, root)
+        harbor_digest = harbor_content_digest(root)
+    revision = DraftRevision(
+        revision_id=uuid4(),
+        draft_id=draft.draft_id,
+        parent_revision_id=current.revision_id,
+        sequence=current.sequence + 1,
+        manifest_digest=manifest_digest,
+        harbor_digest=harbor_digest,
+        created_by=principal.user_id,
+    )
+    session.add(revision)
+    draft.current_revision_id = revision.revision_id
+    await session.flush()
+    return revision
+
+
+async def write_draft_file(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    draft_id: UUID,
+    raw_path: str,
+    content: str,
+    *,
+    expected_revision: UUID,
+) -> AuthoringDraft:
+    storage = _require_layered_storage(storage)
+    path = _editable_path(raw_path)
+    try:
+        data = content.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise AuthoringValidationError("draft content must be valid UTF-8") from exc
+    if len(data) > MAX_FILE_BYTES:
+        raise AuthoringValidationError("draft file exceeds 2 MiB")
+    draft, current = await _locked_revision(
+        session, principal, draft_id, expected_revision
+    )
+    if path == "task.toml":
+        _enforce_task_identity(data, draft)
+    entries = await _manifest_entries(storage, current)
+    await _reject_ignored(storage, entries, path)
+    _enforce_rewardkit_policy(entries, path)
+    if any(entry.path == path and entry.directory for entry in entries):
+        raise AuthoringValidationError(f"{path} is a directory, not an editable file")
+    parents = {parent.as_posix() for parent in PurePosixPath(path).parents}
+    if any(not entry.directory and entry.path in parents for entry in entries):
+        raise AuthoringValidationError(f"{path} is nested below a bundle file")
+
+    digest = digest_bytes(data)
+    old = next(
+        (entry for entry in entries if entry.path == path and not entry.directory),
+        None,
+    )
+    if old is not None and old.digest == digest and old.size == len(data):
+        return _snapshot(draft, current)
+    stored = await storage.put_bytes(data)
+    if stored.digest != digest:
+        raise AuthoringValidationError("object storage returned the wrong file digest")
+
+    updated = [entry for entry in entries if entry.path != path]
+    for parent in PurePosixPath(path).parents:
+        relative = parent.as_posix()
+        if relative != "." and not any(entry.path == relative for entry in updated):
+            updated.append(LayerEntry(path=relative, directory=True))
+    updated.append(
+        LayerEntry(
+            path=path,
+            digest=digest,
+            size=len(data),
+            mode=old.mode if old is not None else REGULAR_MODE,
+        )
+    )
+    revision = await _append_manifest_revision(
+        session, storage, principal, draft, current, updated
+    )
+    return _snapshot(draft, revision)
+
+
+async def revert_draft(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    draft_id: UUID,
+    revision_id: UUID,
+    *,
+    expected_revision: UUID,
+) -> AuthoringDraft:
+    storage = _require_layered_storage(storage)
+    draft, current = await _locked_revision(
+        session, principal, draft_id, expected_revision
+    )
+    target = await session.scalar(
+        sa.select(DraftRevision).where(
+            DraftRevision.draft_id == draft.draft_id,
+            DraftRevision.revision_id == revision_id,
+        )
+    )
+    if target is None:
+        raise AuthoringNotFound(f"draft has no revision {revision_id}")
+    if target.manifest_digest == current.manifest_digest:
+        return _snapshot(draft, current)
+
+    await _manifest_entries(storage, target)
+    with tempfile.TemporaryDirectory(prefix="ge-authoring-revert-") as temporary:
+        root = Path(temporary) / "bundle"
+        await storage.materialise_dir(target.manifest_digest, root)
+        if harbor_content_digest(root) != target.harbor_digest:
+            raise AuthoringValidationError(
+                "target revision does not match its Harbor digest"
+            )
+    revision = DraftRevision(
+        revision_id=uuid4(),
+        draft_id=draft.draft_id,
+        parent_revision_id=current.revision_id,
+        sequence=current.sequence + 1,
+        manifest_digest=target.manifest_digest,
+        harbor_digest=target.harbor_digest,
+        created_by=principal.user_id,
+    )
+    session.add(revision)
+    draft.current_revision_id = revision.revision_id
+    await session.flush()
+    return _snapshot(draft, revision)
