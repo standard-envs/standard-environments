@@ -1195,6 +1195,7 @@ async def _run_job_submit(args: argparse.Namespace) -> int:
                 task,
                 meter=build_cost_meter(settings),
                 bundle_root=settings.bundle_root,
+                model_catalogs=api_settings.credential_model_catalogs,
                 agents=agents,
                 credential_id=UUID(args.credential_id) if args.credential_id else None,
                 judge_credential_id=(

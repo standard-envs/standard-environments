@@ -186,6 +186,7 @@ async def test_a_submitted_task_is_materialised_run_and_ingested(
         ingested_task,
         meter=service._services.meter,
         bundle_root=data_dir / "bundles",
+        model_catalogs=[],
         agents=["nop"],
         submitted_by="dev-contributor",
         estimated_usd=0.0,
@@ -234,6 +235,7 @@ async def test_materialising_twice_is_a_no_op(
         ingested_task,
         meter=RefusingMeterAllowing(),
         bundle_root=bundle_root,
+        model_catalogs=[],
         agents=["nop"],
         submitted_by="dev-contributor",
     )
@@ -285,6 +287,7 @@ async def test_a_refused_job_leaves_nothing_in_the_queue(
             ingested_task,
             meter=service._services.meter,
             bundle_root=tmp_path / "data" / "bundles",
+            model_catalogs=[],
             agents=["nop"],
             submitted_by="dev-contributor",
             estimated_usd=500.0,
@@ -311,6 +314,7 @@ async def test_a_task_with_no_bundle_is_refused_rather_than_queued(
             ingested_task,
             meter=RefusingMeterAllowing(),
             bundle_root=tmp_path / "bundles",
+            model_catalogs=[],
             agents=["nop"],
         )
     assert await store.pending_count(session, kinds=[HARBOR_RUN_KIND]) == 0

@@ -26,7 +26,11 @@ async def list_agents(
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> Page[AgentRosterRead]:
     limit = min(limit, settings.max_page_size)
-    roster = await list_agent_roster(session, user_id=principal.user_id)
+    roster = await list_agent_roster(
+        session,
+        user_id=principal.user_id,
+        model_catalogs=settings.credential_model_catalogs,
+    )
     return Page(
         items=roster[offset : offset + limit],
         total=len(roster),

@@ -21,7 +21,7 @@ import json
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -29,11 +29,17 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables import Job, JobCredential, JobSubmission, Task, Trial
 from ge_api.services.bundles import ingest_bundle
-from ge_api.services.jobs import estimate_task_job_usd, submit_task_job
+from ge_api.services.jobs import (
+    JobSubmissionRefused,
+    estimate_task_job_usd,
+    submit_task_job,
+)
+from ge_api.settings import ApiSettings
 from ge_api.testing import as_user, write_bundle
 from ge_core.adapters.factory import build_services
 from ge_core.adapters.noop_meter import NoopCostMeter
 from ge_core.config import MeterSettings, Settings
+from ge_core.models.credential import CredentialRole
 from ge_core.models.market import CredentialSource
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
@@ -159,6 +165,7 @@ async def test_concurrent_sessions_replay_one_active_principal_task_job(
                 stored_task,
                 meter=meter,
                 bundle_root=tmp_path / "bundles",
+                model_catalogs=[],
                 agents=["nop"],
                 submitted_by=user_id,
             )
@@ -866,6 +873,192 @@ async def test_submission_binds_codex_credential_with_spendless_sibling(
     )
     assert binding is not None
     assert str(binding.credential_id) == credential_id
+
+
+async def test_submission_rejects_model_outside_exact_credential_catalog(
+    client, api_app, session, task, tmp_path
+) -> None:
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openai",
+            "kind": "oauth_subscription",
+            "label": "codex subscription",
+            "secret": json.dumps(
+                {
+                    "tokens": {
+                        "access_token": "eyJhbGciOiJSUzI1NiJ9.payload.signature",
+                        "refresh_token": "rt_" + "K7mQ3xV" * 6,
+                    }
+                }
+            ),
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 201, created.text
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["codex"],
+            "credential_id": created.json()["credential_id"],
+            "models": ["anthropic/claude-sonnet-4-6"],
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert "not allowed" in response.json()["detail"]
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 0
+    )
+
+
+async def test_shared_submission_service_requires_exact_credential_model_catalog(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """The API and CLI share this boundary, so neither may bypass validation."""
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openai",
+            "kind": "api_key",
+            "label": "shared-service codex api",
+            "secret": "sk-proj-" + "R6mV3xQ" * 7,
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 201, created.text
+    credential_id = UUID(created.json()["credential_id"])
+    submit = {
+        "meter": api_app.state.services.meter,
+        "bundle_root": api_app.state.services.settings.bundle_root,
+        "model_catalogs": ApiSettings().credential_model_catalogs,
+        "agents": ["codex"],
+        "credential_id": credential_id,
+        "submitted_by": "dev-contributor",
+    }
+
+    with pytest.raises(JobSubmissionRefused, match="not allowed"):
+        await submit_task_job(
+            session,
+            task,
+            models=["anthropic/claude-sonnet-4-6"],
+            **submit,
+        )
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 0
+    )
+
+    job = await submit_task_job(
+        session,
+        task,
+        models=["openai/gpt-5.4-mini"],
+        **submit,
+    )
+    assert job.harbor_job_config["agents"] == [
+        {"name": "codex", "model_name": "openai/gpt-5.4-mini"}
+    ]
+    assert {binding.credential_id for binding in job.credentials} == {credential_id}
+
+
+async def test_submission_persists_allowed_model_with_exact_credential(
+    client, api_app, session, task, tmp_path
+) -> None:
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openai",
+            "kind": "api_key",
+            "label": "codex api",
+            "secret": "sk-proj-" + "Q4mZ7pL" * 7,
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 201, created.text
+    credential_id = created.json()["credential_id"]
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["codex"],
+            "credential_id": credential_id,
+            "models": ["openai/gpt-5.4-mini"],
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    job = await session.get(JobSubmission, response.json()["job_id"])
+    assert job is not None
+    assert job.harbor_job_config["agents"] == [
+        {"name": "codex", "model_name": "openai/gpt-5.4-mini"}
+    ]
+    binding = await session.get(JobCredential, (job.job_id, CredentialRole.AGENT))
+    assert binding is not None
+    assert str(binding.credential_id) == credential_id
+
+
+async def test_submission_does_not_replace_stale_selected_credential(
+    client, api_app, session, task, tmp_path
+) -> None:
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+
+    async def register(label: str, refresh: str):
+        return await client.post(
+            "/settings/credentials",
+            json={
+                "provider": "openai",
+                "kind": "oauth_subscription",
+                "label": label,
+                "secret": json.dumps(
+                    {
+                        "tokens": {
+                            "access_token": "eyJhbGciOiJSUzI1NiJ9.payload.signature",
+                            "refresh_token": refresh,
+                        }
+                    }
+                ),
+            },
+            headers=as_user("dev-contributor"),
+        )
+
+    original = await register("original", "rt_" + "F8wLm2q" * 6)
+    assert original.status_code == 201, original.text
+    credential_id = original.json()["credential_id"]
+    roster = await client.get("/agents", headers=as_user("dev-contributor"))
+    codex = next(item for item in roster.json()["items"] if item["name"] == "codex")
+    model = codex["model_catalog"]["choices"][0]
+    assert codex["satisfying_credential_id"] == credential_id
+
+    revoked = await client.delete(
+        f"/settings/credentials/{credential_id}",
+        headers=as_user("dev-contributor"),
+    )
+    assert revoked.status_code == 200, revoked.text
+    replacement = await register("replacement", "rt_" + "V9pXc4n" * 6)
+    assert replacement.status_code == 201, replacement.text
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["codex"],
+            "credential_id": credential_id,
+            "models": [model],
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 0
+    )
 
 
 async def test_explicit_non_secret_environment_is_preserved(

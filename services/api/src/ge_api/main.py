@@ -206,7 +206,8 @@ async def _private_cache_boundary(
     response = await call_next(request)
     path = request.url.path
     existing_private_read = request.method == "GET" and (
-        path.startswith("/jobs/")
+        path == "/agents"
+        or path.startswith("/jobs/")
         or (path.startswith("/trials/") and path.endswith("/stream"))
     )
     if existing_private_read or _is_authoring_path(path):

@@ -77,9 +77,10 @@ class AgentAvailability(StrEnum):
 
 
 class ModelCatalogState(StrEnum):
-    """What the pinned runtime can honestly say about selectable models."""
+    """What the API can honestly say about selectable models."""
 
     RUNTIME_DEFAULT = "runtime_default"
+    CREDENTIAL_DERIVED = "credential_derived"
     UNKNOWN = "unknown"
 
 
@@ -91,6 +92,5 @@ class NativeAgentDefinition:
     credential_provider: CredentialProvider | None
     credential_kinds: tuple[CredentialKind, ...]
     model_catalog_state: ModelCatalogState
-    model_choices: tuple[str, ...] = ()
     error: str | None = None
     discovery_fallback: bool = False

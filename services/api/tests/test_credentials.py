@@ -1283,6 +1283,7 @@ async def test_the_database_refuses_a_credential_variable_directly(
         task,
         meter=NoopCostMeter(MeterSettings()),
         bundle_root=Path("/tmp/bundles"),
+        model_catalogs=[],
         agents=["claude-code"],
         submitted_by=users["contributor"],
     )
@@ -1611,6 +1612,7 @@ async def test_a_named_credential_without_a_submitter_is_refused(
             task,
             meter=NoopCostMeter(MeterSettings()),
             bundle_root=Path("/tmp/bundles"),
+            model_catalogs=[],
             agents=["claude-code"],
             credential_id=uuid4(),
         )

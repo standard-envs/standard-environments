@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -40,7 +41,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import JobCredential, JobSubmission, Task
+from ge_api.db.tables import JobCredential, JobSubmission, Task, UserCredential
 from ge_api.services.credentials import select_credentials_for_job
 from ge_api.services.gate import (
     bundle_path,
@@ -48,6 +49,7 @@ from ge_api.services.gate import (
     materialise_bundle,
 )
 from ge_api.services.job_env import JobEnvRefused, build_job_env
+from ge_api.settings import CredentialModelCatalog
 from ge_core.models.credential import CredentialRole
 from ge_core.ports.meter import CostMeter, enforce_ceiling
 from ge_core.ports.runner import RunStatus
@@ -80,6 +82,41 @@ class JobSubmissionRefused(RuntimeError):
 
 class ActiveJobInvariantError(RuntimeError):
     """A principal/task scope contains more than one nonterminal platform run."""
+
+
+def _validate_models_for_selected_credential(
+    *,
+    models: Sequence[str] | None,
+    selected: Mapping[CredentialRole, UserCredential],
+    catalogs: Sequence[CredentialModelCatalog],
+) -> None:
+    """Fail closed when an explicit model cannot follow its bound credential."""
+    if not models:
+        return
+    credential = selected.get(CredentialRole.AGENT)
+    if credential is None:
+        raise JobSubmissionRefused("models require one exact runnable agent credential")
+    catalog = next(
+        (
+            item
+            for item in catalogs
+            if item.provider is credential.provider and item.kind is credential.kind
+        ),
+        None,
+    )
+    if catalog is None:
+        raise JobSubmissionRefused(
+            "no model catalog is configured for credential "
+            f"{credential.credential_id} ({credential.provider.value}/"
+            f"{credential.kind.value})"
+        )
+    disallowed = sorted(set(models) - set(catalog.choices))
+    if disallowed:
+        raise JobSubmissionRefused(
+            "models not allowed for credential "
+            f"{credential.credential_id} ({credential.provider.value}/"
+            f"{credential.kind.value}): " + ", ".join(disallowed)
+        )
 
 
 async def active_task_job(
@@ -246,6 +283,7 @@ async def submit_task_job(
     *,
     meter: CostMeter,
     bundle_root: Path,
+    model_catalogs: Sequence[CredentialModelCatalog],
     agents: list[str],
     models: list[str] | None = None,
     n_attempts: int = 1,
@@ -304,6 +342,7 @@ async def submit_task_job(
     # API/CLI/service entrypoint reached this function.
     estimated_usd = max(server_estimate, estimated_usd or 0.0)
     bindings: dict[CredentialRole, UUID] = {}
+    selected: dict[CredentialRole, UserCredential] = {}
     if submitted_by is None and (credential_id or judge_credential_id):
         # Silently dropping it was the invisible BYO-to-platform downgrade the
         # worker's own guard exists to stop -- and dropping it here meant that
@@ -327,6 +366,9 @@ async def submit_task_job(
             judge_credential_id=judge_credential_id,
         )
         bindings = {role: c.credential_id for role, c in selected.items()}
+    _validate_models_for_selected_credential(
+        models=models, selected=selected, catalogs=model_catalogs
+    )
 
     config = task_job_config(
         bundle_root, task, agents=agents, models=models, n_attempts=n_attempts

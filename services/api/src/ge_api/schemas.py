@@ -805,8 +805,10 @@ class AgentModelCatalogRead(BaseModel):
 
     Harbor 0.21 has no authoritative model catalog.  ``runtime_default`` means
     the agent declares a fixed provider and accepts an omitted model; it does
-    not turn historical trial model names into choices.  ``unknown`` is the
-    fail-closed state for provider-selectable or unloadable agents.
+    not turn historical trial model names into choices. ``credential_derived``
+    means every choice belongs to the caller's one runnable credential for the
+    exact provider/kind path. ``unknown`` is the fail-closed state for
+    provider-selectable or unloadable agents.
     """
 
     state: ModelCatalogState

@@ -27,6 +27,7 @@ export function Workbench({ taskId }: { taskId: string }) {
   const router = useRouter();
   const { capabilities, identity } = useIdentity();
   const [chosenAgent, setChosenAgent] = useState<string>("");
+  const [chosenModel, setChosenModel] = useState<string>("");
   const run = usePlatformRun(taskId, identity.userId);
   const activeTrial = run.job?.trialIds[0] ?? run.job?.liveTrialIds[0];
 
@@ -54,12 +55,22 @@ export function Workbench({ taskId }: { taskId: string }) {
   const agents = useAgentRoster(identity.userId);
   const roster = agents.data ?? [];
   const selectedAgent = selectAvailableAgent(roster, chosenAgent);
+  const selectedModel = selectAvailableModel(roster, selectedAgent, chosenModel);
+  const selectedCredentialId = roster.find(
+    (agent) => agent.name === selectedAgent,
+  )?.satisfyingCredentialId;
 
   const task = resources.task;
   const startPlatformRun = run.start;
   const startRun = useCallback(() => {
-    if (selectedAgent) void startPlatformRun(selectedAgent).catch(() => undefined);
-  }, [selectedAgent, startPlatformRun]);
+    if (selectedAgent) {
+      void startPlatformRun(
+        selectedAgent,
+        selectedModel || undefined,
+        selectedCredentialId,
+      ).catch(() => undefined);
+    }
+  }, [selectedAgent, selectedCredentialId, selectedModel, startPlatformRun]);
 
   const runIsActive = run.job?.status === "pending" || run.job?.status === "running";
 
@@ -90,7 +101,12 @@ export function Workbench({ taskId }: { taskId: string }) {
         <AgentSelector
           agents={roster}
           value={selectedAgent}
-          onChange={setChosenAgent}
+          onChange={(agent) => {
+            setChosenAgent(agent);
+            setChosenModel("");
+          }}
+          modelValue={selectedModel}
+          onModelChange={setChosenModel}
           isLoading={agents.isPending && agents.fetchStatus !== "idle"}
         />
         <Button
@@ -210,6 +226,18 @@ export function selectAvailableAgent(
       ? chosenAgent
       : roster.find((agent) => agent.state === "available")?.name) ?? ""
   );
+}
+
+export function selectAvailableModel(
+  roster: readonly AgentRosterEntry[],
+  agentName: string,
+  chosenModel: string,
+): string {
+  const choices =
+    roster.find((agent) => agent.name === agentName)?.modelCatalog.choices ?? [];
+  return chosenModel && choices.includes(chosenModel)
+    ? chosenModel
+    : (choices[0] ?? "");
 }
 
 function GateIndicator({ check }: { check: GateCheck }) {

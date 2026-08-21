@@ -152,7 +152,13 @@ async function routeAgentRoster(target: BrowserContext | Page) {
             satisfying_credential_id: "9a9e3327-38ae-451e-a486-cebc7ce60ff5",
             satisfying_credential_source: "platform",
             reason: null,
-            model_catalog: { state: "runtime_default", choices: [] },
+            model_catalog: {
+              state: "credential_derived",
+              choices: [
+                "anthropic/claude-sonnet-4-6",
+                "anthropic/claude-opus-4-6",
+              ],
+            },
           },
         ],
         total: 1,
@@ -254,6 +260,9 @@ test("open a task, start a run, see the transcript and the grade", async ({ page
   ).toBeVisible();
 
   // 3. launch the selected agent through the real HTTP client seam
+  await page
+    .getByRole("combobox", { name: "Model" })
+    .selectOption("anthropic/claude-opus-4-6");
   await page.getByRole("button", { name: "▸ Run", exact: true }).last().click();
 
   // 4. the transcript renders
@@ -268,6 +277,8 @@ test("open a task, start a run, see the transcript and the grade", async ({ page
       body: {
         task_id: "a3f9c1d8-4be2-477c-9a1c-3d5e7f9a1b3c",
         agents: ["claude-code"],
+        models: ["anthropic/claude-opus-4-6"],
+        credential_id: "9a9e3327-38ae-451e-a486-cebc7ce60ff5",
       },
       devUser: "dev-contributor",
     },
