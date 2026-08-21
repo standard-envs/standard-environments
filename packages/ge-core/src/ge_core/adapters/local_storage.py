@@ -309,11 +309,9 @@ class LocalFileStorage:
         one identity and `archive_digest` stays meaningful (it just names a
         manifest rather than a tarball).
 
-        Files are hardlinked into the store where the filesystem allows it and
-        copied otherwise. Hardlinking is not an optimisation here so much as the
-        difference between an import that reads 156 GB and one that reads 11 --
-        but it is attempted, never required, because a store on another device
-        is a normal configuration and not an error.
+        New blobs are copied through a temporary file and atomically renamed.
+        Materialised workspaces are copies too: they must never share an inode
+        with immutable CAS, or an editor save could mutate old revisions.
         """
         source = Path(source).resolve()
         if not source.is_dir():
