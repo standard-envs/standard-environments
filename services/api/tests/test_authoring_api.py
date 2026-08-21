@@ -26,6 +26,7 @@ def test_every_authoring_operation_documents_its_authentication_error() -> None:
     document = create_app().openapi()
     operations = (
         document["paths"]["/tasks/{task_id}/drafts"]["post"],
+        document["paths"]["/drafts/{draft_id}"]["get"],
         document["paths"]["/drafts/{draft_id}/tree"]["get"],
         document["paths"]["/drafts/{draft_id}/files/{path}"]["get"],
         document["paths"]["/drafts/{draft_id}/files/{path}"]["put"],
@@ -100,6 +101,10 @@ async def test_create_or_resume_current_owned_task_is_idempotent(
         "base_task_id": str(task.task_id),
         "org": task.org,
         "name": task.name,
+        "contributor_id": users["contributor"],
+        "updated_at": first["updated_at"],
+        "state": "draft",
+        "submission_id": None,
         "current": {
             "revision_id": first["current"]["revision_id"],
             "sequence": 1,
@@ -112,6 +117,35 @@ async def test_create_or_resume_current_owned_task_is_idempotent(
         await session.scalar(sa.select(sa.func.count()).select_from(DraftRevision)) == 1
     )
     assert await session.scalar(sa.select(sa.func.count()).select_from(Task)) == 1
+
+
+async def test_draft_detail_reopens_the_exact_private_authoring_state(
+    client, session, users, bundle_storage, tmp_path: Path
+) -> None:
+    task = await _seed_task(session, bundle_storage, tmp_path / "bundle")
+    draft = await _open_draft(client, users, task)
+    path = f"/drafts/{draft['draft_id']}"
+
+    owner = await client.get(path, headers=as_user(users["contributor"]))
+    admin = await client.get(path, headers=as_user(users["admin"]))
+    hidden = await client.get(path, headers=as_user(users["reviewer"]))
+
+    assert owner.status_code == 200, owner.text
+    assert admin.status_code == 200, admin.text
+    detail = owner.json()
+    assert admin.json() == detail
+    assert detail == {
+        **draft,
+        "contributor_id": users["contributor"],
+        "updated_at": detail["updated_at"],
+        "state": "draft",
+        "submission_id": None,
+    }
+    assert detail["updated_at"].endswith("Z")
+    assert hidden.status_code == 404
+    assert hidden.json()["code"] == "authoring_not_found"
+    for response in (owner, admin, hidden):
+        _assert_private(response)
 
 
 async def test_only_the_current_task_version_can_open_a_draft(

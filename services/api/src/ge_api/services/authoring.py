@@ -10,6 +10,7 @@ from __future__ import annotations
 import tempfile
 import tomllib
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Literal, cast
 from uuid import UUID, uuid4
@@ -130,6 +131,8 @@ class AuthoringDraft:
     sequence: int
     manifest_digest: str
     harbor_digest: str
+    contributor_id: str
+    updated_at: datetime
 
 
 @dataclass(frozen=True, slots=True)
@@ -208,6 +211,8 @@ def _snapshot(draft: TaskDraft, revision: DraftRevision) -> AuthoringDraft:
         sequence=revision.sequence,
         manifest_digest=revision.manifest_digest,
         harbor_digest=revision.harbor_digest,
+        contributor_id=draft.contributor_id,
+        updated_at=revision.created_at,
     )
 
 

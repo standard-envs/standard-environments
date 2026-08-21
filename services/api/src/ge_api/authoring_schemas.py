@@ -19,6 +19,7 @@ from ge_api.gate_diagnostics import (
     schema_diagnostics_from_notes,
 )
 from ge_api.schemas import AuthoringRevisionRead, GateRunRequest, JobEnvSelectors
+from ge_core.models.review import ReviewState
 from ge_core.models.task import GateError, GateOutcome
 from ge_core.ports.runner import RunStatus
 
@@ -46,6 +47,13 @@ class AuthoringDraftRead(BaseModel):
     org: str
     name: str
     current: AuthoringRevisionRead
+
+
+class AuthoringDraftDetailRead(AuthoringDraftRead):
+    contributor_id: str
+    updated_at: datetime
+    state: ReviewState
+    submission_id: UUID | None = None
 
 
 class AuthoringTreeEntryRead(BaseModel):
