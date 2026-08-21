@@ -210,7 +210,11 @@ async def _private_cache_boundary(
         or path.startswith("/jobs/")
         or (path.startswith("/trials/") and path.endswith("/stream"))
     )
-    if existing_private_read or _is_authoring_path(path):
+    if (
+        existing_private_read
+        or _is_authoring_path(path)
+        or path.startswith("/catalog/")
+    ):
         response.headers["Cache-Control"] = "private, no-store"
         vary = {
             item.strip()
