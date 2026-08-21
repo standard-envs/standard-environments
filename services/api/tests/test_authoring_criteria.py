@@ -1,0 +1,943 @@
+"""RewardKit projections over immutable authoring revisions."""
+
+from __future__ import annotations
+
+import ast
+import inspect
+
+import pytest
+
+from ge_api.services.authoring import (
+    AuthoringConflict,
+    AuthoringNotFound,
+    AuthoringValidationError,
+    create_or_resume_new_draft,
+    read_draft_file,
+    write_draft_file,
+)
+from ge_core.ports.identity import Principal, Role
+
+OWNER = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
+OTHER = Principal(user_id="dev-reviewer", role=Role.CONTRIBUTOR)
+
+
+def _programmatic_literal(kind: str) -> str:
+    return {
+        "s": '"value"',
+        "i": "1",
+        "n": "1.5",
+        "b": "True",
+        "si": '"value"',
+        "j": '{"key": [1, True]}',
+        "sd": '{"type": "object"}',
+        "box": "(0, 0, 10, 10)",
+    }[kind.removeprefix("o")]
+
+
+def test_programmatic_contract_matches_the_pinned_runtime_registry() -> None:
+    import rewardkit.criteria
+    from rewardkit.session import _factory_registry
+
+    import ge_criteria
+    from ge_api.services.rewardkit_calls import PROGRAMMATIC_SIGNATURES
+
+    expected_names = set(rewardkit.criteria.__all__) | {
+        name for names in ge_criteria.CRITERIA.values() for name in names
+    }
+    assert set(PROGRAMMATIC_SIGNATURES) == expected_names
+
+    def contract_kind(annotation: object) -> str:
+        text = str(annotation).replace("<class '", "").replace("'>", "")
+        nullable = " | None" in text
+        text = text.replace(" | None", "")
+        kinds = {
+            "str": "s",
+            "builtins.str": "s",
+            "int": "i",
+            "builtins.int": "i",
+            "float": "n",
+            "builtins.float": "n",
+            "bool": "b",
+            "builtins.bool": "b",
+            "int | str": "si",
+            "str | int": "si",
+            "Any": "j",
+            "typing.Any": "j",
+            "object": "j",
+            "builtins.object": "j",
+            "str | dict[str, Any]": "sd",
+            "tuple[int, int, int, int]": "box",
+        }
+        kind = kinds[text]
+        return f"o{kind}" if nullable else kind
+
+    for function, rules in PROGRAMMATIC_SIGNATURES.items():
+        runtime = list(
+            inspect.signature(_factory_registry[function]).parameters.values()
+        )
+        runtime = runtime[1:]
+        assert [parameter.name for parameter in runtime] == [
+            rule.name for rule in rules
+        ]
+        assert [
+            parameter.default is inspect.Parameter.empty for parameter in runtime
+        ] == [rule.required for rule in rules]
+        assert [contract_kind(parameter.annotation) for parameter in runtime] == [
+            rule.kind for rule in rules
+        ]
+
+
+def test_every_pinned_programmatic_contract_has_a_projectable_static_call() -> None:
+    from ge_api.services.rewardkit_calls import PROGRAMMATIC_SIGNATURES, project_call
+
+    for function, signature in PROGRAMMATIC_SIGNATURES.items():
+        arguments = [
+            _programmatic_literal(rule.kind) for rule in signature if rule.required
+        ]
+        call = ast.parse(f"rk.{function}({', '.join(arguments)})").body[0]
+        assert isinstance(call, ast.Expr)
+        assert isinstance(call.value, ast.Call)
+
+        projected = project_call(call.value, function)
+
+        assert projected.function == function
+        assert projected.criterion_id
+
+
+async def test_current_draft_projects_programmatic_rewardkit_without_execution(
+    session, users, bundle_storage
+) -> None:
+    from ge_api.services.authoring_criteria import read_draft_criteria
+
+    draft = await create_or_resume_new_draft(
+        session,
+        bundle_storage,
+        OWNER,
+        org="acme",
+        name="projected-criteria",
+    )
+
+    projection = await read_draft_criteria(
+        session,
+        bundle_storage,
+        OWNER,
+        draft.draft_id,
+    )
+
+    assert projection.revision_id == draft.current_revision_id
+    assert projection.aggregation == "weighted_mean"
+    assert [criterion.id for criterion in projection.criteria] == [
+        "file_exists:output.txt"
+    ]
+    criterion = projection.criteria[0]
+    assert criterion.kind == "programmatic"
+    assert criterion.path == "tests/criteria.py"
+    assert criterion.dimension == "reward"
+    assert criterion.function == "rk.file_exists"
+    assert criterion.statement == "rk.file_exists (output.txt)"
+    assert criterion.config == {"path": "output.txt"}
+    assert criterion.weight == 1.0
+
+
+async def test_current_draft_combines_canonical_judge_and_programmatic_criteria(
+    session, users, bundle_storage
+) -> None:
+    from ge_api.services.authoring_criteria import read_draft_criteria
+
+    draft = await create_or_resume_new_draft(
+        session,
+        bundle_storage,
+        OWNER,
+        org="acme",
+        name="mixed-criteria",
+    )
+    updated = await write_draft_file(
+        session,
+        bundle_storage,
+        OWNER,
+        draft.draft_id,
+        "tests/accuracy/rubric.toml",
+        """[judge]
+judge = "claude-code"
+model = "claude-sonnet-4-6"
+mode = "batched"
+
+[scoring]
+aggregation = "weighted_mean"
+
+[[criterion]]
+id = "accurate"
+name = "accurate"
+description = "Answer is accurate"
+type = "binary"
+weight = 2.0
+files = ["report.md"]
+""",
+        expected_revision=draft.current_revision_id,
+    )
+
+    projection = await read_draft_criteria(
+        session,
+        bundle_storage,
+        OWNER,
+        draft.draft_id,
+    )
+
+    assert projection.revision_id == updated.current_revision_id
+    assert [criterion.id for criterion in projection.criteria] == ["accurate"]
+    criterion = projection.criteria[0]
+    assert criterion.statement == "Answer is accurate"
+    assert criterion.kind == "judge"
+    assert criterion.weight == 2.0
+    assert criterion.path == "tests/accuracy/rubric.toml"
+    assert criterion.dimension == "accuracy"
+    assert criterion.function == "rk.llm_judge"
+    assert criterion.config == {
+        "aggregation": "weighted_mean",
+        "mode": "batched",
+        "model": "claude-sonnet-4-6",
+    }
+    assert criterion.rubric.type == "binary"
+    assert criterion.rubric.judge == "claude-code"
+    assert criterion.rubric.prompt == "Answer is accurate"
+    assert criterion.rubric.files == ("report.md",)
+
+
+async def test_dynamic_programmatic_source_fails_closed_without_execution_or_leakage(
+    session, users, bundle_storage
+) -> None:
+    from ge_api.services.authoring_criteria import read_draft_criteria
+
+    draft = await create_or_resume_new_draft(
+        session,
+        bundle_storage,
+        OWNER,
+        org="acme",
+        name="dynamic-criteria",
+    )
+    updated = await write_draft_file(
+        session,
+        bundle_storage,
+        OWNER,
+        draft.draft_id,
+        "tests/criteria.py",
+        """import rewardkit as rk
+
+raise RuntimeError("credential-shaped-private-value")
+rk.file_exists(load_private_path())
+""",
+        expected_revision=draft.current_revision_id,
+    )
+
+    with pytest.raises(AuthoringValidationError) as caught:
+        await read_draft_criteria(
+            session,
+            bundle_storage,
+            OWNER,
+            draft.draft_id,
+        )
+
+    assert str(caught.value) == "criteria projection is invalid"
+    assert "credential-shaped-private-value" not in repr(caught.value)
+    assert updated.current_revision_id != draft.current_revision_id
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from rewardkit.criteria import file_exists\nfile_exists('output.txt')\n",
+        "import rewardkit.unsupported as rk\nrk.file_exists('output.txt')\n",
+    ],
+)
+async def test_unsupported_rewardkit_import_forms_fail_closed(
+    session, users, bundle_storage, source: str
+) -> None:
+    from ge_api.services.authoring_criteria import read_draft_criteria
+
+    draft = await create_or_resume_new_draft(
+        session,
+        bundle_storage,
+        OWNER,
+        org="acme",
+        name=f"unsupported-import-{abs(hash(source))}",
+    )
+    await write_draft_file(
+        session,
+        bundle_storage,
+        OWNER,
+        draft.draft_id,
+        "tests/criteria.py",
+        source,
+        expected_revision=draft.current_revision_id,
+    )
+    with pytest.raises(
+        AuthoringValidationError, match="criteria projection is invalid"
+    ):
+        await read_draft_criteria(session, bundle_storage, OWNER, draft.draft_id)
+
+
+async def test_judge_criterion_update_appends_one_revision_and_preserves_neighbors(
+    session, users, bundle_storage
+) -> None:
+    from ge_api.services.authoring_criteria import (
+        read_draft_criteria,
+        update_draft_criterion,
+    )
+
+    draft = await create_or_resume_new_draft(
+        session,
+        bundle_storage,
+        OWNER,
+        org="acme",
+        name="update-judge",
+    )
+    seeded = await write_draft_file(
+        session,
+        bundle_storage,
+        OWNER,
+        draft.draft_id,
+        "tests/accuracy/rubric.toml",
+        '''[judge]
+judge = "claude-code"
+
+[[criterion]]
+id = "first"
+description = """First
+weight = preserved text
+statement"""
+
+# Preserve this neighbor comment exactly.
+[[criterion]]
+id = "second"
+description = "Second statement"
+weight = 4.0
+''',
+        expected_revision=draft.current_revision_id,
+    )
+
+    weighted = await update_draft_criterion(
+        session,
+        bundle_storage,
+        OWNER,
+        draft.draft_id,
+        "first",
+        expected_revision=seeded.current_revision_id,
+        weight=3.5,
+    )
+    assert weighted.criteria[0].statement == "First\nweight = preserved text\nstatement"
+    assert weighted.criteria[0].weight == 3.5
+
+    projection = await update_draft_criterion(
+        session,
+        bundle_storage,
+        OWNER,
+        draft.draft_id,
+        "first",
+        expected_revision=weighted.revision_id,
+        statement="Résumé quality 😀",
+    )
+
+    assert projection.revision_id != seeded.current_revision_id
+    first, second = projection.criteria
+    assert (first.id, first.statement, first.weight) == (
+        "first",
+        "Résumé quality 😀",
+        3.5,
+    )
+    assert (second.id, second.statement, second.weight) == (
+        "second",
+        "Second statement",
+        4.0,
+    )
+    source = await read_draft_file(
+        session,
+        bundle_storage,
+        OWNER,
+        draft.draft_id,
+        "tests/accuracy/rubric.toml",
+    )
+    assert "# Preserve this neighbor comment exactly.\n[[criterion]]" in source.content
+    assert source.content.count("[[criterion]]") == 2
+
+    with pytest.raises(AuthoringValidationError, match="rubric update is invalid"):
+        await update_draft_criterion(
+            session,
+            bundle_storage,
+            OWNER,
+            draft.draft_id,
+            "first",
+            expected_revision=projection.revision_id,
+            statement="invalid\x7fstatement",
+        )
+    current = await read_draft_criteria(session, bundle_storage, OWNER, draft.draft_id)
+    assert current.revision_id == projection.revision_id
+
+
+async def test_programmatic_weight_update_rewrites_only_the_selected_static_call(
+    session, users, bundle_storage
+) -> None:
+    from ge_api.services.authoring_criteria import update_draft_criterion
+
+    draft = await create_or_resume_new_draft(
+        session,
+        bundle_storage,
+        OWNER,
+        org="acme",
+        name="update-programmatic",
+    )
+    source = """import rewardkit as rk
+
+NOTE = "line\u2028separator"
+
+# Keep this authored explanation.
+rk.file_exists("output.txt", name="output", weight=1.0)
+rk.file_not_exists("forbidden.txt", name="forbidden")
+"""
+    seeded = await write_draft_file(
+        session,
+        bundle_storage,
+        OWNER,
+        draft.draft_id,
+        "tests/criteria.py",
+        source,
+        expected_revision=draft.current_revision_id,
+    )
+
+    projection = await update_draft_criterion(
+        session,
+        bundle_storage,
+        OWNER,
+        draft.draft_id,
+        "output",
+        expected_revision=seeded.current_revision_id,
+        weight=2.5,
+    )
+
+    output = next(item for item in projection.criteria if item.id == "output")
+    forbidden = next(item for item in projection.criteria if item.id == "forbidden")
+    assert output.weight == 2.5
+    assert output.config == {"path": "output.txt"}
+    assert forbidden.weight == 1.0
+    updated = await read_draft_file(
+        session,
+        bundle_storage,
+        OWNER,
+        draft.draft_id,
+        "tests/criteria.py",
+    )
+    assert updated.content == source.replace("weight=1.0", "weight=2.5")
+
+
+async def test_programmatic_weight_update_preserves_a_trailing_comma(
+    session, users, bundle_storage
+) -> None:
+    from ge_api.services.authoring_criteria import update_draft_criterion
+
+    draft = await create_or_resume_new_draft(
+        session,
+        bundle_storage,
+        OWNER,
+        org="acme",
+        name="update-programmatic-trailing-comma",
+    )
+    seeded = await write_draft_file(
+        session,
+        bundle_storage,
+        OWNER,
+        draft.draft_id,
+        "tests/criteria.py",
+        """import rewardkit as rk
+
+rk.file_exists(
+    "output.txt",
+    name="output",  # Preserve this comment.
+)
+""",
+        expected_revision=draft.current_revision_id,
+    )
+
+    projection = await update_draft_criterion(
+        session,
+        bundle_storage,
+        OWNER,
+        draft.draft_id,
+        "output",
+        expected_revision=seeded.current_revision_id,
+        weight=2.5,
+    )
+
+    assert projection.criteria[0].weight == 2.5
+    updated = await read_draft_file(
+        session,
+        bundle_storage,
+        OWNER,
+        draft.draft_id,
+        "tests/criteria.py",
+    )
+    assert ",, weight" not in updated.content
+    assert 'name="output", weight=2.5,  # Preserve this comment.\n)' in updated.content
+
+
+async def test_removing_the_last_judge_criterion_removes_its_canonical_file(
+    session, users, bundle_storage
+) -> None:
+    from ge_api.services.authoring_criteria import remove_draft_criterion
+
+    draft = await create_or_resume_new_draft(
+        session,
+        bundle_storage,
+        OWNER,
+        org="acme",
+        name="remove-judge",
+    )
+    seeded = await write_draft_file(
+        session,
+        bundle_storage,
+        OWNER,
+        draft.draft_id,
+        "tests/accuracy/rubric.toml",
+        """[judge]
+judge = "claude-code"
+
+[[criterion]]
+id = "only"
+description = "Only criterion"
+""",
+        expected_revision=draft.current_revision_id,
+    )
+
+    projection = await remove_draft_criterion(
+        session,
+        bundle_storage,
+        OWNER,
+        draft.draft_id,
+        "only",
+        expected_revision=seeded.current_revision_id,
+    )
+
+    assert projection.revision_id != seeded.current_revision_id
+    assert [item.id for item in projection.criteria] == ["file_exists:output.txt"]
+    with pytest.raises(AuthoringNotFound):
+        await read_draft_file(
+            session,
+            bundle_storage,
+            OWNER,
+            draft.draft_id,
+            "tests/accuracy/rubric.toml",
+        )
+
+
+async def test_removing_one_shared_rubric_criterion_preserves_the_neighbor_block(
+    session, users, bundle_storage
+) -> None:
+    from ge_api.services.authoring_criteria import remove_draft_criterion
+
+    draft = await create_or_resume_new_draft(
+        session,
+        bundle_storage,
+        OWNER,
+        org="acme",
+        name="remove-shared-judge",
+    )
+    seeded = await write_draft_file(
+        session,
+        bundle_storage,
+        OWNER,
+        draft.draft_id,
+        "tests/accuracy/rubric.toml",
+        """[judge]
+judge = "claude-code"
+
+[[criterion]]
+id = "remove-me"
+description = "Remove me"
+
+# This comment belongs to the retained criterion.
+[[criterion]]
+id = "keep-me"
+description = "Keep me"
+
+[scoring]
+aggregation = "all_pass"
+""",
+        expected_revision=draft.current_revision_id,
+    )
+
+    projection = await remove_draft_criterion(
+        session,
+        bundle_storage,
+        OWNER,
+        draft.draft_id,
+        "keep-me",
+        expected_revision=seeded.current_revision_id,
+    )
+
+    assert [item.id for item in projection.criteria] == ["remove-me"]
+    source = await read_draft_file(
+        session,
+        bundle_storage,
+        OWNER,
+        draft.draft_id,
+        "tests/accuracy/rubric.toml",
+    )
+    assert "keep-me" not in source.content
+    assert '[scoring]\naggregation = "all_pass"' in source.content
+    assert "# This comment belongs to the retained criterion." in source.content
+    assert source.content.count("[[criterion]]") == 1
+
+
+async def test_removing_programmatic_criterion_preserves_neighboring_source_exactly(
+    session, users, bundle_storage
+) -> None:
+    from ge_api.services.authoring_criteria import remove_draft_criterion
+
+    draft = await create_or_resume_new_draft(
+        session,
+        bundle_storage,
+        OWNER,
+        org="acme",
+        name="remove-programmatic",
+    )
+    source = """import rewardkit as rk
+
+NOTE = "line\u2028separator"
+
+# Remove only the next expression.
+rk.file_exists("remove.txt", name="remove-me")
+
+# Retain this comment and expression.
+rk.file_not_exists("keep.txt", name="keep-me")
+"""
+    seeded = await write_draft_file(
+        session,
+        bundle_storage,
+        OWNER,
+        draft.draft_id,
+        "tests/criteria.py",
+        source,
+        expected_revision=draft.current_revision_id,
+    )
+
+    projection = await remove_draft_criterion(
+        session,
+        bundle_storage,
+        OWNER,
+        draft.draft_id,
+        "remove-me",
+        expected_revision=seeded.current_revision_id,
+    )
+
+    assert [item.id for item in projection.criteria] == ["keep-me"]
+    updated = await read_draft_file(
+        session,
+        bundle_storage,
+        OWNER,
+        draft.draft_id,
+        "tests/criteria.py",
+    )
+    assert updated.content == source.replace(
+        'rk.file_exists("remove.txt", name="remove-me")\n', ""
+    )
+
+
+async def test_projection_matches_rewardkit_flat_or_dimensional_discovery(
+    session, users, bundle_storage
+) -> None:
+    from ge_api.services.authoring_criteria import read_draft_criteria
+
+    draft = await create_or_resume_new_draft(
+        session,
+        bundle_storage,
+        OWNER,
+        org="acme",
+        name="discovery-shape",
+    )
+    current = draft
+    for path, target in (
+        ("tests/root_extra.py", "ignored-root.txt"),
+        ("tests/quality/criteria.py", "dimension.txt"),
+        ("tests/quality/deep/criteria.py", "ignored-deep.txt"),
+    ):
+        current = await write_draft_file(
+            session,
+            bundle_storage,
+            OWNER,
+            draft.draft_id,
+            path,
+            f'import rewardkit as rk\nrk.file_exists("{target}")\n',
+            expected_revision=current.current_revision_id,
+        )
+
+    projection = await read_draft_criteria(
+        session,
+        bundle_storage,
+        OWNER,
+        draft.draft_id,
+    )
+
+    assert projection.revision_id == current.current_revision_id
+    assert [item.id for item in projection.criteria] == ["file_exists:dimension.txt"]
+    assert projection.criteria[0].path == "tests/quality/criteria.py"
+    assert projection.criteria[0].dimension == "quality"
+
+
+async def test_projection_reads_the_canonical_top_level_reward_aggregation(
+    session, users, bundle_storage
+) -> None:
+    from ge_api.services.authoring_criteria import read_draft_criteria
+
+    draft = await create_or_resume_new_draft(
+        session,
+        bundle_storage,
+        OWNER,
+        org="acme",
+        name="reward-aggregation",
+    )
+    updated = await write_draft_file(
+        session,
+        bundle_storage,
+        OWNER,
+        draft.draft_id,
+        "tests/reward.toml",
+        """[[reward]]
+name = "reward"
+aggregation = "all_pass"
+""",
+        expected_revision=draft.current_revision_id,
+    )
+
+    projection = await read_draft_criteria(
+        session,
+        bundle_storage,
+        OWNER,
+        draft.draft_id,
+    )
+
+    assert projection.revision_id == updated.current_revision_id
+    assert projection.aggregation == "all_pass"
+    assert [item.id for item in projection.criteria] == ["file_exists:output.txt"]
+
+
+async def test_duplicate_criterion_ids_across_dimensions_fail_closed(
+    session, users, bundle_storage
+) -> None:
+    from ge_api.services.authoring_criteria import read_draft_criteria
+
+    draft = await create_or_resume_new_draft(
+        session,
+        bundle_storage,
+        OWNER,
+        org="acme",
+        name="duplicate-criteria",
+    )
+    current = draft
+    for dimension in ("accuracy", "style"):
+        current = await write_draft_file(
+            session,
+            bundle_storage,
+            OWNER,
+            draft.draft_id,
+            f"tests/{dimension}/rubric.toml",
+            f"""[judge]
+judge = "claude-code"
+
+[[criterion]]
+id = "duplicate"
+description = "{dimension}"
+""",
+            expected_revision=current.current_revision_id,
+        )
+
+    with pytest.raises(AuthoringValidationError) as caught:
+        await read_draft_criteria(
+            session,
+            bundle_storage,
+            OWNER,
+            draft.draft_id,
+        )
+
+    assert str(caught.value) == "criteria projection is invalid"
+
+
+async def test_custom_rewardkit_criterion_definition_and_call_are_projected_statically(
+    session, users, bundle_storage
+) -> None:
+    from ge_api.services.authoring_criteria import read_draft_criteria
+
+    draft = await create_or_resume_new_draft(
+        session,
+        bundle_storage,
+        OWNER,
+        org="acme",
+        name="custom-criterion",
+    )
+    await write_draft_file(
+        session,
+        bundle_storage,
+        OWNER,
+        draft.draft_id,
+        "tests/criteria.py",
+        """from pathlib import Path
+import rewardkit as rk
+
+@rk.criterion(description="{path} contains {text}", shared=True)
+def contains(workspace: Path, path: str, text: str = "ready") -> bool:
+    return text in (workspace / path).read_text()
+
+contains("report.md", name="custom-output", weight=2.0)
+contains("summary.md")
+""",
+        expected_revision=draft.current_revision_id,
+    )
+
+    projection = await read_draft_criteria(
+        session, bundle_storage, OWNER, draft.draft_id
+    )
+
+    assert len(projection.criteria) == 2
+    criterion, automatic = projection.criteria
+    assert criterion.id == "custom-output"
+    assert criterion.statement == "report.md contains ready"
+    assert criterion.function == "custom.contains"
+    assert criterion.config == {"path": "report.md", "text": "ready"}
+    assert criterion.weight == 2.0
+    assert criterion.shared is True
+    assert automatic.id == "contains:summary.md"
+    assert automatic.config == {"path": "summary.md", "text": "ready"}
+
+
+async def test_removing_auto_registered_custom_criterion_removes_its_decorator(
+    session, users, bundle_storage
+) -> None:
+    from ge_api.services.authoring_criteria import remove_draft_criterion
+
+    draft = await create_or_resume_new_draft(
+        session, bundle_storage, OWNER, org="acme", name="remove-auto-custom"
+    )
+    source = """import rewardkit as rk
+
+@rk.criterion(description="Auto custom")
+def auto_custom(workspace):
+    return True
+
+# Keep this neighbor.
+rk.file_exists("output.txt", name="keep")
+"""
+    seeded = await write_draft_file(
+        session,
+        bundle_storage,
+        OWNER,
+        draft.draft_id,
+        "tests/criteria.py",
+        source,
+        expected_revision=draft.current_revision_id,
+    )
+
+    projection = await remove_draft_criterion(
+        session,
+        bundle_storage,
+        OWNER,
+        draft.draft_id,
+        "auto_custom",
+        expected_revision=seeded.current_revision_id,
+    )
+
+    assert [criterion.id for criterion in projection.criteria] == ["keep"]
+    updated = await read_draft_file(
+        session, bundle_storage, OWNER, draft.draft_id, "tests/criteria.py"
+    )
+    assert "@rk.criterion" not in updated.content
+    assert "def auto_custom" not in updated.content
+    assert '# Keep this neighbor.\nrk.file_exists("output.txt", name="keep")' in (
+        updated.content
+    )
+
+
+@pytest.mark.parametrize(
+    "rubric",
+    [
+        """[judge]
+judge = "openai/gpt-5"
+mode = "batched"
+[[criterion]]
+id = "files"
+description = "Uses files"
+files = ["report.md"]
+""",
+        """[judge]
+judge = "claude-code"
+[scoring]
+aggregation = "required_pass"
+[[criterion]]
+id = "optional"
+description = "Optional"
+optional = true
+""",
+    ],
+)
+async def test_runtime_invalid_judge_combinations_fail_before_harbor(
+    session, users, bundle_storage, rubric: str
+) -> None:
+    from ge_api.services.authoring_criteria import read_draft_criteria
+
+    draft = await create_or_resume_new_draft(
+        session,
+        bundle_storage,
+        OWNER,
+        org="acme",
+        name=f"invalid-rubric-{abs(hash(rubric))}",
+    )
+    await write_draft_file(
+        session,
+        bundle_storage,
+        OWNER,
+        draft.draft_id,
+        "tests/quality/rubric.toml",
+        rubric,
+        expected_revision=draft.current_revision_id,
+    )
+
+    with pytest.raises(
+        AuthoringValidationError, match="criteria projection is invalid"
+    ):
+        await read_draft_criteria(session, bundle_storage, OWNER, draft.draft_id)
+
+
+async def test_criteria_reads_are_private_and_mutations_keep_the_revision_fence(
+    session, users, bundle_storage
+) -> None:
+    from ge_api.services.authoring_criteria import (
+        read_draft_criteria,
+        update_draft_criterion,
+    )
+
+    draft = await create_or_resume_new_draft(
+        session,
+        bundle_storage,
+        OWNER,
+        org="acme",
+        name="private-stale-criteria",
+    )
+    with pytest.raises(AuthoringNotFound):
+        await read_draft_criteria(session, bundle_storage, OTHER, draft.draft_id)
+
+    advanced = await write_draft_file(
+        session,
+        bundle_storage,
+        OWNER,
+        draft.draft_id,
+        "instruction.md",
+        "advanced\n",
+        expected_revision=draft.current_revision_id,
+    )
+    with pytest.raises(AuthoringConflict) as caught:
+        await update_draft_criterion(
+            session,
+            bundle_storage,
+            OWNER,
+            draft.draft_id,
+            "file_exists:output.txt",
+            expected_revision=draft.current_revision_id,
+            weight=2.0,
+        )
+    assert caught.value.current_revision_id == advanced.current_revision_id
