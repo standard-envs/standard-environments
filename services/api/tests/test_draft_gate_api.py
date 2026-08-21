@@ -1,0 +1,368 @@
+"""Public API contract for gating one exact private draft revision.
+
+Draft gating is revision-fenced and never promotes authoring state into the
+immutable task index.  Both write and read paths are owner/admin-only, and the
+read path keeps old revision evidence addressable after the draft moves on.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from uuid import UUID, uuid4
+
+import sqlalchemy as sa
+
+from ge_api.db.tables import (
+    DraftRevision,
+    DraftRevisionGateResult,
+    JobSubmission,
+    Task,
+    TaskDraft,
+    ValidityGateRun,
+)
+from ge_api.deps import get_object_storage
+from ge_api.main import create_app
+from ge_api.testing import as_user
+
+
+def _assert_private(response) -> None:
+    assert response.headers["cache-control"] == "private, no-store"
+    vary = {
+        item.strip().lower()
+        for item in response.headers["vary"].split(",")
+        if item.strip()
+    }
+    assert "x-dev-user" in vary
+
+
+async def _create_draft(client, users, *, name: str) -> dict:
+    response = await client.post(
+        "/drafts",
+        headers=as_user(users["contributor"]),
+        json={"org": "api", "name": name},
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _gate_request(revision_id: str) -> dict:
+    return {"expected_revision_id": revision_id, "estimated_usd": 0.0}
+
+
+async def _gate_row_counts(session) -> tuple[int, int, int]:
+    return (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+        or 0,
+        await session.scalar(sa.select(sa.func.count()).select_from(ValidityGateRun))
+        or 0,
+        await session.scalar(
+            sa.select(sa.func.count()).select_from(DraftRevisionGateResult)
+        )
+        or 0,
+    )
+
+
+def test_openapi_pins_draft_gate_operations_statuses_and_schemas() -> None:
+    document = create_app().openapi()
+    post_path = "/drafts/{draft_id}/gate"
+    get_path = "/drafts/{draft_id}/revisions/{revision_id}/gate"
+
+    assert post_path in document["paths"], "draft gate POST contract is missing"
+    assert get_path in document["paths"], "exact revision gate GET contract is missing"
+
+    post = document["paths"][post_path]["post"]
+    assert post["operationId"] == "createDraftGateRun"
+    assert post["requestBody"]["required"] is True
+    assert post["requestBody"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/DraftGateRunRequest"
+    }
+    assert post["responses"]["202"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/DraftGateRunRead"
+    }
+    assert {"401", "404", "409", "422"}.issubset(post["responses"])
+
+    request_schema = document["components"]["schemas"]["DraftGateRunRequest"]
+    assert "expected_revision_id" in request_schema["required"]
+    assert request_schema["properties"]["expected_revision_id"]["format"] == "uuid"
+
+    queued_schema = document["components"]["schemas"]["DraftGateRunRead"]
+    assert {
+        "job_id",
+        "draft_id",
+        "revision_id",
+        "digest",
+        "kind",
+        "status",
+        "estimated_usd",
+        "env",
+    }.issubset(queued_schema["properties"])
+
+    get = document["paths"][get_path]["get"]
+    assert get["operationId"] == "getDraftRevisionGate"
+    assert get["responses"]["200"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/DraftRevisionGateRead"
+    }
+    assert {"401", "404", "422"}.issubset(get["responses"])
+    read_schema = document["components"]["schemas"]["DraftRevisionGateRead"]
+    assert {
+        "draft_id",
+        "revision_id",
+        "sequence",
+        "manifest_digest",
+        "harbor_digest",
+        "validity_gate",
+    }.issubset(read_schema["properties"])
+
+
+async def test_post_requires_an_expected_revision_without_writing(
+    client, session, users
+) -> None:
+    draft = await _create_draft(client, users, name="required-revision")
+
+    response = await client.post(
+        f"/drafts/{draft['draft_id']}/gate",
+        headers=as_user(users["contributor"]),
+        json={"estimated_usd": 0.0},
+    )
+
+    assert response.status_code == 422
+    assert response.json() == {
+        "code": "request_validation",
+        "detail": "request validation failed",
+        "current_revision_id": None,
+    }
+    _assert_private(response)
+    assert await _gate_row_counts(session) == (0, 0, 0)
+
+
+async def test_platform_required_is_private_and_writes_nothing(
+    client, session, users
+) -> None:
+    draft = await _create_draft(client, users, name="platform-private")
+    request = {
+        **_gate_request(draft["current"]["revision_id"]),
+        "credential_policy": "platform_required",
+    }
+
+    hidden = await client.post(
+        f"/drafts/{draft['draft_id']}/gate",
+        headers=as_user(users["reviewer"]),
+        json=request,
+    )
+    owner = await client.post(
+        f"/drafts/{draft['draft_id']}/gate",
+        headers=as_user(users["contributor"]),
+        json=request,
+    )
+
+    assert hidden.status_code == 404
+    assert hidden.json()["code"] == "authoring_not_found"
+    assert owner.status_code == 503
+    assert owner.json()["code"] == "platform_revalidation_unavailable"
+    for response in (hidden, owner):
+        _assert_private(response)
+    assert await _gate_row_counts(session) == (0, 0, 0)
+
+
+async def test_post_seeds_the_exact_revision_and_idempotently_queues_no_task(
+    client, session, users
+) -> None:
+    draft = await _create_draft(client, users, name="exact-enqueue")
+    revision_id = draft["current"]["revision_id"]
+    path = f"/drafts/{draft['draft_id']}/gate"
+    request = _gate_request(revision_id)
+
+    first = await client.post(path, headers=as_user(users["contributor"]), json=request)
+    second = await client.post(
+        path, headers=as_user(users["contributor"]), json=request
+    )
+
+    assert first.status_code == 202, first.text
+    assert second.status_code == 202, second.text
+    assert second.json() == first.json()
+    payload = first.json()
+    assert payload == {
+        "job_id": payload["job_id"],
+        "draft_id": draft["draft_id"],
+        "revision_id": revision_id,
+        "digest": draft["current"]["harbor_digest"],
+        "kind": "validity_gate",
+        "status": "pending",
+        "estimated_usd": 0.0,
+        "env": {},
+    }
+    for response in (first, second):
+        _assert_private(response)
+
+    job_id = UUID(payload["job_id"])
+    run = await session.get(ValidityGateRun, job_id)
+    projection = await session.get(DraftRevisionGateResult, UUID(revision_id))
+    assert run is not None
+    assert run.task_id is None
+    assert str(run.draft_revision_id) == revision_id
+    assert run.digest == draft["current"]["harbor_digest"]
+    assert projection is not None
+    assert projection.digest == draft["current"]["harbor_digest"]
+    assert projection.quality_check_passed is False
+    assert await _gate_row_counts(session) == (1, 1, 1)
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Task)) == 0
+
+
+async def test_stale_post_returns_the_winning_revision_and_writes_nothing(
+    client, session, users
+) -> None:
+    draft = await _create_draft(client, users, name="stale-post")
+    original_revision = draft["current"]["revision_id"]
+    edited = await client.put(
+        f"/drafts/{draft['draft_id']}/files/instruction.md",
+        headers=as_user(users["contributor"]),
+        json={
+            "expected_revision_id": original_revision,
+            "content": "a newer revision won\n",
+        },
+    )
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["current"]["revision_id"] != original_revision
+    before = await _gate_row_counts(session)
+
+    response = await client.post(
+        f"/drafts/{draft['draft_id']}/gate",
+        headers=as_user(users["contributor"]),
+        json=_gate_request(original_revision),
+    )
+
+    assert response.status_code == 409
+    assert response.json() == {
+        "code": "revision_conflict",
+        "detail": "draft changed since it was read; reload before gating",
+        "current_revision_id": edited.json()["current"]["revision_id"],
+    }
+    _assert_private(response)
+    assert await _gate_row_counts(session) == before == (0, 0, 0)
+
+
+async def test_exact_historical_read_survives_edit_and_is_private_to_owner_or_admin(
+    client, session, users
+) -> None:
+    draft = await _create_draft(client, users, name="historical-read")
+    original = draft["current"]
+    queued = await client.post(
+        f"/drafts/{draft['draft_id']}/gate",
+        headers=as_user(users["contributor"]),
+        json=_gate_request(original["revision_id"]),
+    )
+    assert queued.status_code == 202, queued.text
+    edited = await client.put(
+        f"/drafts/{draft['draft_id']}/files/instruction.md",
+        headers=as_user(users["contributor"]),
+        json={
+            "expected_revision_id": original["revision_id"],
+            "content": "the draft moved on after gating\n",
+        },
+    )
+    assert edited.status_code == 200, edited.text
+    current = edited.json()["current"]
+    old_path = f"/drafts/{draft['draft_id']}/revisions/{original['revision_id']}/gate"
+    current_path = (
+        f"/drafts/{draft['draft_id']}/revisions/{current['revision_id']}/gate"
+    )
+
+    hidden = await client.get(old_path, headers=as_user(users["reviewer"]))
+    owner = await client.get(old_path, headers=as_user(users["contributor"]))
+    admin = await client.get(old_path, headers=as_user(users["admin"]))
+    current_read = await client.get(current_path, headers=as_user(users["contributor"]))
+
+    assert hidden.status_code == 404
+    assert hidden.json()["code"] == "authoring_not_found"
+    assert owner.status_code == 200, owner.text
+    assert admin.status_code == 200, admin.text
+    assert admin.json() == owner.json()
+    payload = owner.json()
+    assert payload["draft_id"] == draft["draft_id"]
+    assert payload["revision_id"] == original["revision_id"]
+    assert payload["sequence"] == original["sequence"]
+    assert payload["manifest_digest"] == original["manifest_digest"]
+    assert payload["harbor_digest"] == original["harbor_digest"]
+    gate = payload["validity_gate"]
+    assert gate["revision_id"] == original["revision_id"]
+    assert gate["digest"] == original["harbor_digest"]
+    assert gate["quality_check_passed"] is False
+    assert gate["checked_at"] is None
+    assert gate["outcome"] == "not_run"
+    assert gate["schema_diagnostics"] == []
+    assert {"gate_error_detail", "quality_check_notes"}.isdisjoint(gate)
+    assert current_read.status_code == 200, current_read.text
+    assert current_read.json()["revision_id"] == current["revision_id"]
+    assert current_read.json()["validity_gate"] is None
+    for response in (hidden, owner, admin, current_read):
+        _assert_private(response)
+
+
+async def test_corrupt_materialised_revision_is_refused_without_enqueue(
+    client, api_app, session, users, bundle_storage
+) -> None:
+    draft = await _create_draft(client, users, name="corrupt-materialise")
+
+    class _CorruptingStorage:
+        def __getattr__(self, name: str):
+            return getattr(bundle_storage, name)
+
+        async def materialise_dir(self, digest: str, target: Path) -> None:
+            await bundle_storage.materialise_dir(digest, target)
+            (target / "instruction.md").write_text("different bytes\n")
+
+    api_app.dependency_overrides[get_object_storage] = lambda: _CorruptingStorage()
+
+    response = await client.post(
+        f"/drafts/{draft['draft_id']}/gate",
+        headers=as_user(users["contributor"]),
+        json=_gate_request(draft["current"]["revision_id"]),
+    )
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "authoring_conflict"
+    assert "digest" in response.json()["detail"]
+    _assert_private(response)
+    assert await _gate_row_counts(session) == (0, 0, 0)
+
+
+async def test_manifest_identity_mismatch_is_refused_without_enqueue(
+    client, session, users
+) -> None:
+    source = await _create_draft(client, users, name="source-identity")
+    source_revision = source["current"]
+    draft_id, revision_id = uuid4(), uuid4()
+    session.add_all(
+        [
+            TaskDraft(
+                draft_id=draft_id,
+                contributor_id=users["contributor"],
+                org="api",
+                name="database-identity",
+                base_task_id=None,
+                current_revision_id=revision_id,
+            ),
+            DraftRevision(
+                revision_id=revision_id,
+                draft_id=draft_id,
+                parent_revision_id=None,
+                sequence=1,
+                manifest_digest=source_revision["manifest_digest"],
+                harbor_digest=source_revision["harbor_digest"],
+                created_by=users["contributor"],
+            ),
+        ]
+    )
+    await session.flush()
+
+    response = await client.post(
+        f"/drafts/{draft_id}/gate",
+        headers=as_user(users["contributor"]),
+        json=_gate_request(str(revision_id)),
+    )
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "authoring_conflict"
+    assert "identity" in response.json()["detail"]
+    _assert_private(response)
+    assert await _gate_row_counts(session) == (0, 0, 0)

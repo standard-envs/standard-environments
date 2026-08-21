@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, status
 
 from ge_api.authoring_schemas import (
     AuthenticationErrorRead,
@@ -14,17 +14,46 @@ from ge_api.authoring_schemas import (
     AuthoringRevisionRead,
     AuthoringTreeEntryRead,
     AuthoringTreeRead,
+    DraftGateRunRead,
+    DraftGateRunRequest,
+    DraftRevisionGateRead,
+    DraftValidityGateRead,
     NewAuthoringDraftCreate,
 )
-from ge_api.deps import Contributor, CurrentUser, DbSession, Storage
+from ge_api.deps import (
+    ApiConfig,
+    Contributor,
+    CoreServices,
+    CurrentUser,
+    DbSession,
+    Storage,
+)
+from ge_api.schemas import JobEnvSelectors
 from ge_api.services.authoring import (
+    AuthoringActionRefused,
     AuthoringDraft,
+    AuthoringNotFound,
+    DraftRevisionGate,
     create_or_resume_draft,
     create_or_resume_new_draft,
+    get_draft,
     list_draft_tree,
     read_draft_file,
+    read_draft_revision_gate,
+    seed_draft_gate_projection,
     write_draft_file,
 )
+from ge_api.services.credentials import (
+    CredentialForbidden,
+    CredentialNotFound,
+    CredentialRolesConflict,
+    CredentialSelectionAmbiguous,
+    CredentialUnusable,
+)
+from ge_api.services.gate import GateRunRefused, enqueue_draft_gate_run_idempotent
+from ge_core.models.job_env import safe_job_env_selectors
+from ge_core.models.task import GateCredentialPolicy
+from ge_core.ports.meter import SpendRefused
 
 router = APIRouter(tags=["authoring"])
 
@@ -56,6 +85,10 @@ _NEW_DRAFT_ERRORS = {
     **_ERROR_RESPONSES,
     403: {"model": AuthenticationErrorRead, "description": "Contributor required"},
 }
+_GATE_ERRORS = {
+    **_ERROR_RESPONSES,
+    402: {"model": AuthoringErrorRead, "description": "Spending limit exceeded"},
+}
 
 
 def _draft_response(draft: AuthoringDraft) -> AuthoringDraftRead:
@@ -69,6 +102,22 @@ def _draft_response(draft: AuthoringDraft) -> AuthoringDraftRead:
             sequence=draft.sequence,
             manifest_digest=draft.manifest_digest,
             harbor_digest=draft.harbor_digest,
+        ),
+    )
+
+
+def _draft_gate_response(state: DraftRevisionGate) -> DraftRevisionGateRead:
+    revision = state.revision
+    return DraftRevisionGateRead(
+        draft_id=state.draft_id,
+        revision_id=revision.revision_id,
+        sequence=revision.sequence,
+        manifest_digest=revision.manifest_digest,
+        harbor_digest=revision.harbor_digest,
+        validity_gate=(
+            DraftValidityGateRead.model_validate(state.gate)
+            if state.gate is not None
+            else None
         ),
     )
 
@@ -179,3 +228,118 @@ async def write_authoring_file(
         expected_revision=body.expected_revision_id,
     )
     return _draft_response(draft)
+
+
+@router.post(
+    "/drafts/{draft_id}/gate",
+    response_model=DraftGateRunRead,
+    status_code=status.HTTP_202_ACCEPTED,
+    responses=_GATE_ERRORS,
+    summary="Run the validity gate on an exact draft revision",
+)
+async def create_draft_gate_run(
+    body: DraftGateRunRequest,
+    principal: CurrentUser,
+    session: DbSession,
+    storage: Storage,
+    services: CoreServices,
+    settings: ApiConfig,
+    draft_id: UUID,
+) -> DraftGateRunRead:
+    # Resource privacy precedes global capability errors: another principal
+    # must still see a hidden draft as 404 even when platform revalidation is
+    # unavailable for every caller.
+    await get_draft(session, principal, draft_id)
+    if body.credential_policy is GateCredentialPolicy.PLATFORM_REQUIRED:
+        raise AuthoringActionRefused(
+            "platform credential revalidation is unavailable; no gate run was queued",
+            code="platform_revalidation_unavailable",
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+
+    seeded = await seed_draft_gate_projection(
+        session,
+        storage,
+        principal,
+        draft_id,
+        body.expected_revision_id,
+    )
+    estimated_usd = (
+        body.estimated_usd
+        if body.estimated_usd is not None
+        else settings.gate_estimated_usd
+    )
+    try:
+        queued = await enqueue_draft_gate_run_idempotent(
+            session,
+            draft_id,
+            expected_revision_id=body.expected_revision_id,
+            principal=principal,
+            meter=services.meter,
+            bundle_root=services.settings.bundle_root,
+            estimated_usd=estimated_usd,
+            environment=services.settings.runner.environment.value,
+            credential_id=body.credential_id,
+            judge_credential_id=body.judge_credential_id,
+            env=body.env.as_mapping(),
+        )
+    except SpendRefused as exc:
+        raise AuthoringActionRefused(
+            str(exc),
+            code="spend_refused",
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+        ) from exc
+    except (
+        CredentialSelectionAmbiguous,
+        CredentialRolesConflict,
+        CredentialUnusable,
+    ) as exc:
+        raise AuthoringActionRefused(
+            str(exc),
+            code="credential_conflict",
+            status_code=status.HTTP_409_CONFLICT,
+        ) from exc
+    except (CredentialNotFound, CredentialForbidden) as exc:
+        raise AuthoringNotFound("credential is not visible") from exc
+    except GateRunRefused as exc:
+        raise AuthoringActionRefused(
+            str(exc),
+            code="gate_run_refused",
+            status_code=status.HTTP_409_CONFLICT,
+        ) from exc
+
+    job = queued.job
+    return DraftGateRunRead(
+        job_id=job.job_id,
+        draft_id=seeded.draft_id,
+        revision_id=seeded.revision.revision_id,
+        digest=seeded.revision.harbor_digest,
+        kind=job.kind,
+        status=str(job.status),
+        estimated_usd=job.estimated_usd,
+        env=JobEnvSelectors.from_mapping(
+            safe_job_env_selectors({row.name: row.value for row in job.env})
+        ),
+    )
+
+
+@router.get(
+    "/drafts/{draft_id}/revisions/{revision_id}/gate",
+    response_model=DraftRevisionGateRead,
+    responses=_READ_ERRORS,
+    summary="Read the validity gate for one exact draft revision",
+)
+async def get_draft_revision_gate(
+    principal: CurrentUser,
+    session: DbSession,
+    draft_id: UUID,
+    revision_id: UUID,
+) -> DraftRevisionGateRead:
+    return _draft_gate_response(
+        await read_draft_revision_gate(
+            session,
+            principal,
+            draft_id,
+            revision_id,
+        )
+    )

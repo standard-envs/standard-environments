@@ -1,9 +1,17 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
+
+from ge_api.gate_diagnostics import (
+    GateSchemaDiagnostic,
+    schema_diagnostics_from_notes,
+)
+from ge_api.schemas import GateRunRequest, JobEnvSelectors
+from ge_core.models.task import GateError, GateOutcome
 
 type AuthoringErrorCode = Literal[
     "authoring_not_found",
@@ -12,6 +20,10 @@ type AuthoringErrorCode = Literal[
     "authoring_validation",
     "request_validation",
     "layered_authoring_unavailable",
+    "spend_refused",
+    "credential_conflict",
+    "gate_run_refused",
+    "platform_revalidation_unavailable",
 ]
 
 
@@ -77,3 +89,58 @@ class AuthoringErrorRead(BaseModel):
     code: AuthoringErrorCode
     detail: str
     current_revision_id: UUID | None = None
+
+
+class DraftGateRunRequest(GateRunRequest):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_revision_id: UUID
+
+
+class DraftGateRunRead(BaseModel):
+    job_id: UUID
+    draft_id: UUID
+    revision_id: UUID
+    digest: str
+    kind: str
+    status: str
+    estimated_usd: float | None = None
+    env: JobEnvSelectors = Field(default_factory=JobEnvSelectors)
+
+
+class DraftValidityGateRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    revision_id: UUID
+    digest: str
+    nop_reward: float | None
+    oracle_reward: float | None
+    nop_exceptions: int | None
+    oracle_exceptions: int | None
+    gate_error: GateError | None
+    canary_present: bool
+    schema_valid: bool
+    quality_check_passed: bool
+    schema_diagnostics: list[GateSchemaDiagnostic] = Field(
+        default_factory=list,
+        validation_alias=AliasChoices("schema_diagnostics", "quality_check_notes"),
+    )
+    checked_at: datetime | None
+    passed: bool
+    outcome: GateOutcome
+
+    @field_validator("schema_diagnostics", mode="before")
+    @classmethod
+    def parse_schema_diagnostics(cls, value: object) -> object:
+        if not isinstance(value, str):
+            return [] if value is None else value
+        return schema_diagnostics_from_notes(value)
+
+
+class DraftRevisionGateRead(BaseModel):
+    draft_id: UUID
+    revision_id: UUID
+    sequence: int
+    manifest_digest: str
+    harbor_digest: str
+    validity_gate: DraftValidityGateRead | None = None
