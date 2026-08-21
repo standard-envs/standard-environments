@@ -460,6 +460,7 @@ async def _seal_draft_submission(
     if draft_subject is None:
         raise IllegalTransition(ReviewState.DRAFT, ReviewState.ACCEPTED)
     base_task: Task | None = None
+    fork_parent: Task | None = None
     if draft_subject.base_task_id is not None:
         # Authoring mutations take Task before TaskDraft so visibility/share
         # revocation serializes with writes. Approval must use the same order.
@@ -469,13 +470,26 @@ async def _seal_draft_submission(
             .with_for_update()
             .execution_options(populate_existing=True)
         )
+    elif draft_subject.forked_from_digest is not None:
+        fork_parent = await session.scalar(
+            sa.select(Task)
+            .where(Task.digest == draft_subject.forked_from_digest)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if fork_parent is None:
+            raise IllegalTransition(ReviewState.DRAFT, ReviewState.ACCEPTED)
     draft = await session.scalar(
         sa.select(TaskDraft)
         .where(TaskDraft.draft_id == draft_subject.draft_id)
         .with_for_update()
         .execution_options(populate_existing=True)
     )
-    if draft is None or draft.base_task_id != draft_subject.base_task_id:
+    if (
+        draft is None
+        or draft.base_task_id != draft_subject.base_task_id
+        or draft.forked_from_digest != draft_subject.forked_from_digest
+    ):
         raise IllegalTransition(ReviewState.DRAFT, ReviewState.ACCEPTED)
     revision = await session.scalar(
         sa.select(DraftRevision)
@@ -543,7 +557,15 @@ async def _seal_draft_submission(
             raise IllegalTransition(ReviewState.DRAFT, ReviewState.ACCEPTED) from exc
     if (metadata.org, metadata.name) != (draft.org, draft.name):
         raise IllegalTransition(ReviewState.DRAFT, ReviewState.ACCEPTED)
-    provenance = base_task.provenance if base_task else TaskProvenance.CONTRIBUTED
+    provenance = (
+        base_task.provenance
+        if base_task
+        else (
+            fork_parent.provenance
+            if fork_parent is not None
+            else TaskProvenance.CONTRIBUTED
+        )
+    )
     visibility = base_task.visibility if base_task else TaskVisibility.PRIVATE
     task = Task(
         org=draft.org,
@@ -552,6 +574,13 @@ async def _seal_draft_submission(
         digest=revision.harbor_digest,
         archive_digest=revision.manifest_digest,
         source_draft_revision_id=revision.revision_id,
+        forked_from_digest=(
+            draft.forked_from_digest
+            if draft.forked_from_digest is not None
+            else base_task.forked_from_digest
+            if base_task is not None
+            else None
+        ),
         state=ReviewState.ACCEPTED,
         provenance=provenance,
         visibility=visibility,

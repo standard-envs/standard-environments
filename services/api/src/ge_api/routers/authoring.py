@@ -4,7 +4,7 @@ from typing import Annotated, Any
 from uuid import UUID
 
 import sqlalchemy as sa
-from fastapi import APIRouter, Query, status
+from fastapi import APIRouter, Query, Response, status
 
 from ge_api.authoring_schemas import (
     AuthenticationErrorRead,
@@ -22,8 +22,10 @@ from ge_api.authoring_schemas import (
     DraftGateRunRequest,
     DraftRevisionGateRead,
     DraftValidityGateRead,
+    ForkAuthoringDraftCreate,
     NewAuthoringDraftCreate,
     TaskCriteriaRead,
+    TaskForkLineageRead,
     TaskWorkspaceRead,
 )
 from ge_api.db.tables import Submission
@@ -43,6 +45,7 @@ from ge_api.services.authoring import (
     AuthoringNotFound,
     DraftRevisionGate,
     create_or_resume_draft,
+    create_or_resume_fork_draft,
     create_or_resume_new_draft,
     get_draft,
     list_draft_tree,
@@ -64,6 +67,7 @@ from ge_api.services.credentials import (
     CredentialSelectionAmbiguous,
     CredentialUnusable,
 )
+from ge_api.services.fork_lineage import read_task_forks as load_task_forks
 from ge_api.services.gate import (
     GateRunRefused,
     draft_quality_credential_id,
@@ -115,6 +119,7 @@ def _draft_response(draft: AuthoringDraft) -> AuthoringDraftRead:
     return AuthoringDraftRead(
         draft_id=draft.draft_id,
         base_task_id=draft.base_task_id,
+        forked_from_digest=draft.forked_from_digest,
         org=draft.org,
         name=draft.name,
         current=AuthoringRevisionRead(
@@ -147,16 +152,7 @@ def _draft_gate_response(
     state: DraftRevisionGate, *, estimated_usd: float
 ) -> DraftRevisionGateRead:
     revision = state.revision
-    gate = (
-        DraftValidityGateRead.model_validate(state.gate).model_copy(
-            update={
-                "quality_check_status": state.quality_check_status,
-                "quality_failed_criteria": list(state.quality_failed_criteria),
-            }
-        )
-        if state.gate is not None
-        else None
-    )
+    gate = _draft_validity_gate_response(state)
     return DraftRevisionGateRead(
         draft_id=state.draft_id,
         revision_id=revision.revision_id,
@@ -170,6 +166,21 @@ def _draft_gate_response(
             list(state.active_job.live_trial_ids) if state.active_job else []
         ),
         validity_gate=gate,
+    )
+
+
+def _draft_validity_gate_response(
+    state: DraftRevisionGate,
+) -> DraftValidityGateRead | None:
+    return (
+        DraftValidityGateRead.model_validate(state.gate).model_copy(
+            update={
+                "quality_check_status": state.quality_check_status,
+                "quality_failed_criteria": list(state.quality_failed_criteria),
+            }
+        )
+        if state.gate is not None
+        else None
     )
 
 
@@ -251,6 +262,58 @@ async def create_authoring_draft(
         session,
         await create_or_resume_draft(session, storage, principal, task_id),
     )
+
+
+@router.post(
+    "/tasks/{task_id}/fork",
+    response_model=AuthoringDraftDetailRead,
+    status_code=status.HTTP_201_CREATED,
+    responses={
+        **_NEW_DRAFT_ERRORS,
+        200: {
+            "model": AuthoringDraftDetailRead,
+            "description": "Exact idempotent fork draft resumed",
+        },
+    },
+    summary="Fork one visible immutable task into a private authoring draft",
+)
+async def fork_authoring_draft(
+    body: ForkAuthoringDraftCreate,
+    principal: Contributor,
+    session: DbSession,
+    storage: Storage,
+    response: Response,
+    task_id: UUID,
+) -> AuthoringDraftDetailRead:
+    result = await create_or_resume_fork_draft(
+        session,
+        storage,
+        principal,
+        task_id,
+        name=body.name,
+        org=body.org,
+    )
+    if not result.created:
+        response.status_code = status.HTTP_200_OK
+    return await _draft_detail_response(
+        session,
+        result.draft,
+    )
+
+
+@router.get(
+    "/tasks/{task_id}/forks",
+    response_model=TaskForkLineageRead,
+    responses=_READ_ERRORS,
+    summary="List exact fork descendants for the immutable task owner",
+)
+async def read_task_forks(
+    principal: CurrentUser,
+    session: DbSession,
+    task_id: UUID,
+) -> TaskForkLineageRead:
+    lineage = await load_task_forks(session, principal, task_id)
+    return TaskForkLineageRead.model_validate(lineage, from_attributes=True)
 
 
 @router.get(

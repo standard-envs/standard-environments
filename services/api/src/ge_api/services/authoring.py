@@ -8,6 +8,7 @@ index is a later workflow with its own verification and approval boundary.
 from __future__ import annotations
 
 import asyncio
+import shutil
 import tempfile
 import tomllib
 from dataclasses import dataclass
@@ -38,8 +39,9 @@ from ge_api.services.bundles import (
     lock_task_identity,
     parse_bundle,
 )
+from ge_api.services.forks import ForkRefused, fork_identity, rewrite_task_name
 from ge_api.services.gate import materialise_bundle
-from ge_api.services.visibility import may_edit
+from ge_api.services.visibility import may_edit, visible_to
 from ge_core.harbor.scaffold import build_task_scaffold, write_task_scaffold
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
@@ -129,6 +131,7 @@ class AuthoringActionRefused(AuthoringError, RuntimeError):
 class AuthoringDraft:
     draft_id: UUID
     base_task_id: UUID | None
+    forked_from_digest: str | None
     org: str
     name: str
     current_revision_id: UUID
@@ -137,6 +140,12 @@ class AuthoringDraft:
     harbor_digest: str
     contributor_id: str
     updated_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class ForkDraftCreation:
+    draft: AuthoringDraft
+    created: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -263,6 +272,7 @@ def _snapshot(draft: TaskDraft, revision: DraftRevision) -> AuthoringDraft:
     return AuthoringDraft(
         draft_id=draft.draft_id,
         base_task_id=draft.base_task_id,
+        forked_from_digest=draft.forked_from_digest,
         org=draft.org,
         name=draft.name,
         current_revision_id=revision.revision_id,
@@ -598,6 +608,10 @@ async def create_or_resume_new_draft(
         )
     )
     if existing is not None:
+        if existing.forked_from_digest is not None:
+            raise AuthoringConflict(
+                "task identity is unavailable for new-task authoring"
+            )
         return _snapshot(existing, await _current_revision(session, existing))
 
     with tempfile.TemporaryDirectory(prefix="ge-new-task-") as temporary:
@@ -632,6 +646,170 @@ async def create_or_resume_new_draft(
     session.add_all([draft, revision])
     await session.flush()
     return _snapshot(draft, revision)
+
+
+async def _visible_fork_parent(
+    session: AsyncSession,
+    principal: Principal,
+    parent_task_id: UUID,
+    *,
+    for_update: bool = False,
+) -> Task:
+    statement = sa.select(Task).where(Task.task_id == parent_task_id)
+    if not for_update:
+        statement = statement.where(visible_to(principal))
+    else:
+        statement = statement.with_for_update().execution_options(
+            populate_existing=True
+        )
+    parent = await session.scalar(statement)
+    if parent is None:
+        raise AuthoringNotFound(f"no task {parent_task_id}")
+    if for_update and not await session.scalar(
+        sa.select(sa.literal(True)).where(
+            sa.exists().where(
+                Task.task_id == parent_task_id,
+                visible_to(principal),
+            )
+        )
+    ):
+        raise AuthoringNotFound(f"no task {parent_task_id}")
+    return parent
+
+
+def _copy_fork_bundle(
+    source: Path,
+    root: Path,
+    *,
+    parent_digest: str,
+    qualified_name: str,
+) -> str:
+    if harbor_content_digest(source) != parent_digest:
+        raise AuthoringValidationError(
+            "stored parent bundle does not match its Harbor digest"
+        )
+    shutil.copytree(source, root, symlinks=True)
+    try:
+        rewrite_task_name(root / "task.toml", qualified_name)
+    except ForkRefused as exc:
+        raise AuthoringValidationError(str(exc)) from exc
+    return harbor_content_digest(root)
+
+
+async def create_or_resume_fork_draft(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    parent_task_id: UUID,
+    *,
+    name: str,
+    org: str | None = None,
+) -> ForkDraftCreation:
+    """Create one private draft whose only initial content delta is its identity."""
+    storage = _require_layered_storage(storage)
+    parent = await _visible_fork_parent(session, principal, parent_task_id)
+    if parent.archive_digest is None:
+        raise AuthoringValidationError("parent bundle is absent from object storage")
+    parent_digest = parent.digest
+    parent_archive_digest = parent.archive_digest
+    try:
+        resolved_org, resolved_name = fork_identity(parent, name=name, org=org)
+    except ForkRefused as exc:
+        raise AuthoringValidationError(str(exc)) from exc
+
+    existing_query = sa.select(TaskDraft).where(
+        TaskDraft.contributor_id == principal.user_id,
+        TaskDraft.org == resolved_org,
+        TaskDraft.name == resolved_name,
+        TaskDraft.base_task_id.is_(None),
+    )
+    existing = await session.scalar(existing_query)
+    if existing is not None:
+        parent = await _visible_fork_parent(
+            session, principal, parent_task_id, for_update=True
+        )
+        await lock_task_identity(session, resolved_org, resolved_name)
+        if await session.scalar(
+            sa.select(sa.literal(True)).where(
+                sa.exists().where(Task.org == resolved_org, Task.name == resolved_name)
+            )
+        ):
+            raise AuthoringConflict("task identity is unavailable for fork authoring")
+        existing = await session.scalar(existing_query)
+        if existing is None or existing.forked_from_digest != parent.digest:
+            raise AuthoringConflict("task identity is unavailable for fork authoring")
+        return ForkDraftCreation(
+            draft=_snapshot(existing, await _current_revision(session, existing)),
+            created=False,
+        )
+
+    with tempfile.TemporaryDirectory(prefix="ge-fork-draft-") as temporary:
+        try:
+            source = await materialise_bundle(
+                storage, parent_archive_digest, Path(temporary) / "parent"
+            )
+            root = Path(temporary) / "fork"
+            harbor_digest = await asyncio.to_thread(
+                _copy_fork_bundle,
+                source,
+                root,
+                parent_digest=parent_digest,
+                qualified_name=f"{resolved_org}/{resolved_name}",
+            )
+            stored = await storage.put_dir_layered(root)
+        except AuthoringValidationError:
+            raise
+        except OSError as exc:
+            raise AuthoringStorageUnavailable(
+                "parent bundle is unavailable for fork authoring"
+            ) from exc
+
+    parent = await _visible_fork_parent(
+        session, principal, parent_task_id, for_update=True
+    )
+    if (parent.digest, parent.archive_digest) != (
+        parent_digest,
+        parent_archive_digest,
+    ):
+        raise AuthoringConflict("fork parent changed while its bundle was prepared")
+    await lock_task_identity(session, resolved_org, resolved_name)
+    if await session.scalar(
+        sa.select(sa.literal(True)).where(
+            sa.exists().where(Task.org == resolved_org, Task.name == resolved_name)
+        )
+    ):
+        raise AuthoringConflict("task identity is unavailable for fork authoring")
+    existing = await session.scalar(existing_query)
+    if existing is not None:
+        if existing.forked_from_digest != parent_digest:
+            raise AuthoringConflict("task identity is unavailable for fork authoring")
+        return ForkDraftCreation(
+            draft=_snapshot(existing, await _current_revision(session, existing)),
+            created=False,
+        )
+
+    draft_id, revision_id = uuid4(), uuid4()
+    draft = TaskDraft(
+        draft_id=draft_id,
+        contributor_id=principal.user_id,
+        org=resolved_org,
+        name=resolved_name,
+        base_task_id=None,
+        forked_from_digest=parent_digest,
+        current_revision_id=revision_id,
+    )
+    revision = DraftRevision(
+        revision_id=revision_id,
+        draft_id=draft_id,
+        parent_revision_id=None,
+        sequence=1,
+        manifest_digest=stored.digest,
+        harbor_digest=harbor_digest,
+        created_by=principal.user_id,
+    )
+    session.add_all([draft, revision])
+    await session.flush()
+    return ForkDraftCreation(draft=_snapshot(draft, revision), created=True)
 
 
 async def get_draft(

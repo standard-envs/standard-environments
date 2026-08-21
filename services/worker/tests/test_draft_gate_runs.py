@@ -22,6 +22,7 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 from harbor_fixtures import job_result, rung_trial, trial_result
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from ge_api.db.tables import (
@@ -47,6 +48,7 @@ from ge_api.services.authoring import (
     AuthoringConflict,
     AuthoringNotFound,
     create_or_resume_draft,
+    create_or_resume_fork_draft,
     create_or_resume_new_draft,
     read_draft_file,
     read_draft_revision_gate,
@@ -622,6 +624,115 @@ async def test_approved_changed_successor_mints_exactly_one_next_task_version(
     assert await session.scalar(sa.select(sa.func.count()).select_from(Task)) == 2
 
 
+async def test_approved_fork_preserves_parent_digest_and_benchmark_provenance(
+    client, session, users, bundle_storage, tmp_path: Path
+) -> None:
+    parent = (
+        await ingest_bundle(
+            session,
+            bundle_storage,
+            REVIEWER,
+            write_bundle(tmp_path / "fork-parent", name="runtime/proven-parent"),
+            layered=True,
+            provenance=TaskProvenance.BENCHMARK_REFERENCE,
+        )
+    ).task
+    parent.state = ReviewState.ACCEPTED
+    parent.visibility = TaskVisibility.LISTED
+    await session.flush()
+    fork = (
+        await create_or_resume_fork_draft(
+            session,
+            bundle_storage,
+            OWNER,
+            parent.task_id,
+            name="learning-fork",
+        )
+    ).draft
+    await _mark_static_checks_passing(session, fork)
+    await _drive_ladder(session, bundle_storage, fork, tmp_path / "fork-gate")
+
+    _, approved = await _submit_claim_and_approve(client, users, fork)
+
+    assert approved.status_code == 201, approved.text
+    task = await session.scalar(
+        sa.select(Task).where(Task.source_draft_revision_id == fork.current_revision_id)
+    )
+    assert task is not None
+    assert task.forked_from_digest == parent.digest
+    assert task.provenance is TaskProvenance.BENCHMARK_REFERENCE
+    assert task.visibility is TaskVisibility.PRIVATE
+    assert task.version == 1
+    assert task.contributor_id == users["contributor"]
+    with pytest.raises(IntegrityError):
+        async with session.begin_nested():
+            await session.execute(
+                sa.update(Task)
+                .where(Task.task_id == task.task_id)
+                .values(forked_from_digest=None)
+            )
+            await session.flush()
+    await session.refresh(parent)
+    assert parent.superseded_by_task_id is None
+
+    parent_lineage = await client.get(
+        f"/tasks/{parent.task_id}/forks", headers=as_user(users["reviewer"])
+    )
+    lineage = await client.get(
+        f"/tasks/{parent.task_id}/forks", headers=as_user(users["admin"])
+    )
+    assert parent_lineage.status_code == lineage.status_code == 200
+    assert parent_lineage.json()["drafts"] == []
+    assert parent_lineage.json()["tasks"] == []
+    assert lineage.json()["drafts"] == []
+    assert lineage.json()["tasks"] == [
+        {
+            "task_id": str(task.task_id),
+            "contributor_id": users["contributor"],
+            "org": task.org,
+            "name": task.name,
+            "version": 1,
+            "digest": task.digest,
+        }
+    ]
+
+    successor = await create_or_resume_draft(
+        session, bundle_storage, OWNER, task.task_id
+    )
+    successor = await write_draft_file(
+        session,
+        bundle_storage,
+        OWNER,
+        successor.draft_id,
+        "instruction.md",
+        "A second learning revision.\n",
+        expected_revision=successor.current_revision_id,
+    )
+    await _mark_static_checks_passing(session, successor)
+    await _drive_ladder(
+        session, bundle_storage, successor, tmp_path / "fork-successor-gate"
+    )
+    _, successor_approved = await _submit_claim_and_approve(client, users, successor)
+    assert successor_approved.status_code == 201, successor_approved.text
+    successor_task = await session.scalar(
+        sa.select(Task).where(
+            Task.source_draft_revision_id == successor.current_revision_id
+        )
+    )
+    assert successor_task is not None
+    assert successor_task.forked_from_digest == parent.digest
+    assert successor_task.version == 2
+    await session.refresh(task)
+    assert task.superseded_by_task_id == successor_task.task_id
+    current_lineage = await client.get(
+        f"/tasks/{parent.task_id}/forks", headers=as_user(users["admin"])
+    )
+    assert current_lineage.status_code == 200
+    assert [item["task_id"] for item in current_lineage.json()["tasks"]] == [
+        str(successor_task.task_id)
+    ]
+
+
 async def test_unchanged_successor_approval_conflicts_without_partial_promotion(
     client, session, users, bundle_storage, tmp_path: Path
 ) -> None:
@@ -840,9 +951,20 @@ async def test_two_sessions_serialize_draft_decisions_on_submission_row(
         await race_engine.dispose()
         if created_database:
             async with admin_engine.connect() as admin:
-                await admin.exec_driver_sql(
-                    f'DROP DATABASE "{database_name}" WITH (FORCE)'
+                for _ in range(100):
+                    connections = await admin.scalar(
+                        sa.text(
+                            "SELECT count(*) FROM pg_stat_activity "
+                            "WHERE datname = :name"
+                        ).bindparams(name=database_name)
+                    )
+                    if not connections:
+                        break
+                    await asyncio.sleep(0.01)
+                assert not connections, (
+                    f"connections to disposable database {database_name} did not close"
                 )
+                await admin.exec_driver_sql(f'DROP DATABASE "{database_name}"')
         await admin_engine.dispose()
 
 
@@ -1018,9 +1140,20 @@ async def test_successor_approval_and_edit_share_task_then_draft_lock_order(
         await race_engine.dispose()
         if created_database:
             async with admin_engine.connect() as admin:
-                await admin.exec_driver_sql(
-                    f'DROP DATABASE "{database_name}" WITH (FORCE)'
+                for _ in range(100):
+                    connections = await admin.scalar(
+                        sa.text(
+                            "SELECT count(*) FROM pg_stat_activity "
+                            "WHERE datname = :name"
+                        ).bindparams(name=database_name)
+                    )
+                    if not connections:
+                        break
+                    await asyncio.sleep(0.01)
+                assert not connections, (
+                    f"connections to disposable database {database_name} did not close"
                 )
+                await admin.exec_driver_sql(f'DROP DATABASE "{database_name}"')
         await admin_engine.dispose()
 
 

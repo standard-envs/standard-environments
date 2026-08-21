@@ -199,7 +199,7 @@ class BundleError(ValueError):
 
 
 class TaskIdentityInAuthoring(BundleError):
-    """Immutable ingest cannot mint an identity with an open new-task draft."""
+    """Immutable ingest cannot mint an identity reserved by another writer."""
 
 
 async def lock_task_identity(session: AsyncSession, org: str, name: str) -> None:
@@ -419,6 +419,17 @@ async def ingest_bundle(
     digest = harbor_content_digest(source_dir)
 
     await lock_task_identity(session, metadata.org, metadata.name)
+
+    if forked_from_digest is not None:
+        occupied = await session.scalar(
+            sa.select(Task.task_id)
+            .where(Task.org == metadata.org, Task.name == metadata.name)
+            .limit(1)
+        )
+        if occupied is not None:
+            raise TaskIdentityInAuthoring(
+                f"task identity {metadata.qualified_name!r} is unavailable"
+            )
 
     open_new_draft = await session.scalar(
         sa.select(sa.literal(True)).where(

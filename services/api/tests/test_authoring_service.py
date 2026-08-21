@@ -490,9 +490,20 @@ async def test_two_sessions_serialize_on_the_draft_row_and_one_writer_conflicts(
         await race_engine.dispose()
         if created_database:
             async with admin_engine.connect() as admin:
-                await admin.exec_driver_sql(
-                    f'DROP DATABASE "{database_name}" WITH (FORCE)'
+                for _ in range(100):
+                    connections = await admin.scalar(
+                        sa.text(
+                            "SELECT count(*) FROM pg_stat_activity "
+                            "WHERE datname = :name"
+                        ).bindparams(name=database_name)
+                    )
+                    if not connections:
+                        break
+                    await asyncio.sleep(0.01)
+                assert not connections, (
+                    f"connections to disposable database {database_name} did not close"
                 )
+                await admin.exec_driver_sql(f'DROP DATABASE "{database_name}"')
         await admin_engine.dispose()
 
 

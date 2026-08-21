@@ -50,6 +50,10 @@ class AuthenticationErrorRead(BaseModel):
 class AuthoringDraftRead(BaseModel):
     draft_id: UUID
     base_task_id: UUID | None
+    forked_from_digest: str | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+    )
     org: str
     name: str
     current: AuthoringRevisionRead
@@ -162,6 +166,13 @@ class NewAuthoringDraftCreate(BaseModel):
     description: str = Field(default="", max_length=10_000)
 
 
+class ForkAuthoringDraftCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=128)
+    org: str | None = Field(default=None, min_length=1, max_length=128)
+
+
 class AuthoringErrorRead(BaseModel):
     code: AuthoringErrorCode
     detail: str
@@ -244,3 +255,27 @@ class DraftRevisionGateRead(BaseModel):
     active_job_status: RunStatus | None = None
     active_live_trial_ids: list[str]
     validity_gate: DraftValidityGateRead | None = None
+
+
+class ForkDraftLineageRead(BaseModel):
+    draft_id: UUID
+    contributor_id: str
+    org: str
+    name: str
+    current_revision_id: UUID
+
+
+class ForkTaskLineageRead(BaseModel):
+    task_id: UUID
+    contributor_id: str
+    org: str
+    name: str
+    version: int
+    digest: str
+
+
+class TaskForkLineageRead(BaseModel):
+    parent_task_id: UUID
+    parent_digest: str
+    drafts: list[ForkDraftLineageRead]
+    tasks: list[ForkTaskLineageRead]

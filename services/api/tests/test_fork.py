@@ -1,0 +1,532 @@
+"""Public fork-to-learn contracts for ticket 109."""
+
+from __future__ import annotations
+
+import asyncio
+from argparse import Namespace
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from ge_api.db.tables import (
+    DraftRevision,
+    DraftRevisionGateResult,
+    Task,
+    TaskDraft,
+    User,
+)
+from ge_api.deps import get_object_storage
+from ge_api.services.authoring import create_or_resume_fork_draft
+from ge_api.services.bundles import (
+    harbor_content_digest,
+    ingest_bundle,
+    lock_task_identity,
+)
+from ge_api.services.forks import fork_task
+from ge_api.testing import API_ROOT, as_user, write_bundle
+from ge_core.models.review import ReviewState
+from ge_core.models.task import TaskVisibility
+from ge_core.ports.identity import Principal, Role
+
+
+async def test_fork_of_a_listed_task_is_a_private_caller_owned_draft(
+    client,
+    session,
+    users,
+    bundle_storage,
+    tmp_path: Path,
+) -> None:
+    parent_owner = Principal(user_id=users["reviewer"], role=Role.CONTRIBUTOR)
+    parent_root = write_bundle(tmp_path / "parent", name="acme/proven-widget")
+    parent = (
+        await ingest_bundle(
+            session,
+            bundle_storage,
+            parent_owner,
+            parent_root,
+            layered=True,
+        )
+    ).task
+    parent.state = ReviewState.ACCEPTED
+    parent.visibility = TaskVisibility.LISTED
+    await session.flush()
+
+    response = await client.post(
+        f"/tasks/{parent.task_id}/fork",
+        headers=as_user(users["contributor"]),
+        json={"name": "learned-widget"},
+    )
+
+    assert response.status_code == 201, response.text
+    assert response.headers["cache-control"] == "private, no-store"
+    payload = response.json()
+    assert payload["base_task_id"] is None
+    assert payload["forked_from_digest"] == parent.digest
+    assert payload["contributor_id"] == users["contributor"]
+    assert payload["org"] == "acme"
+    assert payload["name"] == "learned-widget"
+    assert payload["state"] == "draft"
+    assert payload["current"]["sequence"] == 1
+    assert payload["current"]["harbor_digest"] != parent.digest
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Task)) == 1
+    assert await session.scalar(sa.select(sa.func.count()).select_from(TaskDraft)) == 1
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(DraftRevision)) == 1
+    )
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count()).select_from(DraftRevisionGateResult)
+        )
+        == 0
+    )
+
+    fork_root = tmp_path / "fork"
+    await bundle_storage.materialise_dir(
+        payload["current"]["manifest_digest"], fork_root
+    )
+    assert harbor_content_digest(fork_root) == payload["current"]["harbor_digest"]
+    parent_files = {
+        path.relative_to(parent_root).as_posix(): path.read_bytes()
+        for path in parent_root.rglob("*")
+        if path.is_file()
+    }
+    fork_files = {
+        path.relative_to(fork_root).as_posix(): path.read_bytes()
+        for path in fork_root.rglob("*")
+        if path.is_file()
+    }
+    assert parent_files.keys() == fork_files.keys()
+    assert {
+        path for path in parent_files if parent_files[path] != fork_files[path]
+    } == {"task.toml"}
+    assert b'name = "acme/learned-widget"' in fork_files["task.toml"]
+
+
+async def test_fork_is_idempotent_private_and_source_exact(
+    client,
+    session,
+    users,
+    bundle_storage,
+    tmp_path: Path,
+) -> None:
+    owner = Principal(user_id=users["reviewer"], role=Role.CONTRIBUTOR)
+    first_parent = (
+        await ingest_bundle(
+            session,
+            bundle_storage,
+            owner,
+            write_bundle(tmp_path / "first-parent", name="acme/first-parent"),
+            layered=True,
+        )
+    ).task
+    second_parent = (
+        await ingest_bundle(
+            session,
+            bundle_storage,
+            owner,
+            write_bundle(tmp_path / "second-parent", name="acme/second-parent"),
+            layered=True,
+        )
+    ).task
+    for parent in (first_parent, second_parent):
+        parent.state = ReviewState.ACCEPTED
+        parent.visibility = TaskVisibility.LISTED
+    await session.flush()
+
+    path = f"/tasks/{first_parent.task_id}/fork"
+    first = await client.post(
+        path,
+        headers=as_user(users["contributor"]),
+        json={"name": "private-study"},
+    )
+    retry = await client.post(
+        path,
+        headers=as_user(users["contributor"]),
+        json={"name": "private-study"},
+    )
+    conflict = await client.post(
+        f"/tasks/{second_parent.task_id}/fork",
+        headers=as_user(users["contributor"]),
+        json={"name": "private-study"},
+    )
+    wrong_creator = await client.post(
+        "/drafts",
+        headers=as_user(users["contributor"]),
+        json={"org": "acme", "name": "private-study"},
+    )
+    hidden = await client.get(
+        f"/drafts/{first.json()['draft_id']}", headers=as_user(users["reviewer"])
+    )
+
+    assert first.status_code == 201
+    assert retry.status_code == 200
+    assert retry.json() == first.json()
+    assert conflict.status_code == 409
+    assert conflict.json()["code"] == "authoring_conflict"
+    assert wrong_creator.status_code == 409
+    assert wrong_creator.json()["code"] == "authoring_conflict"
+    assert hidden.status_code == 404
+    assert hidden.json()["code"] == "authoring_not_found"
+    assert await session.scalar(sa.select(sa.func.count()).select_from(TaskDraft)) == 1
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(DraftRevision)) == 1
+    )
+
+
+async def test_parent_owner_and_admin_can_list_exact_fork_lineage(
+    client,
+    session,
+    users,
+    bundle_storage,
+    tmp_path: Path,
+) -> None:
+    parent = (
+        await ingest_bundle(
+            session,
+            bundle_storage,
+            Principal(user_id=users["reviewer"], role=Role.CONTRIBUTOR),
+            write_bundle(tmp_path / "lineage-parent", name="acme/lineage-parent"),
+            layered=True,
+        )
+    ).task
+    parent.state = ReviewState.ACCEPTED
+    parent.visibility = TaskVisibility.LISTED
+    await session.flush()
+    created = await client.post(
+        f"/tasks/{parent.task_id}/fork",
+        headers=as_user(users["contributor"]),
+        json={"name": "lineage-fork"},
+    )
+    assert created.status_code == 201
+
+    path = f"/tasks/{parent.task_id}/forks"
+    owner = await client.get(path, headers=as_user(users["reviewer"]))
+    admin = await client.get(path, headers=as_user(users["admin"]))
+    hidden = await client.get(path, headers=as_user(users["contributor"]))
+
+    admin_expected = {
+        "parent_task_id": str(parent.task_id),
+        "parent_digest": parent.digest,
+        "drafts": [
+            {
+                "draft_id": created.json()["draft_id"],
+                "contributor_id": users["contributor"],
+                "org": "acme",
+                "name": "lineage-fork",
+                "current_revision_id": created.json()["current"]["revision_id"],
+            }
+        ],
+        "tasks": [],
+    }
+    assert owner.status_code == admin.status_code == 200
+    assert owner.json() == {**admin_expected, "drafts": []}
+    assert admin.json() == admin_expected
+    assert hidden.status_code == 404
+    for response in (owner, admin, hidden):
+        assert response.headers["cache-control"] == "private, no-store"
+
+
+def test_fork_openapi_pins_create_and_lineage_reads(api_app) -> None:
+    openapi = api_app.openapi()
+    create = openapi["paths"]["/tasks/{task_id}/fork"]["post"]
+    lineage = openapi["paths"]["/tasks/{task_id}/forks"]["get"]
+
+    assert create["operationId"] == "forkAuthoringDraft"
+    assert lineage["operationId"] == "readTaskForks"
+    assert create["responses"]["201"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/AuthoringDraftDetailRead"
+    }
+    assert lineage["responses"]["200"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/TaskForkLineageRead"
+    }
+
+
+async def test_hidden_or_corrupt_parent_never_creates_a_fork_draft(
+    api_app,
+    client,
+    session,
+    users,
+    bundle_storage,
+    tmp_path: Path,
+) -> None:
+    parent = (
+        await ingest_bundle(
+            session,
+            bundle_storage,
+            Principal(user_id=users["reviewer"], role=Role.CONTRIBUTOR),
+            write_bundle(tmp_path / "private-parent", name="acme/private-parent"),
+            layered=True,
+        )
+    ).task
+    parent.visibility = TaskVisibility.PRIVATE
+    await session.flush()
+
+    hidden = await client.post(
+        f"/tasks/{parent.task_id}/fork",
+        headers=as_user(users["contributor"]),
+        json={"name": "must-not-exist"},
+    )
+    assert hidden.status_code == 404
+    assert hidden.json()["code"] == "authoring_not_found"
+    assert await session.scalar(sa.select(sa.func.count()).select_from(TaskDraft)) == 0
+
+    parent.state = ReviewState.ACCEPTED
+    parent.visibility = TaskVisibility.LISTED
+    await session.flush()
+
+    class _CorruptingStorage:
+        def __getattr__(self, name: str):
+            return getattr(bundle_storage, name)
+
+        async def put_dir_layered(self, source: Path):
+            return await bundle_storage.put_dir_layered(source)
+
+        async def materialise_dir(self, digest: str, target: Path) -> None:
+            await bundle_storage.materialise_dir(digest, target)
+            (target / "instruction.md").write_text("corrupted after storage\n")
+
+    api_app.dependency_overrides[get_object_storage] = _CorruptingStorage
+    try:
+        corrupt = await client.post(
+            f"/tasks/{parent.task_id}/fork",
+            headers=as_user(users["contributor"]),
+            json={"name": "must-not-exist"},
+        )
+    finally:
+        api_app.dependency_overrides[get_object_storage] = lambda: bundle_storage
+
+    assert corrupt.status_code == 422, corrupt.text
+    assert corrupt.json()["code"] == "authoring_validation"
+    assert await session.scalar(sa.select(sa.func.count()).select_from(TaskDraft)) == 0
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(DraftRevision)) == 0
+    )
+
+
+async def test_fork_lineage_is_database_bound_to_one_real_parent_subject(
+    client,
+    session,
+    users,
+    bundle_storage,
+    tmp_path: Path,
+) -> None:
+    parent = (
+        await ingest_bundle(
+            session,
+            bundle_storage,
+            Principal(user_id=users["reviewer"], role=Role.CONTRIBUTOR),
+            write_bundle(tmp_path / "bound-parent", name="acme/bound-parent"),
+            layered=True,
+        )
+    ).task
+    parent.state = ReviewState.ACCEPTED
+    parent.visibility = TaskVisibility.LISTED
+    alternate_parent = (
+        await ingest_bundle(
+            session,
+            bundle_storage,
+            Principal(user_id=users["reviewer"], role=Role.CONTRIBUTOR),
+            write_bundle(tmp_path / "alternate-parent", name="acme/alternate-parent"),
+            layered=True,
+        )
+    ).task
+    await session.flush()
+    created = await client.post(
+        f"/tasks/{parent.task_id}/fork",
+        headers=as_user(users["contributor"]),
+        json={"name": "bound-fork"},
+    )
+    assert created.status_code == 201
+    draft_id = created.json()["draft_id"]
+
+    with pytest.raises(IntegrityError):
+        async with session.begin_nested():
+            await session.execute(
+                sa.update(TaskDraft)
+                .where(TaskDraft.draft_id == draft_id)
+                .values(forked_from_digest="sha256:" + "0" * 64)
+            )
+            await session.flush()
+
+    direct = await fork_task(
+        session,
+        bundle_storage,
+        Principal(user_id=users["reviewer"], role=Role.CONTRIBUTOR),
+        parent,
+        bundle_root=tmp_path / "direct-fork-bundles",
+        name="direct-bound",
+    )
+    for replacement in (alternate_parent.digest, None):
+        with pytest.raises(IntegrityError):
+            async with session.begin_nested():
+                await session.execute(
+                    sa.update(Task)
+                    .where(Task.task_id == direct.task.task_id)
+                    .values(forked_from_digest=replacement)
+                )
+                await session.flush()
+
+    with pytest.raises(IntegrityError):
+        async with session.begin_nested():
+            await session.execute(
+                sa.update(TaskDraft)
+                .where(TaskDraft.draft_id == draft_id)
+                .values(forked_from_digest=alternate_parent.digest)
+            )
+            await session.flush()
+
+    with pytest.raises(IntegrityError):
+        async with session.begin_nested():
+            await session.execute(
+                sa.update(TaskDraft)
+                .where(TaskDraft.draft_id == draft_id)
+                .values(forked_from_digest=None)
+            )
+            await session.flush()
+
+    with pytest.raises(IntegrityError):
+        async with session.begin_nested():
+            await session.execute(
+                sa.update(TaskDraft)
+                .where(TaskDraft.draft_id == draft_id)
+                .values(base_task_id=parent.task_id)
+            )
+            await session.flush()
+
+
+async def test_two_sessions_serialize_one_fork_identity(
+    database_url: str,
+    bundle_storage,
+    tmp_path: Path,
+) -> None:
+    """The advisory identity lock makes concurrent retries one exact draft."""
+    from alembic import command
+    from alembic.config import Config
+
+    database_name = f"ge_fork_race_{uuid4().hex}"
+    source_url = sa.engine.make_url(database_url)
+    admin_url = source_url.set(database="postgres")
+    race_url = source_url.set(database=database_name)
+    admin_engine = create_async_engine(
+        admin_url, isolation_level="AUTOCOMMIT", poolclass=sa.pool.NullPool
+    )
+    race_engine = create_async_engine(race_url, poolclass=sa.pool.NullPool)
+    factory = async_sessionmaker(race_engine, expire_on_commit=False)
+    loser_task = None
+    created_database = False
+
+    def migrate() -> None:
+        config = Config(str(API_ROOT / "alembic.ini"))
+        config.set_main_option("script_location", str(API_ROOT / "migrations"))
+        sync_url = race_url.render_as_string(hide_password=False).replace(
+            "+asyncpg", "+psycopg"
+        )
+        config.cmd_opts = Namespace(x=[f"url={sync_url}"])
+        command.upgrade(config, "head")
+
+    owner_id = f"fork-parent-{uuid4().hex}"
+    learner_id = f"fork-learner-{uuid4().hex}"
+    owner = Principal(user_id=owner_id, role=Role.CONTRIBUTOR)
+    learner = Principal(user_id=learner_id, role=Role.CONTRIBUTOR)
+    try:
+        async with admin_engine.connect() as admin:
+            await admin.exec_driver_sql(f'CREATE DATABASE "{database_name}"')
+        created_database = True
+        await asyncio.to_thread(migrate)
+        async with factory() as setup:
+            setup.add_all(
+                [
+                    User(user_id=owner_id, role=Role.CONTRIBUTOR),
+                    User(user_id=learner_id, role=Role.CONTRIBUTOR),
+                ]
+            )
+            await setup.flush()
+            parent = (
+                await ingest_bundle(
+                    setup,
+                    bundle_storage,
+                    owner,
+                    write_bundle(tmp_path / "race-parent", name="race/fork-parent"),
+                    layered=True,
+                )
+            ).task
+            parent.state = ReviewState.ACCEPTED
+            parent.visibility = TaskVisibility.LISTED
+            parent_id = parent.task_id
+            await setup.commit()
+
+        async with factory() as winner, factory() as loser, factory() as observer:
+            await winner.execute(
+                sa.select(Task).where(Task.task_id == parent_id).with_for_update()
+            )
+            await lock_task_identity(winner, "race", "fork-study")
+            loser_pid = await loser.scalar(sa.text("SELECT pg_backend_pid()"))
+            loser_task = asyncio.create_task(
+                create_or_resume_fork_draft(
+                    loser,
+                    bundle_storage,
+                    learner,
+                    parent_id,
+                    name="fork-study",
+                )
+            )
+            wait_event = None
+            for _ in range(100):
+                wait_event = await observer.scalar(
+                    sa.text(
+                        "SELECT wait_event_type FROM pg_stat_activity WHERE pid = :pid"
+                    ).bindparams(pid=loser_pid)
+                )
+                if wait_event == "Lock":
+                    break
+                await asyncio.sleep(0.01)
+            assert wait_event == "Lock", "concurrent fork never waited on identity lock"
+
+            winner_result = await create_or_resume_fork_draft(
+                winner,
+                bundle_storage,
+                learner,
+                parent_id,
+                name="fork-study",
+            )
+            await winner.commit()
+            loser_result = await asyncio.wait_for(loser_task, timeout=2)
+            await loser.commit()
+            assert winner_result.created is True
+            assert loser_result.created is False
+            assert loser_result.draft.draft_id == winner_result.draft.draft_id
+            assert (
+                loser_result.draft.current_revision_id
+                == winner_result.draft.current_revision_id
+            )
+            assert (
+                await observer.scalar(sa.select(sa.func.count()).select_from(TaskDraft))
+                == 1
+            )
+    finally:
+        if loser_task is not None and not loser_task.done():
+            loser_task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await loser_task
+        await race_engine.dispose()
+        if created_database:
+            async with admin_engine.connect() as admin:
+                for _ in range(100):
+                    connections = await admin.scalar(
+                        sa.text(
+                            "SELECT count(*) FROM pg_stat_activity "
+                            "WHERE datname = :name"
+                        ).bindparams(name=database_name)
+                    )
+                    if not connections:
+                        break
+                    await asyncio.sleep(0.01)
+                assert not connections, (
+                    f"connections to disposable database {database_name} did not close"
+                )
+                await admin.exec_driver_sql(f'DROP DATABASE "{database_name}"')
+        await admin_engine.dispose()

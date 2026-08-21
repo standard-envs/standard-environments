@@ -149,6 +149,10 @@ def _is_authoring_path(path: str) -> bool:
         path == "/drafts"
         or path.startswith("/drafts/")
         or (path.startswith("/tasks/") and path.endswith("/drafts"))
+        or (
+            path.startswith("/tasks/")
+            and (path.endswith("/fork") or path.endswith("/forks"))
+        )
         or (path.startswith("/tasks/") and path.endswith("/workspace"))
         or (
             path.startswith("/review/submissions/")
