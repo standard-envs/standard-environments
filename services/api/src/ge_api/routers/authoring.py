@@ -31,6 +31,7 @@ from ge_api.deps import (
 from ge_api.schemas import JobEnvSelectors
 from ge_api.services.authoring import (
     AuthoringActionRefused,
+    AuthoringConflict,
     AuthoringDraft,
     AuthoringNotFound,
     DraftRevisionGate,
@@ -50,7 +51,11 @@ from ge_api.services.credentials import (
     CredentialSelectionAmbiguous,
     CredentialUnusable,
 )
-from ge_api.services.gate import GateRunRefused, enqueue_draft_gate_run_idempotent
+from ge_api.services.gate import (
+    GateRunRefused,
+    draft_quality_credential_id,
+    enqueue_draft_gate_run_idempotent,
+)
 from ge_core.models.job_env import safe_job_env_selectors
 from ge_core.models.task import GateCredentialPolicy
 from ge_core.ports.meter import SpendRefused
@@ -108,17 +113,23 @@ def _draft_response(draft: AuthoringDraft) -> AuthoringDraftRead:
 
 def _draft_gate_response(state: DraftRevisionGate) -> DraftRevisionGateRead:
     revision = state.revision
+    gate = (
+        DraftValidityGateRead.model_validate(state.gate).model_copy(
+            update={
+                "quality_check_status": state.quality_check_status,
+                "quality_failed_criteria": list(state.quality_failed_criteria),
+            }
+        )
+        if state.gate is not None
+        else None
+    )
     return DraftRevisionGateRead(
         draft_id=state.draft_id,
         revision_id=revision.revision_id,
         sequence=revision.sequence,
         manifest_digest=revision.manifest_digest,
         harbor_digest=revision.harbor_digest,
-        validity_gate=(
-            DraftValidityGateRead.model_validate(state.gate)
-            if state.gate is not None
-            else None
-        ),
+        validity_gate=gate,
     )
 
 
@@ -249,7 +260,12 @@ async def create_draft_gate_run(
     # Resource privacy precedes global capability errors: another principal
     # must still see a hidden draft as 404 even when platform revalidation is
     # unavailable for every caller.
-    await get_draft(session, principal, draft_id)
+    visible = await get_draft(session, principal, draft_id)
+    if visible.current_revision_id != body.expected_revision_id:
+        raise AuthoringConflict(
+            "draft changed since it was read; reload before gating",
+            current_revision_id=visible.current_revision_id,
+        )
     if body.credential_policy is GateCredentialPolicy.PLATFORM_REQUIRED:
         raise AuthoringActionRefused(
             "platform credential revalidation is unavailable; no gate run was queued",
@@ -257,19 +273,31 @@ async def create_draft_gate_run(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
         )
 
-    seeded = await seed_draft_gate_projection(
-        session,
-        storage,
-        principal,
-        draft_id,
-        body.expected_revision_id,
-    )
-    estimated_usd = (
+    ladder_estimate = (
         body.estimated_usd
         if body.estimated_usd is not None
         else settings.gate_estimated_usd
     )
+    quality_estimate = (
+        body.quality_estimated_usd
+        if body.quality_estimated_usd is not None
+        else settings.gate_quality_estimated_usd
+    )
+    workflow_estimate = ladder_estimate + quality_estimate
     try:
+        credential_id = await draft_quality_credential_id(
+            session,
+            user_id=principal.user_id,
+            credential_id=body.credential_id,
+            judge_credential_id=body.judge_credential_id,
+        )
+        seeded = await seed_draft_gate_projection(
+            session,
+            storage,
+            principal,
+            draft_id,
+            body.expected_revision_id,
+        )
         queued = await enqueue_draft_gate_run_idempotent(
             session,
             draft_id,
@@ -277,9 +305,10 @@ async def create_draft_gate_run(
             principal=principal,
             meter=services.meter,
             bundle_root=services.settings.bundle_root,
-            estimated_usd=estimated_usd,
+            estimated_usd=workflow_estimate,
+            quality_estimated_usd=quality_estimate,
             environment=services.settings.runner.environment.value,
-            credential_id=body.credential_id,
+            credential_id=credential_id,
             judge_credential_id=body.judge_credential_id,
             env=body.env.as_mapping(),
         )
@@ -316,7 +345,8 @@ async def create_draft_gate_run(
         digest=seeded.revision.harbor_digest,
         kind=job.kind,
         status=str(job.status),
-        estimated_usd=job.estimated_usd,
+        estimated_usd=workflow_estimate,
+        quality_estimated_usd=quality_estimate,
         env=JobEnvSelectors.from_mapping(
             safe_job_env_selectors({row.name: row.value for row in job.env})
         ),

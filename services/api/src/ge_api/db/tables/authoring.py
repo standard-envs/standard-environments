@@ -126,6 +126,20 @@ class DraftRevisionGateResult(Base):
             name="fk_draft_revision_gate_results_evidence_history_revision",
             ondelete="RESTRICT",
         ),
+        sa.ForeignKeyConstraint(
+            ("quality_check_job_id", "revision_id", "digest"),
+            (
+                "draft_quality_check_runs.job_id",
+                "draft_quality_check_runs.revision_id",
+                "draft_quality_check_runs.digest",
+            ),
+            name="fk_draft_revision_gate_results_quality_job_revision",
+            ondelete="RESTRICT",
+        ),
+        sa.CheckConstraint(
+            "NOT quality_check_passed OR quality_check_job_id IS NOT NULL",
+            name="quality_pass_requires_job",
+        ),
         sa.CheckConstraint("nop_exceptions >= 0", name="nop_exceptions_non_negative"),
         sa.CheckConstraint(
             "oracle_exceptions >= 0", name="oracle_exceptions_non_negative"
@@ -150,6 +164,7 @@ class DraftRevisionGateResult(Base):
         sa.Boolean, nullable=False, server_default=sa.false()
     )
     quality_check_notes: Mapped[str | None] = mapped_column(sa.Text)
+    quality_check_job_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
     nop_exceptions: Mapped[int | None] = mapped_column(sa.Integer)
     oracle_exceptions: Mapped[int | None] = mapped_column(sa.Integer)
     gate_error: Mapped[GateError | None] = mapped_column(
@@ -185,3 +200,61 @@ class DraftRevisionGateResult(Base):
             schema_valid=self.schema_valid,
             quality_check_passed=self.quality_check_passed,
         )
+
+
+class DraftQualityCheckRun(Base):
+    """One durable Harbor quality child for an exact draft oracle run."""
+
+    __tablename__ = "draft_quality_check_runs"
+    __table_args__ = (
+        digest_check("digest"),
+        digest_check("rubric_digest"),
+        digest_check("prompt_digest"),
+        digest_check("output_digest"),
+        digest_check("wrapper_digest"),
+        sa.UniqueConstraint("predecessor_oracle_job_id"),
+        sa.UniqueConstraint(
+            "job_id", "revision_id", "digest", name="uq_draft_quality_job_revision"
+        ),
+        sa.ForeignKeyConstraint(
+            ("revision_id", "digest"),
+            ("draft_revisions.revision_id", "draft_revisions.harbor_digest"),
+            name="fk_draft_quality_runs_revision_digest",
+            ondelete="RESTRICT",
+        ),
+        sa.ForeignKeyConstraint(
+            ("trial_id", "job_id"),
+            ("trials.trial_id", "trials.job_id"),
+            name="fk_draft_quality_runs_trial_job",
+            ondelete="RESTRICT",
+        ),
+        sa.ForeignKeyConstraint(
+            ("evidence_history_id", "revision_id"),
+            ("gate_history.history_id", "gate_history.draft_revision_id"),
+            name="fk_draft_quality_runs_history_revision",
+            ondelete="RESTRICT",
+        ),
+    )
+
+    job_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("job_submissions.job_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    revision_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False, index=True)
+    digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    predecessor_oracle_job_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("validity_gate_runs.job_id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    harbor_version: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    agent: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    model: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    rubric_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    prompt_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    output_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    wrapper_digest: Mapped[str | None] = mapped_column(sa.Text)
+    trial_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    evidence_history_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    result_recorded_at: Mapped[datetime | None] = mapped_column(Timestamp)

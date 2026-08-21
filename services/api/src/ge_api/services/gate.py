@@ -65,6 +65,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
+    DraftQualityCheckRun,
     DraftRevision,
     DraftRevisionGateResult,
     GateHistory,
@@ -89,6 +90,7 @@ from ge_api.services.credentials import (
     select_credentials_for_job,
 )
 from ge_api.services.job_env import JobEnvRefused, build_job_env
+from ge_api.services.quality import QUALITY_AGENT
 from ge_core.harbor.errors import classify_exception
 from ge_core.harbor.reward_errors import reward_error_category
 from ge_core.harbor.scoring import NoMainScore, main_score
@@ -277,6 +279,29 @@ def _run_matches_subject(run: ValidityGateRun, subject: _GateSubject) -> bool:
     )
 
 
+async def draft_quality_credential_id(
+    session: AsyncSession,
+    *,
+    user_id: str,
+    credential_id: UUID | None,
+    judge_credential_id: UUID | None,
+) -> UUID:
+    """Require the exact Claude credential the future quality child will use."""
+    selected = await select_credentials_for_job(
+        session,
+        user_id=user_id,
+        agents=[QUALITY_AGENT],
+        agent_credential_id=credential_id,
+        judge_credential_id=judge_credential_id,
+    )
+    quality_credential = selected.get(CredentialRole.AGENT)
+    if quality_credential is None:
+        raise CredentialUnusable(
+            "draft gates require a verified claude-code credential"
+        )
+    return quality_credential.credential_id
+
+
 async def enqueue_draft_gate_run_idempotent(
     session: AsyncSession,
     draft_id: UUID,
@@ -315,6 +340,20 @@ async def enqueue_draft_gate_run_idempotent(
     requested_submitter = kwargs.pop("submitted_by", None)
     if requested_submitter not in (None, principal.user_id):
         raise GateRunRefused("draft gate submitter must match authorized principal")
+    quality_credential_id = await draft_quality_credential_id(
+        session,
+        user_id=principal.user_id,
+        credential_id=kwargs.get("credential_id"),
+        judge_credential_id=kwargs.get("judge_credential_id"),
+    )
+    selected = await select_credentials_for_job(
+        session,
+        user_id=principal.user_id,
+        agents=[QUALITY_AGENT],
+        agent_credential_id=quality_credential_id,
+        judge_credential_id=kwargs.get("judge_credential_id"),
+    )
+    kwargs["credential_id"] = quality_credential_id
     subject = _GateSubject(
         task_id=None,
         draft_revision_id=revision.revision_id,
@@ -323,6 +362,43 @@ async def enqueue_draft_gate_run_idempotent(
         org=draft.org,
         name=draft.name,
     )
+    active_quality = await session.scalar(
+        sa.select(DraftQualityCheckRun)
+        .join(JobSubmission, JobSubmission.job_id == DraftQualityCheckRun.job_id)
+        .where(
+            DraftQualityCheckRun.revision_id == revision.revision_id,
+            JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
+        )
+    )
+    if active_quality is not None:
+        quality_job = await session.get(JobSubmission, active_quality.job_id)
+        oracle_job = await session.get(
+            JobSubmission, active_quality.predecessor_oracle_job_id
+        )
+        oracle_run = await session.get(
+            ValidityGateRun, active_quality.predecessor_oracle_job_id
+        )
+        if quality_job is None or oracle_job is None or oracle_run is None:
+            raise GateRunRefused("active quality check lost its gate jobs")
+        requested_bindings = {
+            role: credential.credential_id for role, credential in selected.items()
+        }
+        active_bindings = {
+            binding.role: binding.credential_id for binding in oracle_job.credentials
+        }
+        requested_env = kwargs.get("env") or {}
+        active_env = {row.name: row.value for row in oracle_job.env}
+        if (
+            oracle_job.submitted_by != principal.user_id
+            or active_bindings != requested_bindings
+            or active_env != requested_env
+            or oracle_job.environment != kwargs.get("environment", "docker")
+            or (oracle_job.estimated_usd or 0.0) != kwargs.get("estimated_usd", 0.0)
+            or (oracle_run.quality_estimated_usd or 0.0)
+            != kwargs.get("quality_estimated_usd", 0.0)
+        ):
+            raise GateRunRefused("active draft gate has incompatible intent")
+        return GateEnqueueResult(job=quality_job, created=False)
     return await enqueue_gate_run_idempotent(
         session,
         subject,
@@ -339,6 +415,7 @@ async def enqueue_gate_run_idempotent(
     bundle_root: Path,
     submitted_by: str | None = None,
     estimated_usd: float = 0.0,
+    quality_estimated_usd: float | None = None,
     environment: str = "docker",
     max_attempts: int = 3,
     rung: GateRung = GateRung.NOP,
@@ -457,11 +534,6 @@ async def enqueue_gate_run_idempotent(
     if predecessor_job_id is not None:
         active_query = active_query.where(JobSubmission.job_id != predecessor_job_id)
     active = list((await session.execute(active_query)).all())
-    if rung is GateRung.NOP:
-        for job, active_run in active:
-            if active_run.rung is GateRung.ORACLE:
-                return GateEnqueueResult(job=job, created=False)
-
     try:
         env_rows = build_job_env(env)
     except JobEnvRefused as exc:
@@ -490,10 +562,11 @@ async def enqueue_gate_run_idempotent(
         or candidate[0].job_id != predecessor_replay[0].job_id
     ]
     for active_job, active_run in candidates:
+        recovering_oracle = rung is GateRung.NOP and active_run.rung is GateRung.ORACLE
         differences: list[str] = []
-        if active_run.rung is not rung:
+        if active_run.rung is not rung and not recovering_oracle:
             differences.append("rung")
-        if active_run.oracle_authorized != oracle_authorized:
+        if active_run.oracle_authorized != oracle_authorized and not recovering_oracle:
             differences.append("oracle_authorized")
         if active_job.submitted_by != submitted_by:
             differences.append("submitted_by")
@@ -501,9 +574,14 @@ async def enqueue_gate_run_idempotent(
             differences.append("environment")
         if (active_job.estimated_usd or 0.0) != estimated_usd:
             differences.append("estimated_usd")
+        if active_run.quality_estimated_usd != quality_estimated_usd:
+            differences.append("quality_estimated_usd")
         if active_job.max_attempts != max_attempts:
             differences.append("max_attempts")
-        if active_run.predecessor_job_id != predecessor_job_id:
+        if (
+            active_run.predecessor_job_id != predecessor_job_id
+            and not recovering_oracle
+        ):
             differences.append("predecessor_job_id")
         active_bindings = {
             binding.role: binding.credential_id for binding in active_job.credentials
@@ -547,6 +625,7 @@ async def enqueue_gate_run_idempotent(
             task_id=task.task_id,
             draft_revision_id=task.draft_revision_id,
             digest=task.digest,
+            quality_estimated_usd=quality_estimated_usd,
             rung=rung,
             oracle_authorized=oracle_authorized,
             predecessor_job_id=predecessor_job_id,
@@ -579,6 +658,11 @@ async def prepare_gate_run(
     Called from the worker's claim path. Idempotent by content address, so a
     retry, a second worker, or a restart all cost at most one extra unpack.
     """
+    quality = await session.get(DraftQualityCheckRun, job.job_id)
+    if quality is not None:
+        from ge_api.services.draft_quality import prepare_draft_quality_check
+
+        return await prepare_draft_quality_check(session, job, storage=storage)
     run = await session.get(ValidityGateRun, job.job_id)
     if run is None:
         raise GateRunRefused(f"job {job.job_id} has no gate subject recorded")
@@ -737,6 +821,16 @@ async def record_gate_result(
 
     Returns None when the job is not a gate run.
     """
+    from ge_api.services.draft_quality import record_draft_quality_result
+
+    quality_gate = await record_draft_quality_result(
+        session,
+        job_id,
+        run_status=run_status,
+        run_error=run_error,
+    )
+    if quality_gate is not None:
+        return quality_gate
     run = await session.get(ValidityGateRun, job_id)
     if run is None:
         return None
@@ -782,11 +876,16 @@ async def record_gate_result(
         # re-judging, so it stops being an answer.
         values["oracle_reward"] = None
         values["oracle_exceptions"] = None
+        if subject.draft_revision_id is not None:
+            values["quality_check_passed"] = False
+            values["quality_check_job_id"] = None
 
     gate_error, gate_error_detail = _rung_failure(rungs, ran, run_status, run_error)
     earned_oracle = _should_climb(run.rung, rungs, gate_error)
     chain = run.oracle_authorized and earned_oracle
     resumable = earned_oracle and not run.oracle_authorized
+    quality_chain = False
+    quality_job_id: UUID | None = None
 
     if chain and meter is not None and job is not None:
         try:
@@ -845,14 +944,36 @@ async def record_gate_result(
             gate_error = GateError.HARNESS_ERROR
             gate_error_detail = f"oracle rung has no usable credential: {exc}"[:2000]
 
+    if (
+        subject.draft_revision_id is not None
+        and run.rung is GateRung.ORACLE
+        and gate_error is None
+        and rungs[GateRung.ORACLE.value].exceptions == 0
+        and rungs[GateRung.ORACLE.value].reward == RUNG_TARGETS[GateRung.ORACLE]
+        and meter is not None
+        and job is not None
+    ):
+        try:
+            from ge_api.services.draft_quality import enqueue_draft_quality_check
+
+            quality = await enqueue_draft_quality_check(session, run, job, meter=meter)
+            quality_chain = True
+            quality_job_id = quality.job.job_id
+        except (SpendRefused, GateRunRefused) as exc:
+            gate_error = GateError.HARNESS_ERROR
+            gate_error_detail = f"quality check refused: {exc}"[:2000]
+
     values["gate_error"] = gate_error
     values["gate_error_detail"] = gate_error_detail
     values["evidence_history_id"] = None
+    if subject.draft_revision_id is not None and run.rung is GateRung.ORACLE:
+        values["quality_check_passed"] = False
+        values["quality_check_job_id"] = quality_job_id
     # The time the evidence was produced, not the time it was written, so
     # re-recording one job is a no-op rather than a row whose only change is a
     # clock reading -- which is what "idempotent" has to mean for an
     # at-least-once queue. NULL while the ladder is still climbing.
-    values["checked_at"] = None if chain or resumable else finished_at
+    values["checked_at"] = None if chain or resumable or quality_chain else finished_at
 
     projection_type = (
         ValidityGateResult if subject.task_id is not None else DraftRevisionGateResult
@@ -954,6 +1075,7 @@ async def _enqueue_oracle_rung(
         bundle_root=bundle_root,
         submitted_by=nop_job.submitted_by,
         estimated_usd=nop_job.estimated_usd or 0.0,
+        quality_estimated_usd=run.quality_estimated_usd,
         environment=nop_job.environment,
         max_attempts=nop_job.max_attempts,
         rung=GateRung.ORACLE,

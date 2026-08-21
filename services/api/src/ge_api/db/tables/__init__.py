@@ -14,6 +14,7 @@ is checkable by reading the imports below rather than by argument.
 from ge_api.db.base import Base
 from ge_api.db.tables.authoring import (
     DRAFT_REVISION_APPEND_ONLY_TRIGGER,
+    DraftQualityCheckRun,
     DraftRevision,
     DraftRevisionGateResult,
     TaskDraft,
@@ -118,6 +119,7 @@ __all__ = [
     "Dataset",
     "DraftRevision",
     "DraftRevisionGateResult",
+    "DraftQualityCheckRun",
     "DiagnosticModelSet",
     "DiagnosticModelSetMember",
     "DiscriminationEvidence",

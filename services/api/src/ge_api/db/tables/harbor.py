@@ -155,6 +155,7 @@ class Trial(Base):
         digest_check("artifacts_digest"),
         sa.Index("ix_trials_task_id_started_at", "task_id", "started_at"),
         sa.Index("ix_trials_agent_model", "agent_name", "model_name"),
+        sa.UniqueConstraint("trial_id", "job_id", name="uq_trials_trial_id_job_id"),
         # Partial index: "which trials blew up" is a page in the workbench, and
         # the successful trials are the overwhelming majority of the table.
         sa.Index(

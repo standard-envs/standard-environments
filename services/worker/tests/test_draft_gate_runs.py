@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib
+from copy import deepcopy
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import ModuleType
@@ -18,17 +19,21 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from harbor_fixtures import job_result, rung_trial
+from harbor_fixtures import job_result, rung_trial, trial_result
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables import (
+    DraftQualityCheckRun,
     DraftRevision,
+    DraftRevisionGateResult,
     GateHistory,
     JobSubmission,
     Task,
     TaskDraft,
     Trial,
+    TrialCriterionResult,
     User,
+    UserCredential,
     ValidityGateRun,
 )
 from ge_api.services.authoring import (
@@ -37,13 +42,16 @@ from ge_api.services.authoring import (
     create_or_resume_draft,
     create_or_resume_new_draft,
     read_draft_file,
+    read_draft_revision_gate,
     write_draft_file,
 )
 from ge_api.services.bundles import harbor_content_digest, ingest_bundle
 from ge_api.services.gate import GATE_KIND, GateRunRefused, prepare_gate_run
+from ge_api.services.results import ingest_trial_result
 from ge_api.testing import write_bundle
 from ge_core.config import Settings
-from ge_core.models.task import GateRung
+from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.task import GateOutcome, GateRung
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
 from ge_worker import store
@@ -52,6 +60,20 @@ from ge_worker.settings import WorkerSettings
 
 OWNER = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
 REVIEWER = Principal(user_id="dev-reviewer", role=Role.CONTRIBUTOR)
+QUALITY_SECRET = "sk-ant-oat01-" + "A9x_Kd3" * 8
+QUALITY_CRITERIA = {
+    "behavior_in_task_description",
+    "behavior_in_tests",
+    "informative_test_structure",
+    "anti_cheating_measures",
+    "structured_data_schema",
+    "pinned_dependencies",
+    "typos",
+    "tests_or_solution_in_image",
+    "test_deps_in_image",
+    "hardcoded_solution",
+    "file_reference_mentioned",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,8 +111,16 @@ def _draft_gate_contract() -> _DraftGateContract:
 class _FakeRunner:
     """Immediate rung-aware Harbor runner with stable replay payloads."""
 
-    def __init__(self, digest: str) -> None:
+    def __init__(
+        self,
+        digest: str,
+        *,
+        quality_failed: str | None = None,
+        malformed_quality: bool = False,
+        quality_digest_mismatch: bool = False,
+    ) -> None:
         self.digest = digest
+        self.quality_digest_mismatch = quality_digest_mismatch
         self.submissions: list[JobSpec] = []
         self.rungs_run: list[str] = []
         self._rungs: dict[UUID, str] = {}
@@ -106,6 +136,45 @@ class _FakeRunner:
             )
             for rung, reward in (("nop", 0.0), ("oracle", 1.0))
         }
+        quality_rows = [
+            {
+                "id": criterion,
+                "name": criterion,
+                "value": 0 if criterion == quality_failed else 1,
+                "raw": "fail" if criterion == quality_failed else "pass",
+                "reasoning": "checked",
+            }
+            for criterion in sorted(QUALITY_CRITERIA)
+        ]
+        if malformed_quality:
+            quality_rows.pop()
+        self._results["claude-code"] = job_result(
+            [
+                trial_result(
+                    _lock_task_digest=digest,
+                    agent_info={
+                        "name": "claude-code",
+                        "version": "1.0.0",
+                        "model_info": {
+                            "name": "claude-sonnet-4-6",
+                            "provider": "anthropic",
+                        },
+                    },
+                    verifier_result={
+                        "rewards": {
+                            "reward": 1.0,
+                            "quality": 0.0 if quality_failed else 1.0,
+                        }
+                    },
+                    _ge_reward_details={
+                        "quality": {
+                            "kind": "harbor_quality_check",
+                            "criteria": quality_rows,
+                        }
+                    },
+                )
+            ]
+        )
 
     @staticmethod
     def _rung(config: dict[str, Any]) -> str:
@@ -115,6 +184,11 @@ class _FakeRunner:
 
     async def submit(self, spec: JobSpec) -> RunHandle:
         rung = self._rung(spec.harbor_job_config)
+        if rung == "claude-code" and not self.quality_digest_mismatch:
+            wrapper = Path(spec.harbor_job_config["tasks"][0]["path"])
+            self._results[rung]["trial_results"][0]["_lock_task_digest"] = (
+                harbor_content_digest(wrapper)
+            )
         self.submissions.append(spec)
         self.rungs_run.append(rung)
         self._rungs[spec.job_id] = rung
@@ -146,10 +220,41 @@ class _NonClosingSession:
         return None
 
 
+class _Secrets:
+    async def get(self, _ref: str) -> str:
+        return QUALITY_SECRET
+
+
+async def _quality_credential(session) -> UserCredential:
+    existing = await session.scalar(
+        sa.select(UserCredential).where(
+            UserCredential.user_id == OWNER.user_id,
+            UserCredential.provider == CredentialProvider.ANTHROPIC,
+            UserCredential.revoked_at.is_(None),
+        )
+    )
+    if existing is not None:
+        return existing
+    credential = UserCredential(
+        user_id=OWNER.user_id,
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label="quality-test",
+        secret_ref=f"test:quality-{uuid4()}",
+        fingerprint=uuid4().hex,
+        hint="test credential",
+    )
+    session.add(credential)
+    await session.flush()
+    return credential
+
+
 def _service(session, runner, storage) -> JobService:
     from ge_core.adapters.factory import build_services
 
-    services = replace(build_services(Settings()), storage=storage, runner=runner)
+    services = replace(
+        build_services(Settings()), storage=storage, runner=runner, secrets=_Secrets()
+    )
 
     class _Sessionmaker:
         def __call__(self):
@@ -176,6 +281,7 @@ async def _enqueue(
 ):
     contract = _draft_gate_contract()
     service = _service(session, _FakeRunner(draft.harbor_digest), None)
+    credential = await _quality_credential(session)
     return await contract.enqueue(
         session,
         draft.draft_id,
@@ -185,6 +291,7 @@ async def _enqueue(
         bundle_root=bundle_root,
         submitted_by=principal.user_id,
         estimated_usd=0.25,
+        credential_id=credential.credential_id,
     )
 
 
@@ -197,19 +304,22 @@ async def _mark_static_checks_passing(session, draft) -> None:
             digest=draft.harbor_digest,
             canary_present=True,
             schema_valid=True,
-            quality_check_passed=True,
+            quality_check_passed=False,
         )
         session.add(result)
     else:
         result.canary_present = True
         result.schema_valid = True
-        result.quality_check_passed = True
+        result.quality_check_passed = False
     await session.flush()
 
 
-async def _drive_ladder(session, storage, draft, bundle_root: Path):
-    runner = _FakeRunner(draft.harbor_digest)
+async def _drive_ladder(
+    session, storage, draft, bundle_root: Path, *, runner: _FakeRunner | None = None
+):
+    runner = runner or _FakeRunner(draft.harbor_digest)
     service = _service(session, runner, storage)
+    credential = await _quality_credential(session)
     result = await _draft_gate_contract().enqueue(
         session,
         draft.draft_id,
@@ -219,12 +329,171 @@ async def _drive_ladder(session, storage, draft, bundle_root: Path):
         bundle_root=bundle_root,
         submitted_by=OWNER.user_id,
         estimated_usd=0.25,
+        quality_estimated_usd=0.10,
+        credential_id=credential.credential_id,
     )
-    for _ in range(4):
+    for _ in range(6):
         await service.tick()
         if await store.pending_count(session, kinds=[GATE_KIND]) == 0:
             break
     return runner, result.job
+
+
+async def test_quality_failure_is_a_completed_nonpassing_gate_with_exact_evidence(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    draft = await create_or_resume_new_draft(
+        session, bundle_storage, OWNER, org="runtime", name="quality-fail"
+    )
+    await _mark_static_checks_passing(session, draft)
+    runner = _FakeRunner(draft.harbor_digest, quality_failed="anti_cheating_measures")
+
+    runner, _ = await _drive_ladder(
+        session,
+        bundle_storage,
+        draft,
+        tmp_path / "bundles-quality-fail",
+        runner=runner,
+    )
+
+    gate = await session.get(DraftRevisionGateResult, draft.current_revision_id)
+    assert gate is not None
+    assert gate.checked_at is not None
+    assert gate.quality_check_passed is False
+    assert gate.outcome is GateOutcome.CHECKS_FAILED
+    assert gate.evidence_history_id is None
+    quality = await session.scalar(
+        sa.select(DraftQualityCheckRun).where(
+            DraftQualityCheckRun.revision_id == draft.current_revision_id
+        )
+    )
+    assert quality is not None
+    assert quality.trial_id is not None
+    assert quality.result_recorded_at is not None
+    assert quality.evidence_history_id is None
+    public = await read_draft_revision_gate(
+        session, OWNER, draft.draft_id, draft.current_revision_id
+    )
+    assert public.quality_failed_criteria == ("anti_cheating_measures",)
+
+
+async def test_malformed_quality_evidence_voids_without_sealing_history(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    draft = await create_or_resume_new_draft(
+        session, bundle_storage, OWNER, org="runtime", name="quality-malformed"
+    )
+    await _mark_static_checks_passing(session, draft)
+    runner = _FakeRunner(draft.harbor_digest, malformed_quality=True)
+
+    runner, _ = await _drive_ladder(
+        session,
+        bundle_storage,
+        draft,
+        tmp_path / "bundles-quality-malformed",
+        runner=runner,
+    )
+
+    gate = await session.get(DraftRevisionGateResult, draft.current_revision_id)
+    assert gate is not None
+    assert gate.outcome is GateOutcome.VOID
+    assert gate.gate_error is not None
+    assert gate.evidence_history_id is None
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(GateHistory)
+            .where(GateHistory.draft_revision_id == draft.current_revision_id)
+        )
+        == 0
+    )
+
+
+async def test_quality_trial_for_a_different_wrapper_cannot_seal_history(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    draft = await create_or_resume_new_draft(
+        session, bundle_storage, OWNER, org="runtime", name="quality-wrong-wrapper"
+    )
+    await _mark_static_checks_passing(session, draft)
+    runner = _FakeRunner(draft.harbor_digest, quality_digest_mismatch=True)
+
+    await _drive_ladder(
+        session,
+        bundle_storage,
+        draft,
+        tmp_path / "bundles-quality-wrong-wrapper",
+        runner=runner,
+    )
+
+    gate = await session.get(DraftRevisionGateResult, draft.current_revision_id)
+    assert gate is not None
+    assert gate.outcome is GateOutcome.VOID
+    assert gate.evidence_history_id is None
+
+
+async def test_sealed_quality_criterion_evidence_is_database_append_only(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    draft = await create_or_resume_new_draft(
+        session, bundle_storage, OWNER, org="runtime", name="quality-append-only"
+    )
+    await _mark_static_checks_passing(session, draft)
+    runner, _ = await _drive_ladder(
+        session,
+        bundle_storage,
+        draft,
+        tmp_path / "bundles-quality-append-only",
+    )
+    quality = await session.scalar(
+        sa.select(DraftQualityCheckRun).where(
+            DraftQualityCheckRun.revision_id == draft.current_revision_id
+        )
+    )
+    assert quality is not None and quality.result_recorded_at is not None
+
+    replay = deepcopy(runner._results["claude-code"]["trial_results"][0])
+    replay["verifier_result"]["rewards"]["quality"] = 0.0
+    replay["_ge_reward_details"]["quality"]["criteria"][0].update(
+        {"raw": "fail", "value": 0}
+    )
+    await ingest_trial_result(
+        session,
+        replay,
+        job_id=quality.job_id,
+        submitted_by=OWNER.user_id,
+        resolve_task_by_digest=False,
+    )
+    first = await session.scalar(
+        sa.select(TrialCriterionResult)
+        .where(TrialCriterionResult.trial_id == quality.trial_id)
+        .order_by(TrialCriterionResult.criterion_id)
+    )
+    assert first is not None and first.raw == "pass" and first.score == 1.0
+
+    association_mutations = (
+        sa.update(DraftQualityCheckRun)
+        .where(DraftQualityCheckRun.job_id == quality.job_id)
+        .values(result_recorded_at=None, trial_id=None, evidence_history_id=None),
+        sa.delete(DraftQualityCheckRun).where(
+            DraftQualityCheckRun.job_id == quality.job_id
+        ),
+    )
+    for mutation in association_mutations:
+        with pytest.raises(sa.exc.DBAPIError, match="sealed draft quality run"):
+            async with session.begin_nested():
+                await session.execute(mutation)
+
+    with pytest.raises(sa.exc.DBAPIError, match="sealed draft quality evidence"):
+        async with session.begin_nested():
+            await session.execute(
+                sa.update(TrialCriterionResult)
+                .where(
+                    TrialCriterionResult.trial_id == quality.trial_id,
+                    TrialCriterionResult.dimension == "quality",
+                )
+                .values(raw="fail", score=0.0, passed=False)
+            )
 
 
 async def test_enqueue_pins_expected_revision_and_is_idempotent(
@@ -250,6 +519,131 @@ async def test_enqueue_pins_expected_revision_and_is_idempotent(
     assert run.draft_revision_id == draft.current_revision_id
     assert run.digest == draft.harbor_digest
     assert await session.scalar(sa.select(sa.func.count()).select_from(Task)) == 0
+
+
+async def test_pending_quality_child_is_the_idempotent_active_draft_workflow(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    draft = await create_or_resume_new_draft(
+        session,
+        bundle_storage,
+        OWNER,
+        org="runtime",
+        name="quality-idempotent",
+    )
+    await _mark_static_checks_passing(session, draft)
+    runner = _FakeRunner(draft.harbor_digest)
+    service = _service(session, runner, bundle_storage)
+    credential = await _quality_credential(session)
+    contract = _draft_gate_contract()
+    request = dict(
+        expected_revision_id=draft.current_revision_id,
+        principal=OWNER,
+        meter=service._services.meter,
+        bundle_root=tmp_path / "bundles-quality-idempotent",
+        submitted_by=OWNER.user_id,
+        estimated_usd=0.25,
+        quality_estimated_usd=0.10,
+        credential_id=credential.credential_id,
+    )
+    await contract.enqueue(session, draft.draft_id, **request)
+
+    quality = None
+    for _ in range(6):
+        await service.tick()
+        quality = await session.scalar(
+            sa.select(DraftQualityCheckRun).where(
+                DraftQualityCheckRun.revision_id == draft.current_revision_id
+            )
+        )
+        if quality is not None:
+            break
+    assert quality is not None
+    assert quality.result_recorded_at is None
+
+    replay = await contract.enqueue(session, draft.draft_id, **request)
+
+    assert replay.created is False
+    assert replay.job.job_id == quality.job_id
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count()).select_from(DraftQualityCheckRun)
+        )
+        == 1
+    )
+
+
+async def test_active_oracle_replay_requires_the_original_quality_allocation(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    draft = await create_or_resume_new_draft(
+        session, bundle_storage, OWNER, org="runtime", name="oracle-intent"
+    )
+    await _mark_static_checks_passing(session, draft)
+    runner = _FakeRunner(draft.harbor_digest)
+    service = _service(session, runner, bundle_storage)
+    credential = await _quality_credential(session)
+    contract = _draft_gate_contract()
+    request = dict(
+        expected_revision_id=draft.current_revision_id,
+        principal=OWNER,
+        meter=service._services.meter,
+        bundle_root=tmp_path / "bundles-oracle-intent",
+        submitted_by=OWNER.user_id,
+        estimated_usd=0.25,
+        quality_estimated_usd=0.10,
+        credential_id=credential.credential_id,
+    )
+    await contract.enqueue(session, draft.draft_id, **request)
+    await service.tick()
+    oracle = await session.scalar(
+        sa.select(JobSubmission)
+        .join(ValidityGateRun, ValidityGateRun.job_id == JobSubmission.job_id)
+        .where(ValidityGateRun.rung == GateRung.ORACLE)
+    )
+    assert oracle is not None and oracle.status is RunStatus.PENDING
+
+    replay = await contract.enqueue(session, draft.draft_id, **request)
+    assert replay.created is False and replay.job.job_id == oracle.job_id
+    with pytest.raises(GateRunRefused, match="quality_estimated_usd"):
+        await contract.enqueue(
+            session, draft.draft_id, **{**request, "quality_estimated_usd": 0.11}
+        )
+
+
+async def test_legacy_draft_oracle_without_quality_allocation_fails_closed(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    draft = await create_or_resume_new_draft(
+        session, bundle_storage, OWNER, org="runtime", name="legacy-quality"
+    )
+    await _mark_static_checks_passing(session, draft)
+    runner = _FakeRunner(draft.harbor_digest)
+    service = _service(session, runner, bundle_storage)
+    credential = await _quality_credential(session)
+    await _draft_gate_contract().enqueue(
+        session,
+        draft.draft_id,
+        expected_revision_id=draft.current_revision_id,
+        principal=OWNER,
+        meter=service._services.meter,
+        bundle_root=tmp_path / "bundles-legacy-quality",
+        submitted_by=OWNER.user_id,
+        estimated_usd=0.25,
+        credential_id=credential.credential_id,
+    )
+    for _ in range(4):
+        await service.tick()
+
+    gate = await session.get(DraftRevisionGateResult, draft.current_revision_id)
+    assert gate is not None and gate.outcome is GateOutcome.VOID
+    assert "must be re-run" in (gate.gate_error_detail or "")
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count()).select_from(DraftQualityCheckRun)
+        )
+        == 0
+    )
 
 
 async def test_enqueue_hides_foreign_draft_and_cannot_bill_its_owner(
@@ -466,7 +860,7 @@ async def test_ladder_propagates_draft_subject_and_replay_does_not_duplicate_his
         session, bundle_storage, draft, tmp_path / "bundles"
     )
 
-    assert runner.rungs_run == ["nop", "oracle"]
+    assert runner.rungs_run == ["nop", "oracle", "claude-code"]
     runs = list(
         await session.scalars(
             sa.select(ValidityGateRun)
@@ -505,6 +899,14 @@ async def test_ladder_propagates_draft_subject_and_replay_does_not_duplicate_his
     assert history is not None
     assert history.task_id is None
     assert history.digest == draft.harbor_digest
+    quality = await session.scalar(
+        sa.select(DraftQualityCheckRun).where(
+            DraftQualityCheckRun.revision_id == draft.current_revision_id
+        )
+    )
+    assert quality is not None
+    quality_job = await session.get(JobSubmission, quality.job_id)
+    assert quality_job is not None and quality_job.estimated_usd == 0.10
     before = (
         projection.nop_reward,
         projection.oracle_reward,
@@ -561,6 +963,7 @@ async def test_draft_trials_do_not_auto_resolve_an_existing_task_by_same_digest(
         meter=service._services.meter,
         bundle_root=tmp_path / "bundles",
         submitted_by=OWNER.user_id,
+        credential_id=(await _quality_credential(session)).credential_id,
     )
 
     await service.tick()

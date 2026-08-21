@@ -717,6 +717,32 @@ async def test_job_stats_are_promoted_and_the_payload_kept(
     assert job.cost_usd == pytest.approx(0.84)
 
 
+async def test_quality_association_is_locked_once_per_multi_trial_job(
+    session, users, submission, engine
+) -> None:
+    quality_queries = 0
+
+    def count_quality_query(*args) -> None:
+        nonlocal quality_queries
+        statement = args[2]
+        if "FROM draft_quality_check_runs" in statement and "FOR UPDATE" in statement:
+            quality_queries += 1
+
+    sa.event.listen(engine.sync_engine, "before_cursor_execute", count_quality_query)
+    try:
+        await ingest_job_result(
+            session,
+            submission.job_id,
+            job_result([trial_result(), trial_result(), trial_result()]),
+        )
+    finally:
+        sa.event.remove(
+            engine.sync_engine, "before_cursor_execute", count_quality_query
+        )
+
+    assert quality_queries == 1
+
+
 async def test_pass_at_k_is_never_recomputed(session, users, submission) -> None:
     """Harbor computes pass@k. We store it and do not touch it.
 

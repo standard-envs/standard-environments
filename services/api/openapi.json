@@ -1462,6 +1462,7 @@
                 "type": "null"
               }
             ],
+            "description": "Whole draft-gate workflow estimate.",
             "title": "Estimated Usd"
           },
           "job_id": {
@@ -1472,6 +1473,18 @@
           "kind": {
             "title": "Kind",
             "type": "string"
+          },
+          "quality_estimated_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Quality-check allocation within the workflow.",
+            "title": "Quality Estimated Usd"
           },
           "revision_id": {
             "format": "uuid",
@@ -1526,6 +1539,7 @@
                 "type": "null"
               }
             ],
+            "description": "NOP and oracle ladder estimate.",
             "title": "Estimated Usd"
           },
           "expected_revision_id": {
@@ -1544,6 +1558,19 @@
               }
             ],
             "title": "Judge Credential Id"
+          },
+          "quality_estimated_usd": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Claude quality-check estimate.",
+            "title": "Quality Estimated Usd"
           }
         },
         "required": [
@@ -1680,9 +1707,38 @@
             "title": "Passed",
             "type": "boolean"
           },
+          "quality_check_job_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quality Check Job Id"
+          },
           "quality_check_passed": {
             "title": "Quality Check Passed",
             "type": "boolean"
+          },
+          "quality_check_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "quality_failed_criteria": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Quality Failed Criteria",
+            "type": "array"
           },
           "revision_id": {
             "format": "uuid",
@@ -3292,6 +3348,17 @@
           "admin"
         ],
         "title": "Role",
+        "type": "string"
+      },
+      "RunStatus": {
+        "enum": [
+          "pending",
+          "running",
+          "succeeded",
+          "failed",
+          "cancelled"
+        ],
+        "title": "RunStatus",
         "type": "string"
       },
       "SecurityReviewState": {

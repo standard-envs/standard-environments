@@ -62,6 +62,7 @@ from ge_api.db.tables import (
     UNKNOWN_PROVIDER,
     Agent,
     CostAttribution,
+    DraftQualityCheckRun,
     Job,
     Model,
     Trial,
@@ -246,6 +247,10 @@ def _read_lock_digest(lock_path: Path) -> str | None:
     return _digest(digest)
 
 
+def _quality_run_query(job_id: UUID) -> Any:
+    return sa.select(DraftQualityCheckRun).filter_by(job_id=job_id).with_for_update()
+
+
 async def ingest_job_result(
     session: AsyncSession,
     job_id: UUID,
@@ -315,6 +320,7 @@ async def ingest_job_result(
     n_costs = 0
     n_trials = 0
     quarantined: list[QuarantinedTrial] = []
+    quality_run = await session.scalar(_quality_run_query(job_id))
     for trial_result in trial_results:
         trial_id = (
             _uuid(trial_result.get("id")) if isinstance(trial_result, dict) else None
@@ -333,6 +339,7 @@ async def ingest_job_result(
                     credential_source=effective_source,
                     scrub=scrub,
                     resolve_task_by_digest=resolve_task_by_digest,
+                    _quality_run=quality_run,
                 )
         except (TypeError, ValueError, OverflowError) as exc:
             # Structural refusal is a property of this one untrusted document,
@@ -373,6 +380,7 @@ async def ingest_trial_result(
     credential_source: CredentialSource | None = None,
     scrub: Callable[[str], str] = shape_scrub,
     resolve_task_by_digest: bool = True,
+    _quality_run: DraftQualityCheckRun | None | bool = False,
 ) -> tuple[int, bool]:
     """Write one `TrialResult`. Returns (rewards written, cost recorded).
 
@@ -386,6 +394,18 @@ async def ingest_trial_result(
     trial_id = _uuid(raw_trial_id)
     if trial_id is None:
         raise ValueError("TrialResult has no id; refusing to invent one")
+    if _quality_run is False and job_id is not None:
+        _quality_run = await session.scalar(_quality_run_query(job_id))
+    if isinstance(_quality_run, DraftQualityCheckRun) and (
+        _quality_run.result_recorded_at is not None
+    ):
+        rewards = await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(TrialReward)
+            .where(TrialReward.trial_id == trial_id)
+        )
+        costed = await session.get(CostAttribution, trial_id) is not None
+        return int(rewards or 0), costed
     canonical_trial_id = str(trial_id)
     raw_trial_text = (
         raw_trial_id if isinstance(raw_trial_id, str) else canonical_trial_id

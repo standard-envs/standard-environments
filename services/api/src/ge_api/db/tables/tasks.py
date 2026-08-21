@@ -523,6 +523,10 @@ class ValidityGateRun(Base):
     __table_args__ = (
         digest_check("digest"),
         sa.CheckConstraint(
+            "quality_estimated_usd IS NULL OR quality_estimated_usd >= 0",
+            name="quality_estimated_usd_non_negative",
+        ),
+        sa.CheckConstraint(
             "num_nonnulls(task_id, draft_revision_id) = 1",
             name="exactly_one_subject",
         ),
@@ -560,6 +564,7 @@ class ValidityGateRun(Base):
         index=True,
     )
     digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    quality_estimated_usd: Mapped[float | None] = mapped_column(sa.Float)
     #: Which rung this job runs. One rung per job, because the two are not
     #: equivalent: nop is free and oracle is paid, and a task that fails nop
     #: must never reach the paid one (SPEC 3.4 -- the gate establishes that a
