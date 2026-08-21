@@ -46,6 +46,10 @@ class Submission(Base):
         # One submission per task version. A second one would mean two review
         # histories for the same immutable bytes.
         sa.UniqueConstraint("task_id"),
+        sa.UniqueConstraint("draft_revision_id"),
+        sa.CheckConstraint(
+            "num_nonnulls(task_id, draft_revision_id) = 1", name="exactly_one_subject"
+        ),
         sa.CheckConstraint(
             "(target = 'rfq' AND rfq_id IS NOT NULL) OR "
             "(target IN ('review_only', 'catalog') AND rfq_id IS NULL)",
@@ -57,14 +61,25 @@ class Submission(Base):
             name="fk_submissions_evidence_history_task",
             ondelete="RESTRICT",
         ),
+        sa.ForeignKeyConstraint(
+            ["evidence_history_id", "draft_revision_id"],
+            ["gate_history.history_id", "gate_history.draft_revision_id"],
+            name="fk_submissions_evidence_history_draft_revision",
+            ondelete="RESTRICT",
+        ),
         sa.Index("ix_submissions_state_submitted_at", "state", "submitted_at"),
     )
 
     submission_id: Mapped[UUID] = mapped_column(
         sa.Uuid, primary_key=True, server_default=sa.func.gen_random_uuid()
     )
-    task_id: Mapped[UUID] = mapped_column(
-        sa.Uuid, sa.ForeignKey("tasks.task_id", ondelete="CASCADE"), nullable=False
+    task_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("tasks.task_id", ondelete="CASCADE"), nullable=True
+    )
+    draft_revision_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("draft_revisions.revision_id", ondelete="RESTRICT"),
+        nullable=True,
     )
     contributor_id: Mapped[str] = mapped_column(
         sa.Text,

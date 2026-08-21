@@ -141,9 +141,22 @@ async def resolve_frozen_gate_evidence(
     provenance always comes from the frozen GateHistoryRung columns.
     """
     history = await session.get(GateHistory, evidence_history_id)
+    promoted_draft = task.source_draft_revision_id is not None
+    subject_matches = history is not None and (
+        (
+            promoted_draft
+            and history.task_id == task.task_id
+            and history.draft_revision_id == task.source_draft_revision_id
+        )
+        or (
+            not promoted_draft
+            and history.task_id == task.task_id
+            and history.draft_revision_id is None
+        )
+    )
     if (
         history is None
-        or history.task_id != task.task_id
+        or not subject_matches
         or history.digest != task.digest
         or (checked_at is not None and history.checked_at != checked_at)
         or history.outcome != GateOutcome.PASSING
@@ -198,11 +211,27 @@ async def resolve_frozen_gate_evidence(
         job_source = row.GateHistoryRung.job_credential_source
         exact = (
             row.GateHistoryRung.n_trials == 1
-            and row.ValidityGateRun.task_id == task.task_id
+            and (
+                (
+                    promoted_draft
+                    and row.ValidityGateRun.task_id is None
+                    and row.ValidityGateRun.draft_revision_id
+                    == task.source_draft_revision_id
+                )
+                or (
+                    not promoted_draft
+                    and row.ValidityGateRun.task_id == task.task_id
+                    and row.ValidityGateRun.draft_revision_id is None
+                )
+            )
             and row.ValidityGateRun.digest == task.digest
             and row.ValidityGateRun.rung == rung
             and row.Trial.job_id == row.GateHistoryRung.job_id
-            and row.Trial.task_id == task.task_id
+            and (
+                row.Trial.task_id is None
+                if promoted_draft
+                else row.Trial.task_id == task.task_id
+            )
             and row.Trial.task_digest == task.digest
             and row.Trial.agent_name == rung.value
         )

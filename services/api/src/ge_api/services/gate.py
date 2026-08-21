@@ -73,6 +73,7 @@ from ge_api.db.tables import (
     GateHistoryTrial,
     JobCredential,
     JobSubmission,
+    Submission,
     Task,
     TaskDraft,
     Trial,
@@ -95,6 +96,7 @@ from ge_core.harbor.errors import classify_exception
 from ge_core.harbor.reward_errors import reward_error_category
 from ge_core.harbor.scoring import NoMainScore, main_score
 from ge_core.models.credential import CredentialRole
+from ge_core.models.review import ReviewState
 from ge_core.models.task import RUNG_TARGETS as _RUNG_TARGETS
 from ge_core.models.task import GateError, GateRung
 from ge_core.models.trial import RewardStatus
@@ -337,6 +339,25 @@ async def enqueue_draft_gate_run_idempotent(
     revision = await session.get(DraftRevision, expected_revision_id)
     if revision is None or revision.draft_id != draft.draft_id:
         raise GateRunRefused(f"draft {draft_id} has no valid current revision")
+    if await session.scalar(
+        sa.select(Submission.submission_id).where(
+            Submission.draft_revision_id == revision.revision_id,
+            Submission.state.in_(
+                [
+                    ReviewState.SUBMITTED,
+                    ReviewState.IN_REVIEW,
+                    ReviewState.CHANGES_REQUESTED,
+                    ReviewState.ACCEPTED,
+                ]
+            ),
+        )
+    ):
+        raise GateRunRefused("submitted draft revisions are sealed from gating")
+    await session.execute(
+        sa.update(DraftRevisionGateResult)
+        .where(DraftRevisionGateResult.revision_id == revision.revision_id)
+        .values(quality_check_passed=False)
+    )
     requested_submitter = kwargs.pop("submitted_by", None)
     if requested_submitter not in (None, principal.user_id):
         raise GateRunRefused("draft gate submitter must match authorized principal")

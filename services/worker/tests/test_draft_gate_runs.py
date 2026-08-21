@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import asyncio
 import importlib
+from argparse import Namespace
+from contextlib import suppress
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -20,20 +22,25 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 from harbor_fixtures import job_result, rung_trial, trial_result
-from sqlalchemy.ext.asyncio import async_sessionmaker
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from ge_api.db.tables import (
+    Contributor,
     DraftQualityCheckRun,
     DraftRevision,
     DraftRevisionGateResult,
     GateHistory,
     JobSubmission,
+    Review,
+    Submission,
     Task,
     TaskDraft,
     Trial,
     TrialCriterionResult,
     User,
+    UserCapability,
     UserCredential,
+    ValidityGateResult,
     ValidityGateRun,
 )
 from ge_api.services.authoring import (
@@ -43,16 +50,28 @@ from ge_api.services.authoring import (
     create_or_resume_new_draft,
     read_draft_file,
     read_draft_revision_gate,
+    revert_draft,
     write_draft_file,
 )
-from ge_api.services.bundles import harbor_content_digest, ingest_bundle
-from ge_api.services.gate import GATE_KIND, GateRunRefused, prepare_gate_run
+from ge_api.services.bundles import (
+    TaskIdentityInAuthoring,
+    harbor_content_digest,
+    ingest_bundle,
+)
+from ge_api.services.gate import (
+    GATE_KIND,
+    GateRunRefused,
+    materialise_bundle,
+    prepare_gate_run,
+)
 from ge_api.services.results import ingest_trial_result
-from ge_api.testing import write_bundle
+from ge_api.services.review import IllegalTransition, claim, decide, open_submission
+from ge_api.testing import API_ROOT, as_user, write_bundle
 from ge_core.config import Settings
 from ge_core.models.credential import CredentialKind, CredentialProvider
-from ge_core.models.task import GateOutcome, GateRung
-from ge_core.ports.identity import Principal, Role
+from ge_core.models.review import ReviewDecision, ReviewState
+from ge_core.models.task import GateOutcome, GateRung, TaskProvenance, TaskVisibility
+from ge_core.ports.identity import Capability, Principal, Role
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
 from ge_worker import store
 from ge_worker.service import JobService
@@ -225,10 +244,10 @@ class _Secrets:
         return QUALITY_SECRET
 
 
-async def _quality_credential(session) -> UserCredential:
+async def _quality_credential(session, principal: Principal = OWNER) -> UserCredential:
     existing = await session.scalar(
         sa.select(UserCredential).where(
-            UserCredential.user_id == OWNER.user_id,
+            UserCredential.user_id == principal.user_id,
             UserCredential.provider == CredentialProvider.ANTHROPIC,
             UserCredential.revoked_at.is_(None),
         )
@@ -236,7 +255,7 @@ async def _quality_credential(session) -> UserCredential:
     if existing is not None:
         return existing
     credential = UserCredential(
-        user_id=OWNER.user_id,
+        user_id=principal.user_id,
         provider=CredentialProvider.ANTHROPIC,
         kind=CredentialKind.OAUTH_SUBSCRIPTION,
         label="quality-test",
@@ -315,19 +334,25 @@ async def _mark_static_checks_passing(session, draft) -> None:
 
 
 async def _drive_ladder(
-    session, storage, draft, bundle_root: Path, *, runner: _FakeRunner | None = None
+    session,
+    storage,
+    draft,
+    bundle_root: Path,
+    *,
+    principal: Principal = OWNER,
+    runner: _FakeRunner | None = None,
 ):
     runner = runner or _FakeRunner(draft.harbor_digest)
     service = _service(session, runner, storage)
-    credential = await _quality_credential(session)
+    credential = await _quality_credential(session, principal)
     result = await _draft_gate_contract().enqueue(
         session,
         draft.draft_id,
         expected_revision_id=draft.current_revision_id,
-        principal=OWNER,
+        principal=principal,
         meter=service._services.meter,
         bundle_root=bundle_root,
-        submitted_by=OWNER.user_id,
+        submitted_by=principal.user_id,
         estimated_usd=0.25,
         quality_estimated_usd=0.10,
         credential_id=credential.credential_id,
@@ -337,6 +362,608 @@ async def _drive_ladder(
         if await store.pending_count(session, kinds=[GATE_KIND]) == 0:
             break
     return runner, result.job
+
+
+async def test_public_approval_of_a_real_passing_draft_mints_one_private_task(
+    client, session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """POST submission + claim + approval seals worker-produced exact evidence."""
+    draft = await create_or_resume_new_draft(
+        session, bundle_storage, OWNER, org="runtime", name="public-approval"
+    )
+    await _mark_static_checks_passing(session, draft)
+    await _drive_ladder(session, bundle_storage, draft, tmp_path / "approval-bundles")
+    gate = await session.get(DraftRevisionGateResult, draft.current_revision_id)
+    assert gate is not None and gate.passed and gate.evidence_history_id is not None
+    history = await session.get(GateHistory, gate.evidence_history_id)
+    assert history is not None and history.task_id is None
+
+    opened = await client.post(
+        "/review/submissions",
+        headers=as_user(users["contributor"]),
+        json={
+            "draft_id": str(draft.draft_id),
+            "expected_revision_id": str(draft.current_revision_id),
+        },
+    )
+    assert opened.status_code == 201, opened.text
+    assert opened.json()["task_id"] is None
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Task)) == 0
+    tree = await client.get(
+        f"/review/submissions/{opened.json()['submission_id']}/tree",
+        headers=as_user(users["reviewer"]),
+    )
+    assert tree.status_code == 200, tree.text
+    assert "instruction.md" in {entry["path"] for entry in tree.json()["entries"]}
+    pinned_file = await client.get(
+        f"/review/submissions/{opened.json()['submission_id']}/files/instruction.md",
+        headers=as_user(users["contributor"]),
+    )
+    assert pinned_file.status_code == 200, pinned_file.text
+    assert pinned_file.json()["revision_id"] == str(draft.current_revision_id)
+    claimed = await client.post(
+        f"/review/submissions/{opened.json()['submission_id']}/claim",
+        headers=as_user(users["reviewer"]),
+    )
+    assert claimed.status_code == 200, claimed.text
+    approved = await client.post(
+        f"/review/submissions/{opened.json()['submission_id']}/decision",
+        headers=as_user(users["reviewer"]),
+        json={"decision": "approve"},
+    )
+    assert approved.status_code == 201, approved.text
+    task = await session.scalar(
+        sa.select(Task).where(
+            Task.source_draft_revision_id == draft.current_revision_id
+        )
+    )
+    assert task is not None
+    assert task.digest == draft.harbor_digest
+    assert task.archive_digest == draft.manifest_digest
+    assert task.provenance is TaskProvenance.CONTRIBUTED
+    assert task.visibility.value == "private"
+    assert history.task_id == task.task_id
+    projection = await session.get(ValidityGateResult, task.task_id)
+    assert projection is not None
+    assert projection.evidence_history_id == history.history_id
+
+    duplicate = await client.post(
+        "/review/submissions",
+        headers=as_user(users["contributor"]),
+        json={"task_id": str(task.task_id)},
+    )
+    assert duplicate.status_code == 403
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Submission)) == 1
+    with pytest.raises(sa.exc.IntegrityError):
+        async with session.begin_nested():
+            await session.execute(
+                sa.insert(Submission).values(
+                    task_id=task.task_id,
+                    contributor_id=users["contributor"],
+                    target="review_only",
+                    evidence_history_id=history.history_id,
+                    state="submitted",
+                    is_qualifying=False,
+                )
+            )
+    await session.refresh(task)
+    assert task.state is ReviewState.ACCEPTED
+
+    # A repeat decision is a transition conflict, not a second promotion.  Keep
+    # the original worker evidence and reputation projection exactly intact.
+    before = (
+        await session.scalar(sa.select(sa.func.count()).select_from(Task)),
+        await session.scalar(sa.select(sa.func.count()).select_from(Review)),
+        await session.scalar(sa.select(sa.func.count()).select_from(GateHistory)),
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)),
+        await session.scalar(sa.select(sa.func.count()).select_from(Trial)),
+        (await session.get(Contributor, users["contributor"])).accepted_task_count,
+    )
+    repeated = await client.post(
+        f"/review/submissions/{opened.json()['submission_id']}/decision",
+        headers=as_user(users["reviewer"]),
+        json={"decision": "approve"},
+    )
+
+    assert repeated.status_code == 409
+    assert (
+        (
+            await session.scalar(sa.select(sa.func.count()).select_from(Task)),
+            await session.scalar(sa.select(sa.func.count()).select_from(Review)),
+            await session.scalar(sa.select(sa.func.count()).select_from(GateHistory)),
+            await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)),
+            await session.scalar(sa.select(sa.func.count()).select_from(Trial)),
+            (await session.get(Contributor, users["contributor"])).accepted_task_count,
+        )
+        == before
+        == (1, 1, 1, 3, 3, 1)
+    )
+
+
+async def test_regating_clears_a_passing_drafts_submission_eligibility(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    draft = await create_or_resume_new_draft(
+        session, bundle_storage, OWNER, org="runtime", name="regate-fence"
+    )
+    await _mark_static_checks_passing(session, draft)
+    await _drive_ladder(session, bundle_storage, draft, tmp_path / "regate-fence")
+    gate = await session.get(DraftRevisionGateResult, draft.current_revision_id)
+    assert gate is not None and gate.passed
+
+    service = _service(session, _FakeRunner(draft.harbor_digest), bundle_storage)
+    credential = await _quality_credential(session, OWNER)
+    await _draft_gate_contract().enqueue(
+        session,
+        draft.draft_id,
+        expected_revision_id=draft.current_revision_id,
+        principal=OWNER,
+        meter=service._services.meter,
+        bundle_root=tmp_path / "regate-pending",
+        submitted_by=OWNER.user_id,
+        estimated_usd=0.25,
+        quality_estimated_usd=0.10,
+        credential_id=credential.credential_id,
+    )
+    await session.refresh(gate)
+    assert not gate.passed
+    with pytest.raises(IllegalTransition):
+        await open_submission(
+            session,
+            OWNER,
+            draft_id=draft.draft_id,
+            expected_revision_id=draft.current_revision_id,
+        )
+
+
+async def _submit_claim_and_approve(client, users, draft) -> tuple[dict, object]:
+    opened = await client.post(
+        "/review/submissions",
+        headers=as_user(users["contributor"]),
+        json={
+            "draft_id": str(draft.draft_id),
+            "expected_revision_id": str(draft.current_revision_id),
+        },
+    )
+    assert opened.status_code == 201, opened.text
+    claimed = await client.post(
+        f"/review/submissions/{opened.json()['submission_id']}/claim",
+        headers=as_user(users["reviewer"]),
+    )
+    assert claimed.status_code == 200, claimed.text
+    approved = await client.post(
+        f"/review/submissions/{opened.json()['submission_id']}/decision",
+        headers=as_user(users["reviewer"]),
+        json={"decision": "approve"},
+    )
+    return opened.json(), approved
+
+
+async def test_approved_changed_successor_mints_exactly_one_next_task_version(
+    client, session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A real successor gate promotes its exact changed revision, once."""
+    first_draft = await create_or_resume_new_draft(
+        session, bundle_storage, OWNER, org="runtime", name="successor"
+    )
+    await _mark_static_checks_passing(session, first_draft)
+    await _drive_ladder(session, bundle_storage, first_draft, tmp_path / "successor-v1")
+    _, first_approval = await _submit_claim_and_approve(client, users, first_draft)
+    assert first_approval.status_code == 201, first_approval.text
+    v1 = await session.scalar(
+        sa.select(Task).where(
+            Task.source_draft_revision_id == first_draft.current_revision_id
+        )
+    )
+    assert v1 is not None
+    await session.execute(
+        sa.update(Task)
+        .where(Task.task_id == v1.task_id)
+        .values(
+            provenance=TaskProvenance.BENCHMARK_REFERENCE,
+            visibility=TaskVisibility.BENCHMARK,
+        )
+    )
+    await session.refresh(v1)
+    assert v1.provenance is TaskProvenance.BENCHMARK_REFERENCE
+    assert v1.visibility is TaskVisibility.BENCHMARK
+
+    successor_response = await client.post(
+        f"/tasks/{v1.task_id}/drafts", headers=as_user(users["contributor"])
+    )
+    assert successor_response.status_code == 200, successor_response.text
+    successor_id = UUID(successor_response.json()["draft_id"])
+    original_revision_id = UUID(successor_response.json()["current"]["revision_id"])
+    edited = await client.put(
+        f"/drafts/{successor_id}/files/instruction.md",
+        headers=as_user(users["contributor"]),
+        json={
+            "expected_revision_id": str(original_revision_id),
+            "content": "The successor has materially different instructions.\n",
+        },
+    )
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["current"]["harbor_digest"] != v1.digest
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Task)) == 1
+
+    successor = await create_or_resume_draft(session, bundle_storage, OWNER, v1.task_id)
+    successor_revision = await session.get(DraftRevision, successor.current_revision_id)
+    assert successor_revision is not None
+    await _mark_static_checks_passing(session, successor)
+    await _drive_ladder(session, bundle_storage, successor, tmp_path / "successor-v2")
+    gate = await session.get(DraftRevisionGateResult, successor.current_revision_id)
+    assert gate is not None and gate.passed and gate.evidence_history_id is not None
+
+    opened, approved = await _submit_claim_and_approve(client, users, successor)
+    assert approved.status_code == 201, approved.text
+    v2 = await session.scalar(
+        sa.select(Task).where(
+            Task.source_draft_revision_id == successor.current_revision_id
+        )
+    )
+    assert v2 is not None
+    assert v2.version == v1.version + 1
+    assert v2.digest == successor_revision.harbor_digest
+    assert v2.archive_digest == successor_revision.manifest_digest
+    assert v2.contributor_id == v1.contributor_id
+    assert v2.provenance == v1.provenance
+    assert v2.visibility == v1.visibility
+    assert v2.state == v1.state
+    assert v1.superseded_by_task_id == v2.task_id
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Task)) == 2
+
+    repeated = await client.post(
+        f"/review/submissions/{opened['submission_id']}/decision",
+        headers=as_user(users["reviewer"]),
+        json={"decision": "approve"},
+    )
+    assert repeated.status_code == 409
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Task)) == 2
+
+
+async def test_unchanged_successor_approval_conflicts_without_partial_promotion(
+    client, session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """The existing digest is a review conflict, never an IntegrityError leak."""
+    first_draft = await create_or_resume_new_draft(
+        session, bundle_storage, OWNER, org="runtime", name="unchanged-successor"
+    )
+    await _mark_static_checks_passing(session, first_draft)
+    await _drive_ladder(session, bundle_storage, first_draft, tmp_path / "unchanged-v1")
+    _, first_approval = await _submit_claim_and_approve(client, users, first_draft)
+    assert first_approval.status_code == 201, first_approval.text
+    v1 = await session.scalar(
+        sa.select(Task).where(
+            Task.source_draft_revision_id == first_draft.current_revision_id
+        )
+    )
+    assert v1 is not None
+
+    successor_response = await client.post(
+        f"/tasks/{v1.task_id}/drafts", headers=as_user(users["contributor"])
+    )
+    assert successor_response.status_code == 200, successor_response.text
+    successor = await create_or_resume_draft(session, bundle_storage, OWNER, v1.task_id)
+    await _mark_static_checks_passing(session, successor)
+    await _drive_ladder(session, bundle_storage, successor, tmp_path / "unchanged-v2")
+    gate = await session.get(DraftRevisionGateResult, successor.current_revision_id)
+    assert gate is not None and gate.evidence_history_id is not None
+    history = await session.get(GateHistory, gate.evidence_history_id)
+    assert history is not None and history.task_id is None
+
+    _, approval = await _submit_claim_and_approve(client, users, successor)
+    assert approval.status_code == 409
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Task)) == 1
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Review)) == 1
+    assert (
+        await session.get(Contributor, users["contributor"])
+    ).accepted_task_count == 1
+    assert history.task_id is None
+
+
+@pytest.mark.parametrize(
+    "loser_decision", [ReviewDecision.APPROVE, ReviewDecision.REJECT]
+)
+async def test_two_sessions_serialize_draft_decisions_on_submission_row(
+    database_url: str,
+    bundle_storage,
+    tmp_path: Path,
+    loser_decision: ReviewDecision,
+) -> None:
+    """A competing decision waits, refreshes, and loses without partial writes."""
+    from alembic import command
+    from alembic.config import Config
+
+    database_name = f"ge_draft_approval_race_{uuid4().hex}"
+    source_url = sa.engine.make_url(database_url)
+    admin_url = source_url.set(database="postgres")
+    race_url = source_url.set(database=database_name)
+    admin_engine = create_async_engine(
+        admin_url, isolation_level="AUTOCOMMIT", poolclass=sa.pool.NullPool
+    )
+    race_engine = create_async_engine(race_url, poolclass=sa.pool.NullPool)
+    created_database = False
+    loser_task = None
+
+    def migrate() -> None:
+        config = Config(str(API_ROOT / "alembic.ini"))
+        config.set_main_option("script_location", str(API_ROOT / "migrations"))
+        sync_url = race_url.render_as_string(hide_password=False).replace(
+            "+asyncpg", "+psycopg"
+        )
+        config.cmd_opts = Namespace(x=[f"url={sync_url}"])
+        command.upgrade(config, "head")
+
+    contributor_id = f"approval-contributor-{uuid4().hex}"
+    reviewer_id = f"approval-reviewer-{uuid4().hex}"
+    contributor = Principal(user_id=contributor_id, role=Role.CONTRIBUTOR)
+    reviewer = Principal(
+        user_id=reviewer_id,
+        role=Role.CONTRIBUTOR,
+        capabilities=frozenset({Capability.CAN_REVIEW}),
+    )
+    factory = async_sessionmaker(race_engine, expire_on_commit=False)
+    try:
+        async with admin_engine.connect() as admin:
+            await admin.exec_driver_sql(f'CREATE DATABASE "{database_name}"')
+        created_database = True
+        await asyncio.to_thread(migrate)
+
+        async with factory() as setup:
+            setup.add_all(
+                [
+                    User(
+                        user_id=contributor_id,
+                        role=Role.CONTRIBUTOR,
+                        display_name="Approval Contributor",
+                    ),
+                    User(
+                        user_id=reviewer_id,
+                        role=Role.CONTRIBUTOR,
+                        display_name="Approval Reviewer",
+                    ),
+                ]
+            )
+            await setup.flush()
+            setup.add_all(
+                [
+                    Contributor(
+                        user_id=contributor_id,
+                        handle=contributor_id,
+                    ),
+                    UserCapability(
+                        user_id=reviewer_id, capability=Capability.CAN_REVIEW
+                    ),
+                ]
+            )
+            await setup.flush()
+            draft = await create_or_resume_new_draft(
+                setup,
+                bundle_storage,
+                contributor,
+                org="race",
+                name=f"approval-{uuid4().hex}",
+            )
+            await _mark_static_checks_passing(setup, draft)
+            await _drive_ladder(
+                setup,
+                bundle_storage,
+                draft,
+                tmp_path / "approval-race-bundles",
+                principal=contributor,
+            )
+            submission = await open_submission(
+                setup,
+                contributor,
+                draft_id=draft.draft_id,
+                expected_revision_id=draft.current_revision_id,
+            )
+            await claim(setup, submission, reviewer)
+            submission_id = submission.submission_id
+            gate = await setup.get(DraftRevisionGateResult, draft.current_revision_id)
+            assert gate is not None and gate.evidence_history_id is not None
+            history_id = gate.evidence_history_id
+            await setup.commit()
+
+        async with factory() as winner, factory() as loser, factory() as observer:
+            await winner.execute(sa.text("SET LOCAL lock_timeout = '2s'"))
+            await loser.execute(sa.text("SET LOCAL lock_timeout = '2s'"))
+            winner_submission = await winner.scalar(
+                sa.select(Submission).where(Submission.submission_id == submission_id)
+            )
+            loser_submission = await loser.scalar(
+                sa.select(Submission).where(Submission.submission_id == submission_id)
+            )
+            assert winner_submission is not None and loser_submission is not None
+            await winner.execute(
+                sa.select(Submission)
+                .where(Submission.submission_id == submission_id)
+                .with_for_update()
+            )
+            loser_pid = await loser.scalar(sa.text("SELECT pg_backend_pid()"))
+            loser_task = asyncio.create_task(
+                decide(
+                    loser,
+                    loser_submission,
+                    reviewer,
+                    loser_decision,
+                    storage=bundle_storage,
+                )
+            )
+
+            wait_event = None
+            for _ in range(100):
+                wait_event = await observer.scalar(
+                    sa.text(
+                        "SELECT wait_event_type FROM pg_stat_activity WHERE pid = :pid"
+                    ).bindparams(pid=loser_pid)
+                )
+                if wait_event == "Lock":
+                    break
+                await asyncio.sleep(0.01)
+            assert wait_event == "Lock", "second approval never blocked on Submission"
+
+            await decide(
+                winner,
+                winner_submission,
+                reviewer,
+                ReviewDecision.APPROVE,
+                storage=bundle_storage,
+            )
+            await winner.commit()
+
+            with pytest.raises(IllegalTransition):
+                await loser_task
+            await loser.rollback()
+
+            assert (
+                await observer.scalar(sa.select(sa.func.count()).select_from(Task)) == 1
+            )
+            assert (
+                await observer.scalar(sa.select(sa.func.count()).select_from(Review))
+                == 1
+            )
+            accepted = await observer.scalar(
+                sa.select(Contributor.accepted_task_count).where(
+                    Contributor.user_id == contributor_id
+                )
+            )
+            assert accepted == 1
+            history = await observer.get(GateHistory, history_id)
+            assert history is not None and history.task_id is not None
+    finally:
+        if loser_task is not None and not loser_task.done():
+            loser_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await loser_task
+        await race_engine.dispose()
+        if created_database:
+            async with admin_engine.connect() as admin:
+                await admin.exec_driver_sql(
+                    f'DROP DATABASE "{database_name}" WITH (FORCE)'
+                )
+        await admin_engine.dispose()
+
+
+async def test_direct_ingest_ignores_an_accepted_draft_reservation(
+    client, session, users, bundle_storage, tmp_path: Path
+) -> None:
+    draft = await create_or_resume_new_draft(
+        session, bundle_storage, OWNER, org="runtime", name="accepted-reservation"
+    )
+    await _mark_static_checks_passing(session, draft)
+    await _drive_ladder(
+        session, bundle_storage, draft, tmp_path / "reservation-bundles"
+    )
+    opened = await client.post(
+        "/review/submissions",
+        headers=as_user(users["contributor"]),
+        json={
+            "draft_id": str(draft.draft_id),
+            "expected_revision_id": str(draft.current_revision_id),
+        },
+    )
+    assert opened.status_code == 201, opened.text
+    root = await materialise_bundle(
+        bundle_storage, draft.manifest_digest, tmp_path / "reserved-raw-bundle"
+    )
+    with pytest.raises(TaskIdentityInAuthoring):
+        await ingest_bundle(session, bundle_storage, OWNER, root, layered=True)
+    claimed = await client.post(
+        f"/review/submissions/{opened.json()['submission_id']}/claim",
+        headers=as_user(users["reviewer"]),
+    )
+    assert claimed.status_code == 200, claimed.text
+    approved = await client.post(
+        f"/review/submissions/{opened.json()['submission_id']}/decision",
+        headers=as_user(users["reviewer"]),
+        json={"decision": "approve"},
+    )
+    assert approved.status_code == 201, approved.text
+    result = await ingest_bundle(session, bundle_storage, OWNER, root, layered=True)
+    assert result.created is False
+
+
+async def test_submitted_draft_is_sealed_until_changes_are_resubmitted(
+    client, session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """All authoring writers fence the pinned revision until resubmit releases it."""
+    draft = await create_or_resume_new_draft(
+        session, bundle_storage, OWNER, org="runtime", name="sealed-revision"
+    )
+    await _mark_static_checks_passing(session, draft)
+    await _drive_ladder(session, bundle_storage, draft, tmp_path / "sealed-bundles")
+    credential = await _quality_credential(session)
+    opened = await client.post(
+        "/review/submissions",
+        headers=as_user(users["contributor"]),
+        json={
+            "draft_id": str(draft.draft_id),
+            "expected_revision_id": str(draft.current_revision_id),
+        },
+    )
+    assert opened.status_code == 201, opened.text
+
+    async def assert_sealed() -> None:
+        write = await client.put(
+            f"/drafts/{draft.draft_id}/files/instruction.md",
+            headers=as_user(users["contributor"]),
+            json={
+                "expected_revision_id": str(draft.current_revision_id),
+                "content": "a forbidden update\n",
+            },
+        )
+        gate = await client.post(
+            f"/drafts/{draft.draft_id}/gate",
+            headers=as_user(users["contributor"]),
+            json={
+                "expected_revision_id": str(draft.current_revision_id),
+                "estimated_usd": 0.0,
+                "quality_estimated_usd": 0.0,
+                "credential_id": str(credential.credential_id),
+            },
+        )
+        assert write.status_code == gate.status_code == 409
+        with pytest.raises(AuthoringConflict, match="sealed"):
+            await revert_draft(
+                session,
+                bundle_storage,
+                OWNER,
+                draft.draft_id,
+                draft.current_revision_id,
+                expected_revision=draft.current_revision_id,
+            )
+
+    await assert_sealed()  # submitted
+    claimed = await client.post(
+        f"/review/submissions/{opened.json()['submission_id']}/claim",
+        headers=as_user(users["reviewer"]),
+    )
+    assert claimed.status_code == 200, claimed.text
+    await assert_sealed()  # in_review
+    requested = await client.post(
+        f"/review/submissions/{opened.json()['submission_id']}/decision",
+        headers=as_user(users["reviewer"]),
+        json={"decision": "request_changes"},
+    )
+    assert requested.status_code == 201, requested.text
+    await assert_sealed()  # changes_requested
+
+    resubmitted = await client.post(
+        f"/review/submissions/{opened.json()['submission_id']}/resubmit",
+        headers=as_user(users["contributor"]),
+    )
+    assert resubmitted.status_code == 200, resubmitted.text
+    write = await client.put(
+        f"/drafts/{draft.draft_id}/files/instruction.md",
+        headers=as_user(users["contributor"]),
+        json={
+            "expected_revision_id": str(draft.current_revision_id),
+            "content": "the corrected revision\n",
+        },
+    )
+    assert write.status_code == 200, write.text
+    assert write.json()["current"]["revision_id"] != str(draft.current_revision_id)
 
 
 async def test_quality_failure_is_a_completed_nonpassing_gate_with_exact_evidence(

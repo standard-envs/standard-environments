@@ -379,8 +379,8 @@ class GateHistory(Base):
             name="uq_gate_history_history_id_draft_revision_id",
         ),
         sa.CheckConstraint(
-            "num_nonnulls(task_id, draft_revision_id) = 1",
-            name="exactly_one_subject",
+            "num_nonnulls(task_id, draft_revision_id) BETWEEN 1 AND 2",
+            name="one_or_two_subjects",
         ),
         sa.ForeignKeyConstraint(
             ("task_id", "digest"),
@@ -388,10 +388,22 @@ class GateHistory(Base):
             name="fk_gate_history_task_digest",
             ondelete="RESTRICT",
         ),
+        sa.Index(
+            "uq_gate_history_promoted_task",
+            "task_id",
+            unique=True,
+            postgresql_where=sa.text("draft_revision_id IS NOT NULL"),
+        ),
         sa.ForeignKeyConstraint(
             ("draft_revision_id", "digest"),
             ("draft_revisions.revision_id", "draft_revisions.harbor_digest"),
             name="fk_gate_history_draft_revision_digest",
+            ondelete="RESTRICT",
+        ),
+        sa.ForeignKeyConstraint(
+            ("task_id", "draft_revision_id", "digest"),
+            ("tasks.task_id", "tasks.source_draft_revision_id", "tasks.digest"),
+            name="fk_gate_history_promoted_task_source",
             ondelete="RESTRICT",
         ),
         sa.CheckConstraint(
