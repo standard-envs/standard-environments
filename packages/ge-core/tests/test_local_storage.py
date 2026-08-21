@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 from pathlib import Path
 
@@ -216,3 +217,89 @@ async def test_shared_bytes_are_stored_once_across_bundles(tmp_path: Path) -> No
     # the same manifest digest, because the manifest is over content too.
     assert all(obj.size_bytes == 0 for obj in later)
     assert all(obj.digest == first.digest for obj in later)
+
+
+async def test_layered_materialisation_cannot_mutate_a_cas_blob(
+    tmp_path: Path,
+) -> None:
+    """A mutable workspace must never be hardlinked back into immutable CAS."""
+    store = LocalFileStorage(tmp_path / "blobs")
+    source = _bundle(tmp_path / "bundle")
+    stored = await store.put_dir_layered(source)
+    target = tmp_path / "materialised"
+    await store.materialise_dir(stored.digest, target)
+
+    manifest = await store.get_bytes(stored.digest)
+    entries = json.loads(manifest)["entries"]
+    instruction = next(entry for entry in entries if entry["path"] == "instruction.md")
+    original = await store.get_bytes(instruction["digest"])
+
+    (target / "instruction.md").write_text("mutated workspace\n")
+
+    assert await store.get_bytes(instruction["digest"]) == original
+
+
+async def test_layered_manifest_preserves_mode_when_equal_bytes_are_aliased(
+    tmp_path: Path,
+) -> None:
+    """Permissions belong to paths, not to the deduplicated content blob."""
+    store = LocalFileStorage(tmp_path / "blobs")
+    source = tmp_path / "bundle"
+    (source / "solution").mkdir(parents=True)
+    (source / "instruction.md").write_bytes(b"same bytes\n")
+    (source / "solution" / "solve.sh").write_bytes(b"same bytes\n")
+    (source / "instruction.md").chmod(0o644)
+    (source / "solution" / "solve.sh").chmod(0o755)
+
+    stored = await store.put_dir_layered(source)
+    target = tmp_path / "materialised"
+    await store.materialise_dir(stored.digest, target)
+
+    assert target.joinpath("instruction.md").stat().st_mode & 0o777 == 0o644
+    assert target.joinpath("solution/solve.sh").stat().st_mode & 0o777 == 0o755
+
+
+async def test_layered_materialisation_rejects_noncanonical_paths(
+    tmp_path: Path,
+) -> None:
+    """A stored manifest is still untrusted input at materialisation time."""
+    store = LocalFileStorage(tmp_path / "blobs")
+    blob = await store.put_bytes(b"escape\n")
+    manifest = json.dumps(
+        {
+            "version": 2,
+            "entries": [{"path": "../escape", "digest": blob.digest, "size": 7}],
+        },
+        separators=(",", ":"),
+        sort_keys=True,
+    ).encode()
+    stored = await store.put_bytes(manifest)
+
+    with pytest.raises(ValueError, match="path|unsafe|canonical"):
+        await store.materialise_dir(stored.digest, tmp_path / "target")
+
+    assert not (tmp_path / "escape").exists()
+
+
+async def test_layered_materialisation_streams_blobs_instead_of_reading_them_whole(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Real corpus blobs reach gigabytes; materialisation must keep memory flat."""
+    store = LocalFileStorage(tmp_path / "blobs")
+    stored = await store.put_dir_layered(_bundle(tmp_path / "bundle"))
+    entries = json.loads(await store.get_bytes(stored.digest))["entries"]
+    blob_paths = {
+        store._path_for(entry["digest"]) for entry in entries if "digest" in entry
+    }
+    original = Path.read_bytes
+
+    def bounded_read(path: Path) -> bytes:
+        if path in blob_paths:
+            raise AssertionError("materialisation read an entire content blob")
+        return original(path)
+
+    monkeypatch.setattr(Path, "read_bytes", bounded_read)
+    target = tmp_path / "materialised"
+    await store.materialise_dir(stored.digest, target)
+
+    assert (target / "world/shared.bin").read_bytes() == b"world payload" * 500

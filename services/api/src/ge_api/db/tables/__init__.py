@@ -12,6 +12,11 @@ is checkable by reading the imports below rather than by argument.
 """
 
 from ge_api.db.base import Base
+from ge_api.db.tables.authoring import (
+    DRAFT_REVISION_APPEND_ONLY_TRIGGER,
+    DraftRevision,
+    TaskDraft,
+)
 from ge_api.db.tables.catalog import (
     CatalogApp,
     CatalogAppCredential,
@@ -92,6 +97,7 @@ from ge_api.db.tables.tasks import (
 )
 
 __all__ = [
+    "DRAFT_REVISION_APPEND_ONLY_TRIGGER",
     "LEDGER_APPEND_ONLY_TRIGGER",
     "LISTING_PROVENANCE_TRIGGER",
     "TASK_VISIBILITY_TRIGGER",
@@ -109,6 +115,7 @@ __all__ = [
     "ContributorDomain",
     "CostAttribution",
     "Dataset",
+    "DraftRevision",
     "DiagnosticModelSet",
     "DiagnosticModelSetMember",
     "DiscriminationEvidence",
@@ -149,6 +156,7 @@ __all__ = [
     "RfqSubmission",
     "Submission",
     "Task",
+    "TaskDraft",
     "TaskEnvironmentImage",
     "TaskShare",
     "Trial",

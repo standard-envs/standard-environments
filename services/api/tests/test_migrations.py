@@ -15,6 +15,7 @@ that will be deployed.
 
 from __future__ import annotations
 
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from queue import Queue
@@ -1116,4 +1117,22 @@ def test_exactly_one_alembic_head() -> None:
         f"expected exactly one alembic head, found {len(heads)}: {heads}. "
         "Rebase the newer migration's down_revision onto the current head -- "
         "see the reserved-revision convention in .notes/tickets/README.md."
+    )
+
+
+def test_authoring_migration_header_matches_the_executable_graph() -> None:
+    """108's human-readable ``Revises`` line must name Alembic's real parent."""
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    config = Config(str(API_ROOT / "alembic.ini"))
+    config.set_main_option("script_location", str(API_ROOT / "migrations"))
+    revision = ScriptDirectory.from_config(config).get_revision("108a1b2c3d4e")
+    assert revision is not None
+    match = re.search(r"^Revises:\s*(.*)$", revision.module.__doc__ or "", re.MULTILINE)
+    assert match is not None, "migration 108a1b2c3d4e has no Revises header"
+    documented_parent = match.group(1).strip() or None
+    assert documented_parent == revision.down_revision, (
+        f"migration {revision.revision} documents parent {documented_parent!r} "
+        f"but down_revision is {revision.down_revision!r}"
     )

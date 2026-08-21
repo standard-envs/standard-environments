@@ -24,9 +24,9 @@ import asyncio
 import gzip
 import hashlib
 import io
-import json
 import os
 import shutil
+import stat
 import tarfile
 import tempfile
 from collections.abc import AsyncIterator
@@ -34,6 +34,15 @@ from pathlib import Path
 from types import TracebackType
 from typing import IO, cast
 
+from ge_core.layer_manifest import (
+    CONTENT_TYPE,
+    EXECUTABLE_MODE,
+    REGULAR_MODE,
+    LayerEntry,
+    decode_layer_manifest,
+    digest_bytes,
+    encode_layer_manifest,
+)
 from ge_core.ports.storage import StoredObject
 
 _ALGO = "sha256"
@@ -95,9 +104,6 @@ class _HashingWriter:
         tb: TracebackType | None,
     ) -> None:
         self._handle.close()
-
-
-_LAYER_MANIFEST_VERSION = 2
 
 
 def _sha256_file(path: Path) -> str:
@@ -313,43 +319,50 @@ class LocalFileStorage:
         if not source.is_dir():
             raise NotADirectoryError(source)
 
-        entries: list[dict[str, object]] = []
+        entries: list[LayerEntry] = []
         stored_bytes = 0
         for path in sorted(source.rglob("*"), key=lambda p: p.as_posix()):
             if path.is_symlink() or not (path.is_file() or path.is_dir()):
-                continue
+                raise ValueError(f"layered directories require regular paths: {path}")
             rel = path.relative_to(source).as_posix()
             if path.is_dir():
-                entries.append({"path": rel, "dir": True})
+                entries.append(LayerEntry(path=rel, directory=True))
                 continue
             digest = _sha256_file(path)
             target = self._path_for(digest)
             if not target.exists():
                 target.parent.mkdir(parents=True, exist_ok=True)
+                fd, tmp_name = tempfile.mkstemp(dir=target.parent, suffix=".tmp")
                 try:
-                    os.link(path, target)
-                except OSError:
-                    # Cross-device, or a filesystem without hardlinks. Copying
-                    # is correct and merely slower; failing here would make the
-                    # store's location a correctness question.
-                    shutil.copyfile(path, target)
-                stored_bytes += path.stat().st_size
-            entries.append({"path": rel, "digest": digest, "size": path.stat().st_size})
+                    with os.fdopen(fd, "wb") as stage, path.open("rb") as source_file:
+                        shutil.copyfileobj(source_file, stage)
+                    if _sha256_file(Path(tmp_name)) != digest:
+                        raise ValueError(f"source changed while layering: {path}")
+                    os.replace(tmp_name, target)
+                    stored_bytes += target.stat().st_size
+                except BaseException:
+                    Path(tmp_name).unlink(missing_ok=True)
+                    raise
+            mode = (
+                EXECUTABLE_MODE
+                if stat.S_IMODE(path.stat().st_mode) & 0o111
+                else REGULAR_MODE
+            )
+            entries.append(
+                LayerEntry(
+                    path=rel,
+                    digest=digest,
+                    size=target.stat().st_size,
+                    mode=mode,
+                )
+            )
 
-        manifest = json.dumps(
-            {"version": _LAYER_MANIFEST_VERSION, "entries": entries},
-            separators=(",", ":"),
-            sort_keys=True,
-        ).encode()
-        manifest_digest = f"{_ALGO}:{hashlib.sha256(manifest).hexdigest()}"
-        manifest_path = self._path_for(manifest_digest)
-        if not manifest_path.exists():
-            manifest_path.parent.mkdir(parents=True, exist_ok=True)
-            manifest_path.write_bytes(manifest)
+        manifest = encode_layer_manifest(entries)
+        stored_manifest = self._put_bytes_sync(manifest, CONTENT_TYPE)
         return StoredObject(
-            digest=manifest_digest,
+            digest=stored_manifest.digest,
             size_bytes=stored_bytes,
-            content_type="application/vnd.ge.layer-manifest+json",
+            content_type=CONTENT_TYPE,
         )
 
     async def put_dir_layered(self, source: Path) -> StoredObject:
@@ -364,26 +377,31 @@ class LocalFileStorage:
 
     def _materialise_sync(self, digest: str, target: Path) -> None:
         """Rebuild a directory from its layer manifest."""
-        manifest = json.loads(self._get_bytes_sync(digest))
-        version = manifest.get("version")
-        if version != _LAYER_MANIFEST_VERSION:
-            raise ValueError(
-                f"layer manifest version {version!r}, expected "
-                f"{_LAYER_MANIFEST_VERSION}"
-            )
+        raw = self._get_bytes_sync(digest)
+        if digest_bytes(raw) != digest:
+            raise ValueError("layer manifest does not match its content address")
+        entries = decode_layer_manifest(raw)
         target = Path(target)
+        if target.is_symlink() or (target.exists() and not target.is_dir()):
+            raise ValueError("materialisation target must be a directory")
+        if target.exists() and any(target.iterdir()):
+            raise ValueError("materialisation target must be empty")
         target.mkdir(parents=True, exist_ok=True)
-        for entry in manifest["entries"]:
-            out = target / str(entry["path"])
-            if entry.get("dir"):
+        for entry in entries:
+            out = target.joinpath(*entry.path.split("/"))
+            if entry.directory:
                 out.mkdir(parents=True, exist_ok=True)
                 continue
             out.parent.mkdir(parents=True, exist_ok=True)
-            blob = self._path_for(str(entry["digest"]))
-            try:
-                os.link(blob, out)
-            except OSError:
-                shutil.copyfile(blob, out)
+            assert entry.digest is not None and entry.size is not None
+            blob = self._path_for(entry.digest)
+            if not blob.is_file():
+                raise FileNotFoundError(f"no object for {entry.digest}")
+            shutil.copyfile(blob, out)
+            if out.stat().st_size != entry.size or _sha256_file(out) != entry.digest:
+                out.unlink(missing_ok=True)
+                raise ValueError(f"layer blob does not match {entry.path!r}")
+            out.chmod(entry.mode or REGULAR_MODE)
 
     async def materialise_dir(self, digest: str, target: Path) -> None:
         await asyncio.to_thread(self._materialise_sync, digest, target)
