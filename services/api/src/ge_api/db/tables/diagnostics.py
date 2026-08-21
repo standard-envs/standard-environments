@@ -373,6 +373,27 @@ class GateHistory(Base):
         sa.UniqueConstraint(
             "history_id", "task_id", name="uq_gate_history_history_id_task_id"
         ),
+        sa.UniqueConstraint(
+            "history_id",
+            "draft_revision_id",
+            name="uq_gate_history_history_id_draft_revision_id",
+        ),
+        sa.CheckConstraint(
+            "num_nonnulls(task_id, draft_revision_id) = 1",
+            name="exactly_one_subject",
+        ),
+        sa.ForeignKeyConstraint(
+            ("task_id", "digest"),
+            ("tasks.task_id", "tasks.digest"),
+            name="fk_gate_history_task_digest",
+            ondelete="RESTRICT",
+        ),
+        sa.ForeignKeyConstraint(
+            ("draft_revision_id", "digest"),
+            ("draft_revisions.revision_id", "draft_revisions.harbor_digest"),
+            name="fk_gate_history_draft_revision_digest",
+            ondelete="RESTRICT",
+        ),
         sa.CheckConstraint(
             "gate_error IS NOT NULL OR gate_error_detail IS NULL",
             name="gate_error_detail_requires_code",
@@ -381,8 +402,11 @@ class GateHistory(Base):
     )
 
     history_id: Mapped[UUID] = _id()
-    digest: Mapped[str] = _digest()
-    task_id: Mapped[UUID | None] = _task_id()
+    digest: Mapped[str] = mapped_column(sa.Text, nullable=False, index=True)
+    task_id: Mapped[UUID | None] = mapped_column(sa.Uuid, index=True)
+    draft_revision_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid, nullable=True, index=True
+    )
     checked_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
     outcome: Mapped[GateOutcome] = mapped_column(
         pg_enum(GateOutcome, "gate_outcome"), nullable=False

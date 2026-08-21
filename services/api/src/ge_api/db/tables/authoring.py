@@ -6,7 +6,8 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.orm import Mapped, mapped_column
 
-from ge_api.db.base import Base, created_at, digest_check
+from ge_api.db.base import Base, Timestamp, created_at, digest_check, pg_enum
+from ge_core.models.task import GateError, GateOutcome, gate_outcome
 
 DRAFT_REVISION_APPEND_ONLY_TRIGGER = "trg_draft_revisions_append_only"
 
@@ -58,6 +59,11 @@ class DraftRevision(Base):
     __table_args__ = (
         sa.UniqueConstraint("draft_id", "revision_id"),
         sa.UniqueConstraint("draft_id", "sequence"),
+        sa.UniqueConstraint(
+            "revision_id",
+            "harbor_digest",
+            name="uq_draft_revisions_revision_id_harbor_digest",
+        ),
         sa.ForeignKeyConstraint(
             ("draft_id", "parent_revision_id"),
             ("draft_revisions.draft_id", "draft_revisions.revision_id"),
@@ -100,3 +106,82 @@ class DraftRevision(Base):
         nullable=False,
     )
     created_at: Mapped[datetime] = created_at()
+
+
+class DraftRevisionGateResult(Base):
+    """Mutable gate projection for one exact immutable draft revision."""
+
+    __tablename__ = "draft_revision_gate_results"
+    __table_args__ = (
+        digest_check("digest"),
+        sa.ForeignKeyConstraint(
+            ("revision_id", "digest"),
+            ("draft_revisions.revision_id", "draft_revisions.harbor_digest"),
+            name="fk_draft_revision_gate_results_revision_digest",
+            ondelete="CASCADE",
+        ),
+        sa.ForeignKeyConstraint(
+            ("evidence_history_id", "revision_id"),
+            ("gate_history.history_id", "gate_history.draft_revision_id"),
+            name="fk_draft_revision_gate_results_evidence_history_revision",
+            ondelete="RESTRICT",
+        ),
+        sa.CheckConstraint("nop_exceptions >= 0", name="nop_exceptions_non_negative"),
+        sa.CheckConstraint(
+            "oracle_exceptions >= 0", name="oracle_exceptions_non_negative"
+        ),
+        sa.CheckConstraint(
+            "gate_error IS NOT NULL OR gate_error_detail IS NULL",
+            name="gate_error_detail_requires_code",
+        ),
+    )
+
+    revision_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    nop_reward: Mapped[float | None] = mapped_column(sa.Float)
+    oracle_reward: Mapped[float | None] = mapped_column(sa.Float)
+    canary_present: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.false()
+    )
+    schema_valid: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.false()
+    )
+    quality_check_passed: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.false()
+    )
+    quality_check_notes: Mapped[str | None] = mapped_column(sa.Text)
+    nop_exceptions: Mapped[int | None] = mapped_column(sa.Integer)
+    oracle_exceptions: Mapped[int | None] = mapped_column(sa.Integer)
+    gate_error: Mapped[GateError | None] = mapped_column(
+        pg_enum(GateError, "gate_error")
+    )
+    gate_error_detail: Mapped[str | None] = mapped_column(sa.Text)
+    checked_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    evidence_history_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    passed: Mapped[bool] = mapped_column(
+        sa.Boolean,
+        sa.Computed(
+            "gate_error IS NULL "
+            "AND COALESCE(nop_exceptions, 0) = 0 "
+            "AND COALESCE(oracle_exceptions, 0) = 0 "
+            "AND COALESCE(nop_reward = 0.0, false) "
+            "AND COALESCE(oracle_reward = 1.0, false) "
+            "AND canary_present AND schema_valid AND quality_check_passed",
+            persisted=True,
+        ),
+        nullable=False,
+    )
+
+    @property
+    def outcome(self) -> GateOutcome:
+        return gate_outcome(
+            checked_at=self.checked_at,
+            nop_reward=self.nop_reward,
+            oracle_reward=self.oracle_reward,
+            nop_exceptions=self.nop_exceptions,
+            oracle_exceptions=self.oracle_exceptions,
+            gate_error=self.gate_error,
+            canary_present=self.canary_present,
+            schema_valid=self.schema_valid,
+            quality_check_passed=self.quality_check_passed,
+        )

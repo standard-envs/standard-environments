@@ -257,6 +257,7 @@ async def ingest_job_result(
     credential_id: UUID | None = None,
     scrub: Callable[[str], str] = shape_scrub,
     output_dir: Path | str | None = None,
+    resolve_task_by_digest: bool = True,
 ) -> IngestSummary:
     """Write a Harbor `JobResult` into the category A tables.
 
@@ -265,6 +266,10 @@ async def ingest_job_result(
     `result.json` found on disk can be traced back here, but it is not the key:
     our row exists from the moment a job is queued, before Harbor has produced
     anything at all.
+
+    ``resolve_task_by_digest`` defaults to the historical ingest behavior.
+    Draft-gate callers disable it because identical Harbor bytes do not make an
+    unminted draft revision the same subject as an immutable ``Task`` row.
     """
     stats: dict[str, Any] = result.get("stats") or {}
     # Prefer whatever the document carries (a programmatic JobResult does hold
@@ -327,6 +332,7 @@ async def ingest_job_result(
                     credential_id=credential_id,
                     credential_source=effective_source,
                     scrub=scrub,
+                    resolve_task_by_digest=resolve_task_by_digest,
                 )
         except (TypeError, ValueError, OverflowError) as exc:
             # Structural refusal is a property of this one untrusted document,
@@ -366,11 +372,14 @@ async def ingest_trial_result(
     credential_id: UUID | None = None,
     credential_source: CredentialSource | None = None,
     scrub: Callable[[str], str] = shape_scrub,
+    resolve_task_by_digest: bool = True,
 ) -> tuple[int, bool]:
     """Write one `TrialResult`. Returns (rewards written, cost recorded).
 
     *credential_source* is the durable launch snapshot of whose credential
     paid for the model spend (SPEC 5.3c, D14). Missing provenance is unknown.
+    ``resolve_task_by_digest=False`` retains the lock digest while deliberately
+    leaving ``Trial.task_id`` unset for a non-Task execution subject.
     """
     effective_source = _credential_source(credential_source)
     raw_trial_id = trial_result.get("id")
@@ -429,7 +438,7 @@ async def ingest_trial_result(
         task_checksum = None
 
     task_id = None
-    if task_digest:
+    if task_digest and resolve_task_by_digest:
         task_id = await session.scalar(
             sa.text("SELECT task_id FROM tasks WHERE digest = :digest").bindparams(
                 digest=task_digest

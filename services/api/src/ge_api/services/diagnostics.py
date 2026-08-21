@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
@@ -369,11 +370,11 @@ async def _discrimination(session: AsyncSession, digest: str):
     return MeasuredDiscrimination(runs=output)
 
 
-async def _gate_history(session: AsyncSession, digest: str):
+async def _gate_history(session: AsyncSession, task_id: UUID, digest: str):
     entries = list(
         await session.scalars(
             sa.select(GateHistory)
-            .where(GateHistory.digest == digest)
+            .where(GateHistory.task_id == task_id, GateHistory.digest == digest)
             .order_by(GateHistory.checked_at, GateHistory.history_id)
         )
     )
@@ -435,7 +436,7 @@ async def read_diagnostics(session: AsyncSession, task: Task) -> TaskDiagnostics
         failure_attribution=await _failure_attribution(session, task.digest),
         calibration=await _calibration(session, task.task_id, task.digest),
         discrimination=await _discrimination(session, task.digest),
-        gate_history=await _gate_history(session, task.digest),
+        gate_history=await _gate_history(session, task.task_id, task.digest),
     )
 
 

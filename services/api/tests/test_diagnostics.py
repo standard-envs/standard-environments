@@ -19,6 +19,7 @@ from ge_api.db.tables import (
     DiscriminationEvidence,
     DiscriminationResult,
     DiscriminationRun,
+    DraftRevision,
     FailureAttribution,
     FailureAttributionRun,
     GateHistory,
@@ -33,6 +34,7 @@ from ge_api.db.tables import (
     JobSubmission,
     Model,
     Task,
+    TaskDraft,
     Trial,
     ValidityGateRun,
 )
@@ -297,6 +299,59 @@ async def test_gate_history_exposes_only_categorical_diagnostics(
     assert entry_properties["schema_diagnostics"]["items"] == {
         "$ref": "#/components/schemas/GateSchemaDiagnostic"
     }
+
+
+async def test_task_diagnostics_exclude_draft_history_with_the_same_digest(
+    session, users, client
+) -> None:
+    """A shared Harbor digest does not make two gate subjects interchangeable."""
+    digest = "sha256:" + "92" * 32
+    task = await _task(session, name="immutable-subject", digest=digest)
+    draft_id, revision_id = uuid4(), uuid4()
+    session.add_all(
+        [
+            TaskDraft(
+                draft_id=draft_id,
+                contributor_id="dev-contributor",
+                org="acme",
+                name="draft-subject",
+                base_task_id=None,
+                current_revision_id=revision_id,
+            ),
+            DraftRevision(
+                revision_id=revision_id,
+                draft_id=draft_id,
+                parent_revision_id=None,
+                sequence=1,
+                manifest_digest="sha256:" + "93" * 32,
+                harbor_digest=digest,
+                created_by="dev-contributor",
+            ),
+        ]
+    )
+    await session.flush()
+    session.add(
+        GateHistory(
+            digest=digest,
+            task_id=None,
+            draft_revision_id=revision_id,
+            checked_at=datetime.now(UTC),
+            outcome=GateOutcome.NOP_POSITIVE,
+            canary_present=True,
+            schema_valid=True,
+            quality_check_passed=True,
+            n_rungs=1,
+        )
+    )
+    await session.flush()
+
+    response = await client.get(
+        f"/tasks/{task.task_id}/diagnostics",
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 200
+    assert response.json()["gate_history"] == {"status": "not_measured"}
 
 
 async def test_diagnostics_join_by_digest_not_name(session, users, client) -> None:

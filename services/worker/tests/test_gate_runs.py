@@ -48,6 +48,7 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 from harbor_fixtures import gate_job_result, job_result, rung_job_result, rung_trial
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables import (
@@ -1492,15 +1493,13 @@ async def test_a_regated_task_keeps_one_row_across_two_ladders(
 async def test_a_result_is_refused_when_the_digest_moved(
     session, gated_task, bundle_storage, worker_settings, tmp_path
 ) -> None:
-    """A gate run aimed at bytes the task no longer has must not be written.
+    """A gate run cannot be rebound to bytes outside its exact task subject.
 
     It cannot happen through `ingest_bundle` -- an edit writes a new row with a
     new id -- and it is refused anyway, because the failure mode is a review
     queue that trusts a gate run against different content, and a confidently
     wrong answer is worse than none.
     """
-    from ge_api.services.gate import record_gate_result
-
     service = make_service(session, ladder(), worker_settings, storage=bundle_storage)
     job = await enqueue_gate_run(
         session,
@@ -1512,10 +1511,9 @@ async def test_a_result_is_refused_when_the_digest_moved(
     )
     run = await session.get(ValidityGateRun, job.job_id)
     run.digest = "sha256:" + "9" * 64
-    await session.flush()
-
-    with pytest.raises(GateRunRefused):
-        await record_gate_result(session, job.job_id, run_status=RunStatus.SUCCEEDED)
+    with pytest.raises(IntegrityError):
+        await session.flush()
+    await session.rollback()
 
 
 async def test_recording_a_non_gate_job_is_a_no_op(
