@@ -16,7 +16,7 @@ import pytest
 import sqlalchemy as sa
 
 from ge_api.db.tables import Task, ValidityGateResult
-from ge_api.services.bundles import ingest_bundle
+from ge_api.services.bundles import TaskIdentityInAuthoring, ingest_bundle
 from ge_api.services.forks import ForkRefused, fork_task, rewrite_task_name
 from ge_api.testing import write_bundle
 from ge_core.models.task import TaskProvenance, TaskVisibility
@@ -435,6 +435,45 @@ async def test_a_fork_never_supersedes_a_task_that_already_holds_the_name(
             bundle_root=tmp_path / "bundles",
             name=incumbent.name,
             org=incumbent.org,
+        )
+
+    await session.refresh(incumbent)
+    assert incumbent.superseded_by_task_id is None
+
+
+async def test_locked_fork_ingest_rechecks_an_identity_won_after_preflight(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """The ingest lock, not a stale fork preflight, arbitrates the identity."""
+    parent = (
+        await ingest_bundle(
+            session,
+            bundle_storage,
+            CONTRIBUTOR,
+            write_bundle(tmp_path / "parent"),
+            layered=True,
+        )
+    ).task
+    incumbent = (
+        await ingest_bundle(
+            session,
+            bundle_storage,
+            CONTRIBUTOR,
+            write_bundle(tmp_path / "winner", name="winner/claimed"),
+            layered=True,
+        )
+    ).task
+    fork_bytes = write_bundle(tmp_path / "late-fork", name="winner/claimed")
+
+    with pytest.raises(TaskIdentityInAuthoring):
+        await ingest_bundle(
+            session,
+            bundle_storage,
+            CONTRIBUTOR,
+            fork_bytes,
+            layered=True,
+            forked_from_digest=parent.digest,
+            provenance=parent.provenance,
         )
 
     await session.refresh(incumbent)

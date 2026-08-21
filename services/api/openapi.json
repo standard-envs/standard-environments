@@ -146,6 +146,17 @@
             "title": "Draft Id",
             "type": "string"
           },
+          "forked_from_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Forked From Digest"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -209,6 +220,17 @@
             "format": "uuid",
             "title": "Draft Id",
             "type": "string"
+          },
+          "forked_from_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Forked From Digest"
           },
           "name": {
             "title": "Name",
@@ -2109,6 +2131,109 @@
           "attributions"
         ],
         "title": "FailureAttributionRunRead",
+        "type": "object"
+      },
+      "ForkAuthoringDraftCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "org": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Org"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "ForkAuthoringDraftCreate",
+        "type": "object"
+      },
+      "ForkDraftLineageRead": {
+        "properties": {
+          "contributor_id": {
+            "title": "Contributor Id",
+            "type": "string"
+          },
+          "current_revision_id": {
+            "format": "uuid",
+            "title": "Current Revision Id",
+            "type": "string"
+          },
+          "draft_id": {
+            "format": "uuid",
+            "title": "Draft Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "org": {
+            "title": "Org",
+            "type": "string"
+          }
+        },
+        "required": [
+          "draft_id",
+          "contributor_id",
+          "org",
+          "name",
+          "current_revision_id"
+        ],
+        "title": "ForkDraftLineageRead",
+        "type": "object"
+      },
+      "ForkTaskLineageRead": {
+        "properties": {
+          "contributor_id": {
+            "title": "Contributor Id",
+            "type": "string"
+          },
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "org": {
+            "title": "Org",
+            "type": "string"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "task_id",
+          "contributor_id",
+          "org",
+          "name",
+          "version",
+          "digest"
+        ],
+        "title": "ForkTaskLineageRead",
         "type": "object"
       },
       "GateCredentialPolicy": {
@@ -4429,6 +4554,41 @@
           "gate_history"
         ],
         "title": "TaskDiagnosticsRead",
+        "type": "object"
+      },
+      "TaskForkLineageRead": {
+        "properties": {
+          "drafts": {
+            "items": {
+              "$ref": "#/components/schemas/ForkDraftLineageRead"
+            },
+            "title": "Drafts",
+            "type": "array"
+          },
+          "parent_digest": {
+            "title": "Parent Digest",
+            "type": "string"
+          },
+          "parent_task_id": {
+            "format": "uuid",
+            "title": "Parent Task Id",
+            "type": "string"
+          },
+          "tasks": {
+            "items": {
+              "$ref": "#/components/schemas/ForkTaskLineageRead"
+            },
+            "title": "Tasks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "parent_task_id",
+          "parent_digest",
+          "drafts",
+          "tasks"
+        ],
+        "title": "TaskForkLineageRead",
         "type": "object"
       },
       "TaskProvenance": {
@@ -9221,6 +9381,238 @@
           }
         },
         "summary": "Create or resume an authoring draft",
+        "tags": [
+          "authoring"
+        ]
+      }
+    },
+    "/tasks/{task_id}/fork": {
+      "post": {
+        "operationId": "forkAuthoringDraft",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForkAuthoringDraftCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringDraftDetailRead"
+                }
+              }
+            },
+            "description": "Exact idempotent fork draft resumed"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringDraftDetailRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthenticationErrorRead"
+                }
+              }
+            },
+            "description": "Authentication required",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthenticationErrorRead"
+                }
+              }
+            },
+            "description": "Contributor required"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Resource not visible"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Authoring conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Invalid authoring input"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Layered authoring storage unavailable"
+          }
+        },
+        "summary": "Fork one visible immutable task into a private authoring draft",
+        "tags": [
+          "authoring"
+        ]
+      }
+    },
+    "/tasks/{task_id}/forks": {
+      "get": {
+        "operationId": "readTaskForks",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskForkLineageRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthenticationErrorRead"
+                }
+              }
+            },
+            "description": "Authentication required",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Resource not visible"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Invalid authoring input"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Layered authoring storage unavailable"
+          }
+        },
+        "summary": "List exact fork descendants for the immutable task owner",
         "tags": [
           "authoring"
         ]

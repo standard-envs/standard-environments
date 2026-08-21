@@ -15,6 +15,7 @@ DRAFT_REVISION_APPEND_ONLY_TRIGGER = "trg_draft_revisions_append_only"
 class TaskDraft(Base):
     __tablename__ = "task_drafts"
     __table_args__ = (
+        digest_check("forked_from_digest"),
         sa.UniqueConstraint("base_task_id"),
         sa.UniqueConstraint("draft_id", "current_revision_id"),
         sa.ForeignKeyConstraint(
@@ -35,6 +36,15 @@ class TaskDraft(Base):
             unique=True,
             postgresql_where=sa.text("base_task_id IS NULL"),
         ),
+        sa.Index(
+            "ix_task_drafts_forked_from_digest",
+            "forked_from_digest",
+            postgresql_where=sa.text("forked_from_digest IS NOT NULL"),
+        ),
+        sa.CheckConstraint(
+            "base_task_id IS NULL OR forked_from_digest IS NULL",
+            name="successor_or_fork",
+        ),
     )
 
     draft_id: Mapped[UUID] = mapped_column(
@@ -49,6 +59,14 @@ class TaskDraft(Base):
     name: Mapped[str] = mapped_column(sa.Text, nullable=False)
     base_task_id: Mapped[UUID | None] = mapped_column(
         sa.Uuid, sa.ForeignKey("tasks.task_id", ondelete="RESTRICT")
+    )
+    forked_from_digest: Mapped[str | None] = mapped_column(
+        sa.Text,
+        sa.ForeignKey(
+            "tasks.digest",
+            name="fk_task_drafts_forked_from_digest_tasks",
+            ondelete="RESTRICT",
+        ),
     )
     current_revision_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
     created_at: Mapped[datetime] = created_at()

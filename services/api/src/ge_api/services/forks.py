@@ -42,7 +42,11 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import Task
-from ge_api.services.bundles import IngestResult, ingest_bundle
+from ge_api.services.bundles import (
+    IngestResult,
+    TaskIdentityInAuthoring,
+    ingest_bundle,
+)
 from ge_api.services.gate import materialise_bundle
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
@@ -145,6 +149,25 @@ def rewrite_task_name(task_toml: Path, qualified_name: str) -> None:
         )
 
 
+def fork_identity(
+    parent: Task, *, name: str, org: str | None = None
+) -> tuple[str, str]:
+    """Return a safe, distinct ``(org, name)`` for a fork of ``parent``."""
+    resolved_org = org or parent.org
+    for label, value in (("org", resolved_org), ("name", name)):
+        if not _IDENTIFIER.match(value):
+            raise ForkRefused(
+                f"fork {label} {value!r} is not a valid identifier: letters, "
+                "digits, dot, dash and underscore, starting with a letter or digit"
+            )
+    qualified = f"{resolved_org}/{name}"
+    if qualified == parent.qualified_name:
+        raise ForkRefused(
+            f"fork would reuse the parent's name {qualified}; a fork needs its own"
+        )
+    return resolved_org, name
+
+
 async def fork_task(
     session: AsyncSession,
     storage: ObjectStorage,
@@ -173,19 +196,8 @@ async def fork_task(
     # is not half a check, it is none: `org` is joined with a slash and
     # `parse_bundle` splits on the *first* one, so a slash in `org` re-splits
     # the identity and the fork lands under an org and a name nobody asked for.
-    resolved_org = org or parent.org
-    for label, value in (("org", resolved_org), ("name", name)):
-        if not _IDENTIFIER.match(value):
-            raise ForkRefused(
-                f"fork {label} {value!r} is not a valid identifier: letters, "
-                "digits, dot, dash and underscore, starting with a letter or digit"
-            )
-
+    resolved_org, name = fork_identity(parent, name=name, org=org)
     qualified = f"{resolved_org}/{name}"
-    if qualified == parent.qualified_name:
-        raise ForkRefused(
-            f"fork would reuse the parent's name {qualified}; a fork needs its own"
-        )
 
     # **A fork never lands as version N+1 of somebody else's task.** Without
     # this, `ingest_bundle` derives the next version under (org, name) and
@@ -210,15 +222,18 @@ async def fork_task(
         work = Path(tmp) / "bundle"
         shutil.copytree(source, work, symlinks=True)
         rewrite_task_name(work / "task.toml", qualified)
-        result = await ingest_bundle(
-            session,
-            storage,
-            principal,
-            work,
-            layered=layered,
-            forked_from_digest=parent.digest,
-            provenance=parent.provenance,
-        )
+        try:
+            result = await ingest_bundle(
+                session,
+                storage,
+                principal,
+                work,
+                layered=layered,
+                forked_from_digest=parent.digest,
+                provenance=parent.provenance,
+            )
+        except TaskIdentityInAuthoring as exc:
+            raise ForkRefused(f"{qualified} is unavailable; pick another name") from exc
 
     # **A fork that resolved to an existing row is not a fork.**
     # `ingest_bundle` returns early on a digest it already holds, before the
