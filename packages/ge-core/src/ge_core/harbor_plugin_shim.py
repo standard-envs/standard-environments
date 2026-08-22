@@ -15,7 +15,9 @@ _RETRY_EXCLUSION = "EvidenceIsolationUnavailable"
 _REPLACEMENT_PREFIX = "verifier-replacement-"
 _QUARANTINE_PREFIX = "verifier-quarantine-"
 _STATUS_PREFIX = "isolation-status-"
+_CANCELLATION_PREFIX = "cancellation-status-"
 _STATUS_SUFFIX = ".json"
+_CANCELLATION_PAYLOAD = b'{"authority":"absent","reason":"trial_cancelled"}\n'
 _STATUS_PAYLOADS = {
     "verifier_isolation_unproven": (
         b'{"authority":"invalid","reason":"verifier_isolation_unproven"}\n'
@@ -128,6 +130,14 @@ class _RotationCore:
                 self._state_descriptor, status_name, _STATUS_PAYLOADS[reason]
             )
 
+    def _record_cancellation(self, event) -> None:
+        with contextlib.suppress(OSError):
+            self._ops.write_status(
+                self._state_descriptor,
+                _cancellation_state_name(event),
+                _CANCELLATION_PAYLOAD,
+            )
+
 
 def _required_open_flag(name: str, unavailable: str) -> int:
     value = getattr(os, name, None)
@@ -178,6 +188,7 @@ class PlatformEvidencePlugin(BaseJobPlugin):
         else:
             exclusions.add(_RETRY_EXCLUSION)
         job.on_verification_started(self._on_verification_started)
+        job.on_trial_cancelled(self._on_trial_cancelled)
         self._attached = True
 
     async def _on_verification_started(self, event) -> None:
@@ -189,6 +200,14 @@ class PlatformEvidencePlugin(BaseJobPlugin):
             self._rotation._record_invalid(status_name, "verifier_isolation_unproven")
             return
         self._rotation.rotate(event)
+
+    async def _on_trial_cancelled(self, event) -> None:
+        try:
+            _validate_directory(self._descriptor, expected=self._identity)
+            _validate_path(self._path, self._identity)
+        except Exception:
+            return
+        self._rotation._record_cancellation(event)
 
     async def on_job_end(self, job_result) -> None:
         del job_result
@@ -204,6 +223,10 @@ def _trial_state_names(event) -> tuple[str, str, str]:
         f"{_QUARANTINE_PREFIX}{trial_id}",
         f"{_STATUS_PREFIX}{trial_id}{_STATUS_SUFFIX}",
     )
+
+
+def _cancellation_state_name(event) -> str:
+    return f"{_CANCELLATION_PREFIX}{event.trial_id}{_STATUS_SUFFIX}"
 
 
 def _is_supported(event) -> bool:

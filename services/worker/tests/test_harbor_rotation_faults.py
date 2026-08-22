@@ -38,6 +38,7 @@ class _HookJob:
 
     add_hook = Job.add_hook
     on_verification_started = Job.on_verification_started
+    on_trial_cancelled = Job.on_trial_cancelled
 
     def __init__(self) -> None:
         retry = RetryConfig(max_retries=1)
