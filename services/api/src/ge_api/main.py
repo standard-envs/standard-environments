@@ -22,7 +22,7 @@ from fastapi import FastAPI, Request, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 from fastapi.routing import APIRoute
 from starlette.responses import Response
 
@@ -198,15 +198,13 @@ async def _authoring_error_response(request: Request, exc: Exception) -> JSONRes
     return JSONResponse(status_code=status_code, content=jsonable_encoder(payload))
 
 
-async def _private_cache_boundary(
-    request: Request,
-    call_next: Callable[[Request], Awaitable[Response]],
-) -> Response:
+def _apply_private_cache_boundary(request: Request, response: Response) -> Response:
     """Keep every principal-scoped response out of shared caches."""
-    response = await call_next(request)
     path = request.url.path
     existing_private_read = request.method == "GET" and (
         path == "/agents"
+        or path == "/tasks"
+        or path.startswith("/tasks/")
         or path.startswith("/jobs/")
         or (path.startswith("/trials/") and path.endswith("/stream"))
     )
@@ -224,6 +222,23 @@ async def _private_cache_boundary(
         vary.add("X-Dev-User")
         response.headers["Vary"] = ", ".join(sorted(vary, key=str.casefold))
     return response
+
+
+async def _private_cache_boundary(
+    request: Request,
+    call_next: Callable[[Request], Awaitable[Response]],
+) -> Response:
+    response = await call_next(request)
+    return _apply_private_cache_boundary(request, response)
+
+
+async def _unhandled_error_response(request: Request, exc: Exception) -> Response:
+    """Preserve the private boundary on Starlette's outer 500 response."""
+    del exc
+    response = PlainTextResponse(
+        "Internal Server Error", status_code=status.HTTP_500_INTERNAL_SERVER_ERROR
+    )
+    return _apply_private_cache_boundary(request, response)
 
 
 def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
@@ -252,6 +267,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
 
     # Registered before the routers so nothing can 422 with an echoed body.
     app.add_exception_handler(RequestValidationError, _validation_error_without_echo)
+    app.add_exception_handler(Exception, _unhandled_error_response)
     for error_type in (
         AuthoringNotFound,
         AuthoringConflict,

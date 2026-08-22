@@ -28,6 +28,56 @@ function corsHeaders(request: { headers(): Record<string, string> }) {
 }
 
 async function routeAuthoringWorkspace(target: BrowserContext | Page) {
+  await target.route(/http:\/\/localhost:8000\/tasks\?.*/, async (route) => {
+    const request = route.request();
+    const headers = corsHeaders(request);
+    if (request.method() === "OPTIONS") {
+      await route.fulfill({ status: 204, headers });
+      return;
+    }
+    const taskIds = [
+      TASK_ID,
+      "11b47f89-39c4-43bc-86d8-f65877709f65",
+      "38bad4c6-daf3-456b-8ff3-c8495b578207",
+      "c4685490-9b42-44c1-8ed5-2a29dfcc5809",
+      "d3ec77ba-c7f7-4fc1-a04d-1940b5800605",
+    ];
+    await route.fulfill({
+      status: 200,
+      headers,
+      body: JSON.stringify({
+        items: taskIds.map((taskId, index) => ({
+          task_id: taskId,
+          org: index === 0 ? "bookkeeping" : "fixtures",
+          name: index === 0 ? TASK : `fixture-${index}`,
+          version: index + 1,
+          digest: `sha256:${String(index + 1).repeat(64)}`,
+          archive_digest: `sha256:${(index + 6).toString(16).repeat(64)}`,
+          state: index === 0 ? "draft" : "accepted",
+          provenance: "benchmark_reference",
+          visibility: "benchmark",
+          contributor_id: "dev-contributor",
+          forked_from_digest: null,
+          title:
+            index === 0 ? "Q3 ledger reconciliation" : `Fixture task ${index}`,
+          summary: null,
+          domain: index === 0 ? "accounting" : "testing",
+          difficulty: null,
+          tags: [],
+          profile_version: "0.21.0",
+          task_format_version: "0.21.0",
+          has_structured_prompt: false,
+          has_golden_trajectory: false,
+          app_slugs: [],
+          created_at: "2026-08-19T09:00:00Z",
+          superseded_by_task_id: null,
+        })),
+        total: 5,
+        limit: 50,
+        offset: 0,
+      }),
+    });
+  });
   await target.route("http://localhost:8000/tasks/**", async (route) => {
     const request = route.request();
     const headers = corsHeaders(request);

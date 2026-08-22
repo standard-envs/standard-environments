@@ -1,6 +1,14 @@
 import { z } from "zod";
 
-import type { CriteriaSet, GateCheck, JsonValue, Task } from "@/contracts";
+import type {
+  AppRef,
+  AuthoringDocument,
+  CriteriaSet,
+  GateCheck,
+  JsonValue,
+  Task,
+  TaskState,
+} from "@/contracts";
 
 const API_BASE_URL = (
   process.env.NEXT_PUBLIC_GE_API_URL ?? "http://localhost:8000"
@@ -73,6 +81,14 @@ const draftWireSchema = z.object({
   current: revisionWireSchema,
 });
 
+const draftDetailWireSchema = draftWireSchema.extend({
+  forked_from_digest: digest.nullable().optional(),
+  contributor_id: z.string().min(1),
+  updated_at: z.string().datetime({ offset: true }),
+  state: reviewState,
+  submission_id: uuid.nullable().optional(),
+});
+
 const draftGateWireSchema = revisionWireSchema.extend({
   draft_id: uuid,
   validity_gate: gateWireSchema.extend({ revision_id: uuid }).nullable().default(null),
@@ -128,12 +144,126 @@ const criteriaWireSchema = z.object({
     }),
   ),
 });
+const taskCriteriaWireSchema = criteriaWireSchema.omit({ revision_id: true });
+
+const draftWorkspaceWireSchema = z.object({
+  draft: draftDetailWireSchema,
+  parent_task_id: uuid.nullable(),
+  revision_id: uuid,
+  sequence: z.number().int().positive(),
+  manifest_digest: digest,
+  harbor_digest: digest,
+  forked_from_digest: digest.nullable(),
+  instruction: z.string(),
+  task_toml: z.string(),
+  app_slugs: z.array(z.string().min(1)),
+  criteria: taskCriteriaWireSchema,
+  estimated_usd: z.number().nonnegative(),
+  validity_gate: gateWireSchema.nullable().default(null),
+});
 
 export interface AuthoringWorkspace {
   readonly draftId: string;
   readonly revisionId: string;
   readonly task: Task;
   readonly criteria: CriteriaSet;
+}
+
+export interface DraftAuthoringWorkspace {
+  readonly kind: "draft";
+  readonly draftId: string;
+  readonly revisionId: string;
+  readonly sequence: number;
+  readonly org: string;
+  readonly name: string;
+  readonly state: TaskState;
+  readonly contributorId: string;
+  readonly updatedAt: string;
+  readonly digest: string;
+  readonly document: AuthoringDocument;
+  readonly apps: readonly AppRef[];
+  readonly criteria: CriteriaSet;
+  readonly gate: readonly GateCheck[];
+}
+
+export async function loadDraftAuthoringWorkspace(
+  draftId: string,
+  principalId: string,
+  signal: AbortSignal,
+): Promise<DraftAuthoringWorkspace> {
+  const wire = draftWorkspaceWireSchema.parse(
+    await authoringJson(`/drafts/${draftId}/workspace`, principalId, { signal }),
+  );
+  if (
+    wire.draft.draft_id !== draftId ||
+    wire.draft.current.revision_id !== wire.revision_id ||
+    wire.draft.current.sequence !== wire.sequence ||
+    wire.draft.current.manifest_digest !== wire.manifest_digest ||
+    wire.draft.current.harbor_digest !== wire.harbor_digest
+  ) {
+    throw new Error("Draft workspace response is not one coherent revision");
+  }
+  return {
+    kind: "draft",
+    draftId: wire.draft.draft_id,
+    revisionId: wire.revision_id,
+    sequence: wire.sequence,
+    org: wire.draft.org,
+    name: wire.draft.name,
+    state: wire.draft.state,
+    contributorId: wire.draft.contributor_id,
+    updatedAt: wire.draft.updated_at,
+    digest: wire.harbor_digest,
+    document: { instruction: wire.instruction },
+    apps: wire.app_slugs.map((slug) => ({ id: slug, name: slug })),
+    criteria: mapCriteria({ ...wire.criteria, revision_id: wire.revision_id }),
+    gate: gateChecks(wire.validity_gate),
+  };
+}
+
+export async function writeDraftInstruction(
+  workspace: DraftAuthoringWorkspace,
+  instruction: string,
+  principalId: string,
+  signal: AbortSignal,
+): Promise<DraftAuthoringWorkspace> {
+  const draft = draftWireSchema.parse(
+    await authoringJson(
+      `/drafts/${workspace.draftId}/files/instruction.md`,
+      principalId,
+      {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          expected_revision_id: workspace.revisionId,
+          content: instruction,
+        }),
+        signal,
+      },
+    ),
+  );
+  if (draft.draft_id !== workspace.draftId) {
+    throw new Error("Draft instruction write returned a different draft");
+  }
+  const updated = await loadDraftAuthoringWorkspace(
+    workspace.draftId,
+    principalId,
+    signal,
+  );
+  if (
+    updated.revisionId !== draft.current.revision_id ||
+    updated.document.instruction !== instruction
+  ) {
+    throw new Error("Draft instruction write did not return one coherent revision");
+  }
+  return updated;
+}
+
+export interface ForkDraftResult {
+  readonly draftId: string;
+  readonly revisionId: string;
+  readonly org: string;
+  readonly name: string;
 }
 
 async function authoringJson(path: string, devUserId: string, init?: RequestInit) {
@@ -146,8 +276,35 @@ async function authoringJson(path: string, devUserId: string, init?: RequestInit
     },
   });
   const payload: unknown = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(authoringError(payload, response.status));
+  if (!response.ok) {
+    const code =
+      payload && typeof payload === "object" && "code" in payload
+        ? payload.code
+        : undefined;
+    const currentRevision =
+      payload && typeof payload === "object" && "current_revision_id" in payload
+        ? uuid.safeParse(payload.current_revision_id)
+        : undefined;
+    throw new AuthoringRequestError(
+      authoringError(payload, response.status),
+      response.status,
+      typeof code === "string" ? code : undefined,
+      currentRevision?.success ? currentRevision.data : undefined,
+    );
+  }
   return payload;
+}
+
+export class AuthoringRequestError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code?: string,
+    readonly currentRevisionId?: string,
+  ) {
+    super(message);
+    this.name = "AuthoringRequestError";
+  }
 }
 
 function authoringError(payload: unknown, status: number): string {
@@ -156,6 +313,28 @@ function authoringError(payload: unknown, status: number): string {
     if (typeof detail === "string") return detail;
   }
   return `Authoring request failed with HTTP ${status}`;
+}
+
+export async function createOrResumeForkDraft(
+  taskId: string,
+  name: string,
+  devUserId: string,
+  signal?: AbortSignal,
+): Promise<ForkDraftResult> {
+  const wire = draftDetailWireSchema.parse(
+    await authoringJson(`/tasks/${taskId}/fork`, devUserId, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+      signal,
+    }),
+  );
+  return {
+    draftId: wire.draft_id,
+    revisionId: wire.current.revision_id,
+    org: wire.org,
+    name: wire.name,
+  };
 }
 
 function gateStatus(

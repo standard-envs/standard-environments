@@ -1,11 +1,17 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { AuthoringWorkspace } from "./authoring-client";
+import type {
+  AuthoringWorkspace,
+  DraftAuthoringWorkspace,
+} from "./authoring-client";
 import {
+  AuthoringRequestError,
+  loadDraftAuthoringWorkspace,
   loadAuthoringWorkspace,
   removeAuthoringCriterion,
   updateAuthoringCriterion,
   writeAuthoringInstruction,
+  writeDraftInstruction,
 } from "./authoring-client";
 
 const TASK_ID = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
@@ -28,6 +34,47 @@ function emptyGateResponse(revisionId: string): Response {
     harbor_digest: `sha256:${"f".repeat(64)}`,
     validity_gate: null,
   });
+}
+
+function draftWorkspaceWire(overrides: Record<string, unknown> = {}) {
+  return {
+    draft: {
+      draft_id: DRAFT_ID,
+      base_task_id: TASK_ID,
+      forked_from_digest: `sha256:${"a".repeat(64)}`,
+      org: "acme",
+      name: "private-fork",
+      current: {
+        revision_id: REVISION_ID,
+        sequence: 2,
+        manifest_digest: `sha256:${"b".repeat(64)}`,
+        harbor_digest: `sha256:${"c".repeat(64)}`,
+      },
+      contributor_id: "dev-contributor",
+      updated_at: "2026-08-22T12:00:00Z",
+      state: "draft",
+      submission_id: null,
+      secret_token: "nested-secret",
+    },
+    parent_task_id: TASK_ID,
+    revision_id: REVISION_ID,
+    sequence: 2,
+    manifest_digest: `sha256:${"b".repeat(64)}`,
+    harbor_digest: `sha256:${"c".repeat(64)}`,
+    forked_from_digest: `sha256:${"a".repeat(64)}`,
+    instruction: "Exact draft instruction",
+    task_toml: '[task]\nname = "acme/private-fork"\n',
+    app_slugs: ["clock"],
+    criteria: { aggregation: "weighted_mean", criteria: [] },
+    estimated_usd: 1.25,
+    active_job_id: null,
+    active_job_status: null,
+    active_live_trial_ids: [],
+    validity_gate: null,
+    secret_token: "root-secret",
+    task: { title: "must not become a Task" },
+    ...overrides,
+  };
 }
 
 function loadedWorkspace(): AuthoringWorkspace {
@@ -69,6 +116,95 @@ function loadedWorkspace(): AuthoringWorkspace {
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("shares only the narrow authoring document contract", () => {
+  const loader: (
+    draftId: string,
+    principalId: string,
+    signal: AbortSignal,
+  ) => Promise<DraftAuthoringWorkspace> = loadDraftAuthoringWorkspace;
+
+  expect(loader).toBe(loadDraftAuthoringWorkspace);
+});
+
+it("projects only an exact draft subject without fake task metadata", async () => {
+  const fetch = vi.fn().mockResolvedValue(response(draftWorkspaceWire()));
+  vi.stubGlobal("fetch", fetch);
+  const signal = new AbortController().signal;
+
+  const workspace = await loadDraftAuthoringWorkspace(
+    DRAFT_ID,
+    "dev-contributor",
+    signal,
+  );
+
+  expect(Object.keys(workspace).sort()).toEqual([
+    "apps",
+    "contributorId",
+    "criteria",
+    "digest",
+    "document",
+    "draftId",
+    "gate",
+    "kind",
+    "name",
+    "org",
+    "revisionId",
+    "sequence",
+    "state",
+    "updatedAt",
+  ]);
+  expect(JSON.stringify(workspace)).not.toMatch(/root-secret|nested-secret|title/);
+  expect(workspace.document).toEqual({ instruction: "Exact draft instruction" });
+  expect(fetch).toHaveBeenCalledWith(
+    `http://localhost:8000/drafts/${DRAFT_ID}/workspace`,
+    {
+      method: "GET",
+      headers: { "X-Dev-User": "dev-contributor" },
+      signal,
+    },
+  );
+
+  fetch.mockResolvedValue(response(draftWorkspaceWire({ instruction: 42 })));
+  await expect(
+    loadDraftAuthoringWorkspace(DRAFT_ID, "dev-contributor", signal),
+  ).rejects.toThrow();
+});
+
+it("shows the current revision and reload or retry guidance after a stale draft write", async () => {
+  const fetch = vi.fn().mockResolvedValue(response(draftWorkspaceWire()));
+  vi.stubGlobal("fetch", fetch);
+  const signal = new AbortController().signal;
+  const workspace = await loadDraftAuthoringWorkspace(
+    DRAFT_ID,
+    "dev-contributor",
+    signal,
+  );
+  fetch.mockResolvedValue(
+    new Response(
+      JSON.stringify({
+        code: "revision_conflict",
+        detail: "draft revision is stale",
+        current_revision_id: "f9469e6b-8100-475a-b64f-132576118cc3",
+      }),
+      { status: 409 },
+    ),
+  );
+
+  const error = await writeDraftInstruction(
+    workspace,
+    "Newer local instruction",
+    "dev-contributor",
+    signal,
+  ).catch((caught: unknown) => caught);
+
+  expect(error).toBeInstanceOf(AuthoringRequestError);
+  expect(error).toMatchObject({
+    status: 409,
+    code: "revision_conflict",
+    currentRevisionId: "f9469e6b-8100-475a-b64f-132576118cc3",
+  });
+});
 
 describe("loadAuthoringWorkspace", () => {
   it("opens the current user's draft and maps one exact revision without inventing metadata", async () => {

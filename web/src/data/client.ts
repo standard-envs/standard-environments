@@ -129,6 +129,56 @@ const agentRosterPageWireSchema = z.object({
   offset: z.number().int().nonnegative(),
 });
 
+const digestWireSchema = z.string().regex(/^sha256:[0-9a-f]{64}$/);
+
+const taskReadWireSchema = z.object({
+  task_id: z.string().uuid(),
+  org: z.string().min(1),
+  name: z.string().min(1),
+  version: z.number().int().nonnegative(),
+  digest: digestWireSchema,
+  archive_digest: digestWireSchema.nullable(),
+  state: z.enum([
+    "draft",
+    "validated",
+    "submitted",
+    "in_review",
+    "changes_requested",
+    "accepted",
+    "rejected",
+  ]),
+  provenance: z.enum(["contributed", "benchmark_reference"]),
+  visibility: z.enum([
+    "private",
+    "shared",
+    "collaborative",
+    "rfq_submitted",
+    "benchmark",
+    "listed",
+  ]),
+  contributor_id: z.string().min(1),
+  forked_from_digest: digestWireSchema.nullable(),
+  title: z.string(),
+  summary: z.string().nullable(),
+  domain: z.string().min(1),
+  difficulty: z.string().nullable(),
+  tags: z.array(z.string()),
+  profile_version: z.string().nullable(),
+  task_format_version: z.string().nullable(),
+  has_structured_prompt: z.boolean(),
+  has_golden_trajectory: z.boolean(),
+  app_slugs: z.array(z.string()),
+  created_at: z.string().datetime({ offset: true }),
+  superseded_by_task_id: z.string().uuid().nullable(),
+});
+
+const taskPageWireSchema = z.object({
+  items: z.array(taskReadWireSchema),
+  total: z.number().int().nonnegative(),
+  limit: z.number().int().positive(),
+  offset: z.number().int().nonnegative(),
+});
+
 export function isApiTrialId(value: string): boolean {
   return z.string().uuid().safeParse(value).success;
 }
@@ -184,8 +234,16 @@ async function jobRequest(path: string, init: RequestInit): Promise<PlatformJob>
 }
 
 function jobErrorDetail(payload: unknown, status: number): string {
+  return requestErrorDetail(payload, status, "Job");
+}
+
+function requestErrorDetail(
+  payload: unknown,
+  status: number,
+  subject: "Job" | "Task",
+): string {
   if (!payload || typeof payload !== "object" || !("detail" in payload)) {
-    return `Job request failed with HTTP ${status}`;
+    return `${subject} request failed with HTTP ${status}`;
   }
   const { detail } = payload;
   if (typeof detail === "string") return detail;
@@ -196,7 +254,7 @@ function jobErrorDetail(payload: unknown, status: number): string {
     });
     if (messages.length > 0) return messages.join("; ");
   }
-  return `Job request failed with HTTP ${status}`;
+  return `${subject} request failed with HTTP ${status}`;
 }
 
 /** Launch one task/agent pair through the durable platform job seam. */
@@ -265,8 +323,43 @@ const store = {
   credentials: [...fixtures.credentials] as Credential[],
 };
 
-export async function fetchTaskList(): Promise<readonly TaskSummary[]> {
-  return delay(fixtures.taskList);
+export async function fetchTaskList(
+  devUserId: string,
+  offset = 0,
+  limit = 50,
+  signal?: AbortSignal,
+): Promise<Page<TaskSummary>> {
+  const response = await fetch(
+    `${API_BASE_URL}/tasks?offset=${encodeURIComponent(offset)}&limit=${encodeURIComponent(limit)}`,
+    {
+      method: "GET",
+      headers: { "X-Dev-User": devUserId },
+      signal,
+    },
+  );
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(requestErrorDetail(payload, response.status, "Task"));
+  }
+  const wire = taskPageWireSchema.parse(payload);
+  if (wire.offset !== offset || wire.limit !== limit) {
+    throw new Error("Task page does not match the requested window");
+  }
+  return {
+    ...wire,
+    items: wire.items.map((task) => ({
+      id: task.task_id,
+      org: task.org,
+      name: task.name,
+      title: task.title,
+      domain: task.domain,
+      state: task.state,
+      version: String(task.version),
+      updatedAt: task.created_at,
+      criteriaCount: null,
+      lastScore: null,
+    })),
+  };
 }
 
 export async function fetchTask(taskId: string): Promise<Task> {

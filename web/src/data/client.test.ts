@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { z } from "zod";
 
 import { PRESETS } from "@/lib/identity-store";
+import type { Page, TaskSummary } from "@/contracts";
 
 import * as fixtures from "./fixtures";
 
@@ -123,7 +124,7 @@ const taskSummarySchema = z.object({
   state: taskState,
   version: z.string().min(1),
   updatedAt: iso,
-  criteriaCount: z.number().int().nonnegative(),
+  criteriaCount: z.number().int().nonnegative().nullable(),
   lastScore: z.number().min(0).max(1).nullable(),
 });
 
@@ -232,18 +233,187 @@ afterEach(() => {
 
 describe("fetchTaskList", () => {
   it("returns rows that satisfy the TaskSummary contract", async () => {
-    const list = await client.fetchTaskList();
-    expect(list.length).toBeGreaterThan(0);
-    for (const row of list) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify(taskPageWire()), { status: 200 }),
+      ),
+    );
+    const page = await client.fetchTaskList("dev-contributor", 0, 50);
+    expect(page.items.length).toBeGreaterThan(0);
+    for (const row of page.items) {
       expect(() => taskSummarySchema.parse(row)).not.toThrow();
     }
   });
 
   it("has unique ids, because the list is keyed by them", async () => {
-    const list = await client.fetchTaskList();
-    expect(new Set(list.map((t) => t.id)).size).toBe(list.length);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify(taskPageWire()), { status: 200 }),
+      ),
+    );
+    const page = await client.fetchTaskList("dev-contributor", 0, 50);
+    expect(new Set(page.items.map((task) => task.id)).size).toBe(
+      page.items.length,
+    );
+  });
+
+  it("loads the visible task page over HTTP without fixture fallback", async () => {
+    const taskId = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
+    const payload = taskPageWire({ task_id: taskId });
+    const fetch = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify(payload), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    const signal = new AbortController().signal;
+    const loadPage = client.fetchTaskList as unknown as (
+      devUserId: string,
+      offset: number,
+      limit: number,
+      signal: AbortSignal,
+    ) => Promise<Page<TaskSummary>>;
+
+    const page = await loadPage("dev-contributor", 0, 50, signal);
+
+    expect(page).toEqual({
+      items: [
+        {
+          id: taskId,
+          org: "acme",
+          name: "visible-ledger",
+          title: "Visible ledger",
+          domain: "finance",
+          state: "accepted",
+          version: "1",
+          updatedAt: "2026-08-21T12:00:00Z",
+          criteriaCount: null,
+          lastScore: null,
+        },
+      ],
+      total: 1,
+      limit: 50,
+      offset: 0,
+    });
+    expect(fetch).toHaveBeenCalledWith(
+      "http://localhost:8000/tasks?offset=0&limit=50",
+      {
+        method: "GET",
+        headers: { "X-Dev-User": "dev-contributor" },
+        signal,
+      },
+    );
+  });
+
+  it("refuses malformed or failed source pages without fallback", async () => {
+    const loadPage = client.fetchTaskList as unknown as (
+      devUserId: string,
+      offset: number,
+      limit: number,
+      signal?: AbortSignal,
+    ) => Promise<Page<TaskSummary>>;
+    const cases = [
+      {
+        label: "401",
+        response: new Response(JSON.stringify({ detail: "identity required" }), {
+          status: 401,
+        }),
+      },
+      {
+        label: "503",
+        response: new Response(JSON.stringify({ detail: "tasks unavailable" }), {
+          status: 503,
+        }),
+      },
+      {
+        label: "invalid uuid",
+        response: new Response(
+          JSON.stringify(taskPageWire({ task_id: "not-a-uuid" })),
+          { status: 200 },
+        ),
+      },
+      {
+        label: "invalid digest",
+        response: new Response(
+          JSON.stringify(taskPageWire({ digest: "sha256:not-a-digest" })),
+          { status: 200 },
+        ),
+      },
+      {
+        label: "invalid offset",
+        response: new Response(
+          JSON.stringify({ ...taskPageWire(), offset: 1 }),
+          { status: 200 },
+        ),
+      },
+    ];
+    const outcomes: string[] = [];
+
+    for (const testCase of cases) {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(testCase.response));
+      try {
+        await loadPage("dev-contributor", 0, 50);
+        outcomes.push(`${testCase.label}: resolved fixtures`);
+      } catch {
+        outcomes.push(`${testCase.label}: rejected`);
+      }
+    }
+
+    expect(outcomes).toEqual(cases.map(({ label }) => `${label}: rejected`));
+  });
+
+  it("labels an unstructured task-list failure as a task request", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(new Response("gateway unavailable", { status: 503 })),
+    );
+
+    await expect(client.fetchTaskList("dev-contributor", 0, 50)).rejects.toThrow(
+      "Task request failed with HTTP 503",
+    );
   });
 });
+
+function taskPageWire(
+  taskOverrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    items: [
+      {
+        task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+        org: "acme",
+        name: "visible-ledger",
+        version: 1,
+        digest: `sha256:${"a".repeat(64)}`,
+        archive_digest: `sha256:${"b".repeat(64)}`,
+        state: "accepted",
+        provenance: "benchmark_reference",
+        visibility: "benchmark",
+        contributor_id: "dev-owner",
+        forked_from_digest: null,
+        title: "Visible ledger",
+        summary: null,
+        domain: "finance",
+        difficulty: null,
+        tags: [],
+        profile_version: "1.0",
+        task_format_version: "1.0",
+        has_structured_prompt: false,
+        has_golden_trajectory: false,
+        app_slugs: [],
+        created_at: "2026-08-21T12:00:00Z",
+        superseded_by_task_id: null,
+        ...taskOverrides,
+      },
+    ],
+    total: 1,
+    limit: 50,
+    offset: 0,
+  };
+}
 
 describe("fetchTask", () => {
   it("returns the authored task for the authored id", async () => {
@@ -937,7 +1107,6 @@ describe("the fixture seam", () => {
     const spy = vi.fn();
     vi.stubGlobal("fetch", spy);
 
-    await client.fetchTaskList();
     await client.fetchTask(fixtures.TASK_ID);
     await client.fetchTranscript(fixtures.TRIAL_ID);
     await client.setTaskTitle(fixtures.TASK_ID, "x");
@@ -947,8 +1116,14 @@ describe("the fixture seam", () => {
   });
 
   it("resolves asynchronously so loading states are real", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify(taskPageWire()), { status: 200 }),
+      ),
+    );
     let resolved = false;
-    const promise = client.fetchTaskList().then(() => {
+    const promise = client.fetchTaskList("dev-contributor", 0, 50).then(() => {
       resolved = true;
     });
     expect(resolved).toBe(false);

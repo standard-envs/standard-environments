@@ -152,6 +152,11 @@ export interface AppRef {
   readonly stateful?: boolean;
 }
 
+/** The complete authoring surface shared by immutable tasks and draft revisions. */
+export interface AuthoringDocument {
+  readonly instruction: string;
+}
+
 export interface Task {
   readonly id: string;
   readonly org: string;
@@ -179,7 +184,8 @@ export interface TaskSummary {
   readonly state: TaskState;
   readonly version: string;
   readonly updatedAt: string;
-  readonly criteriaCount: number;
+  /** Absent until the task-list API publishes an authoritative count. */
+  readonly criteriaCount: number | null;
   readonly lastScore: number | null;
 }
 

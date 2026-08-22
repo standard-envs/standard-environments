@@ -8,7 +8,11 @@ import { cn } from "@/lib/utils";
 import type { ModuleProps } from "../types";
 import type { InstructionEditorConfig } from "./manifest";
 
-type Props = ModuleProps<InstructionEditorConfig, "task", "task.setInstruction">;
+type Props = ModuleProps<
+  InstructionEditorConfig,
+  "authoringDocument",
+  "authoringDocument.setInstruction"
+>;
 
 type SaveState = "clean" | "dirty" | "saving" | "error";
 
@@ -21,7 +25,7 @@ export default function InstructionEditor({
   actions,
   capabilities,
 }: Props) {
-  const committed = data.task.instruction;
+  const committed = data.authoringDocument.instruction;
   const [draft, setDraft] = useState(committed);
   const draftRef = useRef(committed);
   const [state, setState] = useState<SaveState>("clean");
@@ -58,7 +62,7 @@ export default function InstructionEditor({
   const save = async (value: string) => {
     setState("saving");
     try {
-      await actions["task.setInstruction"](value);
+      await actions["authoringDocument.setInstruction"](value);
       setState(draftRef.current === value ? "clean" : "dirty");
     } catch {
       setState(draftRef.current === value ? "error" : "dirty");
