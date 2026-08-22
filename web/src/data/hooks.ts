@@ -9,7 +9,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { CredentialDraft, Transcript, TranscriptStep } from "@/contracts";
 import type { AtifStep, AtifTrajectory } from "@/contracts/atif";
@@ -71,6 +71,8 @@ const TERMINAL_JOB_STATUSES: ReadonlySet<api.PlatformJobStatus> = new Set([
   "failed",
   "cancelled",
 ]);
+const ACTIVE_GATE_POLL_INTERVAL_MS = 2_000;
+const STARTED_GATE_POLLING_GRACE_MS = 8_000;
 
 interface ActiveRunState {
   readonly active: api.PlatformJob | null;
@@ -293,14 +295,33 @@ export function useForkComparison(
   devUserId: string,
 ): Workspace {
   const queryClient = useQueryClient();
+  const startedGatePollingGrace = useRef<{
+    readonly draftId: string;
+    readonly devUserId: string;
+    readonly until: number;
+  } | null>(null);
   const draftKey = queryKeys.forkComparisonDraft(draftId, devUserId);
   const draft = useQuery({
     queryKey: draftKey,
     queryFn: ({ signal }) =>
       forkComparisonApi.loadForkDraftSnapshot(draftId, devUserId, signal),
     enabled: Boolean(draftId) && Boolean(devUserId),
-    refetchInterval: (query) =>
-      query.state.data?.gateRun.active ? 2_000 : false,
+    refetchInterval: (query) => {
+      const grace = startedGatePollingGrace.current;
+      const graceUntil =
+        grace?.draftId === draftId && grace.devUserId === devUserId
+          ? grace.until
+          : null;
+      if (query.state.data?.gateRun.active) {
+        if (graceUntil !== null) startedGatePollingGrace.current = null;
+        return ACTIVE_GATE_POLL_INTERVAL_MS;
+      }
+      if (graceUntil !== null && Date.now() < graceUntil) {
+        return ACTIVE_GATE_POLL_INTERVAL_MS;
+      }
+      if (graceUntil !== null) startedGatePollingGrace.current = null;
+      return false;
+    },
   });
   const parentTaskId = draft.data?.parentTaskId ?? "";
   const parentDigest = draft.data?.parentDigest ?? "";
@@ -351,13 +372,19 @@ export function useForkComparison(
     },
     onError: () =>
       queryClient.invalidateQueries({ queryKey: draftKey }),
-    onSuccess: () =>
-      Promise.all([
+    onSuccess: () => {
+      startedGatePollingGrace.current = {
+        draftId,
+        devUserId,
+        until: Date.now() + STARTED_GATE_POLLING_GRACE_MS,
+      };
+      return Promise.all([
         queryClient.invalidateQueries({ queryKey: draftKey }),
         queryClient.invalidateQueries({
           queryKey: queryKeys.draftAuthoring(draftId, devUserId),
         }),
-      ]),
+      ]);
+    },
   });
 
   return {

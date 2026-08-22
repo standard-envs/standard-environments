@@ -302,6 +302,134 @@ describe("fork comparison client", () => {
     );
   });
 
+  it.each([
+    ["kind", { kind: "judge" }, "kind", "programmatic", "judge"],
+    ["path", { path: "tests/material-v2.py" }, "path", "tests/material.py", "tests/material-v2.py"],
+    ["dimension", { dimension: "quality" }, "dimension", "ledger", "quality"],
+    ["function", { function: "rk.value_equals" }, "fn", "rk.file_exists", "rk.value_equals"],
+    ["shared", { shared: true }, "shared", "false", "true"],
+  ])(
+    "includes a criterion %s change without unchanged fields",
+    async (_label, forkPatch, expectedField, parentValue, forkValue) => {
+      const parentCriterion = criterion("material", "Same statement", 1);
+      const forkCriterion = { ...parentCriterion, ...forkPatch };
+      mockComparisonFetch({
+        draft: draftWorkspace({
+          criteria: { aggregation: "weighted_mean", criteria: [forkCriterion] },
+        }),
+        parent: parentWorkspace(null, {
+          criteria: { aggregation: "weighted_mean", criteria: [parentCriterion] },
+        }),
+      });
+
+      const comparison = await loadForkComparison(DRAFT_ID, "dev-contributor");
+
+      expect(comparison.diff.criteria.changes).toEqual([
+        {
+          id: "material",
+          status: "changed",
+          fields: [
+            { field: expectedField, parent: parentValue, fork: forkValue },
+          ],
+        },
+      ]);
+    },
+  );
+
+  it("includes config changes as stable JSON and ignores object key order", async () => {
+    const parentMaterial = {
+      ...criterion("material", "Same statement", 1),
+      config: { z: 1, nested: { beta: true, alpha: "before" } },
+    };
+    const forkMaterial = {
+      ...parentMaterial,
+      config: { nested: { alpha: "after", beta: true }, z: 1 },
+    };
+    const parentOrderOnly = {
+      ...criterion("order-only", "Same statement", 1),
+      config: { second: 2, first: 1 },
+    };
+    const forkOrderOnly = {
+      ...parentOrderOnly,
+      config: { first: 1, second: 2 },
+    };
+    mockComparisonFetch({
+      draft: draftWorkspace({
+        criteria: {
+          aggregation: "weighted_mean",
+          criteria: [forkMaterial, forkOrderOnly],
+        },
+      }),
+      parent: parentWorkspace(null, {
+        criteria: {
+          aggregation: "weighted_mean",
+          criteria: [parentMaterial, parentOrderOnly],
+        },
+      }),
+    });
+
+    const comparison = await loadForkComparison(DRAFT_ID, "dev-contributor");
+
+    expect(comparison.diff.criteria.changes).toEqual([
+      {
+        id: "material",
+        status: "changed",
+        fields: [
+          {
+            field: "config",
+            parent: '{"nested":{"alpha":"before","beta":true},"z":1}',
+            fork: '{"nested":{"alpha":"after","beta":true},"z":1}',
+          },
+        ],
+      },
+    ]);
+  });
+
+  it("includes rubric changes as stable, concise JSON", async () => {
+    const parentCriterion = {
+      ...criterion("material", "Same statement", 1),
+      kind: "judge",
+      rubric: {
+        type: "binary",
+        judge: "judge-v1",
+        prompt: "Parent prompt",
+        files: ["ledger.txt"],
+        negated: false,
+        optional: false,
+      },
+    };
+    const forkCriterion = {
+      ...parentCriterion,
+      rubric: { ...parentCriterion.rubric, prompt: "Fork prompt" },
+    };
+    mockComparisonFetch({
+      draft: draftWorkspace({
+        criteria: { aggregation: "weighted_mean", criteria: [forkCriterion] },
+      }),
+      parent: parentWorkspace(null, {
+        criteria: { aggregation: "weighted_mean", criteria: [parentCriterion] },
+      }),
+    });
+
+    const comparison = await loadForkComparison(DRAFT_ID, "dev-contributor");
+
+    expect(comparison.diff.criteria.changes).toEqual([
+      {
+        id: "material",
+        status: "changed",
+        fields: [
+          {
+            field: "rubric",
+            parent:
+              '{"files":["ledger.txt"],"judge":"judge-v1","negated":false,"optional":false,"prompt":"Parent prompt","type":"binary"}',
+            fork:
+              '{"files":["ledger.txt"],"judge":"judge-v1","negated":false,"optional":false,"prompt":"Fork prompt","type":"binary"}',
+          },
+        ],
+      },
+    ]);
+  });
+
   it("normalizes only the first [task] name and preserves MCP server name changes", async () => {
     const parentToml = [
       "[task]",

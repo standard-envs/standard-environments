@@ -190,6 +190,99 @@ describe("useForkComparison", () => {
     }
   });
 
+  it("keeps polling briefly when the first post-start refresh has not observed the active gate", async () => {
+    vi.useFakeTimers();
+    try {
+      const draft = vi
+        .spyOn(forkComparisonApi, "loadForkDraftSnapshot")
+        .mockResolvedValueOnce(comparisonDraftSnapshot())
+        .mockResolvedValueOnce(comparisonDraftSnapshot())
+        .mockResolvedValueOnce(comparisonDraftSnapshot(undefined, true))
+        .mockResolvedValue(comparisonDraftSnapshot());
+      const parent = vi
+        .spyOn(forkComparisonApi, "loadForkParentSnapshot")
+        .mockResolvedValue(comparisonParentSnapshot());
+      vi.spyOn(forkComparisonApi, "runForkGate").mockResolvedValue();
+      const { Wrapper } = wrapper({ gcTime: Infinity });
+      const mounted = renderHook(
+        () => useForkComparison(COMPARISON_DRAFT_ID, "dev-contributor"),
+        { wrapper: Wrapper },
+      );
+      await vi.waitFor(() =>
+        expect(mounted.result.current.resources.forkComparison).toBeDefined(),
+      );
+
+      await act(async () => {
+        await mounted.result.current.actions["draft.runGate"]?.();
+      });
+      expect(draft).toHaveBeenCalledTimes(2);
+      expect(
+        mounted.result.current.resources.forkComparison?.gateRun.active,
+      ).toBe(false);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_100);
+      });
+      await vi.waitFor(() => expect(draft).toHaveBeenCalledTimes(3));
+      expect(
+        mounted.result.current.resources.forkComparison?.gateRun.active,
+      ).toBe(true);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_100);
+      });
+      await vi.waitFor(() => expect(draft).toHaveBeenCalledTimes(4));
+      expect(
+        mounted.result.current.resources.forkComparison?.gateRun.active,
+      ).toBe(false);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_100);
+      });
+      expect(draft).toHaveBeenCalledTimes(4);
+      expect(parent).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("bounds post-start polling when the active gate is never observed", async () => {
+    vi.useFakeTimers();
+    try {
+      const draft = vi
+        .spyOn(forkComparisonApi, "loadForkDraftSnapshot")
+        .mockResolvedValue(comparisonDraftSnapshot());
+      const parent = vi
+        .spyOn(forkComparisonApi, "loadForkParentSnapshot")
+        .mockResolvedValue(comparisonParentSnapshot());
+      vi.spyOn(forkComparisonApi, "runForkGate").mockResolvedValue();
+      const { Wrapper } = wrapper({ gcTime: Infinity });
+      const mounted = renderHook(
+        () => useForkComparison(COMPARISON_DRAFT_ID, "dev-contributor"),
+        { wrapper: Wrapper },
+      );
+      await vi.waitFor(() =>
+        expect(mounted.result.current.resources.forkComparison).toBeDefined(),
+      );
+
+      await act(async () => {
+        await mounted.result.current.actions["draft.runGate"]?.();
+        await vi.advanceTimersByTimeAsync(20_000);
+      });
+      const callsAfterGrace = draft.mock.calls.length;
+      expect(callsAfterGrace).toBeGreaterThan(2);
+      expect(callsAfterGrace).toBeLessThanOrEqual(6);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20_000);
+      });
+      expect(draft).toHaveBeenCalledTimes(callsAfterGrace);
+      expect(parent).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("binds a gate run to the current cached draft revision", async () => {
     vi.spyOn(forkComparisonApi, "loadForkDraftSnapshot").mockResolvedValue(
       comparisonDraftSnapshot(),

@@ -5,10 +5,14 @@ import {
   type ComparisonGateRunErrorCode,
   type ComparisonMeasurement,
   type CriteriaSet,
+  type Criterion,
   type CriterionDiff,
+  type CriterionFieldDiff,
   type ForkBundleDiff,
   type ForkComparison,
   type ForkComparisonSide,
+  type JsonValue,
+  type JudgeRubric,
   type TextDiffLine,
   type TextFieldDiff,
 } from "@/contracts";
@@ -293,6 +297,35 @@ function lineDiff(parent: string, fork: string): TextFieldDiff {
   return { status: "changed", lines };
 }
 
+function stableJson(value: JsonValue | JudgeRubric | undefined): string {
+  if (value === undefined) return "null";
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => stableJson(item)).join(",")}]`;
+  }
+  const object = value as Readonly<Record<string, JsonValue | undefined>>;
+  return `{${Object.keys(object)
+    .filter((key) => object[key] !== undefined)
+    .sort()
+    .map((key) => `${JSON.stringify(key)}:${stableJson(object[key])}`)
+    .join(",")}}`;
+}
+
+const criterionFieldRenderers = {
+  statement: (criterion: Criterion) => criterion.statement,
+  kind: (criterion: Criterion) => criterion.kind,
+  weight: (criterion: Criterion) => String(criterion.weight),
+  path: (criterion: Criterion) => criterion.path,
+  dimension: (criterion: Criterion) => criterion.dimension,
+  fn: (criterion: Criterion) => criterion.fn,
+  config: (criterion: Criterion) => stableJson(criterion.config),
+  rubric: (criterion: Criterion) => stableJson(criterion.rubric),
+  shared: (criterion: Criterion) => stableJson(criterion.shared),
+} satisfies Record<
+  CriterionFieldDiff["field"],
+  (criterion: Criterion) => string
+>;
+
 function criteriaDiff(
   parent: CriteriaSet,
   fork: CriteriaSet,
@@ -313,19 +346,15 @@ function criteriaDiff(
       continue;
     }
     const fields: CriterionDiff["fields"][number][] = [];
-    if (parentCriterion.statement !== forkCriterion.statement) {
-      fields.push({
-        field: "statement",
-        parent: parentCriterion.statement,
-        fork: forkCriterion.statement,
-      });
-    }
-    if (parentCriterion.weight !== forkCriterion.weight) {
-      fields.push({
-        field: "weight",
-        parent: String(parentCriterion.weight),
-        fork: String(forkCriterion.weight),
-      });
+    for (const field of Object.keys(
+      criterionFieldRenderers,
+    ) as CriterionFieldDiff["field"][]) {
+      const render = criterionFieldRenderers[field];
+      const parentValue = render(parentCriterion);
+      const forkValue = render(forkCriterion);
+      if (parentValue !== forkValue) {
+        fields.push({ field, parent: parentValue, fork: forkValue });
+      }
     }
     if (fields.length > 0) changes.push({ id, status: "changed", fields });
   }

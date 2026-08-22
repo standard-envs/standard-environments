@@ -221,7 +221,7 @@ export interface TextFieldDiff {
 }
 
 export interface CriterionFieldDiff {
-  readonly field: "statement" | "weight";
+  readonly field: Exclude<keyof Criterion, "id">;
   readonly parent: string;
   readonly fork: string;
 }
