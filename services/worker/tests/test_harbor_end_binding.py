@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+from collections import Counter
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -16,9 +17,11 @@ from reference_receipt_stager import ReferenceRunBinding, stage_reference_run
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables import Trial, TrialCriterionResult, TrialReward
+from ge_api.services.results import _read_trial_results
 from ge_core.adapters.factory import build_services
 from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.config import Settings
+from ge_core.harbor import evidence as harbor_evidence
 from ge_core.ports.runner import RunStatus
 from ge_worker import store
 from ge_worker.service import JobService
@@ -27,6 +30,163 @@ from ge_worker.settings import WorkerSettings
 FIXTURE = Path(__file__).parent / "data/harbor_criterion_judged_v1/recovery"
 AUTHORITY_KEY = "_ge_evidence_authority"
 AUTHORITY_REASON_KEY = "_ge_evidence_reason"
+
+
+class _CountingOps:
+    def __init__(self) -> None:
+        self.reads: Counter[str] = Counter()
+        self.lstats: Counter[str] = Counter()
+
+    def exists(self, path: Path) -> bool:
+        return path.exists() or path.is_symlink()
+
+    def read_bytes(self, path: Path) -> bytes:
+        self.reads[path.name] += 1
+        return path.read_bytes()
+
+    def lstat(self, path: Path) -> os.stat_result:
+        self.lstats[path.name] += 1
+        return path.lstat()
+
+
+class _CountingObservation(dict[str, object]):
+    def __init__(self, value: dict[str, object], counts: Counter[str]) -> None:
+        super().__init__(value)
+        self._counts = counts
+
+    def get(self, key: str, default=None):
+        if key == "trial_id":
+            self._counts["observation_lookup_steps"] += 1
+        return super().get(key, default)
+
+
+def _stage_multi_trial_reference(
+    tmp_path: Path, trial_count: int = 4
+) -> tuple[Path, list[UUID]]:
+    capture = tmp_path / "capture"
+    shutil.copytree(FIXTURE, capture)
+    [captured_trial_result] = capture.glob("*/result.json")
+    shutil.rmtree(captured_trial_result.parent)
+    [source_trial_result] = FIXTURE.glob("*/result.json")
+    trial_ids = [UUID(int=index + 1) for index in range(trial_count)]
+    for index, trial_id in enumerate(trial_ids):
+        trial_name = f"batch-trial-{index}"
+        trial_dir = capture / trial_name
+        shutil.copytree(source_trial_result.parent, trial_dir)
+        trial_result = json.loads((trial_dir / "result.json").read_text())
+        trial_result["id"] = str(trial_id)
+        trial_result["trial_name"] = trial_name
+        (trial_dir / "result.json").write_text(json.dumps(trial_result))
+
+    harbor_result = json.loads((capture / "result.json").read_text())
+    destination = tmp_path / "reference-stage"
+    output = destination / "output"
+    output.mkdir(parents=True)
+    output_identity = output.stat()
+    staged = stage_reference_run(
+        capture=capture,
+        destination=destination,
+        binding=ReferenceRunBinding(
+            platform_job_id=UUID(int=100),
+            harbor_job_id=UUID(harbor_result["id"]),
+            output_device=output_identity.st_dev,
+            output_inode=output_identity.st_ino,
+            launch_nonce=UUID(int=200),
+        ),
+        hmac_key=bytes(range(32)),
+    )
+    return staged.output_dir, trial_ids
+
+
+def test_r10a_multi_trial_reader_parses_and_indexes_end_observation_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One shared journal read plus one index insertion serves every trial."""
+    trial_count = 4
+    output_dir, _ = _stage_multi_trial_reference(tmp_path, trial_count)
+
+    ops = _CountingOps()
+    counts: Counter[str] = Counter()
+    original_read = harbor_evidence._ObservationRotationCore._read_reference_object  # noqa: SLF001
+
+    def counting_read(core, path: Path):
+        value = original_read(core, path)
+        if path.name == "end-observation.json" and value is not None:
+            counts["journal_parses"] += 1
+            observations = value.get("observations")
+            assert isinstance(observations, list)
+            value = dict(value)
+            value["observations"] = [
+                _CountingObservation(observation, counts)
+                for observation in observations
+                if isinstance(observation, dict)
+            ]
+        return value
+
+    monkeypatch.setattr(harbor_evidence, "_RealOps", lambda: ops)
+    monkeypatch.setattr(
+        harbor_evidence._ObservationRotationCore,  # noqa: SLF001
+        "_read_reference_object",
+        counting_read,
+    )
+
+    batch = _read_trial_results(output_dir, expected_platform_job_id=UUID(int=100))
+
+    assert len(batch.candidates) == trial_count
+    assert batch.unreadable == 0
+    assert {candidate.evidence.reason for candidate in batch.candidates} == {
+        "verifier_isolation_unproven"
+    }
+    assert {
+        "shared_reads": {
+            name: ops.reads[name]
+            for name in (
+                "reference-envelope.json",
+                "run-binding.json",
+                "end-observation.json",
+                "hmac.key",
+            )
+        },
+        "journal_parses": counts["journal_parses"],
+        "observation_lookup_steps": counts["observation_lookup_steps"],
+    } == {
+        "shared_reads": {
+            "reference-envelope.json": 1,
+            "run-binding.json": 1,
+            "end-observation.json": 1,
+            "hmac.key": 1,
+        },
+        "journal_parses": 1,
+        "observation_lookup_steps": trial_count,
+    }
+
+
+@pytest.mark.parametrize("conflicting", [False, True], ids=["duplicate", "conflict"])
+def test_r10a_duplicate_observation_ids_fail_closed_for_the_batch(
+    tmp_path: Path, conflicting: bool
+) -> None:
+    output_dir, trial_ids = _stage_multi_trial_reference(tmp_path)
+    journal_path = output_dir.parent / "platform-state/end-observation.json"
+    journal = json.loads(journal_path.read_text())
+    duplicate = dict(journal["observations"][0])
+    if conflicting:
+        duplicate["trial_name"] = "conflicting-trial-name"
+    journal["observations"].append(duplicate)
+    journal_path.write_text(json.dumps(journal))
+
+    batch = _read_trial_results(output_dir, expected_platform_job_id=UUID(int=100))
+
+    assert len(batch.candidates) == len(trial_ids)
+    assert batch.unreadable == 0
+    assert {
+        (candidate.evidence.authority, candidate.evidence.reason)
+        for candidate in batch.candidates
+    } == {("invalid", "observation_failed")}
+    assert all(
+        candidate.evidence.reward_details is None
+        and candidate.evidence.reward_errors is None
+        for candidate in batch.candidates
+    )
 
 
 def _same_inode_rewrite(path: Path) -> None:

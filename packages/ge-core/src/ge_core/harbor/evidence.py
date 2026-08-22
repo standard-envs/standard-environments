@@ -13,6 +13,7 @@ import hmac
 import json
 import os
 import stat
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol, cast
@@ -39,6 +40,7 @@ _REFERENCE_FILES = {
 }
 _ARTIFACT_NAMES = {"reward.json", "reward-details.json", "reward-errors.json"}
 _MAX_ARTIFACT_BYTES = 8 * 1024 * 1024
+_MAX_TRIALS = 8_192
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,28 +134,38 @@ class _ObservationRotationCore:
             )
         )
 
+    def _index_observations(
+        self, journal: dict[str, object]
+    ) -> dict[UUID, dict[str, object]] | None:
+        observations = journal.get("observations")
+        if (
+            journal.get("format") != _REFERENCE_FORMAT
+            or not isinstance(observations, list)
+            or len(observations) > _MAX_TRIALS
+        ):
+            return None
+        indexed: dict[UUID, dict[str, object]] = {}
+        for observation in observations:
+            if not isinstance(observation, dict):
+                return None
+            raw_trial_id = observation.get("trial_id")
+            if not isinstance(raw_trial_id, str):
+                return None
+            try:
+                trial_id = UUID(raw_trial_id)
+            except ValueError:
+                return None
+            if trial_id in indexed:
+                return None
+            indexed[trial_id] = observation
+        return indexed
+
     def _artifact_mutation_reason(
         self,
         output_dir: Path,
-        trial_id: UUID,
-        journal: dict[str, object],
+        observation: dict[str, object],
         key: bytes,
     ) -> EvidenceInvalidReason | None:
-        observations = journal.get("observations")
-        if journal.get("format") != _REFERENCE_FORMAT or not isinstance(
-            observations, list
-        ):
-            return "observation_failed"
-        observation = next(
-            (
-                item
-                for item in observations
-                if isinstance(item, dict) and item.get("trial_id") == str(trial_id)
-            ),
-            None,
-        )
-        if observation is None:
-            return "observation_failed"
         trial_name = observation.get("trial_name")
         artifacts = observation.get("artifacts")
         if (
@@ -256,50 +268,115 @@ class _ObservationRotationCore:
                 return "artifact_identity_mismatch"
         return None
 
+    def inspect_batch(
+        self,
+        output_dir: Path,
+        expected_platform_job_id: UUID | None,
+        trial_ids: Iterable[UUID | None],
+    ) -> dict[UUID | None, FilesystemEvidence]:
+        unique_ids = tuple(dict.fromkeys(trial_ids))
+        if not unique_ids:
+            return {}
+        state_dir = output_dir.parent / "platform-state"
+        if not self._ops.exists(state_dir):
+            return {
+                trial_id: FilesystemEvidence("legacy_unverified", None, True)
+                for trial_id in unique_ids
+            }
+
+        classified: dict[UUID | None, FilesystemEvidence] = {}
+        pending: list[UUID | None] = []
+        for trial_id in unique_ids:
+            if trial_id is None:
+                pending.append(trial_id)
+                continue
+            cancellation_path = state_dir / f"cancellation-status-{trial_id}.json"
+            try:
+                cancellation = self._ops.read_bytes(cancellation_path)
+            except OSError:
+                pending.append(trial_id)
+            else:
+                if cancellation == _CANCELLATION_PAYLOAD:
+                    classified[trial_id] = FilesystemEvidence(
+                        "absent", "trial_cancelled", False
+                    )
+                else:
+                    pending.append(trial_id)
+        if not pending:
+            return classified
+
+        # Any platform-state presence claims the platform-controlled lifecycle.
+        # Missing, malformed, mismatched, and not-yet-validated state must not
+        # downgrade to the compatibility path merely because it cannot parse.
+        if not self._has_agent_complete_precondition(
+            state_dir, expected_platform_job_id
+        ):
+            classified.update(
+                {
+                    trial_id: FilesystemEvidence(
+                        "invalid", "verifier_isolation_unproven", False
+                    )
+                    for trial_id in pending
+                }
+            )
+            return classified
+
+        journal = self._read_reference_object(state_dir / "end-observation.json")
+        if journal is None:
+            failure = FilesystemEvidence("invalid", "observation_failed", False)
+            classified.update({trial_id: failure for trial_id in pending})
+            return classified
+        observations = self._index_observations(journal)
+        if observations is None:
+            failure = FilesystemEvidence("invalid", "observation_failed", False)
+            classified.update({trial_id: failure for trial_id in pending})
+            return classified
+        pending_ids = [trial_id for trial_id in pending if trial_id is not None]
+        if None in pending:
+            classified[None] = FilesystemEvidence(
+                "invalid", "verifier_isolation_unproven", False
+            )
+        if not pending_ids:
+            return classified
+        try:
+            key = self._ops.read_bytes(state_dir / "hmac.key")
+        except OSError:
+            key = b""
+        if len(key) < 32:
+            failure = FilesystemEvidence("invalid", "observation_failed", False)
+            classified.update({trial_id: failure for trial_id in pending_ids})
+            return classified
+
+        for trial_id in pending_ids:
+            observation = observations.get(trial_id)
+            if observation is None:
+                classified[trial_id] = FilesystemEvidence(
+                    "invalid", "observation_failed", False
+                )
+                continue
+            mutation_reason = self._artifact_mutation_reason(
+                output_dir, observation, key
+            )
+            if mutation_reason is not None:
+                classified[trial_id] = FilesystemEvidence(
+                    "invalid", mutation_reason, False
+                )
+            else:
+                # A valid END binding still lacks later trust prerequisites.
+                classified[trial_id] = FilesystemEvidence(
+                    "invalid", "verifier_isolation_unproven", False
+                )
+        return classified
+
     def inspect(
         self,
         output_dir: Path,
         expected_platform_job_id: UUID | None,
         trial_id: UUID | None = None,
     ) -> FilesystemEvidence:
-        state_dir = output_dir.parent / "platform-state"
-        if not self._ops.exists(state_dir):
-            return FilesystemEvidence("legacy_unverified", None, True)
-
-        if trial_id is not None:
-            cancellation_path = state_dir / f"cancellation-status-{trial_id}.json"
-            try:
-                cancellation = self._ops.read_bytes(cancellation_path)
-            except OSError:
-                pass
-            else:
-                if cancellation == _CANCELLATION_PAYLOAD:
-                    return FilesystemEvidence("absent", "trial_cancelled", False)
-
-        # Any platform-state presence claims the platform-controlled lifecycle.
-        # Missing, malformed, mismatched, and not-yet-validated state must not
-        # downgrade to the compatibility path merely because it cannot parse.
-        if self._has_agent_complete_precondition(state_dir, expected_platform_job_id):
-            journal = self._read_reference_object(state_dir / "end-observation.json")
-            if journal is None:
-                return FilesystemEvidence("invalid", "observation_failed", False)
-            if trial_id is not None:
-                try:
-                    key = self._ops.read_bytes(state_dir / "hmac.key")
-                except OSError:
-                    return FilesystemEvidence("invalid", "observation_failed", False)
-                if len(key) < 32:
-                    return FilesystemEvidence("invalid", "observation_failed", False)
-                mutation_reason = self._artifact_mutation_reason(
-                    output_dir, trial_id, journal, key
-                )
-                if mutation_reason is not None:
-                    return FilesystemEvidence("invalid", mutation_reason, False)
-
-        # Merely having an END/exit envelope does not prove that the verifier
-        # directory was rotated away from the agent before verification.  R4a
-        # therefore consumes only Harbor's numeric aggregate and cannot publish.
-        return FilesystemEvidence("invalid", "verifier_isolation_unproven", False)
+        return self.inspect_batch(output_dir, expected_platform_job_id, (trial_id,))[
+            trial_id
+        ]
 
 
 def _json_bytes(value: object) -> bytes:
@@ -334,6 +411,18 @@ def _stat_identity(value: os.stat_result) -> tuple[int, int, int, int, int, int,
     )
 
 
+def inspect_completed_runs(
+    output_dir: Path | str,
+    *,
+    expected_platform_job_id: UUID | None = None,
+    trial_ids: Iterable[UUID | None],
+) -> dict[UUID | None, FilesystemEvidence]:
+    """Classify completed scopes after reading shared platform state once."""
+    return _ObservationRotationCore(_RealOps()).inspect_batch(
+        Path(output_dir), expected_platform_job_id, trial_ids
+    )
+
+
 def inspect_completed_run(
     output_dir: Path | str,
     *,
@@ -341,6 +430,8 @@ def inspect_completed_run(
     trial_id: UUID | None = None,
 ) -> FilesystemEvidence:
     """Classify one completed scope without exposing a production ops selector."""
-    return _ObservationRotationCore(_RealOps()).inspect(
-        Path(output_dir), expected_platform_job_id, trial_id
-    )
+    return inspect_completed_runs(
+        output_dir,
+        expected_platform_job_id=expected_platform_job_id,
+        trial_ids=(trial_id,),
+    )[trial_id]
