@@ -22,6 +22,7 @@ from uuid import uuid4
 import pytest
 
 from ge_core.adapters.local_runner import LocalHarborRunner
+from ge_core.harbor.evidence import FilesystemEvidence, inspect_completed_run
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
 
 
@@ -290,73 +291,96 @@ async def test_configured_harbor_loads_one_stable_stdlib_shim_by_state_path_only
     monkeypatch.setenv("GE_R2_R3_HOST_SECRET", "must-not-reach-harbor")
     runner = LocalHarborRunner(tmp_path / "runs", harbor_bin=str(harbor))
 
-    first = await _run_boundary_case(runner, captures)
-    second = await _run_boundary_case(runner, captures)
+    control = await _run_boundary_case(runner, captures)
 
-    assert [first.capture["status"], second.capture["status"]] == [
-        "attached",
-        "attached",
-    ]
-    assert first.handle.status is RunStatus.SUCCEEDED
-    assert second.handle.status is RunStatus.SUCCEEDED
-    assert _agent_count(agent_counter) == 2
-    assert Path(first.capture["argv"][0]).resolve() == harbor.resolve()
+    assert control.capture["status"] == "attached"
+    assert control.handle.status is RunStatus.SUCCEEDED
+    assert _agent_count(agent_counter) == 1
+    assert Path(control.capture["argv"][0]).resolve() == harbor.resolve()
     assert (
-        Path(first.capture["interpreter"]).resolve() == Path(sys.executable).resolve()
+        Path(control.capture["interpreter"]).resolve() == Path(sys.executable).resolve()
     )
-    assert first.capture["harbor_version"] == "0.21.0"
-    assert first.capture["source_sha256"] == second.capture["source_sha256"]
-    assert first.capture["disallowed_imports"] == []
-    assert second.capture["disallowed_imports"] == []
-    assert "ge_core" not in first.capture["imports"]
+    assert control.capture["harbor_version"] == "0.21.0"
+    assert (
+        control.capture["source_sha256"]
+        == "54bba23af1eabbf03ad78e5220810474903f5c1494f4a396e088410d2b9d477c"
+    )
+    assert control.capture["disallowed_imports"] == []
+    assert "ge_core" not in control.capture["imports"]
 
-    for run in (first, second):
-        capture = run.capture
-        assert len(capture["plugin_kwargs"]) == 1
-        _, state_value = capture["plugin_kwargs"][0].split("=", 1)
-        state_path = Path(state_value)
-        assert state_path.is_absolute()
-        assert state_path.is_dir() and not state_path.is_symlink()
-        state_metadata = state_path.stat()
-        assert state_metadata.st_uid == os.geteuid()
-        assert stat.S_IMODE(state_metadata.st_mode) == 0o700
-        assert not state_path.is_relative_to(run.handle.output_dir)
-        assert {"PATH", "PYTHONPATH"} <= set(capture["env"])
-        assert set(capture["env"]) <= {
-            "PATH",
-            "PYTHONPATH",
-            "LC_CTYPE",
-            "__CF_USER_TEXT_ENCODING",
+    capture = control.capture
+    assert len(capture["plugin_kwargs"]) == 1
+    _, state_value = capture["plugin_kwargs"][0].split("=", 1)
+    state_path = Path(state_value)
+    assert state_path.is_absolute()
+    assert state_path.is_dir() and not state_path.is_symlink()
+    state_metadata = state_path.stat()
+    assert state_metadata.st_uid == os.geteuid()
+    assert stat.S_IMODE(state_metadata.st_mode) == 0o700
+    assert not state_path.is_relative_to(control.handle.output_dir)
+    assert {"PATH", "PYTHONPATH"} <= set(capture["env"])
+    assert set(capture["env"]) <= {
+        "PATH",
+        "PYTHONPATH",
+        "LC_CTYPE",
+        "__CF_USER_TEXT_ENCODING",
+    }
+    assert capture["env"]["PYTHONPATH"] == capture["plugin_root"]
+    assert "GE_R2_R3_HOST_SECRET" not in capture["env"]
+    selector_surface = json.dumps(
+        {
+            "argv": capture["argv"],
+            "env": capture["env"],
+            "plugin_kwargs": capture["plugin_kwargs"],
         }
-        assert capture["env"]["PYTHONPATH"] == capture["plugin_root"]
-        assert "GE_R2_R3_HOST_SECRET" not in capture["env"]
-        assert not any(
-            label in json.dumps({"argv": capture["argv"], "env": capture["env"]})
-            for label in ("missing", "corrupt", "import_failing")
+    ).lower()
+    assert not any(
+        label in selector_surface
+        for label in (
+            "missing",
+            "corrupt",
+            "import_failing",
+            "fault",
+            "enospc",
+            "erofs",
+            "read-only",
         )
+    )
 
-        state_files = list(state_path.iterdir())
-        assert [path.name for path in state_files] == ["private-state"]
-        exposed = json.dumps(
-            {"argv": capture["argv"], "env": capture["env"]}, sort_keys=True
-        ).encode()
-        log = (runner.job_dir(run.handle.job_id) / "harbor.log").read_bytes()
-        exposed += b"\n" + log
-        exposed += b"\n" + (runner.job_dir(run.handle.job_id) / "job.yaml").read_bytes()
-        if run.handle.output_dir.exists():
-            for output_entry in run.handle.output_dir.rglob("*"):
-                metadata = output_entry.lstat()
-                if stat.S_ISREG(metadata.st_mode):
-                    exposed += b"\n" + output_entry.read_bytes()
-        for state_file in state_files:
-            metadata = state_file.lstat()
-            assert stat.S_ISREG(metadata.st_mode)
-            assert metadata.st_uid == os.geteuid()
-            assert metadata.st_nlink == 1
-            assert stat.S_IMODE(metadata.st_mode) == 0o600
-            secret_state = state_file.read_bytes()
-            assert secret_state
-            assert secret_state not in exposed
+    state_files = list(state_path.iterdir())
+    assert [path.name for path in state_files] == ["private-state"]
+    exposed = json.dumps(
+        {"argv": capture["argv"], "env": capture["env"]}, sort_keys=True
+    ).encode()
+    log = (runner.job_dir(control.handle.job_id) / "harbor.log").read_bytes()
+    exposed += b"\n" + log
+    exposed += b"\n" + (runner.job_dir(control.handle.job_id) / "job.yaml").read_bytes()
+    if control.handle.output_dir.exists():
+        for output_entry in control.handle.output_dir.rglob("*"):
+            metadata = output_entry.lstat()
+            if stat.S_ISREG(metadata.st_mode):
+                exposed += b"\n" + output_entry.read_bytes()
+    for state_file in state_files:
+        metadata = state_file.lstat()
+        assert stat.S_ISREG(metadata.st_mode)
+        assert metadata.st_uid == os.geteuid()
+        assert metadata.st_nlink == 1
+        assert stat.S_IMODE(metadata.st_mode) == 0o600
+        secret_state = state_file.read_bytes()
+        assert secret_state
+        assert not any(
+            label in secret_state.lower()
+            for label in (b"fault", b"enospc", b"erofs", b"read-only")
+        )
+        assert secret_state not in exposed
+
+    assert inspect_completed_run(
+        control.handle.output_dir, expected_platform_job_id=control.handle.job_id
+    ) == FilesystemEvidence(
+        authority="legacy_unverified",
+        reason=None,
+        sidecars_allowed=True,
+    )
 
 
 @pytest.mark.parametrize("variant", ["missing", "corrupt", "import_failing"])

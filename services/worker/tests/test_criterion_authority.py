@@ -122,6 +122,72 @@ async def test_r4a_programmatic_ge_claims_cannot_create_evidence(
     assert "host_attested" not in json.dumps(trial.harbor_payload, sort_keys=True)
 
 
+async def test_r7_observation_failure_persists_without_sidecars(session, users) -> None:
+    """The new closed invalid reason is durable but remains aggregate-only."""
+    trial_dir = next(path.parent for path in RECOVERY.glob("*/result.json"))
+    trial_result = json.loads((trial_dir / "result.json").read_text())
+    harbor_result = json.loads((RECOVERY / "result.json").read_text())
+    details = json.loads((trial_dir / "verifier/reward-details.json").read_text())
+    job = await store.enqueue(
+        session,
+        harbor_job_config=json.loads((RECOVERY / "lock.json").read_text()),
+        submitted_by="dev-contributor",
+        environment="docker",
+    )
+
+    summary = await ingest_job_result(
+        session,
+        job.job_id,
+        harbor_result,
+        _trial_candidates=[
+            _TrialCandidate(
+                result=trial_result,
+                evidence=_TrialEvidence(
+                    authority="invalid",
+                    reason="observation_failed",
+                    reward_details=details,
+                    reward_details_present=True,
+                    reward_errors={
+                        FORGED_ERROR_DIMENSION: {
+                            "status": "errored",
+                            "kind": "llm",
+                            "error": "must remain blocked",
+                        }
+                    },
+                ),
+            )
+        ],
+    )
+
+    trial_id = UUID(trial_result["id"])
+    trial = await session.get(Trial, trial_id)
+    assert summary.n_trials == 1
+    assert summary.quarantined == ()
+    assert trial is not None
+    assert {
+        key: value
+        for key, value in trial.harbor_payload.items()
+        if key.startswith("_ge_")
+    } == {
+        AUTHORITY_KEY: "invalid",
+        AUTHORITY_REASON_KEY: "observation_failed",
+    }
+    criterion_ids = set(
+        await session.scalars(
+            sa.select(TrialCriterionResult.criterion_id).where(
+                TrialCriterionResult.trial_id == trial_id
+            )
+        )
+    )
+    reward_dimensions = set(
+        await session.scalars(
+            sa.select(TrialReward.dimension).where(TrialReward.trial_id == trial_id)
+        )
+    )
+    assert criterion_ids == set()
+    assert reward_dimensions == {"quality", "real_zero"}
+
+
 async def test_r4a_unsupported_invalid_reason_is_quarantined(session, users) -> None:
     """An impossible typed invalid state must not be relabeled as legacy."""
     trial_dir = next(path.parent for path in RECOVERY.glob("*/result.json"))

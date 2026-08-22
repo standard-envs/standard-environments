@@ -437,11 +437,14 @@ async def ingest_job_result(
 def _evidence_projection(evidence: _TrialEvidence) -> dict[str, str]:
     """Return the only authority states this pre-activation rung can persist."""
     if evidence.authority == "invalid":
-        if evidence.reason != "verifier_isolation_unproven":
+        if evidence.reason not in {
+            "verifier_isolation_unproven",
+            "observation_failed",
+        }:
             raise ValueError("unsupported invalid evidence reason")
         return {
             _EVIDENCE_AUTHORITY: "invalid",
-            _EVIDENCE_REASON: "verifier_isolation_unproven",
+            _EVIDENCE_REASON: evidence.reason,
         }
     return {_EVIDENCE_AUTHORITY: "legacy_unverified"}
 
@@ -608,19 +611,23 @@ async def ingest_trial_result(
     # would replace a second colliding key with a synthetic field name and
     # silently defeat that guard. `_ingest_rewards` scrubs every dimension
     # before persistence and stores no other trial content.
+    # Every preactivation invalid state is aggregate-only. Keep this guard at
+    # ingestion as well as the filesystem reader so a typed internal candidate
+    # cannot accidentally carry sidecars across the authority boundary.
+    sidecars_allowed = evidence.authority == "legacy_unverified"
     n_rewards = await _ingest_rewards(
         session,
         trial_id,
         trial_result,
-        reward_errors=evidence.reward_errors,
+        reward_errors=evidence.reward_errors if sidecars_allowed else None,
         scrub=scrub,
     )
     await _ingest_criterion_results(
         session,
         trial_id,
         trial_result,
-        reward_details=evidence.reward_details,
-        has_sidecar=evidence.reward_details_present,
+        reward_details=evidence.reward_details if sidecars_allowed else None,
+        has_sidecar=evidence.reward_details_present and sidecars_allowed,
         exception_type=exception_info.get("exception_type"),
         scrub=scrub,
     )
