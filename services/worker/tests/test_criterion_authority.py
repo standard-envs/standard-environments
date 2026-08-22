@@ -26,6 +26,7 @@ from ge_api.services.results import (
 from ge_core.adapters.factory import build_services
 from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.config import Settings
+from ge_core.harbor import evidence as harbor_evidence
 from ge_core.harbor.evidence import EvidenceInvalidReason
 from ge_core.ports.runner import RunStatus
 from ge_worker import store
@@ -233,9 +234,14 @@ async def test_r4a_unsupported_invalid_reason_is_quarantined(session, users) -> 
 
 
 async def test_r4a_agent_preseeded_evidence_is_not_authoritative(
-    session, users, tmp_path: Path
+    session, users, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The existing terminal caller must not trust agent-mounted sidecars."""
+    monkeypatch.setattr(
+        harbor_evidence._RealOps,  # noqa: SLF001 - reference-stage absence proof
+        "provider_session_state",
+        lambda _self, _session_id: "absent",
+    )
     seeded_capture = tmp_path / "agent-preseeded-recovery"
     shutil.copytree(RECOVERY, seeded_capture)
     trial_dir = next(path.parent for path in seeded_capture.glob("*/result.json"))

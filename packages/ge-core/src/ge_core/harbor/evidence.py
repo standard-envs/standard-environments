@@ -12,7 +12,9 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import stat
+import subprocess
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,6 +23,8 @@ from uuid import UUID
 
 EvidenceAuthority = Literal["legacy_unverified", "absent", "invalid"]
 EvidenceInvalidReason = Literal[
+    "agent_session_absence_unproven",
+    "verifier_session_absence_unproven",
     "verifier_isolation_unproven",
     "observation_failed",
     "isolation_unavailable",
@@ -41,6 +45,8 @@ _REFERENCE_FILES = {
 _ARTIFACT_NAMES = {"reward.json", "reward-details.json", "reward-errors.json"}
 _MAX_ARTIFACT_BYTES = 8 * 1024 * 1024
 _MAX_TRIALS = 8_192
+_MAX_VERIFIER_ENV_SESSION_ID_LEN = 63
+_PROVIDER_PROBE_TIMEOUT_SECONDS = 10
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,8 +67,16 @@ class _Ops(Protocol):
 
     def lstat(self, path: Path) -> os.stat_result: ...
 
+    def provider_session_state(
+        self, session_id: str
+    ) -> Literal["absent", "live", "unknown"]: ...
+
 
 class _RealOps:
+    def __init__(self) -> None:
+        self._live_provider_sessions: set[str] | None = None
+        self._provider_state_unknown = False
+
     def exists(self, path: Path) -> bool:
         return path.exists() or path.is_symlink()
 
@@ -71,6 +85,44 @@ class _RealOps:
 
     def lstat(self, path: Path) -> os.stat_result:
         return path.lstat()
+
+    def provider_session_state(
+        self, session_id: str
+    ) -> Literal["absent", "live", "unknown"]:
+        if self._live_provider_sessions is None and not self._provider_state_unknown:
+            try:
+                result = subprocess.run(
+                    [
+                        "docker",
+                        "ps",
+                        "--format",
+                        '{{.Label "com.docker.compose.project"}}',
+                    ],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    env={"PATH": os.environ.get("PATH", os.defpath)},
+                    timeout=_PROVIDER_PROBE_TIMEOUT_SECONDS,
+                    check=False,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                self._provider_state_unknown = True
+            else:
+                if result.returncode == 0:
+                    try:
+                        self._live_provider_sessions = {
+                            line.decode().strip()
+                            for line in result.stdout.splitlines()
+                            if line.strip()
+                        }
+                    except UnicodeError:
+                        self._provider_state_unknown = True
+                else:
+                    self._provider_state_unknown = True
+        if self._provider_state_unknown:
+            return "unknown"
+        assert self._live_provider_sessions is not None
+        return "live" if session_id in self._live_provider_sessions else "absent"
 
 
 class _ObservationRotationCore:
@@ -159,6 +211,23 @@ class _ObservationRotationCore:
                 return None
             indexed[trial_id] = observation
         return indexed
+
+    def _provider_absence_reason(
+        self, observation: dict[str, object]
+    ) -> EvidenceInvalidReason | None:
+        trial_name = observation.get("trial_name")
+        if (
+            not isinstance(trial_name, str)
+            or not trial_name
+            or Path(trial_name).name != trial_name
+        ):
+            return "observation_failed"
+        agent_session, verifier_session = _provider_sessions(trial_name)
+        if self._ops.provider_session_state(agent_session) != "absent":
+            return "agent_session_absence_unproven"
+        if self._ops.provider_session_state(verifier_session) != "absent":
+            return "verifier_session_absence_unproven"
+        return None
 
     def _artifact_mutation_reason(
         self,
@@ -354,6 +423,12 @@ class _ObservationRotationCore:
                     "invalid", "observation_failed", False
                 )
                 continue
+            absence_reason = self._provider_absence_reason(observation)
+            if absence_reason is not None:
+                classified[trial_id] = FilesystemEvidence(
+                    "invalid", absence_reason, False
+                )
+                continue
             mutation_reason = self._artifact_mutation_reason(
                 output_dir, observation, key
             )
@@ -377,6 +452,34 @@ class _ObservationRotationCore:
         return self.inspect_batch(output_dir, expected_platform_job_id, (trial_id,))[
             trial_id
         ]
+
+
+def _docker_compose_project_name(session_id: str) -> str:
+    name = session_id.lower()
+    if not re.match(r"^[a-z0-9]", name):
+        name = "0" + name
+    return re.sub(r"[^a-z0-9_-]", "-", name)
+
+
+def _verifier_session_id(trial_name: str) -> str:
+    raw = f"{trial_name}__verifier__trial"
+    safe = "".join(
+        character if character.isalnum() or character in "-._" else "_"
+        for character in raw
+    )
+    if len(safe) <= _MAX_VERIFIER_ENV_SESSION_ID_LEN:
+        return safe
+    digest = hashlib.sha1(safe.encode()).hexdigest()[:8]
+    suffix = f"__{digest}"
+    prefix = safe[: _MAX_VERIFIER_ENV_SESSION_ID_LEN - len(suffix)].rstrip("-._")
+    return f"{prefix}{suffix}"
+
+
+def _provider_sessions(trial_name: str) -> tuple[str, str]:
+    return (
+        _docker_compose_project_name(f"{trial_name}__env"),
+        _docker_compose_project_name(_verifier_session_id(trial_name)),
+    )
 
 
 def _json_bytes(value: object) -> bytes:

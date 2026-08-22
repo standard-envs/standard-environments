@@ -454,6 +454,8 @@ def _evidence_projection(evidence: _TrialEvidence) -> dict[str, str]:
         }
     if evidence.authority == "invalid":
         if evidence.reason not in {
+            "agent_session_absence_unproven",
+            "verifier_session_absence_unproven",
             "verifier_isolation_unproven",
             "observation_failed",
             "isolation_unavailable",

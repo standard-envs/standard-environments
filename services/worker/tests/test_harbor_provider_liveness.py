@@ -1,0 +1,462 @@
+"""R11: provider absence, not swallowed stop or process exit, gates evidence."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import stat
+import threading
+from collections import Counter
+from contextlib import contextmanager
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, Literal
+from uuid import UUID, uuid4
+
+import pytest
+import sqlalchemy as sa
+from harbor.environments.docker.docker import (
+    _sanitize_docker_compose_project_name as harbor_project_name,
+)
+from harbor.job import Job
+from harbor.models.job.config import RetryConfig
+from harbor.models.job.lock import TrialLock
+from harbor.models.trial.config import TrialConfig
+from harbor.models.trial.result import TrialResult
+from harbor.trial.hooks import TrialEvent, TrialHookEvent
+from harbor.trial.queue import TrialQueue
+from harbor.trial.trial import Trial as HarborTrial
+from reference_receipt_stager import ReferenceRunBinding, stage_reference_run
+from sqlalchemy.ext.asyncio import async_sessionmaker
+
+import ge_core.harbor_plugin_shim as shim
+from ge_api.db.tables import Trial, TrialCriterionResult, TrialReward
+from ge_core.adapters.factory import build_services
+from ge_core.adapters.local_runner import LocalHarborRunner
+from ge_core.config import Settings
+from ge_core.harbor import evidence as harbor_evidence
+from ge_core.ports.runner import RunStatus
+from ge_worker import store
+from ge_worker.service import JobService
+from ge_worker.settings import WorkerSettings
+
+FIXTURE = Path(__file__).parent / "data/harbor_criterion_judged_v1/recovery"
+FIXTURE_TRIAL = FIXTURE / "task-recovery__Lp7bgke"
+AGENT_SESSION = "task-recovery__lp7bgke__env"
+VERIFIER_SESSION = "task-recovery__lp7bgke__verifier__trial"
+AUTHORITY_KEY = "_ge_evidence_authority"
+AUTHORITY_REASON_KEY = "_ge_evidence_reason"
+ProviderState = Literal["absent", "live", "unknown"]
+
+
+class _HookJob:
+    """Harbor's real registration methods around a minimal queue."""
+
+    add_hook = Job.add_hook
+    on_verification_started = Job.on_verification_started
+    on_trial_cancelled = Job.on_trial_cancelled
+
+    def __init__(self) -> None:
+        retry = RetryConfig(max_retries=1)
+        self.config = SimpleNamespace(retry=retry)
+        self._trial_queue = TrialQueue(n_concurrent=1, retry_config=retry)
+
+    @property
+    def verification_callbacks(self) -> list[Any]:
+        return self._trial_queue._hooks[TrialEvent.VERIFICATION_START]
+
+
+class _ProviderOps:
+    """Private once-observed provider seam with real filesystem operations."""
+
+    def __init__(self, states: dict[str, ProviderState]) -> None:
+        self._states = states
+        self.provider_probes: Counter[str] = Counter()
+        self.artifact_reads = 0
+
+    def provider_session_state(self, session_id: str) -> ProviderState:
+        self.provider_probes[session_id] += 1
+        return self._states.get(session_id, "unknown")
+
+    def mkdir(self, path: str) -> None:
+        os.mkdir(path, 0o700)
+        os.chmod(path, 0o700)
+
+    def rename(self, source: str, destination: str) -> None:
+        os.rename(source, destination)
+
+    def rmdir(self, path: str) -> None:
+        os.rmdir(path)
+
+    def stat(self, path: str):
+        return os.stat(path, follow_symlinks=False)
+
+    def write_status(self, directory: int, name: str, payload: bytes) -> None:
+        descriptor = os.open(
+            name,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+            0o600,
+            dir_fd=directory,
+        )
+        try:
+            os.write(descriptor, payload)
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+
+    def exists(self, path: Path) -> bool:
+        return path.exists() or path.is_symlink()
+
+    def read_bytes(self, path: Path) -> bytes:
+        if path.name in {
+            "reward.json",
+            "reward-details.json",
+            "reward-errors.json",
+        }:
+            self.artifact_reads += 1
+        return path.read_bytes()
+
+    def lstat(self, path: Path) -> os.stat_result:
+        return path.lstat()
+
+
+@contextmanager
+def _live_writer(path: Path):
+    """Hold a real writable descriptor until the protected operation finishes."""
+
+    ready = threading.Event()
+    release = threading.Event()
+
+    def hold_open() -> None:
+        with path.open("ab"):
+            ready.set()
+            release.wait(timeout=10)
+
+    thread = threading.Thread(target=hold_open, daemon=True)
+    thread.start()
+    assert ready.wait(timeout=2), "live writer did not acquire the verifier file"
+    try:
+        yield
+    finally:
+        release.set()
+        thread.join(timeout=2)
+        assert not thread.is_alive()
+
+
+def _private_plugin_state(path: Path) -> None:
+    path.mkdir(mode=0o700)
+    path.chmod(0o700)
+    private_state = path / "private-state"
+    private_state.write_bytes(bytes(range(32)))
+    private_state.chmod(0o600)
+    assert stat.S_IMODE(path.stat().st_mode) == 0o700
+
+
+def _verification_event(harbor_output: Path) -> tuple[TrialHookEvent, Path]:
+    config = TrialConfig.model_validate_json(
+        (FIXTURE_TRIAL / "config.json").read_text()
+    )
+    config = config.model_copy(update={"trials_dir": harbor_output})
+    lock = TrialLock.model_validate_json((FIXTURE_TRIAL / "lock.json").read_text())
+    result = TrialResult.model_validate_json(
+        (FIXTURE_TRIAL / "result.json").read_text()
+    ).model_copy(update={"verifier": None, "verifier_result": None})
+    verifier_dir = harbor_output / config.trial_name / "verifier"
+    verifier_dir.mkdir(parents=True)
+    (verifier_dir / "live-writer.json").write_bytes(b"{}\n")
+    return (
+        TrialHookEvent(
+            event=TrialEvent.VERIFICATION_START,
+            task_name=result.task_name,
+            config=config,
+            result=result,
+            lock=lock,
+        ),
+        verifier_dir,
+    )
+
+
+@pytest.mark.parametrize(
+    "trial_name",
+    [
+        "task-recovery__Lp7bgke",
+        "UPPER dotted.name",
+        "long-" + "component_" * 12,
+    ],
+)
+def test_r11_provider_session_names_match_pinned_harbor(
+    trial_name: str,
+) -> None:
+    """Naming drift must fail a guard instead of silently proving false absence."""
+
+    trial = SimpleNamespace(config=SimpleNamespace(trial_name=trial_name))
+    verifier_session = HarborTrial._separate_verifier_session_id(trial, "trial")
+    expected = (
+        harbor_project_name(f"{trial_name}__env"),
+        harbor_project_name(verifier_session),
+    )
+    event = SimpleNamespace(config=SimpleNamespace(trial_name=trial_name))
+
+    assert harbor_evidence._provider_sessions(trial_name) == expected  # noqa: SLF001
+    assert shim._agent_provider_session(event) == expected[0]  # noqa: SLF001
+
+
+def test_r11_reconciler_snapshots_provider_sessions_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One provider snapshot serves every trial in the completed batch."""
+
+    calls: list[tuple[list[str], dict[str, object]]] = []
+
+    def docker_ps(command: list[str], **kwargs: object) -> SimpleNamespace:
+        calls.append((command, kwargs))
+        return SimpleNamespace(returncode=0, stdout=f"{VERIFIER_SESSION}\n".encode())
+
+    monkeypatch.setattr(harbor_evidence.subprocess, "run", docker_ps)
+    ops = harbor_evidence._RealOps()  # noqa: SLF001 - private R11 operation seam
+
+    assert ops.provider_session_state(AGENT_SESSION) == "absent"
+    assert ops.provider_session_state(VERIFIER_SESSION) == "live"
+    assert ops.provider_session_state("another-session") == "absent"
+    assert [command for command, _ in calls] == [
+        ["docker", "ps", "--format", '{{.Label "com.docker.compose.project"}}']
+    ]
+    assert calls[0][1]["env"] == {"PATH": os.environ.get("PATH", os.defpath)}
+
+
+@pytest.mark.parametrize("provider_state", ["live", "unknown"])
+async def test_r11_agent_absence_is_required_before_rotation(
+    tmp_path: Path, provider_state: ProviderState
+) -> None:
+    """Harbor may swallow agent stop failure; the old mount must not move."""
+
+    harbor_output = tmp_path / "harbor-output"
+    harbor_output.mkdir()
+    event, verifier_dir = _verification_event(harbor_output)
+    state_path = tmp_path / "host-state"
+    _private_plugin_state(state_path)
+    plugin = shim.PlatformEvidencePlugin(state_path=str(state_path.resolve()))
+    job = _HookJob()
+    await plugin.on_job_start(job)
+    [callback] = job.verification_callbacks
+    ops = _ProviderOps({AGENT_SESSION: provider_state})
+    plugin._rotation._ops = ops  # noqa: SLF001 - the proof packet's private seam
+
+    writer = (
+        _live_writer(verifier_dir / "live-writer.json")
+        if provider_state == "live"
+        else contextlib.nullcontext()
+    )
+    with writer:
+        await callback(event)
+
+    status_path = state_path / f"isolation-status-{event.trial_id}.json"
+    status = json.loads(status_path.read_bytes()) if status_path.is_file() else None
+    await plugin.on_job_end(None)
+
+    assert {
+        "provider_probes": ops.provider_probes,
+        "status": status,
+        "original_retained": (verifier_dir / "live-writer.json").is_file(),
+        "quarantine_created": (
+            state_path / f"verifier-quarantine-{event.trial_id}"
+        ).exists(),
+        "replacement_created": (
+            state_path / f"verifier-replacement-{event.trial_id}"
+        ).exists(),
+    } == {
+        "provider_probes": Counter({AGENT_SESSION: 1}),
+        "status": {
+            "authority": "invalid",
+            "reason": "agent_session_absence_unproven",
+        },
+        "original_retained": True,
+        "quarantine_created": False,
+        "replacement_created": False,
+    }
+
+
+def test_r11_terminal_credential_cleanup_does_not_gc_quarantine(
+    tmp_path: Path,
+) -> None:
+    """Credential cleanup must not stand in for provider-aware quarantine GC."""
+
+    runner = LocalHarborRunner(tmp_path / "runner-work")
+    job_id = uuid4()
+    job_dir = runner.job_dir(job_id)
+    job_dir.mkdir(parents=True)
+    _, state_path = runner._prepare_harbor_plugin(job_dir)  # noqa: SLF001
+    quarantine = state_path / f"verifier-quarantine-{uuid4()}"
+    quarantine.mkdir()
+    marker = quarantine / "live-writer-marker"
+    marker.write_bytes(b"retained\n")
+
+    runner.discard_secrets(job_id)
+
+    assert {
+        "credential_directory_removed": not (job_dir / "secrets").exists(),
+        "quarantine_retained": marker.is_file(),
+        "state_is_outside_credentials": not state_path.is_relative_to(
+            job_dir / "secrets"
+        ),
+    } == {
+        "credential_directory_removed": True,
+        "quarantine_retained": True,
+        "state_is_outside_credentials": True,
+    }
+
+
+@pytest.mark.parametrize(
+    ("blocked_role", "provider_state", "expected_reason", "expected_probes"),
+    [
+        pytest.param(
+            "agent",
+            "live",
+            "agent_session_absence_unproven",
+            Counter({AGENT_SESSION: 1}),
+            id="agent-live-writer",
+        ),
+        pytest.param(
+            "agent",
+            "unknown",
+            "agent_session_absence_unproven",
+            Counter({AGENT_SESSION: 1}),
+            id="agent-provider-unknown",
+        ),
+        pytest.param(
+            "verifier",
+            "live",
+            "verifier_session_absence_unproven",
+            Counter({AGENT_SESSION: 1, VERIFIER_SESSION: 1}),
+            id="verifier-live-writer",
+        ),
+        pytest.param(
+            "verifier",
+            "unknown",
+            "verifier_session_absence_unproven",
+            Counter({AGENT_SESSION: 1, VERIFIER_SESSION: 1}),
+            id="verifier-provider-unknown",
+        ),
+    ],
+)
+async def test_r11_worker_blocks_admission_while_quarantine_is_retained(
+    session,
+    users,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    blocked_role: str,
+    provider_state: ProviderState,
+    expected_reason: str,
+    expected_probes: Counter[str],
+) -> None:
+    """The worker preserves aggregates but admits no sidecar while GC is deferred."""
+
+    harbor_result = json.loads((FIXTURE / "result.json").read_text())
+    job = await store.enqueue(
+        session,
+        harbor_job_config=json.loads((FIXTURE / "lock.json").read_text()),
+        submitted_by="dev-contributor",
+        environment="docker",
+    )
+    destination = tmp_path / "reference-stage"
+    output = destination / "output"
+    output.mkdir(parents=True)
+    output_identity = output.stat()
+    staged = stage_reference_run(
+        capture=FIXTURE,
+        destination=destination,
+        binding=ReferenceRunBinding(
+            platform_job_id=job.job_id,
+            harbor_job_id=UUID(harbor_result["id"]),
+            output_device=output_identity.st_dev,
+            output_inode=output_identity.st_ino,
+            launch_nonce=uuid4(),
+        ),
+        hmac_key=bytes(range(32)),
+    )
+    [trial_result_path] = staged.output_dir.glob("*/result.json")
+    trial_id = UUID(json.loads(trial_result_path.read_text())["id"])
+    artifact = trial_result_path.parent / "verifier/reward-details.json"
+    quarantine = (
+        staged.output_dir.parent
+        / "platform-state"
+        / (f"verifier-quarantine-{trial_id}")
+    )
+    quarantine.mkdir()
+    (quarantine / "agent-marker").write_bytes(b"retained\n")
+
+    states: dict[str, ProviderState] = {
+        AGENT_SESSION: "absent",
+        VERIFIER_SESSION: "absent",
+    }
+    states[AGENT_SESSION if blocked_role == "agent" else VERIFIER_SESSION] = (
+        provider_state
+    )
+    ops = _ProviderOps(states)
+    monkeypatch.setattr(harbor_evidence, "_RealOps", lambda: ops)
+
+    job.status = RunStatus.RUNNING
+    job.terminal_status = RunStatus.SUCCEEDED
+    job.external_ref = "reference-staged-terminal"
+    job.output_dir = str(staged.output_dir)
+    job.lease_token = uuid4()
+    job.lease_expires_at = datetime.now(UTC) + timedelta(minutes=1)
+    await session.flush()
+    service = JobService(
+        async_sessionmaker(session.bind, expire_on_commit=False),
+        replace(
+            build_services(Settings()),
+            runner=LocalHarborRunner(tmp_path / "runner-work"),
+        ),
+        WorkerSettings(lease_seconds=60),
+    )
+
+    writer = (
+        _live_writer(artifact) if provider_state == "live" else contextlib.nullcontext()
+    )
+    with writer:
+        outcome = await service.poll(session, job)
+
+    trial = await session.scalar(sa.select(Trial).where(Trial.job_id == job.job_id))
+    assert trial is not None
+    criteria = list(
+        await session.scalars(
+            sa.select(TrialCriterionResult).where(
+                TrialCriterionResult.trial_id == trial.trial_id
+            )
+        )
+    )
+    rewards = list(
+        await session.scalars(
+            sa.select(TrialReward).where(TrialReward.trial_id == trial.trial_id)
+        )
+    )
+
+    assert outcome.status is RunStatus.SUCCEEDED
+    assert outcome.ingested is not None
+    assert outcome.ingested.n_trials == 1
+    assert {
+        "provider_probes": ops.provider_probes,
+        "artifact_reads": ops.artifact_reads,
+        "authority": {
+            key: value
+            for key, value in trial.harbor_payload.items()
+            if key.startswith("_ge_")
+        },
+        "criteria": [row.criterion_id for row in criteria],
+        "rewards": {(row.dimension, row.value) for row in rewards},
+        "quarantine_retained": (quarantine / "agent-marker").is_file(),
+    } == {
+        "provider_probes": expected_probes,
+        "artifact_reads": 0,
+        "authority": {
+            AUTHORITY_KEY: "invalid",
+            AUTHORITY_REASON_KEY: expected_reason,
+        },
+        "criteria": [],
+        "rewards": {("quality", 0.25), ("real_zero", 0.0)},
+        "quarantine_retained": True,
+    }

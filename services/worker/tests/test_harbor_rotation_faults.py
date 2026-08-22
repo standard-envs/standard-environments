@@ -33,6 +33,16 @@ ROLLBACK_ORIGINAL = "rename_quarantine_to_verifier"
 ISOLATION_EXCEPTION = "EvidenceIsolationUnavailable"
 
 
+@pytest.fixture(autouse=True)
+def _prove_agent_session_absent(monkeypatch: pytest.MonkeyPatch) -> None:
+    """R8 starts after the provider has proved the agent session absent."""
+    monkeypatch.setattr(
+        shim._FilesystemOps,  # noqa: SLF001 - the proof packet's private seam
+        "provider_session_state",
+        lambda _self, _session_id: "absent",
+    )
+
+
 class _HookJob:
     """Minimal Job instance using Harbor 0.21's real hook registration method."""
 

@@ -69,6 +69,7 @@ _CANCEL_REQUESTED_FILE = "cancel_requested"
 _LOG_FILE = "harbor.log"
 _JOBS_SUBDIR = "jobs"
 _SECRETS_SUBDIR = "secrets"
+_EVIDENCE_SUBDIR = "evidence"
 _AGENT_CHANNEL_FILE = "agent-channel.json"
 _VERIFIER_CHANNEL_FILE = "verifier-channel.json"
 _RUNTIME_CONFIG_FILE = ".runtime-job.yaml"
@@ -76,7 +77,7 @@ _RUNTIME_STATE_FILE = "runtime.json"
 _PLUGIN_MODULE = "ge_harbor_plugin"
 _PLUGIN_IMPORT_PATH = f"{_PLUGIN_MODULE}:PlatformEvidencePlugin"
 _PLUGIN_SOURCE_SHA256 = (
-    "52c095cadd2985023be2e91b0f2f121a1b06bee612b2c51129b15a2170c65c69"
+    "be27af68e37fcfd69f37e18c6a17aa06c351906a86573faccd892e491e212530"
 )
 _PLUGIN_STATE_FILE = "private-state"
 _MAX_HANDLE_BYTES = 64 * 1024
@@ -292,8 +293,11 @@ class LocalHarborRunner:
         private_root = job_dir / _SECRETS_SUBDIR
         private_root.mkdir(mode=0o700, exist_ok=True)
         os.chmod(private_root, 0o700)
+        evidence_root = job_dir / _EVIDENCE_SUBDIR
+        evidence_root.mkdir(mode=0o700, exist_ok=True)
+        os.chmod(evidence_root, 0o700)
         plugin_root = private_root / f".harbor-plugin-{nonce}"
-        state_root = private_root / f".harbor-state-{nonce}"
+        state_root = evidence_root / f".harbor-state-{nonce}"
         plugin_root.mkdir(mode=0o700)
         state_root.mkdir(mode=0o700)
         os.chmod(plugin_root, 0o700)
@@ -515,6 +519,22 @@ class LocalHarborRunner:
             shutil.rmtree(secrets_dir)
         if secrets_dir.exists() or secrets_dir.is_symlink():
             raise OSError(f"credential directory still exists for job {job_id}")
+        self._discard_inert_evidence(job_id)
+
+    def _discard_inert_evidence(self, job_id: UUID) -> None:
+        """Remove state-only roots while retaining every quarantine for later GC."""
+        evidence_dir = self.job_dir(job_id) / _EVIDENCE_SUBDIR
+        if evidence_dir.is_symlink() or not evidence_dir.is_dir():
+            return
+        for state_root in evidence_dir.iterdir():
+            if state_root.is_symlink() or not state_root.is_dir():
+                continue
+            entries = list(state_root.iterdir())
+            if any(entry.is_symlink() or entry.is_dir() for entry in entries):
+                continue
+            shutil.rmtree(state_root)
+        with contextlib.suppress(OSError):
+            evidence_dir.rmdir()
 
     def _discard_orphaned_secrets_before_submit(self, job_id: UUID) -> None:
         """Detach stale launch material without racing a live supervisor.
@@ -573,6 +593,7 @@ class LocalHarborRunner:
         job_dir = self.job_dir(spec.job_id)
         runtime_state_path = self._prepare_runtime_for_submit(spec.job_id)
         self._discard_orphaned_secrets_before_submit(spec.job_id)
+        self._discard_inert_evidence(spec.job_id)
         job_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         # An existing retry directory may have been created under a permissive
         # umask by an older worker. Tighten it before job.yaml, runtime links,

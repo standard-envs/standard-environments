@@ -48,6 +48,10 @@ class _CountingOps:
         self.lstats[path.name] += 1
         return path.lstat()
 
+    def provider_session_state(self, session_id: str) -> str:
+        del session_id
+        return "absent"
+
 
 class _CountingObservation(dict[str, object]):
     def __init__(self, value: dict[str, object], counts: Counter[str]) -> None:
@@ -258,9 +262,19 @@ def _scrub_credential(path: Path) -> None:
     ],
 )
 async def test_r10a_end_observation_rejects_post_end_artifact_mutation(
-    session, users, tmp_path: Path, mutation, expected_reason: str
+    session,
+    users,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mutation,
+    expected_reason: str,
 ) -> None:
     """The worker caller persists exact invalid authority and aggregate-only rows."""
+    monkeypatch.setattr(
+        harbor_evidence._RealOps,  # noqa: SLF001 - isolate the R10 mutation
+        "provider_session_state",
+        lambda _self, _session_id: "absent",
+    )
     capture = tmp_path / "capture"
     shutil.copytree(FIXTURE, capture)
     if mutation is _scrub_credential:
