@@ -452,6 +452,8 @@ def _evidence_projection(evidence: _TrialEvidence) -> dict[str, str]:
             "verifier_isolation_unproven",
             "observation_failed",
             "isolation_unavailable",
+            "artifact_identity_mismatch",
+            "artifact_hmac_mismatch",
         }:
             raise ValueError("unsupported invalid evidence reason")
         return {
