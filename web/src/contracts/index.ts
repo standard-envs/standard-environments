@@ -179,7 +179,8 @@ export interface TaskSummary {
   readonly state: TaskState;
   readonly version: string;
   readonly updatedAt: string;
-  readonly criteriaCount: number;
+  /** Absent until the task-list API publishes an authoritative count. */
+  readonly criteriaCount: number | null;
   readonly lastScore: number | null;
 }
 

@@ -3,6 +3,8 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { Page, TaskSummary } from "@/contracts";
+
 import * as fixtures from "./fixtures";
 import * as api from "./client";
 import * as authoringApi from "./authoring-client";
@@ -55,7 +57,7 @@ beforeEach(() => {
 
 describe("queryKeys", () => {
   it("nests trial keys under the trial and criteria under the task", () => {
-    expect(queryKeys.taskList()).toEqual(["tasks"]);
+    expect(queryKeys.taskList("u1", 0, 50)).toEqual(["tasks", "u1", 0, 50]);
     expect(queryKeys.task("t1")).toEqual(["task", "t1"]);
     expect(queryKeys.criteria("t1")).toEqual(["task", "t1", "criteria"]);
     expect(queryKeys.trials("t1")).toEqual(["task", "t1", "trials"]);
@@ -456,14 +458,143 @@ describe("useAgentRoster", () => {
 
 describe("useTaskList", () => {
   it("resolves the list", async () => {
+    vi.spyOn(api, "fetchTaskList").mockResolvedValue(
+      taskSummaryPage(0, "Visible task"),
+    );
     const { Wrapper } = wrapper();
-    const { result } = renderHook(() => useTaskList(), { wrapper: Wrapper });
+    const { result } = renderHook(
+      () => useTaskList("dev-contributor", 0, 50),
+      { wrapper: Wrapper },
+    );
 
     expect(result.current.isPending).toBe(true);
     await waitFor(() => expect(result.current.data).toBeDefined());
-    expect(result.current.data?.length).toBe(fixtures.taskList.length);
+    expect(result.current.data?.items).toHaveLength(1);
+  });
+
+  it("keeps only the current bounded visible page", async () => {
+    const pages = [taskSummaryPage(0, "Page zero"), taskSummaryPage(1, "Page one")];
+    const load = vi.spyOn(api, "fetchTaskList").mockImplementation(
+      (async (
+        _devUserId?: string,
+        offset = 0,
+      ) => pages[offset] ?? pages[0]) as unknown as typeof api.fetchTaskList,
+    );
+    const useBoundedTaskList = useTaskList as unknown as (
+      devUserId: string,
+      offset: number,
+      limit: number,
+    ) => { data?: Page<TaskSummary>; isPending: boolean };
+    const { client, Wrapper } = wrapper({ gcTime: Infinity });
+    const mounted = renderHook(
+      ({ offset }) => useBoundedTaskList("dev-contributor", offset, 1),
+      { initialProps: { offset: 0 }, wrapper: Wrapper },
+    );
+    await waitFor(() => expect(mounted.result.current.data?.offset).toBe(0));
+
+    mounted.rerender({ offset: 1 });
+    await waitFor(() => expect(mounted.result.current.data?.offset).toBe(1));
+    await waitFor(() =>
+      expect(
+        client.getQueryCache().findAll({ queryKey: ["tasks"] }),
+      ).toHaveLength(1),
+    );
+
+    expect({
+      calls: load.mock.calls.map((call) => call.slice(0, 3)),
+      currentOffset: mounted.result.current.data?.offset,
+      cachedTaskPages: client
+        .getQueryCache()
+        .findAll({ queryKey: ["tasks"] })
+        .map((query) => query.queryKey),
+    }).toEqual({
+      calls: [
+        ["dev-contributor", 0, 1],
+        ["dev-contributor", 1, 1],
+      ],
+      currentOffset: 1,
+      cachedTaskPages: [["tasks", "dev-contributor", 1, 1]],
+    });
+  });
+
+  it("isolates delayed fork-source pages by identity", async () => {
+    const requests: Array<{
+      devUserId: string;
+      resolve: (page: Page<TaskSummary>) => void;
+    }> = [];
+    const load = vi.spyOn(api, "fetchTaskList").mockImplementation(
+      ((devUserId = "missing-identity") =>
+        new Promise<Page<TaskSummary>>((resolve) => {
+          requests.push({ devUserId, resolve });
+        })) as unknown as typeof api.fetchTaskList,
+    );
+    const useIdentityTaskList = useTaskList as unknown as (
+      devUserId: string,
+      offset: number,
+      limit: number,
+    ) => { data?: Page<TaskSummary> };
+    const { Wrapper } = wrapper({ gcTime: Infinity });
+    const mounted = renderHook(
+      ({ devUserId }) => useIdentityTaskList(devUserId, 0, 50),
+      {
+        initialProps: { devUserId: "dev-contributor" },
+        wrapper: Wrapper,
+      },
+    );
+    await waitFor(() => expect(requests).toHaveLength(1));
+
+    mounted.rerender({ devUserId: "dev-lab" });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    if (requests[1]) {
+      await act(async () => {
+        requests[1]?.resolve(taskSummaryPage(0, "New identity row"));
+      });
+      await waitFor(() =>
+        expect(mounted.result.current.data?.items[0]?.title).toBe(
+          "New identity row",
+        ),
+      );
+    }
+    await act(async () => {
+      requests[0]?.resolve(taskSummaryPage(0, "Old identity row"));
+    });
+
+    expect({
+      calls: load.mock.calls.map((call) => call[0]),
+      rendered: mounted.result.current.data?.items[0]?.title,
+    }).toEqual({
+      calls: ["dev-contributor", "dev-lab"],
+      rendered: "New identity row",
+    });
   });
 });
+
+function taskSummaryPage(offset: number, title: string): Page<TaskSummary> {
+  return {
+    items: [
+      {
+        id:
+          offset === 0
+            ? "138920ac-ccea-4887-b7f7-d8e53cd0d2f3"
+            : "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+        org: "acme",
+        name: offset === 0 ? "page-zero" : "page-one",
+        title,
+        domain: "finance",
+        state: "accepted",
+        version: "1",
+        updatedAt: "2026-08-21T12:00:00Z",
+        criteriaCount: 0,
+        lastScore: null,
+      },
+    ],
+    total: 2,
+    limit: 1,
+    offset,
+  };
+}
 
 describe("useWorkspace with a trial", () => {
   it("fills every resource in the envelope", async () => {

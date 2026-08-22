@@ -73,6 +73,14 @@ const draftWireSchema = z.object({
   current: revisionWireSchema,
 });
 
+const draftDetailWireSchema = draftWireSchema.extend({
+  forked_from_digest: digest.nullable().optional(),
+  contributor_id: z.string().min(1),
+  updated_at: z.string().datetime({ offset: true }),
+  state: reviewState,
+  submission_id: uuid.nullable().optional(),
+});
+
 const draftGateWireSchema = revisionWireSchema.extend({
   draft_id: uuid,
   validity_gate: gateWireSchema.extend({ revision_id: uuid }).nullable().default(null),
@@ -136,6 +144,13 @@ export interface AuthoringWorkspace {
   readonly criteria: CriteriaSet;
 }
 
+export interface ForkDraftResult {
+  readonly draftId: string;
+  readonly revisionId: string;
+  readonly org: string;
+  readonly name: string;
+}
+
 async function authoringJson(path: string, devUserId: string, init?: RequestInit) {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method: "GET",
@@ -156,6 +171,28 @@ function authoringError(payload: unknown, status: number): string {
     if (typeof detail === "string") return detail;
   }
   return `Authoring request failed with HTTP ${status}`;
+}
+
+export async function createOrResumeForkDraft(
+  taskId: string,
+  name: string,
+  devUserId: string,
+  signal?: AbortSignal,
+): Promise<ForkDraftResult> {
+  const wire = draftDetailWireSchema.parse(
+    await authoringJson(`/tasks/${taskId}/fork`, devUserId, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+      signal,
+    }),
+  );
+  return {
+    draftId: wire.draft_id,
+    revisionId: wire.current.revision_id,
+    org: wire.org,
+    name: wire.name,
+  };
 }
 
 function gateStatus(

@@ -27,7 +27,8 @@ import {
 } from "./trial-stream";
 
 export const queryKeys = {
-  taskList: () => ["tasks"] as const,
+  taskList: (devUserId: string, offset: number, limit: number) =>
+    ["tasks", devUserId, offset, limit] as const,
   task: (taskId: string | undefined) => ["task", taskId ?? ""] as const,
   authoringWorkspace: (taskId: string | undefined, devUserId: string | undefined) =>
     ["task", taskId ?? "", devUserId ?? "", "authoring"] as const,
@@ -226,8 +227,28 @@ export function useTrialAssociation(
   });
 }
 
-export function useTaskList() {
-  return useQuery({ queryKey: queryKeys.taskList(), queryFn: api.fetchTaskList });
+export function useTaskList(devUserId: string, offset: number, limit: number) {
+  const queryClient = useQueryClient();
+  const queryKey = useMemo(
+    () => queryKeys.taskList(devUserId, offset, limit),
+    [devUserId, limit, offset],
+  );
+  const query = useQuery({
+    queryKey,
+    queryFn: ({ signal }) => api.fetchTaskList(devUserId, offset, limit, signal),
+    gcTime: 0,
+  });
+
+  useEffect(() => {
+    if (!query.isSuccess) return;
+    queryClient.removeQueries({
+      predicate: (candidate) =>
+        candidate.queryKey[0] === "tasks" &&
+        candidate.queryKey.some((part, index) => part !== queryKey[index]),
+    });
+  }, [query.isSuccess, queryKey, queryClient]);
+
+  return query;
 }
 
 export function useAgentRoster(devUserId: string) {
