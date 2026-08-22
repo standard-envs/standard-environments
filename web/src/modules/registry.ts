@@ -18,6 +18,7 @@ import { lazy, type ComponentType } from "react";
 import { credentialVaultManifest } from "./credential-vault/manifest";
 import { criteriaListManifest } from "./criteria-list/manifest";
 import { failureModesManifest } from "./failure-modes/manifest";
+import { forkComparisonManifest } from "./fork-comparison/manifest";
 import { gradePanelManifest } from "./grade-panel/manifest";
 import { hintLadderManifest } from "./hint-ladder/manifest";
 import { instructionEditorManifest } from "./instruction-editor/manifest";
@@ -43,6 +44,7 @@ const MODULES: readonly AnyModuleManifest[] = [
   // the same registry as the workbench, which is what stops "user settings"
   // becoming the one page with its own bespoke rendering path.
   credentialVaultManifest,
+  forkComparisonManifest,
 ].map(erase);
 
 export const MODULE_REGISTRY: Readonly<Record<string, AnyModuleManifest>> =

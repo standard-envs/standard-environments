@@ -189,6 +189,99 @@ export interface TaskSummary {
   readonly lastScore: number | null;
 }
 
+export type ComparisonMeasurement =
+  | { readonly status: "measured"; readonly summary: string }
+  | { readonly status: "not_measured" };
+
+export interface ForkComparisonSide {
+  readonly label: string;
+  readonly digest: string;
+  readonly bundle: {
+    readonly instruction: string;
+    readonly criteria: CriteriaSet;
+    readonly taskToml: string;
+    readonly apps: readonly string[];
+  };
+  readonly instruments: {
+    readonly gate: ComparisonMeasurement;
+    readonly criterionResults: ComparisonMeasurement;
+    readonly hintCurve: ComparisonMeasurement;
+    readonly failureAttribution: ComparisonMeasurement;
+  };
+}
+
+export interface TextDiffLine {
+  readonly kind: "unchanged" | "added" | "removed";
+  readonly value: string;
+}
+
+export interface TextFieldDiff {
+  readonly status: "changed" | "unchanged";
+  readonly lines: readonly TextDiffLine[];
+}
+
+export interface CriterionFieldDiff {
+  readonly field: "statement" | "weight";
+  readonly parent: string;
+  readonly fork: string;
+}
+
+export interface CriterionDiff {
+  readonly id: string;
+  readonly status: "added" | "removed" | "changed";
+  readonly fields: readonly CriterionFieldDiff[];
+}
+
+export interface ForkBundleDiff {
+  readonly instruction: TextFieldDiff;
+  readonly criteria: {
+    readonly status: "changed" | "unchanged";
+    readonly changes: readonly CriterionDiff[];
+  };
+  readonly taskToml: TextFieldDiff & {
+    readonly identityChange?: {
+      readonly parent: string;
+      readonly fork: string;
+    };
+  };
+  readonly apps: {
+    readonly status: "changed" | "unchanged";
+    readonly added: readonly string[];
+    readonly removed: readonly string[];
+  };
+}
+
+export interface ForkComparison {
+  readonly draftId: string;
+  readonly parent: ForkComparisonSide;
+  readonly fork: ForkComparisonSide;
+  readonly diff: ForkBundleDiff;
+  readonly gateRun: {
+    readonly revisionId: string;
+    readonly estimatedUsd: number;
+    readonly active: boolean;
+  };
+}
+
+export type ComparisonGateRunErrorCode =
+  | "spend_refused"
+  | "credential_conflict"
+  | "gate_run_refused"
+  | "platform_revalidation_unavailable"
+  | "stale_revision"
+  | "unknown";
+
+export class ComparisonGateRunError extends Error {
+  constructor(
+    message: string,
+    readonly code: ComparisonGateRunErrorCode,
+    readonly remedy: string,
+  ) {
+    super(message);
+    this.name = "ComparisonGateRunError";
+  }
+}
+
 /* ── Criteria (rewardkit `tests/`, SPEC §5.2) ─────────────────────────── */
 
 /**

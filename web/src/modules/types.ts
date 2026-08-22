@@ -35,6 +35,7 @@ import type {
   Credential,
   CredentialDraft,
   CriteriaSet,
+  ForkComparison,
   GateResult,
   GradeReport,
   Task,
@@ -86,6 +87,8 @@ export interface ResourceMap {
    *  endpoint that would populate one, so a module cannot render a token even
    *  by mistake. */
   credentials: readonly Credential[];
+  /** Explicit opt-in comparison; never supplied to the default draft editor. */
+  forkComparison: ForkComparison;
 }
 
 export type ResourceKey = keyof ResourceMap;
@@ -120,6 +123,8 @@ export interface ActionMap {
   "grade.setGroundTruth": (criterionId: string, score: number) => Promise<void>;
   "credentials.add": (draft: CredentialDraft) => Promise<void>;
   "credentials.revoke": (credentialId: string) => Promise<void>;
+  "draft.runGate": () => Promise<void>;
+  "ui.openDraft": (draftId: string) => void;
   "ui.openTrial": (trialId: string) => void;
   "ui.openCriterion": (criterionId: string) => void;
 }
@@ -168,6 +173,8 @@ export const ACTION_CAPABILITY: Readonly<
    */
   "credentials.add": null,
   "credentials.revoke": null,
+  "draft.runGate": "canWrite",
+  "ui.openDraft": null,
   "ui.openTrial": null,
   "ui.openCriterion": null,
 };

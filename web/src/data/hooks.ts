@@ -18,6 +18,7 @@ import type { ActionEnvelope, ResourceEnvelope } from "@/modules/types";
 
 import * as api from "./client";
 import * as authoringApi from "./authoring-client";
+import * as forkComparisonApi from "./fork-comparison-client";
 import {
   isLiveTrialReference,
   streamTrial,
@@ -32,6 +33,8 @@ export const queryKeys = {
   task: (taskId: string | undefined) => ["task", taskId ?? ""] as const,
   authoringWorkspace: (taskId: string | undefined, devUserId: string | undefined) =>
     ["task", taskId ?? "", devUserId ?? "", "authoring"] as const,
+  draftAuthoring: (draftId: string, devUserId: string) =>
+    ["draft", draftId, devUserId, "authoring"] as const,
   criteria: (taskId: string | undefined) => ["task", taskId ?? "", "criteria"] as const,
   trials: (taskId: string | undefined) => ["task", taskId ?? "", "trials"] as const,
   transcript: (trialId: string, devUserId = "") =>
@@ -47,6 +50,20 @@ export const queryKeys = {
     ["launch-task", taskId, devUserId] as const,
   activeRun: (taskId: string, devUserId: string) =>
     ["active-run", taskId, devUserId] as const,
+  forkComparisonDraft: (draftId: string, devUserId: string) =>
+    ["draft", draftId, devUserId, "comparison-draft"] as const,
+  forkComparisonParent: (
+    parentTaskId: string,
+    parentDigest: string,
+    devUserId: string,
+  ) =>
+    [
+      "task",
+      parentTaskId,
+      parentDigest,
+      devUserId,
+      "comparison-parent",
+    ] as const,
 };
 
 const TERMINAL_JOB_STATUSES: ReadonlySet<api.PlatformJobStatus> = new Set([
@@ -269,6 +286,90 @@ export interface Workspace {
   error: Error | null;
   resources: ResourceEnvelope;
   actions: ActionEnvelope;
+}
+
+export function useForkComparison(
+  draftId: string,
+  devUserId: string,
+): Workspace {
+  const queryClient = useQueryClient();
+  const draftKey = queryKeys.forkComparisonDraft(draftId, devUserId);
+  const draft = useQuery({
+    queryKey: draftKey,
+    queryFn: ({ signal }) =>
+      forkComparisonApi.loadForkDraftSnapshot(draftId, devUserId, signal),
+    enabled: Boolean(draftId) && Boolean(devUserId),
+    refetchInterval: (query) =>
+      query.state.data?.gateRun.active ? 2_000 : false,
+  });
+  const parentTaskId = draft.data?.parentTaskId ?? "";
+  const parentDigest = draft.data?.parentDigest ?? "";
+  const parentKey = queryKeys.forkComparisonParent(
+    parentTaskId,
+    parentDigest,
+    devUserId,
+  );
+  const parent = useQuery({
+    queryKey: parentKey,
+    queryFn: ({ signal }) =>
+      forkComparisonApi.loadForkParentSnapshot(
+        parentTaskId,
+        parentDigest,
+        devUserId,
+        signal,
+      ),
+    enabled: Boolean(parentTaskId) && Boolean(parentDigest) && Boolean(devUserId),
+    staleTime: 60_000,
+  });
+  const assembled = useMemo(() => {
+    if (!draft.data || !parent.data) return {};
+    try {
+      return {
+        comparison: forkComparisonApi.combineForkComparison(
+          draft.data,
+          parent.data,
+        ),
+      };
+    } catch (cause) {
+      return {
+        error: cause instanceof Error ? cause : new Error("Comparison is incoherent."),
+      };
+    }
+  }, [draft.data, parent.data]);
+  const gate = useMutation({
+    mutationFn: async () => {
+      const current = queryClient.getQueryData<
+        forkComparisonApi.ForkDraftComparisonSnapshot
+      >(draftKey);
+      if (!current) throw new Error("Fork comparison is not loaded.");
+      await forkComparisonApi.runForkGate(
+        draftId,
+        current.gateRun.revisionId,
+        current.gateRun.estimatedUsd,
+        devUserId,
+      );
+    },
+    onError: () =>
+      queryClient.invalidateQueries({ queryKey: draftKey }),
+    onSuccess: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: draftKey }),
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.draftAuthoring(draftId, devUserId),
+        }),
+      ]),
+  });
+
+  return {
+    isLoading:
+      draft.isPending ||
+      (Boolean(parentTaskId) && parent.isPending),
+    error: draft.error ?? parent.error ?? assembled.error ?? null,
+    resources: assembled.comparison
+      ? { forkComparison: assembled.comparison }
+      : {},
+    actions: { "draft.runGate": gate.mutateAsync },
+  };
 }
 
 /**

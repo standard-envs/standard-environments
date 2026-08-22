@@ -26,7 +26,7 @@ const reviewState = z.enum([
   "rejected",
 ]);
 
-const gateWireSchema = z.object({
+export const gateWireSchema = z.object({
   nop_reward: z.number().nullable(),
   oracle_reward: z.number().nullable(),
   nop_exceptions: z.number().int().nonnegative().nullable(),
@@ -120,7 +120,7 @@ const rubricWireSchema = z.object({
   optional: z.boolean(),
 });
 
-const criteriaWireSchema = z.object({
+export const criteriaWireSchema = z.object({
   revision_id: uuid,
   aggregation: z.enum([
     "weighted_mean",
@@ -146,7 +146,7 @@ const criteriaWireSchema = z.object({
 });
 const taskCriteriaWireSchema = criteriaWireSchema.omit({ revision_id: true });
 
-const draftWorkspaceWireSchema = z.object({
+export const draftWorkspaceWireSchema = z.object({
   draft: draftDetailWireSchema,
   parent_task_id: uuid.nullable(),
   revision_id: uuid,
@@ -159,8 +159,30 @@ const draftWorkspaceWireSchema = z.object({
   app_slugs: z.array(z.string().min(1)),
   criteria: taskCriteriaWireSchema,
   estimated_usd: z.number().nonnegative(),
+  active_job_id: uuid.nullable(),
+  active_job_status: z.string().nullable(),
+  active_live_trial_ids: z.array(z.string()),
   validity_gate: gateWireSchema.nullable().default(null),
 });
+
+export type DraftWorkspaceWire = z.infer<typeof draftWorkspaceWireSchema>;
+
+export function assertDraftWorkspaceCoherence(
+  wire: DraftWorkspaceWire,
+  expectedDraftId: string,
+): void {
+  const current = wire.draft.current;
+  if (
+    wire.draft.draft_id !== expectedDraftId ||
+    current.revision_id !== wire.revision_id ||
+    current.sequence !== wire.sequence ||
+    current.manifest_digest !== wire.manifest_digest ||
+    current.harbor_digest !== wire.harbor_digest ||
+    (wire.draft.forked_from_digest ?? null) !== wire.forked_from_digest
+  ) {
+    throw new Error("Draft workspace response is not one coherent revision");
+  }
+}
 
 export interface AuthoringWorkspace {
   readonly draftId: string;
@@ -180,6 +202,8 @@ export interface DraftAuthoringWorkspace {
   readonly contributorId: string;
   readonly updatedAt: string;
   readonly digest: string;
+  readonly parentTaskId: string | null;
+  readonly forkedFromDigest: string | null;
   readonly document: AuthoringDocument;
   readonly apps: readonly AppRef[];
   readonly criteria: CriteriaSet;
@@ -194,15 +218,7 @@ export async function loadDraftAuthoringWorkspace(
   const wire = draftWorkspaceWireSchema.parse(
     await authoringJson(`/drafts/${draftId}/workspace`, principalId, { signal }),
   );
-  if (
-    wire.draft.draft_id !== draftId ||
-    wire.draft.current.revision_id !== wire.revision_id ||
-    wire.draft.current.sequence !== wire.sequence ||
-    wire.draft.current.manifest_digest !== wire.manifest_digest ||
-    wire.draft.current.harbor_digest !== wire.harbor_digest
-  ) {
-    throw new Error("Draft workspace response is not one coherent revision");
-  }
+  assertDraftWorkspaceCoherence(wire, draftId);
   return {
     kind: "draft",
     draftId: wire.draft.draft_id,
@@ -214,6 +230,8 @@ export async function loadDraftAuthoringWorkspace(
     contributorId: wire.draft.contributor_id,
     updatedAt: wire.draft.updated_at,
     digest: wire.harbor_digest,
+    parentTaskId: wire.parent_task_id,
+    forkedFromDigest: wire.forked_from_digest,
     document: { instruction: wire.instruction },
     apps: wire.app_slugs.map((slug) => ({ id: slug, name: slug })),
     criteria: mapCriteria({ ...wire.criteria, revision_id: wire.revision_id }),
@@ -266,7 +284,11 @@ export interface ForkDraftResult {
   readonly name: string;
 }
 
-async function authoringJson(path: string, devUserId: string, init?: RequestInit) {
+export async function authoringJson(
+  path: string,
+  devUserId: string,
+  init?: RequestInit,
+) {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method: "GET",
     ...init,
@@ -379,7 +401,11 @@ function gateChecks(gate: z.infer<typeof gateWireSchema> | null): GateCheck[] {
   ];
 }
 
-function mapCriteria(wire: z.infer<typeof criteriaWireSchema>): CriteriaSet {
+export function mapCriteria(
+  wire:
+    | z.infer<typeof criteriaWireSchema>
+    | Omit<z.infer<typeof criteriaWireSchema>, "revision_id">,
+): CriteriaSet {
   return {
     aggregation: wire.aggregation,
     criteria: wire.criteria.map((criterion) => ({

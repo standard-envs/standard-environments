@@ -39,4 +39,15 @@ test("discovers, forks, opens, and edits one exact draft revision", async ({
     sequence: 2,
     instruction: "Browser-updated exact instruction",
   });
+
+  await page.getByRole("link", { name: "Compare with parent" }).click();
+  await expect(page).toHaveURL(`/tasks/drafts/${draftId}/compare`);
+  await expect(
+    page.getByRole("heading", { name: "Parent vs fork comparison" }),
+  ).toBeVisible();
+  const changes = page.getByRole("region", { name: "Bundle changes" });
+  await expect(changes.getByText("+ Browser-updated exact instruction")).toBeVisible();
+  await expect(changes.getByText(/Task identity .* → harness\/browser-fork/)).toBeVisible();
+  const fork = page.getByRole("region", { name: "Fork harness/browser-fork" });
+  await expect(fork.getByText("not measured")).toHaveCount(4);
 });
