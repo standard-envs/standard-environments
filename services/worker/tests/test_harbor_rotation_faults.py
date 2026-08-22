@@ -447,6 +447,7 @@ async def test_r8_rotation_failure_uses_registered_harbor_verification_hook(
         expected_exception is not None and type(hook_error) is expected_exception
     )
     quarantine = rename_script.paths.get(ROTATE_ORIGINAL, (None, None))[1]
+    replacement = rename_script.paths.get(INSTALL_REPLACEMENT, (None, None))[0]
     original_marker = verifier_dir / "agent-mounted-marker"
     restored_original = (
         original_marker.is_file()
@@ -488,6 +489,7 @@ async def test_r8_rotation_failure_uses_registered_harbor_verification_hook(
             f"verifier-replacement-{event.trial_id}",
         },
         "replacement_was_precreated": rename_script.replacement_was_precreated,
+        "replacement_removed": replacement is not None and not replacement.exists(),
         "restored_original": restored_original,
         "quarantine_retained": quarantine_retained,
         "quarantine_removed": quarantine is not None and not quarantine.exists(),
@@ -512,6 +514,7 @@ async def test_r8_rotation_failure_uses_registered_harbor_verification_hook(
         "path_contract_holds": True,
         "event_specific_artifact_names": True,
         "replacement_was_precreated": True,
+        "replacement_removed": True,
         "restored_original": not rollback_fails,
         "quarantine_retained": rollback_fails,
         "quarantine_removed": not rollback_fails,

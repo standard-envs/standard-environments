@@ -303,7 +303,7 @@ async def test_configured_harbor_loads_one_stable_stdlib_shim_by_state_path_only
     assert control.capture["harbor_version"] == "0.21.0"
     assert (
         control.capture["source_sha256"]
-        == "5d7ba60ab353a30f769f188663ae0ea591d502ce1d9d25824e4229bbfc6de565"
+        == "97f26f3b4c3368d2a4dbf7811d5cf94b2fcc3c33c8ae48e483f0d9c6c0e20ebe"
     )
     assert control.capture["disallowed_imports"] == []
     assert "ge_core" not in control.capture["imports"]

@@ -112,6 +112,7 @@ class _RotationCore:
             try:
                 self._ops.rename(quarantine, verifier_dir)
             except OSError:
+                self._discard_replacement(replacement)
                 self._record_invalid(status_name, "isolation_unavailable")
                 raise EvidenceIsolationUnavailable from None
             self._discard_replacement(replacement)
