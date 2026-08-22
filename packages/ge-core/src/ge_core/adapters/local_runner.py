@@ -29,6 +29,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import errno
+import hashlib
 import json
 import logging
 import os
@@ -72,6 +73,12 @@ _AGENT_CHANNEL_FILE = "agent-channel.json"
 _VERIFIER_CHANNEL_FILE = "verifier-channel.json"
 _RUNTIME_CONFIG_FILE = ".runtime-job.yaml"
 _RUNTIME_STATE_FILE = "runtime.json"
+_PLUGIN_MODULE = "ge_harbor_plugin"
+_PLUGIN_IMPORT_PATH = f"{_PLUGIN_MODULE}:PlatformEvidencePlugin"
+_PLUGIN_SOURCE_SHA256 = (
+    "54bba23af1eabbf03ad78e5220810474903f5c1494f4a396e088410d2b9d477c"
+)
+_PLUGIN_STATE_FILE = "private-state"
 _MAX_HANDLE_BYTES = 64 * 1024
 
 
@@ -270,7 +277,60 @@ class LocalHarborRunner:
             config.setdefault("n_concurrent_trials", self._n_concurrent_trials)
         return config
 
-    def _child_env(self, spec: JobSpec, job_dir: Path | None = None) -> dict[str, str]:
+    def _prepare_harbor_plugin(self, job_dir: Path) -> tuple[Path, Path]:
+        """Copy the pinned shim and create its only private state channel."""
+        source_path = Path(__file__).resolve().parents[1] / "harbor_plugin_shim.py"
+        source = source_path.read_bytes()
+        source_digest = hashlib.sha256(source).hexdigest()
+        if source_digest != _PLUGIN_SOURCE_SHA256:
+            raise RuntimeError(
+                "packaged Harbor plugin shim does not match its pinned digest: "
+                f"{source_digest}"
+            )
+
+        nonce = uuid4().hex
+        private_root = job_dir / _SECRETS_SUBDIR
+        private_root.mkdir(mode=0o700, exist_ok=True)
+        os.chmod(private_root, 0o700)
+        plugin_root = private_root / f".harbor-plugin-{nonce}"
+        state_root = private_root / f".harbor-state-{nonce}"
+        plugin_root.mkdir(mode=0o700)
+        state_root.mkdir(mode=0o700)
+        os.chmod(plugin_root, 0o700)
+        os.chmod(state_root, 0o700)
+
+        plugin_path = plugin_root / f"{_PLUGIN_MODULE}.py"
+        self._write_private_file(plugin_path, source)
+        if (
+            hashlib.sha256(plugin_path.read_bytes()).hexdigest()
+            != _PLUGIN_SOURCE_SHA256
+        ):
+            raise RuntimeError("copied Harbor plugin shim failed digest verification")
+        self._write_private_file(state_root / _PLUGIN_STATE_FILE, os.urandom(32))
+        return plugin_root.resolve(), state_root.resolve()
+
+    @staticmethod
+    def _write_private_file(path: Path, payload: bytes) -> None:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+        flags |= getattr(os, "O_NOFOLLOW", 0)
+        descriptor = os.open(path, flags, 0o600)
+        try:
+            with os.fdopen(descriptor, "wb") as stream:
+                descriptor = -1
+                stream.write(payload)
+                stream.flush()
+                os.fsync(stream.fileno())
+        finally:
+            if descriptor >= 0:
+                os.close(descriptor)
+
+    def _child_env(
+        self,
+        spec: JobSpec,
+        job_dir: Path | None = None,
+        *,
+        plugin_root: Path | None = None,
+    ) -> dict[str, str]:
         """The non-secret environment inherited by the Harbor process.
 
         1. the frozen platform bootstrap environment
@@ -310,6 +370,8 @@ class LocalHarborRunner:
                 "credentials in the vault"
             )
         env.update(spec.extra_env)
+        if plugin_root is not None:
+            env["PYTHONPATH"] = str(plugin_root)
         return env
 
     def _credential_channels(
@@ -516,6 +578,7 @@ class LocalHarborRunner:
         # umask by an older worker. Tighten it before job.yaml, runtime links,
         # or role-channel material can appear beneath it.
         os.chmod(job_dir, 0o700)
+        plugin_root, plugin_state = self._prepare_harbor_plugin(job_dir)
         (job_dir / _CONFIG_FILE).write_text(
             yaml.safe_dump(self._render_config(spec), sort_keys=True)
         )
@@ -600,6 +663,10 @@ class LocalHarborRunner:
                 _LOG_FILE,
                 "--exit-code",
                 _EXIT_CODE_FILE,
+                "--plugin",
+                _PLUGIN_IMPORT_PATH,
+                "--plugin-state",
+                str(plugin_state),
             ]
             if agent_channel is not None:
                 command.extend(("--agent-channel", str(agent_channel)))
@@ -608,7 +675,7 @@ class LocalHarborRunner:
             process = subprocess.Popen(
                 command,
                 cwd=job_dir,
-                env=self._child_env(spec, job_dir),
+                env=self._child_env(spec, job_dir, plugin_root=plugin_root),
                 # Own session: the job outlives the API process that started it.
                 start_new_session=True,
                 stdin=subprocess.DEVNULL,
