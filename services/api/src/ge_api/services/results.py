@@ -440,6 +440,7 @@ def _evidence_projection(evidence: _TrialEvidence) -> dict[str, str]:
         if evidence.reason not in {
             "verifier_isolation_unproven",
             "observation_failed",
+            "isolation_unavailable",
         }:
             raise ValueError("unsupported invalid evidence reason")
         return {

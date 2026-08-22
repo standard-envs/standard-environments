@@ -76,7 +76,7 @@ _RUNTIME_STATE_FILE = "runtime.json"
 _PLUGIN_MODULE = "ge_harbor_plugin"
 _PLUGIN_IMPORT_PATH = f"{_PLUGIN_MODULE}:PlatformEvidencePlugin"
 _PLUGIN_SOURCE_SHA256 = (
-    "54bba23af1eabbf03ad78e5220810474903f5c1494f4a396e088410d2b9d477c"
+    "5d7ba60ab353a30f769f188663ae0ea591d502ce1d9d25824e4229bbfc6de565"
 )
 _PLUGIN_STATE_FILE = "private-state"
 _MAX_HANDLE_BYTES = 64 * 1024

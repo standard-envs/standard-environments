@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import cast
 from uuid import UUID, uuid4
 
+import pytest
 import sqlalchemy as sa
 from reference_receipt_stager import ReferenceRunBinding, stage_reference_run
 from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -122,8 +123,13 @@ async def test_r4a_programmatic_ge_claims_cannot_create_evidence(
     assert "host_attested" not in json.dumps(trial.harbor_payload, sort_keys=True)
 
 
-async def test_r7_observation_failure_persists_without_sidecars(session, users) -> None:
-    """The new closed invalid reason is durable but remains aggregate-only."""
+@pytest.mark.parametrize(
+    "invalid_reason", ["observation_failed", "isolation_unavailable"]
+)
+async def test_closed_invalid_reason_persists_without_sidecars(
+    session, users, invalid_reason: EvidenceInvalidReason
+) -> None:
+    """Closed invalid reasons are durable but remain aggregate-only."""
     trial_dir = next(path.parent for path in RECOVERY.glob("*/result.json"))
     trial_result = json.loads((trial_dir / "result.json").read_text())
     harbor_result = json.loads((RECOVERY / "result.json").read_text())
@@ -144,7 +150,7 @@ async def test_r7_observation_failure_persists_without_sidecars(session, users) 
                 result=trial_result,
                 evidence=_TrialEvidence(
                     authority="invalid",
-                    reason="observation_failed",
+                    reason=invalid_reason,
                     reward_details=details,
                     reward_details_present=True,
                     reward_errors={
@@ -170,7 +176,7 @@ async def test_r7_observation_failure_persists_without_sidecars(session, users) 
         if key.startswith("_ge_")
     } == {
         AUTHORITY_KEY: "invalid",
-        AUTHORITY_REASON_KEY: "observation_failed",
+        AUTHORITY_REASON_KEY: invalid_reason,
     }
     criterion_ids = set(
         await session.scalars(
