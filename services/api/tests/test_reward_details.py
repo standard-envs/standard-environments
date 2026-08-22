@@ -12,7 +12,11 @@ import sqlalchemy as sa
 
 import ge_api.db.tables as db_tables
 from ge_api.db.tables import Base, GtGrade, Trial, TrialReward
-from ge_api.services.results import ingest_trial_result, read_trial_results
+from ge_api.services.results import (
+    _read_trial_results,
+    _TrialCandidate,
+    ingest_trial_result,
+)
 from ge_core.models.trial import RewardStatus
 from ge_core.scrubber import Scrubber
 
@@ -117,6 +121,17 @@ def _write_terminal_trial(
         details_path.unlink(missing_ok=True)
     else:
         details_path.write_text(json.dumps(details), encoding="utf-8")
+
+
+def _terminal_candidate(root: Path) -> _TrialCandidate:
+    [candidate] = _read_trial_results(root).candidates
+    assert isinstance(candidate.result, dict)
+    return candidate
+
+
+async def _ingest_candidate(session, candidate: _TrialCandidate) -> None:
+    assert isinstance(candidate.result, dict)
+    await ingest_trial_result(session, candidate.result, _evidence=candidate.evidence)
 
 
 def test_trial_criterion_results_table_is_registered() -> None:
@@ -248,9 +263,9 @@ def test_terminal_reader_collects_reward_details_evidence(tmp_path) -> None:
     details = _details()
     _write_terminal_trial(tmp_path, payload, details=details)
 
-    [terminal] = read_trial_results(tmp_path)
+    candidate = _terminal_candidate(tmp_path)
 
-    assert terminal["_ge_reward_details"] == details
+    assert candidate.evidence.reward_details == details
 
 
 def test_terminal_reader_namespaces_step_reward_details(tmp_path) -> None:
@@ -279,9 +294,9 @@ def test_terminal_reader_namespaces_step_reward_details(tmp_path) -> None:
         encoding="utf-8",
     )
 
-    [terminal] = read_trial_results(tmp_path)
+    candidate = _terminal_candidate(tmp_path)
 
-    assert terminal["_ge_reward_details"] == {
+    assert candidate.evidence.reward_details == {
         "review/quality": {
             "score": 1.0,
             "criteria": [{"id": "ver_review", "value": 1}],
@@ -293,8 +308,14 @@ async def test_reward_details_ingest_is_per_criterion(session, users, tmp_path) 
     payload = _trial_payload()
     _write_terminal_trial(tmp_path, payload, details=_details())
 
-    [terminal] = read_trial_results(tmp_path)
-    await ingest_trial_result(session, terminal, submitted_by="dev-contributor")
+    candidate = _terminal_candidate(tmp_path)
+    assert isinstance(candidate.result, dict)
+    await ingest_trial_result(
+        session,
+        candidate.result,
+        submitted_by="dev-contributor",
+        _evidence=candidate.evidence,
+    )
 
     rewards = dict(
         (
@@ -336,8 +357,8 @@ async def test_reward_details_must_bind_to_a_terminal_dimension(
     payload["verifier_result"] = {"rewards": {"other_score": 0.5}}
     _write_terminal_trial(tmp_path, payload, details=_details())
 
-    [terminal] = read_trial_results(tmp_path)
-    await ingest_trial_result(session, terminal)
+    candidate = _terminal_candidate(tmp_path)
+    await _ingest_candidate(session, candidate)
 
     assert (
         await session.scalar(sa.select(sa.func.count()).select_from(_criterion_table()))
@@ -348,8 +369,14 @@ async def test_reward_details_must_bind_to_a_terminal_dimension(
 async def test_criterion_ids_join_to_gt_grades(session, users, tmp_path) -> None:
     payload = _trial_payload()
     _write_terminal_trial(tmp_path, payload, details=_details())
-    [terminal] = read_trial_results(tmp_path)
-    await ingest_trial_result(session, terminal, submitted_by="dev-contributor")
+    candidate = _terminal_candidate(tmp_path)
+    assert isinstance(candidate.result, dict)
+    await ingest_trial_result(
+        session,
+        candidate.result,
+        submitted_by="dev-contributor",
+        _evidence=candidate.evidence,
+    )
     session.add(
         GtGrade(
             trial_id=TRIAL_ID,
@@ -385,16 +412,16 @@ async def test_ingest_is_idempotent_and_replaces_stale_criteria(
 ) -> None:
     payload = _trial_payload()
     _write_terminal_trial(tmp_path, payload, details=_details())
-    [terminal] = read_trial_results(tmp_path)
-    await ingest_trial_result(session, terminal)
-    await ingest_trial_result(session, terminal)
+    candidate = _terminal_candidate(tmp_path)
+    await _ingest_candidate(session, candidate)
+    await _ingest_candidate(session, candidate)
 
     assert (
         await session.scalar(sa.select(sa.func.count()).select_from(_criterion_table()))
         == 3
     )
 
-    replacement = {
+    replacement: dict[str, object] = {
         "mean_score": {
             "score": 0.0,
             "criteria": [{"id": "ver_new", "name": "new", "value": 0}],
@@ -403,8 +430,8 @@ async def test_ingest_is_idempotent_and_replaces_stale_criteria(
     }
     updated = _trial_payload(reward=0.0)
     _write_terminal_trial(tmp_path, updated, details=replacement)
-    [terminal] = read_trial_results(tmp_path)
-    await ingest_trial_result(session, terminal)
+    candidate = _terminal_candidate(tmp_path)
+    await _ingest_candidate(session, candidate)
 
     rows = list(await session.scalars(sa.select(_criterion_table())))
     assert [(row.criterion_id, row.score) for row in rows] == [("ver_new", 0.0)]
@@ -415,12 +442,12 @@ async def test_terminal_snapshot_without_details_clears_stale_criteria(
 ) -> None:
     payload = _trial_payload()
     _write_terminal_trial(tmp_path, payload, details=_details())
-    [terminal] = read_trial_results(tmp_path)
-    await ingest_trial_result(session, terminal)
+    candidate = _terminal_candidate(tmp_path)
+    await _ingest_candidate(session, candidate)
 
     _write_terminal_trial(tmp_path, payload, details=None)
-    [terminal] = read_trial_results(tmp_path)
-    await ingest_trial_result(session, terminal)
+    candidate = _terminal_candidate(tmp_path)
+    await _ingest_candidate(session, candidate)
 
     assert (
         await session.scalar(sa.select(sa.func.count()).select_from(_criterion_table()))
@@ -433,13 +460,13 @@ async def test_void_trial_yields_no_criterion_rows_and_a_void_state(
 ) -> None:
     payload = _trial_payload()
     _write_terminal_trial(tmp_path, payload, details=_details())
-    [terminal] = read_trial_results(tmp_path)
-    await ingest_trial_result(session, terminal)
+    candidate = _terminal_candidate(tmp_path)
+    await _ingest_candidate(session, candidate)
 
     void = _trial_payload(reward=None, exception_type="RewardFileNotFoundError")
     _write_terminal_trial(tmp_path, void, details=None)
-    [terminal] = read_trial_results(tmp_path)
-    await ingest_trial_result(session, terminal)
+    candidate = _terminal_candidate(tmp_path)
+    await _ingest_candidate(session, candidate)
 
     trial = await session.get(Trial, TRIAL_ID)
     assert trial.exception_type == "RewardFileNotFoundError"

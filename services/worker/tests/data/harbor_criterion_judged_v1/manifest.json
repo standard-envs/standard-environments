@@ -1,0 +1,242 @@
+{
+  "artifact_sha256": {
+    "no_reward/lock.json": "6f65b30bad13b15b4c9fd35ac08b72df286bf9b406ab5457974db134fa4ffaff",
+    "no_reward/result.json": "70f9b35044d5e991e5e1d014eb2ce75b1f9928287bd3301c4222560f0c0049e9",
+    "no_reward/task-no_reward__zkcuZMj/config.json": "c58e16348dfa9c2eca5d0a4259c9a50e300ac2cb3c14573a834831c76f324507",
+    "no_reward/task-no_reward__zkcuZMj/lock.json": "ad06a9ab0b84be295f0a5698a1a0dc727591a2d1549c26390234a4127857ae86",
+    "no_reward/task-no_reward__zkcuZMj/result.json": "45e5abe33c70861a870ef59a99f3f10b815bf1e4b418769668cca0e92a460031",
+    "no_reward/task-no_reward__zkcuZMj/trial.log": "939d87792e2d55bef52933de1c8a6c2c42343da92ac0021427f2093454d795ff",
+    "no_reward/task-no_reward__zkcuZMj/verifier/test-stdout.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "recovery/lock.json": "7aaf36bfd8bb8ffb8f0d49860c0483ed03d2fcb9ba38ada3dc251118d356f03f",
+    "recovery/result.json": "b3f03f0d4217d084551b08d81c46f2e1cddc7fcea5a807177f28fe24d77a452b",
+    "recovery/task-recovery__Lp7bgke/config.json": "b7e2ebd9059c1aa7079d8449fc8b2d3cd262f17a12dc10fed1bbbd2efbee09cc",
+    "recovery/task-recovery__Lp7bgke/lock.json": "060f7ac7f89f4cf52f548ac75a4df212214ab10f1bdcd021e0ae2e75cf9d005d",
+    "recovery/task-recovery__Lp7bgke/result.json": "b0e88cdf81f0da92f913206ccb3728853ed081a3560645cfdc4b5a55602a7121",
+    "recovery/task-recovery__Lp7bgke/trial.log": "d88454a40cd1785496259331b22e6f763a470b5680cc0ae58db7d93a24b58b73",
+    "recovery/task-recovery__Lp7bgke/verifier/reward-details.json": "3bbea8a1fe0b50d813fcb78a54485f76b54243899767ee36833783a02d05405d",
+    "recovery/task-recovery__Lp7bgke/verifier/reward-errors.json": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "recovery/task-recovery__Lp7bgke/verifier/reward.json": "c7796ff40f2cb8e6f6ab9aa2e5cff9b492b978ef7b409a6a0d0d715eb5c5510d",
+    "recovery/task-recovery__Lp7bgke/verifier/test-stdout.txt": "d5a3ca11d9085d59778458d00d892db1870891e77793c788839b142a33c1c14d",
+    "reference-envelope/child-exit.json": "3dd4bb51ac8841d26211814528119f0c8288aa2280f1b0a6cc3727cffcc05855",
+    "reference-envelope/end-observation.json": "023a890d0803ecfb35b63958c2f1cabfa9db0189923582f04493b39502a74de7",
+    "reference-envelope/hmac.key": "630dcd2966c4336691125448bbb25b4ff412a49c732db2c8abc1b8581bd710dd",
+    "reference-envelope/reference-envelope.json": "972b8f86c8640e362df97ad8196d8b41318b9a5007e797d4e438e7abe64a4441",
+    "reference-envelope/run-binding.json": "3ed23f672a51396e4438ddae1775baadb574123b55af6c46dc5a79384a84082b",
+    "terminal_error/lock.json": "bc21628b0c4801509c07961dee395ba912a951050d80c1b15a69d42527be4200",
+    "terminal_error/result.json": "530706e17b0140d177f8b320088611b84f620dcd08142c62d8033f587ac88453",
+    "terminal_error/task-terminal_error__7mSKSNK/config.json": "dc42446514539ec670951b8d4c4ec0beaec74c543ba101a2edcd79bf08814341",
+    "terminal_error/task-terminal_error__7mSKSNK/lock.json": "229d90330d1aa3ce653fee82a4c2292e78c2ac7a9c6130f27cfb4bce2e16f424",
+    "terminal_error/task-terminal_error__7mSKSNK/result.json": "36ba453015c84a76d33072e0f9a15db87491dfb040176730d45576e19cb27563",
+    "terminal_error/task-terminal_error__7mSKSNK/trial.log": "f414a2b5ff45131ae26459312330961e76d9732ee160eceedeefcda5c2d9aac4",
+    "terminal_error/task-terminal_error__7mSKSNK/verifier/reward-details.json": "40fcb9eb2b8f9fbf60f0ca53d496837fda647f9e99a34e63eecb8a5ae1e0f27c",
+    "terminal_error/task-terminal_error__7mSKSNK/verifier/reward-errors.json": "3168ff8778cecf94ed09caa95498d454d818bc822b108a6bca9e8623adf5b35a",
+    "terminal_error/task-terminal_error__7mSKSNK/verifier/reward.json": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "terminal_error/task-terminal_error__7mSKSNK/verifier/test-stdout.txt": "c5d25280c1f27fe99b295c053123a89bfc1576c8d29e5c4f4b6d81e9fa4c301e"
+  },
+  "base_sha": "f327d14c20f290c4fa50ca3f763250587904caf9",
+  "capture_command": "UV_CACHE_DIR=/private/tmp/ge-p1-106-capture-cache python3 services/worker/tests/capture_criterion_fixture.py --output services/worker/tests/data/harbor_criterion_judged_v1",
+  "classification": "deterministic_local_judge",
+  "format": "harbor_criterion_judged_v1",
+  "ge_criteria_git_tree": "f4fb44c19958c69ed9457c24dfb38f0dc340f2a6",
+  "judge_configuration": {
+    "endpoint": "/v1/chat/completions",
+    "recovery": [
+      429,
+      429,
+      200
+    ],
+    "steady": [
+      200
+    ],
+    "terminal_error": [
+      429,
+      429,
+      429
+    ],
+    "unexpected_requests": "capture_failure"
+  },
+  "judge_configuration_sha256": "8a82b87cb3ad846c466b2e71fa4be332b37e7d76077f84e3046ea4d74e576764",
+  "model_identifiers": [
+    "openai/gpt-5-mini",
+    "openai/gpt-5-nano",
+    "openai/gpt-5"
+  ],
+  "reference_envelope": {
+    "format": "ge-reference-harbor-envelope-v1",
+    "hmac_test_vector": {
+      "hmac_sha256": "2bbedfa5854cd594aa26b6d05edbf10c3e4e233fa024c686b46b845ca7ea7d88",
+      "identity_json": "{\"ctime_ns\":44,\"device\":11,\"inode\":22,\"links\":1,\"mode\":33152,\"mtime_ns\":33,\"size\":15}",
+      "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "payload_hex": "7b227175616c697479223a317d0a",
+      "relative_path": "trial/verifier/reward.json"
+    },
+    "launch_nonce": "22222222-2222-2222-2222-222222222222",
+    "platform_job_id": "11111111-1111-1111-1111-111111111111",
+    "scenario": "recovery"
+  },
+  "scenarios": {
+    "no_reward": {
+      "absent_sidecars": [
+        "reward.json",
+        "reward-details.json",
+        "reward-errors.json"
+      ],
+      "agent_files": [],
+      "harbor_argv": [
+        "/var/folders/lz/k60c1b354mggfxz6wcpj6pbw0000gn/T/ge-p1-106-capture-env-e4qvl08u/venv/bin/harbor",
+        "run",
+        "--path",
+        "$CAPTURE_ROOT/task-no_reward",
+        "--agent",
+        "nop",
+        "--env",
+        "docker",
+        "--jobs-dir",
+        "$CAPTURE_ROOT/jobs-no_reward",
+        "--job-name",
+        "ticket-106-no_reward",
+        "--n-concurrent",
+        "1",
+        "--max-retries",
+        "0",
+        "--yes"
+      ],
+      "harbor_job_id": "4b112800-1a60-489a-b316-572bcd6a5a3a",
+      "judge_log": null,
+      "present_sidecars": [],
+      "task_digest": "sha256:42d54d2c5fc28d75f1708f74b6c8467119c22ef38042d0eda2880175120b7ce4",
+      "trial_id": "90b722cf-12d8-4689-844c-faf1ed4d60cd",
+      "trial_name": "task-no_reward__zkcuZMj"
+    },
+    "recovery": {
+      "absent_sidecars": [],
+      "agent_files": [],
+      "harbor_argv": [
+        "/var/folders/lz/k60c1b354mggfxz6wcpj6pbw0000gn/T/ge-p1-106-capture-env-e4qvl08u/venv/bin/harbor",
+        "run",
+        "--path",
+        "$CAPTURE_ROOT/task-recovery",
+        "--agent",
+        "nop",
+        "--env",
+        "docker",
+        "--jobs-dir",
+        "$CAPTURE_ROOT/jobs-recovery",
+        "--job-name",
+        "ticket-106-recovery",
+        "--n-concurrent",
+        "1",
+        "--max-retries",
+        "0",
+        "--yes"
+      ],
+      "harbor_job_id": "638f2ae4-6e06-4270-83cf-f6787cd37f9f",
+      "judge_log": {
+        "counts": {
+          "gpt-5-mini": 3,
+          "gpt-5-nano": 1
+        },
+        "events": [
+          {
+            "model": "gpt-5-mini",
+            "ordinal": 1,
+            "unexpected": null
+          },
+          {
+            "model": "gpt-5-nano",
+            "ordinal": 1,
+            "unexpected": null
+          },
+          {
+            "model": "gpt-5-mini",
+            "ordinal": 2,
+            "unexpected": null
+          },
+          {
+            "model": "gpt-5-mini",
+            "ordinal": 3,
+            "unexpected": null
+          }
+        ],
+        "scenario": "recovery"
+      },
+      "present_sidecars": [
+        "reward.json",
+        "reward-details.json",
+        "reward-errors.json"
+      ],
+      "task_digest": "sha256:42ecd3e8c1b8f8c84dbb7af9c1d242c739a543579e4f39b03a694d72ad2fe4e1",
+      "trial_id": "a9e01a64-2a77-4c5d-b1ae-f66346978e7e",
+      "trial_name": "task-recovery__Lp7bgke"
+    },
+    "terminal_error": {
+      "absent_sidecars": [],
+      "agent_files": [],
+      "harbor_argv": [
+        "/var/folders/lz/k60c1b354mggfxz6wcpj6pbw0000gn/T/ge-p1-106-capture-env-e4qvl08u/venv/bin/harbor",
+        "run",
+        "--path",
+        "$CAPTURE_ROOT/task-terminal_error",
+        "--agent",
+        "nop",
+        "--env",
+        "docker",
+        "--jobs-dir",
+        "$CAPTURE_ROOT/jobs-terminal_error",
+        "--job-name",
+        "ticket-106-terminal_error",
+        "--n-concurrent",
+        "1",
+        "--max-retries",
+        "0",
+        "--yes"
+      ],
+      "harbor_job_id": "c07efb2f-4f55-4c5e-8a63-4aa8ac8693b9",
+      "judge_log": {
+        "counts": {
+          "gpt-5": 3
+        },
+        "events": [
+          {
+            "model": "gpt-5",
+            "ordinal": 1,
+            "unexpected": null
+          },
+          {
+            "model": "gpt-5",
+            "ordinal": 2,
+            "unexpected": null
+          },
+          {
+            "model": "gpt-5",
+            "ordinal": 3,
+            "unexpected": null
+          }
+        ],
+        "scenario": "terminal_error"
+      },
+      "present_sidecars": [
+        "reward.json",
+        "reward-details.json",
+        "reward-errors.json"
+      ],
+      "task_digest": "sha256:0038b2f9d7f246bd4621979d2c1f0279ac7700799511ff6ba2395974737104b9",
+      "trial_id": "ea263bec-43e7-4f55-87aa-0ce8fe6eb116",
+      "trial_name": "task-terminal_error__7mSKSNK"
+    }
+  },
+  "source_sha256": {
+    "services/worker/tests/capture_criterion_fixture.py": "6c7080c20557d3cb175f3e52dc9fb5eb577276a57293f612a8c9f27cec19140d",
+    "services/worker/tests/local_openai_judge.py": "612bdd74decfc0e87ed669d360e75d01366c2660182164092a245399092df104",
+    "services/worker/tests/reference_receipt_stager.py": "986aa292aace94e88d74941062059d80ac08f46276f692480f8617185f71562d",
+    "uv.lock": "570eab76d9b6921024067fd8160d82a33d38620f4e241b4bf934f43b10a67d2b"
+  },
+  "uv_lock_sha256": "570eab76d9b6921024067fd8160d82a33d38620f4e241b4bf934f43b10a67d2b",
+  "verifier_image": "ge-verifier@sha256:78aaef4534d6976ba3c574d3860d45b02c39ba9ae73be497ea54a18c4bb2bd56",
+  "versions": {
+    "ge-criteria": "0.2.0",
+    "harbor": "0.21.0",
+    "harbor-rewardkit": "0.1.7",
+    "litellm": "1.97.0"
+  }
+}

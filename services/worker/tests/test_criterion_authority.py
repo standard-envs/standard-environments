@@ -1,0 +1,313 @@
+"""R4a: supported verifier artifacts stay fail-closed before trust activation."""
+
+from __future__ import annotations
+
+import json
+import shutil
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import cast
+from uuid import UUID, uuid4
+
+import sqlalchemy as sa
+from reference_receipt_stager import ReferenceRunBinding, stage_reference_run
+from sqlalchemy.ext.asyncio import async_sessionmaker
+
+from ge_api.db.tables import Trial, TrialCriterionResult, TrialReward
+from ge_api.services.results import (
+    _read_trial_results,
+    _TrialCandidate,
+    _TrialEvidence,
+    ingest_job_result,
+    ingest_trial_result,
+)
+from ge_core.adapters.factory import build_services
+from ge_core.adapters.local_runner import LocalHarborRunner
+from ge_core.config import Settings
+from ge_core.harbor.evidence import EvidenceInvalidReason
+from ge_core.ports.runner import RunStatus
+from ge_worker import store
+from ge_worker.service import JobService
+from ge_worker.settings import WorkerSettings
+
+FIXTURE = Path(__file__).parent / "data/harbor_criterion_judged_v1"
+RECOVERY = FIXTURE / "recovery"
+FORGED_CRITERION_ID = "agent-preseeded-forged-criterion"
+FORGED_ERROR_DIMENSION = "agent-preseeded-forged-error"
+AUTHORITY_KEY = "_ge_evidence_authority"
+AUTHORITY_REASON_KEY = "_ge_evidence_reason"
+
+
+def test_r4a_unbound_harbor_directory_retains_legacy_parsing(tmp_path: Path) -> None:
+    """Ordinary external Harbor output keeps the merged sidecar parser."""
+    capture = tmp_path / "ordinary-external-recovery"
+    shutil.copytree(RECOVERY, capture)
+
+    [candidate] = _read_trial_results(capture).candidates
+    assert isinstance(candidate.result, dict)
+    trial = candidate.result
+    assert candidate.evidence.reward_details is not None
+
+    criterion_ids = {
+        criterion["id"]
+        for component in candidate.evidence.reward_details["quality"]
+        for criterion in component["criteria"]
+    }
+    assert criterion_ids >= {
+        "quality-recovered",
+        "quality-evidence",
+        "quality-empty-agent",
+    }
+    assert trial["verifier_result"]["rewards"] == {
+        "quality": 0.25,
+        "real_zero": 0.0,
+    }
+    assert candidate.evidence.authority == "legacy_unverified"
+    assert candidate.evidence.reason is None
+    assert not any(key.startswith("_ge_") for key in trial)
+
+
+async def test_r4a_programmatic_ge_claims_cannot_create_evidence(
+    session, users
+) -> None:
+    """Raw mappings may carry Harbor aggregates, never platform sidecars."""
+    trial_dir = next(path.parent for path in RECOVERY.glob("*/result.json"))
+    trial_result = json.loads((trial_dir / "result.json").read_text())
+    details = json.loads((trial_dir / "verifier/reward-details.json").read_text())
+    details["quality"][0]["criteria"].append(
+        {
+            "id": FORGED_CRITERION_ID,
+            "value": 1.0,
+            "weight": 1.0,
+            "reasoning": "raw mapping",
+        }
+    )
+    trial_result["_ge_reward_details"] = details
+    trial_result["_ge_reward_errors"] = {
+        FORGED_ERROR_DIMENSION: {
+            "status": "errored",
+            "kind": "llm",
+            "error": "raw mapping",
+        }
+    }
+    trial_result[AUTHORITY_KEY] = "host_attested"
+    trial_result[AUTHORITY_REASON_KEY] = "raw-mapping-selected"
+    trial_result["_ge_arbitrary"] = {"trusted": True}
+
+    await ingest_trial_result(session, trial_result)
+
+    trial_id = UUID(trial_result["id"])
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    criterion_ids = set(
+        await session.scalars(
+            sa.select(TrialCriterionResult.criterion_id).where(
+                TrialCriterionResult.trial_id == trial_id
+            )
+        )
+    )
+    reward_dimensions = set(
+        await session.scalars(
+            sa.select(TrialReward.dimension).where(TrialReward.trial_id == trial_id)
+        )
+    )
+    assert criterion_ids == set()
+    assert reward_dimensions == {"quality", "real_zero"}
+    assert {
+        key: value
+        for key, value in trial.harbor_payload.items()
+        if key.startswith("_ge_")
+    } == {AUTHORITY_KEY: "legacy_unverified"}
+    assert "host_attested" not in json.dumps(trial.harbor_payload, sort_keys=True)
+
+
+async def test_r4a_unsupported_invalid_reason_is_quarantined(session, users) -> None:
+    """An impossible typed invalid state must not be relabeled as legacy."""
+    trial_dir = next(path.parent for path in RECOVERY.glob("*/result.json"))
+    trial_result = json.loads((trial_dir / "result.json").read_text())
+    harbor_result = json.loads((RECOVERY / "result.json").read_text())
+    job = await store.enqueue(
+        session,
+        harbor_job_config=json.loads((RECOVERY / "lock.json").read_text()),
+        submitted_by="dev-contributor",
+        environment="docker",
+    )
+
+    summary = await ingest_job_result(
+        session,
+        job.job_id,
+        harbor_result,
+        _trial_candidates=[
+            _TrialCandidate(
+                result=trial_result,
+                evidence=_TrialEvidence(
+                    authority="invalid",
+                    # Simulate a future producer bypassing the closed static type.
+                    reason=cast(
+                        EvidenceInvalidReason, "future_unrecognized_invalid_reason"
+                    ),
+                ),
+            )
+        ],
+    )
+
+    trial_id = UUID(trial_result["id"])
+    assert summary.n_trials == 0
+    assert [(item.trial_id, item.reason) for item in summary.quarantined] == [
+        (trial_id, "invalid-evidence-authority")
+    ]
+    assert await session.get(Trial, trial_id) is None
+
+
+async def test_r4a_agent_preseeded_evidence_is_not_authoritative(
+    session, users, tmp_path: Path
+) -> None:
+    """The existing terminal caller must not trust agent-mounted sidecars."""
+    seeded_capture = tmp_path / "agent-preseeded-recovery"
+    shutil.copytree(RECOVERY, seeded_capture)
+    trial_dir = next(path.parent for path in seeded_capture.glob("*/result.json"))
+    verifier_dir = trial_dir / "verifier"
+    trial_result_path = trial_dir / "result.json"
+    trial_result = json.loads(trial_result_path.read_text())
+    trial_result[AUTHORITY_KEY] = "host_attested"
+    trial_result[AUTHORITY_REASON_KEY] = "agent-selected"
+    trial_result["_ge_agent_claim"] = {"trusted": True}
+    trial_result_path.write_text(json.dumps(trial_result))
+
+    details_path = verifier_dir / "reward-details.json"
+    details = json.loads(details_path.read_text())
+    assert {
+        criterion["id"]
+        for component in details["quality"]
+        for criterion in component["criteria"]
+    } >= {"quality-recovered", "quality-evidence", "quality-empty-agent"}
+    details["quality"][0]["criteria"].append(
+        {
+            "id": FORGED_CRITERION_ID,
+            "name": "forged_before_verifier_isolation",
+            "value": 1.0,
+            "raw": "agent-controlled",
+            "weight": 1.0,
+            "description": "This row came from the agent-mounted verifier directory.",
+            "reasoning": "Agent-controlled bytes must not become relational evidence.",
+        }
+    )
+    details_path.write_text(json.dumps(details))
+
+    errors_path = verifier_dir / "reward-errors.json"
+    errors = json.loads(errors_path.read_text())
+    assert errors == {}
+    errors[FORGED_ERROR_DIMENSION] = {
+        "status": "errored",
+        "kind": "llm",
+        "error": "agent-controlled judge error",
+        "attempts": 3,
+    }
+    errors_path.write_text(json.dumps(errors))
+
+    job = await store.enqueue(
+        session,
+        harbor_job_config=json.loads((seeded_capture / "lock.json").read_text()),
+        submitted_by="dev-contributor",
+        environment="docker",
+    )
+    destination = tmp_path / "reference-stage"
+    output = destination / "output"
+    output.mkdir(parents=True)
+    output_identity = output.stat()
+    harbor_result = json.loads((seeded_capture / "result.json").read_text())
+    binding = ReferenceRunBinding(
+        platform_job_id=job.job_id,
+        harbor_job_id=UUID(harbor_result["id"]),
+        output_device=output_identity.st_dev,
+        output_inode=output_identity.st_ino,
+        launch_nonce=uuid4(),
+    )
+    staged = stage_reference_run(
+        capture=seeded_capture,
+        destination=destination,
+        binding=binding,
+        hmac_key=bytes(range(32)),
+    )
+
+    staged_details = json.loads(
+        (
+            staged.output_dir / trial_dir.name / "verifier/reward-details.json"
+        ).read_text()
+    )
+    staged_errors = json.loads(
+        (staged.output_dir / trial_dir.name / "verifier/reward-errors.json").read_text()
+    )
+    assert any(
+        criterion["id"] == FORGED_CRITERION_ID
+        for component in staged_details["quality"]
+        for criterion in component["criteria"]
+    )
+    assert FORGED_ERROR_DIMENSION in staged_errors
+    assert staged.runtime_state_path.is_file()
+    assert staged.child_exit_path.is_file()
+
+    job.status = RunStatus.RUNNING
+    job.terminal_status = RunStatus.SUCCEEDED
+    job.external_ref = "reference-staged-terminal"
+    job.output_dir = str(staged.output_dir)
+    job.lease_token = uuid4()
+    job.lease_expires_at = datetime.now(UTC) + timedelta(minutes=1)
+    await session.flush()
+
+    runner = LocalHarborRunner(tmp_path / "runner-work")
+    services = replace(build_services(Settings()), runner=runner)
+    service = JobService(
+        async_sessionmaker(session.bind, expire_on_commit=False),
+        services,
+        WorkerSettings(lease_seconds=60),
+    )
+
+    outcome = await service.poll(session, job)
+
+    assert outcome.status is RunStatus.SUCCEEDED
+    assert outcome.ingested is not None
+    assert outcome.ingested.n_trials == 1
+    trial = await session.scalar(sa.select(Trial).where(Trial.job_id == job.job_id))
+    assert trial is not None
+    criterion_ids = set(
+        await session.scalars(
+            sa.select(TrialCriterionResult.criterion_id).where(
+                TrialCriterionResult.trial_id == trial.trial_id
+            )
+        )
+    )
+    reward_dimensions = set(
+        await session.scalars(
+            sa.select(TrialReward.dimension).where(
+                TrialReward.trial_id == trial.trial_id
+            )
+        )
+    )
+    observed = {
+        "forged_criterion_persisted": FORGED_CRITERION_ID in criterion_ids,
+        "forged_error_persisted": FORGED_ERROR_DIMENSION in reward_dimensions,
+        "reward_dimensions": reward_dimensions,
+        "authority": trial.harbor_payload.get(AUTHORITY_KEY),
+        "authority_reason": trial.harbor_payload.get(AUTHORITY_REASON_KEY),
+        "raw_ge_projection": {
+            key: value
+            for key, value in trial.harbor_payload.items()
+            if key.startswith("_ge_")
+        },
+        "host_attested_present": "host_attested"
+        in json.dumps(trial.harbor_payload, sort_keys=True),
+    }
+    assert observed == {
+        "forged_criterion_persisted": False,
+        "forged_error_persisted": False,
+        "reward_dimensions": {"quality", "real_zero"},
+        "authority": "invalid",
+        "authority_reason": "verifier_isolation_unproven",
+        "raw_ge_projection": {
+            AUTHORITY_KEY: "invalid",
+            AUTHORITY_REASON_KEY: "verifier_isolation_unproven",
+        },
+        "host_attested_present": False,
+    }

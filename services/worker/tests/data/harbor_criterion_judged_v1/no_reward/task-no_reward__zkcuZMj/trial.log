@@ -1,0 +1,4 @@
+Collecting main service artifacts
+Skipping image OS validation for hb__f2a3a1cdc7bf433a1531d2309ed2a438: docker inspect returned 1
+The verifier.env contains an API key (often the case for LLM-based verifiers). You will incur costs associated with the API calls.
+Trial task-no_reward__zkcuZMj failed: No reward file found at /private/tmp/ge-p1-106-a1a-g2-v5/services/worker/tests/data/ge-p1-106-capture-run-c1l98df8/jobs-no_reward/ticket-106-no_reward/task-no_reward__zkcuZMj/verifier/reward.txt or /private/tmp/ge-p1-106-a1a-g2-v5/services/worker/tests/data/ge-p1-106-capture-run-c1l98df8/jobs-no_reward/ticket-106-no_reward/task-no_reward__zkcuZMj/verifier/reward.json

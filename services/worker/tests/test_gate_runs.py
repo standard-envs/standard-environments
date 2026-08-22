@@ -39,6 +39,7 @@ the evidence is in the ticket's Review.
 from __future__ import annotations
 
 import asyncio
+import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -96,6 +97,16 @@ class FakeRunner:
 
     def __init__(self, **by_rung: dict[str, Any] | None) -> None:
         self._by_rung = by_rung
+        self._sidecar_errors: dict[str, dict[str, object]] = {}
+        for rung, result in by_rung.items():
+            if not isinstance(result, dict):
+                continue
+            sidecars: dict[str, object] = {}
+            for trial in result.get("trial_results") or []:
+                if isinstance(trial, dict) and "_ge_reward_errors" in trial:
+                    sidecars[str(trial["trial_name"])] = trial.pop("_ge_reward_errors")
+            if sidecars:
+                self._sidecar_errors[rung] = sidecars
         self.submissions: list[JobSpec] = []
         self.rungs_run: list[str] = []
         self.status_value = RunStatus.SUCCEEDED
@@ -108,16 +119,39 @@ class FakeRunner:
         assert len(agents) == 1, f"a gate job must name one agent, got {agents}"
         return agents[0]["name"]
 
+    def _write_sidecar_output(self, rung: str, output_dir: Path) -> None:
+        result = self._by_rung[rung]
+        assert isinstance(result, dict)
+        output_dir.mkdir(parents=True)
+        for trial in result.get("trial_results") or []:
+            assert isinstance(trial, dict)
+            trial_dir = output_dir / trial["trial_name"]
+            verifier_dir = trial_dir / "verifier"
+            verifier_dir.mkdir(parents=True)
+            clean_trial = {
+                key: value for key, value in trial.items() if not key.startswith("_ge_")
+            }
+            (trial_dir / "result.json").write_text(json.dumps(clean_trial))
+            (trial_dir / "lock.json").write_text(
+                json.dumps({"task": {"digest": trial.get("_lock_task_digest")}})
+            )
+            (verifier_dir / "reward-errors.json").write_text(
+                json.dumps(self._sidecar_errors[rung][str(trial["trial_name"])])
+            )
+
     async def submit(self, spec: JobSpec) -> RunHandle:
         rung = self._rung_of(spec.harbor_job_config)
         self.submissions.append(spec)
         self.rungs_run.append(rung)
         self._handles[spec.job_id] = rung
+        output_dir = Path(f"/tmp/ge-gate/{spec.job_id}")
+        if rung in self._sidecar_errors:
+            self._write_sidecar_output(rung, output_dir)
         return RunHandle(
             job_id=spec.job_id,
             status=RunStatus.RUNNING,
             external_ref="4242",
-            output_dir=Path(f"/tmp/ge-gate/{spec.job_id}"),
+            output_dir=output_dir,
             started_at=datetime.now(UTC),
         )
 
@@ -131,7 +165,12 @@ class FakeRunner:
         if self.collect_error is not None:
             raise self.collect_error
         rung = self._handles[handle.job_id]
-        return self._by_rung.get(rung) or job_result([])
+        result = self._by_rung.get(rung) or job_result([])
+        if rung in self._sidecar_errors:
+            return {
+                key: value for key, value in result.items() if key != "trial_results"
+            }
+        return result
 
 
 def ladder(

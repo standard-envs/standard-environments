@@ -1695,7 +1695,9 @@ async def test_harbor_payload_round_trips_the_document_after_security_scrubbing(
 
     on_disk = readable_trials(COMPLETE_JOB)
     for trial in (await session.scalars(sa.select(Trial))).all():
-        assert trial.harbor_payload == _scrubbed(on_disk[trial.trial_name], shape_scrub)
+        expected = _scrubbed(on_disk[trial.trial_name], shape_scrub)
+        expected["_ge_evidence_authority"] = "legacy_unverified"
+        assert trial.harbor_payload == expected
 
     job_document = json.loads((COMPLETE_JOB / "result.json").read_text())
     job = await session.scalar(sa.select(Job))

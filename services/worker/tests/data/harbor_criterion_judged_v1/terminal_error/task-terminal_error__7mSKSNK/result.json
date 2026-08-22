@@ -1,0 +1,110 @@
+{
+    "id": "ea263bec-43e7-4f55-87aa-0ce8fe6eb116",
+    "task_name": "ge/ticket-106-terminal_error",
+    "trial_name": "task-terminal_error__7mSKSNK",
+    "trial_uri": "file:///private/tmp/ge-p1-106-a1a-g2-v5/services/worker/tests/data/ge-p1-106-capture-run-c1l98df8/jobs-terminal_error/ticket-106-terminal_error/task-terminal_error__7mSKSNK",
+    "task_id": {
+        "path": "/private/tmp/ge-p1-106-a1a-g2-v5/services/worker/tests/data/ge-p1-106-capture-run-c1l98df8/task-terminal_error"
+    },
+    "source": null,
+    "task_checksum": "17c6f877d89f334af44128cbdb0990f51a7c387130aac7ba0002890e423f6407",
+    "config": {
+        "task": {
+            "path": "/private/tmp/ge-p1-106-a1a-g2-v5/services/worker/tests/data/ge-p1-106-capture-run-c1l98df8/task-terminal_error",
+            "git_url": null,
+            "git_commit_id": null,
+            "name": null,
+            "ref": null,
+            "overwrite": false,
+            "download_dir": null,
+            "source": null
+        },
+        "trial_name": "task-terminal_error__7mSKSNK",
+        "trials_dir": "/private/tmp/ge-p1-106-a1a-g2-v5/services/worker/tests/data/ge-p1-106-capture-run-c1l98df8/jobs-terminal_error/ticket-106-terminal_error",
+        "install_only": false,
+        "timeout_multiplier": 1.0,
+        "agent_timeout_multiplier": null,
+        "verifier_timeout_multiplier": null,
+        "agent_setup_timeout_multiplier": null,
+        "environment_build_timeout_multiplier": null,
+        "agent": {
+            "name": "nop",
+            "import_path": null,
+            "model_name": null,
+            "n_concurrent": null,
+            "concurrency_group": null,
+            "skills": [],
+            "override_timeout_sec": null,
+            "override_setup_timeout_sec": null,
+            "max_timeout_sec": null,
+            "resume_trajectory": false,
+            "load_trajectory": null,
+            "extra_allowed_hosts": [],
+            "kwargs": {},
+            "mcp_servers": []
+        },
+        "environment": {
+            "type": "docker",
+            "import_path": null,
+            "force_build": false,
+            "delete": true,
+            "cpu_enforcement_policy": "auto",
+            "memory_enforcement_policy": "auto",
+            "override_cpus": null,
+            "override_memory_mb": null,
+            "override_storage_mb": null,
+            "override_gpus": null,
+            "override_tpu": null,
+            "mounts": null,
+            "extra_docker_compose": [],
+            "kwargs": {},
+            "extra_allowed_hosts": []
+        },
+        "verifier": {
+            "override_timeout_sec": null,
+            "max_timeout_sec": null,
+            "disable": false
+        },
+        "artifacts": [],
+        "extra_instruction_paths": [],
+        "job_id": "c07efb2f-4f55-4c5e-8a63-4aa8ac8693b9",
+        "source_trial": null
+    },
+    "agent_info": {
+        "name": "nop",
+        "version": "1.0.0",
+        "model_info": null
+    },
+    "agent_result": {
+        "n_input_tokens": null,
+        "n_cache_tokens": null,
+        "n_output_tokens": null,
+        "cost_usd": null,
+        "rollout_details": null,
+        "metadata": null
+    },
+    "verifier_result": {
+        "rewards": {}
+    },
+    "verifier_environment_mode": "separate",
+    "exception_info": null,
+    "started_at": "2026-08-22T03:33:50.237993Z",
+    "finished_at": "2026-08-22T03:34:21.237201Z",
+    "environment_setup": {
+        "started_at": "2026-08-22T03:33:50.262644Z",
+        "finished_at": "2026-08-22T03:33:51.138807Z"
+    },
+    "agent_setup": {
+        "started_at": "2026-08-22T03:33:51.138906Z",
+        "finished_at": "2026-08-22T03:33:51.138981Z"
+    },
+    "agent_execution": {
+        "started_at": "2026-08-22T03:33:51.139157Z",
+        "finished_at": "2026-08-22T03:33:51.139259Z"
+    },
+    "verifier": {
+        "started_at": "2026-08-22T03:34:02.123444Z",
+        "finished_at": "2026-08-22T03:34:21.237169Z"
+    },
+    "step_results": null
+}
