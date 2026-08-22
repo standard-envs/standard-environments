@@ -163,6 +163,8 @@ def main() -> int:
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--log", type=Path, required=True)
     parser.add_argument("--exit-code", type=Path, required=True)
+    parser.add_argument("--plugin", required=True)
+    parser.add_argument("--plugin-state", type=Path, required=True)
     args = parser.parse_args()
 
     # The parent published this nonce before spawning us. If recovery already
@@ -238,6 +240,10 @@ def main() -> int:
                         "-c",
                         str(args.runtime_config),
                         "--yes",
+                        "--plugin",
+                        args.plugin,
+                        "--plugin-kwarg",
+                        f"state_path={args.plugin_state}",
                     ],
                     stdin=subprocess.DEVNULL,
                     stdout=log,

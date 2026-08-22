@@ -992,6 +992,30 @@ async def test_cancel_preserves_success_that_completed_before_the_signal(
     assert (await runner.status(cancelled)).status is RunStatus.SUCCEEDED
 
 
+async def test_retry_and_terminal_cleanup_remove_harbor_plugin_state(
+    tmp_path: Path,
+) -> None:
+    harbor = _write_success_harbor(tmp_path / "harbor")
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin=str(harbor))
+    spec = _spec()
+
+    first = await _await_terminal(runner, await runner.submit(spec))
+    assert first.status is RunStatus.SUCCEEDED
+    job_dir = runner.job_dir(spec.job_id)
+    first_roots = set(job_dir.rglob(".harbor-*"))
+    assert len(first_roots) == 2
+
+    second = await runner.submit(spec)
+    second_roots = set(job_dir.rglob(".harbor-*"))
+    assert len(second_roots) == 2
+    assert first_roots.isdisjoint(second_roots)
+
+    second = await _await_terminal(runner, second)
+    assert second.status is RunStatus.SUCCEEDED
+    runner.discard_secrets(spec.job_id)
+    assert not list(job_dir.rglob(".harbor-*"))
+
+
 def test_discard_secrets_propagates_removal_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1681,7 +1705,18 @@ pathlib.Path({str(recorder)!r}).write_text(json.dumps({{
     assert all(resolved["verifier"].values())
     assert agent_secret not in resolved["verifier"].values()
     assert judge_secret not in resolved["agent"].values()
-    assert harbor_argv == ["run", "-c", ".runtime-job.yaml", "--yes"]
+    assert harbor_argv[:6] == [
+        "run",
+        "-c",
+        ".runtime-job.yaml",
+        "--yes",
+        "--plugin",
+        "ge_harbor_plugin:PlatformEvidencePlugin",
+    ]
+    assert harbor_argv[6] == "--plugin-kwarg"
+    state_name, state_path = harbor_argv[7].split("=", 1)
+    assert state_name == "state_path"
+    assert Path(state_path).is_dir()
     assert len(outer_commands) == 1
     outer_argv = " ".join(outer_commands[0])
     assert "ge_core.harbor_process" in outer_argv
@@ -1836,6 +1871,10 @@ def test_supervisor_publishes_launch_intent_before_wrapper_popen(
             str(log),
             "--exit-code",
             str(exit_code),
+            "--plugin",
+            "ge_harbor_plugin:PlatformEvidencePlugin",
+            "--plugin-state",
+            str(tmp_path),
         ],
     )
 
