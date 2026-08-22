@@ -591,6 +591,53 @@ describe("useWorkspace authoring mode", () => {
       ),
     ).toEqual(updated);
   });
+
+  it("keeps draft authoring cache unchanged when an instruction save rejects", async () => {
+    const initial: authoringApi.AuthoringWorkspace = {
+      draftId: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+      revisionId: "36af7554-ad7d-4141-b9bb-d31b12933aa0",
+      task: { ...fixtures.task, instruction: "Server instruction" },
+      criteria: { ...fixtures.criteria, criteria: [...fixtures.criteria.criteria] },
+    };
+    vi.spyOn(authoringApi, "loadAuthoringWorkspace").mockResolvedValue(initial);
+    vi.spyOn(authoringApi, "writeAuthoringInstruction").mockRejectedValue(
+      new Error("revision conflict"),
+    );
+    const { client, Wrapper } = wrapper();
+    const mounted = renderHook(
+      () =>
+        useWorkspace(
+          fixtures.TASK_ID,
+          undefined,
+          intents,
+          "dev-contributor",
+          "authoring",
+        ),
+      { wrapper: Wrapper },
+    );
+    const key = queryKeys.authoringWorkspace(
+      fixtures.TASK_ID,
+      "dev-contributor",
+    );
+
+    await waitFor(() =>
+      expect(mounted.result.current.resources.task?.instruction).toBe(
+        "Server instruction",
+      ),
+    );
+    await act(async () => {
+      await expect(
+        mounted.result.current.actions["task.setInstruction"]?.(
+          "Unsaved newer instruction",
+        ),
+      ).rejects.toThrow("revision conflict");
+    });
+
+    expect(client.getQueryData(key)).toEqual(initial);
+    expect(mounted.result.current.resources.task?.instruction).toBe(
+      "Server instruction",
+    );
+  });
 });
 
 describe("useWorkspace with a live trial", () => {
