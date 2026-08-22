@@ -25,11 +25,11 @@ class WorkerSettings(BaseSettings):
 
     #: Routing keys this worker claims. A second *pool* for a different kind of
     #: job is a new value here, not a new service -- and a single dev or CI
-    #: process claims both kinds, which is why this is a list rather than the
-    #: string it started as. Splitting them is then a deployment decision
+    #: process claims every configured kind, which is why this is a list rather
+    #: than the string it started as. Splitting them is then a deployment decision
     #: (`GE_WORKER_KINDS='["validity_gate"]'`) rather than a code change, which
     #: is what the `kind` column on `job_submissions` was for.
-    kinds: list[str] = ["harbor_run", "validity_gate"]
+    kinds: list[str] = ["harbor_run", "validity_gate", "image_build"]
     #: Harbor's `--env` provider for jobs submitted without one: "docker"
     #: locally, "gke" in cloud (D12).
     environment: str = "docker"

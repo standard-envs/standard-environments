@@ -40,6 +40,7 @@ type AuthoringErrorCode = Literal[
     "credential_conflict",
     "gate_run_refused",
     "platform_revalidation_unavailable",
+    "required_app_credentials_unsupported",
 ]
 
 
@@ -95,6 +96,32 @@ class AuthoringFileWrite(BaseModel):
 
     expected_revision_id: UUID
     content: str
+
+
+class DraftAppSelectionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_revision_id: UUID
+    base_image_id: UUID
+    app_ids: list[UUID]
+    wire_state_dumps: bool = True
+
+
+class AppSelectionRead(BaseModel):
+    app_slugs: list[str]
+
+
+class AppSelectionBuildRead(BaseModel):
+    status: Literal["ready", "pending", "failed"]
+    spec_digest: str | None
+    image: str
+    error: str | None = None
+
+
+class DraftAppSelectionRead(BaseModel):
+    draft: AuthoringDraftRead
+    selection: AppSelectionRead
+    build: AppSelectionBuildRead
 
 
 class JudgeRubricRead(BaseModel):

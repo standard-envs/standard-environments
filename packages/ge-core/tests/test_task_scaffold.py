@@ -40,7 +40,6 @@ def test_scaffold_is_deterministic_and_pinned_to_the_harbor_contract() -> None:
     assert set(files) == {
         ".gitignore",
         "README.md",
-        "environment/Dockerfile",
         "instruction.md",
         "solution/solve.sh",
         "task.toml",
@@ -64,6 +63,8 @@ def test_scaffold_is_deterministic_and_pinned_to_the_harbor_contract() -> None:
         "keywords": [],
     }
     assert task_toml["ge"] == {"profile_version": "1", "review_state": "draft"}
+    assert task_toml["environment"]["docker_image"] == "ge-minimal:0.1.0"
+    assert task_toml["environment"]["mcp_servers"] == []
     assert "environment" in task_toml["verifier"]
     assert b"harbor-canary GUID" in files["instruction.md"].data
     assert b"echo done > /app/output.txt" in files["solution/solve.sh"].data
