@@ -145,10 +145,12 @@ it("projects only an exact draft subject without fake task metadata", async () =
     "digest",
     "document",
     "draftId",
+    "forkedFromDigest",
     "gate",
     "kind",
     "name",
     "org",
+    "parentTaskId",
     "revisionId",
     "sequence",
     "state",
@@ -169,6 +171,21 @@ it("projects only an exact draft subject without fake task metadata", async () =
   await expect(
     loadDraftAuthoringWorkspace(DRAFT_ID, "dev-contributor", signal),
   ).rejects.toThrow();
+});
+
+it("fails closed when nested and root draft lineage describe different revisions", async () => {
+  const wire = draftWorkspaceWire({
+    forked_from_digest: `sha256:${"d".repeat(64)}`,
+  });
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(wire)));
+
+  await expect(
+    loadDraftAuthoringWorkspace(
+      DRAFT_ID,
+      "dev-contributor",
+      new AbortController().signal,
+    ),
+  ).rejects.toThrow("not one coherent revision");
 });
 
 it("shows the current revision and reload or retry guidance after a stale draft write", async () => {

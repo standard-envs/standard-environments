@@ -1,15 +1,18 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
 import { useEffect, useRef } from "react";
 
 import { StateChip } from "@/components/state-chip";
+import { buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import {
   AuthoringRequestError,
   loadDraftAuthoringWorkspace,
   writeDraftInstruction,
 } from "@/data/authoring-client";
+import { queryKeys } from "@/data/hooks";
 import { useIdentity } from "@/lib/identity";
 import { ModuleHost } from "@/modules/host";
 import type { LayoutConfig } from "@/modules/types";
@@ -35,7 +38,7 @@ export function DraftWorkbench({ draftId }: { draftId: string }) {
   const { identity, capabilities } = useIdentity();
   const queryClient = useQueryClient();
   const writeController = useRef<AbortController | undefined>(undefined);
-  const queryKey = ["draft", draftId, identity.userId, "authoring"] as const;
+  const queryKey = queryKeys.draftAuthoring(draftId, identity.userId);
   const workspace = useQuery({
     queryKey,
     queryFn: ({ signal }) =>
@@ -90,6 +93,14 @@ export function DraftWorkbench({ draftId }: { draftId: string }) {
         <StateChip state={draft.state} />
         <Chip title={draft.digest}>{draft.digest.slice(0, 13)}…</Chip>
         <div className="flex-1" />
+        {draft.parentTaskId && draft.forkedFromDigest ? (
+          <Link
+            href={`/tasks/drafts/${draft.draftId}/compare`}
+            className={buttonVariants({ variant: "default" })}
+          >
+            Compare with parent
+          </Link>
+        ) : null}
         <span className="font-mono text-[11px] text-faint">
           revision {draft.revisionId.slice(0, 13)}…
         </span>

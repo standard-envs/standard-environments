@@ -30,6 +30,7 @@ const RESOURCE_KEYS = {
   validityGate: true,
   taskTrials: true,
   credentials: true,
+  forkComparison: true,
 } satisfies Record<ResourceKey, true>;
 
 const isResourceKey = (key: string): key is ResourceKey => key in RESOURCE_KEYS;

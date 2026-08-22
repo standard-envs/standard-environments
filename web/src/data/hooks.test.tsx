@@ -3,16 +3,22 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { Page, TaskSummary } from "@/contracts";
+import {
+  ComparisonGateRunError,
+  type Page,
+  type TaskSummary,
+} from "@/contracts";
 
 import * as fixtures from "./fixtures";
 import * as api from "./client";
 import * as authoringApi from "./authoring-client";
+import * as forkComparisonApi from "./fork-comparison-client";
 import * as streamApi from "./trial-stream";
 import {
   queryKeys,
   transcriptFromAtif,
   useAgentRoster,
+  useForkComparison,
   useLiveTranscript,
   usePlatformRun,
   useTaskList,
@@ -65,11 +71,317 @@ describe("queryKeys", () => {
     expect(queryKeys.grade("r1", "u1")).toEqual(["trial", "r1", "u1", "grade"]);
     expect(queryKeys.agents("u1")).toEqual(["agents", "u1"]);
     expect(queryKeys.job("j1", "u1")).toEqual(["job", "j1", "u1"]);
+    expect(queryKeys.draftAuthoring("d1", "u1")).toEqual([
+      "draft",
+      "d1",
+      "u1",
+      "authoring",
+    ]);
+    expect(queryKeys.forkComparisonDraft("d1", "u1")).toEqual([
+      "draft",
+      "d1",
+      "u1",
+      "comparison-draft",
+    ]);
+    expect(
+      queryKeys.forkComparisonParent("t1", "sha256:parent", "u1"),
+    ).toEqual(["task", "t1", "sha256:parent", "u1", "comparison-parent"]);
   });
 
   /** Invalidating the task must not blow away the criteria cache and vice versa. */
   it("keeps criteria under the task prefix so a task invalidation reaches it", () => {
     expect(queryKeys.criteria("t1").slice(0, 2)).toEqual(queryKeys.task("t1"));
+  });
+});
+
+const COMPARISON_DRAFT_ID = "7db115b0-5575-4d8a-a6f1-dd2481988ceb";
+const COMPARISON_PARENT_ID = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
+const COMPARISON_PARENT_DIGEST = `sha256:${"a".repeat(64)}`;
+
+function comparisonSide(label: string, digest: string) {
+  return {
+    label,
+    digest,
+    bundle: {
+      instruction: "Same instruction",
+      criteria: { aggregation: "weighted_mean" as const, criteria: [] },
+      taskToml: `name = "${label}"`,
+      apps: [],
+    },
+    instruments: {
+      gate: { status: "not_measured" as const },
+      criterionResults: { status: "not_measured" as const },
+      hintCurve: { status: "not_measured" as const },
+      failureAttribution: { status: "not_measured" as const },
+    },
+  };
+}
+
+function comparisonDraftSnapshot(
+  revisionId = "36af7554-ad7d-4141-b9bb-d31b12933aa0",
+  active = false,
+) {
+  return {
+    draftId: COMPARISON_DRAFT_ID,
+    parentTaskId: COMPARISON_PARENT_ID,
+    parentDigest: COMPARISON_PARENT_DIGEST,
+    fork: comparisonSide("acme/fork", `sha256:${"b".repeat(64)}`),
+    gateRun: { revisionId, estimatedUsd: 0.5, active },
+  };
+}
+
+function comparisonParentSnapshot() {
+  return {
+    taskId: COMPARISON_PARENT_ID,
+    digest: COMPARISON_PARENT_DIGEST,
+    parent: comparisonSide("acme/parent", COMPARISON_PARENT_DIGEST),
+  };
+}
+
+describe("useForkComparison", () => {
+  it("polls only the mutable draft snapshot and stops after the active gate clears", async () => {
+    vi.useFakeTimers();
+    try {
+      const draft = vi
+        .spyOn(forkComparisonApi, "loadForkDraftSnapshot")
+        .mockResolvedValueOnce(comparisonDraftSnapshot(undefined, true))
+        .mockResolvedValue(comparisonDraftSnapshot(undefined, false));
+      const parent = vi
+        .spyOn(forkComparisonApi, "loadForkParentSnapshot")
+        .mockResolvedValue(comparisonParentSnapshot());
+      const { client, Wrapper } = wrapper({ gcTime: Infinity });
+      const mounted = renderHook(
+        () => useForkComparison(COMPARISON_DRAFT_ID, "dev-contributor"),
+        { wrapper: Wrapper },
+      );
+
+      await vi.waitFor(() =>
+        expect(mounted.result.current.resources.forkComparison).toBeDefined(),
+      );
+      expect(draft).toHaveBeenCalledTimes(1);
+      expect(parent).toHaveBeenCalledTimes(1);
+      const parentQuery = client.getQueryCache().find({
+        queryKey: queryKeys.forkComparisonParent(
+          COMPARISON_PARENT_ID,
+          COMPARISON_PARENT_DIGEST,
+          "dev-contributor",
+        ),
+      });
+      const parentOptions = parentQuery?.options as unknown as {
+        staleTime?: number;
+        refetchInterval?: number | false;
+      };
+      expect(parentOptions.staleTime).toBe(60_000);
+      expect(parentOptions.refetchInterval).toBeUndefined();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_100);
+      });
+      await vi.waitFor(() => expect(draft).toHaveBeenCalledTimes(2));
+      expect(parent).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5_000);
+      });
+      expect(draft).toHaveBeenCalledTimes(2);
+      expect(parent).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps polling briefly when the first post-start refresh has not observed the active gate", async () => {
+    vi.useFakeTimers();
+    try {
+      const draft = vi
+        .spyOn(forkComparisonApi, "loadForkDraftSnapshot")
+        .mockResolvedValueOnce(comparisonDraftSnapshot())
+        .mockResolvedValueOnce(comparisonDraftSnapshot())
+        .mockResolvedValueOnce(comparisonDraftSnapshot(undefined, true))
+        .mockResolvedValue(comparisonDraftSnapshot());
+      const parent = vi
+        .spyOn(forkComparisonApi, "loadForkParentSnapshot")
+        .mockResolvedValue(comparisonParentSnapshot());
+      vi.spyOn(forkComparisonApi, "runForkGate").mockResolvedValue();
+      const { Wrapper } = wrapper({ gcTime: Infinity });
+      const mounted = renderHook(
+        () => useForkComparison(COMPARISON_DRAFT_ID, "dev-contributor"),
+        { wrapper: Wrapper },
+      );
+      await vi.waitFor(() =>
+        expect(mounted.result.current.resources.forkComparison).toBeDefined(),
+      );
+
+      await act(async () => {
+        await mounted.result.current.actions["draft.runGate"]?.();
+      });
+      expect(draft).toHaveBeenCalledTimes(2);
+      expect(
+        mounted.result.current.resources.forkComparison?.gateRun.active,
+      ).toBe(false);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_100);
+      });
+      await vi.waitFor(() => expect(draft).toHaveBeenCalledTimes(3));
+      expect(
+        mounted.result.current.resources.forkComparison?.gateRun.active,
+      ).toBe(true);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_100);
+      });
+      await vi.waitFor(() => expect(draft).toHaveBeenCalledTimes(4));
+      expect(
+        mounted.result.current.resources.forkComparison?.gateRun.active,
+      ).toBe(false);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_100);
+      });
+      expect(draft).toHaveBeenCalledTimes(4);
+      expect(parent).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("bounds post-start polling when the active gate is never observed", async () => {
+    vi.useFakeTimers();
+    try {
+      const draft = vi
+        .spyOn(forkComparisonApi, "loadForkDraftSnapshot")
+        .mockResolvedValue(comparisonDraftSnapshot());
+      const parent = vi
+        .spyOn(forkComparisonApi, "loadForkParentSnapshot")
+        .mockResolvedValue(comparisonParentSnapshot());
+      vi.spyOn(forkComparisonApi, "runForkGate").mockResolvedValue();
+      const { Wrapper } = wrapper({ gcTime: Infinity });
+      const mounted = renderHook(
+        () => useForkComparison(COMPARISON_DRAFT_ID, "dev-contributor"),
+        { wrapper: Wrapper },
+      );
+      await vi.waitFor(() =>
+        expect(mounted.result.current.resources.forkComparison).toBeDefined(),
+      );
+
+      await act(async () => {
+        await mounted.result.current.actions["draft.runGate"]?.();
+        await vi.advanceTimersByTimeAsync(20_000);
+      });
+      const callsAfterGrace = draft.mock.calls.length;
+      expect(callsAfterGrace).toBeGreaterThan(2);
+      expect(callsAfterGrace).toBeLessThanOrEqual(6);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20_000);
+      });
+      expect(draft).toHaveBeenCalledTimes(callsAfterGrace);
+      expect(parent).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("binds a gate run to the current cached draft revision", async () => {
+    vi.spyOn(forkComparisonApi, "loadForkDraftSnapshot").mockResolvedValue(
+      comparisonDraftSnapshot(),
+    );
+    vi.spyOn(forkComparisonApi, "loadForkParentSnapshot").mockResolvedValue(
+      comparisonParentSnapshot(),
+    );
+    const run = vi.spyOn(forkComparisonApi, "runForkGate").mockResolvedValue();
+    const { client, Wrapper } = wrapper({ gcTime: Infinity });
+    const mounted = renderHook(
+      () => useForkComparison(COMPARISON_DRAFT_ID, "dev-contributor"),
+      { wrapper: Wrapper },
+    );
+    await waitFor(() =>
+      expect(mounted.result.current.resources.forkComparison).toBeDefined(),
+    );
+    const currentRevision = "66666666-6666-4666-8666-666666666666";
+    client.setQueryData(
+      queryKeys.forkComparisonDraft(COMPARISON_DRAFT_ID, "dev-contributor"),
+      comparisonDraftSnapshot(currentRevision),
+    );
+
+    await act(async () => {
+      await mounted.result.current.actions["draft.runGate"]?.();
+    });
+
+    expect(run).toHaveBeenCalledWith(
+      COMPARISON_DRAFT_ID,
+      currentRevision,
+      0.5,
+      "dev-contributor",
+    );
+  });
+
+  it("refreshes the draft comparison after a stale-revision refusal", async () => {
+    const currentRevision = "66666666-6666-4666-8666-666666666666";
+    const draft = vi
+      .spyOn(forkComparisonApi, "loadForkDraftSnapshot")
+      .mockResolvedValueOnce(comparisonDraftSnapshot())
+      .mockResolvedValue(comparisonDraftSnapshot(currentRevision));
+    const parent = vi
+      .spyOn(forkComparisonApi, "loadForkParentSnapshot")
+      .mockResolvedValue(comparisonParentSnapshot());
+    vi.spyOn(forkComparisonApi, "runForkGate").mockRejectedValue(
+      new ComparisonGateRunError(
+        "Draft revision is stale.",
+        "stale_revision",
+        "Reloaded the comparison to the current draft revision. Retry the gate.",
+      ),
+    );
+    const { Wrapper } = wrapper({ gcTime: Infinity });
+    const mounted = renderHook(
+      () => useForkComparison(COMPARISON_DRAFT_ID, "dev-contributor"),
+      { wrapper: Wrapper },
+    );
+    await waitFor(() =>
+      expect(mounted.result.current.resources.forkComparison).toBeDefined(),
+    );
+
+    await act(async () => {
+      await expect(
+        mounted.result.current.actions["draft.runGate"]?.(),
+      ).rejects.toMatchObject({ code: "stale_revision" });
+    });
+
+    await waitFor(() => expect(draft).toHaveBeenCalledTimes(2));
+    expect(
+      mounted.result.current.resources.forkComparison?.gateRun.revisionId,
+    ).toBe(currentRevision);
+    expect(parent).toHaveBeenCalledTimes(1);
+  });
+
+  it("invalidates the ordinary draft authoring cache after gate success", async () => {
+    vi.spyOn(forkComparisonApi, "loadForkDraftSnapshot").mockResolvedValue(
+      comparisonDraftSnapshot(),
+    );
+    vi.spyOn(forkComparisonApi, "loadForkParentSnapshot").mockResolvedValue(
+      comparisonParentSnapshot(),
+    );
+    vi.spyOn(forkComparisonApi, "runForkGate").mockResolvedValue();
+    const { client, Wrapper } = wrapper({ gcTime: Infinity });
+    const authoringKey = queryKeys.draftAuthoring(
+      COMPARISON_DRAFT_ID,
+      "dev-contributor",
+    );
+    client.setQueryData(authoringKey, { revisionId: "stale" });
+    const mounted = renderHook(
+      () => useForkComparison(COMPARISON_DRAFT_ID, "dev-contributor"),
+      { wrapper: Wrapper },
+    );
+    await waitFor(() =>
+      expect(mounted.result.current.resources.forkComparison).toBeDefined(),
+    );
+
+    await act(async () => {
+      await mounted.result.current.actions["draft.runGate"]?.();
+    });
+
+    expect(client.getQueryState(authoringKey)?.isInvalidated).toBe(true);
   });
 });
 
