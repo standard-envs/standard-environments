@@ -72,7 +72,7 @@ from ge_api.db.tables import (
 from ge_core.harbor.evidence import (
     EvidenceAuthority,
     EvidenceReason,
-    inspect_completed_run,
+    inspect_completed_runs,
 )
 from ge_core.harbor.reward_details import InvalidRewardDetails, parse_reward_details
 from ge_core.harbor.reward_errors import (
@@ -216,7 +216,7 @@ def _read_trial_results(
     root = Path(output_dir)
     if not root.is_dir():
         return _TrialReadBatch([], 0)
-    candidates: list[_TrialCandidate] = []
+    parsed: list[tuple[Path, dict[str, Any], UUID | None]] = []
     unreadable = 0
     for result_path in sorted(root.glob("*/result.json")):
         try:
@@ -234,11 +234,16 @@ def _read_trial_results(
             for key, value in raw_payload.items()
             if not key.startswith("_ge_")
         }
-        evidence = inspect_completed_run(
-            root,
-            expected_platform_job_id=expected_platform_job_id,
-            trial_id=_uuid(payload.get("id")),
-        )
+        parsed.append((result_path, payload, _uuid(payload.get("id"))))
+
+    evidence_by_trial_id = inspect_completed_runs(
+        root,
+        expected_platform_job_id=expected_platform_job_id,
+        trial_ids=(trial_id for _, _, trial_id in parsed),
+    )
+    candidates: list[_TrialCandidate] = []
+    for result_path, payload, trial_id in parsed:
+        evidence = evidence_by_trial_id[trial_id]
         digest = _read_lock_digest(result_path.parent / "lock.json")
         if digest:
             payload["_lock_task_digest"] = digest
@@ -452,6 +457,8 @@ def _evidence_projection(evidence: _TrialEvidence) -> dict[str, str]:
             "verifier_isolation_unproven",
             "observation_failed",
             "isolation_unavailable",
+            "artifact_identity_mismatch",
+            "artifact_hmac_mismatch",
         }:
             raise ValueError("unsupported invalid evidence reason")
         return {
