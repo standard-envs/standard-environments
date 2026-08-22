@@ -1,0 +1,11 @@
+{
+    "task": {
+        "path": "/private/tmp/ge-p1-106-a1a-g2-v5/services/worker/tests/data/ge-p1-106-capture-run-c1l98df8/task-terminal_error"
+    },
+    "trial_name": "task-terminal_error__7mSKSNK",
+    "trials_dir": "/private/tmp/ge-p1-106-a1a-g2-v5/services/worker/tests/data/ge-p1-106-capture-run-c1l98df8/jobs-terminal_error/ticket-106-terminal_error",
+    "agent": {
+        "name": "nop"
+    },
+    "job_id": "c07efb2f-4f55-4c5e-8a63-4aa8ac8693b9"
+}

@@ -1,0 +1,8 @@
+{
+  "empty": {
+    "status": "errored",
+    "kind": "llm",
+    "error": "HTTPStatusError: Client error '429 Too Many Requests' for url 'http://host.docker.internal:52323/v1/chat/completions'\nFor more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/429",
+    "attempts": 3
+  }
+}

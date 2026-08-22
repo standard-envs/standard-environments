@@ -1,0 +1,3 @@
+Collecting main service artifacts
+Skipping image OS validation for hb__79c1c1291e3cd06d552d626ac5ce2b01: docker inspect returned 1
+The verifier.env contains an API key (often the case for LLM-based verifiers). You will incur costs associated with the API calls.

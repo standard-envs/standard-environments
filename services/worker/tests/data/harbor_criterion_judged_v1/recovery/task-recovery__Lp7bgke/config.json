@@ -1,0 +1,11 @@
+{
+    "task": {
+        "path": "/private/tmp/ge-p1-106-a1a-g2-v5/services/worker/tests/data/ge-p1-106-capture-run-c1l98df8/task-recovery"
+    },
+    "trial_name": "task-recovery__Lp7bgke",
+    "trials_dir": "/private/tmp/ge-p1-106-a1a-g2-v5/services/worker/tests/data/ge-p1-106-capture-run-c1l98df8/jobs-recovery/ticket-106-recovery",
+    "agent": {
+        "name": "nop"
+    },
+    "job_id": "638f2ae4-6e06-4270-83cf-f6787cd37f9f"
+}

@@ -1,0 +1,11 @@
+{
+    "task": {
+        "path": "/private/tmp/ge-p1-106-a1a-g2-v5/services/worker/tests/data/ge-p1-106-capture-run-c1l98df8/task-no_reward"
+    },
+    "trial_name": "task-no_reward__zkcuZMj",
+    "trials_dir": "/private/tmp/ge-p1-106-a1a-g2-v5/services/worker/tests/data/ge-p1-106-capture-run-c1l98df8/jobs-no_reward/ticket-106-no_reward",
+    "agent": {
+        "name": "nop"
+    },
+    "job_id": "4b112800-1a60-489a-b316-572bcd6a5a3a"
+}

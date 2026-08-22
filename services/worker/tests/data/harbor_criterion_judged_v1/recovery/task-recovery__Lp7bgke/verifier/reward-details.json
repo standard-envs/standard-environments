@@ -1,0 +1,97 @@
+{
+  "quality": [
+    {
+      "score": 1.0,
+      "criteria": [
+        {
+          "id": "quality-recovered",
+          "name": "recovered",
+          "value": 1.0,
+          "raw": "yes",
+          "weight": 2.0,
+          "description": "The deterministic recovered criterion passes.",
+          "reasoning": "recovered after two rate limits: recovered"
+        },
+        {
+          "id": "quality-evidence",
+          "name": "evidence",
+          "value": 1.0,
+          "raw": "yes",
+          "weight": 1.0,
+          "description": "The deterministic evidence criterion passes.",
+          "reasoning": "recovered after two rate limits: evidence"
+        }
+      ],
+      "kind": "llm",
+      "judge": {
+        "model": "openai/gpt-5-mini",
+        "reasoning_effort": "medium",
+        "timeout": 10,
+        "files": [],
+        "atif_trajectory": null,
+        "reference": null,
+        "mode": "batched"
+      },
+      "judge_output": "{\"recovered\":{\"score\":\"yes\",\"reasoning\":\"recovered after two rate limits: recovered\"},\"evidence\":{\"score\":\"yes\",\"reasoning\":\"recovered after two rate limits: evidence\"}}",
+      "status": "scored",
+      "attempts": 3
+    },
+    {
+      "score": 0.0,
+      "criteria": [
+        {
+          "id": "quality-empty-agent",
+          "name": "empty_agent",
+          "value": 0.0,
+          "raw": false,
+          "weight": 4.0,
+          "description": "Missing agent evidence deterministically scores zero.",
+          "reasoning": "No agent evidence was produced; judge was not called."
+        }
+      ],
+      "kind": "llm",
+      "judge": {
+        "model": "openai/gpt-5-mini",
+        "reasoning_effort": "medium",
+        "timeout": 10,
+        "files": [],
+        "atif_trajectory": null,
+        "reference": null,
+        "mode": "individual"
+      },
+      "judge_output": "",
+      "warnings": [
+        "empty declared evidence; deterministic 0.0 without judge"
+      ],
+      "status": "scored",
+      "attempts": 0
+    }
+  ],
+  "real_zero": {
+    "score": 0.0,
+    "criteria": [
+      {
+        "id": "real-zero",
+        "name": "real_zero",
+        "value": 0.0,
+        "raw": "no",
+        "weight": 1.0,
+        "description": "The independent judge returns a genuine criterion failure.",
+        "reasoning": "steady deterministic judgment"
+      }
+    ],
+    "kind": "llm",
+    "judge": {
+      "model": "openai/gpt-5-nano",
+      "reasoning_effort": "medium",
+      "timeout": 10,
+      "files": [],
+      "atif_trajectory": null,
+      "reference": null,
+      "mode": "batched"
+    },
+    "judge_output": "{\"score\":\"no\",\"reasoning\":\"steady deterministic judgment\"}",
+    "status": "scored",
+    "attempts": 1
+  }
+}
