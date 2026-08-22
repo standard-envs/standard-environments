@@ -18,6 +18,7 @@ EvidenceAuthority = Literal["legacy_unverified", "invalid"]
 EvidenceInvalidReason = Literal[
     "verifier_isolation_unproven",
     "observation_failed",
+    "isolation_unavailable",
 ]
 
 _REFERENCE_FORMAT = "ge-reference-harbor-envelope-v1"

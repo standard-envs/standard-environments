@@ -130,3 +130,11 @@ def test_only_absent_platform_state_is_legacy(tmp_path: Path) -> None:
         reason=None,
         sidecars_allowed=True,
     )
+
+
+def test_isolation_unavailable_reason_is_explicitly_fail_closed() -> None:
+    assert FilesystemEvidence(
+        authority="invalid",
+        reason="isolation_unavailable",
+        sidecars_allowed=False,
+    ) == FilesystemEvidence("invalid", "isolation_unavailable", False)
