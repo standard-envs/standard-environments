@@ -14,14 +14,17 @@ from pathlib import Path
 from typing import Literal, Protocol
 from uuid import UUID
 
-EvidenceAuthority = Literal["legacy_unverified", "invalid"]
+EvidenceAuthority = Literal["legacy_unverified", "absent", "invalid"]
 EvidenceInvalidReason = Literal[
     "verifier_isolation_unproven",
     "observation_failed",
     "isolation_unavailable",
 ]
+EvidenceAbsentReason = Literal["trial_cancelled"]
+EvidenceReason = EvidenceInvalidReason | EvidenceAbsentReason
 
 _REFERENCE_FORMAT = "ge-reference-harbor-envelope-v1"
+_CANCELLATION_PAYLOAD = b'{"authority":"absent","reason":"trial_cancelled"}\n'
 _REFERENCE_FILES = {
     "run-binding.json",
     "hmac.key",
@@ -35,7 +38,7 @@ class FilesystemEvidence:
     """How sidecar-derived evidence at one Harbor output root may be consumed."""
 
     authority: EvidenceAuthority
-    reason: EvidenceInvalidReason | None
+    reason: EvidenceReason | None
     sidecars_allowed: bool
 
 
@@ -117,11 +120,24 @@ class _ObservationRotationCore:
         )
 
     def inspect(
-        self, output_dir: Path, expected_platform_job_id: UUID | None
+        self,
+        output_dir: Path,
+        expected_platform_job_id: UUID | None,
+        trial_id: UUID | None = None,
     ) -> FilesystemEvidence:
         state_dir = output_dir.parent / "platform-state"
         if not self._ops.exists(state_dir):
             return FilesystemEvidence("legacy_unverified", None, True)
+
+        if trial_id is not None:
+            cancellation_path = state_dir / f"cancellation-status-{trial_id}.json"
+            try:
+                cancellation = self._ops.read_bytes(cancellation_path)
+            except OSError:
+                pass
+            else:
+                if cancellation == _CANCELLATION_PAYLOAD:
+                    return FilesystemEvidence("absent", "trial_cancelled", False)
 
         # Any platform-state presence claims the platform-controlled lifecycle.
         # Missing, malformed, mismatched, and not-yet-validated state must not
@@ -139,9 +155,12 @@ class _ObservationRotationCore:
 
 
 def inspect_completed_run(
-    output_dir: Path | str, *, expected_platform_job_id: UUID | None = None
+    output_dir: Path | str,
+    *,
+    expected_platform_job_id: UUID | None = None,
+    trial_id: UUID | None = None,
 ) -> FilesystemEvidence:
-    """Classify a completed output root without exposing a production ops selector."""
+    """Classify one completed scope without exposing a production ops selector."""
     return _ObservationRotationCore(_RealOps()).inspect(
-        Path(output_dir), expected_platform_job_id
+        Path(output_dir), expected_platform_job_id, trial_id
     )

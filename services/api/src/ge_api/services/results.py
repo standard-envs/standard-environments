@@ -71,7 +71,7 @@ from ge_api.db.tables import (
 )
 from ge_core.harbor.evidence import (
     EvidenceAuthority,
-    EvidenceInvalidReason,
+    EvidenceReason,
     inspect_completed_run,
 )
 from ge_core.harbor.reward_details import InvalidRewardDetails, parse_reward_details
@@ -145,7 +145,7 @@ class _TrialEvidence:
     """Platform-created candidate data that cannot arrive in Harbor mappings."""
 
     authority: EvidenceAuthority = "legacy_unverified"
-    reason: EvidenceInvalidReason | None = None
+    reason: EvidenceReason | None = None
     reward_details: Mapping[str, Any] | None = None
     reward_details_present: bool = False
     reward_errors: Mapping[str, Any] | None = None
@@ -174,7 +174,10 @@ class _TrialReadBatch:
 def _quarantine_reason(exc: BaseException) -> str:
     """Return a stable, value-free category for an expected trial refusal."""
     message = str(exc)
-    if message == "unsupported invalid evidence reason":
+    if message in {
+        "unsupported absent evidence reason",
+        "unsupported invalid evidence reason",
+    }:
         return "invalid-evidence-authority"
     if "collide after credential redaction" in message:
         return "reward-dimension-collision"
@@ -213,10 +216,6 @@ def _read_trial_results(
     root = Path(output_dir)
     if not root.is_dir():
         return _TrialReadBatch([], 0)
-    evidence = inspect_completed_run(
-        root, expected_platform_job_id=expected_platform_job_id
-    )
-
     candidates: list[_TrialCandidate] = []
     unreadable = 0
     for result_path in sorted(root.glob("*/result.json")):
@@ -235,6 +234,11 @@ def _read_trial_results(
             for key, value in raw_payload.items()
             if not key.startswith("_ge_")
         }
+        evidence = inspect_completed_run(
+            root,
+            expected_platform_job_id=expected_platform_job_id,
+            trial_id=_uuid(payload.get("id")),
+        )
         digest = _read_lock_digest(result_path.parent / "lock.json")
         if digest:
             payload["_lock_task_digest"] = digest
@@ -436,6 +440,13 @@ async def ingest_job_result(
 
 def _evidence_projection(evidence: _TrialEvidence) -> dict[str, str]:
     """Return the only authority states this pre-activation rung can persist."""
+    if evidence.authority == "absent":
+        if evidence.reason != "trial_cancelled":
+            raise ValueError("unsupported absent evidence reason")
+        return {
+            _EVIDENCE_AUTHORITY: "absent",
+            _EVIDENCE_REASON: evidence.reason,
+        }
     if evidence.authority == "invalid":
         if evidence.reason not in {
             "verifier_isolation_unproven",
@@ -616,22 +627,35 @@ async def ingest_trial_result(
     # ingestion as well as the filesystem reader so a typed internal candidate
     # cannot accidentally carry sidecars across the authority boundary.
     sidecars_allowed = evidence.authority == "legacy_unverified"
-    n_rewards = await _ingest_rewards(
-        session,
-        trial_id,
-        trial_result,
-        reward_errors=evidence.reward_errors if sidecars_allowed else None,
-        scrub=scrub,
-    )
-    await _ingest_criterion_results(
-        session,
-        trial_id,
-        trial_result,
-        reward_details=evidence.reward_details if sidecars_allowed else None,
-        has_sidecar=evidence.reward_details_present and sidecars_allowed,
-        exception_type=exception_info.get("exception_type"),
-        scrub=scrub,
-    )
+    if evidence.authority == "absent":
+        # Cancellation owns the scope even if Harbor or a partial writer left a
+        # numeric aggregate, error document, or criterion document behind.
+        await session.execute(
+            sa.delete(TrialReward).where(TrialReward.trial_id == trial_id)
+        )
+        await session.execute(
+            sa.delete(TrialCriterionResult).where(
+                TrialCriterionResult.trial_id == trial_id
+            )
+        )
+        n_rewards = 0
+    else:
+        n_rewards = await _ingest_rewards(
+            session,
+            trial_id,
+            trial_result,
+            reward_errors=evidence.reward_errors if sidecars_allowed else None,
+            scrub=scrub,
+        )
+        await _ingest_criterion_results(
+            session,
+            trial_id,
+            trial_result,
+            reward_details=evidence.reward_details if sidecars_allowed else None,
+            has_sidecar=evidence.reward_details_present and sidecars_allowed,
+            exception_type=exception_info.get("exception_type"),
+            scrub=scrub,
+        )
 
     costed = False
     if any(v is not None for v in (n_input, n_cache, n_output, cost)):
