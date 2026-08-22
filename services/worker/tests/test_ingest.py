@@ -38,7 +38,7 @@ from ge_api.db.tables import (
     Trial,
     TrialReward,
 )
-from ge_api.services.results import _scrubbed
+from ge_api.services.results import _scrubbed, _TrialCandidate, _TrialEvidence
 from ge_core.models.market import CredentialSource, is_delivery_eligible
 from ge_core.ports.runner import RunStatus
 from ge_core.scrubber import Scrubber
@@ -342,19 +342,19 @@ async def test_rewards_are_flattened_into_queryable_rows(session, users) -> None
 async def test_errored_judge_dimension_is_stored_without_a_false_zero(
     session, users
 ) -> None:
-    payload = trial_result(
-        verifier_result={"rewards": {"programmatic": 1.0}},
-        _ge_reward_errors={
+    payload = trial_result(verifier_result={"rewards": {"programmatic": 1.0}})
+    evidence = _TrialEvidence(
+        reward_errors={
             "judged": {
                 "status": "errored",
                 "kind": "llm",
                 "error": "RateLimitError: provider overloaded",
                 "attempts": 3,
             }
-        },
+        }
     )
 
-    await ingest_trial_result(session, payload)
+    await ingest_trial_result(session, payload, _evidence=evidence)
 
     rows = {
         row.dimension: row
@@ -455,7 +455,6 @@ async def test_reingest_without_reward_evidence_preserves_existing_rows(
     stripped = dict(payload)
     stripped.pop("verifier_result", None)
     stripped.pop("step_results", None)
-    stripped.pop("_ge_reward_errors", None)
     await ingest_trial_result(session, stripped)
 
     rows = dict(
@@ -501,8 +500,10 @@ async def test_scored_aggregate_ignores_its_same_named_dependent_error(
     session, users, submission
 ) -> None:
     payload = trial_result(
-        verifier_result={"rewards": {"reward": 1.0, "programmatic": 1.0}},
-        _ge_reward_errors={
+        verifier_result={"rewards": {"reward": 1.0, "programmatic": 1.0}}
+    )
+    evidence = _TrialEvidence(
+        reward_errors={
             "reward": {
                 "status": "errored",
                 "kind": "aggregate",
@@ -515,10 +516,15 @@ async def test_scored_aggregate_ignores_its_same_named_dependent_error(
                 "error": "judge unavailable",
                 "attempts": 3,
             },
-        },
+        }
     )
 
-    summary = await ingest_job_result(session, submission.job_id, job_result([payload]))
+    summary = await ingest_job_result(
+        session,
+        submission.job_id,
+        job_result([payload]),
+        _trial_candidates=[_TrialCandidate(payload, evidence)],
+    )
 
     assert summary.n_trials == 1
     assert summary.n_quarantined == 0
@@ -928,18 +934,18 @@ async def test_reward_error_sidecar_reaches_trial_rewards(
 
 async def test_untrusted_reward_error_kind_is_not_persisted(session, users) -> None:
     secret_kind = "sk-proj-" + "SensitiveKind9" * 2
-    payload = trial_result(
-        verifier_result={"rewards": {}},
-        _ge_reward_errors={
+    payload = trial_result(verifier_result={"rewards": {}})
+    evidence = _TrialEvidence(
+        reward_errors={
             "judged": {
                 "status": "errored",
                 "kind": secret_kind,
                 "error": "future verifier category",
             }
-        },
+        }
     )
 
-    await ingest_trial_result(session, payload)
+    await ingest_trial_result(session, payload, _evidence=evidence)
 
     row = await session.scalar(
         sa.select(TrialReward).where(TrialReward.dimension == "judged")

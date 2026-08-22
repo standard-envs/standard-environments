@@ -181,7 +181,7 @@ from ge_api.services.bundles import (
     parse_bundle,
 )
 from ge_api.services.images import ResolvedImage, resolve_image
-from ge_api.services.results import ingest_job_result, read_trial_results
+from ge_api.services.results import _read_trial_results, ingest_job_result
 from ge_core.models.catalog import ComponentKind, ImageOrigin
 from ge_core.models.market import CredentialSource
 from ge_core.models.task import TaskProvenance
@@ -1475,9 +1475,16 @@ async def ingest_job(
     )
     report.trial_dirs = len(trial_dirs)
 
-    # Their reader, not ours -- it merges each trial's `lock.json` digest in as
-    # `_lock_task_digest`, which is the join key, and skips unreadable files.
-    payloads = {str(p.get("trial_name") or ""): p for p in read_trial_results(job_dir)}
+    # The shared filesystem reader merges each lock digest while carrying
+    # sidecars in private typed candidates, separate from forgeable mappings.
+    batch = _read_trial_results(job_dir)
+    candidates = {}
+    payloads: dict[str, dict[str, Any]] = {}
+    for candidate in batch.candidates:
+        if isinstance(candidate.result, dict):
+            name = str(candidate.result.get("trial_name") or "")
+            candidates[name] = candidate
+            payloads[name] = candidate.result
     selected = trial_dirs[:limit] if limit is not None else trial_dirs
 
     for trial_dir in selected:
@@ -1504,13 +1511,13 @@ async def ingest_job(
         sum(1 for o in report.outcomes if o.status not in {"incomplete", "unreadable"}),
     )
 
-    # `trial_results` is set explicitly so `--limit` means something here too;
-    # left absent, `ingest_job_result` reads the whole directory itself.
-    ingestable = [payloads[d.name] for d in selected if d.name in payloads]
+    # Typed candidates are selected explicitly so `--limit` applies without
+    # serializing sidecars back into forgeable `trial_results` mappings.
+    ingestable = [candidates[d.name] for d in selected if d.name in candidates]
     summary = await ingest_job_result(
         session,
         submission.job_id,
-        {**job_payload, "trial_results": ingestable},
+        job_payload,
         submitted_by=principal.user_id,
         # Stated rather than inferred (SPEC 5.3c, D14). Harbor's `result.json`
         # does not record which credential paid, and every job directory this
@@ -1520,6 +1527,7 @@ async def ingest_job(
         # accident; saying it makes the backfill's claim reviewable.
         credential_source=CredentialSource.UNKNOWN,
         output_dir=job_dir,
+        _trial_candidates=ingestable,
     )
     report.rewards_written = summary.n_rewards
     quarantined = {item.trial_id: item for item in summary.quarantined}

@@ -69,6 +69,7 @@ from ge_api.db.tables import (
     TrialCriterionResult,
     TrialReward,
 )
+from ge_core.harbor.evidence import EvidenceAuthority, inspect_completed_run
 from ge_core.harbor.reward_details import InvalidRewardDetails, parse_reward_details
 from ge_core.harbor.reward_errors import (
     collect_reward_errors,
@@ -109,6 +110,8 @@ _JOB_STAT_COLUMNS = (
     "n_output_tokens",
     "cost_usd",
 )
+_EVIDENCE_AUTHORITY = "_ge_evidence_authority"
+_EVIDENCE_REASON = "_ge_evidence_reason"
 
 
 @dataclass(slots=True)
@@ -134,9 +137,34 @@ class IngestSummary:
 
 
 @dataclass(frozen=True, slots=True)
+class _TrialEvidence:
+    """Platform-created candidate data that cannot arrive in Harbor mappings."""
+
+    authority: EvidenceAuthority = "legacy_unverified"
+    reason: str | None = None
+    reward_details: Mapping[str, Any] | None = None
+    reward_details_present: bool = False
+    reward_errors: Mapping[str, Any] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _TrialCandidate:
+    result: object
+    evidence: _TrialEvidence
+
+
+@dataclass(frozen=True, slots=True)
 class _TrialReadBatch:
-    trials: list[dict[str, Any]]
+    candidates: list[_TrialCandidate]
     unreadable: int
+
+    @property
+    def trials(self) -> list[dict[str, Any]]:
+        return [
+            candidate.result
+            for candidate in self.candidates
+            if isinstance(candidate.result, dict)
+        ]
 
 
 def _quarantine_reason(exc: BaseException) -> str:
@@ -170,40 +198,61 @@ def read_trial_results(output_dir: Path | str | None) -> list[dict[str, Any]]:
     return _read_trial_results(output_dir).trials
 
 
-def _read_trial_results(output_dir: Path | str | None) -> _TrialReadBatch:
+def _read_trial_results(
+    output_dir: Path | str | None, *, expected_platform_job_id: UUID | None = None
+) -> _TrialReadBatch:
     """Read trials and retain an explicit count of files that could not parse."""
     if output_dir is None:
         return _TrialReadBatch([], 0)
     root = Path(output_dir)
     if not root.is_dir():
         return _TrialReadBatch([], 0)
+    evidence = inspect_completed_run(
+        root, expected_platform_job_id=expected_platform_job_id
+    )
 
-    trials: list[dict[str, Any]] = []
+    candidates: list[_TrialCandidate] = []
     unreadable = 0
     for result_path in sorted(root.glob("*/result.json")):
         try:
-            payload = json.loads(result_path.read_text())
+            raw_payload = json.loads(result_path.read_text())
         except (OSError, json.JSONDecodeError):
             logger.warning("skipping unreadable trial result at %s", result_path)
             unreadable += 1
             continue
-        if not isinstance(payload, dict):
+        if not isinstance(raw_payload, dict):
             logger.warning("skipping non-object trial result at %s", result_path)
             unreadable += 1
             continue
+        payload = {
+            key: value
+            for key, value in raw_payload.items()
+            if not key.startswith("_ge_")
+        }
         digest = _read_lock_digest(result_path.parent / "lock.json")
         if digest:
             payload["_lock_task_digest"] = digest
-        reward_errors = collect_reward_errors(result_path.parent)
-        if reward_errors:
-            payload["_ge_reward_errors"] = reward_errors
-        reward_details = _collect_reward_details(result_path.parent)
-        # Reading the completed on-disk trial is itself the authority marker.
-        # Absence means this terminal snapshot produced no criterion evidence;
-        # it must clear an older regrade rather than look like a partial replay.
-        payload["_ge_reward_details"] = reward_details or {}
-        trials.append(payload)
-    return _TrialReadBatch(trials, unreadable)
+        reward_errors = None
+        reward_details = None
+        if evidence.sidecars_allowed:
+            reward_errors = collect_reward_errors(result_path.parent) or None
+            collected_details = _collect_reward_details(result_path.parent)
+            # An ordinary completed filesystem snapshot remains authoritative
+            # even when no details file exists, so replay clears stale rows.
+            reward_details = collected_details or {}
+        candidates.append(
+            _TrialCandidate(
+                result=payload,
+                evidence=_TrialEvidence(
+                    authority=evidence.authority,
+                    reason=evidence.reason,
+                    reward_details=reward_details,
+                    reward_details_present=evidence.sidecars_allowed,
+                    reward_errors=reward_errors,
+                ),
+            )
+        )
+    return _TrialReadBatch(candidates, unreadable)
 
 
 def _collect_reward_details(trial_dir: Path) -> dict[str, Any] | None:
@@ -263,6 +312,7 @@ async def ingest_job_result(
     scrub: Callable[[str], str] = shape_scrub,
     output_dir: Path | str | None = None,
     resolve_task_by_digest: bool = True,
+    _trial_candidates: list[_TrialCandidate] | None = None,
 ) -> IngestSummary:
     """Write a Harbor `JobResult` into the category A tables.
 
@@ -277,14 +327,21 @@ async def ingest_job_result(
     unminted draft revision the same subject as an immutable ``Task`` row.
     """
     stats: dict[str, Any] = result.get("stats") or {}
-    # Prefer whatever the document carries (a programmatic JobResult does hold
-    # them); fall back to the per-trial files, which is what a real `harbor run`
-    # actually leaves behind.
-    trial_results: list[dict[str, Any]] = result.get("trial_results") or []
+    # Raw/programmatic mappings carry Harbor aggregates only. Filesystem
+    # sidecars travel separately in private typed candidates so a mapping cannot
+    # forge the platform-owned evidence channel.
+    raw_trial_results: list[object] = result.get("trial_results") or []
     n_unreadable = 0
-    if not trial_results:
-        batch = _read_trial_results(output_dir)
-        trial_results = batch.trials
+    if _trial_candidates is not None:
+        trial_candidates = _trial_candidates
+    elif raw_trial_results:
+        trial_candidates = [
+            _TrialCandidate(result=trial, evidence=_TrialEvidence())
+            for trial in raw_trial_results
+        ]
+    else:
+        batch = _read_trial_results(output_dir, expected_platform_job_id=job_id)
+        trial_candidates = batch.candidates
         n_unreadable = batch.unreadable
     effective_source = _credential_source(credential_source)
 
@@ -321,7 +378,8 @@ async def ingest_job_result(
     n_trials = 0
     quarantined: list[QuarantinedTrial] = []
     quality_run = await session.scalar(_quality_run_query(job_id))
-    for trial_result in trial_results:
+    for candidate in trial_candidates:
+        trial_result = candidate.result
         trial_id = (
             _uuid(trial_result.get("id")) if isinstance(trial_result, dict) else None
         )
@@ -340,6 +398,7 @@ async def ingest_job_result(
                     scrub=scrub,
                     resolve_task_by_digest=resolve_task_by_digest,
                     _quality_run=quality_run,
+                    _evidence=candidate.evidence,
                 )
         except (TypeError, ValueError, OverflowError) as exc:
             # Structural refusal is a property of this one untrusted document,
@@ -369,6 +428,19 @@ async def ingest_job_result(
     )
 
 
+def _evidence_projection(evidence: _TrialEvidence) -> dict[str, str]:
+    """Return the only authority states this pre-activation rung can persist."""
+    if (
+        evidence.authority == "invalid"
+        and evidence.reason == "verifier_isolation_unproven"
+    ):
+        return {
+            _EVIDENCE_AUTHORITY: "invalid",
+            _EVIDENCE_REASON: "verifier_isolation_unproven",
+        }
+    return {_EVIDENCE_AUTHORITY: "legacy_unverified"}
+
+
 async def ingest_trial_result(
     session: AsyncSession,
     trial_result: dict[str, Any],
@@ -381,6 +453,7 @@ async def ingest_trial_result(
     scrub: Callable[[str], str] = shape_scrub,
     resolve_task_by_digest: bool = True,
     _quality_run: DraftQualityCheckRun | None | bool = False,
+    _evidence: _TrialEvidence | None = None,
 ) -> tuple[int, bool]:
     """Write one `TrialResult`. Returns (rewards written, cost recorded).
 
@@ -390,6 +463,10 @@ async def ingest_trial_result(
     leaving ``Trial.task_id`` unset for a non-Task execution subject.
     """
     effective_source = _credential_source(credential_source)
+    evidence = _evidence or _TrialEvidence()
+    trial_result = {
+        key: value for key, value in trial_result.items() if not key.startswith("_ge_")
+    }
     raw_trial_id = trial_result.get("id")
     trial_id = _uuid(raw_trial_id)
     if trial_id is None:
@@ -466,6 +543,12 @@ async def ingest_trial_result(
         )
 
     n_input, n_cache, n_output, cost = _token_cost_totals(scrubbed_trial)
+    harbor_payload = {
+        key: value
+        for key, value in scrubbed_trial.items()
+        if not key.startswith("_ge_")
+    }
+    harbor_payload.update(_evidence_projection(evidence))
 
     values: dict[str, Any] = {
         "trial_id": trial_id,
@@ -493,14 +576,9 @@ async def ingest_trial_result(
         "cost_usd": cost,
         "submitted_by": submitted_by,
         "credential_source": effective_source,
-        # Criterion details are Category B rows. Keeping the internal sidecar
-        # alongside them in Harbor's Category A payload would create a second,
-        # unconstrained representation that can drift from the normalized one.
-        "harbor_payload": {
-            key: value
-            for key, value in scrubbed_trial.items()
-            if key != "_ge_reward_details"
-        },
+        # All raw `_ge_*` fields are candidate data, never platform authority.
+        # Persist only the closed projection rebuilt above.
+        "harbor_payload": harbor_payload,
     }
 
     persisted_source = await session.scalar(
@@ -524,11 +602,19 @@ async def ingest_trial_result(
     # would replace a second colliding key with a synthetic field name and
     # silently defeat that guard. `_ingest_rewards` scrubs every dimension
     # before persistence and stores no other trial content.
-    n_rewards = await _ingest_rewards(session, trial_id, trial_result, scrub=scrub)
+    n_rewards = await _ingest_rewards(
+        session,
+        trial_id,
+        trial_result,
+        reward_errors=evidence.reward_errors,
+        scrub=scrub,
+    )
     await _ingest_criterion_results(
         session,
         trial_id,
         trial_result,
+        reward_details=evidence.reward_details,
+        has_sidecar=evidence.reward_details_present,
         exception_type=exception_info.get("exception_type"),
         scrub=scrub,
     )
@@ -575,11 +661,12 @@ async def _ingest_criterion_results(
     trial_id: UUID,
     trial_result: dict[str, Any],
     *,
+    reward_details: Mapping[str, Any] | None,
+    has_sidecar: bool,
     exception_type: object,
     scrub: Callable[[str], str],
 ) -> None:
-    """Replace criterion rows only from authoritative terminal evidence."""
-    has_sidecar = "_ge_reward_details" in trial_result
+    """Replace criterion rows only from typed terminal evidence."""
     verifier_result = trial_result.get("verifier_result")
     explicit_void = bool(exception_type) and verifier_result is None
     if not has_sidecar and not explicit_void:
@@ -588,7 +675,7 @@ async def _ingest_criterion_results(
     rows = []
     if has_sidecar:
         try:
-            rows = parse_reward_details(trial_result["_ge_reward_details"], scrub=scrub)
+            rows = parse_reward_details(reward_details, scrub=scrub)
         except InvalidRewardDetails:
             # A present but invalid terminal document is authoritative absence,
             # never permission to retain an older grader's criterion rows.
@@ -642,6 +729,7 @@ async def _ingest_rewards(
     trial_id: UUID,
     trial_result: dict[str, Any],
     *,
+    reward_errors: Mapping[str, Any] | None,
     scrub: Callable[[str], str] = shape_scrub,
 ) -> int:
     """Flatten `VerifierResult.rewards` into rows.
@@ -751,8 +839,8 @@ async def _ingest_rewards(
                 },
             )
 
-    error_outcomes = trial_result.get("_ge_reward_errors")
-    if isinstance(error_outcomes, dict):
+    error_outcomes = reward_errors
+    if isinstance(error_outcomes, Mapping):
         authoritative = True
     elif error_outcomes is None:
         error_outcomes = {}

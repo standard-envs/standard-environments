@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib
+import json
 from argparse import Namespace
 from contextlib import suppress
 from copy import deepcopy
@@ -67,7 +68,7 @@ from ge_api.services.gate import (
     materialise_bundle,
     prepare_gate_run,
 )
-from ge_api.services.results import ingest_trial_result
+from ge_api.services.results import _TrialEvidence, ingest_trial_result
 from ge_api.services.review import IllegalTransition, claim, decide, open_submission
 from ge_api.testing import API_ROOT, as_user, write_bundle
 from ge_core.config import Settings
@@ -170,6 +171,12 @@ class _FakeRunner:
         ]
         if malformed_quality:
             quality_rows.pop()
+        self._quality_details = {
+            "quality": {
+                "kind": "harbor_quality_check",
+                "criteria": quality_rows,
+            }
+        }
         self._results["claude-code"] = job_result(
             [
                 trial_result(
@@ -188,12 +195,6 @@ class _FakeRunner:
                             "quality": 0.0 if quality_failed else 1.0,
                         }
                     },
-                    _ge_reward_details={
-                        "quality": {
-                            "kind": "harbor_quality_check",
-                            "criteria": quality_rows,
-                        }
-                    },
                 )
             ]
         )
@@ -203,6 +204,19 @@ class _FakeRunner:
         agents = config.get("agents") or []
         assert len(agents) == 1
         return str(agents[0]["name"])
+
+    def _write_quality_output(self, output_dir: Path) -> None:
+        [trial] = self._results["claude-code"]["trial_results"]
+        trial_dir = output_dir / trial["trial_name"]
+        verifier_dir = trial_dir / "verifier"
+        verifier_dir.mkdir(parents=True)
+        (trial_dir / "result.json").write_text(json.dumps(trial))
+        (trial_dir / "lock.json").write_text(
+            json.dumps({"task": {"digest": trial["_lock_task_digest"]}})
+        )
+        (verifier_dir / "reward-details.json").write_text(
+            json.dumps(self._quality_details)
+        )
 
     async def submit(self, spec: JobSpec) -> RunHandle:
         rung = self._rung(spec.harbor_job_config)
@@ -214,11 +228,14 @@ class _FakeRunner:
         self.submissions.append(spec)
         self.rungs_run.append(rung)
         self._rungs[spec.job_id] = rung
+        output_dir = Path(f"/tmp/ge-draft-gate/{spec.job_id}")
+        if rung == "claude-code":
+            self._write_quality_output(output_dir)
         return RunHandle(
             job_id=spec.job_id,
             status=RunStatus.RUNNING,
             external_ref=f"draft-{rung}",
-            output_dir=Path(f"/tmp/ge-draft-gate/{spec.job_id}"),
+            output_dir=output_dir,
         )
 
     async def status(self, handle: RunHandle) -> RunHandle:
@@ -228,7 +245,13 @@ class _FakeRunner:
         return handle.model_copy(update={"status": RunStatus.CANCELLED})
 
     async def collect(self, handle: RunHandle) -> dict[str, Any]:
-        return self._results[self._rungs[handle.job_id]]
+        rung = self._rungs[handle.job_id]
+        result = self._results[rung]
+        if rung == "claude-code":
+            return {
+                key: value for key, value in result.items() if key != "trial_results"
+            }
+        return result
 
 
 class _NonClosingSession:
@@ -1417,15 +1440,18 @@ async def test_sealed_quality_criterion_evidence_is_database_append_only(
 
     replay = deepcopy(runner._results["claude-code"]["trial_results"][0])
     replay["verifier_result"]["rewards"]["quality"] = 0.0
-    replay["_ge_reward_details"]["quality"]["criteria"][0].update(
-        {"raw": "fail", "value": 0}
-    )
+    replay_details = deepcopy(runner._quality_details)
+    replay_details["quality"]["criteria"][0].update({"raw": "fail", "value": 0})
     await ingest_trial_result(
         session,
         replay,
         job_id=quality.job_id,
         submitted_by=OWNER.user_id,
         resolve_task_by_digest=False,
+        _evidence=_TrialEvidence(
+            reward_details=replay_details,
+            reward_details_present=True,
+        ),
     )
     first = await session.scalar(
         sa.select(TrialCriterionResult)
