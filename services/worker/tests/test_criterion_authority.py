@@ -7,6 +7,7 @@ import shutil
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import cast
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
@@ -14,10 +15,17 @@ from reference_receipt_stager import ReferenceRunBinding, stage_reference_run
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables import Trial, TrialCriterionResult, TrialReward
-from ge_api.services.results import _read_trial_results, ingest_trial_result
+from ge_api.services.results import (
+    _read_trial_results,
+    _TrialCandidate,
+    _TrialEvidence,
+    ingest_job_result,
+    ingest_trial_result,
+)
 from ge_core.adapters.factory import build_services
 from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.config import Settings
+from ge_core.harbor.evidence import EvidenceInvalidReason
 from ge_core.ports.runner import RunStatus
 from ge_worker import store
 from ge_worker.service import JobService
@@ -112,6 +120,44 @@ async def test_r4a_programmatic_ge_claims_cannot_create_evidence(
         if key.startswith("_ge_")
     } == {AUTHORITY_KEY: "legacy_unverified"}
     assert "host_attested" not in json.dumps(trial.harbor_payload, sort_keys=True)
+
+
+async def test_r4a_unsupported_invalid_reason_is_quarantined(session, users) -> None:
+    """An impossible typed invalid state must not be relabeled as legacy."""
+    trial_dir = next(path.parent for path in RECOVERY.glob("*/result.json"))
+    trial_result = json.loads((trial_dir / "result.json").read_text())
+    harbor_result = json.loads((RECOVERY / "result.json").read_text())
+    job = await store.enqueue(
+        session,
+        harbor_job_config=json.loads((RECOVERY / "lock.json").read_text()),
+        submitted_by="dev-contributor",
+        environment="docker",
+    )
+
+    summary = await ingest_job_result(
+        session,
+        job.job_id,
+        harbor_result,
+        _trial_candidates=[
+            _TrialCandidate(
+                result=trial_result,
+                evidence=_TrialEvidence(
+                    authority="invalid",
+                    # Simulate a future producer bypassing the closed static type.
+                    reason=cast(
+                        EvidenceInvalidReason, "future_unrecognized_invalid_reason"
+                    ),
+                ),
+            )
+        ],
+    )
+
+    trial_id = UUID(trial_result["id"])
+    assert summary.n_trials == 0
+    assert [(item.trial_id, item.reason) for item in summary.quarantined] == [
+        (trial_id, "invalid-evidence-authority")
+    ]
+    assert await session.get(Trial, trial_id) is None
 
 
 async def test_r4a_agent_preseeded_evidence_is_not_authoritative(

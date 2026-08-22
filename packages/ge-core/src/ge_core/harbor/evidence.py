@@ -14,6 +14,7 @@ from typing import Literal, Protocol
 from uuid import UUID
 
 EvidenceAuthority = Literal["legacy_unverified", "invalid"]
+EvidenceInvalidReason = Literal["verifier_isolation_unproven"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -21,7 +22,7 @@ class FilesystemEvidence:
     """How sidecar-derived evidence at one Harbor output root may be consumed."""
 
     authority: EvidenceAuthority
-    reason: str | None
+    reason: EvidenceInvalidReason | None
     sidecars_allowed: bool
 
 

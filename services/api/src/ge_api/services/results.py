@@ -69,7 +69,11 @@ from ge_api.db.tables import (
     TrialCriterionResult,
     TrialReward,
 )
-from ge_core.harbor.evidence import EvidenceAuthority, inspect_completed_run
+from ge_core.harbor.evidence import (
+    EvidenceAuthority,
+    EvidenceInvalidReason,
+    inspect_completed_run,
+)
 from ge_core.harbor.reward_details import InvalidRewardDetails, parse_reward_details
 from ge_core.harbor.reward_errors import (
     collect_reward_errors,
@@ -141,7 +145,7 @@ class _TrialEvidence:
     """Platform-created candidate data that cannot arrive in Harbor mappings."""
 
     authority: EvidenceAuthority = "legacy_unverified"
-    reason: str | None = None
+    reason: EvidenceInvalidReason | None = None
     reward_details: Mapping[str, Any] | None = None
     reward_details_present: bool = False
     reward_errors: Mapping[str, Any] | None = None
@@ -170,6 +174,8 @@ class _TrialReadBatch:
 def _quarantine_reason(exc: BaseException) -> str:
     """Return a stable, value-free category for an expected trial refusal."""
     message = str(exc)
+    if message == "unsupported invalid evidence reason":
+        return "invalid-evidence-authority"
     if "collide after credential redaction" in message:
         return "reward-dimension-collision"
     if "duplicate reward dimension" in message:
@@ -430,10 +436,9 @@ async def ingest_job_result(
 
 def _evidence_projection(evidence: _TrialEvidence) -> dict[str, str]:
     """Return the only authority states this pre-activation rung can persist."""
-    if (
-        evidence.authority == "invalid"
-        and evidence.reason == "verifier_isolation_unproven"
-    ):
+    if evidence.authority == "invalid":
+        if evidence.reason != "verifier_isolation_unproven":
+            raise ValueError("unsupported invalid evidence reason")
         return {
             _EVIDENCE_AUTHORITY: "invalid",
             _EVIDENCE_REASON: "verifier_isolation_unproven",
@@ -464,6 +469,7 @@ async def ingest_trial_result(
     """
     effective_source = _credential_source(credential_source)
     evidence = _evidence or _TrialEvidence()
+    evidence_projection = _evidence_projection(evidence)
     trial_result = {
         key: value for key, value in trial_result.items() if not key.startswith("_ge_")
     }
@@ -548,7 +554,7 @@ async def ingest_trial_result(
         for key, value in scrubbed_trial.items()
         if not key.startswith("_ge_")
     }
-    harbor_payload.update(_evidence_projection(evidence))
+    harbor_payload.update(evidence_projection)
 
     values: dict[str, Any] = {
         "trial_id": trial_id,
