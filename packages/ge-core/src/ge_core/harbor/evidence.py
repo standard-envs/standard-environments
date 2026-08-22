@@ -8,13 +8,25 @@ trust activation remain later ticket-106 rungs.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol
 from uuid import UUID
 
 EvidenceAuthority = Literal["legacy_unverified", "invalid"]
-EvidenceInvalidReason = Literal["verifier_isolation_unproven"]
+EvidenceInvalidReason = Literal[
+    "verifier_isolation_unproven",
+    "observation_failed",
+]
+
+_REFERENCE_FORMAT = "ge-reference-harbor-envelope-v1"
+_REFERENCE_FILES = {
+    "run-binding.json",
+    "hmac.key",
+    "end-observation.json",
+    "child-exit.json",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,10 +43,15 @@ class _Ops(Protocol):
 
     def exists(self, path: Path) -> bool: ...
 
+    def read_bytes(self, path: Path) -> bytes: ...
+
 
 class _RealOps:
     def exists(self, path: Path) -> bool:
         return path.exists() or path.is_symlink()
+
+    def read_bytes(self, path: Path) -> bytes:
+        return path.read_bytes()
 
 
 class _ObservationRotationCore:
@@ -42,6 +59,61 @@ class _ObservationRotationCore:
 
     def __init__(self, ops: _Ops) -> None:
         self._ops = ops
+
+    def _read_reference_object(self, path: Path) -> dict[str, object] | None:
+        try:
+            value = json.loads(self._ops.read_bytes(path))
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            return None
+        return value if isinstance(value, dict) else None
+
+    def _has_agent_complete_precondition(
+        self, state_dir: Path, expected_platform_job_id: UUID | None
+    ) -> bool:
+        if expected_platform_job_id is None:
+            return False
+        envelope = self._read_reference_object(state_dir / "reference-envelope.json")
+        binding = self._read_reference_object(state_dir / "run-binding.json")
+        if envelope is None or binding is None:
+            return False
+        files = envelope.get("files")
+        if (
+            envelope.get("format") != _REFERENCE_FORMAT
+            or not isinstance(files, dict)
+            or set(files) != _REFERENCE_FILES
+            or any(
+                not isinstance(digest, str)
+                or len(digest) != 64
+                or any(character not in "0123456789abcdef" for character in digest)
+                for digest in files.values()
+            )
+        ):
+            return False
+        platform_value = binding.get("platform_job_id")
+        harbor_value = binding.get("harbor_job_id")
+        nonce_value = binding.get("launch_nonce")
+        if not (
+            isinstance(platform_value, str)
+            and isinstance(harbor_value, str)
+            and isinstance(nonce_value, str)
+        ):
+            return False
+        try:
+            platform_job_id = UUID(platform_value)
+            UUID(harbor_value)
+            UUID(nonce_value)
+        except ValueError:
+            return False
+        return (
+            binding.get("format") == _REFERENCE_FORMAT
+            and platform_job_id == expected_platform_job_id
+            and type(binding.get("output_device")) is int
+            and type(binding.get("output_inode")) is int
+            and (
+                binding.get("receipt_digest") is None
+                or isinstance(binding.get("receipt_digest"), str)
+            )
+        )
 
     def inspect(
         self, output_dir: Path, expected_platform_job_id: UUID | None
@@ -53,6 +125,12 @@ class _ObservationRotationCore:
         # Any platform-state presence claims the platform-controlled lifecycle.
         # Missing, malformed, mismatched, and not-yet-validated state must not
         # downgrade to the compatibility path merely because it cannot parse.
+        if self._has_agent_complete_precondition(state_dir, expected_platform_job_id):
+            try:
+                self._ops.read_bytes(state_dir / "end-observation.json")
+            except OSError:
+                return FilesystemEvidence("invalid", "observation_failed", False)
+
         # Merely having an END/exit envelope does not prove that the verifier
         # directory was rotated away from the agent before verification.  R4a
         # therefore consumes only Harbor's numeric aggregate and cannot publish.

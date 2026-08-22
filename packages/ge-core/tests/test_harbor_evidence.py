@@ -8,7 +8,11 @@ from uuid import UUID
 
 import pytest
 
-from ge_core.harbor.evidence import FilesystemEvidence, inspect_completed_run
+from ge_core.harbor.evidence import (
+    FilesystemEvidence,
+    _ObservationRotationCore,
+    inspect_completed_run,
+)
 
 FORMAT = "ge-reference-harbor-envelope-v1"
 PLATFORM_JOB_ID = UUID("11111111-2222-4333-8444-555555555555")
@@ -17,6 +21,18 @@ OTHER_JOB_ID = UUID("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee")
 
 def _write_json(path: Path, value: object) -> None:
     path.write_text(json.dumps(value), encoding="utf-8")
+
+
+class _CountingOps:
+    def __init__(self) -> None:
+        self.read_counts: dict[str, int] = {}
+
+    def exists(self, path: Path) -> bool:
+        return path.exists() or path.is_symlink()
+
+    def read_bytes(self, path: Path) -> bytes:
+        self.read_counts[path.name] = self.read_counts.get(path.name, 0) + 1
+        return path.read_bytes()
 
 
 @pytest.mark.parametrize(
@@ -60,19 +76,47 @@ def test_platform_state_is_invalid_until_isolation_is_proven(
             },
         )
     elif state_variant == "platform_job_mismatch":
-        _write_json(envelope, {"format": FORMAT})
+        _write_json(
+            envelope,
+            {
+                "format": FORMAT,
+                "files": {
+                    name: "0" * 64
+                    for name in (
+                        "run-binding.json",
+                        "hmac.key",
+                        "end-observation.json",
+                        "child-exit.json",
+                    )
+                },
+            },
+        )
         _write_json(
             binding,
-            {"format": FORMAT, "platform_job_id": str(OTHER_JOB_ID)},
+            {
+                "format": FORMAT,
+                "platform_job_id": str(OTHER_JOB_ID),
+                "harbor_job_id": "66666666-7777-4888-8999-aaaaaaaaaaaa",
+                "output_device": output.stat().st_dev,
+                "output_inode": output.stat().st_ino,
+                "launch_nonce": "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff",
+                "receipt_digest": None,
+            },
         )
 
-    assert inspect_completed_run(
-        output, expected_platform_job_id=PLATFORM_JOB_ID
-    ) == FilesystemEvidence(
+    expected = FilesystemEvidence(
         authority="invalid",
         reason="verifier_isolation_unproven",
         sidecars_allowed=False,
     )
+    assert (
+        inspect_completed_run(output, expected_platform_job_id=PLATFORM_JOB_ID)
+        == expected
+    )
+
+    ops = _CountingOps()
+    assert _ObservationRotationCore(ops).inspect(output, PLATFORM_JOB_ID) == expected
+    assert ops.read_counts.get("end-observation.json", 0) == 0
 
 
 def test_only_absent_platform_state_is_legacy(tmp_path: Path) -> None:
