@@ -20,13 +20,14 @@ function workspaceResponse(
   instruction = "Edit this exact fork instruction.",
   revisionId = "a21c4102-86f0-408d-b39e-00b0a4f3aa42",
   sequence = 1,
+  isFork = true,
 ): Response {
   return new Response(
     JSON.stringify({
       draft: {
         draft_id: DRAFT_ID,
         base_task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
-        forked_from_digest: `sha256:${"a".repeat(64)}`,
+        forked_from_digest: isFork ? `sha256:${"a".repeat(64)}` : null,
         org: "acme",
         name: "my-private-fork",
         current: {
@@ -40,12 +41,14 @@ function workspaceResponse(
         state: "draft",
         submission_id: null,
       },
-      parent_task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+      parent_task_id: isFork
+        ? "138920ac-ccea-4887-b7f7-d8e53cd0d2f3"
+        : null,
       revision_id: revisionId,
       sequence,
       manifest_digest: `sha256:${"b".repeat(64)}`,
       harbor_digest: `sha256:${"c".repeat(64)}`,
-      forked_from_digest: `sha256:${"a".repeat(64)}`,
+      forked_from_digest: isFork ? `sha256:${"a".repeat(64)}` : null,
       instruction,
       task_toml: '[task]\nname = "acme/my-private-fork"\n',
       app_slugs: ["clock"],
@@ -93,6 +96,15 @@ describe("DraftWorkbench", () => {
     expect(screen.queryByText("The ledger balances.")).not.toBeInTheDocument();
     expect(screen.getByText("my-private-fork")).toBeInTheDocument();
     expect(screen.getByText(/a21c4102-86f0/)).toBeInTheDocument();
+    const comparisonLink = screen.getByRole("link", {
+      name: "Compare with parent",
+    });
+    expect(comparisonLink).toHaveAttribute(
+      "href",
+      `/tasks/drafts/${DRAFT_ID}/compare`,
+    );
+    expect(comparisonLink).not.toHaveClass("button-secondary");
+    expect(comparisonLink).toHaveClass("inline-flex");
     expect(fetch).toHaveBeenCalledWith(
       `http://localhost:8000/drafts/${DRAFT_ID}/workspace`,
       {
@@ -101,6 +113,28 @@ describe("DraftWorkbench", () => {
         signal: expect.any(AbortSignal),
       },
     );
+  });
+
+  it("keeps comparison opt-in and absent from a non-fork draft", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        workspaceResponse(
+          "Edit a standalone draft.",
+          "a21c4102-86f0-408d-b39e-00b0a4f3aa42",
+          1,
+          false,
+        ),
+      ),
+    );
+
+    render(<DraftWorkbench draftId={DRAFT_ID} />, { wrapper: wrapper() });
+
+    expect(await screen.findByDisplayValue("Edit a standalone draft."))
+      .toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: "Compare with parent" }),
+    ).not.toBeInTheDocument();
   });
 
   it("renders generic unavailable and categorical storage failure without partial editor", async () => {

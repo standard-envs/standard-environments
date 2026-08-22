@@ -182,9 +182,28 @@ export const settingsLayout: LayoutConfig = {
   },
 };
 
+/** Explicit comparison route; intentionally absent from the default draft editor. */
+export const forkComparisonLayout: LayoutConfig = {
+  id: "fork.comparison",
+  name: "Parent vs fork comparison",
+  slots: {
+    main: {
+      presentation: "stack",
+      instances: [
+        {
+          instanceId: "fork-diff",
+          moduleId: "fork-comparison",
+          config: {},
+        },
+      ],
+    },
+  },
+};
+
 export const LAYOUTS: Readonly<Record<string, LayoutConfig>> = {
   [workbenchLayout.id]: workbenchLayout,
   [trialReviewLayout.id]: trialReviewLayout,
   [diagnosticsLayout.id]: diagnosticsLayout,
   [settingsLayout.id]: settingsLayout,
+  [forkComparisonLayout.id]: forkComparisonLayout,
 };
