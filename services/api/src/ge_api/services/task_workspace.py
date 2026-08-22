@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import shutil
+import tempfile
+from collections import OrderedDict
+from contextlib import suppress
 from dataclasses import dataclass
-from functools import lru_cache
 from pathlib import Path, PurePosixPath
+from threading import Lock
 from uuid import UUID
+from weakref import WeakKeyDictionary
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -30,12 +35,31 @@ from ge_api.services.visibility import may_edit, visible_to
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 
+MAX_CRITERION_FILES = 512
+MAX_CACHED_PROJECTIONS = 8
+MAX_CONCURRENT_PROJECTIONS = 2
+
+type WorkspaceProjection = tuple[str, str, CriteriaProjection]
+type ProjectionCacheKey = tuple[UUID, str, str]
+
+_projection_cache: OrderedDict[ProjectionCacheKey, WorkspaceProjection] = OrderedDict()
+_projection_tasks: dict[
+    tuple[asyncio.AbstractEventLoop, ProjectionCacheKey],
+    asyncio.Task[WorkspaceProjection],
+] = {}
+_projection_state_lock = Lock()
+_projection_semaphores: WeakKeyDictionary[
+    asyncio.AbstractEventLoop, asyncio.Semaphore
+] = WeakKeyDictionary()
+_projection_semaphore_lock = Lock()
+
 
 @dataclass(frozen=True, slots=True)
 class TaskWorkspace:
     task: Task
     validity_gate: ValidityGateResult | None
     instruction: str
+    task_toml: str
     criteria: CriteriaProjection
     can_edit: bool
 
@@ -93,6 +117,8 @@ def _criteria_sources(root: Path) -> list[tuple[str, str]]:
         )
         if not (is_python or is_toml):
             continue
+        if len(sources) >= MAX_CRITERION_FILES:
+            raise AuthoringValidationError("task has too many criterion files")
         source = _read_text(candidate, label=path)
         total += len(source.encode("utf-8"))
         if total > MAX_MANIFEST_BYTES:
@@ -101,24 +127,145 @@ def _criteria_sources(root: Path) -> list[tuple[str, str]]:
     return sources
 
 
-@lru_cache(maxsize=8)
 def _project_workspace(
     root: Path,
-    archive_digest: str,
     expected_digest: str,
-) -> tuple[str, CriteriaProjection]:
-    # The archive identity is intentionally part of the bounded cache key.
-    # Tasks are immutable, so a verified projection is safer to reuse than
-    # repeatedly trusting mutable materialized cache files on every web read.
-    del archive_digest
-    if harbor_content_digest(root) != expected_digest:
+) -> WorkspaceProjection:
+    instruction = _read_text(root / "instruction.md", label="instruction.md")
+    task_toml = _read_text(root / "task.toml", label="task.toml")
+    sources = _criteria_sources(root)
+    criteria = project_criteria_sources(sources)
+    captured_files = {
+        "instruction.md": instruction.encode("utf-8"),
+        "task.toml": task_toml.encode("utf-8"),
+        **{path: source.encode("utf-8") for path, source in sources},
+    }
+    if harbor_content_digest(root, captured_files=captured_files) != expected_digest:
         raise AuthoringValidationError(
             "stored task bundle does not match its Harbor digest"
         )
-    return (
-        _read_text(root / "instruction.md", label="instruction.md"),
-        project_criteria_sources(_criteria_sources(root)),
-    )
+    return instruction, task_toml, criteria
+
+
+def _cache_projection(key: ProjectionCacheKey, projection: WorkspaceProjection) -> None:
+    with _projection_state_lock:
+        _projection_cache.pop(key, None)
+        _projection_cache[key] = projection
+        while len(_projection_cache) > MAX_CACHED_PROJECTIONS:
+            _projection_cache.popitem(last=False)
+
+
+def _temporary_snapshot_root(bundle_root: Path, task_id: UUID) -> Path:
+    bundle_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return Path(tempfile.mkdtemp(prefix=f".workspace-{task_id}-", dir=bundle_root))
+
+
+async def _remove_snapshot(root: Path) -> None:
+    cleanup = asyncio.create_task(asyncio.to_thread(shutil.rmtree, root))
+    try:
+        await asyncio.shield(cleanup)
+    except asyncio.CancelledError:
+        await cleanup
+        raise
+
+
+def _projection_semaphore() -> asyncio.Semaphore:
+    loop = asyncio.get_running_loop()
+    with _projection_semaphore_lock:
+        semaphore = _projection_semaphores.get(loop)
+        if semaphore is None:
+            semaphore = asyncio.Semaphore(MAX_CONCURRENT_PROJECTIONS)
+            _projection_semaphores[loop] = semaphore
+        return semaphore
+
+
+async def _await_without_cancelling[Result](
+    task: asyncio.Task[Result],
+) -> Result:
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError as cancelled:
+        while not task.done():
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                continue
+            except BaseException:
+                break
+        with suppress(BaseException):
+            task.result()
+        raise cancelled
+
+
+async def _produce_projection(
+    storage: ObjectStorage,
+    bundle_root: Path,
+    task_id: UUID,
+    archive_digest: str,
+    expected_digest: str,
+    cache_key: ProjectionCacheKey,
+) -> WorkspaceProjection:
+    async with _projection_semaphore():
+        snapshot_root: Path | None = None
+        try:
+            try:
+                snapshot_worker = asyncio.create_task(
+                    asyncio.to_thread(_temporary_snapshot_root, bundle_root, task_id)
+                )
+                snapshot_root = await _await_without_cancelling(snapshot_worker)
+                materialisation = asyncio.create_task(
+                    materialise_bundle(storage, archive_digest, snapshot_root)
+                )
+                root = await _await_without_cancelling(materialisation)
+                projection_worker = asyncio.create_task(
+                    asyncio.to_thread(_project_workspace, root, expected_digest)
+                )
+                projection = await _await_without_cancelling(projection_worker)
+            finally:
+                if snapshot_root is not None:
+                    await _remove_snapshot(snapshot_root)
+        except OSError as exc:
+            raise AuthoringStorageUnavailable("task bundle is unavailable") from exc
+        _cache_projection(cache_key, projection)
+        return projection
+
+
+def _projection_task(
+    storage: ObjectStorage,
+    bundle_root: Path,
+    task_id: UUID,
+    archive_digest: str,
+    expected_digest: str,
+    cache_key: ProjectionCacheKey,
+) -> WorkspaceProjection | asyncio.Task[WorkspaceProjection]:
+    loop = asyncio.get_running_loop()
+    flight_key = (loop, cache_key)
+    with _projection_state_lock:
+        projection = _projection_cache.pop(cache_key, None)
+        if projection is not None:
+            _projection_cache[cache_key] = projection
+            return projection
+        task = _projection_tasks.get(flight_key)
+        if task is None:
+            task = loop.create_task(
+                _produce_projection(
+                    storage,
+                    bundle_root,
+                    task_id,
+                    archive_digest,
+                    expected_digest,
+                    cache_key,
+                )
+            )
+            _projection_tasks[flight_key] = task
+
+            def remove(completed: asyncio.Task[WorkspaceProjection]) -> None:
+                with _projection_state_lock:
+                    if _projection_tasks.get(flight_key) is completed:
+                        _projection_tasks.pop(flight_key, None)
+
+            task.add_done_callback(remove)
+        return task
 
 
 async def read_task_workspace(
@@ -135,23 +282,26 @@ async def read_task_workspace(
         raise AuthoringNotFound(f"no task {task_id}")
     if task.archive_digest is None:
         raise AuthoringValidationError("task bundle is absent from object storage")
-    try:
-        root = await materialise_bundle(storage, task.archive_digest, bundle_root)
-    except OSError as exc:
-        raise AuthoringStorageUnavailable("task bundle is unavailable") from exc
-    try:
-        instruction, criteria = await asyncio.to_thread(
-            _project_workspace,
-            root,
-            task.archive_digest,
-            task.digest,
-        )
-    except OSError as exc:
-        raise AuthoringStorageUnavailable("task bundle is unavailable") from exc
+    cache_key = (task.task_id, task.archive_digest, task.digest)
+    projection_or_task = _projection_task(
+        storage,
+        bundle_root,
+        task.task_id,
+        task.archive_digest,
+        task.digest,
+        cache_key,
+    )
+    projection = (
+        await _await_without_cancelling(projection_or_task)
+        if isinstance(projection_or_task, asyncio.Task)
+        else projection_or_task
+    )
+    instruction, task_toml, criteria = projection
     return TaskWorkspace(
         task=task,
         validity_gate=await session.get(ValidityGateResult, task.task_id),
         instruction=instruction,
+        task_toml=task_toml,
         criteria=criteria,
         can_edit=(
             task.superseded_by_task_id is None

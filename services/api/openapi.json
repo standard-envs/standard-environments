@@ -1883,6 +1883,19 @@
             ],
             "title": "Judge Credential Id"
           },
+          "max_estimated_usd": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Maximum server estimate confirmed by the caller's preflight. Admission refuses if current settings exceed it.",
+            "title": "Max Estimated Usd"
+          },
           "quality_estimated_usd": {
             "anyOf": [
               {
@@ -2134,6 +2147,132 @@
           "outcome"
         ],
         "title": "DraftValidityGateRead",
+        "type": "object"
+      },
+      "DraftWorkspaceRead": {
+        "properties": {
+          "active_job_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Job Id"
+          },
+          "active_job_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "active_live_trial_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Active Live Trial Ids",
+            "type": "array"
+          },
+          "app_slugs": {
+            "items": {
+              "type": "string"
+            },
+            "title": "App Slugs",
+            "type": "array"
+          },
+          "criteria": {
+            "$ref": "#/components/schemas/TaskCriteriaRead"
+          },
+          "draft": {
+            "$ref": "#/components/schemas/AuthoringDraftDetailRead"
+          },
+          "estimated_usd": {
+            "minimum": 0.0,
+            "title": "Estimated Usd",
+            "type": "number"
+          },
+          "forked_from_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Forked From Digest"
+          },
+          "harbor_digest": {
+            "title": "Harbor Digest",
+            "type": "string"
+          },
+          "instruction": {
+            "title": "Instruction",
+            "type": "string"
+          },
+          "manifest_digest": {
+            "title": "Manifest Digest",
+            "type": "string"
+          },
+          "parent_task_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Task Id"
+          },
+          "revision_id": {
+            "format": "uuid",
+            "title": "Revision Id",
+            "type": "string"
+          },
+          "sequence": {
+            "title": "Sequence",
+            "type": "integer"
+          },
+          "task_toml": {
+            "title": "Task Toml",
+            "type": "string"
+          },
+          "validity_gate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DraftValidityGateRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "draft",
+          "parent_task_id",
+          "revision_id",
+          "sequence",
+          "manifest_digest",
+          "harbor_digest",
+          "forked_from_digest",
+          "instruction",
+          "task_toml",
+          "app_slugs",
+          "criteria",
+          "estimated_usd",
+          "active_live_trial_ids"
+        ],
+        "title": "DraftWorkspaceRead",
         "type": "object"
       },
       "FailureAttributionBucket": {
@@ -4897,6 +5036,10 @@
           "task": {
             "$ref": "#/components/schemas/TaskRead"
           },
+          "task_toml": {
+            "title": "Task Toml",
+            "type": "string"
+          },
           "validity_gate": {
             "anyOf": [
               {
@@ -4912,6 +5055,7 @@
           "task",
           "validity_gate",
           "instruction",
+          "task_toml",
           "criteria",
           "can_edit"
         ],
@@ -7664,6 +7808,112 @@
           }
         },
         "summary": "Browse the current draft tree",
+        "tags": [
+          "authoring"
+        ]
+      }
+    },
+    "/drafts/{draft_id}/workspace": {
+      "get": {
+        "operationId": "readDraftWorkspace",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "draft_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Draft Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftWorkspaceRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthenticationErrorRead"
+                }
+              }
+            },
+            "description": "Authentication required",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Resource not visible"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Authoring conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Invalid authoring input"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthoringErrorRead"
+                }
+              }
+            },
+            "description": "Layered authoring storage unavailable"
+          }
+        },
+        "summary": "Read one coherent visible draft workspace",
         "tags": [
           "authoring"
         ]

@@ -22,6 +22,7 @@ from ge_api.authoring_schemas import (
     DraftGateRunRequest,
     DraftRevisionGateRead,
     DraftValidityGateRead,
+    DraftWorkspaceRead,
     ForkAuthoringDraftCreate,
     NewAuthoringDraftCreate,
     TaskCriteriaRead,
@@ -67,6 +68,7 @@ from ge_api.services.credentials import (
     CredentialSelectionAmbiguous,
     CredentialUnusable,
 )
+from ge_api.services.draft_workspace import read_draft_workspace as load_draft_workspace
 from ge_api.services.fork_lineage import read_task_forks as load_task_forks
 from ge_api.services.gate import (
     GateRunRefused,
@@ -216,8 +218,49 @@ async def read_task_workspace(
             else None
         ),
         instruction=workspace.instruction,
+        task_toml=workspace.task_toml,
         criteria=TaskCriteriaRead.model_validate(workspace.criteria),
         can_edit=workspace.can_edit,
+    )
+
+
+@router.get(
+    "/drafts/{draft_id}/workspace",
+    response_model=DraftWorkspaceRead,
+    responses=_ERROR_RESPONSES,
+    summary="Read one coherent visible draft workspace",
+)
+async def read_draft_workspace(
+    principal: CurrentUser,
+    session: DbSession,
+    storage: Storage,
+    settings: ApiConfig,
+    draft_id: UUID,
+) -> DraftWorkspaceRead:
+    workspace = await load_draft_workspace(session, storage, principal, draft_id)
+    gate = _draft_gate_response(
+        workspace.gate,
+        estimated_usd=(
+            settings.gate_estimated_usd + settings.gate_quality_estimated_usd
+        ),
+    )
+    return DraftWorkspaceRead(
+        draft=await _draft_detail_response(session, workspace.draft),
+        parent_task_id=workspace.parent_task_id,
+        revision_id=gate.revision_id,
+        sequence=gate.sequence,
+        manifest_digest=gate.manifest_digest,
+        harbor_digest=gate.harbor_digest,
+        forked_from_digest=workspace.draft.forked_from_digest,
+        instruction=workspace.instruction,
+        task_toml=workspace.task_toml,
+        app_slugs=list(workspace.app_slugs),
+        criteria=TaskCriteriaRead.model_validate(workspace.criteria),
+        estimated_usd=gate.estimated_usd,
+        active_job_id=gate.active_job_id,
+        active_job_status=gate.active_job_status,
+        active_live_trial_ids=gate.active_live_trial_ids,
+        validity_gate=gate.validity_gate,
     )
 
 
@@ -502,17 +545,23 @@ async def create_draft_gate_run(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
         )
 
-    ladder_estimate = (
-        body.estimated_usd
-        if body.estimated_usd is not None
-        else settings.gate_estimated_usd
-    )
-    quality_estimate = (
-        body.quality_estimated_usd
-        if body.quality_estimated_usd is not None
-        else settings.gate_quality_estimated_usd
+    # Callers may raise a conservative estimate, but never lower the server's
+    # current admission figure.  ``max_estimated_usd`` is the user's preflight
+    # confirmation: an upward settings drift requires a reload and a new click.
+    ladder_estimate = max(settings.gate_estimated_usd, body.estimated_usd or 0.0)
+    quality_estimate = max(
+        settings.gate_quality_estimated_usd,
+        body.quality_estimated_usd or 0.0,
     )
     workflow_estimate = ladder_estimate + quality_estimate
+    if body.max_estimated_usd is not None and round(workflow_estimate, 12) > round(
+        body.max_estimated_usd, 12
+    ):
+        raise AuthoringActionRefused(
+            "gate preflight estimate changed; reload before confirming spend",
+            code="gate_run_refused",
+            status_code=status.HTTP_409_CONFLICT,
+        )
     try:
         credential_id = await draft_quality_credential_id(
             session,

@@ -109,6 +109,7 @@ def test_openapi_pins_draft_gate_operations_statuses_and_schemas() -> None:
     assert "expected_revision_id" in request_schema["required"]
     assert request_schema["properties"]["expected_revision_id"]["format"] == "uuid"
     assert "quality_estimated_usd" in request_schema["properties"]
+    assert "max_estimated_usd" in request_schema["properties"]
 
     queued_schema = document["components"]["schemas"]["DraftGateRunRead"]
     assert {
@@ -246,7 +247,7 @@ async def test_post_seeds_the_exact_revision_and_idempotently_queues_no_task(
         "digest": draft["current"]["harbor_digest"],
         "kind": "validity_gate",
         "status": "pending",
-        "estimated_usd": 0.5,
+        "estimated_usd": 0.55,
         "quality_estimated_usd": 0.3,
         "env": {},
     }
@@ -352,6 +353,37 @@ async def test_exact_gate_read_quotes_the_same_server_defaults_post_enforces(
     run = await session.get(ValidityGateRun, UUID(queued.json()["job_id"]))
     assert job is not None and job.estimated_usd == 0.53
     assert run is not None and run.quality_estimated_usd == 0.22
+
+
+async def test_gate_preflight_max_refuses_upward_drift_and_understated_overrides(
+    api_app,
+    client,
+    session,
+    users,
+) -> None:
+    api_app.dependency_overrides[get_api_settings] = lambda: ApiSettings(
+        gate_estimated_usd=0.31,
+        gate_quality_estimated_usd=0.22,
+    )
+    draft = await _create_draft(client, users, name="preflight-drift")
+    credential = await _quality_credential(session, users)
+
+    response = await client.post(
+        f"/drafts/{draft['draft_id']}/gate",
+        headers=as_user(users["contributor"]),
+        json={
+            "expected_revision_id": draft["current"]["revision_id"],
+            "credential_id": str(credential.credential_id),
+            "estimated_usd": 0.0,
+            "quality_estimated_usd": 0.0,
+            "max_estimated_usd": 0.5,
+        },
+    )
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "gate_run_refused"
+    assert "preflight" in response.json()["detail"]
+    assert await _gate_row_counts(session) == (0, 0, 0)
 
 
 async def test_exact_gate_read_fails_closed_on_multiple_active_stages(

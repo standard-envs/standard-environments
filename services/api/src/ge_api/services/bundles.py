@@ -49,6 +49,7 @@ from __future__ import annotations
 
 import hashlib
 import tomllib
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -169,7 +170,9 @@ def _file_sha256(path: Path) -> str:
     return hasher.hexdigest()
 
 
-def harbor_content_digest(root: Path) -> str:
+def harbor_content_digest(
+    root: Path, *, captured_files: Mapping[str, bytes] | None = None
+) -> str:
     """Harbor's content hash for a task directory, as `sha256:<hex>`.
 
     This is the value Harbor records as `task.digest` in every trial's
@@ -186,7 +189,13 @@ def harbor_content_digest(root: Path) -> str:
     outer = hashlib.sha256()
     for path in collect_hashed_files(root):
         relative = path.relative_to(root.resolve()).as_posix()
-        outer.update(f"{relative}\0{_file_sha256(path)}\n".encode())
+        captured = None if captured_files is None else captured_files.get(relative)
+        file_digest = (
+            _file_sha256(path)
+            if captured is None
+            else hashlib.sha256(captured).hexdigest()
+        )
+        outer.update(f"{relative}\0{file_digest}\n".encode())
     return f"sha256:{outer.hexdigest()}"
 
 
@@ -363,6 +372,19 @@ def _app_slugs(environment: dict[str, Any], profile: dict[str, Any]) -> list[str
     return _string_list(
         [entry.get("name") for entry in servers if isinstance(entry, dict)]
     )
+
+
+def task_toml_app_slugs(content: str) -> tuple[str, ...]:
+    """Project app identity from verified task.toml bytes for authoring reads."""
+    try:
+        raw = tomllib.loads(content)
+    except (TypeError, tomllib.TOMLDecodeError) as exc:
+        raise BundleError(f"task.toml is not valid TOML: {exc}") from exc
+    environment = raw.get("environment") or {}
+    profile = raw.get(PROFILE_TABLE) or {}
+    if not isinstance(environment, dict) or not isinstance(profile, dict):
+        raise BundleError("task.toml environment metadata is invalid")
+    return tuple(_app_slugs(environment, profile))
 
 
 @dataclass(slots=True)

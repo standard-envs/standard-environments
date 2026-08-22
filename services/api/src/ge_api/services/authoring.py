@@ -61,6 +61,7 @@ from ge_core.ports.storage import ObjectStorage
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_MANIFEST_BYTES = 16 * 1024 * 1024
 MAX_TREE_ENTRIES = 100_000
+MAX_AUTHORING_READ_CONCURRENCY = 8
 MAX_PATH_BYTES = 1024
 MAX_PATH_COMPONENT_BYTES = 255
 
@@ -409,9 +410,18 @@ async def _manifest_entries(
     storage: ObjectStorage, revision: DraftRevision
 ) -> tuple[LayerEntry, ...]:
     raw = await storage.get_bytes(revision.manifest_digest)
+
+    return await asyncio.to_thread(
+        _decode_manifest_entries, raw, revision.manifest_digest
+    )
+
+
+def _decode_manifest_entries(
+    raw: bytes, manifest_digest: str
+) -> tuple[LayerEntry, ...]:
     if len(raw) > MAX_MANIFEST_BYTES:
         raise AuthoringValidationError("draft manifest exceeds 16 MiB")
-    if digest_bytes(raw) != revision.manifest_digest:
+    if digest_bytes(raw) != manifest_digest:
         raise AuthoringValidationError(
             "draft manifest does not match its content address"
         )
@@ -955,15 +965,16 @@ async def list_draft_revision_tree(
 ) -> tuple[AuthoringTreeEntry, ...]:
     """Read one immutable revision; callers must authorize before invoking."""
     storage = _require_layered_storage(storage)
-    return tuple(
-        AuthoringTreeEntry(
-            path=entry.path,
-            directory=entry.directory,
-            digest=entry.digest,
-            size_bytes=entry.size,
-        )
-        for entry in sorted(
-            await _manifest_entries(storage, revision), key=lambda item: item.path
+    entries = await _manifest_entries(storage, revision)
+    return await asyncio.to_thread(
+        lambda: tuple(
+            AuthoringTreeEntry(
+                path=entry.path,
+                directory=entry.directory,
+                digest=entry.digest,
+                size_bytes=entry.size,
+            )
+            for entry in sorted(entries, key=lambda item: item.path)
         )
     )
 
@@ -998,6 +1009,45 @@ async def read_draft_revision_file(
     except UnicodeDecodeError as exc:
         raise AuthoringValidationError(f"draft file {path} is not UTF-8 text") from exc
     return AuthoringFile(revision_id=revision.revision_id, path=path, content=content)
+
+
+async def read_draft_revision_texts(
+    storage: ObjectStorage,
+    entries: tuple[AuthoringTreeEntry, ...],
+    paths: list[str],
+) -> dict[str, str]:
+    """Read selected UTF-8 files from one immutable revision manifest."""
+    storage = _require_layered_storage(storage)
+    by_path = await asyncio.to_thread(lambda: {entry.path: entry for entry in entries})
+    semaphore = asyncio.Semaphore(MAX_AUTHORING_READ_CONCURRENCY)
+
+    async def read_text(raw_path: str) -> tuple[str, str]:
+        path = _canonical_path(raw_path)
+        entry = by_path.get(path)
+        if entry is None or entry.directory or entry.digest is None:
+            if entry is not None and entry.directory:
+                raise AuthoringValidationError(
+                    f"{path} is a directory, not a text file"
+                )
+            raise AuthoringNotFound(f"draft has no file {path}")
+        if entry.size_bytes is None:
+            raise AuthoringValidationError(f"draft file {path} has no size")
+        if entry.size_bytes > MAX_FILE_BYTES:
+            raise AuthoringValidationError(f"draft file {path} exceeds 2 MiB")
+        async with semaphore:
+            data = await storage.get_bytes(entry.digest)
+        if len(data) != entry.size_bytes or digest_bytes(data) != entry.digest:
+            raise AuthoringValidationError(
+                f"draft file {path} does not match its content address"
+            )
+        try:
+            return path, data.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise AuthoringValidationError(
+                f"draft file {path} is not UTF-8 text"
+            ) from exc
+
+    return dict(await asyncio.gather(*(read_text(path) for path in paths)))
 
 
 async def _append_manifest_revision(

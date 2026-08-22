@@ -140,6 +140,7 @@ class TaskWorkspaceRead(BaseModel):
     task: TaskRead
     validity_gate: ValidityGateRead | None
     instruction: str
+    task_toml: str
     criteria: TaskCriteriaRead
     can_edit: bool
 
@@ -188,6 +189,14 @@ class DraftGateRunRequest(GateRunRequest):
     )
     quality_estimated_usd: float | None = Field(
         default=None, ge=0, description="Claude quality-check estimate."
+    )
+    max_estimated_usd: float | None = Field(
+        default=None,
+        ge=0,
+        description=(
+            "Maximum server estimate confirmed by the caller's preflight. "
+            "Admission refuses if current settings exceed it."
+        ),
     )
 
 
@@ -251,6 +260,25 @@ class DraftRevisionGateRead(BaseModel):
             "Configured total for the next gate when estimate overrides are omitted."
         ),
     )
+    active_job_id: UUID | None = None
+    active_job_status: RunStatus | None = None
+    active_live_trial_ids: list[str]
+    validity_gate: DraftValidityGateRead | None = None
+
+
+class DraftWorkspaceRead(BaseModel):
+    draft: AuthoringDraftDetailRead
+    parent_task_id: UUID | None
+    revision_id: UUID
+    sequence: int
+    manifest_digest: str
+    harbor_digest: str
+    forked_from_digest: str | None
+    instruction: str
+    task_toml: str
+    app_slugs: list[str]
+    criteria: TaskCriteriaRead
+    estimated_usd: float = Field(ge=0)
     active_job_id: UUID | None = None
     active_job_status: RunStatus | None = None
     active_live_trial_ids: list[str]

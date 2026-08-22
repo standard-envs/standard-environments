@@ -20,6 +20,7 @@ from ge_api.db.tables import (
     User,
 )
 from ge_api.deps import get_object_storage
+from ge_api.services import draft_workspace as draft_workspace_service
 from ge_api.services.authoring import create_or_resume_fork_draft
 from ge_api.services.bundles import (
     harbor_content_digest,
@@ -42,6 +43,17 @@ async def test_fork_of_a_listed_task_is_a_private_caller_owned_draft(
 ) -> None:
     parent_owner = Principal(user_id=users["reviewer"], role=Role.CONTRIBUTOR)
     parent_root = write_bundle(tmp_path / "parent", name="acme/proven-widget")
+    rubric = parent_root / "tests" / "quality" / "rubric.toml"
+    rubric.parent.mkdir(parents=True)
+    rubric.write_text(
+        """[judge]
+judge = "claude-code"
+
+[[criterion]]
+id = "quality"
+description = "Output is correct"
+"""
+    )
     parent = (
         await ingest_bundle(
             session,
@@ -104,6 +116,186 @@ async def test_fork_of_a_listed_task_is_a_private_caller_owned_draft(
         path for path in parent_files if parent_files[path] != fork_files[path]
     } == {"task.toml"}
     assert b'name = "acme/learned-widget"' in fork_files["task.toml"]
+
+    # Comparison reads one coherent current revision rather than racing four
+    # independently fetched draft resources. The parent id is disclosed only
+    # after the server applies the ordinary task visibility predicate.
+    workspace = await client.get(
+        f"/drafts/{payload['draft_id']}/workspace",
+        headers=as_user(users["contributor"]),
+    )
+    hidden = await client.get(
+        f"/drafts/{payload['draft_id']}/workspace",
+        headers=as_user(users["reviewer"]),
+    )
+
+    assert workspace.status_code == 200, workspace.text
+    assert workspace.headers["cache-control"] == "private, no-store"
+    snapshot = workspace.json()
+    assert snapshot["draft"] == payload
+    assert snapshot["revision_id"] == payload["current"]["revision_id"]
+    assert snapshot["forked_from_digest"] == parent.digest
+    assert snapshot["parent_task_id"] == str(parent.task_id)
+    assert snapshot["harbor_digest"] != parent.digest
+    assert snapshot["instruction"] == (parent_root / "instruction.md").read_text()
+    assert 'name = "acme/learned-widget"' in snapshot["task_toml"]
+    assert snapshot["app_slugs"] == ["sheets"]
+    assert snapshot["criteria"]["criteria"]
+    assert snapshot["validity_gate"] is None
+    assert snapshot["estimated_usd"] == 0.5
+    assert snapshot["active_job_id"] is None
+    assert snapshot["active_job_status"] is None
+    assert snapshot["active_live_trial_ids"] == []
+    assert hidden.status_code == 404
+    assert hidden.json()["code"] == "authoring_not_found"
+
+    parent.visibility = TaskVisibility.PRIVATE
+    await session.flush()
+    hidden_parent = await client.get(
+        f"/drafts/{payload['draft_id']}/workspace",
+        headers=as_user(users["contributor"]),
+    )
+    assert hidden_parent.status_code == 200
+    assert hidden_parent.json()["parent_task_id"] is None
+
+
+async def test_draft_workspace_reads_near_limit_concurrently_and_refuses_overflow(
+    api_app,
+    client,
+    monkeypatch,
+    users,
+    bundle_storage,
+) -> None:
+    draft = (
+        await client.post(
+            "/drafts",
+            headers=as_user(users["contributor"]),
+            json={"org": "acme", "name": "bounded-comparison"},
+        )
+    ).json()
+    for index in range(4):
+        response = await client.put(
+            f"/drafts/{draft['draft_id']}/files/tests/d{index}/rubric.toml",
+            headers=as_user(users["contributor"]),
+            json={
+                "expected_revision_id": draft["current"]["revision_id"],
+                "content": (
+                    '[judge]\njudge = "claude-code"\n\n'
+                    f'[[criterion]]\nid = "criterion-{index}"\n'
+                    f'description = "Criterion {index}"\n'
+                ),
+            },
+        )
+        assert response.status_code == 200, response.text
+        draft = response.json()
+
+    class _ObservedStorage:
+        active = 0
+        peak = 0
+        reads = 0
+        digests: list[str] = []
+
+        def __getattr__(self, name: str):
+            return getattr(bundle_storage, name)
+
+        async def get_bytes(self, digest: str) -> bytes:
+            self.reads += 1
+            self.digests.append(digest)
+            self.active += 1
+            self.peak = max(self.peak, self.active)
+            try:
+                await asyncio.sleep(0.01)
+                return await bundle_storage.get_bytes(digest)
+            finally:
+                self.active -= 1
+
+    observed = _ObservedStorage()
+    api_app.dependency_overrides[get_object_storage] = lambda: observed
+    monkeypatch.setattr(
+        draft_workspace_service, "MAX_CRITERION_FILES", 4, raising=False
+    )
+    path = f"/drafts/{draft['draft_id']}/workspace"
+
+    near_limit = await client.get(path, headers=as_user(users["contributor"]))
+
+    assert near_limit.status_code == 200, near_limit.text
+    assert len(near_limit.json()["criteria"]["criteria"]) == 4
+    assert 1 < observed.peak <= 8
+    assert observed.digests.count(draft["current"]["manifest_digest"]) == 1
+
+    fifth = await client.put(
+        f"/drafts/{draft['draft_id']}/files/tests/d4/rubric.toml",
+        headers=as_user(users["contributor"]),
+        json={
+            "expected_revision_id": draft["current"]["revision_id"],
+            "content": (
+                '[judge]\njudge = "claude-code"\n\n'
+                '[[criterion]]\nid = "criterion-4"\n'
+                'description = "Criterion 4"\n'
+            ),
+        },
+    )
+    assert fifth.status_code == 200, fifth.text
+    observed.reads = 0
+
+    overflow = await client.get(path, headers=as_user(users["contributor"]))
+
+    assert overflow.status_code == 422
+    assert overflow.json()["detail"] == "task has too many criterion files"
+    assert observed.reads == 1  # manifest only; no blob fan-out after refusal
+
+
+async def test_draft_workspace_storage_failure_is_private_categorical_and_read_only(
+    api_app,
+    client,
+    session,
+    users,
+    bundle_storage,
+) -> None:
+    response = await client.post(
+        "/drafts",
+        headers=as_user(users["contributor"]),
+        json={"org": "acme", "name": "unavailable-comparison"},
+    )
+    assert response.status_code == 200, response.text
+    draft_id = response.json()["draft_id"]
+    before = (
+        await session.scalar(sa.select(sa.func.count()).select_from(TaskDraft)),
+        await session.scalar(sa.select(sa.func.count()).select_from(DraftRevision)),
+    )
+
+    class _UnavailableStorage:
+        reads = 0
+
+        def __getattr__(self, name: str):
+            return getattr(bundle_storage, name)
+
+        async def get_bytes(self, digest: str) -> bytes:
+            del digest
+            self.reads += 1
+            raise FileNotFoundError("secret object-store bucket path")
+
+    unavailable = _UnavailableStorage()
+    api_app.dependency_overrides[get_object_storage] = lambda: unavailable
+    path = f"/drafts/{draft_id}/workspace"
+
+    hidden = await client.get(path, headers=as_user(users["reviewer"]))
+    owner = await client.get(path, headers=as_user(users["contributor"]))
+
+    assert hidden.status_code == 404
+    assert owner.status_code == 503
+    assert owner.json() == {
+        "code": "layered_authoring_unavailable",
+        "detail": "draft workspace storage is unavailable",
+        "current_revision_id": None,
+    }
+    assert "secret" not in owner.text
+    assert unavailable.reads == 1
+    after = (
+        await session.scalar(sa.select(sa.func.count()).select_from(TaskDraft)),
+        await session.scalar(sa.select(sa.func.count()).select_from(DraftRevision)),
+    )
+    assert after == before
 
 
 async def test_fork_is_idempotent_private_and_source_exact(
@@ -234,6 +426,7 @@ def test_fork_openapi_pins_create_and_lineage_reads(api_app) -> None:
     openapi = api_app.openapi()
     create = openapi["paths"]["/tasks/{task_id}/fork"]["post"]
     lineage = openapi["paths"]["/tasks/{task_id}/forks"]["get"]
+    workspace = openapi["paths"]["/drafts/{draft_id}/workspace"]["get"]
 
     assert create["operationId"] == "forkAuthoringDraft"
     assert lineage["operationId"] == "readTaskForks"
@@ -243,6 +436,12 @@ def test_fork_openapi_pins_create_and_lineage_reads(api_app) -> None:
     assert lineage["responses"]["200"]["content"]["application/json"]["schema"] == {
         "$ref": "#/components/schemas/TaskForkLineageRead"
     }
+    assert workspace["operationId"] == "readDraftWorkspace"
+    assert workspace["responses"]["200"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/DraftWorkspaceRead"
+    }
+    assert "409" in workspace["responses"]
+    assert "503" in workspace["responses"]
 
 
 async def test_hidden_or_corrupt_parent_never_creates_a_fork_draft(
