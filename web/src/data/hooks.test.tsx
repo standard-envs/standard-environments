@@ -1140,6 +1140,7 @@ describe("the actions envelope", () => {
 
     expect(Object.keys(result.current.actions).sort()).toEqual(
       [
+        "authoringDocument.setInstruction",
         "criteria.remove",
         "criteria.setStatement",
         "criteria.setWeight",

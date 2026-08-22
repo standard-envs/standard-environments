@@ -10,6 +10,7 @@ stored and ``Vary`` selects cached representations by request header.
 from __future__ import annotations
 
 import argparse
+import asyncio
 import atexit
 import http.client
 import json
@@ -150,6 +151,15 @@ class SharedCachingProxy:
             def do_GET(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
                 proxy._serve(self)
 
+            def do_POST(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
+                proxy._passthrough(self, "POST")
+
+            def do_PUT(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
+                proxy._passthrough(self, "PUT")
+
+            def do_OPTIONS(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
+                proxy._passthrough(self, "OPTIONS")
+
             def log_message(self, format: str, *args: object) -> None:
                 del format, args
 
@@ -252,6 +262,42 @@ class SharedCachingProxy:
     def _stored_entry_count(self, path: str) -> int:
         with self._lock:
             return len(self._entries.get(path, []))
+
+    def _passthrough(self, handler: BaseHTTPRequestHandler, method: str) -> None:
+        length = int(handler.headers.get("content-length", "0"))
+        body = handler.rfile.read(length) if length else None
+        forwarded = {
+            key: value
+            for key, value in handler.headers.items()
+            if key.casefold() not in _HOP_BY_HOP | {"host", "content-length"}
+        }
+        connection = http.client.HTTPConnection(
+            "127.0.0.1", self._upstream_port, timeout=30
+        )
+        try:
+            connection.request(method, handler.path, body=body, headers=forwarded)
+            upstream = connection.getresponse()
+            response_body = upstream.read()
+            entry = _CacheEntry(
+                status=upstream.status,
+                reason=upstream.reason,
+                headers=tuple(
+                    (key, value)
+                    for key, value in upstream.getheaders()
+                    if key.casefold() not in _HOP_BY_HOP | {"content-length"}
+                ),
+                body=response_body,
+                vary=(),
+                request_values=(),
+            )
+            self._respond(
+                handler,
+                entry,
+                cache_state="MISS",
+                stored_entries=self._stored_entry_count(handler.path),
+            )
+        finally:
+            connection.close()
 
     @staticmethod
     def _respond(
@@ -426,6 +472,20 @@ class P1109Harness:
             get_api_settings.cache_clear()
 
     def _seed(self) -> None:
+        from ge_api.services.bundles import harbor_content_digest
+        from ge_api.testing import write_bundle
+        from ge_core.adapters.local_storage import LocalFileStorage
+
+        contributor_bundle = write_bundle(
+            self.storage_root / "seed-contributor-bundle",
+            name="harness/contributor-private",
+        )
+        contributor_digest = harbor_content_digest(contributor_bundle)
+        contributor_archive = asyncio.run(
+            LocalFileStorage(self.storage_root / "blobs").put_dir_layered(
+                contributor_bundle
+            )
+        ).digest
         users = (
             (CONTRIBUTOR, "contributor", "Harness Contributor"),
             (READ_ONLY, "lab", "Harness Read Only"),
@@ -436,7 +496,8 @@ class P1109Harness:
             (
                 BENCHMARK_TASK_ID,
                 "benchmark-source",
-                "1" * 64,
+                f"sha256:{'1' * 64}",
+                None,
                 CONTRIBUTOR,
                 "benchmark_reference",
                 "benchmark",
@@ -445,7 +506,8 @@ class P1109Harness:
             (
                 CONTRIBUTOR_TASK_ID,
                 "contributor-private",
-                "2" * 64,
+                contributor_digest,
+                contributor_archive,
                 CONTRIBUTOR,
                 "contributed",
                 "private",
@@ -454,7 +516,8 @@ class P1109Harness:
             (
                 HIDDEN_TASK_ID,
                 "admin-hidden",
-                "3" * 64,
+                f"sha256:{'3' * 64}",
+                None,
                 "dev-admin",
                 "contributed",
                 "private",
@@ -483,7 +546,8 @@ class P1109Harness:
             for (
                 task_id,
                 name,
-                digest_hex,
+                digest,
+                archive_digest,
                 owner,
                 provenance,
                 visibility,
@@ -491,15 +555,17 @@ class P1109Harness:
             ) in tasks:
                 connection.execute(
                     "INSERT INTO tasks "
-                    "(task_id, org, name, version, digest, state, provenance, "
+                    "(task_id, org, name, version, digest, archive_digest, "
+                    " state, provenance, "
                     " visibility, contributor_id, title, domain, created_at) "
-                    "VALUES (%s, 'harness', %s, 1, %s, 'draft'::review_state, "
+                    "VALUES (%s, 'harness', %s, 1, %s, %s, 'draft'::review_state, "
                     "%s::task_provenance, %s::task_visibility, %s, %s, "
                     "'ticket-109', %s)",
                     (
                         task_id,
                         name,
-                        f"sha256:{digest_hex}",
+                        digest,
+                        archive_digest,
                         provenance,
                         visibility,
                         owner,
@@ -517,6 +583,9 @@ class P1109Harness:
                 ),
                 "GE_DATA_DIR": str(self.storage_root),
                 "GE_API_S3_ENDPOINT_URL": "",
+                "GE_API_CORS_ORIGINS": json.dumps(
+                    [f"http://127.0.0.1:{self.next_port}"]
+                ),
                 "PYTHONUNBUFFERED": "1",
             }
         )

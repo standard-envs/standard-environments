@@ -152,6 +152,11 @@ export interface AppRef {
   readonly stateful?: boolean;
 }
 
+/** The complete authoring surface shared by immutable tasks and draft revisions. */
+export interface AuthoringDocument {
+  readonly instruction: string;
+}
+
 export interface Task {
   readonly id: string;
   readonly org: string;

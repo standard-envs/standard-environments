@@ -447,13 +447,19 @@ export function useWorkspace(
   });
 
   const resources: ResourceEnvelope = useMemo(
-    () => ({
-      task: authoringMode ? authoring.data?.task : task.data,
-      criteria: authoringMode ? authoring.data?.criteria : criteria.data,
-      trials: trials.data,
-      transcript: liveTranscript.transcript ?? transcript.data,
-      grade: grade.data,
-    }),
+    () => {
+      const workspaceTask = authoringMode ? authoring.data?.task : task.data;
+      return {
+        task: workspaceTask,
+        authoringDocument: workspaceTask
+          ? { instruction: workspaceTask.instruction }
+          : undefined,
+        criteria: authoringMode ? authoring.data?.criteria : criteria.data,
+        trials: trials.data,
+        transcript: liveTranscript.transcript ?? transcript.data,
+        grade: grade.data,
+      };
+    },
     [
       authoring.data,
       authoringMode,
@@ -483,6 +489,9 @@ export function useWorkspace(
   const actions: ActionEnvelope = useMemo(
     () => ({
       "task.setInstruction": async (instruction: string) => {
+        await setInstructionAsync(instruction);
+      },
+      "authoringDocument.setInstruction": async (instruction: string) => {
         await setInstructionAsync(instruction);
       },
       "task.setTitle": async (title: string) => {

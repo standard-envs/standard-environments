@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import os
-
 import httpx
 import psycopg
 from p1_109_harness import (
@@ -63,7 +61,7 @@ def _drop_isolated_database(database_url: str) -> None:
 
 
 def test_same_visible_task_url_isolated_by_principal_through_shared_cache() -> None:
-    database_url = os.environ.get("GE_API_TEST_DATABASE_URL", DEFAULT_DSN)
+    database_url = DEFAULT_DSN
     with running_harness(database_url) as harness, httpx.Client(timeout=10) as client:
         path = "/tasks?offset=0&limit=50"
         exact_proxy_url = harness.proxy_url + path
@@ -125,8 +123,50 @@ def test_same_visible_task_url_isolated_by_principal_through_shared_cache() -> N
         assert not violations, "; ".join(violations)
 
 
+def test_single_private_task_read_isolated_by_principal_through_shared_cache() -> None:
+    with running_harness(DEFAULT_DSN) as harness, httpx.Client(timeout=10) as client:
+        path = f"/tasks/{CONTRIBUTOR_TASK_ID}"
+        direct_contributor = client.get(
+            harness.api_url + path, headers={"X-Dev-User": CONTRIBUTOR}
+        )
+        direct_read_only = client.get(
+            harness.api_url + path, headers={"X-Dev-User": READ_ONLY}
+        )
+        proxied_contributor = client.get(
+            harness.proxy_url + path, headers={"X-Dev-User": CONTRIBUTOR}
+        )
+        proxied_read_only = client.get(
+            harness.proxy_url + path, headers={"X-Dev-User": READ_ONLY}
+        )
+
+        assert direct_contributor.status_code == 200
+        assert direct_read_only.status_code == 404
+        violations: list[str] = []
+        for label, response in (
+            ("direct contributor GET /tasks/{id}", direct_contributor),
+            ("direct read-only GET /tasks/{id}", direct_read_only),
+            ("proxied contributor GET /tasks/{id}", proxied_contributor),
+            ("proxied read-only GET /tasks/{id}", proxied_read_only),
+        ):
+            _audit_private_headers(label, dict(response.headers), violations)
+        if proxied_contributor.status_code != 200:
+            violations.append("contributor private task was not visible through proxy")
+        if proxied_read_only.status_code != 404:
+            violations.append("private task representation crossed principal boundary")
+        for label, response in (
+            ("contributor", proxied_contributor),
+            ("read-only", proxied_read_only),
+        ):
+            if response.headers.get("x-p1-109-cache") != "MISS":
+                violations.append(f"{label} single-task request reused shared cache")
+            if response.headers.get("x-p1-109-stored-entries") != "0":
+                violations.append(f"shared cache stored {label} single-task response")
+
+        assert not violations, "; ".join(violations)
+
+
 def test_private_task_boundary_survives_handled_and_unhandled_failures() -> None:
-    database_url = os.environ.get("GE_API_TEST_DATABASE_URL", DEFAULT_DSN)
+    database_url = DEFAULT_DSN
     with running_harness(database_url) as harness, httpx.Client(timeout=10) as client:
         handled_path = "/tasks?offset=-1&limit=50"
         handled_responses = (

@@ -234,8 +234,16 @@ async function jobRequest(path: string, init: RequestInit): Promise<PlatformJob>
 }
 
 function jobErrorDetail(payload: unknown, status: number): string {
+  return requestErrorDetail(payload, status, "Job");
+}
+
+function requestErrorDetail(
+  payload: unknown,
+  status: number,
+  subject: "Job" | "Task",
+): string {
   if (!payload || typeof payload !== "object" || !("detail" in payload)) {
-    return `Job request failed with HTTP ${status}`;
+    return `${subject} request failed with HTTP ${status}`;
   }
   const { detail } = payload;
   if (typeof detail === "string") return detail;
@@ -246,7 +254,7 @@ function jobErrorDetail(payload: unknown, status: number): string {
     });
     if (messages.length > 0) return messages.join("; ");
   }
-  return `Job request failed with HTTP ${status}`;
+  return `${subject} request failed with HTTP ${status}`;
 }
 
 /** Launch one task/agent pair through the durable platform job seam. */
@@ -330,7 +338,9 @@ export async function fetchTaskList(
     },
   );
   const payload: unknown = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(jobErrorDetail(payload, response.status));
+  if (!response.ok) {
+    throw new Error(requestErrorDetail(payload, response.status, "Task"));
+  }
   const wire = taskPageWireSchema.parse(payload);
   if (wire.offset !== offset || wire.limit !== limit) {
     throw new Error("Task page does not match the requested window");

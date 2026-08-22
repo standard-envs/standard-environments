@@ -20,7 +20,7 @@ export const instructionEditorManifest = defineModule({
     "Edits the task instruction with autosave and an unsaved-changes guard.",
   version: "1.0.0",
   configSchema: instructionEditorConfigSchema,
-  requires: ["task"],
-  writes: ["task.setInstruction"],
+  requires: ["authoringDocument"],
+  writes: ["authoringDocument.setInstruction"],
   load: () => import("./module"),
 });

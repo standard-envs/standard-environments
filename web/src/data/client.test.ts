@@ -364,6 +364,17 @@ describe("fetchTaskList", () => {
 
     expect(outcomes).toEqual(cases.map(({ label }) => `${label}: rejected`));
   });
+
+  it("labels an unstructured task-list failure as a task request", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(new Response("gateway unavailable", { status: 503 })),
+    );
+
+    await expect(client.fetchTaskList("dev-contributor", 0, 50)).rejects.toThrow(
+      "Task request failed with HTTP 503",
+    );
+  });
 });
 
 function taskPageWire(

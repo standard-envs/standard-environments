@@ -11,14 +11,30 @@ import InstructionEditor from "./module";
 const CAPS: ModuleCapabilities = { canWrite: true, canReview: false, isAdmin: false };
 
 describe("InstructionEditor unsaved navigation guard", () => {
+  it("shares only the narrow authoring document contract", () => {
+    render(
+      <InstructionEditor
+        instanceId="instruction"
+        config={instructionEditorConfigSchema.parse({})}
+        data={{ authoringDocument: { instruction: "Narrow instruction" } }}
+        actions={{
+          "authoringDocument.setInstruction": vi.fn(async () => {}),
+        }}
+        capabilities={CAPS}
+      />,
+    );
+
+    expect(screen.getByRole("textbox")).toHaveValue("Narrow instruction");
+  });
+
   it("prevents browser navigation while edited text has not reached the server", async () => {
     const user = userEvent.setup();
     render(
       <InstructionEditor
         instanceId="instruction"
         config={instructionEditorConfigSchema.parse({})}
-        data={{ task: fixtures.task }}
-        actions={{ "task.setInstruction": vi.fn(async () => {}) }}
+        data={{ authoringDocument: { instruction: fixtures.task.instruction } }}
+        actions={{ "authoringDocument.setInstruction": vi.fn(async () => {}) }}
         capabilities={CAPS}
       />,
     );
@@ -44,8 +60,8 @@ describe("InstructionEditor unsaved navigation guard", () => {
       <InstructionEditor
         instanceId="instruction"
         config={instructionEditorConfigSchema.parse({})}
-        data={{ task: fixtures.task }}
-        actions={{ "task.setInstruction": save }}
+        data={{ authoringDocument: { instruction: fixtures.task.instruction } }}
+        actions={{ "authoringDocument.setInstruction": save }}
         capabilities={CAPS}
       />,
     );

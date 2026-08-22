@@ -31,6 +31,7 @@ import type { ComponentType } from "react";
 import type { z } from "zod";
 import type {
   AtifTrajectory,
+  AuthoringDocument,
   Credential,
   CredentialDraft,
   CriteriaSet,
@@ -57,6 +58,7 @@ import type {
  */
 export interface ResourceMap {
   task: Task;
+  authoringDocument: AuthoringDocument;
   criteria: CriteriaSet;
   transcript: Transcript;
   grade: GradeReport;
@@ -110,6 +112,7 @@ export type DataFor<K extends ResourceKey> = { readonly [P in K]: ResourceMap[P]
  */
 export interface ActionMap {
   "task.setInstruction": (instruction: string) => Promise<void>;
+  "authoringDocument.setInstruction": (instruction: string) => Promise<void>;
   "task.setTitle": (title: string) => Promise<void>;
   "criteria.setWeight": (criterionId: string, weight: number) => Promise<void>;
   "criteria.setStatement": (criterionId: string, statement: string) => Promise<void>;
@@ -144,6 +147,7 @@ export const ACTION_CAPABILITY: Readonly<
   Record<ActionKey, keyof ModuleCapabilities | null>
 > = {
   "task.setInstruction": "canWrite",
+  "authoringDocument.setInstruction": "canWrite",
   "task.setTitle": "canWrite",
   "criteria.setWeight": "canWrite",
   "criteria.setStatement": "canWrite",

@@ -20,6 +20,7 @@ import type { ActionKey, ResourceKey } from "./types";
  */
 const RESOURCE_KEYS = {
   task: true,
+  authoringDocument: true,
   criteria: true,
   transcript: true,
   grade: true,

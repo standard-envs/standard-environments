@@ -126,7 +126,7 @@ def _emergency_cleanup(
 def test_cold_start_signal_cleans_every_owned_resource(
     shutdown_signal: signal.Signals, tmp_path: Path
 ) -> None:
-    database_url = os.environ.get("GE_API_TEST_DATABASE_URL", DEFAULT_DSN)
+    database_url = DEFAULT_DSN
     validated_database_url(database_url)
     api_port, proxy_port, next_port = (_free_port(), _free_port(), _free_port())
     receipt = tmp_path / f"receipt-{shutdown_signal.name}.json"

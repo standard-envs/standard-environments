@@ -1,0 +1,128 @@
+"use client";
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
+
+import { StateChip } from "@/components/state-chip";
+import { Chip } from "@/components/ui/chip";
+import {
+  AuthoringRequestError,
+  loadDraftAuthoringWorkspace,
+  writeDraftInstruction,
+} from "@/data/authoring-client";
+import { useIdentity } from "@/lib/identity";
+import { ModuleHost } from "@/modules/host";
+import type { LayoutConfig } from "@/modules/types";
+
+const draftInstructionLayout: LayoutConfig = {
+  id: "draft.instruction",
+  name: "Draft instruction editor",
+  slots: {
+    author: {
+      presentation: "stack",
+      instances: [
+        {
+          instanceId: "draft-instruction",
+          moduleId: "instruction-editor",
+          config: { minRows: 7, showProvenanceHint: true },
+        },
+      ],
+    },
+  },
+};
+
+export function DraftWorkbench({ draftId }: { draftId: string }) {
+  const { identity, capabilities } = useIdentity();
+  const queryClient = useQueryClient();
+  const writeController = useRef<AbortController | undefined>(undefined);
+  const queryKey = ["draft", draftId, identity.userId, "authoring"] as const;
+  const workspace = useQuery({
+    queryKey,
+    queryFn: ({ signal }) =>
+      loadDraftAuthoringWorkspace(draftId, identity.userId, signal),
+    retry: false,
+  });
+  const writeInstruction = useMutation({
+    mutationFn: async (instruction: string) => {
+      if (!workspace.data) throw new Error("Draft workspace is not loaded");
+      const controller = new AbortController();
+      writeController.current = controller;
+      return writeDraftInstruction(
+        workspace.data,
+        instruction,
+        identity.userId,
+        controller.signal,
+      );
+    },
+    onSuccess: (updated) => queryClient.setQueryData(queryKey, updated),
+  });
+  useEffect(() => () => writeController.current?.abort(), []);
+
+  if (workspace.error) {
+    const detail =
+      workspace.error instanceof AuthoringRequestError && workspace.error.status === 404
+        ? "Draft is unavailable."
+        : workspace.error instanceof AuthoringRequestError &&
+            workspace.error.status === 503
+          ? "Draft storage is unavailable. Try again."
+          : `Draft unavailable: ${workspace.error.message}`;
+    return (
+      <p role="alert" className="p-4 font-mono text-[12px] text-err">
+        {detail}
+      </p>
+    );
+  }
+  if (!workspace.data) {
+    return (
+      <p className="p-4 font-mono text-[11.5px] text-faint">
+        Loading draft {draftId}…
+      </p>
+    );
+  }
+
+  const draft = workspace.data;
+  return (
+    <div className="grid h-full grid-rows-[auto_1fr_auto] overflow-hidden">
+      <header className="flex h-[37px] items-center gap-2.5 border-b border-border bg-panel px-3.5">
+        <span className="text-[13px] text-muted">{draft.org}</span>
+        <span className="text-faint">/</span>
+        <b className="font-mono text-[12.5px] font-medium">{draft.name}</b>
+        <StateChip state={draft.state} />
+        <Chip title={draft.digest}>{draft.digest.slice(0, 13)}…</Chip>
+        <div className="flex-1" />
+        <span className="font-mono text-[11px] text-faint">
+          revision {draft.revisionId.slice(0, 13)}…
+        </span>
+      </header>
+      <main className="min-h-0 overflow-y-auto">
+        {writeInstruction.error ? (
+          <p role="alert" className="m-3 rounded border border-err p-2 font-mono text-[11px] text-err">
+            {writeInstruction.error instanceof AuthoringRequestError &&
+            writeInstruction.error.status === 409 &&
+            writeInstruction.error.currentRevisionId
+              ? `Revision ${writeInstruction.error.currentRevisionId} is current. Reload, then retry your preserved edit.`
+              : `Draft save failed: ${writeInstruction.error.message}`}
+          </p>
+        ) : null}
+        <ModuleHost
+          layout={draftInstructionLayout}
+          slot="author"
+          resources={{
+            authoringDocument: draft.document,
+            criteria: draft.criteria,
+          }}
+          actions={{
+            "authoringDocument.setInstruction": async (instruction) => {
+              await writeInstruction.mutateAsync(instruction);
+            },
+          }}
+          capabilities={capabilities}
+        />
+      </main>
+      <footer className="flex h-[33px] items-center gap-3 border-t border-border bg-panel px-3 font-mono text-[11px] text-faint">
+        <span>{draft.apps.length} apps</span>
+        <span>{draft.gate.filter((check) => check.status !== "pass").length} checks pending</span>
+      </footer>
+    </div>
+  );
+}

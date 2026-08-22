@@ -204,6 +204,7 @@ def _apply_private_cache_boundary(request: Request, response: Response) -> Respo
     existing_private_read = request.method == "GET" and (
         path == "/agents"
         or path == "/tasks"
+        or path.startswith("/tasks/")
         or path.startswith("/jobs/")
         or (path.startswith("/trials/") and path.endswith("/stream"))
     )
