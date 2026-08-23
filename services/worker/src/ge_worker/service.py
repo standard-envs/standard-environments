@@ -460,11 +460,13 @@ class JobService:
         if discard is None:
             return True
         try:
-            discard(job.job_id)
+            completed = discard(job.job_id)
         except Exception:  # noqa: BLE001 -- cleanup must not fail a finished job
             logger.warning("could not discard run secrets for %s", job.job_id)
             return False
-        return True
+        # Legacy/fake runners return None. Only LocalHarborRunner's explicit
+        # False means a bounded GC pass must resume on the next terminal poll.
+        return completed is not False
 
     async def _runtime_may_be_live(self, job: JobSubmission) -> bool:
         """Fail closed when a durable local runtime is active or unprovable."""
@@ -825,7 +827,7 @@ class JobService:
             return PollOutcome(
                 job_id=job.job_id,
                 status=RunStatus.RUNNING,
-                error="runtime cleanup deferred; shutdown is not proven",
+                error="runtime cleanup incomplete; terminalization will resume",
             )
 
         job.last_error = current.error

@@ -500,8 +500,12 @@ class LocalHarborRunner:
             raise
         return path
 
-    def discard_secrets(self, job_id: UUID) -> None:
-        """Destroy any credential material materialised for *job_id*.
+    def discard_secrets(self, job_id: UUID) -> bool:
+        """Destroy credentials and advance bounded evidence GC for *job_id*.
+
+        Return ``False`` only when a safe GC pass made terminal cleanup
+        resumable but incomplete. Provider-blocked quarantine remains retained
+        without changing the existing terminal liveness contract.
 
         Called by the worker when a job reaches a terminal state. Idempotent,
         but deliberately refuses while Harbor is active or its identity is
@@ -528,34 +532,35 @@ class LocalHarborRunner:
                 shutil.rmtree(secrets_dir)
             if secrets_dir.exists() or secrets_dir.is_symlink():
                 raise OSError(f"credential directory still exists for job {job_id}")
-        self._discard_inert_evidence(job_id)
+        return self._discard_inert_evidence(job_id)
 
-    def _discard_inert_evidence(self, job_id: UUID) -> None:
+    def _discard_inert_evidence(self, job_id: UUID) -> bool:
         """Advance one bounded GC pass after every deterministic session is absent."""
         evidence_dir = self.job_dir(job_id) / _EVIDENCE_SUBDIR
         output_dir = self._harbor_output_dir(job_id)
         if evidence_dir.is_symlink() or not evidence_dir.is_dir():
-            return
+            return True
         if output_dir.is_symlink():
-            return
+            return True
         trials = (
             list(islice(output_dir.iterdir(), 8_193)) if output_dir.is_dir() else []
         )
         if len(trials) > 8_192 or any(path.is_symlink() for path in trials):
-            return
+            return True
         trial_names = tuple(path.name for path in trials if path.is_dir())
         state_roots = list(islice(evidence_dir.iterdir(), 65))
-        if len(state_roots) > 64:
-            return
-        for state_root in state_roots:
+        complete = len(state_roots) <= 64
+        for state_root in state_roots[:64]:
             if (
                 state_root.name.startswith(".harbor-state-")
                 and not state_root.is_symlink()
                 and state_root.is_dir()
+                and gc_plugin_state_pass(state_root, trial_names) == "incomplete"
             ):
-                gc_plugin_state_pass(state_root, trial_names)
+                complete = False
         with contextlib.suppress(OSError):
             evidence_dir.rmdir()
+        return complete
 
     def _discard_orphaned_secrets_before_submit(self, job_id: UUID) -> None:
         """Detach stale launch material without racing a live supervisor.

@@ -38,6 +38,7 @@ EvidenceInvalidReason = Literal[
 ]
 EvidenceAbsentReason = Literal["trial_cancelled"]
 EvidenceReason = EvidenceInvalidReason | EvidenceAbsentReason
+GcPassResult = Literal["complete", "incomplete", "blocked"]
 
 _REFERENCE_FORMAT = "ge-reference-harbor-envelope-v1"
 _CANCELLATION_PAYLOAD = b'{"authority":"absent","reason":"trial_cancelled"}\n'
@@ -507,7 +508,7 @@ def _provider_sessions(trial_name: str) -> tuple[str, str]:
     )
 
 
-def gc_plugin_state_pass(state_dir: Path, trial_names: Iterable[str]) -> bool:
+def gc_plugin_state_pass(state_dir: Path, trial_names: Iterable[str]) -> GcPassResult:
     """Run one provider-gated, descriptor-relative, resumable GC pass."""
 
     names = tuple(dict.fromkeys(trial_names))
@@ -515,14 +516,14 @@ def gc_plugin_state_pass(state_dir: Path, trial_names: Iterable[str]) -> bool:
     for trial_name in names:
         agent_session, verifier_session = _provider_sessions(trial_name)
         if ops.provider_session_state(agent_session) != "absent":
-            return False
+            return "blocked"
         if ops.provider_session_state(verifier_session) != "absent":
-            return False
+            return "blocked"
 
     directory_flag = getattr(os, "O_DIRECTORY", 0)
     nofollow_flag = getattr(os, "O_NOFOLLOW", 0)
     if not directory_flag or not nofollow_flag:
-        return False
+        return "blocked"
     flags = os.O_RDONLY | directory_flag | nofollow_flag
     deadline = time.monotonic() + _GC_MAX_SECONDS
     removals = 0
@@ -567,12 +568,12 @@ def gc_plugin_state_pass(state_dir: Path, trial_names: Iterable[str]) -> bool:
     try:
         parent = os.open(state_dir.parent, flags)
     except OSError:
-        return False
+        return "blocked"
     try:
         try:
             state = os.open(state_dir.name, flags, dir_fd=parent)
         except OSError:
-            return False
+            return "blocked"
         try:
             metadata = os.fstat(state)
             if (
@@ -580,38 +581,38 @@ def gc_plugin_state_pass(state_dir: Path, trial_names: Iterable[str]) -> bool:
                 or metadata.st_uid != os.geteuid()
                 or stat.S_IMODE(metadata.st_mode) != 0o700
             ):
-                return False
+                return "blocked"
             state_names = state_entry_names(state)
             if state_names is None:
-                return False
+                return "incomplete"
             quarantines = [
                 name for name in state_names if name.startswith(_QUARANTINE_PREFIX)
             ]
             if quarantines and not names:
-                return False
+                return "blocked"
             for name in quarantines:
                 try:
                     UUID(name.removeprefix(_QUARANTINE_PREFIX))
                     quarantine = os.open(name, flags, dir_fd=state)
                 except (OSError, ValueError):
-                    return False
+                    return "blocked"
                 try:
                     if not remove_tree_contents(quarantine) or not budget_available():
-                        return False
+                        return "incomplete"
                 finally:
                     os.close(quarantine)
                 try:
                     os.rmdir(name, dir_fd=state)
                 except OSError:
-                    return False
+                    return "incomplete"
                 removals += 1
 
             remaining = state_entry_names(state)
             if remaining is None:
-                return False
+                return "incomplete"
             for name in remaining:
                 if not budget_available():
-                    return False
+                    return "incomplete"
                 try:
                     metadata = os.stat(name, dir_fd=state, follow_symlinks=False)
                     if stat.S_ISDIR(metadata.st_mode):
@@ -620,15 +621,18 @@ def gc_plugin_state_pass(state_dir: Path, trial_names: Iterable[str]) -> bool:
                         os.unlink(name, dir_fd=state)
                     removals += 1
                 except OSError:
-                    return False
+                    return "incomplete"
         finally:
             os.close(state)
-        os.rmdir(state_dir.name, dir_fd=parent)
+        try:
+            os.rmdir(state_dir.name, dir_fd=parent)
+        except OSError:
+            return "incomplete"
     finally:
         os.close(parent)
     with contextlib.suppress(OSError):
         state_dir.parent.rmdir()
-    return True
+    return "complete"
 
 
 def _json_bytes(value: object) -> bytes:

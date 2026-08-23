@@ -904,3 +904,157 @@ async def test_r12_resource_refusal_is_aggregate_only_at_relational_boundary(
         "aggregate_rewards": {("quality", 0.25), ("real_zero", 0.0)},
         "forged_log_survived": False,
     }
+
+
+def test_r12_gc_final_rmdir_race_is_resumable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A late state entry makes the bounded pass incomplete, not destructive."""
+
+    state_parent = tmp_path / "evidence"
+    state_parent.mkdir(mode=0o700)
+    state_dir = state_parent / ".harbor-state-race"
+    state_dir.mkdir(mode=0o700)
+    (state_dir / "private-state").write_bytes(bytes(range(32)))
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    outside_marker = outside / "must-survive"
+    outside_marker.write_bytes(b"safe\n")
+    ops = _ProviderOps({AGENT_SESSION: "absent", VERIFIER_SESSION: "absent"})
+    monkeypatch.setattr(harbor_evidence, "_RealOps", lambda: ops)
+    real_rmdir = harbor_evidence.os.rmdir
+    injected = False
+
+    def race_rmdir(path: Any, *args: Any, **kwargs: Any) -> None:
+        nonlocal injected
+        if not injected and path == state_dir.name and kwargs.get("dir_fd") is not None:
+            injected = True
+            (state_dir / "late-state").write_bytes(b"retry-me\n")
+        real_rmdir(path, *args, **kwargs)
+
+    monkeypatch.setattr(harbor_evidence.os, "rmdir", race_rmdir)
+
+    result = harbor_evidence.gc_plugin_state_pass(
+        state_dir, ("task-recovery__Lp7bgke",)
+    )
+
+    assert result == "incomplete"
+    assert injected
+    assert (state_dir / "late-state").read_bytes() == b"retry-me\n"
+    assert outside_marker.read_bytes() == b"safe\n"
+
+    resumed = harbor_evidence.gc_plugin_state_pass(
+        state_dir, ("task-recovery__Lp7bgke",)
+    )
+    assert resumed == "complete"
+    assert not state_dir.exists()
+    assert outside_marker.read_bytes() == b"safe\n"
+
+
+async def test_r12_terminal_worker_resumes_bounded_quarantine_gc_before_ack(
+    session,
+    users,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Terminal cleanup heartbeats across bounded passes without another launch."""
+
+    harbor_result = json.loads((FIXTURE / "result.json").read_text())
+    job = await store.enqueue(
+        session,
+        harbor_job_config=json.loads((FIXTURE / "lock.json").read_text()),
+        submitted_by="dev-contributor",
+        environment="docker",
+    )
+    destination = tmp_path / "resumable-terminal-stage"
+    output = destination / "output"
+    output.mkdir(parents=True)
+    identity = output.stat()
+    staged = stage_reference_run(
+        capture=FIXTURE,
+        destination=destination,
+        binding=ReferenceRunBinding(
+            platform_job_id=job.job_id,
+            harbor_job_id=UUID(harbor_result["id"]),
+            output_device=identity.st_dev,
+            output_inode=identity.st_ino,
+            launch_nonce=uuid4(),
+        ),
+        hmac_key=bytes(range(32)),
+    )
+    runner = LocalHarborRunner(tmp_path / "runner-work")
+    job_dir = runner.job_dir(job.job_id)
+    job_dir.mkdir(parents=True)
+    _, state_path = runner._prepare_harbor_plugin(job_dir)  # noqa: SLF001
+    runtime_trial = runner._harbor_output_dir(job.job_id) / "task-recovery__Lp7bgke"  # noqa: SLF001
+    runtime_trial.mkdir(parents=True)
+    quarantine = state_path / f"verifier-quarantine-{uuid4()}"
+    quarantine.mkdir()
+    for index in range(130):
+        (quarantine / f"retained-{index:03d}").write_bytes(b"x")
+    ops = _ProviderOps({AGENT_SESSION: "absent", VERIFIER_SESSION: "absent"})
+    monkeypatch.setattr(harbor_evidence, "_RealOps", lambda: ops)
+
+    ack_calls: list[UUID] = []
+    heartbeat_calls: list[UUID] = []
+    submit_calls: list[JobSpec] = []
+    real_ack = store.ack
+    real_heartbeat = store.heartbeat
+
+    async def counted_ack(*args: Any, **kwargs: Any) -> None:
+        ack_calls.append(args[1].job_id)
+        await real_ack(*args, **kwargs)
+
+    async def counted_heartbeat(*args: Any, **kwargs: Any) -> None:
+        heartbeat_calls.append(args[1].job_id)
+        await real_heartbeat(*args, **kwargs)
+
+    async def counted_submit(spec: JobSpec):
+        submit_calls.append(spec)
+        raise AssertionError("terminal GC must not relaunch Harbor")
+
+    monkeypatch.setattr(store, "ack", counted_ack)
+    monkeypatch.setattr(store, "heartbeat", counted_heartbeat)
+    monkeypatch.setattr(runner, "submit", counted_submit)
+
+    job.status = RunStatus.RUNNING
+    job.terminal_status = RunStatus.SUCCEEDED
+    job.external_ref = "reference-staged-terminal"
+    job.output_dir = str(staged.output_dir)
+    job.lease_token = uuid4()
+    job.lease_expires_at = datetime.now(UTC) + timedelta(minutes=1)
+    attempts_before = job.attempts
+    await session.flush()
+    service = JobService(
+        async_sessionmaker(session.bind, expire_on_commit=False),
+        replace(build_services(Settings()), runner=runner),
+        WorkerSettings(lease_seconds=60),
+    )
+
+    before = _tree_entry_count(quarantine)
+    first = await service.poll(session, job)
+    await session.refresh(job)
+    after_first = _tree_entry_count(quarantine)
+
+    assert first.status is RunStatus.RUNNING
+    assert first.error == "runtime cleanup incomplete; terminalization will resume"
+    assert job.status is RunStatus.RUNNING
+    assert 0 < before - after_first <= 64
+    assert quarantine.is_dir()
+    assert ack_calls == []
+    assert heartbeat_calls == [job.job_id]
+
+    outcomes = [first]
+    for _ in range(10):
+        if job.status is not RunStatus.RUNNING:
+            break
+        outcomes.append(await service.poll(session, job))
+        await session.refresh(job)
+
+    assert job.status is RunStatus.SUCCEEDED
+    assert outcomes[-1].status is RunStatus.SUCCEEDED
+    assert not state_path.exists()
+    assert ack_calls == [job.job_id]
+    assert len(heartbeat_calls) >= 2
+    assert submit_calls == []
+    assert job.attempts == attempts_before
