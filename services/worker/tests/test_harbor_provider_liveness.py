@@ -258,6 +258,45 @@ def test_r11_docker_client_environment_is_minimal_and_shared(
     ]
 
 
+def test_r11_docker_context_is_process_frozen_before_reconciliation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Later environment drift must not move probes or newer runners."""
+
+    initial = dict(DOCKER_CLIENT_ENV)
+    for name, value in initial.items():
+        monkeypatch.setenv(name, value)
+    first_runner_env = LocalHarborRunner(
+        tmp_path / "first-runner", harbor_bin=sys.executable
+    )._child_env(_spec_for_environment_test())
+    caller_copy = docker_client_environment()
+    caller_copy["DOCKER_HOST"] = "caller-mutated-copy"
+
+    for name in DOCKER_CLIENT_ENV:
+        monkeypatch.setenv(name, f"mutated-{name.lower()}")
+    calls: list[dict[str, object]] = []
+
+    def docker_ps(_command: list[str], **kwargs: object) -> SimpleNamespace:
+        calls.append(kwargs)
+        return SimpleNamespace(returncode=0, stdout=b"")
+
+    monkeypatch.setattr(harbor_evidence.subprocess, "run", docker_ps)
+    assert harbor_evidence._RealOps().provider_session_state(AGENT_SESSION) == "absent"  # noqa: SLF001
+    second_runner_env = LocalHarborRunner(
+        tmp_path / "second-runner", harbor_bin=sys.executable
+    )._child_env(_spec_for_environment_test())
+
+    assert {
+        "first_runner": first_runner_env,
+        "provider_probe": calls[0]["env"],
+        "second_runner": second_runner_env,
+    } == {
+        "first_runner": initial,
+        "provider_probe": initial,
+        "second_runner": initial,
+    }
+
+
 def _spec_for_environment_test() -> JobSpec:
     return JobSpec(job_id=uuid4(), harbor_job_config={"agents": [{"name": "nop"}]})
 
@@ -449,7 +488,7 @@ def test_r11_reconciler_snapshots_provider_sessions_once(
     assert [command for command, _ in calls] == [
         ["docker", "ps", "--format", '{{.Label "com.docker.compose.project"}}']
     ]
-    assert calls[0][1]["env"] == docker_client_environment(os.environ)
+    assert calls[0][1]["env"] == docker_client_environment()
 
 
 @pytest.mark.parametrize("provider_state", ["live", "unknown"])

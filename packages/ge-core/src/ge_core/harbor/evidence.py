@@ -103,7 +103,7 @@ class _RealOps:
                     stdin=subprocess.DEVNULL,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL,
-                    env=docker_client_environment(os.environ),
+                    env=docker_client_environment(),
                     timeout=_PROVIDER_PROBE_TIMEOUT_SECONDS,
                     check=False,
                 )

@@ -122,12 +122,12 @@ class LocalHarborRunner:
         self._launch_intent_timeout_seconds = launch_intent_timeout_seconds
 
     def _runtime(self) -> tuple[str, dict[str, str]]:
-        """Resolve and freeze the trusted Harbor bootstrap exactly once."""
+        """Resolve Harbor against the process's first Docker client snapshot."""
         if self._harbor_bin is None or self._bootstrap_env is None:
             with self._runtime_lock:
                 if self._harbor_bin is None or self._bootstrap_env is None:
-                    bootstrap_environment = dict(os.environ)
-                    bootstrap_path = bootstrap_environment.get("PATH", os.defpath)
+                    bootstrap_environment = docker_client_environment()
+                    bootstrap_path = bootstrap_environment["PATH"]
                     resolved = shutil.which(
                         self._configured_harbor_bin, path=bootstrap_path
                     )
@@ -137,11 +137,10 @@ class LocalHarborRunner:
                             f"{self._configured_harbor_bin}"
                         )
                     # Assign only after both values are complete. A failed
-                    # resolution leaves no half-initialized runtime to reuse.
+                    # resolution leaves no half-initialized runner to reuse;
+                    # the process-wide Docker snapshot intentionally remains.
                     self._harbor_bin = str(Path(resolved).resolve(strict=True))
-                    self._bootstrap_env = docker_client_environment(
-                        bootstrap_environment
-                    )
+                    self._bootstrap_env = bootstrap_environment
         return self._harbor_bin, dict(self._bootstrap_env)
 
     async def ensure_ready(self) -> None:
