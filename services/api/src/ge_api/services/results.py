@@ -52,7 +52,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -72,6 +72,7 @@ from ge_api.db.tables import (
 )
 from ge_core.harbor.evidence import (
     EvidenceAuthority,
+    EvidenceInvalidReason,
     EvidenceReason,
     inspect_completed_runs,
     reconcile_completed_runs,
@@ -118,6 +119,7 @@ _JOB_STAT_COLUMNS = (
 )
 _EVIDENCE_AUTHORITY = "_ge_evidence_authority"
 _EVIDENCE_REASON = "_ge_evidence_reason"
+_INVALID_EVIDENCE_REASONS = frozenset(get_args(EvidenceInvalidReason))
 
 
 @dataclass(slots=True)
@@ -473,20 +475,12 @@ def _evidence_projection(evidence: _TrialEvidence) -> dict[str, str]:
             _EVIDENCE_REASON: evidence.reason,
         }
     if evidence.authority == "invalid":
-        if evidence.reason not in {
-            "agent_session_absence_unproven",
-            "verifier_session_absence_unproven",
-            "verifier_isolation_unproven",
-            "verifier_resource_bounds_exceeded",
-            "observation_failed",
-            "isolation_unavailable",
-            "artifact_identity_mismatch",
-            "artifact_hmac_mismatch",
-        }:
+        reason = evidence.reason
+        if not isinstance(reason, str) or reason not in _INVALID_EVIDENCE_REASONS:
             raise ValueError("unsupported invalid evidence reason")
         return {
             _EVIDENCE_AUTHORITY: "invalid",
-            _EVIDENCE_REASON: evidence.reason,
+            _EVIDENCE_REASON: reason,
         }
     return {_EVIDENCE_AUTHORITY: "legacy_unverified"}
 

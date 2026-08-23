@@ -373,17 +373,96 @@ class _ObservationRotationCore:
             raise OSError("receipt state changed while it was read")
         return payload
 
+    @staticmethod
+    def _read_private_receipt_at(directory: int, name: str) -> bytes:
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        flags |= getattr(os, "O_NONBLOCK", 0)
+        descriptor = os.open(name, flags, dir_fd=directory)
+        try:
+            before = os.fstat(descriptor)
+            if (
+                not stat.S_ISREG(before.st_mode)
+                or before.st_uid != os.geteuid()
+                or before.st_nlink != 1
+                or stat.S_IMODE(before.st_mode) != 0o600
+                or before.st_size > 8 * 1024 * 1024
+            ):
+                raise PermissionError("receipt state is not a private regular file")
+            chunks: list[bytes] = []
+            remaining = before.st_size
+            while remaining:
+                chunk = os.read(descriptor, min(remaining, 64 * 1024))
+                if not chunk:
+                    raise OSError("receipt state ended before its recorded size")
+                chunks.append(chunk)
+                remaining -= len(chunk)
+            payload = b"".join(chunks)
+            after = os.fstat(descriptor)
+            if _stat_identity(before) != _stat_identity(after):
+                raise OSError("receipt state changed while it was read")
+            return payload
+        finally:
+            os.close(descriptor)
+
+    def _settle_published_temp(self, state_dir: Path, payload: bytes) -> bool:
+        flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+        flags |= getattr(os, "O_NOFOLLOW", 0)
+        try:
+            directory = os.open(state_dir, flags)
+        except OSError:
+            return False
+        try:
+            try:
+                staged = self._read_private_receipt_at(directory, _RECEIPT_TEMP_FILE)
+            except FileNotFoundError:
+                return True
+            except OSError:
+                staged = None
+            metadata = os.fstat(directory)
+            if (
+                not stat.S_ISDIR(metadata.st_mode)
+                or metadata.st_uid != os.geteuid()
+                or stat.S_IMODE(metadata.st_mode) != 0o700
+            ):
+                return False
+            if staged == payload:
+                try:
+                    os.unlink(_RECEIPT_TEMP_FILE, dir_fd=directory)
+                except OSError:
+                    return False
+            else:
+                rejected = f".receipt.rejected-{uuid4().hex}"
+                try:
+                    os.rename(
+                        _RECEIPT_TEMP_FILE,
+                        rejected,
+                        src_dir_fd=directory,
+                        dst_dir_fd=directory,
+                    )
+                except OSError:
+                    return False
+            os.fsync(directory)
+            return True
+        except OSError:
+            return False
+        finally:
+            os.close(directory)
+
     def _publish_receipt(self, state_dir: Path, payload: bytes) -> bool:
         """Converge absent/temp/published states without replacing conflicting bytes."""
         receipt = state_dir / _RECEIPT_FILE
         temporary = state_dir / _RECEIPT_TEMP_FILE
         for _ in range(3):
             try:
-                return self._read_private_receipt(receipt) == payload
+                published = self._read_private_receipt(receipt)
             except FileNotFoundError:
                 pass
             except OSError:
                 return False
+            else:
+                if published != payload:
+                    return False
+                return self._settle_published_temp(state_dir, payload)
             try:
                 staged = self._read_private_receipt(temporary)
             except FileNotFoundError:
@@ -439,9 +518,10 @@ class _ObservationRotationCore:
             except OSError:
                 return False
         try:
-            return self._read_private_receipt(receipt) == payload
+            published = self._read_private_receipt(receipt)
         except OSError:
             return False
+        return published == payload and self._settle_published_temp(state_dir, payload)
 
     def _reconcile_receipt(
         self,
@@ -701,6 +781,17 @@ class _ObservationRotationCore:
                     "invalid", absence_reason, False
                 )
                 continue
+            try:
+                resource_status = self._ops.read_bytes(
+                    state_dir / f"isolation-status-{trial_id}.json"
+                )
+            except OSError:
+                resource_status = b""
+            if resource_status == _RESOURCE_REFUSAL_PAYLOAD:
+                classified[trial_id] = FilesystemEvidence(
+                    "invalid", "verifier_resource_bounds_exceeded", False
+                )
+                continue
             admissible[trial_id] = observation
         if admissible:
             receipt_reason = self._reconcile_receipt(
@@ -720,17 +811,6 @@ class _ObservationRotationCore:
 
         key: bytes | None = None
         for trial_id, observation in admissible.items():
-            try:
-                resource_status = self._ops.read_bytes(
-                    state_dir / f"isolation-status-{trial_id}.json"
-                )
-            except OSError:
-                resource_status = b""
-            if resource_status == _RESOURCE_REFUSAL_PAYLOAD:
-                classified[trial_id] = FilesystemEvidence(
-                    "invalid", "verifier_resource_bounds_exceeded", False
-                )
-                continue
             if key is None:
                 try:
                     key = self._read_shared_bytes(state_dir / "hmac.key")

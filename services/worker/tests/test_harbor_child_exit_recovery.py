@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import json
 import os
+import stat
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -261,6 +262,119 @@ def test_r13_restart_after_receipt_temp_finishes_atomic_publish(
     )
 
 
+@pytest.mark.parametrize("temp_state", ["matching", "conflicting"])
+def test_r13_published_receipt_settles_coexisting_temp_idempotently(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, temp_state: str
+) -> None:
+    monkeypatch.setattr(
+        harbor_evidence._RealOps,  # noqa: SLF001 - deterministic provider absence
+        "provider_session_state",
+        lambda _self, _session_id: "absent",
+    )
+    staged, binding, trial_id = _stage(tmp_path, uuid4())
+    state = staged.child_exit_path.parent
+    expected = _expected_receipt(staged, binding)
+    assert _reconcile(staged, trial_id).reason == "verifier_isolation_unproven"
+    receipt = state / "receipt.json"
+    assert receipt.read_bytes() == expected
+    temporary = state / ".receipt.json.tmp"
+    temp_payload = expected if temp_state == "matching" else b"conflicting-temp\n"
+    temporary.write_bytes(temp_payload)
+    os.chmod(temporary, 0o600)
+
+    assert _reconcile(staged, trial_id).reason == "verifier_isolation_unproven"
+
+    assert receipt.read_bytes() == expected
+    assert not temporary.exists()
+    rejected = list(state.glob(".receipt.rejected-*"))
+    assert [path.read_bytes() for path in rejected] == (
+        [] if temp_state == "matching" else [temp_payload]
+    )
+    rejected_names = [path.name for path in rejected]
+
+    assert _reconcile(staged, trial_id).reason == "verifier_isolation_unproven"
+    assert receipt.read_bytes() == expected
+    assert not temporary.exists()
+    assert [path.name for path in state.glob(".receipt.rejected-*")] == rejected_names
+
+
+def test_r13_published_receipt_without_temp_is_stable_across_state_mode_drift(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        harbor_evidence._RealOps,  # noqa: SLF001 - deterministic provider absence
+        "provider_session_state",
+        lambda _self, _session_id: "absent",
+    )
+    staged, _, trial_id = _stage(tmp_path, uuid4())
+    state = staged.child_exit_path.parent
+    assert _reconcile(staged, trial_id).reason == "verifier_isolation_unproven"
+    canonical = (state / "receipt.json").read_bytes()
+    os.chmod(state, 0o750)
+
+    assert _reconcile(staged, trial_id).reason == "verifier_isolation_unproven"
+    assert (state / "receipt.json").read_bytes() == canonical
+    assert not (state / ".receipt.json.tmp").exists()
+
+
+def test_r13_published_temp_fsync_failure_is_fail_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        harbor_evidence._RealOps,  # noqa: SLF001 - deterministic provider absence
+        "provider_session_state",
+        lambda _self, _session_id: "absent",
+    )
+    staged, _, trial_id = _stage(tmp_path, uuid4())
+    state = staged.child_exit_path.parent
+    assert _reconcile(staged, trial_id).reason == "verifier_isolation_unproven"
+    canonical = (state / "receipt.json").read_bytes()
+    temporary = state / ".receipt.json.tmp"
+    temporary.write_bytes(canonical)
+    os.chmod(temporary, 0o600)
+    real_fsync = harbor_evidence.os.fsync
+
+    def fail_directory_fsync(descriptor: int) -> None:
+        if stat.S_ISDIR(os.fstat(descriptor).st_mode):
+            raise OSError("scripted directory fsync failure")
+        real_fsync(descriptor)
+
+    monkeypatch.setattr(harbor_evidence.os, "fsync", fail_directory_fsync)
+
+    assert _reconcile(staged, trial_id).reason == "receipt_reconciliation_failed"
+    assert (state / "receipt.json").read_bytes() == canonical
+
+
+def test_r13_unsafe_fifo_temp_is_opened_nonblocking_and_quarantined(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        harbor_evidence._RealOps,  # noqa: SLF001 - deterministic provider absence
+        "provider_session_state",
+        lambda _self, _session_id: "absent",
+    )
+    staged, _, trial_id = _stage(tmp_path, uuid4())
+    state = staged.child_exit_path.parent
+    assert _reconcile(staged, trial_id).reason == "verifier_isolation_unproven"
+    canonical = (state / "receipt.json").read_bytes()
+    temporary = state / ".receipt.json.tmp"
+    os.mkfifo(temporary, 0o600)
+    real_open = harbor_evidence.os.open
+
+    def require_nonblocking_temp(path, flags, *args, **kwargs):
+        if path == ".receipt.json.tmp":
+            assert flags & os.O_NONBLOCK
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(harbor_evidence.os, "open", require_nonblocking_temp)
+
+    assert _reconcile(staged, trial_id).reason == "verifier_isolation_unproven"
+    assert (state / "receipt.json").read_bytes() == canonical
+    assert not temporary.exists()
+    [rejected] = state.glob(".receipt.rejected-*")
+    assert stat.S_ISFIFO(rejected.lstat().st_mode)
+
+
 class _NoRelaunchRunner(LocalHarborRunner):
     def __init__(self, work_dir: Path) -> None:
         super().__init__(work_dir)
@@ -269,6 +383,80 @@ class _NoRelaunchRunner(LocalHarborRunner):
     async def submit(self, spec: JobSpec) -> RunHandle:
         self.submissions.append(spec)
         raise AssertionError("terminal evidence recovery must not relaunch Harbor")
+
+
+@pytest.mark.parametrize(
+    "failure_reason", ["child_exit_unproven", "receipt_reconciliation_failed"]
+)
+async def test_r13_worker_persists_fail_closed_aggregate_without_sidecars(
+    session,
+    users,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    failure_reason: str,
+) -> None:
+    monkeypatch.setattr(
+        harbor_evidence._RealOps,  # noqa: SLF001 - deterministic provider absence
+        "provider_session_state",
+        lambda _self, _session_id: "absent",
+    )
+    job = await store.enqueue(
+        session,
+        harbor_job_config=json.loads((RECOVERY / "lock.json").read_text()),
+        submitted_by="dev-contributor",
+        environment="docker",
+    )
+    staged, _, trial_id = _stage(tmp_path, job.job_id)
+    state = staged.child_exit_path.parent
+    if failure_reason == "child_exit_unproven":
+        staged.child_exit_path.unlink()
+    else:
+        receipt = state / "receipt.json"
+        receipt.write_bytes(b"conflicting-canonical-receipt\n")
+        os.chmod(receipt, 0o600)
+
+    job.status = RunStatus.RUNNING
+    job.terminal_status = RunStatus.SUCCEEDED
+    job.external_ref = f"dead-supervisor-{failure_reason}"
+    job.output_dir = str(staged.output_dir)
+    job.lease_token = uuid4()
+    job.lease_expires_at = datetime.now(UTC) + timedelta(minutes=1)
+    await session.flush()
+
+    runner = _NoRelaunchRunner(tmp_path / "runner-work")
+    service = JobService(
+        async_sessionmaker(session.bind, expire_on_commit=False),
+        replace(build_services(Settings()), runner=runner),
+        WorkerSettings(lease_seconds=60),
+    )
+    outcome = await service.poll(session, job)
+
+    assert outcome.status is RunStatus.SUCCEEDED
+    assert outcome.ingested is not None
+    assert outcome.ingested.n_trials == 1
+    assert outcome.ingested.quarantined == ()
+    assert runner.submissions == []
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert trial.harbor_payload[AUTHORITY_KEY] == "invalid"
+    assert trial.harbor_payload[AUTHORITY_REASON_KEY] == failure_reason
+    assert "host_attested" not in json.dumps(trial.harbor_payload, sort_keys=True)
+    criterion_count = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(TrialCriterionResult)
+        .where(TrialCriterionResult.trial_id == trial_id)
+    )
+    rewards = set(
+        (
+            await session.execute(
+                sa.select(TrialReward.dimension, TrialReward.value).where(
+                    TrialReward.trial_id == trial_id
+                )
+            )
+        ).all()
+    )
+    assert criterion_count == 0
+    assert rewards == {("quality", 0.25), ("real_zero", 0.0)}
 
 
 @pytest.mark.parametrize("restart_state", ["proof", "temp", "published"])
