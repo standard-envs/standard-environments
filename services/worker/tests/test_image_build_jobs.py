@@ -343,10 +343,56 @@ async def test_worker_refuses_component_when_review_is_no_longer_approved(
     assert "no longer an approved current catalog component" in row.build_error
 
 
+async def test_terminal_digest_mismatch_fails_the_referenced_spec(
+    session, users, tmp_path
+) -> None:
+    _, row, job = await _pending_spec_and_job(session, max_attempts=1)
+    job.harbor_job_config = {
+        **job.harbor_job_config,
+        "spec_digest": "sha256:" + "f" * 64,
+    }
+    await session.flush()
+    service, _ = _service(session, tmp_path, max_attempts=1)
+
+    await service.tick()
+
+    await session.refresh(job)
+    await session.refresh(row)
+    assert job.status is RunStatus.FAILED
+    assert row.status is ImageBuildStatus.FAILED
+    assert row.build_error == (
+        "ImageBuildJobError: image_build job does not match its persisted spec"
+    )
+
+
 async def test_exhausted_expired_build_fails_its_spec_instead_of_sticking_pending(
     session, users, tmp_path
 ) -> None:
     _, row, job = await _pending_spec_and_job(session, max_attempts=1)
+    job.status = RunStatus.RUNNING
+    job.attempts = 1
+    job.lease_token = uuid4()
+    job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    await session.flush()
+    service, _ = _service(session, tmp_path, max_attempts=1)
+
+    await service.tick()
+
+    await session.refresh(job)
+    await session.refresh(row)
+    assert job.status is RunStatus.FAILED
+    assert row.status is ImageBuildStatus.FAILED
+    assert row.build_error == "image build lease expired after 1 attempt(s)"
+
+
+async def test_exhausted_expired_build_fails_referenced_spec_on_digest_mismatch(
+    session, users, tmp_path
+) -> None:
+    _, row, job = await _pending_spec_and_job(session, max_attempts=1)
+    job.harbor_job_config = {
+        **job.harbor_job_config,
+        "spec_digest": "sha256:" + "f" * 64,
+    }
     job.status = RunStatus.RUNNING
     job.attempts = 1
     job.lease_token = uuid4()

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import suppress
 from pathlib import Path
 from uuid import UUID
 
@@ -34,18 +35,33 @@ class ImageBuildJobError(RuntimeError):
     """An image-build queue row cannot safely be executed."""
 
 
-async def _load_spec_row(session: AsyncSession, job: JobSubmission) -> ImageBuildSpec:
-    config = job.harbor_job_config
+def _spec_id(job: JobSubmission) -> UUID:
     try:
-        spec_id = UUID(str(config["image_build_spec_id"]))
-        queued_digest = str(config["spec_digest"])
+        return UUID(str(job.harbor_job_config["image_build_spec_id"]))
     except (KeyError, TypeError, ValueError) as exc:
         raise ImageBuildJobError(
             "image_build job has an invalid persisted spec reference"
         ) from exc
 
-    row = await session.get(ImageBuildSpec, spec_id)
-    if row is None or row.spec_digest != queued_digest:
+
+async def _load_referenced_spec_row(
+    session: AsyncSession, job: JobSubmission
+) -> ImageBuildSpec:
+    row = await session.get(ImageBuildSpec, _spec_id(job))
+    if row is None:
+        raise ImageBuildJobError("image_build job references a missing persisted spec")
+    return row
+
+
+async def _load_spec_row(session: AsyncSession, job: JobSubmission) -> ImageBuildSpec:
+    row = await _load_referenced_spec_row(session, job)
+    try:
+        queued_digest = str(job.harbor_job_config["spec_digest"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ImageBuildJobError(
+            "image_build job has an invalid persisted spec reference"
+        ) from exc
+    if row.spec_digest != queued_digest:
         raise ImageBuildJobError("image_build job does not match its persisted spec")
     return row
 
@@ -124,7 +140,10 @@ async def fail_exhausted_image_build(
     try:
         row = await _load_spec_row(session, job)
     except ImageBuildJobError:
-        return
+        try:
+            row = await _load_referenced_spec_row(session, job)
+        except ImageBuildJobError:
+            return
     if row.status is ImageBuildStatus.PENDING:
         row.status = ImageBuildStatus.FAILED
         row.build_error = error
@@ -176,6 +195,9 @@ async def process_image_build(session: AsyncSession, job: JobSubmission) -> None
     except store.StaleLease:
         raise
     except Exception as exc:
+        if row is None and job.is_exhausted:
+            with suppress(ImageBuildJobError):
+                row = await _load_referenced_spec_row(session, job)
         if row is not None and job.is_exhausted:
             row.status = ImageBuildStatus.FAILED
             row.build_error = f"{type(exc).__name__}: {exc}"
