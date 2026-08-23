@@ -99,6 +99,24 @@ class _Ops(Protocol):
 
     def lstat(self, path: Path) -> os.stat_result: ...
 
+    def artifact_hmac(
+        self,
+        key: bytes,
+        relative: str,
+        identity: dict[object, object],
+        payload: bytes,
+    ) -> str: ...
+
+    def write_receipt_temp(self, path: Path, payload: bytes) -> None: ...
+
+    def seal_receipt_temp(self, path: Path) -> None: ...
+
+    def publish_receipt(
+        self, temporary: Path, receipt: Path, state_dir: Path
+    ) -> None: ...
+
+    def unlink(self, name: str, *, dir_fd: int) -> None: ...
+
     def provider_session_state(
         self, session_id: str
     ) -> Literal["absent", "live", "unknown"]: ...
@@ -117,6 +135,60 @@ class _RealOps:
 
     def lstat(self, path: Path) -> os.stat_result:
         return path.lstat()
+
+    def artifact_hmac(
+        self,
+        key: bytes,
+        relative: str,
+        identity: dict[object, object],
+        payload: bytes,
+    ) -> str:
+        return _artifact_hmac(key, relative, identity, payload)
+
+    def write_receipt_temp(self, path: Path, payload: bytes) -> None:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+        flags |= getattr(os, "O_NOFOLLOW", 0)
+        descriptor = os.open(path, flags, 0o600)
+        try:
+            os.fchmod(descriptor, 0o600)
+            written = 0
+            while written < len(payload):
+                amount = os.write(descriptor, payload[written:])
+                if amount <= 0:
+                    raise OSError("receipt temp write made no progress")
+                written += amount
+        finally:
+            os.close(descriptor)
+
+    def seal_receipt_temp(self, path: Path) -> None:
+        flags = os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+        flags |= getattr(os, "O_NONBLOCK", 0)
+        descriptor = os.open(path, flags)
+        try:
+            metadata = os.fstat(descriptor)
+            if (
+                not stat.S_ISREG(metadata.st_mode)
+                or metadata.st_uid != os.geteuid()
+                or metadata.st_nlink != 1
+                or stat.S_IMODE(metadata.st_mode) != 0o600
+            ):
+                raise PermissionError("receipt temp is not a private regular file")
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+
+    def publish_receipt(self, temporary: Path, receipt: Path, state_dir: Path) -> None:
+        os.replace(temporary, receipt)
+        flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+        flags |= getattr(os, "O_NOFOLLOW", 0)
+        directory = os.open(state_dir, flags)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+
+    def unlink(self, name: str, *, dir_fd: int) -> None:
+        os.unlink(name, dir_fd=dir_fd)
 
     def provider_session_state(
         self, session_id: str
@@ -479,32 +551,17 @@ class _ObservationRotationCore:
             try:
                 staged = self._read_private_receipt(temporary)
             except FileNotFoundError:
-                flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
-                flags |= getattr(os, "O_NOFOLLOW", 0)
                 try:
-                    descriptor = os.open(temporary, flags, 0o600)
+                    self._ops.write_receipt_temp(temporary, payload)
                 except FileExistsError:
                     continue
                 except OSError:
                     return False
-                try:
-                    os.fchmod(descriptor, 0o600)
-                    written = 0
-                    while written < len(payload):
-                        amount = os.write(descriptor, payload[written:])
-                        if amount <= 0:
-                            return False
-                        written += amount
-                    os.fsync(descriptor)
-                except OSError:
-                    return False
-                finally:
-                    os.close(descriptor)
                 staged = payload
             except OSError:
                 return False
             if staged != payload:
-                # A kill before the temp fsync can leave any prefix on disk.
+                # A kill before the temp seal can leave any prefix on disk.
                 # Preserve those bytes under a non-authoritative name, then
                 # reconstruct from the still-validated proof; never overwrite
                 # either a conflicting temp or a published receipt.
@@ -515,16 +572,12 @@ class _ObservationRotationCore:
                     return False
                 continue
             try:
+                # A recovered full-size temp may have been killed before its
+                # fsync. Seal every matching temp before the atomic publish.
+                self._ops.seal_receipt_temp(temporary)
                 if receipt.exists() or receipt.is_symlink():
                     continue
-                os.replace(temporary, receipt)
-                directory = os.open(
-                    state_dir, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
-                )
-                try:
-                    os.fsync(directory)
-                finally:
-                    os.close(directory)
+                self._ops.publish_receipt(temporary, receipt, state_dir)
                 return True
             except FileNotFoundError:
                 continue
@@ -698,7 +751,7 @@ class _ObservationRotationCore:
                 or len(payload) != before.st_size
             ):
                 return "artifact_hmac_mismatch"
-            actual_hmac = _artifact_hmac(key, relative, identity, payload)
+            actual_hmac = self._ops.artifact_hmac(key, relative, identity, payload)
             if not hmac.compare_digest(actual_hmac, expected_hmac):
                 return "artifact_hmac_mismatch"
             if _stat_identity(after) != expected_identity:
@@ -891,6 +944,13 @@ def gc_plugin_state_pass(
     state_dir: Path, trial_names: Iterable[str]
 ) -> EvidenceCleanupResult:
     """Run one provider-gated, descriptor-relative, resumable GC pass."""
+    return _gc_plugin_state_pass(state_dir, trial_names, _RealOps())
+
+
+def _gc_plugin_state_pass(
+    state_dir: Path, trial_names: Iterable[str], ops: _Ops
+) -> EvidenceCleanupResult:
+    """Private GC core sharing the same fallible-operations port as receipts."""
 
     removals = 0
 
@@ -904,7 +964,6 @@ def gc_plugin_state_pass(
         )
 
     names = tuple(dict.fromkeys(trial_names))
-    ops = _RealOps()
     for trial_name in names:
         agent_session, verifier_session = _provider_sessions(trial_name)
         if ops.provider_session_state(agent_session) != "absent":
@@ -941,7 +1000,7 @@ def gc_plugin_state_pass(
                             os.close(child)
                         os.rmdir(entry.name, dir_fd=directory)
                     else:
-                        os.unlink(entry.name, dir_fd=directory)
+                        ops.unlink(entry.name, dir_fd=directory)
                     removals += 1
                 except OSError:
                     return False
@@ -1012,7 +1071,7 @@ def gc_plugin_state_pass(
                     if stat.S_ISDIR(metadata.st_mode):
                         os.rmdir(name, dir_fd=state)
                     else:
-                        os.unlink(name, dir_fd=state)
+                        ops.unlink(name, dir_fd=state)
                     removals += 1
                 except OSError:
                     return result()

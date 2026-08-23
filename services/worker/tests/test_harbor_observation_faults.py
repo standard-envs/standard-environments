@@ -11,7 +11,11 @@ from uuid import UUID
 import pytest
 from reference_receipt_stager import ReferenceRunBinding, stage_reference_run
 
-from ge_core.harbor.evidence import FilesystemEvidence, _ObservationRotationCore
+from ge_core.harbor.evidence import (
+    FilesystemEvidence,
+    _ObservationRotationCore,
+    _RealOps,
+)
 
 FIXTURE = Path(__file__).parent / "data/harbor_criterion_judged_v1/recovery"
 PLATFORM_JOB_ID = UUID("11111111-2222-4333-8444-555555555555")
@@ -20,10 +24,11 @@ LAUNCH_NONCE = UUID("bbbbbbbb-cccc-4ddd-8eee-ffffffffffff")
 OBSERVATION_OPERATION = "read_end_observation"
 
 
-class _FaultOps:
+class _FaultOps(_RealOps):
     """Test-only once-consumed fault script for the private observation port."""
 
     def __init__(self, fault_errno: int) -> None:
+        super().__init__()
         self.operation_counts: Counter[str] = Counter()
         self.consumed_counts: Counter[str] = Counter()
         self.retry_requests = 0

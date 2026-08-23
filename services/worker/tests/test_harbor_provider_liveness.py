@@ -85,10 +85,11 @@ class _HookJob:
         return self._trial_queue._hooks[TrialEvent.VERIFICATION_START]
 
 
-class _ProviderOps:
+class _ProviderOps(harbor_evidence._RealOps):  # noqa: SLF001 - private test seam
     """Private once-observed provider seam with real filesystem operations."""
 
     def __init__(self, states: dict[str, ProviderState]) -> None:
+        super().__init__()
         self._states = states
         self.provider_probes: Counter[str] = Counter()
         self.artifact_reads = 0
