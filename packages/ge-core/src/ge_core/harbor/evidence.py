@@ -133,6 +133,20 @@ class FilesystemEvidence:
     # never from a Harbor mapping, and is intentionally outside value equality so
     # the public three-field classification contract remains unchanged.
     receipt_digest: str | None = field(default=None, compare=False, repr=False)
+    _replay_hmac_key: bytes | None = field(default=None, compare=False, repr=False)
+
+    @property
+    def replay_protected(self) -> bool:
+        return self._replay_hmac_key is not None
+
+    def protected_payload_hmac(self, value: object) -> str | None:
+        """Return an opaque identity without exposing or persisting raw bytes."""
+        if self._replay_hmac_key is None:
+            return None
+        sanitized = strip_reserved_fields(value)
+        _validate_finite_json(sanitized)
+        framed = b"ge-a1a-relational-replay-v1\0" + _json_bytes(sanitized)
+        return hmac.new(self._replay_hmac_key, framed, hashlib.sha256).hexdigest()
 
 
 class _Ops(Protocol):
@@ -227,7 +241,10 @@ class _RealOps:
         # replace/rename, it can never overwrite canonical bytes installed by a
         # concurrent reconciler. The reconciler repairs the bounded two-link
         # crash state before trusting either name.
-        os.link(temporary, receipt, follow_symlinks=False)
+        if os.link in os.supports_follow_symlinks:
+            os.link(temporary, receipt, follow_symlinks=False)
+        else:  # pragma: no cover - supported on Linux/macOS production workers
+            os.link(temporary, receipt)
         os.unlink(temporary)
         flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
         flags |= getattr(os, "O_NOFOLLOW", 0)
@@ -1257,6 +1274,7 @@ class _ObservationRotationCore:
                     "verifier_isolation_unproven",
                     False,
                     receipt_digest,
+                    key,
                 )
         return classified
 

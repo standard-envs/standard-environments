@@ -25,6 +25,8 @@ from ge_api.db.tables import (
     TrialReward,
 )
 from ge_api.services import results as results_service
+from ge_api.services.credentials import register_credential, revoke_credential
+from ge_api.services.ingest import ingest_job
 from ge_api.services.results import (
     _read_trial_results,
     _TrialCandidate,
@@ -32,10 +34,15 @@ from ge_api.services.results import (
     ingest_trial_result,
 )
 from ge_core.adapters.factory import build_services
+from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.config import Settings
 from ge_core.harbor import evidence as harbor_evidence
 from ge_core.harbor.evidence import EvidenceCleanupResult
+from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
+from ge_core.scrubber import Scrubber
+from ge_core.scrubber import scrub as shape_scrub
 from ge_worker import store
 from ge_worker.ingest import ingest_job_result
 from ge_worker.service import JobService
@@ -325,6 +332,144 @@ async def test_r17a_identical_worker_replay_is_byte_count_and_timestamp_idempote
 
 
 @pytest.mark.asyncio
+async def test_r17a_scrubber_drift_keeps_identical_direct_and_manual_replay_no_write(
+    session, users, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Credential rotation cannot change canonical receipt replay identity."""
+    monkeypatch.setattr(
+        harbor_evidence._RealOps,  # noqa: SLF001 - deterministic provider absence
+        "provider_session_state",
+        lambda _self, _session_id: "absent",
+    )
+    old_secret = "opaque-old-replay-secret-94_XyZ-garden"
+    new_secret = "opaque-new-replay-secret-73_AbQ-orbit"
+    assert shape_scrub(old_secret) == old_secret
+    assert shape_scrub(new_secret) == new_secret
+    secrets = LocalFileSecretStore(tmp_path / "credential-store")
+    old_credential = await register_credential(
+        session,
+        secrets,
+        user_id=users["contributor"],
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.API_KEY,
+        label="old replay credential",
+        secret=old_secret,
+        salt="r17a-scrubber-drift-salt",
+    )
+    job, output, _state, trial_id, runner, _service = await _terminal_job(
+        session, tmp_path
+    )
+    root_result_path = output / "result.json"
+    root_result = json.loads(root_result_path.read_text())
+    root_result["replay_diagnostic"] = f"credential echo: {old_secret}"
+    root_result["_ge_evidence_job_hmac_sha256"] = "f" * 64
+    root_result_path.write_bytes(_json_bytes(root_result))
+    runner.result = copy.deepcopy(root_result)
+
+    first = await ingest_job_result(
+        session,
+        job.job_id,
+        copy.deepcopy(root_result),
+        submitted_by=job.submitted_by,
+        scrub=Scrubber([old_secret]),
+        output_dir=output,
+    )
+    await session.commit()
+    assert first.quarantined == ()
+    before = await _relational_snapshot(session, job.job_id, trial_id)
+    serialized_before = json.dumps(before, default=str, sort_keys=True)
+    assert old_secret not in serialized_before
+    assert new_secret not in serialized_before
+    assert "[redacted:credential]" in serialized_before
+    replay_hmac = before["job_payload"]["_ge_evidence_job_hmac_sha256"]
+    assert isinstance(replay_hmac, str) and len(replay_hmac) == 64
+    assert set(replay_hmac) <= set("0123456789abcdef")
+    assert replay_hmac != "f" * 64
+
+    # A pre-anchor row may safely gain the tag only when its entire scrubbed
+    # projection still matches. The one-time bootstrap preserves timestamps.
+    stored_job = await session.get(Job, job.job_id)
+    assert stored_job is not None
+    legacy_payload = copy.deepcopy(stored_job.harbor_payload)
+    legacy_payload.pop("_ge_evidence_job_hmac_sha256")
+    stored_job.harbor_payload = legacy_payload
+    await session.commit()
+    bootstrap = await ingest_job_result(
+        session,
+        job.job_id,
+        copy.deepcopy(root_result),
+        submitted_by=job.submitted_by,
+        scrub=Scrubber([old_secret]),
+        output_dir=output,
+    )
+    await session.commit()
+    assert bootstrap.quarantined == ()
+    assert await _relational_snapshot(session, job.job_id, trial_id) == before
+
+    await revoke_credential(
+        session,
+        secrets,
+        credential_id=old_credential.credential_id,
+        user_id=users["contributor"],
+    )
+    await register_credential(
+        session,
+        secrets,
+        user_id=users["contributor"],
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.API_KEY,
+        label="rotated replay credential",
+        secret=new_secret,
+        salt="r17a-scrubber-drift-salt",
+    )
+    await session.commit()
+
+    direct_replay = await ingest_job_result(
+        session,
+        job.job_id,
+        copy.deepcopy(root_result),
+        submitted_by=job.submitted_by,
+        scrub=Scrubber([new_secret]),
+        output_dir=output,
+    )
+    await session.commit()
+    assert direct_replay.quarantined == ()
+    assert await _relational_snapshot(session, job.job_id, trial_id) == before
+
+    manual_replay = await ingest_job(
+        session,
+        object(),  # Object storage is not used by job-directory ingest.
+        Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR),
+        output,
+    )
+    await session.commit()
+    assert not any(outcome.status == "failed" for outcome in manual_replay.outcomes)
+    after_manual = await _relational_snapshot(session, job.job_id, trial_id)
+    assert after_manual == before
+    serialized_after = json.dumps(after_manual, default=str, sort_keys=True)
+    assert old_secret not in serialized_after
+    assert new_secret not in serialized_after
+
+    changed_result = copy.deepcopy(root_result)
+    changed_result["replay_diagnostic"] = (
+        f"genuinely changed protected context: {old_secret}"
+    )
+    conflict = await ingest_job_result(
+        session,
+        job.job_id,
+        changed_result,
+        submitted_by=job.submitted_by,
+        scrub=Scrubber([new_secret]),
+        output_dir=output,
+    )
+    await session.commit()
+    assert [(item.trial_id, item.reason) for item in conflict.quarantined] == [
+        (trial_id, "receipt_payload_conflict")
+    ]
+    assert await _relational_snapshot(session, job.job_id, trial_id) == before
+
+
+@pytest.mark.asyncio
 async def test_r17a_cleanup_retry_reuses_receipt_without_relaunch_or_row_writes(
     session, users, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -562,7 +707,20 @@ async def test_r17a_whole_job_scrub_marker_cannot_bypass_receipt_conflict(
     )
     await session.commit()
 
-    assert [(item.trial_id, item.reason) for item in replay.quarantined] == [
+    assert replay.quarantined == ()
+    assert await _relational_snapshot(session, job.job_id, trial_id) == before
+
+    changed = copy.deepcopy(runner.result)
+    changed["genuine_whole_marker_change"] = True
+    conflict = await ingest_job_result(
+        session,
+        job.job_id,
+        changed,
+        submitted_by=job.submitted_by,
+        output_dir=output,
+    )
+    await session.commit()
+    assert [(item.trial_id, item.reason) for item in conflict.quarantined] == [
         (trial_id, "receipt_payload_conflict")
     ]
     assert await _relational_snapshot(session, job.job_id, trial_id) == before
@@ -625,6 +783,30 @@ async def test_r17a_mixed_cancelled_and_receipted_batch_is_exact_no_write(
     assert await _relational_snapshot(session, job.job_id, trial_id) == before
     cancelled_after = await session.get(Trial, cancelled_id, populate_existing=True)
     assert cancelled_after is not None
+    assert cancelled_after.ingested_at == cancelled_timestamp
+
+    # A changed unprotected sibling can never reopen writes while the Job is
+    # protected by the canonical per-receipt HMAC.
+    changed_cancelled = copy.deepcopy(cancelled_result)
+    changed_cancelled["trial_name"] = "changed-cancelled-sibling"
+    mixed_conflict = await ingest_job_result(
+        session,
+        job.job_id,
+        copy.deepcopy(runner.result),
+        submitted_by=job.submitted_by,
+        _trial_candidates=[
+            protected,
+            _TrialCandidate(result=changed_cancelled, evidence=cancelled_evidence),
+        ],
+    )
+    await session.commit()
+    assert [(item.trial_id, item.reason) for item in mixed_conflict.quarantined] == [
+        (cancelled_id, "receipt_payload_conflict")
+    ]
+    assert await _relational_snapshot(session, job.job_id, trial_id) == before
+    cancelled_after = await session.get(Trial, cancelled_id, populate_existing=True)
+    assert cancelled_after is not None
+    assert cancelled_after.trial_name == "cancelled-replay-sibling"
     assert cancelled_after.ingested_at == cancelled_timestamp
 
     # A changed unprotected sibling must not discard a conflict already found
