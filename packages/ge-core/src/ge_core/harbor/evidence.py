@@ -21,6 +21,8 @@ from pathlib import Path
 from typing import Literal, Protocol, cast
 from uuid import UUID
 
+from ge_core.harbor.provider_liveness import docker_client_environment
+
 EvidenceAuthority = Literal["legacy_unverified", "absent", "invalid"]
 EvidenceInvalidReason = Literal[
     "agent_session_absence_unproven",
@@ -101,7 +103,7 @@ class _RealOps:
                     stdin=subprocess.DEVNULL,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL,
-                    env={"PATH": os.environ.get("PATH", os.defpath)},
+                    env=docker_client_environment(os.environ),
                     timeout=_PROVIDER_PROBE_TIMEOUT_SECONDS,
                     check=False,
                 )

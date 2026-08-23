@@ -48,6 +48,7 @@ from uuid import UUID, uuid4
 import yaml
 
 from ge_core.credential_channel import RoleCredentialChannel
+from ge_core.harbor.provider_liveness import docker_client_environment
 from ge_core.harbor_runtime import (
     abandon_launch_intent,
     abandon_owned_launch_intent,
@@ -77,7 +78,7 @@ _RUNTIME_STATE_FILE = "runtime.json"
 _PLUGIN_MODULE = "ge_harbor_plugin"
 _PLUGIN_IMPORT_PATH = f"{_PLUGIN_MODULE}:PlatformEvidencePlugin"
 _PLUGIN_SOURCE_SHA256 = (
-    "be27af68e37fcfd69f37e18c6a17aa06c351906a86573faccd892e491e212530"
+    "529379eceaf76f530f11dec3645c5f4650afc472f2cf024b2e759494677044d9"
 )
 _PLUGIN_STATE_FILE = "private-state"
 _MAX_HANDLE_BYTES = 64 * 1024
@@ -125,7 +126,8 @@ class LocalHarborRunner:
         if self._harbor_bin is None or self._bootstrap_env is None:
             with self._runtime_lock:
                 if self._harbor_bin is None or self._bootstrap_env is None:
-                    bootstrap_path = os.environ.get("PATH", os.defpath)
+                    bootstrap_environment = dict(os.environ)
+                    bootstrap_path = bootstrap_environment.get("PATH", os.defpath)
                     resolved = shutil.which(
                         self._configured_harbor_bin, path=bootstrap_path
                     )
@@ -137,7 +139,9 @@ class LocalHarborRunner:
                     # Assign only after both values are complete. A failed
                     # resolution leaves no half-initialized runtime to reuse.
                     self._harbor_bin = str(Path(resolved).resolve(strict=True))
-                    self._bootstrap_env = {"PATH": bootstrap_path}
+                    self._bootstrap_env = docker_client_environment(
+                        bootstrap_environment
+                    )
         return self._harbor_bin, dict(self._bootstrap_env)
 
     async def ensure_ready(self) -> None:
@@ -337,7 +341,7 @@ class LocalHarborRunner:
     ) -> dict[str, str]:
         """The non-secret environment inherited by the Harbor process.
 
-        1. the frozen platform bootstrap environment
+        1. the frozen PATH plus Docker client daemon/context settings
         2. spec.extra_env       -- the two reviewed selector values
 
         **Layer 1 is fixed, not inherited-host-minus-a-denylist.** Harbor
@@ -347,6 +351,11 @@ class LocalHarborRunner:
         AWS, GitHub, database, SSH-agent, platform, and provider secrets absent
         by default. Harbor then reports a missing interpolation by variable
         name and exits before task execution, without ever receiving its value.
+        The sole host-control exception is Docker's daemon/context and TLS path
+        surface: Harbor itself must inherit those values to launch against the
+        same provider the liveness probe observes. A task can interpolate these
+        endpoint/path strings, so the allowlist excludes every Docker variable
+        that is not required to select or authenticate that client context.
 
         `extra_env` is the intentional selector channel persisted as `job_env`.
         It is not merged arbitrarily: only the exact name/value pairs in the

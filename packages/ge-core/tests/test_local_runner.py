@@ -35,6 +35,7 @@ from ge_core.adapters.local_runner import (
     UnsafeRuntimeState,
 )
 from ge_core.credential_channel import RoleCredentialChannel
+from ge_core.harbor.provider_liveness import DOCKER_CLIENT_ENV_NAMES
 from ge_core.harbor_runtime import runtime_state as probe_runtime_state
 from ge_core.models.credential import (
     PROVIDER_ENV_SURFACE,
@@ -1418,6 +1419,8 @@ def test_a_byo_credential_beats_an_inherited_key(
     rather than incidental.
     """
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-api03-inherited-from-the-shell")
+    for name in DOCKER_CLIENT_ENV_NAMES:
+        monkeypatch.delenv(name, raising=False)
     runner = LocalHarborRunner(tmp_path, harbor_bin="true")
     spec = _spec(credential=_oauth_material())
 
@@ -2173,6 +2176,8 @@ def test_host_secrets_are_not_inherited_by_harbor(
     monkeypatch.setenv("SSH_AUTH_SOCK", "/private/tmp/operator-agent.sock")
     for name in PROVIDER_ENV_SURFACE:
         monkeypatch.setenv(name, f"operator-provider-value-for-{name}")
+    for name in DOCKER_CLIENT_ENV_NAMES:
+        monkeypatch.delenv(name, raising=False)
 
     env = LocalHarborRunner(tmp_path, harbor_bin="true")._child_env(_spec())
 

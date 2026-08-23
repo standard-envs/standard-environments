@@ -6,6 +6,7 @@ import contextlib
 import json
 import os
 import stat
+import sys
 import threading
 from collections import Counter
 from contextlib import contextmanager
@@ -24,8 +25,10 @@ from harbor.environments.docker.docker import (
 from harbor.job import Job
 from harbor.models.job.config import RetryConfig
 from harbor.models.job.lock import TrialLock
+from harbor.models.task.verifier_mode import VerifierEnvironmentMode
 from harbor.models.trial.config import TrialConfig
 from harbor.models.trial.result import TrialResult
+from harbor.trial import single_step as harbor_single_step
 from harbor.trial.hooks import TrialEvent, TrialHookEvent
 from harbor.trial.queue import TrialQueue
 from harbor.trial.trial import Trial as HarborTrial
@@ -38,7 +41,8 @@ from ge_core.adapters.factory import build_services
 from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.config import Settings
 from ge_core.harbor import evidence as harbor_evidence
-from ge_core.ports.runner import RunStatus
+from ge_core.harbor.provider_liveness import docker_client_environment
+from ge_core.ports.runner import JobSpec, RunStatus
 from ge_worker import store
 from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings
@@ -49,6 +53,15 @@ AGENT_SESSION = "task-recovery__lp7bgke__env"
 VERIFIER_SESSION = "task-recovery__lp7bgke__verifier__trial"
 AUTHORITY_KEY = "_ge_evidence_authority"
 AUTHORITY_REASON_KEY = "_ge_evidence_reason"
+DOCKER_CLIENT_ENV = {
+    "PATH": "/usr/bin:/bin",
+    "DOCKER_HOST": "tcp://docker.example.test:2376",
+    "DOCKER_CONTEXT": "review-context",
+    "DOCKER_TLS": "1",
+    "DOCKER_TLS_VERIFY": "1",
+    "DOCKER_CERT_PATH": "/private/docker-certs",
+    "DOCKER_CONFIG": "/private/docker-config",
+}
 ProviderState = Literal["absent", "live", "unknown"]
 
 
@@ -179,21 +192,111 @@ def _verification_event(harbor_output: Path) -> tuple[TrialHookEvent, Path]:
     )
 
 
+def test_r11_docker_client_environment_is_minimal_and_shared(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Harbor and both liveness probes target one explicitly allowed Docker client."""
+
+    for name, value in DOCKER_CLIENT_ENV.items():
+        monkeypatch.setenv(name, value)
+    for name in (
+        "AWS_SECRET_ACCESS_KEY",
+        "GITHUB_TOKEN",
+        "HOME",
+        "HTTPS_PROXY",
+        "SSL_CERT_FILE",
+        "DOCKER_API_VERSION",
+        "DOCKER_DEFAULT_PLATFORM",
+    ):
+        monkeypatch.setenv(name, f"unrelated-{name.lower()}")
+
+    runner_env = LocalHarborRunner(
+        tmp_path / "runner", harbor_bin=sys.executable
+    )._child_env(_spec_for_environment_test())
+    calls: list[dict[str, object]] = []
+
+    def docker_ps(_command: list[str], **kwargs: object) -> SimpleNamespace:
+        calls.append(kwargs)
+        return SimpleNamespace(returncode=0, stdout=b"")
+
+    monkeypatch.setattr(harbor_evidence.subprocess, "run", docker_ps)
+    monkeypatch.setattr(shim.subprocess, "run", docker_ps)
+    assert harbor_evidence._RealOps().provider_session_state(AGENT_SESSION) == "absent"  # noqa: SLF001
+    assert shim._FilesystemOps().provider_session_state(AGENT_SESSION) == "absent"  # noqa: SLF001
+
+    assert runner_env == DOCKER_CLIENT_ENV
+    assert [call["env"] for call in calls] == [
+        DOCKER_CLIENT_ENV,
+        DOCKER_CLIENT_ENV,
+    ]
+
+
+def _spec_for_environment_test() -> JobSpec:
+    return JobSpec(job_id=uuid4(), harbor_job_config={"agents": [{"name": "nop"}]})
+
+
+async def _trace_harbor_single_step_verifier_kind(
+    monkeypatch: pytest.MonkeyPatch,
+) -> str:
+    observed: list[str] = []
+
+    class RuntimeTrace:
+        config = SimpleNamespace(verifier=SimpleNamespace(disable=False))
+        task = SimpleNamespace(
+            config=SimpleNamespace(verifier=SimpleNamespace(user="root"))
+        )
+        result = SimpleNamespace(verifier=None, verifier_result=None)
+        paths = SimpleNamespace(artifacts_dir=Path("/runtime-trace/artifacts"))
+        _verifier_timeout_sec = 30.0
+
+        @staticmethod
+        def _now() -> datetime:
+            return datetime.now(UTC)
+
+        @staticmethod
+        async def _emit(_event: TrialEvent) -> None:
+            return None
+
+        @staticmethod
+        async def _run_separate_verifier(**kwargs: object) -> object:
+            observed.append(str(kwargs["key"]))
+            return object()
+
+        @staticmethod
+        async def _run_shared_verifier(**_kwargs: object) -> object:
+            raise AssertionError(
+                "pinned single-step separate caller used shared verifier"
+            )
+
+    monkeypatch.setattr(
+        harbor_single_step,
+        "resolve_task_verifier_mode",
+        lambda _config: VerifierEnvironmentMode.SEPARATE,
+    )
+    await harbor_single_step.SingleStepTrial._run_verifier(RuntimeTrace())  # type: ignore[arg-type]
+    [session_kind] = observed
+    return session_kind
+
+
 @pytest.mark.parametrize(
     "trial_name",
     [
         "task-recovery__Lp7bgke",
-        "UPPER dotted.name",
-        "long-" + "component_" * 12,
+        ".leading-dot",
+        "_leading-underscore",
+        "-leading-dash",
+        " leading-space",
+        ".long-" + "component_" * 12,
     ],
 )
-def test_r11_provider_session_names_match_pinned_harbor(
-    trial_name: str,
+async def test_r11_provider_session_names_match_pinned_harbor_runtime(
+    trial_name: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Naming drift must fail a guard instead of silently proving false absence."""
+    """Trace Harbor's caller and sanitizer so naming drift cannot forge absence."""
 
+    session_kind = await _trace_harbor_single_step_verifier_kind(monkeypatch)
     trial = SimpleNamespace(config=SimpleNamespace(trial_name=trial_name))
-    verifier_session = HarborTrial._separate_verifier_session_id(trial, "trial")
+    verifier_session = HarborTrial._separate_verifier_session_id(trial, session_kind)
     expected = (
         harbor_project_name(f"{trial_name}__env"),
         harbor_project_name(verifier_session),
@@ -224,7 +327,7 @@ def test_r11_reconciler_snapshots_provider_sessions_once(
     assert [command for command, _ in calls] == [
         ["docker", "ps", "--format", '{{.Label "com.docker.compose.project"}}']
     ]
-    assert calls[0][1]["env"] == {"PATH": os.environ.get("PATH", os.defpath)}
+    assert calls[0][1]["env"] == docker_client_environment(os.environ)
 
 
 @pytest.mark.parametrize("provider_state", ["live", "unknown"])

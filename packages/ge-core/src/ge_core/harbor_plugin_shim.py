@@ -25,6 +25,14 @@ _PROVIDER_ABSENT = "absent"
 _PROVIDER_LIVE = "live"
 _PROVIDER_UNKNOWN = "unknown"
 _PROVIDER_PROBE_TIMEOUT_SECONDS = 10
+_DOCKER_CLIENT_ENV_NAMES = (
+    "DOCKER_HOST",
+    "DOCKER_CONTEXT",
+    "DOCKER_TLS",
+    "DOCKER_TLS_VERIFY",
+    "DOCKER_CERT_PATH",
+    "DOCKER_CONFIG",
+)
 _STATUS_PAYLOADS = {
     "agent_session_absence_unproven": (
         b'{"authority":"invalid","reason":"agent_session_absence_unproven"}\n'
@@ -40,6 +48,18 @@ _STATUS_PAYLOADS = {
 
 class EvidenceIsolationUnavailable(RuntimeError):
     """The original verifier path could not be restored after rotation failed."""
+
+
+def _docker_client_environment() -> dict[str, str]:
+    environment = {"PATH": os.environ.get("PATH", os.defpath)}
+    environment.update(
+        {
+            name: os.environ[name]
+            for name in _DOCKER_CLIENT_ENV_NAMES
+            if name in os.environ
+        }
+    )
+    return environment
 
 
 class _FilesystemOps:
@@ -71,7 +91,7 @@ class _FilesystemOps:
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
-                env={"PATH": os.environ.get("PATH", os.defpath)},
+                env=_docker_client_environment(),
                 timeout=_PROVIDER_PROBE_TIMEOUT_SECONDS,
                 check=False,
             )
