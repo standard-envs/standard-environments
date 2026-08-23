@@ -12,12 +12,13 @@ import contextlib
 import hashlib
 import hmac
 import json
+import math
 import os
 import re
 import stat
 import subprocess
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol, cast
@@ -84,6 +85,37 @@ _GC_MAX_REMOVALS = 64
 _GC_MAX_SECONDS = 0.05
 _GC_MAX_STATE_ENTRIES = 4 * _MAX_TRIALS + 8
 _QUARANTINE_PREFIX = "verifier-quarantine-"
+_MAX_RESERVED_FIELD_DEPTH = 128
+
+
+def strip_reserved_fields(value: object) -> object:
+    """Recursively remove platform-reserved keys from untrusted JSON values.
+
+    Harbor mappings and verifier artifacts may contain arbitrary user fields, but
+    ``_ge_*`` is the platform namespace.  This deep reader is the single
+    sanitizer used before those values enter HMAC payloads or relational ingest.
+    Non-reserved keys, sequence order, and scalar values are preserved exactly.
+    Structures beyond the fixed depth bound raise ``ValueError`` rather than
+    returning a partially sanitized value.
+    """
+
+    def visit(item: object, depth: int) -> object:
+        if isinstance(item, (Mapping, list, tuple)):
+            if depth >= _MAX_RESERVED_FIELD_DEPTH:
+                raise ValueError("reserved-field structure exceeds maximum depth")
+            child_depth = depth + 1
+            if isinstance(item, Mapping):
+                return {
+                    key: visit(child, child_depth)
+                    for key, child in item.items()
+                    if not (isinstance(key, str) and key.startswith("_ge_"))
+                }
+            if isinstance(item, list):
+                return [visit(child, child_depth) for child in item]
+            return tuple(visit(child, child_depth) for child in item)
+        return item
+
+    return visit(value, 0)
 
 
 @dataclass(frozen=True, slots=True)
@@ -817,6 +849,11 @@ class _ObservationRotationCore:
                 return "artifact_identity_mismatch"
             if before.st_size > _MAX_ARTIFACT_BYTES:
                 return "artifact_hmac_mismatch"
+            # The sanitized HMAC deliberately ignores reserved content, but the
+            # complete END identity still makes every post-END same-inode write
+            # an HMAC-class mutation before attacker bytes reach the JSON reader.
+            if _stat_identity(before) != expected_identity:
+                return "artifact_hmac_mismatch"
             try:
                 payload = self._ops.read_bytes(path)
                 after = self._ops.lstat(path)
@@ -827,11 +864,22 @@ class _ObservationRotationCore:
                 or len(payload) != before.st_size
             ):
                 return "artifact_hmac_mismatch"
-            actual_hmac = self._ops.artifact_hmac(key, relative, identity, payload)
+            try:
+                document = json.loads(
+                    payload,
+                    object_pairs_hook=_unique_json_object,
+                    parse_constant=_reject_nonfinite_json,
+                )
+                sanitized = strip_reserved_fields(document)
+                _validate_finite_json(sanitized)
+                hmac_payload = (
+                    payload if sanitized == document else _json_bytes(sanitized)
+                )
+            except (UnicodeError, ValueError, RecursionError):
+                return "artifact_hmac_mismatch"
+            actual_hmac = self._ops.artifact_hmac(key, relative, identity, hmac_payload)
             if not hmac.compare_digest(actual_hmac, expected_hmac):
                 return "artifact_hmac_mismatch"
-            if _stat_identity(after) != expected_identity:
-                return "artifact_identity_mismatch"
         return None
 
     def inspect_batch(
@@ -1200,6 +1248,31 @@ def _gc_plugin_state_pass(
     with contextlib.suppress(OSError):
         state_dir.parent.rmdir()
     return result(complete=True)
+
+
+def _validate_finite_json(value: object) -> None:
+    if isinstance(value, Mapping):
+        for item in value.values():
+            _validate_finite_json(item)
+    elif isinstance(value, list):
+        for item in value:
+            _validate_finite_json(item)
+    elif isinstance(value, float) and not math.isfinite(value):
+        raise ValueError("nonfinite JSON number is not allowed")
+
+
+def _unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    value: dict[str, object] = {}
+    for key, item in pairs:
+        if key in value:
+            raise ValueError("duplicate JSON object key is not allowed")
+        value[key] = item
+    return value
+
+
+def _reject_nonfinite_json(value: str) -> None:
+    del value
+    raise ValueError("nonfinite JSON constant is not allowed")
 
 
 def _json_bytes(value: object) -> bytes:
