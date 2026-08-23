@@ -198,6 +198,9 @@ def test_r13_resource_refusal_precedes_job_receipt_failure(
     classified = harbor_evidence.reconcile_completed_runs(
         output_dir,
         expected_platform_job_id=UUID(int=100),
+        expected_harbor_job_id=UUID(
+            json.loads((output_dir / "result.json").read_text())["id"]
+        ),
         trial_ids=trial_ids,
     )
 
@@ -250,6 +253,9 @@ def test_r13_resource_refusal_skips_only_its_artifacts_with_valid_receipt(
     classified = harbor_evidence.reconcile_completed_runs(
         output_dir,
         expected_platform_job_id=UUID(int=100),
+        expected_harbor_job_id=UUID(
+            json.loads((output_dir / "result.json").read_text())["id"]
+        ),
         trial_ids=trial_ids,
     )
 

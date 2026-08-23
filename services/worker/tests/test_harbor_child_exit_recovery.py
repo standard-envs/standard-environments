@@ -125,9 +125,11 @@ def _classify(staged, trial_id: UUID) -> FilesystemEvidence:
 
 
 def _reconcile(staged, trial_id: UUID) -> FilesystemEvidence:
+    harbor_result = json.loads((staged.output_dir / "result.json").read_text())
     return reconcile_completed_runs(
         staged.output_dir,
         expected_platform_job_id=staged.platform_job_id,
+        expected_harbor_job_id=UUID(harbor_result["id"]),
         trial_ids=(trial_id,),
     )[trial_id]
 

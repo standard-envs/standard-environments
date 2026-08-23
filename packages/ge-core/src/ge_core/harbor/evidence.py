@@ -35,6 +35,11 @@ EvidenceInvalidReason = Literal[
     "isolation_unavailable",
     "artifact_identity_mismatch",
     "artifact_hmac_mismatch",
+    "result_identity_mismatch",
+    "lock_identity_mismatch",
+    "harbor_job_identity_mismatch",
+    "platform_job_identity_mismatch",
+    "output_identity_mismatch",
     "child_exit_unproven",
     "receipt_reconciliation_failed",
 ]
@@ -282,14 +287,17 @@ class _ObservationRotationCore:
         ):
             return False
         try:
-            platform_job_id = UUID(platform_value)
+            UUID(platform_value)
             UUID(harbor_value)
             UUID(nonce_value)
         except ValueError:
             return False
         return (
             binding.get("format") == _REFERENCE_FORMAT
-            and platform_job_id == expected_platform_job_id
+            and files.get("run-binding.json")
+            == hashlib.sha256(
+                self._read_shared_bytes(state_dir / "run-binding.json")
+            ).hexdigest()
             and type(binding.get("output_device")) is int
             and type(binding.get("output_inode")) is int
             and (
@@ -355,16 +363,7 @@ class _ObservationRotationCore:
                 UUID(launch_nonce)
             else:
                 raise ValueError
-            output_identity = self._ops.lstat(output_dir)
-        except (OSError, ValueError):
-            return None, "child_exit_unproven"
-        if (
-            platform_job_id != expected_platform_job_id
-            or type(output_device) is not int
-            or type(output_inode) is not int
-            or (output_identity.st_dev, output_identity.st_ino)
-            != (output_device, output_inode)
-        ):
+        except ValueError:
             return None, "child_exit_unproven"
 
         binding_digest = actual_digests["run-binding.json"]
@@ -422,6 +421,20 @@ class _ObservationRotationCore:
                 return None, "child_exit_unproven"
         else:
             return None, "child_exit_unproven"
+
+        if platform_job_id != expected_platform_job_id:
+            return None, "platform_job_identity_mismatch"
+        try:
+            output_identity = self._ops.lstat(output_dir)
+        except OSError:
+            return None, "output_identity_mismatch"
+        if (
+            type(output_device) is not int
+            or type(output_inode) is not int
+            or (output_identity.st_dev, output_identity.st_ino)
+            != (output_device, output_inode)
+        ):
+            return None, "output_identity_mismatch"
 
         return (
             _json_bytes(
@@ -594,18 +607,14 @@ class _ObservationRotationCore:
         state_dir: Path,
         output_dir: Path,
         expected_platform_job_id: UUID,
-        *,
-        publish: bool,
-    ) -> EvidenceInvalidReason | None:
+    ) -> tuple[bytes | None, EvidenceInvalidReason | None]:
         payload, reason = self._receipt_payload(
             state_dir, output_dir, expected_platform_job_id
         )
         if reason is not None:
-            return reason
+            return None, reason
         assert payload is not None
-        if publish and not self._publish_receipt(state_dir, payload):
-            return "receipt_reconciliation_failed"
-        return None
+        return payload, None
 
     def _index_observations(
         self, journal: dict[str, object]
@@ -648,6 +657,73 @@ class _ObservationRotationCore:
             return "agent_session_absence_unproven"
         if self._ops.provider_session_state(verifier_session) != "absent":
             return "verifier_session_absence_unproven"
+        return None
+
+    def _harbor_job_identity_reason(
+        self,
+        state_dir: Path,
+        expected_harbor_job_id: UUID | None,
+        *,
+        required: bool,
+    ) -> EvidenceInvalidReason | None:
+        binding = self._read_reference_object(state_dir / "run-binding.json")
+        harbor_value = binding.get("harbor_job_id") if binding is not None else None
+        try:
+            bound_harbor_job_id = (
+                UUID(harbor_value) if isinstance(harbor_value, str) else None
+            )
+        except ValueError:
+            bound_harbor_job_id = None
+        if expected_harbor_job_id is None:
+            return "harbor_job_identity_mismatch" if required else None
+        if bound_harbor_job_id != expected_harbor_job_id:
+            return "harbor_job_identity_mismatch"
+        return None
+
+    def _result_lock_identity_reason(
+        self, output_dir: Path, observation: dict[str, object]
+    ) -> EvidenceInvalidReason | None:
+        trial_name = observation.get("trial_name")
+        if (
+            not isinstance(trial_name, str)
+            or not trial_name
+            or Path(trial_name).name != trial_name
+        ):
+            return "observation_failed"
+        for name, digest_field, mismatch_reason in (
+            ("result.json", "result_sha256", "result_identity_mismatch"),
+            ("lock.json", "lock_sha256", "lock_identity_mismatch"),
+        ):
+            expected_digest = observation.get(digest_field)
+            if (
+                not isinstance(expected_digest, str)
+                or len(expected_digest) != 64
+                or any(
+                    character not in "0123456789abcdef" for character in expected_digest
+                )
+            ):
+                return "observation_failed"
+            path = output_dir / trial_name / name
+            try:
+                before = self._ops.lstat(path)
+                if (
+                    not stat.S_ISREG(before.st_mode)
+                    or before.st_nlink != 1
+                    or before.st_size > _MAX_ARTIFACT_BYTES
+                ):
+                    return cast(EvidenceInvalidReason, mismatch_reason)
+                payload = self._ops.read_bytes(path)
+                after = self._ops.lstat(path)
+            except OSError:
+                return cast(EvidenceInvalidReason, mismatch_reason)
+            if (
+                _stat_identity(before) != _stat_identity(after)
+                or len(payload) != before.st_size
+                or not hmac.compare_digest(
+                    hashlib.sha256(payload).hexdigest(), expected_digest
+                )
+            ):
+                return cast(EvidenceInvalidReason, mismatch_reason)
         return None
 
     def _artifact_mutation_reason(
@@ -765,6 +841,7 @@ class _ObservationRotationCore:
         trial_ids: Iterable[UUID | None],
         *,
         state_dir: Path | None = None,
+        expected_harbor_job_id: UUID | None = None,
         publish_receipt: bool = False,
     ) -> dict[UUID | None, FilesystemEvidence]:
         self._shared_reads.clear()
@@ -859,17 +936,53 @@ class _ObservationRotationCore:
                 )
                 continue
             admissible[trial_id] = observation
+        receipt_payload: bytes | None = None
         if admissible:
-            receipt_reason = self._reconcile_receipt(
+            receipt_payload, receipt_reason = self._reconcile_receipt(
                 state_dir,
                 output_dir,
                 expected_platform_job_id,
-                publish=publish_receipt,
             )
             if receipt_reason is not None:
                 classified.update(
                     {
                         trial_id: FilesystemEvidence("invalid", receipt_reason, False)
+                        for trial_id in admissible
+                    }
+                )
+                return classified
+
+            harbor_reason = self._harbor_job_identity_reason(
+                state_dir,
+                expected_harbor_job_id,
+                required=publish_receipt,
+            )
+            if harbor_reason is not None:
+                classified.update(
+                    {
+                        trial_id: FilesystemEvidence("invalid", harbor_reason, False)
+                        for trial_id in admissible
+                    }
+                )
+                return classified
+
+        identity_refused = False
+        for trial_id, observation in tuple(admissible.items()):
+            identity_reason = self._result_lock_identity_reason(output_dir, observation)
+            if identity_reason is None:
+                continue
+            identity_refused = True
+            classified[trial_id] = FilesystemEvidence("invalid", identity_reason, False)
+            del admissible[trial_id]
+
+        if publish_receipt and admissible and not identity_refused:
+            assert receipt_payload is not None
+            if not self._publish_receipt(state_dir, receipt_payload):
+                classified.update(
+                    {
+                        trial_id: FilesystemEvidence(
+                            "invalid", "receipt_reconciliation_failed", False
+                        )
                         for trial_id in admissible
                     }
                 )
@@ -1237,6 +1350,7 @@ def inspect_completed_runs(
     output_dir: Path | str,
     *,
     expected_platform_job_id: UUID | None = None,
+    expected_harbor_job_id: UUID | None = None,
     trial_ids: Iterable[UUID | None],
 ) -> dict[UUID | None, FilesystemEvidence]:
     """Classify completed scopes after reading shared platform state once."""
@@ -1251,7 +1365,11 @@ def inspect_completed_runs(
             for trial_id in ids
         }
     return _ObservationRotationCore(_RealOps()).inspect_batch(
-        output, expected, ids, state_dir=state
+        output,
+        expected,
+        ids,
+        state_dir=state,
+        expected_harbor_job_id=expected_harbor_job_id,
     )
 
 
@@ -1259,6 +1377,7 @@ def reconcile_completed_runs(
     output_dir: Path | str,
     *,
     expected_platform_job_id: UUID,
+    expected_harbor_job_id: UUID | None,
     trial_ids: Iterable[UUID | None],
 ) -> dict[UUID | None, FilesystemEvidence]:
     """Validate and publish once for the worker's terminal ingest transaction."""
@@ -1277,6 +1396,7 @@ def reconcile_completed_runs(
         expected,
         ids,
         state_dir=state_dir,
+        expected_harbor_job_id=expected_harbor_job_id,
         publish_receipt=True,
     )
 
@@ -1285,11 +1405,13 @@ def inspect_completed_run(
     output_dir: Path | str,
     *,
     expected_platform_job_id: UUID | None = None,
+    expected_harbor_job_id: UUID | None = None,
     trial_id: UUID | None = None,
 ) -> FilesystemEvidence:
     """Classify one completed scope without exposing a production ops selector."""
     return inspect_completed_runs(
         output_dir,
         expected_platform_job_id=expected_platform_job_id,
+        expected_harbor_job_id=expected_harbor_job_id,
         trial_ids=(trial_id,),
     )[trial_id]
