@@ -97,6 +97,10 @@ class UnsafeRuntimeState(RuntimeError):
 class EvidenceCleanupIncomplete(RuntimeError):
     """A prior bounded evidence cleanup must resume before another launch."""
 
+    def __init__(self, cleanup: EvidenceCleanupResult) -> None:
+        super().__init__("prior evidence cleanup incomplete")
+        self.cleanup = cleanup
+
 
 class LocalHarborRunner:
     """`JobRunner` backed by a local `harbor` CLI."""
@@ -646,7 +650,7 @@ class LocalHarborRunner:
         self._discard_orphaned_secrets_before_submit(spec.job_id)
         prior_cleanup = self._discard_inert_evidence(spec.job_id)
         if not prior_cleanup.complete:
-            raise EvidenceCleanupIncomplete("prior evidence cleanup incomplete")
+            raise EvidenceCleanupIncomplete(prior_cleanup)
         job_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         # An existing retry directory may have been created under a permissive
         # umask by an older worker. Tighten it before job.yaml, runtime links,

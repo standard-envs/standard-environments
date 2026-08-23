@@ -1067,6 +1067,10 @@ def test_retry_submit_refuses_incomplete_prior_evidence_cleanup(
         runner._submit_sync(spec)  # noqa: SLF001
 
     assert type(caught.value).__name__ == "EvidenceCleanupIncomplete"
+    cleanup = caught.value.cleanup
+    assert not cleanup.complete
+    assert cleanup.progressed is (provider_state == "absent")
+    assert cleanup.provider_blocked is (provider_state != "absent")
     assert prepare_calls == 0
     assert popen_calls == 0
     assert quarantine.is_dir()

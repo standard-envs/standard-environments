@@ -389,7 +389,29 @@ class JobService:
         await session.commit()
         try:
             handle = await self._services.runner.submit(spec)
-        except EvidenceCleanupIncomplete:
+        except EvidenceCleanupIncomplete as exc:
+            cleanup = exc.cleanup
+            if cleanup.progressed:
+                cleanup_error = "prior evidence cleanup incomplete"
+            else:
+                job.terminalization_attempts += 1
+                cleanup_error = (
+                    "prior evidence cleanup blocked by provider liveness"
+                    if cleanup.provider_blocked
+                    else "prior evidence cleanup made no progress"
+                )
+            if job.terminalization_attempts >= job.max_attempts:
+                logger.warning(
+                    "prelaunch cleanup exhausted automatic retries for %s; "
+                    "retained state requires janitor or manual remediation",
+                    job.job_id,
+                )
+                await store.fail_unstarted_launch(
+                    session,
+                    job,
+                    error=cleanup_error,
+                )
+                return job
             logger.warning(
                 "deferred launch while prior evidence cleanup resumes for %s",
                 job.job_id,
@@ -397,15 +419,17 @@ class JobService:
             await store.defer_unstarted_launch(
                 session,
                 job,
-                error="prior evidence cleanup incomplete",
+                error=cleanup_error,
                 retry_in_seconds=self._settings.retry_backoff_seconds,
             )
             return job
         except Exception as exc:  # noqa: BLE001 -- a launch failure is a nack
+            job.terminalization_attempts = 0
             logger.exception("failed to launch job %s", job.job_id)
             await self._nack(session, job, error=f"{type(exc).__name__}: {exc}")
             return job
 
+        job.terminalization_attempts = 0
         await store.record_handle(
             session,
             job,

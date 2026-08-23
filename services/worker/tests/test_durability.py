@@ -495,8 +495,9 @@ async def test_a_launch_failure_returns_the_job_to_the_queue(
     assert job.attempts == 1
 
 
+@pytest.mark.parametrize("provider_state", ["live", "unknown"])
 async def test_cleanup_blocked_launch_requeues_without_spending_attempt(
-    session, users, worker_settings
+    session, users, worker_settings, provider_state
 ) -> None:
     """Prior evidence cleanup defers the claim without becoming a launch failure."""
 
@@ -505,11 +506,18 @@ async def test_cleanup_blocked_launch_requeues_without_spending_attempt(
             super().__init__()
             self.submit_calls = 0
             self.cleanup_blocked = True
+            self.provider_state = provider_state
 
         async def submit(self, spec: JobSpec) -> RunHandle:
             self.submit_calls += 1
             if self.cleanup_blocked:
-                raise EvidenceCleanupIncomplete("prior evidence cleanup incomplete")
+                raise EvidenceCleanupIncomplete(
+                    EvidenceCleanupResult(
+                        complete=False,
+                        progressed=False,
+                        provider_blocked=True,
+                    )
+                )
             return await super().submit(spec)
 
     runner = CleanupDeferredRunner()
@@ -524,9 +532,11 @@ async def test_cleanup_blocked_launch_requeues_without_spending_attempt(
     assert deferred is job
     assert job.status is RunStatus.PENDING
     assert job.attempts == 0
+    assert job.terminalization_attempts == 1
     assert job.lease_token is None
     assert job.available_at > datetime.now(UTC)
-    assert job.last_error == "prior evidence cleanup incomplete"
+    assert job.last_error == "prior evidence cleanup blocked by provider liveness"
+    assert runner.provider_state == provider_state
     assert runner.submit_calls == 1
     assert runner.submissions == []
 
@@ -538,8 +548,117 @@ async def test_cleanup_blocked_launch_requeues_without_spending_attempt(
     assert launched is job
     assert job.status is RunStatus.RUNNING
     assert job.attempts == 1
+    assert job.terminalization_attempts == 0
     assert runner.submit_calls == 2
     assert len(runner.submissions) == 1
+
+
+async def test_prelaunch_cleanup_progress_requeues_attempt_free_until_launch(
+    session, users, worker_settings
+) -> None:
+    class ProgressiveCleanupRunner(FakeRunner):
+        def __init__(self) -> None:
+            super().__init__()
+            self.cleanup_passes = 2
+            self.submit_calls = 0
+
+        async def submit(self, spec: JobSpec) -> RunHandle:
+            self.submit_calls += 1
+            if self.cleanup_passes:
+                self.cleanup_passes -= 1
+                raise EvidenceCleanupIncomplete(
+                    EvidenceCleanupResult(complete=False, progressed=True)
+                )
+            return await super().submit(spec)
+
+    runner = ProgressiveCleanupRunner()
+    service = make_service(session, runner, worker_settings)
+    job = await service.submit(
+        session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
+    )
+
+    for expected_calls in (1, 2):
+        await service.claim_and_launch(session)
+        await session.refresh(job)
+        assert job.status is RunStatus.PENDING
+        assert job.attempts == 0
+        assert job.terminalization_attempts == 0
+        assert runner.submit_calls == expected_calls
+        assert runner.submissions == []
+        job.available_at = datetime.now(UTC) - timedelta(seconds=1)
+        await session.flush()
+
+    launched = await service.claim_and_launch(session)
+    assert launched is job
+    assert job.status is RunStatus.RUNNING
+    assert job.attempts == 1
+    assert job.terminalization_attempts == 0
+    assert runner.submit_calls == 3
+    assert len(runner.submissions) == 1
+
+
+@pytest.mark.parametrize("provider_blocked", [False, True])
+async def test_persistent_prelaunch_cleanup_is_bounded_without_spend(
+    session,
+    users,
+    worker_settings,
+    monkeypatch: pytest.MonkeyPatch,
+    provider_blocked: bool,
+) -> None:
+    class PermanentlyBlockedRunner(FakeRunner):
+        def __init__(self) -> None:
+            super().__init__()
+            self.submit_calls = 0
+            self.retained = True
+
+        async def submit(self, spec: JobSpec) -> RunHandle:
+            self.submit_calls += 1
+            raise EvidenceCleanupIncomplete(
+                EvidenceCleanupResult(
+                    complete=False,
+                    progressed=False,
+                    provider_blocked=provider_blocked,
+                )
+            )
+
+    warnings: list[str] = []
+    monkeypatch.setattr(
+        "ge_worker.service.logger.warning",
+        lambda message, *args: warnings.append(message % args),
+    )
+    runner = PermanentlyBlockedRunner()
+    service = make_service(session, runner, worker_settings)
+    job = await service.submit(
+        session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
+    )
+
+    for _ in range(job.max_attempts + 2):
+        if job.status is not RunStatus.PENDING:
+            break
+        job.available_at = datetime.now(UTC) - timedelta(seconds=1)
+        await session.flush()
+        await service.claim_and_launch(session)
+        await session.refresh(job)
+
+    assert job.status is RunStatus.FAILED
+    assert job.attempts == 0
+    assert job.terminalization_attempts == job.max_attempts
+    assert job.lease_token is None
+    assert job.started_at is None
+    assert runner.submit_calls == job.max_attempts
+    assert runner.submissions == []
+    assert runner.retained
+    expected_error = (
+        "prior evidence cleanup blocked by provider liveness"
+        if provider_blocked
+        else "prior evidence cleanup made no progress"
+    )
+    assert job.last_error == expected_error
+    assert any(
+        "prelaunch cleanup exhausted automatic retries" in warning
+        for warning in warnings
+    )
+    assert any("janitor or manual remediation" in warning for warning in warnings)
 
 
 async def test_missing_harbor_does_not_claim_and_recovers_after_install(

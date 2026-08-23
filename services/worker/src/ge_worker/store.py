@@ -437,6 +437,28 @@ async def defer_unstarted_launch(
     await session.flush()
 
 
+async def fail_unstarted_launch(
+    session: AsyncSession,
+    job: JobSubmission,
+    *,
+    error: str,
+) -> None:
+    """Fail cleanup-exhausted prelaunch work without charging an attempt."""
+
+    _require_lease(job)
+    if job.attempts <= 0:
+        raise RuntimeError("claimed launch has no attempt to restore")
+    job.attempts -= 1
+    job.status = RunStatus.FAILED
+    job.last_error = error
+    job.finished_at = datetime.now(UTC)
+    job.lease_token = None
+    job.lease_expires_at = None
+    if job.attempts == 0:
+        job.started_at = None
+    await session.flush()
+
+
 async def nack(
     session: AsyncSession,
     job: JobSubmission,
