@@ -825,25 +825,25 @@ class JobService:
         # that retaining it can never reopen Harbor launch spend.
         cleanup = self._discard_run_secrets(job)
         if not cleanup.complete:
+            if cleanup.progressed:
+                await store.heartbeat(
+                    session, job, lease_seconds=self._settings.lease_seconds
+                )
+                return PollOutcome(
+                    job_id=job.job_id,
+                    status=RunStatus.RUNNING,
+                    error="runtime cleanup incomplete; terminalization will resume",
+                )
             if cleanup.provider_blocked:
                 return await self._retry_terminalization(
                     session,
                     job,
                     "runtime cleanup blocked by provider liveness",
                 )
-            if not cleanup.progressed:
-                return await self._retry_terminalization(
-                    session,
-                    job,
-                    "runtime cleanup made no progress",
-                )
-            await store.heartbeat(
-                session, job, lease_seconds=self._settings.lease_seconds
-            )
-            return PollOutcome(
-                job_id=job.job_id,
-                status=RunStatus.RUNNING,
-                error="runtime cleanup incomplete; terminalization will resume",
+            return await self._retry_terminalization(
+                session,
+                job,
+                "runtime cleanup made no progress",
             )
 
         job.last_error = current.error
@@ -966,7 +966,11 @@ class JobService:
     async def _finalize_terminalization_failure(
         self, session: AsyncSession, job: JobSubmission
     ) -> PollOutcome:
-        """Honestly fail exhausted bookkeeping, with cleanup still retry-owned."""
+        """Fail exhausted bookkeeping and stop automatic cleanup retries.
+
+        Any retained evidence remains inert and requires a later janitor or
+        manual remediation; terminal acknowledgement prevents relaunch spend.
+        """
         error = job.last_error or "terminal result processing failed"
         if job.kind == GATE_KIND and job.cancel_requested_at is None:
             try:
@@ -996,7 +1000,8 @@ class JobService:
         cleanup = self._discard_run_secrets(job)
         if not cleanup.complete:
             logger.warning(
-                "terminal cleanup remained incomplete after bounded retries for %s",
+                "terminal cleanup exhausted automatic retries for %s; "
+                "retained state requires janitor or manual remediation",
                 job.job_id,
             )
         await store.ack(session, job, status=RunStatus.FAILED)

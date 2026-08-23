@@ -1233,3 +1233,59 @@ async def test_r12_provider_blocked_cleanup_can_resume_before_exhaustion(
     assert case.ack_calls == [(case.job.job_id, RunStatus.SUCCEEDED)]
     assert case.submit_calls == []
     assert case.job.attempts == attempts_before
+
+
+async def test_r12_mixed_root_progress_precedes_provider_blocked_attempt(
+    session,
+    users,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Any removal keeps a mixed-root pass attempt-free until progress stops."""
+
+    case = await _terminal_gc_case(session, tmp_path, monkeypatch, "absent")
+    runtime_trial = (
+        case.runner._harbor_output_dir(case.job.job_id)  # noqa: SLF001
+        / "task-recovery__Lp7bgke"
+    )
+    runtime_trial.rmdir()
+    blocked_quarantine = case.state_path / f"verifier-quarantine-{uuid4()}"
+    blocked_quarantine.mkdir()
+    blocked_marker = blocked_quarantine / "absence-unproven"
+    blocked_marker.write_bytes(b"retain\n")
+
+    _, progress_state = case.runner._prepare_harbor_plugin(  # noqa: SLF001
+        case.runner.job_dir(case.job.job_id)
+    )
+    for index in range(130):
+        (progress_state / f"reclaim-{index:03d}").write_bytes(b"x")
+    attempts_before = case.job.attempts
+    terminalization_before = case.job.terminalization_attempts
+
+    progress_polls = 0
+    while progress_state.exists():
+        outcome = await case.service.poll(session, case.job)
+        await session.refresh(case.job)
+        progress_polls += 1
+        assert outcome.status is RunStatus.RUNNING
+        assert case.job.terminalization_attempts == terminalization_before
+        assert blocked_marker.read_bytes() == b"retain\n"
+        assert case.ack_calls == []
+        assert progress_polls < 10
+
+    blocked = await case.service.poll(session, case.job)
+    await session.refresh(case.job)
+    assert blocked.status is RunStatus.RUNNING
+    assert blocked.error == "runtime cleanup blocked by provider liveness"
+    assert case.job.terminalization_attempts == terminalization_before + 1
+    assert blocked_marker.read_bytes() == b"retain\n"
+    assert case.ack_calls == []
+
+    runtime_trial.mkdir()
+    completed = await case.service.poll(session, case.job)
+    await session.refresh(case.job)
+    assert completed.status is RunStatus.SUCCEEDED
+    assert case.job.status is RunStatus.SUCCEEDED
+    assert case.ack_calls == [(case.job.job_id, RunStatus.SUCCEEDED)]
+    assert case.submit_calls == []
+    assert case.job.attempts == attempts_before
