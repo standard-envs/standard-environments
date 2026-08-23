@@ -52,7 +52,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -75,10 +75,12 @@ from ge_core.harbor.evidence import (
     EvidenceReason,
     inspect_completed_runs,
     reconcile_completed_runs,
+    strip_reserved_fields,
 )
 from ge_core.harbor.reward_details import InvalidRewardDetails, parse_reward_details
 from ge_core.harbor.reward_errors import (
     collect_reward_errors,
+    invalid_reward_errors,
     normalize_reward_error_kind,
 )
 from ge_core.models.market import CredentialSource
@@ -213,6 +215,21 @@ def _quarantine_reason(exc: BaseException) -> str:
     return "invalid-trial-structure"
 
 
+def _strip_job_payload(result: Mapping[str, Any]) -> dict[str, Any]:
+    """Strip each root field independently so one excessive branch is contained."""
+    payload: dict[str, Any] = {}
+    for key, value in result.items():
+        if key == "trial_results":
+            continue
+        try:
+            sanitized = strip_reserved_fields({key: value})
+        except (ValueError, RecursionError):
+            logger.warning("omitting structurally excessive job result field")
+            continue
+        payload.update(cast(dict[str, Any], sanitized))
+    return payload
+
+
 def read_trial_results(output_dir: Path | str | None) -> list[dict[str, Any]]:
     """Every `TrialResult` Harbor wrote under a job's output directory.
 
@@ -246,7 +263,7 @@ def _read_trial_results(
     for result_path in sorted(root.glob("*/result.json")):
         try:
             raw_payload = json.loads(result_path.read_text())
-        except (OSError, json.JSONDecodeError):
+        except (OSError, json.JSONDecodeError, RecursionError):
             logger.warning("skipping unreadable trial result at %s", result_path)
             unreadable += 1
             continue
@@ -254,11 +271,14 @@ def _read_trial_results(
             logger.warning("skipping non-object trial result at %s", result_path)
             unreadable += 1
             continue
-        payload = {
-            key: value
-            for key, value in raw_payload.items()
-            if not key.startswith("_ge_")
-        }
+        try:
+            payload = cast(dict[str, Any], strip_reserved_fields(raw_payload))
+        except (ValueError, RecursionError):
+            logger.warning(
+                "skipping structurally excessive trial result at %s", result_path
+            )
+            unreadable += 1
+            continue
         parsed.append((result_path, payload, _uuid(payload.get("id"))))
 
     trial_ids = tuple(trial_id for _, _, trial_id in parsed)
@@ -285,7 +305,11 @@ def _read_trial_results(
         reward_errors = None
         reward_details = None
         if evidence.sidecars_allowed:
-            reward_errors = collect_reward_errors(result_path.parent) or None
+            try:
+                reward_errors = collect_reward_errors(result_path.parent) or None
+            except RecursionError:
+                logger.warning("invalid reward errors at %s", result_path.parent)
+                reward_errors = invalid_reward_errors()
             collected_details = _collect_reward_details(result_path.parent)
             # An ordinary completed filesystem snapshot remains authoritative
             # even when no details file exists, so replay clears stale rows.
@@ -317,7 +341,7 @@ def _collect_reward_details(trial_dir: Path) -> dict[str, Any] | None:
         found = True
         try:
             document = json.loads(path.read_text())
-        except (OSError, json.JSONDecodeError):
+        except (OSError, json.JSONDecodeError, RecursionError):
             logger.warning("invalid reward details at %s", path)
             return {}
         if not isinstance(document, Mapping):
@@ -340,7 +364,7 @@ def _read_lock_digest(lock_path: Path) -> str | None:
     """`task.digest` from a trial's `lock.json`, if present and well-formed."""
     try:
         lock = json.loads(lock_path.read_text())
-    except (OSError, json.JSONDecodeError):
+    except (OSError, json.JSONDecodeError, RecursionError):
         return None
     digest = (lock.get("task") or {}).get("digest")
     return _digest(digest)
@@ -406,9 +430,7 @@ async def ingest_job_result(
     # The payload minus `trial_results`: those become rows, and duplicating a
     # 5,000-trial array in a jsonb column makes the row unreadable and the
     # table enormous for no query anyone runs.
-    payload = _scrubbed(
-        {k: v for k, v in result.items() if k != "trial_results"}, scrub
-    )
+    payload = _scrubbed(_strip_job_payload(result), scrub)
 
     values: dict[str, Any] = {
         "job_id": job_id,
@@ -530,9 +552,23 @@ async def ingest_trial_result(
     effective_source = _credential_source(credential_source)
     evidence = _evidence or _TrialEvidence()
     evidence_projection = _evidence_projection(evidence)
-    trial_result = {
-        key: value for key, value in trial_result.items() if not key.startswith("_ge_")
-    }
+    trial_result = cast(dict[str, Any], strip_reserved_fields(trial_result))
+    try:
+        reward_details = cast(
+            Mapping[str, Any] | None,
+            strip_reserved_fields(evidence.reward_details),
+        )
+    except (ValueError, RecursionError):
+        logger.warning("ignoring structurally excessive reward details")
+        reward_details = {} if evidence.reward_details is not None else None
+    try:
+        reward_errors = cast(
+            Mapping[str, Any] | None,
+            strip_reserved_fields(evidence.reward_errors),
+        )
+    except (ValueError, RecursionError):
+        logger.warning("replacing structurally excessive reward errors")
+        reward_errors = invalid_reward_errors()
     raw_trial_id = trial_result.get("id")
     trial_id = _uuid(raw_trial_id)
     if trial_id is None:
@@ -609,11 +645,7 @@ async def ingest_trial_result(
         )
 
     n_input, n_cache, n_output, cost = _token_cost_totals(scrubbed_trial)
-    harbor_payload = {
-        key: value
-        for key, value in scrubbed_trial.items()
-        if not key.startswith("_ge_")
-    }
+    harbor_payload = dict(scrubbed_trial)
     harbor_payload.update(evidence_projection)
 
     values: dict[str, Any] = {
@@ -689,14 +721,14 @@ async def ingest_trial_result(
             session,
             trial_id,
             trial_result,
-            reward_errors=evidence.reward_errors if sidecars_allowed else None,
+            reward_errors=reward_errors if sidecars_allowed else None,
             scrub=scrub,
         )
         await _ingest_criterion_results(
             session,
             trial_id,
             trial_result,
-            reward_details=evidence.reward_details if sidecars_allowed else None,
+            reward_details=reward_details if sidecars_allowed else None,
             has_sidecar=evidence.reward_details_present and sidecars_allowed,
             exception_type=exception_info.get("exception_type"),
             scrub=scrub,
