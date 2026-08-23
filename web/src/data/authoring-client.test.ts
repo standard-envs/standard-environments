@@ -65,6 +65,7 @@ function draftWorkspaceWire(overrides: Record<string, unknown> = {}) {
     instruction: "Exact draft instruction",
     task_toml: '[task]\nname = "acme/private-fork"\n',
     app_slugs: ["clock"],
+    base_image_id: "b6358f8c-d839-40f9-8139-55d00397e304",
     criteria: { aggregation: "weighted_mean", criteria: [] },
     estimated_usd: 1.25,
     active_job_id: null,
@@ -140,6 +141,7 @@ it("projects only an exact draft subject without fake task metadata", async () =
 
   expect(Object.keys(workspace).sort()).toEqual([
     "apps",
+    "baseImageId",
     "contributorId",
     "criteria",
     "digest",
@@ -158,6 +160,7 @@ it("projects only an exact draft subject without fake task metadata", async () =
   ]);
   expect(JSON.stringify(workspace)).not.toMatch(/root-secret|nested-secret|title/);
   expect(workspace.document).toEqual({ instruction: "Exact draft instruction" });
+  expect(workspace.baseImageId).toBe("b6358f8c-d839-40f9-8139-55d00397e304");
   expect(fetch).toHaveBeenCalledWith(
     `http://localhost:8000/drafts/${DRAFT_ID}/workspace`,
     {

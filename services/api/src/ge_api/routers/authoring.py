@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import tomllib
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from uuid import UUID
@@ -8,6 +9,8 @@ import sqlalchemy as sa
 from fastapi import APIRouter, Query, Response, status
 
 from ge_api.authoring_schemas import (
+    AppSelectionBaseImageRead,
+    AppSelectionBaseImagesRead,
     AppSelectionBuildRead,
     AppSelectionRead,
     AuthenticationErrorRead,
@@ -54,6 +57,7 @@ from ge_api.deps import (
 )
 from ge_api.schemas import JobEnvSelectors, TaskRead, ValidityGateRead
 from ge_api.services.app_selection import (
+    APP_SELECTION_BASE_MARKER,
     AppSelectionBase,
     AppSelectionItem,
     plan_app_selection,
@@ -82,6 +86,7 @@ from ge_api.services.authoring_criteria import (
     remove_draft_criterion,
     update_draft_criterion,
 )
+from ge_api.services.bundles import task_toml_app_slugs
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
@@ -102,6 +107,7 @@ from ge_core.models.catalog import (
     ComponentKind,
     ContractVerbStatus,
     ImageBuildStatus,
+    ImageOrigin,
     McpTransport,
     SecurityReviewState,
 )
@@ -256,6 +262,43 @@ async def read_task_workspace(
     )
 
 
+async def _workspace_base_image_id(session: DbSession, task_toml: str) -> UUID | None:
+    try:
+        document = tomllib.loads(task_toml)
+    except tomllib.TOMLDecodeError:
+        return None
+    environment = document.get("environment")
+    if not isinstance(environment, dict):
+        return None
+    reference = environment.get("docker_image")
+    if not isinstance(reference, str) or not reference:
+        return None
+
+    spec = await session.scalar(
+        sa.select(ImageBuildSpec).where(ImageBuildSpec.tag == reference)
+    )
+    if spec is not None and spec.base_digest is not None:
+        return await session.scalar(
+            sa.select(EnvironmentImage.image_id).where(
+                EnvironmentImage.reference == spec.base_reference,
+                EnvironmentImage.resolved_digest == spec.base_digest,
+                EnvironmentImage.image_origin == ImageOrigin.PLATFORM,
+                EnvironmentImage.contract_ok.is_(True),
+            )
+        )
+
+    matches = list(
+        await session.scalars(
+            sa.select(EnvironmentImage.image_id).where(
+                EnvironmentImage.reference == reference,
+                EnvironmentImage.image_origin == ImageOrigin.PLATFORM,
+                EnvironmentImage.contract_ok.is_(True),
+            )
+        )
+    )
+    return matches[0] if len(matches) == 1 else None
+
+
 @router.get(
     "/drafts/{draft_id}/workspace",
     response_model=DraftWorkspaceRead,
@@ -287,6 +330,7 @@ async def read_draft_workspace(
         instruction=workspace.instruction,
         task_toml=workspace.task_toml,
         app_slugs=list(workspace.app_slugs),
+        base_image_id=await _workspace_base_image_id(session, workspace.task_toml),
         criteria=TaskCriteriaRead.model_validate(workspace.criteria),
         estimated_usd=gate.estimated_usd,
         active_job_id=gate.active_job_id,
@@ -462,6 +506,10 @@ async def write_authoring_file(
     path: str,
     body: AuthoringFileWrite,
 ) -> AuthoringDraftRead:
+    if path == "task.toml" and APP_SELECTION_BASE_MARKER in body.content:
+        raise AuthoringValidationError(
+            "task.toml contains reserved app-selection metadata; deselect apps first"
+        )
     draft = await write_draft_file(
         session,
         storage,
@@ -474,11 +522,66 @@ async def write_authoring_file(
     return _draft_response(draft)
 
 
+@router.get(
+    "/app-catalog/base-images",
+    response_model=AppSelectionBaseImagesRead,
+    responses=_READ_ERRORS,
+    summary="List certified base images for the authoring app catalog",
+)
+async def list_app_selection_base_images(
+    principal: CurrentUser,
+    session: DbSession,
+    origin: Annotated[ImageOrigin | None, Query()] = None,
+) -> AppSelectionBaseImagesRead:
+    del (
+        principal
+    )  # The dependency authenticates; certified platform metadata is shared.
+    complete_contract = (
+        sa.select(sa.func.count(sa.distinct(EnvironmentImageContractCheck.verb)))
+        .where(
+            EnvironmentImageContractCheck.image_id == EnvironmentImage.image_id,
+            EnvironmentImageContractCheck.verb.in_(_REQUIRED_IMAGE_VERBS),
+            EnvironmentImageContractCheck.status == ContractVerbStatus.OK,
+            EnvironmentImageContractCheck.verb_path.is_not(None),
+        )
+        .correlate(EnvironmentImage)
+        .scalar_subquery()
+    )
+    conditions = [
+        EnvironmentImage.contract_ok.is_(True),
+        EnvironmentImage.resolved_digest.is_not(None),
+        complete_contract == len(_REQUIRED_IMAGE_VERBS),
+    ]
+    if origin is not None:
+        conditions.append(EnvironmentImage.image_origin == origin)
+    images = list(
+        await session.scalars(
+            sa.select(EnvironmentImage)
+            .where(*conditions)
+            .order_by(EnvironmentImage.reference, EnvironmentImage.image_id)
+        )
+    )
+    return AppSelectionBaseImagesRead(
+        items=[
+            AppSelectionBaseImageRead(
+                image_id=image.image_id,
+                reference=image.reference,
+                origin=image.image_origin,
+            )
+            for image in images
+        ]
+    )
+
+
 async def _certified_selection_base(
     session: DbSession, image_id: UUID
 ) -> tuple[EnvironmentImage, str, dict[str, str]]:
     image = await session.get(EnvironmentImage, image_id)
-    if image is None or image.contract_ok is not True:
+    if (
+        image is None
+        or image.image_origin is not ImageOrigin.PLATFORM
+        or image.contract_ok is not True
+    ):
         raise AuthoringValidationError("base image is not certified for app selection")
     resolved_digest = image.resolved_digest
     if resolved_digest is None:
@@ -577,6 +680,11 @@ async def _verified_selection_items(
                         if wire_state_dumps and app.is_stateful
                         else None
                     ),
+                    state_dump_path=(
+                        app.state_dump_path
+                        if wire_state_dumps and app.is_stateful
+                        else None
+                    ),
                 )
             )
         except ValueError as exc:
@@ -587,14 +695,17 @@ async def _verified_selection_items(
 async def _enqueue_image_build_once(
     session: DbSession, *, spec: ImageBuildSpec, submitted_by: str
 ) -> None:
-    jobs = list(
-        await session.scalars(
-            sa.select(JobSubmission).where(JobSubmission.kind == "image_build")
+    existing = await session.scalar(
+        sa.select(sa.literal(True)).where(
+            sa.exists().where(
+                JobSubmission.kind == "image_build",
+                JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
+                JobSubmission.harbor_job_config["spec_digest"].as_string()
+                == spec.spec_digest,
+            )
         )
     )
-    if any(
-        job.harbor_job_config.get("spec_digest") == spec.spec_digest for job in jobs
-    ):
+    if existing:
         return
     session.add(
         JobSubmission(
@@ -646,7 +757,16 @@ async def replace_draft_app_selection(
 
     if not items:
         try:
-            restored = restore_app_selection_base(current_file.content.encode("utf-8"))
+            current_bytes = current_file.content.encode("utf-8")
+            has_inverse = any(
+                line.startswith(APP_SELECTION_BASE_MARKER)
+                for line in current_file.content.splitlines()
+            )
+            if not has_inverse and task_toml_app_slugs(current_file.content):
+                raise ValueError(
+                    "cannot deselect apps because inverse metadata is missing"
+                )
+            restored = restore_app_selection_base(current_bytes)
             content = restored.decode("utf-8")
         except (UnicodeDecodeError, ValueError) as exc:
             raise AuthoringValidationError(str(exc)) from exc

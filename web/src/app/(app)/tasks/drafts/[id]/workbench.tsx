@@ -9,13 +9,17 @@ import { buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import {
   AuthoringRequestError,
+  loadAppSelectionCatalog,
   loadDraftAuthoringWorkspace,
+  replaceDraftAppSelection,
   writeDraftInstruction,
 } from "@/data/authoring-client";
 import { queryKeys } from "@/data/hooks";
 import { useIdentity } from "@/lib/identity";
 import { ModuleHost } from "@/modules/host";
 import type { LayoutConfig } from "@/modules/types";
+
+import { AppSelector } from "./app-selector";
 
 const draftInstructionLayout: LayoutConfig = {
   id: "draft.instruction",
@@ -38,12 +42,43 @@ export function DraftWorkbench({ draftId }: { draftId: string }) {
   const { identity, capabilities } = useIdentity();
   const queryClient = useQueryClient();
   const writeController = useRef<AbortController | undefined>(undefined);
+  const selectionController = useRef<AbortController | undefined>(undefined);
   const queryKey = queryKeys.draftAuthoring(draftId, identity.userId);
   const workspace = useQuery({
     queryKey,
     queryFn: ({ signal }) =>
       loadDraftAuthoringWorkspace(draftId, identity.userId, signal),
     retry: false,
+  });
+  const catalog = useQuery({
+    queryKey: queryKeys.appSelectionCatalog(identity.userId),
+    queryFn: ({ signal }) => loadAppSelectionCatalog(identity.userId, signal),
+    retry: false,
+  });
+  const selectApps = useMutation({
+    mutationFn: async ({
+      baseImageId,
+      appIds,
+      wireStateDumps,
+    }: {
+      baseImageId: string;
+      appIds: readonly string[];
+      wireStateDumps: boolean;
+    }) => {
+      if (!workspace.data) throw new Error("Draft workspace is not loaded");
+      selectionController.current?.abort();
+      const controller = new AbortController();
+      selectionController.current = controller;
+      return replaceDraftAppSelection(
+        workspace.data,
+        baseImageId,
+        appIds,
+        wireStateDumps,
+        identity.userId,
+        controller.signal,
+      );
+    },
+    onSuccess: (updated) => queryClient.setQueryData(queryKey, updated),
   });
   const writeInstruction = useMutation({
     mutationFn: async (instruction: string) => {
@@ -59,7 +94,13 @@ export function DraftWorkbench({ draftId }: { draftId: string }) {
     },
     onSuccess: (updated) => queryClient.setQueryData(queryKey, updated),
   });
-  useEffect(() => () => writeController.current?.abort(), []);
+  useEffect(
+    () => () => {
+      writeController.current?.abort();
+      selectionController.current?.abort();
+    },
+    [],
+  );
 
   if (workspace.error) {
     const detail =
@@ -129,6 +170,35 @@ export function DraftWorkbench({ draftId }: { draftId: string }) {
           }}
           capabilities={capabilities}
         />
+        {catalog.data ? (
+          <AppSelector
+            key={`${draft.revisionId}:${draft.baseImageId ?? ""}:${draft.apps.map((app) => app.id).join(",")}`}
+            catalog={catalog.data}
+            selectedSlugs={draft.apps.map((app) => app.id)}
+            initialBaseImageId={draft.baseImageId}
+            pending={selectApps.isPending}
+            onApply={async (baseImageId, appIds, wireStateDumps) => {
+              await selectApps.mutateAsync({ baseImageId, appIds, wireStateDumps });
+            }}
+          />
+        ) : catalog.isPending ? (
+          <p className="border-t border-border p-3 font-mono text-[11px] text-faint">
+            Loading app catalog…
+          </p>
+        ) : (
+          <p role="alert" className="border-t border-border p-3 text-xs text-err">
+            App catalog unavailable: {catalog.error?.message ?? "unknown error"}
+          </p>
+        )}
+        {selectApps.error ? (
+          <p role="alert" className="m-3 rounded border border-err p-2 text-xs text-err">
+            {selectApps.error instanceof AuthoringRequestError &&
+            selectApps.error.status === 409 &&
+            selectApps.error.currentRevisionId
+              ? `Revision ${selectApps.error.currentRevisionId} is current. Reload before applying the selection.`
+              : `App selection failed: ${selectApps.error.message}`}
+          </p>
+        ) : null}
       </main>
       <footer className="flex h-[33px] items-center gap-3 border-t border-border bg-panel px-3 font-mono text-[11px] text-faint">
         <span>{draft.apps.length} apps</span>

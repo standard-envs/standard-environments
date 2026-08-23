@@ -25,6 +25,7 @@ from ge_api.schemas import (
     TaskRead,
     ValidityGateRead,
 )
+from ge_core.models.catalog import ImageOrigin
 from ge_core.models.review import ReviewState
 from ge_core.models.task import GateError, GateOutcome
 from ge_core.ports.runner import RunStatus
@@ -105,6 +106,16 @@ class DraftAppSelectionRequest(BaseModel):
     base_image_id: UUID
     app_ids: list[UUID]
     wire_state_dumps: bool = True
+
+
+class AppSelectionBaseImageRead(BaseModel):
+    image_id: UUID
+    reference: str
+    origin: ImageOrigin
+
+
+class AppSelectionBaseImagesRead(BaseModel):
+    items: list[AppSelectionBaseImageRead]
 
 
 class AppSelectionRead(BaseModel):
@@ -304,6 +315,7 @@ class DraftWorkspaceRead(BaseModel):
     instruction: str
     task_toml: str
     app_slugs: list[str]
+    base_image_id: UUID | None
     criteria: TaskCriteriaRead
     estimated_usd: float = Field(ge=0)
     active_job_id: UUID | None = None

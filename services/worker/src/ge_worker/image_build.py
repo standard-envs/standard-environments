@@ -27,6 +27,7 @@ from ge_core.ports.runner import RunStatus
 from ge_worker import store
 
 IMAGE_BUILD_KIND = "image_build"
+WORKER_CATALOG_ROOT = Path(__file__).resolve().parents[4] / "catalog" / "mcp"
 
 
 class ImageBuildJobError(RuntimeError):
@@ -89,10 +90,9 @@ async def _resolve_spec(session: AsyncSession, row: ImageBuildSpec) -> BuildSpec
                 "current catalog component"
             )
 
-        component_path = Path(selection.source_path)
         component = resolve_catalog_component(
             selection.name,
-            catalog_root=component_path.parent,
+            catalog_root=WORKER_CATALOG_ROOT,
             version=selection.version,
         )
         if component.source.content_digest != selection.content_digest:
@@ -113,6 +113,22 @@ async def _resolve_spec(session: AsyncSession, row: ImageBuildSpec) -> BuildSpec
             "persisted image_build spec does not match its content address"
         )
     return spec
+
+
+async def fail_exhausted_image_build(
+    session: AsyncSession, job: JobSubmission, *, error: str
+) -> None:
+    """Keep a terminally expired queue row and its build spec in one state."""
+    if job.kind != IMAGE_BUILD_KIND or job.attempts < job.max_attempts:
+        return
+    try:
+        row = await _load_spec_row(session, job)
+    except ImageBuildJobError:
+        return
+    if row.status is ImageBuildStatus.PENDING:
+        row.status = ImageBuildStatus.FAILED
+        row.build_error = error
+        await session.flush()
 
 
 async def process_image_build(session: AsyncSession, job: JobSubmission) -> None:
@@ -136,6 +152,9 @@ async def process_image_build(session: AsyncSession, job: JobSubmission) -> None
             await store.ack(session, job, status=RunStatus.FAILED)
             return
 
+        # Docker and certification can take minutes. The independent reservation
+        # heartbeat owns the lease while no database transaction is held here.
+        await session.commit()
         result = await image_compose.compose_build_spec(spec)
         if result.spec.digest != row.spec_digest:
             raise ImageBuildJobError(

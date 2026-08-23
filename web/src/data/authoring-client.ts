@@ -157,6 +157,7 @@ export const draftWorkspaceWireSchema = z.object({
   instruction: z.string(),
   task_toml: z.string(),
   app_slugs: z.array(z.string().min(1)),
+  base_image_id: uuid.nullable(),
   criteria: taskCriteriaWireSchema,
   estimated_usd: z.number().nonnegative(),
   active_job_id: uuid.nullable(),
@@ -184,6 +185,91 @@ export function assertDraftWorkspaceCoherence(
   }
 }
 
+const appSelectionBaseImagesWireSchema = z.object({
+  items: z.array(
+    z.object({
+      image_id: uuid,
+      reference: z.string().min(1),
+      origin: z.enum(["imported", "platform", "composed"]),
+    }),
+  ),
+});
+
+const catalogAppsWireSchema = z.object({
+  items: z.array(
+    z.object({
+      app_id: uuid,
+      slug: z.string().min(1),
+      name: z.string().min(1),
+      description: z.string().nullable(),
+      version: z.string().min(1),
+      domains: z.array(z.string().min(1)),
+      tools: z.array(
+        z.object({
+          name: z.string().min(1),
+          description: z.string().nullable(),
+          is_destructive: z.boolean(),
+        }),
+      ),
+      credentials: z.array(
+        z.object({
+          env_var: z.string().min(1),
+          description: z.string().nullable(),
+          required: z.boolean(),
+          third_party_api: z.boolean(),
+        }),
+      ),
+      is_stateful: z.boolean(),
+    }),
+  ),
+  total: z.number().int().nonnegative(),
+  limit: z.number().int().positive(),
+  offset: z.number().int().nonnegative(),
+});
+
+const draftAppSelectionWireSchema = z.object({
+  draft: draftWireSchema,
+  selection: z.object({ app_slugs: z.array(z.string().min(1)) }),
+  build: z.object({
+    status: z.enum(["ready", "pending", "failed"]),
+    spec_digest: digest.nullable(),
+    image: z.string().min(1),
+    error: z.string().nullable(),
+  }),
+});
+
+export interface AppSelectionBaseImage {
+  readonly imageId: string;
+  readonly reference: string;
+  readonly origin: "imported" | "platform" | "composed";
+}
+
+export interface AppSelectionCatalogApp {
+  readonly appId: string;
+  readonly slug: string;
+  readonly name: string;
+  readonly description: string | null;
+  readonly version: string;
+  readonly domains: readonly string[];
+  readonly tools: readonly {
+    readonly name: string;
+    readonly description: string | null;
+    readonly isDestructive: boolean;
+  }[];
+  readonly credentials: readonly {
+    readonly envVar: string;
+    readonly description: string | null;
+    readonly required: boolean;
+    readonly thirdPartyApi: boolean;
+  }[];
+  readonly isStateful: boolean;
+}
+
+export interface AppSelectionCatalog {
+  readonly baseImages: readonly AppSelectionBaseImage[];
+  readonly apps: readonly AppSelectionCatalogApp[];
+}
+
 export interface AuthoringWorkspace {
   readonly draftId: string;
   readonly revisionId: string;
@@ -206,6 +292,7 @@ export interface DraftAuthoringWorkspace {
   readonly forkedFromDigest: string | null;
   readonly document: AuthoringDocument;
   readonly apps: readonly AppRef[];
+  readonly baseImageId: string | null;
   readonly criteria: CriteriaSet;
   readonly gate: readonly GateCheck[];
 }
@@ -234,9 +321,106 @@ export async function loadDraftAuthoringWorkspace(
     forkedFromDigest: wire.forked_from_digest,
     document: { instruction: wire.instruction },
     apps: wire.app_slugs.map((slug) => ({ id: slug, name: slug })),
+    baseImageId: wire.base_image_id,
     criteria: mapCriteria({ ...wire.criteria, revision_id: wire.revision_id }),
     gate: gateChecks(wire.validity_gate),
   };
+}
+
+export async function loadAppSelectionCatalog(
+  principalId: string,
+  signal: AbortSignal,
+): Promise<AppSelectionCatalog> {
+  const appsPromise = (async () => {
+    const apps: z.infer<typeof catalogAppsWireSchema>["items"] = [];
+    let offset = 0;
+    let total = 1;
+    while (offset < total) {
+      const query = new URLSearchParams({ limit: "200", offset: String(offset) });
+      const page = catalogAppsWireSchema.parse(
+        await authoringJson(`/catalog/apps?${query}`, principalId, { signal }),
+      );
+      apps.push(...page.items);
+      total = page.total;
+      if (page.items.length === 0 && offset < total) {
+        throw new Error("App catalog pagination made no progress");
+      }
+      offset += page.items.length;
+    }
+    return apps;
+  })();
+  const [bases, catalogApps] = await Promise.all([
+    authoringJson("/app-catalog/base-images?origin=platform", principalId, {
+      signal,
+    }).then((payload) => appSelectionBaseImagesWireSchema.parse(payload)),
+    appsPromise,
+  ]);
+  return {
+    baseImages: bases.items.map((image) => ({
+      imageId: image.image_id,
+      reference: image.reference,
+      origin: image.origin,
+    })),
+    apps: catalogApps.map((app) => ({
+      appId: app.app_id,
+      slug: app.slug,
+      name: app.name,
+      description: app.description,
+      version: app.version,
+      domains: app.domains,
+      tools: app.tools.map((tool) => ({
+        name: tool.name,
+        description: tool.description,
+        isDestructive: tool.is_destructive,
+      })),
+      credentials: app.credentials.map((credential) => ({
+        envVar: credential.env_var,
+        description: credential.description,
+        required: credential.required,
+        thirdPartyApi: credential.third_party_api,
+      })),
+      isStateful: app.is_stateful,
+    })),
+  };
+}
+
+export async function replaceDraftAppSelection(
+  workspace: DraftAuthoringWorkspace,
+  baseImageId: string,
+  appIds: readonly string[],
+  wireStateDumps: boolean,
+  principalId: string,
+  signal: AbortSignal,
+): Promise<DraftAuthoringWorkspace> {
+  const result = draftAppSelectionWireSchema.parse(
+    await authoringJson(`/drafts/${workspace.draftId}/apps`, principalId, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        expected_revision_id: workspace.revisionId,
+        base_image_id: baseImageId,
+        app_ids: appIds,
+        wire_state_dumps: wireStateDumps,
+      }),
+      signal,
+    }),
+  );
+  if (result.draft.draft_id !== workspace.draftId) {
+    throw new Error("App selection returned a different draft");
+  }
+  const updated = await loadDraftAuthoringWorkspace(
+    workspace.draftId,
+    principalId,
+    signal,
+  );
+  if (
+    updated.revisionId !== result.draft.current.revision_id ||
+    updated.apps.map((app) => app.id).join("\0") !==
+      result.selection.app_slugs.join("\0")
+  ) {
+    throw new Error("App selection did not return one coherent revision");
+  }
+  return updated;
 }
 
 export async function writeDraftInstruction(

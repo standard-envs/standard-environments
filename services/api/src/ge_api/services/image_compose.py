@@ -680,6 +680,7 @@ async def record_composition(
     row = await session.scalar(
         sa.select(ImageBuildSpec).where(ImageBuildSpec.spec_digest == spec.digest)
     )
+    created = row is None
     if row is None:
         row = ImageBuildSpec(
             spec_digest=spec.digest,
@@ -717,15 +718,18 @@ async def record_composition(
         row.built_image_id = image_id
         row.built_at = result.composed_at
 
-    row.build_error = result.error
     # Ordered so the invariant is unmissable: a spec is `built` only when an
-    # image row exists behind it *and* that image passed certification.
+    # image row exists behind it *and* that image passed certification. A bare
+    # spec records demand; it must not erase a terminal cache result.
     if result.report is not None and result.report.contract_ok:
         row.status = ImageBuildStatus.BUILT
+        row.build_error = None
     elif result.report is not None or result.error is not None:
         row.status = ImageBuildStatus.FAILED
-    else:
+        row.build_error = result.error
+    elif created:
         row.status = ImageBuildStatus.PENDING
+        row.build_error = None
     await session.flush()
     return row.spec_id
 

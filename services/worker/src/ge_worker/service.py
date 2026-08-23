@@ -77,7 +77,11 @@ from ge_core.ports.secrets import SecretNotFound
 from ge_core.scrubber import Scrubber
 from ge_core.scrubber import scrub as shape_scrub
 from ge_worker import store
-from ge_worker.image_build import IMAGE_BUILD_KIND, process_image_build
+from ge_worker.image_build import (
+    IMAGE_BUILD_KIND,
+    fail_exhausted_image_build,
+    process_image_build,
+)
 from ge_worker.ingest import IngestSummary, ingest_job_result
 from ge_worker.settings import WorkerSettings
 from ge_worker.trial_watcher import TrialWatcher
@@ -1476,10 +1480,16 @@ class JobService:
                     touched += 1
                     continue
                 if job.attempts >= job.max_attempts:
+                    error = job.last_error or (
+                        f"image build lease expired after {job.attempts} attempt(s)"
+                        if job.kind == IMAGE_BUILD_KIND
+                        else "launch failed"
+                    )
+                    await fail_exhausted_image_build(session, job, error=error)
                     await self._finish_exhausted_launch_cleanup(
                         session,
                         job,
-                        error=job.last_error or "launch failed",
+                        error=error,
                         cleanup=await self._discard_run_secrets(job),
                     )
                     touched += 1

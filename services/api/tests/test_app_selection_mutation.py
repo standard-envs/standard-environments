@@ -7,6 +7,7 @@ selection fails closed until a separate app-credential domain exists.
 
 from __future__ import annotations
 
+import base64
 import importlib
 import importlib.util
 import tomllib
@@ -23,20 +24,25 @@ from ge_api.db.tables import (
     EnvironmentImage,
     EnvironmentImageContractCheck,
     ImageBuildSpec,
+    ImageBuildSpecMcp,
     JobSubmission,
     RegistryComponent,
     Task,
 )
 from ge_api.main import create_app
+from ge_api.services.bundles import ingest_bundle, task_toml_app_slugs
 from ge_api.services.image_spec import directory_digest
 from ge_api.testing import as_user
+from ge_core.harbor.scaffold import build_task_scaffold, write_task_scaffold
 from ge_core.models.catalog import (
     ComponentKind,
     ContractVerbStatus,
+    ImageBuildStatus,
     ImageOrigin,
     McpTransport,
     SecurityReviewState,
 )
+from ge_core.ports.identity import Principal, Role
 
 SHA_A = "sha256:" + "a" * 64
 SHA_B = "sha256:" + "b" * 64
@@ -106,14 +112,21 @@ async def _approved_app(
     return app
 
 
-async def _certified_base(session) -> EnvironmentImage:
+async def _certified_base(
+    session,
+    *,
+    origin: ImageOrigin = ImageOrigin.PLATFORM,
+    reference: str = "ge-minimal:0.1.0",
+    resolved_digest: str = SHA_A,
+) -> EnvironmentImage:
     checked_at = datetime.now(UTC)
+    repository, _, tag = reference.partition(":")
     image = EnvironmentImage(
-        reference="ge-minimal:0.1.0",
-        repository="ge-minimal",
-        tag="0.1.0",
-        resolved_digest=SHA_A,
-        image_origin=ImageOrigin.PLATFORM,
+        reference=reference,
+        repository=repository,
+        tag=tag or "latest",
+        resolved_digest=resolved_digest,
+        image_origin=origin,
         contract_version="1",
         contract_checked_at=checked_at,
         contract_ok=True,
@@ -169,6 +182,100 @@ def test_app_selection_route_is_explicit_in_openapi() -> None:
     operation = document["paths"]["/drafts/{draft_id}/apps"]["put"]
     assert operation["responses"]["202"]["content"]["application/json"]["schema"]
     assert set(operation["responses"]) >= {"202", "401", "404", "409", "422", "503"}
+
+
+async def test_public_task_toml_write_rejects_reserved_selection_metadata(
+    client, session, users
+) -> None:
+    draft = await _draft(client, users, name="reserved-marker")
+    content, _ = await _read(client, users, draft["draft_id"], "task.toml")
+
+    response = await client.put(
+        f"/drafts/{draft['draft_id']}/files/task.toml",
+        headers=as_user(users["contributor"]),
+        json={
+            "expected_revision_id": draft["current"]["revision_id"],
+            "content": content + "\n# ge-app-selection-base-v1:YQ==\n",
+        },
+    )
+
+    assert response.status_code == 422, response.text
+    assert "reserved app-selection metadata" in response.json()["detail"]
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(DraftRevision)
+            .where(DraftRevision.draft_id == draft["draft_id"])
+        )
+        == 1
+    )
+
+
+def test_selection_marker_cannot_substitute_a_different_task_identity() -> None:
+    module = importlib.import_module("ge_api.services.app_selection")
+    substituted = b"""schema_version = "1.4"\n[task]\nname = "attacker/substituted"\n"""
+    current = (
+        b"""schema_version = "1.4"\n[task]\nname = "acme/real"\n"""
+        + b"# ge-app-selection-base-v1:"
+        + base64.b64encode(substituted)
+        + b"\n"
+    )
+
+    with pytest.raises(ValueError, match="changed task identity"):
+        module.restore_app_selection_base(current)
+
+
+async def test_deselect_fails_closed_when_inverse_marker_was_removed(
+    client, session, users
+) -> None:
+    app = await _approved_app(session, slug="clock")
+    base = await _certified_base(session)
+    draft = await _draft(client, users, name="missing-inverse-marker")
+    selected = await client.put(
+        f"/drafts/{draft['draft_id']}/apps",
+        headers=as_user(users["contributor"]),
+        json={
+            "expected_revision_id": draft["current"]["revision_id"],
+            "base_image_id": str(base.image_id),
+            "app_ids": [str(app.app_id)],
+        },
+    )
+    assert selected.status_code == 202, selected.text
+    selected_revision = selected.json()["draft"]["current"]["revision_id"]
+    generated, _ = await _read(client, users, draft["draft_id"], "task.toml")
+    without_marker = "\n".join(
+        line
+        for line in generated.splitlines()
+        if not line.startswith("# ge-app-selection-base-v1:")
+    )
+    edited = await client.put(
+        f"/drafts/{draft['draft_id']}/files/task.toml",
+        headers=as_user(users["contributor"]),
+        json={
+            "expected_revision_id": selected_revision,
+            "content": without_marker + "\n",
+        },
+    )
+    assert edited.status_code == 200, edited.text
+
+    deselected = await client.put(
+        f"/drafts/{draft['draft_id']}/apps",
+        headers=as_user(users["contributor"]),
+        json={
+            "expected_revision_id": edited.json()["current"]["revision_id"],
+            "base_image_id": str(base.image_id),
+            "app_ids": [],
+        },
+    )
+
+    assert deselected.status_code == 422, deselected.text
+    assert "inverse metadata is missing" in deselected.json()["detail"]
+    workspace = await client.get(
+        f"/drafts/{draft['draft_id']}/workspace",
+        headers=as_user(users["contributor"]),
+    )
+    assert workspace.status_code == 200, workspace.text
+    assert workspace.json()["app_slugs"] == ["clock"]
 
 
 async def test_new_draft_is_selector_ready_without_a_task_local_dockerfile(
@@ -234,6 +341,19 @@ async def test_selection_appends_once_and_deselect_restores_base_bytes(
         )
         == 2
     )
+    spec = await session.scalar(
+        sa.select(ImageBuildSpec).where(
+            ImageBuildSpec.spec_digest == body["build"]["spec_digest"]
+        )
+    )
+    assert spec is not None
+    binding = await session.scalar(
+        sa.select(ImageBuildSpecMcp).where(ImageBuildSpecMcp.spec_id == spec.spec_id)
+    )
+    assert binding is not None
+    assert binding.name == "clock"
+    assert binding.content_digest == directory_digest(CATALOG_ROOT / "clock")
+    assert binding.position == 0
     assert (
         await session.scalar(
             sa.select(sa.func.count())
@@ -261,6 +381,34 @@ async def test_selection_appends_once_and_deselect_restores_base_bytes(
         await session.scalar(sa.select(sa.func.count()).select_from(ImageBuildSpec))
         == 1
     )
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(JobSubmission.kind == "image_build")
+        )
+        == 1
+    )
+
+    spec.status = ImageBuildStatus.BUILT
+    spec.built_image_id = base.image_id
+    await session.flush()
+    cached_draft = await _draft(client, users, name="built-cache-hit")
+    cached = await client.put(
+        f"/drafts/{cached_draft['draft_id']}/apps",
+        headers=as_user(users["contributor"]),
+        json={
+            "expected_revision_id": cached_draft["current"]["revision_id"],
+            "base_image_id": str(base.image_id),
+            "app_ids": [str(app.app_id)],
+            "wire_state_dumps": True,
+        },
+    )
+    assert cached.status_code == 202, cached.text
+    assert cached.json()["build"]["status"] == "ready"
+    await session.refresh(spec)
+    assert spec.status is ImageBuildStatus.BUILT
+    assert spec.built_image_id == base.image_id
     assert (
         await session.scalar(
             sa.select(sa.func.count())
@@ -324,6 +472,68 @@ async def test_selection_appends_once_and_deselect_restores_base_bytes(
     assert await session.scalar(sa.select(sa.func.count()).select_from(Task)) == 0
 
 
+async def test_certified_base_image_choices_are_filtered_by_origin(
+    client, session, users
+) -> None:
+    certified = await _certified_base(session)
+    imported = await _certified_base(
+        session,
+        origin=ImageOrigin.IMPORTED,
+        reference="corpus-base:1.0.0",
+        resolved_digest=SHA_B,
+    )
+    uncertified = EnvironmentImage(
+        reference="ge-uncertified:0.1.0",
+        repository="ge-uncertified",
+        tag="0.1.0",
+        resolved_digest=SHA_B,
+        image_origin=ImageOrigin.PLATFORM,
+    )
+    session.add(uncertified)
+    await session.flush()
+
+    response = await client.get(
+        "/app-catalog/base-images?origin=platform",
+        headers=as_user(users["contributor"]),
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "items": [
+            {
+                "image_id": str(certified.image_id),
+                "reference": "ge-minimal:0.1.0",
+                "origin": "platform",
+            }
+        ]
+    }
+    assert str(imported.image_id) not in response.text
+    assert str(uncertified.image_id) not in response.text
+
+    imported_choices = await client.get(
+        "/app-catalog/base-images?origin=imported",
+        headers=as_user(users["contributor"]),
+    )
+    assert imported_choices.status_code == 200, imported_choices.text
+    assert [row["image_id"] for row in imported_choices.json()["items"]] == [
+        str(imported.image_id)
+    ]
+
+    app = await _approved_app(session, slug="clock")
+    draft = await _draft(client, users, name="imported-base-refused")
+    refused = await client.put(
+        f"/drafts/{draft['draft_id']}/apps",
+        headers=as_user(users["contributor"]),
+        json={
+            "expected_revision_id": draft["current"]["revision_id"],
+            "base_image_id": str(imported.image_id),
+            "app_ids": [str(app.app_id)],
+        },
+    )
+    assert refused.status_code == 422, refused.text
+    assert "not certified for app selection" in refused.json()["detail"]
+
+
 async def test_generation_is_contract_derived_and_state_dumps_are_ordered(
     client, session, users
 ) -> None:
@@ -374,6 +584,39 @@ async def test_generation_is_contract_derived_and_state_dumps_are_ordered(
     )
     assert workspace.status_code == 200, workspace.text
     assert workspace.json()["app_slugs"] == ["clock", "notes"]
+    assert workspace.json()["base_image_id"] == str(base.image_id)
+
+
+async def test_stateful_app_dump_must_reference_its_declared_artifact_path(
+    client, session, users
+) -> None:
+    app = await _approved_app(session, slug="notes", stateful=True)
+    app.state_dump_path = "/.ge_state/notes/reviewed-state.json"
+    await session.flush()
+    base = await _certified_base(session)
+    draft = await _draft(client, users, name="invalid-state-dump")
+
+    response = await client.put(
+        f"/drafts/{draft['draft_id']}/apps",
+        headers=as_user(users["contributor"]),
+        json={
+            "expected_revision_id": draft["current"]["revision_id"],
+            "base_image_id": str(base.image_id),
+            "app_ids": [str(app.app_id)],
+            "wire_state_dumps": True,
+        },
+    )
+
+    assert response.status_code == 422, response.text
+    assert "state dump path" in response.json()["detail"]
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(DraftRevision)
+            .where(DraftRevision.draft_id == draft["draft_id"])
+        )
+        == 1
+    )
 
 
 async def test_required_secret_app_selection_fails_closed_with_typed_refusal(
@@ -550,3 +793,170 @@ mcp_servers = []
             ),
             (clock,),
         )
+
+
+@pytest.mark.parametrize(
+    "task_toml, message",
+    [
+        (
+            b"""schema_version = "1.4"
+artifacts = ["/tmp/x"]
+[verifier]
+collect = []
+[environment]
+mcp_servers = []
+[environment.healthcheck]
+command = "/bin/true"
+""",
+            "existing healthcheck",
+        ),
+        (
+            b"""schema_version = "1.4"
+artifacts = ["/tmp/x"]
+[verifier]
+collect = []
+[environment]
+[[environment.mcp_servers]]
+name = "legacy"
+transport = "stdio"
+command = "/bin/legacy"
+""",
+            "existing MCP server declarations",
+        ),
+        (
+            b"""schema_version = "1.4"
+artifacts = [
+  "/tmp/x",
+]
+[verifier]
+collect = []
+[environment]
+mcp_servers = []
+""",
+            "artifacts must use one assignment line",
+        ),
+        (
+            b'''schema_version = "1.4"
+description = """
+Example task.toml:
+[environment]
+docker_image = "example:latest"
+mcp_servers = []
+"""
+artifacts = ["/tmp/x"]
+[verifier]
+collect = []
+[environment]
+mcp_servers = []
+''',
+            "multiline strings",
+        ),
+    ],
+)
+def test_non_selector_ready_toml_fails_closed(task_toml: bytes, message: str) -> None:
+    module = importlib.import_module("ge_api.services.app_selection")
+    base = module.AppSelectionBase(
+        reference="ge-minimal:0.1.0",
+        digest=SHA_A,
+        stage="/usr/local/bin/ge-stage",
+        mcp="/usr/local/bin/ge-mcp",
+        collect="/usr/local/bin/ge-collect",
+    )
+    clock = module.AppSelectionItem.from_catalog(
+        slug="clock",
+        version="0.1.0",
+        component_root=CATALOG_ROOT / "clock",
+        component_digest=directory_digest(CATALOG_ROOT / "clock"),
+    )
+
+    with pytest.raises(ValueError, match=message):
+        module.plan_app_selection(task_toml, base, (clock,))
+
+
+def test_state_dump_path_must_be_inside_the_component_collected_roots() -> None:
+    module = importlib.import_module("ge_api.services.app_selection")
+
+    with pytest.raises(ValueError, match="outside its collected roots"):
+        module.AppSelectionItem.from_catalog(
+            slug="notes",
+            version="0.1.0",
+            component_root=CATALOG_ROOT / "notes",
+            component_digest=directory_digest(CATALOG_ROOT / "notes"),
+            state_dump_command="notes dump > /tmp/notes.json",
+            state_dump_path="/tmp/notes.json",
+        )
+
+
+def test_selector_handles_comments_and_adds_a_missing_environment() -> None:
+    module = importlib.import_module("ge_api.services.app_selection")
+    base = module.AppSelectionBase(
+        reference="ge-minimal:0.1.0",
+        digest=SHA_A,
+        stage="/usr/local/bin/ge-stage",
+        mcp="/usr/local/bin/ge-mcp",
+        collect="/usr/local/bin/ge-collect",
+    )
+    clock = module.AppSelectionItem.from_catalog(
+        slug="clock",
+        version="0.1.0",
+        component_root=CATALOG_ROOT / "clock",
+        component_digest=directory_digest(CATALOG_ROOT / "clock"),
+    )
+    task_toml = b"""schema_version = "1.4"
+artifacts = ["/tmp/x"]
+[verifier]
+collect = [] # not configured yet
+"""
+
+    plan = module.plan_app_selection(task_toml, base, (clock,))
+    generated = tomllib.loads(plan.task_toml.decode("utf-8"))
+
+    assert generated["environment"]["docker_image"] == plan.build_spec.tag
+    assert [row["name"] for row in generated["environment"]["mcp_servers"]] == ["clock"]
+
+
+async def test_app_slugs_stays_derived_from_the_selected_bundle(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    module = importlib.import_module("ge_api.services.app_selection")
+    root = tmp_path / "derived-slugs"
+    write_task_scaffold(
+        build_task_scaffold(org="derived", name="selected-apps"),
+        root,
+    )
+    base = module.AppSelectionBase(
+        reference="ge-minimal:0.1.0",
+        digest=SHA_A,
+        stage="/usr/local/bin/ge-stage",
+        mcp="/usr/local/bin/ge-mcp",
+        collect="/usr/local/bin/ge-collect",
+    )
+    clock = module.AppSelectionItem.from_catalog(
+        slug="clock",
+        version="0.1.0",
+        component_root=CATALOG_ROOT / "clock",
+        component_digest=directory_digest(CATALOG_ROOT / "clock"),
+    )
+    notes = module.AppSelectionItem.from_catalog(
+        slug="notes",
+        version="0.1.0",
+        component_root=CATALOG_ROOT / "notes",
+        component_digest=directory_digest(CATALOG_ROOT / "notes"),
+    )
+    task_toml_path = root / "task.toml"
+    plan = module.plan_app_selection(task_toml_path.read_bytes(), base, (notes, clock))
+    task_toml_path.write_bytes(plan.task_toml)
+
+    result = await ingest_bundle(
+        session,
+        bundle_storage,
+        Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR),
+        root,
+    )
+
+    assert plan.app_slugs == ("clock", "notes")
+    assert task_toml_app_slugs(plan.task_toml.decode("utf-8")) == plan.app_slugs
+    assert result.task.app_slugs == list(plan.app_slugs)
+    assert await session.scalar(
+        sa.select(Task.app_slugs).where(Task.task_id == result.task.task_id)
+    ) == list(plan.app_slugs)

@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import sqlalchemy as sa
 
 from ge_api.db.tables import (
     CatalogApp,
     ImageBuildSpec,
+    ImageBuildSpecMcp,
     JobSubmission,
     RegistryComponent,
 )
@@ -198,10 +201,17 @@ async def test_worker_claims_persisted_reviewed_spec_and_records_ready_once(
     session, users, tmp_path, monkeypatch
 ) -> None:
     spec, row, job = await _pending_spec_and_job(session)
+    binding = await session.scalar(
+        sa.select(ImageBuildSpecMcp).where(ImageBuildSpecMcp.spec_id == row.spec_id)
+    )
+    assert binding is not None
+    binding.source_path = "/api-host/checkout/catalog/mcp/clock"
+    await session.flush()
     calls: list[BuildSpec] = []
 
     async def compose(persisted: BuildSpec) -> ComposeResult:
         calls.append(persisted)
+        assert session.in_transaction() is False
         assert persisted.digest == spec.digest
         assert persisted.mcps[0].local_dir == CATALOG_ROOT / "clock"
         assert persisted.mcps[0].source.content_digest == directory_digest(
@@ -331,3 +341,23 @@ async def test_worker_refuses_component_when_review_is_no_longer_approved(
     assert job.status is RunStatus.FAILED
     assert row.status is ImageBuildStatus.FAILED
     assert "no longer an approved current catalog component" in row.build_error
+
+
+async def test_exhausted_expired_build_fails_its_spec_instead_of_sticking_pending(
+    session, users, tmp_path
+) -> None:
+    _, row, job = await _pending_spec_and_job(session, max_attempts=1)
+    job.status = RunStatus.RUNNING
+    job.attempts = 1
+    job.lease_token = uuid4()
+    job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    await session.flush()
+    service, _ = _service(session, tmp_path, max_attempts=1)
+
+    await service.tick()
+
+    await session.refresh(job)
+    await session.refresh(row)
+    assert job.status is RunStatus.FAILED
+    assert row.status is ImageBuildStatus.FAILED
+    assert row.build_error == "image build lease expired after 1 attempt(s)"
