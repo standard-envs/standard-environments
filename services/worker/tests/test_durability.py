@@ -396,6 +396,81 @@ async def test_cancellation_cleanup_exhaustion_acks_cancelled_with_retained_stat
     assert any("janitor or manual remediation" in warning for warning in warnings)
 
 
+async def test_interleaved_cancellation_progress_resets_cleanup_bound(
+    session, users, worker_settings
+) -> None:
+    blocked = EvidenceCleanupResult(
+        complete=False, progressed=False, provider_blocked=True
+    )
+    progress = EvidenceCleanupResult(complete=False, progressed=True)
+    complete = EvidenceCleanupResult(complete=True, progressed=True)
+    sequence = [blocked, progress, blocked, progress, blocked, progress, complete]
+    runner, service, job = await _cleanup_cancellation_case(
+        session, worker_settings, sequence
+    )
+
+    observed_attempts: list[int] = []
+    outcomes = []
+    for _ in sequence:
+        outcomes.append(await service.poll(session, job))
+        await session.refresh(job)
+        observed_attempts.append(job.terminalization_attempts)
+        if job.status is not RunStatus.RUNNING:
+            break
+
+    assert observed_attempts == [1, 0, 1, 0, 1, 0, 0]
+    assert outcomes[-1].status is RunStatus.CANCELLED
+    assert job.status is RunStatus.CANCELLED
+    assert runner.cleanup_calls == len(sequence)
+    assert not runner.retained
+    assert runner.submissions == []
+
+
+async def test_interleaved_terminal_progress_resets_cleanup_bound(
+    session, users, worker_settings
+) -> None:
+    blocked = EvidenceCleanupResult(
+        complete=False, progressed=False, provider_blocked=True
+    )
+    progress = EvidenceCleanupResult(complete=False, progressed=True)
+    complete = EvidenceCleanupResult(complete=True, progressed=True)
+    sequence = [blocked, progress, blocked, progress, blocked, progress, complete]
+
+    class AlternatingTerminalRunner(FakeRunner):
+        def __init__(self) -> None:
+            super().__init__()
+            self.results = list(sequence)
+            self.cleanup_calls = 0
+
+        def discard_secrets(self, job_id: UUID) -> EvidenceCleanupResult:
+            self.cleanup_calls += 1
+            return self.results.pop(0)
+
+    runner = AlternatingTerminalRunner()
+    service = make_service(session, runner, worker_settings)
+    job = await service.submit(
+        session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
+    )
+    await service.claim_and_launch(session)
+    runner.status_value = RunStatus.SUCCEEDED
+
+    observed_attempts: list[int] = []
+    outcomes = []
+    for _ in sequence:
+        outcomes.append(await service.poll(session, job))
+        await session.refresh(job)
+        observed_attempts.append(job.terminalization_attempts)
+        if job.status is not RunStatus.RUNNING:
+            break
+
+    assert observed_attempts == [1, 0, 1, 0, 1, 0, 0]
+    assert outcomes[-1].status is RunStatus.SUCCEEDED
+    assert job.status is RunStatus.SUCCEEDED
+    assert runner.cleanup_calls == len(sequence)
+    assert len(runner.submissions) == 1
+    assert job.attempts == 1
+
+
 class _NonClosingSession:
     """Hands out the test's session without closing or committing it.
 
@@ -659,6 +734,53 @@ async def test_persistent_prelaunch_cleanup_is_bounded_without_spend(
         for warning in warnings
     )
     assert any("janitor or manual remediation" in warning for warning in warnings)
+
+
+async def test_interleaved_prelaunch_progress_resets_cleanup_bound(
+    session, users, worker_settings
+) -> None:
+    blocked = EvidenceCleanupResult(
+        complete=False, progressed=False, provider_blocked=True
+    )
+    progress = EvidenceCleanupResult(complete=False, progressed=True)
+    sequence = [blocked, progress, blocked, progress, blocked, progress]
+
+    class AlternatingCleanupRunner(FakeRunner):
+        def __init__(self) -> None:
+            super().__init__()
+            self.results = list(sequence)
+            self.submit_calls = 0
+
+        async def submit(self, spec: JobSpec) -> RunHandle:
+            self.submit_calls += 1
+            if self.results:
+                raise EvidenceCleanupIncomplete(self.results.pop(0))
+            return await super().submit(spec)
+
+    runner = AlternatingCleanupRunner()
+    service = make_service(session, runner, worker_settings)
+    job = await service.submit(
+        session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
+    )
+
+    observed_attempts: list[int] = []
+    for _ in sequence:
+        await service.claim_and_launch(session)
+        await session.refresh(job)
+        observed_attempts.append(job.terminalization_attempts)
+        assert job.status is RunStatus.PENDING
+        assert job.attempts == 0
+        job.available_at = datetime.now(UTC) - timedelta(seconds=1)
+        await session.flush()
+
+    launched = await service.claim_and_launch(session)
+    assert observed_attempts == [1, 0, 1, 0, 1, 0]
+    assert launched is job
+    assert job.status is RunStatus.RUNNING
+    assert job.attempts == 1
+    assert job.terminalization_attempts == 0
+    assert runner.submit_calls == len(sequence) + 1
+    assert len(runner.submissions) == 1
 
 
 async def test_missing_harbor_does_not_claim_and_recovers_after_install(
@@ -3785,6 +3907,35 @@ async def test_failed_launch_blocked_cleanup_recovery_preserves_normal_failure(
     assert job.terminalization_attempts == 1
     assert runner.retained_entries == 0
     assert runner.cleanup_calls == 2
+    assert runner.submit_calls == job.max_attempts
+    assert runner.submissions == []
+    assert job.last_error == "RuntimeError: fixed launch failure"
+
+
+async def test_interleaved_exhausted_launch_progress_resets_cleanup_bound(
+    session, users, worker_settings
+) -> None:
+    blocked = EvidenceCleanupResult(
+        complete=False, progressed=False, provider_blocked=True
+    )
+    progress = EvidenceCleanupResult(complete=False, progressed=True)
+    complete = EvidenceCleanupResult(complete=True, progressed=True)
+    sequence = [blocked, progress, blocked, progress, blocked, progress, complete]
+    runner, service, job = await _failed_launch_cleanup_case(
+        session, worker_settings, sequence
+    )
+
+    observed_attempts = [job.terminalization_attempts]
+    for _ in sequence[1:]:
+        await _expire_failed_launch_lease(session, service, job)
+        observed_attempts.append(job.terminalization_attempts)
+        if job.status is not RunStatus.RUNNING:
+            break
+
+    assert observed_attempts == [1, 0, 1, 0, 1, 0, 0]
+    assert job.status is RunStatus.FAILED
+    assert runner.cleanup_calls == len(sequence)
+    assert runner.retained_entries == 0
     assert runner.submit_calls == job.max_attempts
     assert runner.submissions == []
     assert job.last_error == "RuntimeError: fixed launch failure"

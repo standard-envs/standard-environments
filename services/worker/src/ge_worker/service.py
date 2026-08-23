@@ -392,6 +392,7 @@ class JobService:
         except EvidenceCleanupIncomplete as exc:
             cleanup = exc.cleanup
             if cleanup.progressed:
+                job.terminalization_attempts = 0
                 cleanup_error = "prior evidence cleanup incomplete"
             else:
                 job.terminalization_attempts += 1
@@ -505,6 +506,7 @@ class JobService:
             await store.nack(session, job, error=launch_error)
             return
         if cleanup.progressed:
+            job.terminalization_attempts = 0
             job.last_error = (
                 f"{launch_error}; runtime cleanup incomplete; "
                 "launch failure finalization will resume"
@@ -756,6 +758,7 @@ class JobService:
         cleanup = self._discard_run_secrets(job)
         if not cleanup.complete:
             if cleanup.progressed:
+                job.terminalization_attempts = 0
                 await store.heartbeat(
                     session, job, lease_seconds=self._settings.lease_seconds
                 )
@@ -942,6 +945,7 @@ class JobService:
         cleanup = self._discard_run_secrets(job)
         if not cleanup.complete:
             if cleanup.progressed:
+                job.terminalization_attempts = 0
                 await store.heartbeat(
                     session, job, lease_seconds=self._settings.lease_seconds
                 )
