@@ -55,6 +55,10 @@ _REFERENCE_FORMAT = "ge-reference-harbor-envelope-v1"
 _RECEIPT_FORMAT = "ge-platform-receipt-v1"
 _RECEIPT_FILE = "receipt.json"
 _RECEIPT_TEMP_FILE = ".receipt.json.tmp"
+LOCAL_JOBS_SUBDIR = "jobs"
+LOCAL_EVIDENCE_SUBDIR = "evidence"
+LOCAL_HANDOFF_FILE = ".evidence-state.json"
+LOCAL_HANDOFF_FORMAT = "ge-harbor-state-handoff-v1"
 _CANCELLATION_PAYLOAD = b'{"authority":"absent","reason":"trial_cancelled"}\n'
 _RESOURCE_REFUSAL_PAYLOAD = (
     b'{"authority":"invalid","reason":"verifier_resource_bounds_exceeded"}\n'
@@ -65,6 +69,7 @@ _REFERENCE_FILES = {
     "end-observation.json",
     "child-exit.json",
 }
+_PRODUCTION_ENVELOPE_FILES = _REFERENCE_FILES - {"child-exit.json"}
 _ARTIFACT_NAMES = {"reward.json", "reward-details.json", "reward-errors.json"}
 _MAX_ARTIFACT_BYTES = 8 * 1024 * 1024
 _MAX_TRIALS = 8_192
@@ -186,7 +191,7 @@ class _ObservationRotationCore:
         if (
             envelope.get("format") != _REFERENCE_FORMAT
             or not isinstance(files, dict)
-            or set(files) != _REFERENCE_FILES
+            or set(files) not in (_REFERENCE_FILES, _PRODUCTION_ENVELOPE_FILES)
             or any(
                 not isinstance(digest, str)
                 or len(digest) != 64
@@ -257,7 +262,13 @@ class _ObservationRotationCore:
             "end-observation.json": hashlib.sha256(journal_bytes).hexdigest(),
             "child-exit.json": hashlib.sha256(child_exit_bytes).hexdigest(),
         }
-        if files != actual_digests or len(key) < 32:
+        production_envelope = set(files) == _PRODUCTION_ENVELOPE_FILES
+        manifest_digests = (
+            {name: digest for name, digest in actual_digests.items() if name in files}
+            if production_envelope
+            else actual_digests
+        )
+        if files != manifest_digests or len(key) < 32:
             return None, "child_exit_unproven"
 
         platform_value = binding.get("platform_job_id")
@@ -295,6 +306,8 @@ class _ObservationRotationCore:
             # A signal-killed Harbor may not have run its scrub/finally path.
             return None, "child_exit_unproven"
         if child_exit.get("format") == _REFERENCE_FORMAT:
+            if production_envelope:
+                return None, "child_exit_unproven"
             unsigned = {
                 "format": _REFERENCE_FORMAT,
                 "binding_sha256": binding_digest,
@@ -1049,6 +1062,118 @@ def _stat_identity(value: os.stat_result) -> tuple[int, int, int, int, int, int,
     )
 
 
+def _discover_local_state(
+    output_dir: Path, platform_job_id: UUID
+) -> tuple[Path | None, bool]:
+    """Resolve one runner-owned state directory from its fixed identity handoff."""
+    job_name = str(platform_job_id)
+    job_dir = output_dir.parent.parent
+    if (
+        output_dir.name != job_name
+        or output_dir.parent.name != LOCAL_JOBS_SUBDIR
+        or job_dir.name != job_name
+    ):
+        return None, False
+    evidence = job_dir / LOCAL_EVIDENCE_SUBDIR
+    handoff_path = job_dir / LOCAL_HANDOFF_FILE
+    descriptor = -1
+    try:
+        if any(
+            path.is_symlink()
+            for path in (job_dir, output_dir.parent, output_dir, evidence)
+        ):
+            raise ValueError
+        descriptor = os.open(
+            handoff_path,
+            os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0),
+        )
+        before = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(before.st_mode)
+            or before.st_uid != os.geteuid()
+            or before.st_nlink != 1
+            or stat.S_IMODE(before.st_mode) != 0o600
+            or before.st_size > 4096
+        ):
+            raise ValueError
+        payload = os.read(descriptor, before.st_size + 1)
+        if len(payload) != before.st_size or _stat_identity(before) != _stat_identity(
+            os.fstat(descriptor)
+        ):
+            raise ValueError
+        value = json.loads(payload)
+        keys = {
+            "format",
+            "platform_job_id",
+            "launch_nonce",
+            "state_name",
+            "state_device",
+            "state_inode",
+        }
+        state_name = value.get("state_name") if isinstance(value, dict) else None
+        if (
+            not isinstance(value, dict)
+            or set(value) != keys
+            or value.get("format") != LOCAL_HANDOFF_FORMAT
+            or value.get("platform_job_id") != job_name
+            or not isinstance(value.get("launch_nonce"), str)
+            or not isinstance(state_name, str)
+            or re.fullmatch(r"\.harbor-state-[0-9a-f]{32}", state_name) is None
+        ):
+            raise ValueError
+        UUID(value["launch_nonce"])
+        state = evidence / state_name
+        state_stat = state.lstat()
+        evidence_stat = evidence.lstat()
+        if (
+            state.is_symlink()
+            or not stat.S_ISDIR(state_stat.st_mode)
+            or state_stat.st_uid != os.geteuid()
+            or stat.S_IMODE(state_stat.st_mode) != 0o700
+            or (state_stat.st_dev, state_stat.st_ino)
+            != (value.get("state_device"), value.get("state_inode"))
+            or not stat.S_ISDIR(evidence_stat.st_mode)
+            or evidence_stat.st_uid != os.geteuid()
+            or stat.S_IMODE(evidence_stat.st_mode) != 0o700
+        ):
+            raise ValueError
+        binding_path = state / "run-binding.json"
+        if binding_path.exists() or binding_path.is_symlink():
+            binding_stat = binding_path.lstat()
+            if (
+                binding_path.is_symlink()
+                or not stat.S_ISREG(binding_stat.st_mode)
+                or binding_stat.st_uid != os.geteuid()
+                or binding_stat.st_nlink != 1
+            ):
+                raise ValueError
+            binding = json.loads(binding_path.read_bytes())
+            if (
+                not isinstance(binding, dict)
+                or binding.get("launch_nonce") != value["launch_nonce"]
+            ):
+                raise ValueError
+        return state, True
+    except (OSError, UnicodeError, ValueError, json.JSONDecodeError):
+        return None, True
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
+
+
+def _local_state_context(
+    output: Path, expected: UUID | None
+) -> tuple[Path | None, bool, UUID | None]:
+    candidate = expected
+    if candidate is None and output.parent.name == LOCAL_JOBS_SUBDIR:
+        with contextlib.suppress(ValueError):
+            candidate = UUID(output.name)
+    if candidate is None:
+        return None, False, expected
+    state, local = _discover_local_state(output, candidate)
+    return state, local, candidate if local else expected
+
+
 def inspect_completed_runs(
     output_dir: Path | str,
     *,
@@ -1056,8 +1181,18 @@ def inspect_completed_runs(
     trial_ids: Iterable[UUID | None],
 ) -> dict[UUID | None, FilesystemEvidence]:
     """Classify completed scopes after reading shared platform state once."""
+    output = Path(output_dir)
+    ids = tuple(trial_ids)
+    state, local, expected = _local_state_context(output, expected_platform_job_id)
+    if local and state is None:
+        return {
+            trial_id: FilesystemEvidence(
+                "invalid", "verifier_isolation_unproven", False
+            )
+            for trial_id in ids
+        }
     return _ObservationRotationCore(_RealOps()).inspect_batch(
-        Path(output_dir), expected_platform_job_id, trial_ids
+        output, expected, ids, state_dir=state
     )
 
 
@@ -1068,10 +1203,21 @@ def reconcile_completed_runs(
     trial_ids: Iterable[UUID | None],
 ) -> dict[UUID | None, FilesystemEvidence]:
     """Validate and publish once for the worker's terminal ingest transaction."""
+    output = Path(output_dir)
+    ids = tuple(trial_ids)
+    state_dir, local, expected = _local_state_context(output, expected_platform_job_id)
+    if local and state_dir is None:
+        return {
+            trial_id: FilesystemEvidence(
+                "invalid", "verifier_isolation_unproven", False
+            )
+            for trial_id in ids
+        }
     return _ObservationRotationCore(_RealOps()).inspect_batch(
-        Path(output_dir),
-        expected_platform_job_id,
-        trial_ids,
+        output,
+        expected,
+        ids,
+        state_dir=state_dir,
         publish_receipt=True,
     )
 

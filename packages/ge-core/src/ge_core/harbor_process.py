@@ -296,7 +296,11 @@ def main() -> int:
         # The runtime record was published by the exec wrapper and the Popen
         # leader has now been reaped. Seal that exact identity and observed
         # return code before credential/config cleanup or receipt work.
-        if process is not None and process.returncode is not None:
+        if (
+            child_exit_observed
+            and process is not None
+            and process.returncode is not None
+        ):
             with contextlib.suppress(OSError, UnicodeError, ValueError):
                 write_child_exit_proof(
                     args.plugin_state / "child-exit.json",

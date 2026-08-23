@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import json
 import os
+import shutil
 import stat
+import sys
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -19,7 +22,7 @@ from reference_receipt_stager import ReferenceRunBinding, stage_reference_run
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables import CostAttribution, Trial, TrialCriterionResult, TrialReward
-from ge_api.services.results import ingest_job_result
+from ge_api.services.results import _read_trial_results, ingest_job_result
 from ge_core import harbor_runtime
 from ge_core.adapters.factory import build_services
 from ge_core.adapters.local_runner import LocalHarborRunner
@@ -38,6 +41,7 @@ from ge_worker.settings import WorkerSettings
 FIXTURE = Path(__file__).parent / "data/harbor_criterion_judged_v1"
 RECOVERY = FIXTURE / "recovery"
 RECEIPT_FORMAT = "ge-platform-receipt-v1"
+HANDOFF_FORMAT = "ge-harbor-state-handoff-v1"
 AUTHORITY_KEY = "_ge_evidence_authority"
 AUTHORITY_REASON_KEY = "_ge_evidence_reason"
 
@@ -82,6 +86,20 @@ def _refresh_child_digest(state: Path) -> None:
     envelope_path.write_bytes(_json_bytes(envelope))
 
 
+def _handoff_payload(job_id: UUID, state: Path, launch_nonce: UUID) -> bytes:
+    identity = state.stat()
+    return _json_bytes(
+        {
+            "format": HANDOFF_FORMAT,
+            "platform_job_id": str(job_id),
+            "launch_nonce": str(launch_nonce),
+            "state_name": state.name,
+            "state_device": identity.st_dev,
+            "state_inode": identity.st_ino,
+        }
+    )
+
+
 def _expected_receipt(staged, binding: ReferenceRunBinding) -> bytes:
     state = staged.child_exit_path.parent
     return _json_bytes(
@@ -112,6 +130,111 @@ def _reconcile(staged, trial_id: UUID) -> FilesystemEvidence:
         expected_platform_job_id=staged.platform_job_id,
         trial_ids=(trial_id,),
     )[trial_id]
+
+
+def _write_production_state_harbor(path: Path, marker: Path) -> Path:
+    path.write_text(
+        f"""#!{sys.executable}
+import hashlib
+import hmac
+import json
+import os
+import pathlib
+import shutil
+import sys
+import yaml
+capture = pathlib.Path({str(RECOVERY)!r})
+marker = pathlib.Path({str(marker)!r})
+args = sys.argv[1:]
+config = yaml.safe_load(pathlib.Path(args[args.index("-c") + 1]).read_text())
+output = pathlib.Path(config["jobs_dir"]) / config["job_name"]
+shutil.copytree(capture, output)
+state = pathlib.Path(args[args.index("--plugin-kwarg") + 1].split("=", 1)[1])
+handoff_path = state.parent.parent / ".evidence-state.json"
+if handoff_path.exists():
+    handoff = json.loads(handoff_path.read_text())
+    launch_nonce = handoff["launch_nonce"]
+else:
+    launch_nonce = json.loads(pathlib.Path("runtime.json").read_text())["run_id"]
+key_path = state / "hmac.key"
+if not key_path.exists():
+    key_path.write_bytes((state / "private-state").read_bytes())
+    os.chmod(key_path, 0o600)
+key = key_path.read_bytes()
+def canonical(value):
+    return (json.dumps(value, sort_keys=True, separators=(",", ":")) + "\\n").encode()
+def digest(target):
+    return hashlib.sha256(target.read_bytes()).hexdigest()
+def write_private(target, payload):
+    target.write_bytes(payload)
+    os.chmod(target, 0o600)
+    with target.open("rb") as stream:
+        os.fsync(stream.fileno())
+def identity(metadata):
+    return {{
+        "device": metadata.st_dev, "inode": metadata.st_ino,
+        "mode": metadata.st_mode, "links": metadata.st_nlink,
+        "size": metadata.st_size, "mtime_ns": metadata.st_mtime_ns,
+        "ctime_ns": metadata.st_ctime_ns,
+    }}
+def artifact_mac(relative, file_identity, payload):
+    framed = (b"ge-a1a-end-v1\\0" + relative.encode() + b"\\0" +
+              canonical(file_identity) + b"\\0" + payload)
+    return hmac.new(key, framed, hashlib.sha256).hexdigest()
+root_result = json.loads((output / "result.json").read_text())
+output_identity = output.stat()
+binding = {{
+    "format": "ge-reference-harbor-envelope-v1",
+    "platform_job_id": config["job_name"],
+    "harbor_job_id": root_result["id"],
+    "output_device": output_identity.st_dev,
+    "output_inode": output_identity.st_ino,
+    "launch_nonce": launch_nonce,
+    "receipt_digest": None,
+}}
+write_private(state / "run-binding.json", canonical(binding))
+observations = []
+for result_path in sorted(output.glob("*/result.json")):
+    trial = json.loads(result_path.read_text())
+    trial_name = trial["trial_name"]
+    artifacts = []
+    for name in ("reward.json", "reward-details.json", "reward-errors.json"):
+        artifact = output / trial_name / "verifier" / name
+        if not artifact.exists():
+            continue
+        relative = artifact.relative_to(output).as_posix()
+        file_identity = identity(artifact.lstat())
+        payload = artifact.read_bytes()
+        artifacts.append({{
+            "relative_path": relative,
+            "identity": file_identity,
+            "hmac_sha256": artifact_mac(relative, file_identity, payload),
+        }})
+    observations.append({{
+        "trial_id": trial["id"], "trial_name": trial_name,
+        "scope": {{"ordinal": None, "step_name": None}},
+        "result_sha256": digest(result_path),
+        "lock_sha256": digest(result_path.parent / "lock.json"),
+        "artifacts": artifacts,
+    }})
+journal = {{
+    "format": "ge-reference-harbor-envelope-v1",
+    "binding_sha256": digest(state / "run-binding.json"),
+    "observations": observations,
+}}
+write_private(state / "end-observation.json", canonical(journal))
+envelope = {{
+    "format": "ge-reference-harbor-envelope-v1",
+    "files": {{name: digest(state / name) for name in
+              ("run-binding.json", "hmac.key", "end-observation.json")}},
+}}
+write_private(state / "reference-envelope.json", canonical(envelope))
+with marker.open("a") as stream:
+    stream.write("x")
+"""
+    )
+    path.chmod(0o755)
+    return path
 
 
 async def _relational_counts(session) -> tuple[int, ...]:
@@ -373,6 +496,209 @@ def test_r13_unsafe_fifo_temp_is_opened_nonblocking_and_quarantined(
     assert not temporary.exists()
     [rejected] = state.glob(".receipt.rejected-*")
     assert stat.S_ISFIFO(rejected.lstat().st_mode)
+
+
+async def test_r13_local_runner_private_state_publishes_and_reuses_receipt(
+    session, users, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        harbor_evidence._RealOps,  # noqa: SLF001 - deterministic provider absence
+        "provider_session_state",
+        lambda _self, _session_id: "absent",
+    )
+    job = await store.enqueue(
+        session,
+        harbor_job_config={"agents": [{"name": "nop"}]},
+        submitted_by="dev-contributor",
+        environment="docker",
+    )
+    marker = tmp_path / "agent-attempts"
+    harbor = _write_production_state_harbor(tmp_path / "harbor", marker)
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin=str(harbor))
+    handle = await runner.submit(
+        JobSpec(
+            job_id=job.job_id,
+            harbor_job_config={"agents": [{"name": "nop"}]},
+            environment="docker",
+        )
+    )
+    deadline = asyncio.get_running_loop().time() + 10
+    while True:
+        terminal = await runner.status(handle)
+        if terminal.status in (RunStatus.SUCCEEDED, RunStatus.FAILED):
+            break
+        assert asyncio.get_running_loop().time() < deadline
+        await asyncio.sleep(0.02)
+
+    assert terminal.status is RunStatus.SUCCEEDED
+    assert terminal.output_dir is not None
+    output = terminal.output_dir
+    handoff_path = runner.job_dir(job.job_id) / ".evidence-state.json"
+    handoff = json.loads(handoff_path.read_text())
+    state = runner.job_dir(job.job_id) / "evidence" / handoff["state_name"]
+    assert (state / "child-exit.json").is_file()
+    assert not list(output.rglob("child-exit.json"))
+    harbor_result = json.loads((output / "result.json").read_text())
+    [read_only] = _read_trial_results(output).candidates
+    assert read_only.evidence.authority == "invalid"
+    assert read_only.evidence.reason == "verifier_isolation_unproven"
+    assert read_only.evidence.reward_details is None
+    assert not (state / "receipt.json").exists()
+
+    first = await ingest_job_result(
+        session,
+        job.job_id,
+        harbor_result,
+        submitted_by=job.submitted_by,
+        output_dir=output,
+    )
+    receipt = state / "receipt.json"
+    receipt_bytes = receipt.read_bytes()
+    counts = await _relational_counts(session)
+    second = await ingest_job_result(
+        session,
+        job.job_id,
+        harbor_result,
+        submitted_by=job.submitted_by,
+        output_dir=output,
+    )
+
+    assert first.n_trials == second.n_trials == 1
+    assert first.quarantined == second.quarantined == ()
+    assert marker.read_text() == "x"
+    assert receipt.read_bytes() == receipt_bytes
+    assert await _relational_counts(session) == counts
+    trial = await session.scalar(sa.select(Trial).where(Trial.job_id == job.job_id))
+    assert trial is not None
+    assert trial.harbor_payload[AUTHORITY_KEY] == "invalid"
+    assert trial.harbor_payload[AUTHORITY_REASON_KEY] == "verifier_isolation_unproven"
+    assert not list(
+        await session.scalars(
+            sa.select(TrialCriterionResult).where(
+                TrialCriterionResult.trial_id == trial.trial_id
+            )
+        )
+    )
+    assert not list(output.rglob("receipt.json"))
+
+
+@pytest.mark.parametrize(
+    "state_variant",
+    [
+        "valid",
+        "missing",
+        "ambiguous",
+        "symlink",
+        "hardlink",
+        "traversal",
+        "identity",
+        "nonce",
+        "fifo",
+    ],
+)
+async def test_r13_local_state_handoff_failure_is_aggregate_only_invalid(
+    session,
+    users,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    state_variant: str,
+) -> None:
+    job = await store.enqueue(
+        session,
+        harbor_job_config=json.loads((RECOVERY / "lock.json").read_text()),
+        submitted_by="dev-contributor",
+        environment="docker",
+    )
+    job_root = tmp_path / str(job.job_id)
+    output = job_root / "jobs" / str(job.job_id)
+    output.parent.mkdir(parents=True)
+    shutil.copytree(RECOVERY, output)
+    evidence = job_root / "evidence"
+    evidence.mkdir(mode=0o700)
+    state = evidence / (".harbor-state-" + "1" * 32)
+    state.mkdir(mode=0o700)
+    trial_id = UUID(json.loads(next(output.glob("*/result.json")).read_text())["id"])
+    cancellation = state / f"cancellation-status-{trial_id}.json"
+    cancellation.write_bytes(b'{"authority":"absent","reason":"trial_cancelled"}\n')
+    os.chmod(cancellation, 0o600)
+    handoff = job_root / ".evidence-state.json"
+    payload = _handoff_payload(job.job_id, state, uuid4())
+    if state_variant == "valid":
+        handoff.write_bytes(payload)
+        os.chmod(handoff, 0o600)
+    elif state_variant == "ambiguous":
+        (evidence / (".harbor-state-" + "2" * 32)).mkdir(mode=0o700)
+    elif state_variant == "symlink":
+        outside = tmp_path / "outside-handoff.json"
+        outside.write_bytes(payload)
+        handoff.symlink_to(outside)
+    elif state_variant == "hardlink":
+        handoff.write_bytes(payload)
+        os.chmod(handoff, 0o600)
+        os.link(handoff, tmp_path / "second-handoff-link")
+    elif state_variant in {"traversal", "identity"}:
+        value = json.loads(payload)
+        if state_variant == "traversal":
+            value["state_name"] = "../outside-state"
+        else:
+            value["state_inode"] += 1
+        handoff.write_bytes(_json_bytes(value))
+        os.chmod(handoff, 0o600)
+    elif state_variant == "nonce":
+        handoff.write_bytes(payload)
+        os.chmod(handoff, 0o600)
+        (state / "run-binding.json").write_bytes(
+            _json_bytes({"launch_nonce": str(uuid4())})
+        )
+    elif state_variant == "fifo":
+        os.mkfifo(handoff, 0o600)
+        real_open = harbor_evidence.os.open
+
+        def require_nonblocking(path, flags, *args, **kwargs):
+            if path == handoff:
+                assert flags & os.O_NONBLOCK
+            return real_open(path, flags, *args, **kwargs)
+
+        monkeypatch.setattr(harbor_evidence.os, "open", require_nonblocking)
+    else:
+        assert state_variant == "missing"
+
+    harbor_result = json.loads((output / "result.json").read_text())
+    summary = await ingest_job_result(
+        session,
+        job.job_id,
+        harbor_result,
+        submitted_by=job.submitted_by,
+        output_dir=output,
+    )
+
+    assert summary.n_trials == 1
+    assert summary.quarantined == ()
+    trial = await session.scalar(sa.select(Trial).where(Trial.job_id == job.job_id))
+    assert trial is not None
+    expected_authority = "absent" if state_variant == "valid" else "invalid"
+    expected_reason = (
+        "trial_cancelled" if state_variant == "valid" else "verifier_isolation_unproven"
+    )
+    assert trial.harbor_payload[AUTHORITY_KEY] == expected_authority
+    assert trial.harbor_payload[AUTHORITY_REASON_KEY] == expected_reason
+    assert not list(
+        await session.scalars(
+            sa.select(TrialCriterionResult).where(
+                TrialCriterionResult.trial_id == trial.trial_id
+            )
+        )
+    )
+    reward_dimensions = set(
+        await session.scalars(
+            sa.select(TrialReward.dimension).where(
+                TrialReward.trial_id == trial.trial_id
+            )
+        )
+    )
+    assert reward_dimensions == (
+        set() if state_variant == "valid" else {"quality", "real_zero"}
+    )
 
 
 class _NoRelaunchRunner(LocalHarborRunner):

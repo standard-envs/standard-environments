@@ -352,7 +352,7 @@ async def test_configured_harbor_loads_one_stable_stdlib_shim_by_state_path_only
     )
 
     state_files = sorted(state_path.iterdir(), key=lambda path: path.name)
-    assert [path.name for path in state_files] == ["child-exit.json", "private-state"]
+    assert [path.name for path in state_files] == ["child-exit.json", "hmac.key"]
     child_exit = json.loads((state_path / "child-exit.json").read_text())
     assert child_exit["platform_job_id"] == str(control.handle.job_id)
     assert child_exit["terminal"] is True
@@ -384,9 +384,9 @@ async def test_configured_harbor_loads_one_stable_stdlib_shim_by_state_path_only
     assert inspect_completed_run(
         control.handle.output_dir, expected_platform_job_id=control.handle.job_id
     ) == FilesystemEvidence(
-        authority="legacy_unverified",
-        reason=None,
-        sidecars_allowed=True,
+        authority="invalid",
+        reason="verifier_isolation_unproven",
+        sidecars_allowed=False,
     )
 
 

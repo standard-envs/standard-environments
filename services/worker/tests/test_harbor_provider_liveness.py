@@ -189,7 +189,7 @@ def _live_writer(path: Path):
 def _private_plugin_state(path: Path) -> None:
     path.mkdir(mode=0o700)
     path.chmod(0o700)
-    private_state = path / "private-state"
+    private_state = path / "hmac.key"
     private_state.write_bytes(bytes(range(32)))
     private_state.chmod(0o600)
     assert stat.S_IMODE(path.stat().st_mode) == 0o700
@@ -750,7 +750,7 @@ def test_r12_gc_retains_inert_private_state_without_provider_absence(
     _, state_path = runner._prepare_harbor_plugin(job_dir)  # noqa: SLF001
     trial_dir = runner._harbor_output_dir(job_id) / "task-recovery__Lp7bgke"  # noqa: SLF001
     trial_dir.mkdir(parents=True)
-    private_state = state_path / "private-state"
+    private_state = state_path / "hmac.key"
     original = private_state.read_bytes()
     ops = _ProviderOps(
         {AGENT_SESSION: provider_state, VERIFIER_SESSION: provider_state}
@@ -790,7 +790,7 @@ def test_r12_gc_is_bounded_resumable_and_no_follow(
     outside = tmp_path / "outside-must-survive"
     outside.write_bytes(b"safe\n")
     (nested / "attacker-symlink").symlink_to(outside)
-    private_state = state_path / "private-state"
+    private_state = state_path / "hmac.key"
     ops = _ProviderOps({AGENT_SESSION: "absent", VERIFIER_SESSION: "absent"})
     monkeypatch.setattr(harbor_evidence, "_RealOps", lambda: ops)
 
@@ -915,7 +915,7 @@ def test_r12_gc_final_rmdir_race_is_resumable(
     state_parent.mkdir(mode=0o700)
     state_dir = state_parent / ".harbor-state-race"
     state_dir.mkdir(mode=0o700)
-    (state_dir / "private-state").write_bytes(bytes(range(32)))
+    (state_dir / "hmac.key").write_bytes(bytes(range(32)))
     outside = tmp_path / "outside"
     outside.mkdir()
     outside_marker = outside / "must-survive"
@@ -1167,7 +1167,7 @@ async def test_r12_zero_progress_cleanup_exhausts_terminalization_attempts(
     """A permanent inert directory fails terminalization instead of looping."""
 
     case = await _terminal_gc_case(session, tmp_path, monkeypatch, "absent")
-    (case.state_path / "private-state").unlink()
+    (case.state_path / "hmac.key").unlink()
     stubborn = case.state_path / "permanent-non-quarantine"
     stubborn.mkdir()
     marker = stubborn / "must-remain"
