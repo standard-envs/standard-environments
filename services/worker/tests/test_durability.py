@@ -3477,12 +3477,195 @@ async def test_cleanup_deferral_preserves_the_original_launch_error(
         session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
     )
 
-    await service.claim_and_launch(session)
+    for _ in range(job.max_attempts):
+        job.available_at = datetime.now(UTC) - timedelta(seconds=1)
+        await session.flush()
+        await service.claim_and_launch(session)
 
     await session.refresh(job)
     assert job.status is RunStatus.RUNNING
+    assert job.attempts == job.max_attempts
+    assert job.terminalization_attempts == 1
+    assert job.last_error == (
+        "RuntimeError: original safe launch failure; runtime cleanup made no progress"
+    )
+    assert cleanup_secret not in job.last_error
+
+
+async def test_failed_launch_keeps_true_runtime_shutdown_unproven(
+    session, users, worker_settings
+) -> None:
+    class RuntimeUnknownRunner(FakeRunner):
+        async def runtime_state(self, job_id: UUID) -> RuntimeState:
+            return RuntimeState.UNKNOWN
+
+        def discard_secrets(self, job_id: UUID) -> None:
+            raise AssertionError("cleanup must not run while runtime is unproven")
+
+    runner = RuntimeUnknownRunner()
+    runner.submit_error = RuntimeError("original safe launch failure")
+    service = make_service(session, runner, worker_settings)
+    job = await service.submit(
+        session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
+    )
+
+    for _ in range(job.max_attempts):
+        job.available_at = datetime.now(UTC) - timedelta(seconds=1)
+        await session.flush()
+        await service.claim_and_launch(session)
+
+    await session.refresh(job)
+    assert job.status is RunStatus.RUNNING
+    assert job.external_ref is None
+    assert job.attempts == job.max_attempts
+    assert job.terminalization_attempts == 0
     assert job.last_error == (
         "RuntimeError: original safe launch failure; "
         "runtime cleanup deferred: shutdown is not proven"
     )
-    assert cleanup_secret not in job.last_error
+
+
+async def _failed_launch_cleanup_case(session, worker_settings, cleanup_results):
+    class FailedLaunchRunner(FakeRunner):
+        def __init__(self) -> None:
+            super().__init__()
+            self.cleanup_results = list(cleanup_results)
+            self.cleanup_calls = 0
+            self.submit_calls = 0
+            self.retained_entries = 130
+
+        async def submit(self, spec: JobSpec) -> RunHandle:
+            self.submit_calls += 1
+            raise RuntimeError("fixed launch failure")
+
+        def discard_secrets(self, job_id: UUID) -> EvidenceCleanupResult:
+            self.cleanup_calls += 1
+            result = (
+                self.cleanup_results.pop(0)
+                if self.cleanup_results
+                else cleanup_results[-1]
+            )
+            if result.complete:
+                self.retained_entries = 0
+            elif result.progressed:
+                self.retained_entries = max(1, self.retained_entries - 64)
+            return result
+
+    runner = FailedLaunchRunner()
+    service = make_service(session, runner, worker_settings)
+    job = await service.submit(
+        session, {"jobs": [{"name": "acme/widget"}]}, submitted_by="dev-contributor"
+    )
+    for _ in range(job.max_attempts):
+        job.available_at = datetime.now(UTC) - timedelta(seconds=1)
+        await session.flush()
+        await service.claim_and_launch(session)
+        await session.refresh(job)
+    return runner, service, job
+
+
+async def _expire_failed_launch_lease(session, service, job) -> None:
+    job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    await session.flush()
+    await service.tick()
+    await session.refresh(job)
+
+
+async def test_failed_launch_progressive_cleanup_finishes_without_losing_progress(
+    session, users, worker_settings
+) -> None:
+    progress = EvidenceCleanupResult(complete=False, progressed=True)
+    complete = EvidenceCleanupResult(complete=True, progressed=True)
+    runner, service, job = await _failed_launch_cleanup_case(
+        session, worker_settings, [progress, progress, complete]
+    )
+
+    assert job.status is RunStatus.RUNNING
+    assert job.external_ref is None
+    assert job.attempts == job.max_attempts
+    assert job.terminalization_attempts == 0
+    assert runner.cleanup_calls == 1
+    assert runner.retained_entries == 66
+
+    await _expire_failed_launch_lease(session, service, job)
+    assert job.status is RunStatus.RUNNING
+    assert job.terminalization_attempts == 0
+    assert runner.retained_entries == 2
+
+    await _expire_failed_launch_lease(session, service, job)
+    assert job.status is RunStatus.FAILED
+    assert job.terminalization_attempts == 0
+    assert runner.retained_entries == 0
+    assert runner.cleanup_calls == 3
+    assert runner.submit_calls == job.max_attempts
+    assert runner.submissions == []
+    assert job.last_error == "RuntimeError: fixed launch failure"
+
+
+@pytest.mark.parametrize("provider_blocked", [False, True])
+async def test_failed_launch_zero_progress_cleanup_is_bounded(
+    session,
+    users,
+    worker_settings,
+    monkeypatch: pytest.MonkeyPatch,
+    provider_blocked: bool,
+) -> None:
+    warnings: list[str] = []
+    monkeypatch.setattr(
+        "ge_worker.service.logger.warning",
+        lambda message, *args: warnings.append(message % args),
+    )
+    blocked = EvidenceCleanupResult(
+        complete=False,
+        progressed=False,
+        provider_blocked=provider_blocked,
+    )
+    runner, service, job = await _failed_launch_cleanup_case(
+        session, worker_settings, [blocked]
+    )
+
+    assert job.status is RunStatus.RUNNING
+    assert job.external_ref is None
+    assert job.attempts == job.max_attempts
+    assert job.terminalization_attempts == 1
+    assert runner.retained_entries == 130
+
+    await _expire_failed_launch_lease(session, service, job)
+
+    assert job.status is RunStatus.FAILED
+    assert job.terminalization_attempts == job.max_attempts
+    assert runner.retained_entries == 130
+    assert runner.cleanup_calls == job.max_attempts
+    assert runner.submit_calls == job.max_attempts
+    assert runner.submissions == []
+    assert job.last_error == "RuntimeError: fixed launch failure"
+    assert any(
+        "launch cleanup exhausted automatic retries" in warning for warning in warnings
+    )
+    assert any("janitor or manual remediation" in warning for warning in warnings)
+
+
+async def test_failed_launch_blocked_cleanup_recovery_preserves_normal_failure(
+    session, users, worker_settings
+) -> None:
+    blocked = EvidenceCleanupResult(
+        complete=False, progressed=False, provider_blocked=True
+    )
+    complete = EvidenceCleanupResult(complete=True, progressed=True)
+    runner, service, job = await _failed_launch_cleanup_case(
+        session, worker_settings, [blocked, complete]
+    )
+
+    assert job.status is RunStatus.RUNNING
+    assert job.terminalization_attempts == 1
+    assert runner.retained_entries == 130
+
+    await _expire_failed_launch_lease(session, service, job)
+
+    assert job.status is RunStatus.FAILED
+    assert job.terminalization_attempts == 1
+    assert runner.retained_entries == 0
+    assert runner.cleanup_calls == 2
+    assert runner.submit_calls == job.max_attempts
+    assert runner.submissions == []
+    assert job.last_error == "RuntimeError: fixed launch failure"

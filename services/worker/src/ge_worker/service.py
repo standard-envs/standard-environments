@@ -440,13 +440,18 @@ class JobService:
         a job that never reached RUNNING, and the lease sweep never sees one
         whose lease was already released.
 
-        Checked *before* the nack, because after it `attempts` has already been
-        incremented and the comparison would be off by one on the retry that
-        still has a launch left.
+        `store.claim` already charged the current launch attempt. Cleanup owns
+        only a failure whose current attempt reached the launch bound.
         """
-        terminal = job.attempts + 1 >= job.max_attempts
-        cleanup = self._discard_run_secrets(job) if terminal else None
-        if cleanup is not None and not cleanup.complete:
+        if job.attempts < job.max_attempts:
+            await store.nack(
+                session,
+                job,
+                error=error,
+                retry_in_seconds=self._settings.retry_backoff_seconds,
+            )
+            return
+        if await self._runtime_may_be_live(job):
             job.last_error = (
                 f"{error}; runtime cleanup deferred: shutdown is not proven"
             )
@@ -454,12 +459,53 @@ class JobService:
                 session, job, lease_seconds=self._settings.lease_seconds
             )
             return
-        await store.nack(
+        await self._finish_exhausted_launch_cleanup(
             session,
             job,
             error=error,
-            retry_in_seconds=self._settings.retry_backoff_seconds,
+            cleanup=self._discard_run_secrets(job),
         )
+
+    async def _finish_exhausted_launch_cleanup(
+        self,
+        session: AsyncSession,
+        job: JobSubmission,
+        *,
+        error: str,
+        cleanup: EvidenceCleanupResult,
+    ) -> None:
+        """Bound retained-state cleanup after the final launch failure."""
+
+        launch_error = error.partition("; runtime cleanup ")[0]
+        if cleanup.complete:
+            await store.nack(session, job, error=launch_error)
+            return
+        if cleanup.progressed:
+            job.last_error = (
+                f"{launch_error}; runtime cleanup incomplete; "
+                "launch failure finalization will resume"
+            )
+            await store.heartbeat(
+                session, job, lease_seconds=self._settings.lease_seconds
+            )
+            return
+
+        job.terminalization_attempts += 1
+        reason = (
+            "runtime cleanup blocked by provider liveness"
+            if cleanup.provider_blocked
+            else "runtime cleanup made no progress"
+        )
+        job.last_error = f"{launch_error}; {reason}"
+        if job.terminalization_attempts >= job.max_attempts:
+            logger.warning(
+                "launch cleanup exhausted automatic retries for %s; "
+                "retained state requires janitor or manual remediation",
+                job.job_id,
+            )
+            await store.nack(session, job, error=launch_error)
+            return
+        await store.heartbeat(session, job, lease_seconds=self._settings.lease_seconds)
 
     def _discard_run_secrets(self, job: JobSubmission) -> EvidenceCleanupResult:
         """Destroy local material without widening the generic runner protocol.
@@ -1359,14 +1405,12 @@ class JobService:
                     )
                     touched += 1
                     continue
-                cleanup = (
-                    self._discard_run_secrets(job)
-                    if job.attempts >= job.max_attempts
-                    else None
-                )
-                if cleanup is not None and not cleanup.complete:
-                    await store.heartbeat(
-                        session, job, lease_seconds=self._settings.lease_seconds
+                if job.attempts >= job.max_attempts:
+                    await self._finish_exhausted_launch_cleanup(
+                        session,
+                        job,
+                        error=job.last_error or "launch failed",
+                        cleanup=self._discard_run_secrets(job),
                     )
                     touched += 1
             touched += await store.reclaim_expired(session)
