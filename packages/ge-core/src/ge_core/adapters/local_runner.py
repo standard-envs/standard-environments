@@ -48,6 +48,7 @@ from uuid import UUID, uuid4
 import yaml
 
 from ge_core.credential_channel import RoleCredentialChannel
+from ge_core.harbor.provider_liveness import docker_client_environment
 from ge_core.harbor_runtime import (
     abandon_launch_intent,
     abandon_owned_launch_intent,
@@ -69,6 +70,7 @@ _CANCEL_REQUESTED_FILE = "cancel_requested"
 _LOG_FILE = "harbor.log"
 _JOBS_SUBDIR = "jobs"
 _SECRETS_SUBDIR = "secrets"
+_EVIDENCE_SUBDIR = "evidence"
 _AGENT_CHANNEL_FILE = "agent-channel.json"
 _VERIFIER_CHANNEL_FILE = "verifier-channel.json"
 _RUNTIME_CONFIG_FILE = ".runtime-job.yaml"
@@ -76,7 +78,7 @@ _RUNTIME_STATE_FILE = "runtime.json"
 _PLUGIN_MODULE = "ge_harbor_plugin"
 _PLUGIN_IMPORT_PATH = f"{_PLUGIN_MODULE}:PlatformEvidencePlugin"
 _PLUGIN_SOURCE_SHA256 = (
-    "52c095cadd2985023be2e91b0f2f121a1b06bee612b2c51129b15a2170c65c69"
+    "529379eceaf76f530f11dec3645c5f4650afc472f2cf024b2e759494677044d9"
 )
 _PLUGIN_STATE_FILE = "private-state"
 _MAX_HANDLE_BYTES = 64 * 1024
@@ -120,11 +122,12 @@ class LocalHarborRunner:
         self._launch_intent_timeout_seconds = launch_intent_timeout_seconds
 
     def _runtime(self) -> tuple[str, dict[str, str]]:
-        """Resolve and freeze the trusted Harbor bootstrap exactly once."""
+        """Resolve Harbor against the process's first Docker client snapshot."""
         if self._harbor_bin is None or self._bootstrap_env is None:
             with self._runtime_lock:
                 if self._harbor_bin is None or self._bootstrap_env is None:
-                    bootstrap_path = os.environ.get("PATH", os.defpath)
+                    bootstrap_environment = docker_client_environment()
+                    bootstrap_path = bootstrap_environment["PATH"]
                     resolved = shutil.which(
                         self._configured_harbor_bin, path=bootstrap_path
                     )
@@ -134,9 +137,10 @@ class LocalHarborRunner:
                             f"{self._configured_harbor_bin}"
                         )
                     # Assign only after both values are complete. A failed
-                    # resolution leaves no half-initialized runtime to reuse.
+                    # resolution leaves no half-initialized runner to reuse;
+                    # the process-wide Docker snapshot intentionally remains.
                     self._harbor_bin = str(Path(resolved).resolve(strict=True))
-                    self._bootstrap_env = {"PATH": bootstrap_path}
+                    self._bootstrap_env = bootstrap_environment
         return self._harbor_bin, dict(self._bootstrap_env)
 
     async def ensure_ready(self) -> None:
@@ -292,8 +296,11 @@ class LocalHarborRunner:
         private_root = job_dir / _SECRETS_SUBDIR
         private_root.mkdir(mode=0o700, exist_ok=True)
         os.chmod(private_root, 0o700)
+        evidence_root = job_dir / _EVIDENCE_SUBDIR
+        evidence_root.mkdir(mode=0o700, exist_ok=True)
+        os.chmod(evidence_root, 0o700)
         plugin_root = private_root / f".harbor-plugin-{nonce}"
-        state_root = private_root / f".harbor-state-{nonce}"
+        state_root = evidence_root / f".harbor-state-{nonce}"
         plugin_root.mkdir(mode=0o700)
         state_root.mkdir(mode=0o700)
         os.chmod(plugin_root, 0o700)
@@ -333,7 +340,7 @@ class LocalHarborRunner:
     ) -> dict[str, str]:
         """The non-secret environment inherited by the Harbor process.
 
-        1. the frozen platform bootstrap environment
+        1. the frozen PATH plus Docker client daemon/context settings
         2. spec.extra_env       -- the two reviewed selector values
 
         **Layer 1 is fixed, not inherited-host-minus-a-denylist.** Harbor
@@ -343,6 +350,11 @@ class LocalHarborRunner:
         AWS, GitHub, database, SSH-agent, platform, and provider secrets absent
         by default. Harbor then reports a missing interpolation by variable
         name and exits before task execution, without ever receiving its value.
+        The sole host-control exception is Docker's daemon/context and TLS path
+        surface: Harbor itself must inherit those values to launch against the
+        same provider the liveness probe observes. A task can interpolate these
+        endpoint/path strings, so the allowlist excludes every Docker variable
+        that is not required to select or authenticate that client context.
 
         `extra_env` is the intentional selector channel persisted as `job_env`.
         It is not merged arbitrarily: only the exact name/value pairs in the
@@ -515,6 +527,22 @@ class LocalHarborRunner:
             shutil.rmtree(secrets_dir)
         if secrets_dir.exists() or secrets_dir.is_symlink():
             raise OSError(f"credential directory still exists for job {job_id}")
+        self._discard_inert_evidence(job_id)
+
+    def _discard_inert_evidence(self, job_id: UUID) -> None:
+        """Remove state-only roots while retaining every quarantine for later GC."""
+        evidence_dir = self.job_dir(job_id) / _EVIDENCE_SUBDIR
+        if evidence_dir.is_symlink() or not evidence_dir.is_dir():
+            return
+        for state_root in evidence_dir.iterdir():
+            if state_root.is_symlink() or not state_root.is_dir():
+                continue
+            entries = list(state_root.iterdir())
+            if any(entry.is_symlink() or entry.is_dir() for entry in entries):
+                continue
+            shutil.rmtree(state_root)
+        with contextlib.suppress(OSError):
+            evidence_dir.rmdir()
 
     def _discard_orphaned_secrets_before_submit(self, job_id: UUID) -> None:
         """Detach stale launch material without racing a live supervisor.
@@ -573,6 +601,7 @@ class LocalHarborRunner:
         job_dir = self.job_dir(spec.job_id)
         runtime_state_path = self._prepare_runtime_for_submit(spec.job_id)
         self._discard_orphaned_secrets_before_submit(spec.job_id)
+        self._discard_inert_evidence(spec.job_id)
         job_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         # An existing retry directory may have been created under a permissive
         # umask by an older worker. Tighten it before job.yaml, runtime links,

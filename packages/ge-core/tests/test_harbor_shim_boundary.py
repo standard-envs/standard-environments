@@ -21,8 +21,10 @@ from uuid import uuid4
 
 import pytest
 
+import ge_core.harbor_plugin_shim as shim
 from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.harbor.evidence import FilesystemEvidence, inspect_completed_run
+from ge_core.harbor.provider_liveness import DOCKER_CLIENT_ENV_NAMES
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
 
 
@@ -290,6 +292,7 @@ async def test_configured_harbor_loads_one_stable_stdlib_shim_by_state_path_only
     )
     monkeypatch.setenv("GE_R2_R3_HOST_SECRET", "must-not-reach-harbor")
     runner = LocalHarborRunner(tmp_path / "runs", harbor_bin=str(harbor))
+    assert shim._DOCKER_CLIENT_ENV_NAMES == DOCKER_CLIENT_ENV_NAMES  # noqa: SLF001
 
     control = await _run_boundary_case(runner, captures)
 
@@ -303,7 +306,7 @@ async def test_configured_harbor_loads_one_stable_stdlib_shim_by_state_path_only
     assert control.capture["harbor_version"] == "0.21.0"
     assert (
         control.capture["source_sha256"]
-        == "52c095cadd2985023be2e91b0f2f121a1b06bee612b2c51129b15a2170c65c69"
+        == "529379eceaf76f530f11dec3645c5f4650afc472f2cf024b2e759494677044d9"
     )
     assert control.capture["disallowed_imports"] == []
     assert "ge_core" not in control.capture["imports"]
@@ -324,6 +327,7 @@ async def test_configured_harbor_loads_one_stable_stdlib_shim_by_state_path_only
         "PYTHONPATH",
         "LC_CTYPE",
         "__CF_USER_TEXT_ENCODING",
+        *DOCKER_CLIENT_ENV_NAMES,
     }
     assert capture["env"]["PYTHONPATH"] == capture["plugin_root"]
     assert "GE_R2_R3_HOST_SECRET" not in capture["env"]
