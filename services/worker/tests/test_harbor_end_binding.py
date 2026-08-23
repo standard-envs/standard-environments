@@ -32,8 +32,9 @@ AUTHORITY_KEY = "_ge_evidence_authority"
 AUTHORITY_REASON_KEY = "_ge_evidence_reason"
 
 
-class _CountingOps:
+class _CountingOps(harbor_evidence._RealOps):  # noqa: SLF001 - private test seam
     def __init__(self) -> None:
+        super().__init__()
         self.reads: Counter[str] = Counter()
         self.lstats: Counter[str] = Counter()
 

@@ -1028,7 +1028,7 @@ def test_retry_submit_refuses_incomplete_prior_evidence_cleanup(
 ) -> None:
     """A retry cannot overlap prior quarantine GC with another paid attempt."""
 
-    class FixedProviderOps:
+    class FixedProviderOps(harbor_evidence._RealOps):  # noqa: SLF001
         def provider_session_state(self, _session_id: str) -> str:
             return provider_state
 

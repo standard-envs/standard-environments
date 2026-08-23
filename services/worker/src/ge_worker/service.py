@@ -488,7 +488,7 @@ class JobService:
             session,
             job,
             error=error,
-            cleanup=self._discard_run_secrets(job),
+            cleanup=await self._discard_run_secrets(job),
         )
 
     async def _finish_exhausted_launch_cleanup(
@@ -533,8 +533,8 @@ class JobService:
             return
         await store.heartbeat(session, job, lease_seconds=self._settings.lease_seconds)
 
-    def _discard_run_secrets(self, job: JobSubmission) -> EvidenceCleanupResult:
-        """Destroy local material without widening the generic runner protocol.
+    async def _discard_run_secrets(self, job: JobSubmission) -> EvidenceCleanupResult:
+        """Destroy local material off-loop without widening the runner protocol.
 
         LocalHarborRunner returns a typed bounded-pass result. Legacy and fake
         runners still return ``None`` and therefore retain their prior complete
@@ -544,7 +544,7 @@ class JobService:
         if discard is None:
             return EvidenceCleanupResult(complete=True, progressed=False)
         try:
-            cleanup = discard(job.job_id)
+            cleanup = await asyncio.to_thread(discard, job.job_id)
         except Exception:  # noqa: BLE001 -- cleanup must not fail a finished job
             logger.warning("could not discard run secrets for %s", job.job_id)
             return EvidenceCleanupResult(complete=False, progressed=False)
@@ -755,7 +755,7 @@ class JobService:
                     error="cancellation deferred; runner did not confirm shutdown",
                 )
 
-        cleanup = self._discard_run_secrets(job)
+        cleanup = await self._discard_run_secrets(job)
         if not cleanup.complete:
             if cleanup.progressed:
                 job.terminalization_attempts = 0
@@ -938,11 +938,15 @@ class JobService:
             scrub=terminal_scrub or _reject_untrusted_artifact,
         )
 
-        # Result persistence and gate bookkeeping precede credential cleanup.
-        # A transient processing failure must retain everything needed to retry
-        # the already-paid result, while the durable terminal marker guarantees
-        # that retaining it can never reopen Harbor launch spend.
-        cleanup = self._discard_run_secrets(job)
+        # Receipt publication and relational replacement must be durable before
+        # irreversible cleanup begins. A crash after this boundary re-enters
+        # terminalization and converges idempotently; it never reopens launch.
+        await session.commit()
+
+        # Ack belongs to the next transaction and follows the cleanup contract.
+        # A transient cleanup failure retains a RUNNING terminal marker and all
+        # already-paid relational evidence for a later bounded cleanup pass.
+        cleanup = await self._discard_run_secrets(job)
         if not cleanup.complete:
             if cleanup.progressed:
                 job.terminalization_attempts = 0
@@ -1117,7 +1121,7 @@ class JobService:
             state=LiveStreamState.FAILED,
             scrub=_reject_untrusted_artifact,
         )
-        cleanup = self._discard_run_secrets(job)
+        cleanup = await self._discard_run_secrets(job)
         if not cleanup.complete:
             logger.warning(
                 "terminal cleanup exhausted automatic retries for %s; "
@@ -1438,7 +1442,7 @@ class JobService:
                         session,
                         job,
                         error=job.last_error or "launch failed",
-                        cleanup=self._discard_run_secrets(job),
+                        cleanup=await self._discard_run_secrets(job),
                     )
                     touched += 1
             touched += await store.reclaim_expired(session)

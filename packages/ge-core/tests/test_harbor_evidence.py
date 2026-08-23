@@ -11,6 +11,7 @@ import pytest
 from ge_core.harbor.evidence import (
     FilesystemEvidence,
     _ObservationRotationCore,
+    _RealOps,
     inspect_completed_run,
 )
 
@@ -23,8 +24,9 @@ def _write_json(path: Path, value: object) -> None:
     path.write_text(json.dumps(value), encoding="utf-8")
 
 
-class _CountingOps:
+class _CountingOps(_RealOps):
     def __init__(self) -> None:
+        super().__init__()
         self.read_counts: dict[str, int] = {}
 
     def exists(self, path: Path) -> bool:
