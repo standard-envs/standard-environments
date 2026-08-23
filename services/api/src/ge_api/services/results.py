@@ -464,6 +464,7 @@ def _evidence_projection(evidence: _TrialEvidence) -> dict[str, str]:
             "agent_session_absence_unproven",
             "verifier_session_absence_unproven",
             "verifier_isolation_unproven",
+            "verifier_resource_bounds_exceeded",
             "observation_failed",
             "isolation_unavailable",
             "artifact_identity_mismatch",

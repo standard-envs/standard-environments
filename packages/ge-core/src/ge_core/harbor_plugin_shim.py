@@ -25,6 +25,9 @@ _PROVIDER_ABSENT = "absent"
 _PROVIDER_LIVE = "live"
 _PROVIDER_UNKNOWN = "unknown"
 _PROVIDER_PROBE_TIMEOUT_SECONDS = 10
+_MAX_PREFLIGHT_ENTRIES = 1_024
+_MAX_PREFLIGHT_DEPTH = 32
+_MAX_PREFLIGHT_ALLOCATED_BYTES = 16 * 1024 * 1024
 _DOCKER_CLIENT_ENV_NAMES = (
     "DOCKER_HOST",
     "DOCKER_CONTEXT",
@@ -39,6 +42,9 @@ _STATUS_PAYLOADS = {
     ),
     "verifier_isolation_unproven": (
         b'{"authority":"invalid","reason":"verifier_isolation_unproven"}\n'
+    ),
+    "verifier_resource_bounds_exceeded": (
+        b'{"authority":"invalid","reason":"verifier_resource_bounds_exceeded"}\n'
     ),
     "isolation_unavailable": (
         b'{"authority":"invalid","reason":"isolation_unavailable"}\n'
@@ -132,6 +138,74 @@ class _RotationCore:
         self._state_path = state_path
         self._state_descriptor = state_descriptor
         self._ops = _FilesystemOps()
+        self._preflight_entries = 0
+        self._preflight_allocated_bytes = 0
+
+    def _preflight_tree(self, path: str):
+        """Bound one no-follow tree walk against the remaining job-wide budget."""
+
+        flags = os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW
+        try:
+            root = os.open(path, flags)
+        except OSError:
+            return None
+
+        def account(metadata):
+            if self._preflight_entries >= _MAX_PREFLIGHT_ENTRIES:
+                return False
+            allocated = metadata.st_blocks * 512
+            if (
+                allocated < 0
+                or self._preflight_allocated_bytes + allocated
+                > _MAX_PREFLIGHT_ALLOCATED_BYTES
+            ):
+                return False
+            self._preflight_entries += 1
+            self._preflight_allocated_bytes += allocated
+            return True
+
+        def visit(directory: int, depth: int):
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    if self._preflight_entries >= _MAX_PREFLIGHT_ENTRIES:
+                        return False
+                    metadata = os.stat(
+                        entry.name, dir_fd=directory, follow_symlinks=False
+                    )
+                    if not account(metadata):
+                        return False
+                    if stat.S_ISDIR(metadata.st_mode):
+                        child_depth = depth + 1
+                        if child_depth > _MAX_PREFLIGHT_DEPTH:
+                            return False
+                        child = os.open(entry.name, flags, dir_fd=directory)
+                        try:
+                            opened = os.fstat(child)
+                            if (
+                                opened.st_dev,
+                                opened.st_ino,
+                                opened.st_mode,
+                            ) != (
+                                metadata.st_dev,
+                                metadata.st_ino,
+                                metadata.st_mode,
+                            ) or not visit(child, child_depth):
+                                return False
+                        finally:
+                            os.close(child)
+            return True
+
+        try:
+            metadata = os.fstat(root)
+            if not stat.S_ISDIR(metadata.st_mode) or not account(metadata):
+                return None
+            if not visit(root, 0):
+                return None
+            return metadata.st_dev, metadata.st_ino, metadata.st_mode
+        except OSError:
+            return None
+        finally:
+            os.close(root)
 
     def rotate(self, event) -> None:
         if not _is_supported(event):
@@ -152,12 +226,22 @@ class _RotationCore:
             self._record_invalid(status_name, "agent_session_absence_unproven")
             return
 
+        preflight_identity = self._preflight_tree(verifier_dir)
+        if preflight_identity is None:
+            self._record_invalid(status_name, "verifier_resource_bounds_exceeded")
+            return
+
         try:
-            self._ops.mkdir(replacement)
+            verifier_metadata = self._ops.stat(verifier_dir)
             if (
-                self._ops.stat(replacement).st_dev
-                != self._ops.stat(verifier_dir).st_dev
-            ):
+                verifier_metadata.st_dev,
+                verifier_metadata.st_ino,
+                verifier_metadata.st_mode,
+            ) != preflight_identity:
+                self._record_invalid(status_name, "verifier_resource_bounds_exceeded")
+                return
+            self._ops.mkdir(replacement)
+            if self._ops.stat(replacement).st_dev != verifier_metadata.st_dev:
                 self._discard_replacement(replacement)
                 self._record_invalid(status_name, "verifier_isolation_unproven")
                 return

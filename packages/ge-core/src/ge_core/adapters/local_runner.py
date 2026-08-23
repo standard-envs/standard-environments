@@ -41,6 +41,7 @@ import sys
 import threading
 import time
 from datetime import UTC, datetime
+from itertools import islice
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -48,6 +49,7 @@ from uuid import UUID, uuid4
 import yaml
 
 from ge_core.credential_channel import RoleCredentialChannel
+from ge_core.harbor.evidence import gc_plugin_state_pass
 from ge_core.harbor.provider_liveness import docker_client_environment
 from ge_core.harbor_runtime import (
     abandon_launch_intent,
@@ -78,7 +80,7 @@ _RUNTIME_STATE_FILE = "runtime.json"
 _PLUGIN_MODULE = "ge_harbor_plugin"
 _PLUGIN_IMPORT_PATH = f"{_PLUGIN_MODULE}:PlatformEvidencePlugin"
 _PLUGIN_SOURCE_SHA256 = (
-    "529379eceaf76f530f11dec3645c5f4650afc472f2cf024b2e759494677044d9"
+    "bace7f466f1086a29523a584d2d6ae0c454a0703e0242468e491d3613eb6c107"
 )
 _PLUGIN_STATE_FILE = "private-state"
 _MAX_HANDLE_BYTES = 64 * 1024
@@ -519,28 +521,39 @@ class LocalHarborRunner:
         if state is RuntimeState.UNKNOWN:
             raise UnsafeRuntimeState(f"job {job_id} runtime identity is unknown")
         secrets_dir = self.job_dir(job_id) / _SECRETS_SUBDIR
-        if not secrets_dir.exists() and not secrets_dir.is_symlink():
-            return
-        if secrets_dir.is_symlink() or not secrets_dir.is_dir():
-            secrets_dir.unlink()
-        else:
-            shutil.rmtree(secrets_dir)
         if secrets_dir.exists() or secrets_dir.is_symlink():
-            raise OSError(f"credential directory still exists for job {job_id}")
+            if secrets_dir.is_symlink() or not secrets_dir.is_dir():
+                secrets_dir.unlink()
+            else:
+                shutil.rmtree(secrets_dir)
+            if secrets_dir.exists() or secrets_dir.is_symlink():
+                raise OSError(f"credential directory still exists for job {job_id}")
         self._discard_inert_evidence(job_id)
 
     def _discard_inert_evidence(self, job_id: UUID) -> None:
-        """Remove state-only roots while retaining every quarantine for later GC."""
+        """Advance one bounded GC pass after every deterministic session is absent."""
         evidence_dir = self.job_dir(job_id) / _EVIDENCE_SUBDIR
+        output_dir = self._harbor_output_dir(job_id)
         if evidence_dir.is_symlink() or not evidence_dir.is_dir():
             return
-        for state_root in evidence_dir.iterdir():
-            if state_root.is_symlink() or not state_root.is_dir():
-                continue
-            entries = list(state_root.iterdir())
-            if any(entry.is_symlink() or entry.is_dir() for entry in entries):
-                continue
-            shutil.rmtree(state_root)
+        if output_dir.is_symlink():
+            return
+        trials = (
+            list(islice(output_dir.iterdir(), 8_193)) if output_dir.is_dir() else []
+        )
+        if len(trials) > 8_192 or any(path.is_symlink() for path in trials):
+            return
+        trial_names = tuple(path.name for path in trials if path.is_dir())
+        state_roots = list(islice(evidence_dir.iterdir(), 65))
+        if len(state_roots) > 64:
+            return
+        for state_root in state_roots:
+            if (
+                state_root.name.startswith(".harbor-state-")
+                and not state_root.is_symlink()
+                and state_root.is_dir()
+            ):
+                gc_plugin_state_pass(state_root, trial_names)
         with contextlib.suppress(OSError):
             evidence_dir.rmdir()
 

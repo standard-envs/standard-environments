@@ -724,3 +724,183 @@ async def test_r11_worker_blocks_admission_while_quarantine_is_retained(
         "rewards": {("quality", 0.25), ("real_zero", 0.0)},
         "quarantine_retained": True,
     }
+
+
+RESOURCE_REASON = "verifier_resource_bounds_exceeded"
+
+
+def _tree_entry_count(path: Path) -> int:
+    if not path.exists():
+        return 0
+    return 1 + sum(1 for _ in path.rglob("*"))
+
+
+@pytest.mark.parametrize("provider_state", ["live", "unknown"])
+def test_r12_gc_retains_inert_private_state_without_provider_absence(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    provider_state: ProviderState,
+) -> None:
+    """Even inert HMAC/private state is retained while a session may exist."""
+
+    runner = LocalHarborRunner(tmp_path / "runner-work")
+    job_id = uuid4()
+    job_dir = runner.job_dir(job_id)
+    job_dir.mkdir(parents=True)
+    _, state_path = runner._prepare_harbor_plugin(job_dir)  # noqa: SLF001
+    trial_dir = runner._harbor_output_dir(job_id) / "task-recovery__Lp7bgke"  # noqa: SLF001
+    trial_dir.mkdir(parents=True)
+    private_state = state_path / "private-state"
+    original = private_state.read_bytes()
+    ops = _ProviderOps(
+        {AGENT_SESSION: provider_state, VERIFIER_SESSION: provider_state}
+    )
+    monkeypatch.setattr(harbor_evidence, "_RealOps", lambda: ops)
+
+    runner.discard_secrets(job_id)
+
+    assert {
+        "provider_probes": ops.provider_probes,
+        "private_state_retained": private_state.read_bytes() == original,
+        "state_root_retained": state_path.is_dir(),
+    } == {
+        "provider_probes": Counter({AGENT_SESSION: 1}),
+        "private_state_retained": True,
+        "state_root_retained": True,
+    }
+
+
+def test_r12_gc_is_bounded_resumable_and_no_follow(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Repeated provider-absent passes reclaim quarantine then private roots."""
+
+    runner = LocalHarborRunner(tmp_path / "runner-work")
+    job_id = uuid4()
+    job_dir = runner.job_dir(job_id)
+    job_dir.mkdir(parents=True)
+    _, state_path = runner._prepare_harbor_plugin(job_dir)  # noqa: SLF001
+    trial_dir = runner._harbor_output_dir(job_id) / "task-recovery__Lp7bgke"  # noqa: SLF001
+    trial_dir.mkdir(parents=True)
+    quarantine = state_path / f"verifier-quarantine-{uuid4()}"
+    nested = quarantine / "nested"
+    nested.mkdir(parents=True)
+    for index in range(130):
+        (nested / f"attacker-{index:03d}").write_bytes(b"x")
+    outside = tmp_path / "outside-must-survive"
+    outside.write_bytes(b"safe\n")
+    (nested / "attacker-symlink").symlink_to(outside)
+    private_state = state_path / "private-state"
+    ops = _ProviderOps({AGENT_SESSION: "absent", VERIFIER_SESSION: "absent"})
+    monkeypatch.setattr(harbor_evidence, "_RealOps", lambda: ops)
+
+    before = _tree_entry_count(quarantine)
+    runner.discard_secrets(job_id)
+    after_first = _tree_entry_count(quarantine)
+
+    assert 0 < before - after_first <= 64
+    assert quarantine.is_dir()
+    assert private_state.is_file()
+    assert outside.read_bytes() == b"safe\n"
+
+    for _ in range(10):
+        if not state_path.exists():
+            break
+        runner.discard_secrets(job_id)
+
+    assert not state_path.exists()
+    assert not (job_dir / "evidence").exists()
+    assert outside.read_bytes() == b"safe\n"
+    assert ops.provider_probes[AGENT_SESSION] >= 2
+    assert ops.provider_probes[VERIFIER_SESSION] >= 2
+
+
+async def test_r12_resource_refusal_is_aggregate_only_at_relational_boundary(
+    session,
+    users,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Forged details/errors are never read, persisted, or logged after refusal."""
+
+    harbor_result = json.loads((FIXTURE / "result.json").read_text())
+    job = await store.enqueue(
+        session,
+        harbor_job_config=json.loads((FIXTURE / "lock.json").read_text()),
+        submitted_by="dev-contributor",
+        environment="docker",
+    )
+    destination = tmp_path / "resource-refused-reference-stage"
+    output = destination / "output"
+    output.mkdir(parents=True)
+    identity = output.stat()
+    staged = stage_reference_run(
+        capture=FIXTURE,
+        destination=destination,
+        binding=ReferenceRunBinding(
+            platform_job_id=job.job_id,
+            harbor_job_id=UUID(harbor_result["id"]),
+            output_device=identity.st_dev,
+            output_inode=identity.st_ino,
+            launch_nonce=uuid4(),
+        ),
+        hmac_key=bytes(range(32)),
+    )
+    [trial_result_path] = staged.output_dir.glob("*/result.json")
+    trial_id = UUID(json.loads(trial_result_path.read_text())["id"])
+    verifier_dir = trial_result_path.parent / "verifier"
+    (verifier_dir / "reward-details.json").write_text(
+        '[{"criterion_id":"forged-r12-row","score":1.0}]\n'
+    )
+    (verifier_dir / "reward-errors.json").write_text(
+        '{"forged-r12-log":{"exception_type":"forged-r12-error"}}\n'
+    )
+    status = (
+        staged.output_dir.parent
+        / "platform-state"
+        / (f"isolation-status-{trial_id}.json")
+    )
+    status.write_bytes(
+        b'{"authority":"invalid","reason":"verifier_resource_bounds_exceeded"}\n'
+    )
+    status.chmod(0o600)
+    ops = _ProviderOps({AGENT_SESSION: "absent", VERIFIER_SESSION: "absent"})
+    monkeypatch.setattr(harbor_evidence, "_RealOps", lambda: ops)
+
+    await ingest_job_result(
+        session,
+        job.job_id,
+        harbor_result,
+        output_dir=staged.output_dir,
+    )
+
+    trial = await session.scalar(sa.select(Trial).where(Trial.job_id == job.job_id))
+    assert trial is not None
+    criteria = list(
+        await session.scalars(
+            sa.select(TrialCriterionResult).where(
+                TrialCriterionResult.trial_id == trial.trial_id
+            )
+        )
+    )
+    rewards = list(
+        await session.scalars(
+            sa.select(TrialReward).where(TrialReward.trial_id == trial.trial_id)
+        )
+    )
+    assert {
+        "authority": trial.harbor_payload.get(AUTHORITY_KEY),
+        "reason": trial.harbor_payload.get(AUTHORITY_REASON_KEY),
+        "artifact_reads": ops.artifact_reads,
+        "criteria": [row.criterion_id for row in criteria],
+        "aggregate_rewards": {(row.dimension, row.value) for row in rewards},
+        "forged_log_survived": "forged-r12" in caplog.text,
+    } == {
+        "authority": "invalid",
+        "reason": RESOURCE_REASON,
+        "artifact_reads": 0,
+        "criteria": [],
+        "aggregate_rewards": {("quality", 0.25), ("real_zero", 0.0)},
+        "forged_log_survived": False,
+    }
