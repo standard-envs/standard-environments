@@ -62,6 +62,8 @@ from ge_api.services.gate import (
 )
 from ge_api.services.jobs import prepare_task_job
 from ge_core.adapters.factory import Services
+from ge_core.adapters.local_runner import EvidenceCleanupIncomplete
+from ge_core.harbor.evidence import EvidenceCleanupResult
 from ge_core.live_trajectory import LiveStreamState
 from ge_core.models.credential import (
     CredentialMaterial,
@@ -387,11 +389,48 @@ class JobService:
         await session.commit()
         try:
             handle = await self._services.runner.submit(spec)
+        except EvidenceCleanupIncomplete as exc:
+            cleanup = exc.cleanup
+            if cleanup.progressed:
+                job.terminalization_attempts = 0
+                cleanup_error = "prior evidence cleanup incomplete"
+            else:
+                job.terminalization_attempts += 1
+                cleanup_error = (
+                    "prior evidence cleanup blocked by provider liveness"
+                    if cleanup.provider_blocked
+                    else "prior evidence cleanup made no progress"
+                )
+            if job.terminalization_attempts >= job.max_attempts:
+                logger.warning(
+                    "prelaunch cleanup exhausted automatic retries for %s; "
+                    "retained state requires janitor or manual remediation",
+                    job.job_id,
+                )
+                await store.fail_unstarted_launch(
+                    session,
+                    job,
+                    error=cleanup_error,
+                )
+                return job
+            logger.warning(
+                "deferred launch while prior evidence cleanup resumes for %s",
+                job.job_id,
+            )
+            await store.defer_unstarted_launch(
+                session,
+                job,
+                error=cleanup_error,
+                retry_in_seconds=self._settings.retry_backoff_seconds,
+            )
+            return job
         except Exception as exc:  # noqa: BLE001 -- a launch failure is a nack
+            job.terminalization_attempts = 0
             logger.exception("failed to launch job %s", job.job_id)
             await self._nack(session, job, error=f"{type(exc).__name__}: {exc}")
             return job
 
+        job.terminalization_attempts = 0
         await store.record_handle(
             session,
             job,
@@ -426,12 +465,18 @@ class JobService:
         a job that never reached RUNNING, and the lease sweep never sees one
         whose lease was already released.
 
-        Checked *before* the nack, because after it `attempts` has already been
-        incremented and the comparison would be off by one on the retry that
-        still has a launch left.
+        `store.claim` already charged the current launch attempt. Cleanup owns
+        only a failure whose current attempt reached the launch bound.
         """
-        terminal = job.attempts + 1 >= job.max_attempts
-        if terminal and not self._discard_run_secrets(job):
+        if job.attempts < job.max_attempts:
+            await store.nack(
+                session,
+                job,
+                error=error,
+                retry_in_seconds=self._settings.retry_backoff_seconds,
+            )
+            return
+        if await self._runtime_may_be_live(job):
             job.last_error = (
                 f"{error}; runtime cleanup deferred: shutdown is not proven"
             )
@@ -439,32 +484,76 @@ class JobService:
                 session, job, lease_seconds=self._settings.lease_seconds
             )
             return
-        await store.nack(
+        await self._finish_exhausted_launch_cleanup(
             session,
             job,
             error=error,
-            retry_in_seconds=self._settings.retry_backoff_seconds,
+            cleanup=self._discard_run_secrets(job),
         )
 
-    def _discard_run_secrets(self, job: JobSubmission) -> bool:
-        """Destroy credential material this job's runner wrote to disk.
+    async def _finish_exhausted_launch_cleanup(
+        self,
+        session: AsyncSession,
+        job: JobSubmission,
+        *,
+        error: str,
+        cleanup: EvidenceCleanupResult,
+    ) -> None:
+        """Bound retained-state cleanup after the final launch failure."""
 
-        Guarded by `hasattr` rather than by an isinstance check: `discard_secrets`
-        is a local-runner concern (a cloud runner mounts a secret volume and has
-        nothing on our filesystem), and `JobRunner` is a Protocol that must not
-        grow a method only one implementation can mean. The boolean keeps a
-        failed deletion observable and retryable without leaking its exception
-        text into a durable row.
+        launch_error = error.partition("; runtime cleanup ")[0]
+        if cleanup.complete:
+            await store.nack(session, job, error=launch_error)
+            return
+        if cleanup.progressed:
+            job.terminalization_attempts = 0
+            job.last_error = (
+                f"{launch_error}; runtime cleanup incomplete; "
+                "launch failure finalization will resume"
+            )
+            await store.heartbeat(
+                session, job, lease_seconds=self._settings.lease_seconds
+            )
+            return
+
+        job.terminalization_attempts += 1
+        reason = (
+            "runtime cleanup blocked by provider liveness"
+            if cleanup.provider_blocked
+            else "runtime cleanup made no progress"
+        )
+        job.last_error = f"{launch_error}; {reason}"
+        if job.terminalization_attempts >= job.max_attempts:
+            logger.warning(
+                "launch cleanup exhausted automatic retries for %s; "
+                "retained state requires janitor or manual remediation",
+                job.job_id,
+            )
+            await store.nack(session, job, error=launch_error)
+            return
+        await store.heartbeat(session, job, lease_seconds=self._settings.lease_seconds)
+
+    def _discard_run_secrets(self, job: JobSubmission) -> EvidenceCleanupResult:
+        """Destroy local material without widening the generic runner protocol.
+
+        LocalHarborRunner returns a typed bounded-pass result. Legacy and fake
+        runners still return ``None`` and therefore retain their prior complete
+        cleanup semantics.
         """
         discard = getattr(self._services.runner, "discard_secrets", None)
         if discard is None:
-            return True
+            return EvidenceCleanupResult(complete=True, progressed=False)
         try:
-            discard(job.job_id)
+            cleanup = discard(job.job_id)
         except Exception:  # noqa: BLE001 -- cleanup must not fail a finished job
             logger.warning("could not discard run secrets for %s", job.job_id)
-            return False
-        return True
+            return EvidenceCleanupResult(complete=False, progressed=False)
+        if isinstance(cleanup, EvidenceCleanupResult):
+            return cleanup
+        return EvidenceCleanupResult(
+            complete=cleanup is not False,
+            progressed=False,
+        )
 
     async def _runtime_may_be_live(self, job: JobSubmission) -> bool:
         """Fail closed when a durable local runtime is active or unprovable."""
@@ -666,17 +755,52 @@ class JobService:
                     error="cancellation deferred; runner did not confirm shutdown",
                 )
 
-        if not self._discard_run_secrets(job):
-            await store.heartbeat(
-                session, job, lease_seconds=self._settings.lease_seconds
-            )
-            return PollOutcome(
-                job_id=job.job_id,
-                status=RunStatus.RUNNING,
-                error="runtime cleanup deferred; shutdown is not proven",
-            )
+        cleanup = self._discard_run_secrets(job)
+        if not cleanup.complete:
+            if cleanup.progressed:
+                job.terminalization_attempts = 0
+                await store.heartbeat(
+                    session, job, lease_seconds=self._settings.lease_seconds
+                )
+                return PollOutcome(
+                    job_id=job.job_id,
+                    status=RunStatus.RUNNING,
+                    error="runtime cleanup incomplete; cancellation will resume",
+                )
+            return await self._retry_cancellation_cleanup(session, job, cleanup)
         await store.ack(session, job, status=RunStatus.CANCELLED)
         return PollOutcome(job_id=job.job_id, status=RunStatus.CANCELLED)
+
+    async def _retry_cancellation_cleanup(
+        self,
+        session: AsyncSession,
+        job: JobSubmission,
+        cleanup: EvidenceCleanupResult,
+    ) -> PollOutcome:
+        """Bound zero-progress cancellation cleanup without reopening spend."""
+
+        error = (
+            "runtime cleanup blocked by provider liveness"
+            if cleanup.provider_blocked
+            else "runtime cleanup made no progress"
+        )
+        job.terminalization_attempts += 1
+        job.last_error = error
+        if job.terminalization_attempts >= job.max_attempts:
+            logger.warning(
+                "cancellation cleanup exhausted automatic retries for %s; "
+                "retained state requires janitor or manual remediation",
+                job.job_id,
+            )
+            await store.ack(session, job, status=RunStatus.CANCELLED)
+            return PollOutcome(
+                job_id=job.job_id,
+                status=RunStatus.CANCELLED,
+                error=error,
+            )
+        await store.heartbeat(session, job, lease_seconds=self._settings.lease_seconds)
+        await session.commit()
+        return PollOutcome(job_id=job.job_id, status=RunStatus.RUNNING, error=error)
 
     async def _credential_provenance(
         self, session: AsyncSession, job: JobSubmission
@@ -818,14 +942,28 @@ class JobService:
         # A transient processing failure must retain everything needed to retry
         # the already-paid result, while the durable terminal marker guarantees
         # that retaining it can never reopen Harbor launch spend.
-        if not self._discard_run_secrets(job):
-            await store.heartbeat(
-                session, job, lease_seconds=self._settings.lease_seconds
-            )
-            return PollOutcome(
-                job_id=job.job_id,
-                status=RunStatus.RUNNING,
-                error="runtime cleanup deferred; shutdown is not proven",
+        cleanup = self._discard_run_secrets(job)
+        if not cleanup.complete:
+            if cleanup.progressed:
+                job.terminalization_attempts = 0
+                await store.heartbeat(
+                    session, job, lease_seconds=self._settings.lease_seconds
+                )
+                return PollOutcome(
+                    job_id=job.job_id,
+                    status=RunStatus.RUNNING,
+                    error="runtime cleanup incomplete; terminalization will resume",
+                )
+            if cleanup.provider_blocked:
+                return await self._retry_terminalization(
+                    session,
+                    job,
+                    "runtime cleanup blocked by provider liveness",
+                )
+            return await self._retry_terminalization(
+                session,
+                job,
+                "runtime cleanup made no progress",
             )
 
         job.last_error = current.error
@@ -948,7 +1086,11 @@ class JobService:
     async def _finalize_terminalization_failure(
         self, session: AsyncSession, job: JobSubmission
     ) -> PollOutcome:
-        """Honestly fail exhausted bookkeeping, with cleanup still retry-owned."""
+        """Fail exhausted bookkeeping and stop automatic cleanup retries.
+
+        Any retained evidence remains inert and requires a later janitor or
+        manual remediation; terminal acknowledgement prevents relaunch spend.
+        """
         error = job.last_error or "terminal result processing failed"
         if job.kind == GATE_KIND and job.cancel_requested_at is None:
             try:
@@ -975,14 +1117,12 @@ class JobService:
             state=LiveStreamState.FAILED,
             scrub=_reject_untrusted_artifact,
         )
-        if not self._discard_run_secrets(job):
-            await store.heartbeat(
-                session, job, lease_seconds=self._settings.lease_seconds
-            )
-            return PollOutcome(
-                job_id=job.job_id,
-                status=RunStatus.RUNNING,
-                error="runtime cleanup deferred; shutdown is not proven",
+        cleanup = self._discard_run_secrets(job)
+        if not cleanup.complete:
+            logger.warning(
+                "terminal cleanup exhausted automatic retries for %s; "
+                "retained state requires janitor or manual remediation",
+                job.job_id,
             )
         await store.ack(session, job, status=RunStatus.FAILED)
         return PollOutcome(job_id=job.job_id, status=RunStatus.FAILED, error=error)
@@ -1293,11 +1433,12 @@ class JobService:
                     )
                     touched += 1
                     continue
-                if job.attempts >= job.max_attempts and not self._discard_run_secrets(
-                    job
-                ):
-                    await store.heartbeat(
-                        session, job, lease_seconds=self._settings.lease_seconds
+                if job.attempts >= job.max_attempts:
+                    await self._finish_exhausted_launch_cleanup(
+                        session,
+                        job,
+                        error=job.last_error or "launch failed",
+                        cleanup=self._discard_run_secrets(job),
                     )
                     touched += 1
             touched += await store.reclaim_expired(session)

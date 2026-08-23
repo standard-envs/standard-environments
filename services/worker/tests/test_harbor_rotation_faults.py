@@ -538,3 +538,167 @@ async def test_r8_rotation_failure_uses_registered_harbor_verification_hook(
         "exception_is_exact": rollback_fails,
     }
     assert observed == expected
+
+
+_RESOURCE_REASON = "verifier_resource_bounds_exceeded"
+
+
+def _make_resource_excess(verifier_dir: Path, variant: str) -> None:
+    (verifier_dir / "reward-errors.json").write_text(
+        '{"forged-secret":{"exception_type":"agent-forged-error"}}\n'
+    )
+    if variant == "entries":
+        for index in range(1_024):
+            (verifier_dir / f"attacker-entry-{index:04d}").touch()
+    elif variant == "depth":
+        current = verifier_dir
+        for index in range(33):
+            current = current / f"attacker-depth-{index:02d}"
+            current.mkdir()
+        (current / "payload").write_bytes(b"forged-deep-value\n")
+    elif variant == "allocated-blocks":
+        payload = verifier_dir / "attacker-allocated-payload"
+        descriptor = os.open(payload, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            chunk = os.urandom(1024 * 1024)
+            for _ in range(17):
+                os.write(descriptor, chunk)
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+        assert payload.stat().st_blocks * 512 > 16 * 1024 * 1024
+    else:  # pragma: no cover - test helper contract
+        raise AssertionError(f"unknown resource variant: {variant}")
+
+
+@pytest.mark.parametrize("variant", ["entries", "depth", "allocated-blocks"])
+async def test_r12_resource_preflight_refuses_before_quarantine_creation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    variant: str,
+) -> None:
+    """An agent-controlled old tree cannot make an oversized retained quarantine."""
+
+    harbor_output = tmp_path / "harbor-output"
+    harbor_output.mkdir()
+    event, verifier_dir, forged_details = _verification_event(harbor_output)
+    _make_resource_excess(verifier_dir, variant)
+    forged_errors = (verifier_dir / "reward-errors.json").read_bytes()
+    state_path = tmp_path / "host-state"
+    _private_plugin_state(state_path)
+    plugin = shim.PlatformEvidencePlugin(state_path=str(state_path.resolve()))
+    job = _HookJob()
+    await plugin.on_job_start(job)
+    [callback] = job.verification_callbacks
+
+    real_rename = shim.os.rename
+    rename_calls: list[tuple[Path, Path]] = []
+
+    def traced_rename(source: Any, destination: Any) -> None:
+        rename_calls.append((Path(source), Path(destination)))
+        real_rename(source, destination)
+
+    relative_stats = 0
+    real_stat = shim.os.stat
+
+    def traced_stat(path: Any, *args: Any, **kwargs: Any):
+        nonlocal relative_stats
+        if kwargs.get("dir_fd") is not None:
+            relative_stats += 1
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(shim.os, "rename", traced_rename)
+    monkeypatch.setattr(shim.os, "stat", traced_stat)
+    await callback(event)
+    await plugin.on_job_end(None)
+
+    status_path = state_path / f"isolation-status-{event.trial_id}.json"
+    status = json.loads(status_path.read_bytes()) if status_path.is_file() else None
+    quarantine = state_path / f"verifier-quarantine-{event.trial_id}"
+    replacement = state_path / f"verifier-replacement-{event.trial_id}"
+    original_details = verifier_dir / "reward-details.json"
+    original_errors = verifier_dir / "reward-errors.json"
+    assert {
+        "status": status,
+        "rename_calls": rename_calls,
+        "quarantine_created": quarantine.exists() or quarantine.is_symlink(),
+        "replacement_retained": replacement.exists() or replacement.is_symlink(),
+        "forged_details_stayed_original": original_details.is_file()
+        and original_details.read_bytes() == forged_details,
+        "forged_errors_stayed_original": original_errors.is_file()
+        and original_errors.read_bytes() == forged_errors,
+        "relative_stats_bounded": relative_stats <= 1_024,
+        "forged_value_logged": (
+            "agent-forged" in caplog.text or "forged-secret" in caplog.text
+        ),
+    } == {
+        "status": {"authority": "invalid", "reason": _RESOURCE_REASON},
+        "rename_calls": [],
+        "quarantine_created": False,
+        "replacement_retained": False,
+        "forged_details_stayed_original": True,
+        "forged_errors_stayed_original": True,
+        "relative_stats_bounded": True,
+        "forged_value_logged": False,
+    }
+
+
+@pytest.mark.parametrize("variant", ["entries", "allocated-blocks"])
+async def test_r12_preflight_caps_are_job_wide(tmp_path: Path, variant: str) -> None:
+    """Individually bounded trees cannot exceed the aggregate job allowance."""
+
+    harbor_output = tmp_path / "harbor-output"
+    harbor_output.mkdir()
+    inputs = (
+        ("first-trial", UUID("11111111-2222-4333-8444-555555555555")),
+        ("second-trial", UUID("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee")),
+    )
+    events = [
+        _verification_event(harbor_output, trial_name=name, trial_id=trial_id)
+        for name, trial_id in inputs
+    ]
+    chunk = os.urandom(1024 * 1024)
+    for _, verifier_dir, _ in events:
+        if variant == "entries":
+            for index in range(600):
+                (verifier_dir / f"entry-{index:03d}").touch()
+        else:
+            payload = verifier_dir / "nine-mib-allocated"
+            with payload.open("wb") as stream:
+                for _ in range(9):
+                    stream.write(chunk)
+                stream.flush()
+                os.fsync(stream.fileno())
+            assert payload.stat().st_blocks * 512 >= 9 * 1024 * 1024
+
+    state_path = tmp_path / "host-state"
+    _private_plugin_state(state_path)
+    plugin = shim.PlatformEvidencePlugin(state_path=str(state_path.resolve()))
+    job = _HookJob()
+    await plugin.on_job_start(job)
+    [callback] = job.verification_callbacks
+    for event, _, _ in events:
+        await callback(event)
+    await plugin.on_job_end(None)
+
+    first_event, first_verifier, _ = events[0]
+    second_event, second_verifier, _ = events[1]
+    second_status = state_path / f"isolation-status-{second_event.trial_id}.json"
+    assert {
+        "first_rotated": not any(first_verifier.iterdir()),
+        "first_quarantine": (
+            state_path / f"verifier-quarantine-{first_event.trial_id}"
+        ).is_dir(),
+        "second_refused_before_rotation": any(second_verifier.iterdir()),
+        "second_quarantine": (
+            state_path / f"verifier-quarantine-{second_event.trial_id}"
+        ).exists(),
+        "second_status": json.loads(second_status.read_bytes()),
+    } == {
+        "first_rotated": True,
+        "first_quarantine": True,
+        "second_refused_before_rotation": True,
+        "second_quarantine": False,
+        "second_status": {"authority": "invalid", "reason": _RESOURCE_REASON},
+    }

@@ -41,6 +41,7 @@ import sys
 import threading
 import time
 from datetime import UTC, datetime
+from itertools import islice
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -48,6 +49,7 @@ from uuid import UUID, uuid4
 import yaml
 
 from ge_core.credential_channel import RoleCredentialChannel
+from ge_core.harbor.evidence import EvidenceCleanupResult, gc_plugin_state_pass
 from ge_core.harbor.provider_liveness import docker_client_environment
 from ge_core.harbor_runtime import (
     abandon_launch_intent,
@@ -78,7 +80,7 @@ _RUNTIME_STATE_FILE = "runtime.json"
 _PLUGIN_MODULE = "ge_harbor_plugin"
 _PLUGIN_IMPORT_PATH = f"{_PLUGIN_MODULE}:PlatformEvidencePlugin"
 _PLUGIN_SOURCE_SHA256 = (
-    "529379eceaf76f530f11dec3645c5f4650afc472f2cf024b2e759494677044d9"
+    "bace7f466f1086a29523a584d2d6ae0c454a0703e0242468e491d3613eb6c107"
 )
 _PLUGIN_STATE_FILE = "private-state"
 _MAX_HANDLE_BYTES = 64 * 1024
@@ -90,6 +92,14 @@ class UnsafeJobEnvironment(ValueError):
 
 class UnsafeRuntimeState(RuntimeError):
     """The previous Harbor runtime is active or cannot be disproved."""
+
+
+class EvidenceCleanupIncomplete(RuntimeError):
+    """A prior bounded evidence cleanup must resume before another launch."""
+
+    def __init__(self, cleanup: EvidenceCleanupResult) -> None:
+        super().__init__("prior evidence cleanup incomplete")
+        self.cleanup = cleanup
 
 
 class LocalHarborRunner:
@@ -498,8 +508,12 @@ class LocalHarborRunner:
             raise
         return path
 
-    def discard_secrets(self, job_id: UUID) -> None:
-        """Destroy any credential material materialised for *job_id*.
+    def discard_secrets(self, job_id: UUID) -> EvidenceCleanupResult:
+        """Destroy credentials and advance bounded evidence GC for *job_id*.
+
+        The typed result lets the worker distinguish useful bounded progress
+        from zero-progress or provider-blocked retries without widening
+        ``JobRunner``.
 
         Called by the worker when a job reaches a terminal state. Idempotent,
         but deliberately refuses while Harbor is active or its identity is
@@ -519,30 +533,63 @@ class LocalHarborRunner:
         if state is RuntimeState.UNKNOWN:
             raise UnsafeRuntimeState(f"job {job_id} runtime identity is unknown")
         secrets_dir = self.job_dir(job_id) / _SECRETS_SUBDIR
-        if not secrets_dir.exists() and not secrets_dir.is_symlink():
-            return
-        if secrets_dir.is_symlink() or not secrets_dir.is_dir():
-            secrets_dir.unlink()
-        else:
-            shutil.rmtree(secrets_dir)
         if secrets_dir.exists() or secrets_dir.is_symlink():
-            raise OSError(f"credential directory still exists for job {job_id}")
-        self._discard_inert_evidence(job_id)
+            if secrets_dir.is_symlink() or not secrets_dir.is_dir():
+                secrets_dir.unlink()
+            else:
+                shutil.rmtree(secrets_dir)
+            if secrets_dir.exists() or secrets_dir.is_symlink():
+                raise OSError(f"credential directory still exists for job {job_id}")
+        return self._discard_inert_evidence(job_id)
 
-    def _discard_inert_evidence(self, job_id: UUID) -> None:
-        """Remove state-only roots while retaining every quarantine for later GC."""
+    def _discard_inert_evidence(self, job_id: UUID) -> EvidenceCleanupResult:
+        """Advance one bounded GC pass after every deterministic session is absent."""
         evidence_dir = self.job_dir(job_id) / _EVIDENCE_SUBDIR
+        output_dir = self._harbor_output_dir(job_id)
+        if not evidence_dir.exists() and not evidence_dir.is_symlink():
+            return EvidenceCleanupResult(complete=True, progressed=False)
         if evidence_dir.is_symlink() or not evidence_dir.is_dir():
-            return
-        for state_root in evidence_dir.iterdir():
-            if state_root.is_symlink() or not state_root.is_dir():
+            return EvidenceCleanupResult(complete=False, progressed=False)
+        if output_dir.is_symlink():
+            return EvidenceCleanupResult(
+                complete=False, progressed=False, provider_blocked=True
+            )
+        trials = (
+            list(islice(output_dir.iterdir(), 8_193)) if output_dir.is_dir() else []
+        )
+        if len(trials) > 8_192 or any(path.is_symlink() for path in trials):
+            return EvidenceCleanupResult(
+                complete=False, progressed=False, provider_blocked=True
+            )
+        trial_names = tuple(path.name for path in trials if path.is_dir())
+        state_roots = list(islice(evidence_dir.iterdir(), 65))
+        complete = len(state_roots) <= 64
+        progressed = False
+        provider_blocked = False
+        for state_root in state_roots[:64]:
+            if (
+                not state_root.name.startswith(".harbor-state-")
+                or state_root.is_symlink()
+                or not state_root.is_dir()
+            ):
+                complete = False
                 continue
-            entries = list(state_root.iterdir())
-            if any(entry.is_symlink() or entry.is_dir() for entry in entries):
-                continue
-            shutil.rmtree(state_root)
-        with contextlib.suppress(OSError):
-            evidence_dir.rmdir()
+            state_result = gc_plugin_state_pass(state_root, trial_names)
+            complete &= state_result.complete
+            progressed |= state_result.progressed
+            provider_blocked |= state_result.provider_blocked
+        if evidence_dir.exists():
+            try:
+                evidence_dir.rmdir()
+            except OSError:
+                complete = False
+            else:
+                progressed = True
+        return EvidenceCleanupResult(
+            complete=complete,
+            progressed=progressed,
+            provider_blocked=provider_blocked,
+        )
 
     def _discard_orphaned_secrets_before_submit(self, job_id: UUID) -> None:
         """Detach stale launch material without racing a live supervisor.
@@ -601,7 +648,9 @@ class LocalHarborRunner:
         job_dir = self.job_dir(spec.job_id)
         runtime_state_path = self._prepare_runtime_for_submit(spec.job_id)
         self._discard_orphaned_secrets_before_submit(spec.job_id)
-        self._discard_inert_evidence(spec.job_id)
+        prior_cleanup = self._discard_inert_evidence(spec.job_id)
+        if not prior_cleanup.complete:
+            raise EvidenceCleanupIncomplete(prior_cleanup)
         job_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         # An existing retry directory may have been created under a permissive
         # umask by an older worker. Tighten it before job.yaml, runtime links,

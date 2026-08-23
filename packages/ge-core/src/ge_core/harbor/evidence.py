@@ -8,6 +8,7 @@ trust activation remain later ticket-106 rungs.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import hmac
 import json
@@ -15,6 +16,7 @@ import os
 import re
 import stat
 import subprocess
+import time
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,6 +30,7 @@ EvidenceInvalidReason = Literal[
     "agent_session_absence_unproven",
     "verifier_session_absence_unproven",
     "verifier_isolation_unproven",
+    "verifier_resource_bounds_exceeded",
     "observation_failed",
     "isolation_unavailable",
     "artifact_identity_mismatch",
@@ -36,8 +39,21 @@ EvidenceInvalidReason = Literal[
 EvidenceAbsentReason = Literal["trial_cancelled"]
 EvidenceReason = EvidenceInvalidReason | EvidenceAbsentReason
 
+
+@dataclass(frozen=True, slots=True)
+class EvidenceCleanupResult:
+    """One bounded GC pass, including whether retry made useful progress."""
+
+    complete: bool
+    progressed: bool
+    provider_blocked: bool = False
+
+
 _REFERENCE_FORMAT = "ge-reference-harbor-envelope-v1"
 _CANCELLATION_PAYLOAD = b'{"authority":"absent","reason":"trial_cancelled"}\n'
+_RESOURCE_REFUSAL_PAYLOAD = (
+    b'{"authority":"invalid","reason":"verifier_resource_bounds_exceeded"}\n'
+)
 _REFERENCE_FILES = {
     "run-binding.json",
     "hmac.key",
@@ -49,6 +65,10 @@ _MAX_ARTIFACT_BYTES = 8 * 1024 * 1024
 _MAX_TRIALS = 8_192
 _MAX_VERIFIER_ENV_SESSION_ID_LEN = 63
 _PROVIDER_PROBE_TIMEOUT_SECONDS = 10
+_GC_MAX_REMOVALS = 64
+_GC_MAX_SECONDS = 0.05
+_GC_MAX_STATE_ENTRIES = 4 * _MAX_TRIALS + 8
+_QUARANTINE_PREFIX = "verifier-quarantine-"
 
 
 @dataclass(frozen=True, slots=True)
@@ -409,15 +429,7 @@ class _ObservationRotationCore:
             )
         if not pending_ids:
             return classified
-        try:
-            key = self._ops.read_bytes(state_dir / "hmac.key")
-        except OSError:
-            key = b""
-        if len(key) < 32:
-            failure = FilesystemEvidence("invalid", "observation_failed", False)
-            classified.update({trial_id: failure for trial_id in pending_ids})
-            return classified
-
+        key: bytes | None = None
         for trial_id in pending_ids:
             observation = observations.get(trial_id)
             if observation is None:
@@ -429,6 +441,27 @@ class _ObservationRotationCore:
             if absence_reason is not None:
                 classified[trial_id] = FilesystemEvidence(
                     "invalid", absence_reason, False
+                )
+                continue
+            try:
+                resource_status = self._ops.read_bytes(
+                    state_dir / f"isolation-status-{trial_id}.json"
+                )
+            except OSError:
+                resource_status = b""
+            if resource_status == _RESOURCE_REFUSAL_PAYLOAD:
+                classified[trial_id] = FilesystemEvidence(
+                    "invalid", "verifier_resource_bounds_exceeded", False
+                )
+                continue
+            if key is None:
+                try:
+                    key = self._ops.read_bytes(state_dir / "hmac.key")
+                except OSError:
+                    key = b""
+            if len(key) < 32:
+                classified[trial_id] = FilesystemEvidence(
+                    "invalid", "observation_failed", False
                 )
                 continue
             mutation_reason = self._artifact_mutation_reason(
@@ -482,6 +515,149 @@ def _provider_sessions(trial_name: str) -> tuple[str, str]:
         _docker_compose_project_name(f"{trial_name}__env"),
         _docker_compose_project_name(_verifier_session_id(trial_name)),
     )
+
+
+def gc_plugin_state_pass(
+    state_dir: Path, trial_names: Iterable[str]
+) -> EvidenceCleanupResult:
+    """Run one provider-gated, descriptor-relative, resumable GC pass."""
+
+    removals = 0
+
+    def result(
+        *, complete: bool = False, provider_blocked: bool = False
+    ) -> EvidenceCleanupResult:
+        return EvidenceCleanupResult(
+            complete=complete,
+            progressed=removals > 0,
+            provider_blocked=provider_blocked,
+        )
+
+    names = tuple(dict.fromkeys(trial_names))
+    ops = _RealOps()
+    for trial_name in names:
+        agent_session, verifier_session = _provider_sessions(trial_name)
+        if ops.provider_session_state(agent_session) != "absent":
+            return result(provider_blocked=True)
+        if ops.provider_session_state(verifier_session) != "absent":
+            return result(provider_blocked=True)
+
+    directory_flag = getattr(os, "O_DIRECTORY", 0)
+    nofollow_flag = getattr(os, "O_NOFOLLOW", 0)
+    if not directory_flag or not nofollow_flag:
+        return result()
+    flags = os.O_RDONLY | directory_flag | nofollow_flag
+    deadline = time.monotonic() + _GC_MAX_SECONDS
+
+    def budget_available() -> bool:
+        return removals < _GC_MAX_REMOVALS and time.monotonic() < deadline
+
+    def remove_tree_contents(directory: int) -> bool:
+        nonlocal removals
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                if not budget_available():
+                    return False
+                try:
+                    metadata = os.stat(
+                        entry.name, dir_fd=directory, follow_symlinks=False
+                    )
+                    if stat.S_ISDIR(metadata.st_mode):
+                        child = os.open(entry.name, flags, dir_fd=directory)
+                        try:
+                            if not remove_tree_contents(child):
+                                return False
+                        finally:
+                            os.close(child)
+                        os.rmdir(entry.name, dir_fd=directory)
+                    else:
+                        os.unlink(entry.name, dir_fd=directory)
+                    removals += 1
+                except OSError:
+                    return False
+        return True
+
+    def state_entry_names(directory: int) -> list[str] | None:
+        entries_seen: list[str] = []
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                if (
+                    len(entries_seen) >= _GC_MAX_STATE_ENTRIES
+                    or time.monotonic() >= deadline
+                ):
+                    return None
+                entries_seen.append(entry.name)
+        return entries_seen
+
+    try:
+        parent = os.open(state_dir.parent, flags)
+    except OSError:
+        return result()
+    try:
+        try:
+            state = os.open(state_dir.name, flags, dir_fd=parent)
+        except OSError:
+            return result()
+        try:
+            metadata = os.fstat(state)
+            if (
+                not stat.S_ISDIR(metadata.st_mode)
+                or metadata.st_uid != os.geteuid()
+                or stat.S_IMODE(metadata.st_mode) != 0o700
+            ):
+                return result()
+            state_names = state_entry_names(state)
+            if state_names is None:
+                return result()
+            quarantines = [
+                name for name in state_names if name.startswith(_QUARANTINE_PREFIX)
+            ]
+            if quarantines and not names:
+                return result(provider_blocked=True)
+            for name in quarantines:
+                try:
+                    UUID(name.removeprefix(_QUARANTINE_PREFIX))
+                    quarantine = os.open(name, flags, dir_fd=state)
+                except (OSError, ValueError):
+                    return result()
+                try:
+                    if not remove_tree_contents(quarantine) or not budget_available():
+                        return result()
+                finally:
+                    os.close(quarantine)
+                try:
+                    os.rmdir(name, dir_fd=state)
+                except OSError:
+                    return result()
+                removals += 1
+
+            remaining = state_entry_names(state)
+            if remaining is None:
+                return result()
+            for name in remaining:
+                if not budget_available():
+                    return result()
+                try:
+                    metadata = os.stat(name, dir_fd=state, follow_symlinks=False)
+                    if stat.S_ISDIR(metadata.st_mode):
+                        os.rmdir(name, dir_fd=state)
+                    else:
+                        os.unlink(name, dir_fd=state)
+                    removals += 1
+                except OSError:
+                    return result()
+        finally:
+            os.close(state)
+        try:
+            os.rmdir(state_dir.name, dir_fd=parent)
+        except OSError:
+            return result()
+        removals += 1
+    finally:
+        os.close(parent)
+    with contextlib.suppress(OSError):
+        state_dir.parent.rmdir()
+    return result(complete=True)
 
 
 def _json_bytes(value: object) -> bytes:

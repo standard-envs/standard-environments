@@ -29,12 +29,14 @@ from uuid import UUID, uuid4
 import pytest
 import yaml
 
+import ge_core.adapters.local_runner as local_runner_module
 from ge_core.adapters.local_runner import (
     LocalHarborRunner,
     UnsafeJobEnvironment,
     UnsafeRuntimeState,
 )
 from ge_core.credential_channel import RoleCredentialChannel
+from ge_core.harbor import evidence as harbor_evidence
 from ge_core.harbor.provider_liveness import DOCKER_CLIENT_ENV_NAMES
 from ge_core.harbor_runtime import runtime_state as probe_runtime_state
 from ge_core.models.credential import (
@@ -1015,6 +1017,81 @@ async def test_retry_and_terminal_cleanup_remove_harbor_plugin_state(
     assert second.status is RunStatus.SUCCEEDED
     runner.discard_secrets(spec.job_id)
     assert not list(job_dir.rglob(".harbor-*"))
+
+
+@pytest.mark.parametrize("provider_state", ["absent", "live", "unknown"])
+def test_retry_submit_refuses_incomplete_prior_evidence_cleanup(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    provider_state: str,
+) -> None:
+    """A retry cannot overlap prior quarantine GC with another paid attempt."""
+
+    class FixedProviderOps:
+        def provider_session_state(self, _session_id: str) -> str:
+            return provider_state
+
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    spec = _spec()
+    job_dir = runner.job_dir(spec.job_id)
+    job_dir.mkdir(parents=True)
+    _, state_path = runner._prepare_harbor_plugin(job_dir)  # noqa: SLF001
+    trial_dir = runner._harbor_output_dir(spec.job_id) / "retry-trial"  # noqa: SLF001
+    trial_dir.mkdir(parents=True)
+    quarantine = state_path / f"verifier-quarantine-{uuid4()}"
+    quarantine.mkdir()
+    entry_count = 130 if provider_state == "absent" else 1
+    for index in range(entry_count):
+        (quarantine / f"prior-{index:03d}").write_bytes(b"x")
+    monkeypatch.setattr(harbor_evidence, "_RealOps", FixedProviderOps)
+
+    prepare_calls = 0
+    popen_calls = 0
+
+    def forbidden_prepare(_job_dir: Path):
+        nonlocal prepare_calls
+        prepare_calls += 1
+        raise AssertionError("new plugin state prepared before prior cleanup")
+
+    def forbidden_popen(*_args: Any, **_kwargs: Any):
+        nonlocal popen_calls
+        popen_calls += 1
+        raise AssertionError("Harbor launched before prior cleanup")
+
+    monkeypatch.setattr(runner, "_prepare_harbor_plugin", forbidden_prepare)
+    monkeypatch.setattr(local_runner_module.subprocess, "Popen", forbidden_popen)
+
+    with pytest.raises(
+        RuntimeError, match="prior evidence cleanup incomplete"
+    ) as caught:
+        runner._submit_sync(spec)  # noqa: SLF001
+
+    assert type(caught.value).__name__ == "EvidenceCleanupIncomplete"
+    cleanup = caught.value.cleanup
+    assert not cleanup.complete
+    assert cleanup.progressed is (provider_state == "absent")
+    assert cleanup.provider_blocked is (provider_state != "absent")
+    assert prepare_calls == 0
+    assert popen_calls == 0
+    assert quarantine.is_dir()
+    remaining = len(list(quarantine.iterdir()))
+    if provider_state == "absent":
+        assert 0 < remaining < entry_count
+        for _ in range(10):
+            try:
+                runner._submit_sync(spec)  # noqa: SLF001
+            except RuntimeError as exc:
+                assert type(exc).__name__ == "EvidenceCleanupIncomplete"
+            except AssertionError as exc:
+                assert str(exc) == "new plugin state prepared before prior cleanup"
+                break
+        else:  # pragma: no cover - bounded test failure diagnostic
+            raise AssertionError("cleanup retry never reached fresh plugin preparation")
+        assert prepare_calls == 1
+        assert popen_calls == 0
+        assert not state_path.exists()
+    else:
+        assert remaining == entry_count
 
 
 def test_discard_secrets_propagates_removal_failure(
