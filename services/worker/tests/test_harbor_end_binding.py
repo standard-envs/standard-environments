@@ -208,7 +208,7 @@ def test_r13_resource_refusal_precedes_job_receipt_failure(
         "invalid", "verifier_resource_bounds_exceeded", False
     )
     assert classified[receipt_trial] == harbor_evidence.FilesystemEvidence(
-        "invalid", "receipt_reconciliation_failed", False
+        "invalid", "receipt_bytes_conflict", False
     )
     assert receipt_calls == 1
     assert sum(ops.reads[name] for name in harbor_evidence._ARTIFACT_NAMES) == 0  # noqa: SLF001

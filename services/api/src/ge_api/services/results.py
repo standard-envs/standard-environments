@@ -65,6 +65,7 @@ from ge_api.db.tables import (
     CostAttribution,
     DraftQualityCheckRun,
     Job,
+    JobSubmission,
     Model,
     Trial,
     TrialCriterionResult,
@@ -137,6 +138,10 @@ _INVALID_EVIDENCE_REASONS = frozenset(
         "output_identity_mismatch",
         "child_exit_unproven",
         "receipt_reconciliation_failed",
+        "receipt_bytes_conflict",
+        "receipt_temp_conflict",
+        "receipt_payload_conflict",
+        "receipt_state_conflict",
     }
 )
 
@@ -172,6 +177,7 @@ class _TrialEvidence:
     reward_details: Mapping[str, Any] | None = None
     reward_details_present: bool = False
     reward_errors: Mapping[str, Any] | None = None
+    receipt_digest: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -323,6 +329,7 @@ def _read_trial_results(
                     reward_details=reward_details,
                     reward_details_present=evidence.sidecars_allowed,
                     reward_errors=reward_errors,
+                    receipt_digest=evidence.receipt_digest,
                 ),
             )
         )
@@ -372,6 +379,127 @@ def _read_lock_digest(lock_path: Path) -> str | None:
 
 def _quality_run_query(job_id: UUID) -> Any:
     return sa.select(DraftQualityCheckRun).filter_by(job_id=job_id).with_for_update()
+
+
+async def _receipt_replay_outcome(
+    session: AsyncSession,
+    *,
+    job_id: UUID,
+    job_payload: object,
+    candidates: list[_TrialCandidate],
+    n_unreadable: int,
+    scrub: Callable[[str], str],
+) -> IngestSummary | None:
+    """Return a no-write terminal outcome for canonical replay or conflict.
+
+    Receipt identity is a private typed value from deep reconciliation. Raw
+    mappings cannot select this policy. Exact replay returns existing counts
+    without touching rows or timestamps; any changed receipt-bound payload
+    reports one fixed conflict and leaves the prior transaction intact.
+    """
+    protected = [
+        candidate
+        for candidate in candidates
+        if candidate.evidence.receipt_digest is not None
+    ]
+    if not protected:
+        return None
+    existing_job = await session.get(Job, job_id, populate_existing=True)
+    if existing_job is None:
+        return None
+    job_conflict = existing_job.harbor_payload != job_payload
+    identical_ids: list[UUID] = []
+    conflicts: list[QuarantinedTrial] = []
+    unprotected_changed = False
+
+    def conflict(candidate: _TrialCandidate, trial_id: UUID | None) -> None:
+        evidence_reason = candidate.evidence.reason
+        reason = (
+            evidence_reason
+            if isinstance(evidence_reason, str)
+            and evidence_reason != "verifier_isolation_unproven"
+            else "receipt_payload_conflict"
+        )
+        conflicts.append(QuarantinedTrial(trial_id=trial_id, reason=reason))
+
+    if job_conflict:
+        for candidate in protected:
+            result = candidate.result
+            trial_id = _uuid(result.get("id")) if isinstance(result, dict) else None
+            conflict(candidate, trial_id)
+    else:
+        for candidate in candidates:
+            is_protected = candidate.evidence.receipt_digest is not None
+            result = candidate.result
+            if not isinstance(result, dict):
+                if is_protected:
+                    conflict(candidate, None)
+                else:
+                    unprotected_changed = True
+                continue
+            trial_id = _uuid(result.get("id"))
+            if trial_id is None:
+                if is_protected:
+                    conflict(candidate, None)
+                else:
+                    unprotected_changed = True
+                continue
+            existing = await session.get(Trial, trial_id, populate_existing=True)
+            if existing is None:
+                if is_protected:
+                    conflict(candidate, trial_id)
+                else:
+                    unprotected_changed = True
+                continue
+            try:
+                sanitized = cast(dict[str, Any], strip_reserved_fields(result))
+                incoming_payload = _scrubbed(sanitized, scrub)
+                if not isinstance(incoming_payload, dict):
+                    raise ValueError("scrubbed trial payload must be an object")
+                incoming_payload.update(_evidence_projection(candidate.evidence))
+            except (TypeError, ValueError, RecursionError):
+                if is_protected:
+                    conflict(candidate, trial_id)
+                else:
+                    unprotected_changed = True
+                continue
+            if existing.harbor_payload == incoming_payload:
+                identical_ids.append(trial_id)
+            elif is_protected:
+                conflict(candidate, trial_id)
+            else:
+                unprotected_changed = True
+
+    if conflicts:
+        return IngestSummary(
+            job_id=job_id,
+            n_trials=0,
+            n_rewards=0,
+            n_cost_records=0,
+            n_unreadable=n_unreadable,
+            quarantined=tuple(conflicts),
+        )
+    if unprotected_changed:
+        return None
+    if len(identical_ids) != len(candidates):
+        return None
+    reward_count = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(TrialReward)
+        .where(TrialReward.trial_id.in_(identical_ids))
+    )
+    cost_count = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(CostAttribution)
+        .where(CostAttribution.trial_id.in_(identical_ids))
+    )
+    return IngestSummary(
+        job_id=job_id,
+        n_trials=len(identical_ids),
+        n_rewards=int(reward_count or 0),
+        n_cost_records=int(cost_count or 0),
+        n_unreadable=n_unreadable,
+    )
 
 
 async def ingest_job_result(
@@ -427,10 +555,32 @@ async def ingest_job_result(
         n_unreadable = batch.unreadable
     effective_source = _credential_source(credential_source)
 
+    # Serialize the compare-and-write boundary even for the first relational
+    # ingest, when no Job/Trial row exists yet to lock. Worker leases prevent
+    # ordinary duplication, but this row lock also closes concurrent recovery,
+    # manual, and cancellation callers around the same platform job identity.
+    locked_job_id = await session.scalar(
+        sa.select(JobSubmission.job_id)
+        .where(JobSubmission.job_id == job_id)
+        .with_for_update()
+    )
+    if locked_job_id is None:
+        raise RuntimeError("result ingest requires a platform job submission")
+
     # The payload minus `trial_results`: those become rows, and duplicating a
     # 5,000-trial array in a jsonb column makes the row unreadable and the
     # table enormous for no query anyone runs.
     payload = _scrubbed(_strip_job_payload(result), scrub)
+    replay_outcome = await _receipt_replay_outcome(
+        session,
+        job_id=job_id,
+        job_payload=payload,
+        candidates=trial_candidates,
+        n_unreadable=n_unreadable,
+        scrub=scrub,
+    )
+    if replay_outcome is not None:
+        return replay_outcome
 
     values: dict[str, Any] = {
         "job_id": job_id,

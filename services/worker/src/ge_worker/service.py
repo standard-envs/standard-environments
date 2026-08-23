@@ -42,6 +42,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import (
     DraftQualityCheckRun,
+    Job,
     JobSubmission,
     Trial,
     UserCredential,
@@ -861,6 +862,14 @@ class JobService:
         if job.terminalization_attempts >= job.max_attempts:
             return await self._finalize_terminalization_failure(session, job)
 
+        # The Job row and all trial/reward/cost rows committed atomically before
+        # cleanup began. A restart or bounded cleanup retry must not re-read
+        # private state that cleanup may already have partially destroyed.
+        if await session.get(Job, job.job_id, populate_existing=True) is not None:
+            return await self._cleanup_and_ack_terminal(
+                session, job, current, ingested=None
+            )
+
         # Succeeded, failed, or cancelled: Harbor may have written results, and
         # completed trials are still worth having (and may already be paid for).
         # Ingest first, decide the job's fate second. A cancelled run with no
@@ -943,6 +952,16 @@ class JobService:
         # terminalization and converges idempotently; it never reopens launch.
         await session.commit()
 
+        return await self._cleanup_and_ack_terminal(session, job, current, ingested)
+
+    async def _cleanup_and_ack_terminal(
+        self,
+        session: AsyncSession,
+        job: JobSubmission,
+        current: RunHandle,
+        ingested: IngestSummary | None,
+    ) -> PollOutcome:
+        """Resume irreversible cleanup without re-reading committed evidence."""
         # Ack belongs to the next transaction and follows the cleanup contract.
         # A transient cleanup failure retains a RUNNING terminal marker and all
         # already-paid relational evidence for a later bounded cleanup pass.

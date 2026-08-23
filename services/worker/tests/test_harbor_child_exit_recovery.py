@@ -387,6 +387,42 @@ def test_r13_restart_after_receipt_temp_finishes_atomic_publish(
     )
 
 
+def test_r17a_restart_repairs_no_replace_publish_link_without_overwrite(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        harbor_evidence._RealOps,  # noqa: SLF001 - deterministic provider absence
+        "provider_session_state",
+        lambda _self, _session_id: "absent",
+    )
+    staged, binding, trial_id = _stage(tmp_path, uuid4())
+    state = staged.child_exit_path.parent
+    expected = _expected_receipt(staged, binding)
+    temporary = state / ".receipt.json.tmp"
+    temporary.write_bytes(expected)
+    os.chmod(temporary, 0o600)
+    receipt = state / "receipt.json"
+    os.link(temporary, receipt)
+    assert receipt.stat().st_nlink == temporary.stat().st_nlink == 2
+
+    evidence = _reconcile(staged, trial_id)
+    assert evidence.reason == "verifier_isolation_unproven"
+    assert evidence.receipt_digest == hashlib.sha256(expected).hexdigest()
+
+    assert receipt.read_bytes() == expected
+    assert receipt.stat().st_nlink == 1
+    assert not temporary.exists()
+
+    monkeypatch.setattr(
+        harbor_evidence._ObservationRotationCore,  # noqa: SLF001 - replay fault
+        "_publish_receipt",
+        lambda _self, _state, _payload: (None, "receipt_reconciliation_failed"),
+    )
+    failed_replay = _reconcile(staged, trial_id)
+    assert failed_replay.reason == "receipt_reconciliation_failed"
+    assert failed_replay.receipt_digest == hashlib.sha256(expected).hexdigest()
+
+
 @pytest.mark.parametrize("temp_state", ["matching", "conflicting"])
 def test_r13_published_receipt_settles_coexisting_temp_idempotently(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, temp_state: str
@@ -407,20 +443,24 @@ def test_r13_published_receipt_settles_coexisting_temp_idempotently(
     temporary.write_bytes(temp_payload)
     os.chmod(temporary, 0o600)
 
-    assert _reconcile(staged, trial_id).reason == "verifier_isolation_unproven"
-
-    assert receipt.read_bytes() == expected
-    assert not temporary.exists()
-    rejected = list(state.glob(".receipt.rejected-*"))
-    assert [path.read_bytes() for path in rejected] == (
-        [] if temp_state == "matching" else [temp_payload]
+    expected_reason = (
+        "verifier_isolation_unproven"
+        if temp_state == "matching"
+        else "receipt_temp_conflict"
     )
-    rejected_names = [path.name for path in rejected]
+    assert _classify(staged, trial_id).reason == expected_reason
+    assert temporary.exists()  # read-only inspection never settles receipt state
+    assert _reconcile(staged, trial_id).reason == expected_reason
 
-    assert _reconcile(staged, trial_id).reason == "verifier_isolation_unproven"
     assert receipt.read_bytes() == expected
-    assert not temporary.exists()
-    assert [path.name for path in state.glob(".receipt.rejected-*")] == rejected_names
+    assert temporary.exists() is (temp_state == "conflicting")
+    if temporary.exists():
+        assert temporary.read_bytes() == temp_payload
+    assert not list(state.glob(".receipt.rejected-*"))
+
+    assert _reconcile(staged, trial_id).reason == expected_reason
+    assert receipt.read_bytes() == expected
+    assert temporary.exists() is (temp_state == "conflicting")
 
 
 def test_r13_published_receipt_without_temp_is_stable_across_state_mode_drift(
@@ -714,7 +754,11 @@ class _NoRelaunchRunner(LocalHarborRunner):
 
 
 @pytest.mark.parametrize(
-    "failure_reason", ["child_exit_unproven", "receipt_reconciliation_failed"]
+    ("failure_reason", "expected_reason"),
+    [
+        ("child_exit_unproven", "child_exit_unproven"),
+        ("conflicting_receipt", "receipt_bytes_conflict"),
+    ],
 )
 async def test_r13_worker_persists_fail_closed_aggregate_without_sidecars(
     session,
@@ -722,6 +766,7 @@ async def test_r13_worker_persists_fail_closed_aggregate_without_sidecars(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     failure_reason: str,
+    expected_reason: str,
 ) -> None:
     monkeypatch.setattr(
         harbor_evidence._RealOps,  # noqa: SLF001 - deterministic provider absence
@@ -767,7 +812,7 @@ async def test_r13_worker_persists_fail_closed_aggregate_without_sidecars(
     trial = await session.get(Trial, trial_id)
     assert trial is not None
     assert trial.harbor_payload[AUTHORITY_KEY] == "invalid"
-    assert trial.harbor_payload[AUTHORITY_REASON_KEY] == failure_reason
+    assert trial.harbor_payload[AUTHORITY_REASON_KEY] == expected_reason
     assert "host_attested" not in json.dumps(trial.harbor_payload, sort_keys=True)
     criterion_count = await session.scalar(
         sa.select(sa.func.count())
