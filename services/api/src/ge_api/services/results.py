@@ -128,6 +128,11 @@ _INVALID_EVIDENCE_REASONS = frozenset(
         "isolation_unavailable",
         "artifact_identity_mismatch",
         "artifact_hmac_mismatch",
+        "result_identity_mismatch",
+        "lock_identity_mismatch",
+        "harbor_job_identity_mismatch",
+        "platform_job_identity_mismatch",
+        "output_identity_mismatch",
         "child_exit_unproven",
         "receipt_reconciliation_failed",
     }
@@ -227,6 +232,7 @@ def _read_trial_results(
     output_dir: Path | str | None,
     *,
     expected_platform_job_id: UUID | None = None,
+    expected_harbor_job_id: UUID | None = None,
     _publish_receipt: bool = False,
 ) -> _TrialReadBatch:
     """Read trials and retain an explicit count of files that could not parse."""
@@ -260,12 +266,14 @@ def _read_trial_results(
         evidence_by_trial_id = reconcile_completed_runs(
             root,
             expected_platform_job_id=expected_platform_job_id,
+            expected_harbor_job_id=expected_harbor_job_id,
             trial_ids=trial_ids,
         )
     else:
         evidence_by_trial_id = inspect_completed_runs(
             root,
             expected_platform_job_id=expected_platform_job_id,
+            expected_harbor_job_id=expected_harbor_job_id,
             trial_ids=trial_ids,
         )
     candidates: list[_TrialCandidate] = []
@@ -388,6 +396,7 @@ async def ingest_job_result(
             _read_trial_results,
             output_dir,
             expected_platform_job_id=job_id,
+            expected_harbor_job_id=_uuid(result.get("id")),
             _publish_receipt=True,
         )
         trial_candidates = batch.candidates
