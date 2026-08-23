@@ -44,6 +44,7 @@ of `TrialLock.task.digest`. Joining on it would silently never match.
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
 import logging
 import math
@@ -65,6 +66,7 @@ from ge_api.db.tables import (
     CostAttribution,
     DraftQualityCheckRun,
     Job,
+    JobSubmission,
     Model,
     Trial,
     TrialCriterionResult,
@@ -120,6 +122,7 @@ _JOB_STAT_COLUMNS = (
 )
 _EVIDENCE_AUTHORITY = "_ge_evidence_authority"
 _EVIDENCE_REASON = "_ge_evidence_reason"
+_EVIDENCE_JOB_HMAC = "_ge_evidence_job_hmac_sha256"
 _INVALID_EVIDENCE_REASONS = frozenset(
     {
         "agent_session_absence_unproven",
@@ -137,6 +140,10 @@ _INVALID_EVIDENCE_REASONS = frozenset(
         "output_identity_mismatch",
         "child_exit_unproven",
         "receipt_reconciliation_failed",
+        "receipt_bytes_conflict",
+        "receipt_temp_conflict",
+        "receipt_payload_conflict",
+        "receipt_state_conflict",
     }
 )
 
@@ -172,6 +179,8 @@ class _TrialEvidence:
     reward_details: Mapping[str, Any] | None = None
     reward_details_present: bool = False
     reward_errors: Mapping[str, Any] | None = None
+    receipt_digest: str | None = None
+    replay_payload_hmac: Callable[[object], str | None] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -323,6 +332,12 @@ def _read_trial_results(
                     reward_details=reward_details,
                     reward_details_present=evidence.sidecars_allowed,
                     reward_errors=reward_errors,
+                    receipt_digest=evidence.receipt_digest,
+                    replay_payload_hmac=(
+                        evidence.protected_payload_hmac
+                        if evidence.replay_protected
+                        else None
+                    ),
                 ),
             )
         )
@@ -372,6 +387,163 @@ def _read_lock_digest(lock_path: Path) -> str | None:
 
 def _quality_run_query(job_id: UUID) -> Any:
     return sa.select(DraftQualityCheckRun).filter_by(job_id=job_id).with_for_update()
+
+
+async def _receipt_replay_outcome(
+    session: AsyncSession,
+    *,
+    job_id: UUID,
+    job_payload: object,
+    job_replay_hmac: str | None,
+    candidates: list[_TrialCandidate],
+    n_unreadable: int,
+    scrub: Callable[[str], str],
+) -> IngestSummary | None:
+    """Return a no-write terminal outcome for canonical replay or conflict.
+
+    Receipt identity is a private typed value from deep reconciliation. Raw
+    mappings cannot select this policy. Exact replay returns existing counts
+    without touching rows or timestamps; any changed receipt-bound payload
+    reports one fixed conflict and leaves the prior transaction intact.
+    """
+    protected = [
+        candidate
+        for candidate in candidates
+        if candidate.evidence.receipt_digest is not None
+    ]
+    if not protected:
+        return None
+    existing_job = await session.get(Job, job_id, populate_existing=True)
+    if existing_job is None:
+        return None
+    stored_job_payload = existing_job.harbor_payload
+    stored_job_hmac = (
+        stored_job_payload.get(_EVIDENCE_JOB_HMAC)
+        if isinstance(stored_job_payload, Mapping)
+        else None
+    )
+    if job_replay_hmac is not None and isinstance(stored_job_hmac, str):
+        job_conflict = not hmac.compare_digest(stored_job_hmac, job_replay_hmac)
+    elif job_replay_hmac is not None and isinstance(job_payload, Mapping):
+        bootstrap_payload = dict(job_payload)
+        bootstrap_payload.pop(_EVIDENCE_JOB_HMAC, None)
+        job_conflict = stored_job_payload != bootstrap_payload
+        if not job_conflict:
+            # Pre-anchor rows may gain only the keyed identity. Exact equality of
+            # the already-scrubbed projection prevents this repair from storing
+            # bytes hidden by a changed credential set.
+            existing_job.harbor_payload = dict(job_payload)
+    else:
+        # Conflict evidence has no replay authenticator. The stored platform HMAC
+        # keeps this fail-closed without comparing current raw credential bytes.
+        job_conflict = existing_job.harbor_payload != job_payload
+    identical_ids: list[UUID] = []
+    conflicts: list[QuarantinedTrial] = []
+    unprotected_changed: list[UUID | None] = []
+
+    def conflict(candidate: _TrialCandidate, trial_id: UUID | None) -> None:
+        evidence_reason = candidate.evidence.reason
+        reason = (
+            evidence_reason
+            if isinstance(evidence_reason, str)
+            and evidence_reason != "verifier_isolation_unproven"
+            else "receipt_payload_conflict"
+        )
+        conflicts.append(QuarantinedTrial(trial_id=trial_id, reason=reason))
+
+    if job_conflict:
+        for candidate in protected:
+            result = candidate.result
+            trial_id = _uuid(result.get("id")) if isinstance(result, dict) else None
+            conflict(candidate, trial_id)
+    else:
+        for candidate in candidates:
+            is_protected = candidate.evidence.receipt_digest is not None
+            result = candidate.result
+            if not isinstance(result, dict):
+                if is_protected:
+                    conflict(candidate, None)
+                else:
+                    unprotected_changed.append(None)
+                continue
+            trial_id = _uuid(result.get("id"))
+            if trial_id is None:
+                if is_protected:
+                    conflict(candidate, None)
+                else:
+                    unprotected_changed.append(None)
+                continue
+            existing = await session.get(Trial, trial_id, populate_existing=True)
+            if existing is None:
+                if is_protected:
+                    conflict(candidate, trial_id)
+                else:
+                    unprotected_changed.append(trial_id)
+                continue
+            if is_protected:
+                try:
+                    expected_projection = _evidence_projection(candidate.evidence)
+                except ValueError:
+                    conflict(candidate, trial_id)
+                    continue
+                stored_projection = {
+                    key: existing.harbor_payload[key]
+                    for key in (_EVIDENCE_AUTHORITY, _EVIDENCE_REASON)
+                    if key in existing.harbor_payload
+                }
+                if stored_projection == expected_projection:
+                    # The per-receipt Job HMAC proves the raw job mapping and the
+                    # END journal proves this trial result. Mutable scrub output
+                    # is neither identity nor safe input to a replay comparison.
+                    identical_ids.append(trial_id)
+                else:
+                    conflict(candidate, trial_id)
+                continue
+            try:
+                sanitized = cast(dict[str, Any], strip_reserved_fields(result))
+                incoming_payload = _scrubbed(sanitized, scrub)
+                if not isinstance(incoming_payload, dict):
+                    raise ValueError("scrubbed trial payload must be an object")
+                incoming_payload.update(_evidence_projection(candidate.evidence))
+            except (TypeError, ValueError, RecursionError):
+                unprotected_changed.append(trial_id)
+                continue
+            if existing.harbor_payload == incoming_payload:
+                identical_ids.append(trial_id)
+            else:
+                unprotected_changed.append(trial_id)
+
+    if unprotected_changed and not conflicts:
+        conflicts.extend(
+            QuarantinedTrial(trial_id=trial_id, reason="receipt_payload_conflict")
+            for trial_id in dict.fromkeys(unprotected_changed)
+        )
+    if conflicts:
+        return IngestSummary(
+            job_id=job_id,
+            n_trials=0,
+            n_rewards=0,
+            n_cost_records=0,
+            n_unreadable=n_unreadable,
+            quarantined=tuple(conflicts),
+        )
+    reward_count = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(TrialReward)
+        .where(TrialReward.trial_id.in_(identical_ids))
+    )
+    cost_count = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(CostAttribution)
+        .where(CostAttribution.trial_id.in_(identical_ids))
+    )
+    return IngestSummary(
+        job_id=job_id,
+        n_trials=len(identical_ids),
+        n_rewards=int(reward_count or 0),
+        n_cost_records=int(cost_count or 0),
+        n_unreadable=n_unreadable,
+    )
 
 
 async def ingest_job_result(
@@ -427,10 +599,53 @@ async def ingest_job_result(
         n_unreadable = batch.unreadable
     effective_source = _credential_source(credential_source)
 
+    # Serialize the compare-and-write boundary even for the first relational
+    # ingest, when no Job/Trial row exists yet to lock. Worker leases prevent
+    # ordinary duplication, but this row lock also closes concurrent recovery,
+    # manual, and cancellation callers around the same platform job identity.
+    locked_job_id = await session.scalar(
+        sa.select(JobSubmission.job_id)
+        .where(JobSubmission.job_id == job_id)
+        .with_for_update()
+    )
+    if locked_job_id is None:
+        raise RuntimeError("result ingest requires a platform job submission")
+
     # The payload minus `trial_results`: those become rows, and duplicating a
     # 5,000-trial array in a jsonb column makes the row unreadable and the
     # table enormous for no query anyone runs.
-    payload = _scrubbed(_strip_job_payload(result), scrub)
+    stripped_job_payload = _strip_job_payload(result)
+    replay_authenticator = next(
+        (
+            candidate.evidence.replay_payload_hmac
+            for candidate in trial_candidates
+            if candidate.evidence.replay_payload_hmac is not None
+        ),
+        None,
+    )
+    replay_job_hmac = (
+        replay_authenticator(stripped_job_payload)
+        if replay_authenticator is not None
+        else None
+    )
+    payload = _scrubbed(stripped_job_payload, scrub)
+    if replay_job_hmac is not None and isinstance(payload, dict):
+        # Raw `_ge_*` input was stripped before authentication. Only this
+        # platform-created, per-receipt keyed identity can select replay policy.
+        payload[_EVIDENCE_JOB_HMAC] = replay_job_hmac
+    replay_outcome = await _receipt_replay_outcome(
+        session,
+        job_id=job_id,
+        job_payload=payload,
+        job_replay_hmac=replay_job_hmac,
+        candidates=trial_candidates,
+        n_unreadable=n_unreadable,
+        scrub=scrub,
+    )
+    if replay_outcome is not None:
+        return replay_outcome
+    if replay_job_hmac is not None and not isinstance(payload, dict):
+        raise ValueError("protected job payload scrubbed to a non-object")
 
     values: dict[str, Any] = {
         "job_id": job_id,

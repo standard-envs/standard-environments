@@ -19,7 +19,7 @@ import stat
 import subprocess
 import time
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, Protocol, cast
 from uuid import UUID, uuid4
@@ -43,6 +43,10 @@ EvidenceInvalidReason = Literal[
     "output_identity_mismatch",
     "child_exit_unproven",
     "receipt_reconciliation_failed",
+    "receipt_bytes_conflict",
+    "receipt_temp_conflict",
+    "receipt_payload_conflict",
+    "receipt_state_conflict",
 ]
 EvidenceAbsentReason = Literal["trial_cancelled"]
 EvidenceReason = EvidenceInvalidReason | EvidenceAbsentReason
@@ -125,6 +129,24 @@ class FilesystemEvidence:
     authority: EvidenceAuthority
     reason: EvidenceReason | None
     sidecars_allowed: bool
+    # Private replay token. It is produced only from a stable canonical receipt,
+    # never from a Harbor mapping, and is intentionally outside value equality so
+    # the public three-field classification contract remains unchanged.
+    receipt_digest: str | None = field(default=None, compare=False, repr=False)
+    _replay_hmac_key: bytes | None = field(default=None, compare=False, repr=False)
+
+    @property
+    def replay_protected(self) -> bool:
+        return self._replay_hmac_key is not None
+
+    def protected_payload_hmac(self, value: object) -> str | None:
+        """Return an opaque identity without exposing or persisting raw bytes."""
+        if self._replay_hmac_key is None:
+            return None
+        sanitized = strip_reserved_fields(value)
+        _validate_finite_json(sanitized)
+        framed = b"ge-a1a-relational-replay-v1\0" + _json_bytes(sanitized)
+        return hmac.new(self._replay_hmac_key, framed, hashlib.sha256).hexdigest()
 
 
 class _Ops(Protocol):
@@ -215,7 +237,15 @@ class _RealOps:
             os.close(descriptor)
 
     def publish_receipt(self, temporary: Path, receipt: Path, state_dir: Path) -> None:
-        os.replace(temporary, receipt)
+        # Hard-link publication gives the destination O_EXCL semantics: unlike
+        # replace/rename, it can never overwrite canonical bytes installed by a
+        # concurrent reconciler. The reconciler repairs the bounded two-link
+        # crash state before trusting either name.
+        if os.link in os.supports_follow_symlinks:
+            os.link(temporary, receipt, follow_symlinks=False)
+        else:  # pragma: no cover - supported on Linux/macOS production workers
+            os.link(temporary, receipt)
+        os.unlink(temporary)
         flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
         flags |= getattr(os, "O_NOFOLLOW", 0)
         directory = os.open(state_dir, flags)
@@ -534,18 +564,137 @@ class _ObservationRotationCore:
         finally:
             os.close(descriptor)
 
-    def _settle_published_temp(self, state_dir: Path, payload: bytes) -> bool:
+    @staticmethod
+    def _receipt_document(payload: bytes) -> dict[str, object] | None:
+        """Parse only the frozen canonical receipt shape, with no loose JSON forms."""
+        try:
+            value = json.loads(
+                payload,
+                object_pairs_hook=_unique_json_object,
+                parse_constant=_reject_nonfinite_json,
+            )
+        except (UnicodeError, ValueError, json.JSONDecodeError):
+            return None
+        digest_fields = ("binding_sha256", "journal_sha256", "child_exit_sha256")
+        if (
+            not isinstance(value, dict)
+            or set(value)
+            != {
+                "format",
+                "platform_job_id",
+                "launch_nonce",
+                "output_device",
+                "output_inode",
+                *digest_fields,
+            }
+            or value.get("format") != _RECEIPT_FORMAT
+            or not isinstance(value.get("platform_job_id"), str)
+            or not isinstance(value.get("launch_nonce"), str)
+            or type(value.get("output_device")) is not int
+            or type(value.get("output_inode")) is not int
+            or any(
+                not isinstance(value.get(name), str)
+                or re.fullmatch(r"[0-9a-f]{64}", cast(str, value.get(name))) is None
+                for name in digest_fields
+            )
+        ):
+            return None
+        try:
+            UUID(cast(str, value["platform_job_id"]))
+            UUID(cast(str, value["launch_nonce"]))
+        except ValueError:
+            return None
+        return value if payload == _json_bytes(value) else None
+
+    @classmethod
+    def _receipt_conflict_reason(
+        cls, published: bytes, expected: bytes
+    ) -> EvidenceInvalidReason | None:
+        if published == expected:
+            return None
+        actual_document = cls._receipt_document(published)
+        expected_document = cls._receipt_document(expected)
+        if actual_document is None or expected_document is None:
+            return "receipt_bytes_conflict"
+        identity_fields = (
+            "format",
+            "platform_job_id",
+            "launch_nonce",
+            "output_device",
+            "output_inode",
+        )
+        if any(
+            actual_document.get(name) != expected_document.get(name)
+            for name in identity_fields
+        ):
+            return "receipt_state_conflict"
+        return "receipt_payload_conflict"
+
+    def _recover_link_publish(self, state_dir: Path) -> bytes | None:
+        """Finish the sole crash gap in no-replace hard-link publication."""
+        receipt = state_dir / _RECEIPT_FILE
+        temporary = state_dir / _RECEIPT_TEMP_FILE
+        try:
+            receipt_before = self._ops.lstat(receipt)
+            temp_before = self._ops.lstat(temporary)
+            if (
+                not stat.S_ISREG(receipt_before.st_mode)
+                or receipt_before.st_uid != os.geteuid()
+                or stat.S_IMODE(receipt_before.st_mode) != 0o600
+                or receipt_before.st_nlink != 2
+                or _stat_identity(receipt_before) != _stat_identity(temp_before)
+                or receipt_before.st_size > 8 * 1024 * 1024
+            ):
+                return None
+            payload = self._ops.read_bytes(receipt)
+            receipt_after = self._ops.lstat(receipt)
+            temp_after = self._ops.lstat(temporary)
+            if (
+                _stat_identity(receipt_before) != _stat_identity(receipt_after)
+                or _stat_identity(temp_before) != _stat_identity(temp_after)
+                or len(payload) != receipt_before.st_size
+            ):
+                return None
+            flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+            flags |= getattr(os, "O_NOFOLLOW", 0)
+            directory = os.open(state_dir, flags)
+            try:
+                metadata = os.fstat(directory)
+                if (
+                    not stat.S_ISDIR(metadata.st_mode)
+                    or metadata.st_uid != os.geteuid()
+                    or stat.S_IMODE(metadata.st_mode) != 0o700
+                ):
+                    return None
+                try:
+                    self._ops.unlink(_RECEIPT_TEMP_FILE, dir_fd=directory)
+                except FileNotFoundError:
+                    # A concurrent recovery may have completed the identical
+                    # two-link state after our stable read. Re-fsync and accept
+                    # only the now-private canonical file.
+                    os.fsync(directory)
+                    return self._read_private_receipt(receipt)
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+            return payload
+        except OSError:
+            return None
+
+    def _settle_published_temp(
+        self, state_dir: Path, payload: bytes, *, mutate: bool = True
+    ) -> EvidenceInvalidReason | None:
         flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
         flags |= getattr(os, "O_NOFOLLOW", 0)
         try:
             directory = os.open(state_dir, flags)
         except OSError:
-            return False
+            return "receipt_reconciliation_failed"
         try:
             try:
                 staged = self._read_private_receipt_at(directory, _RECEIPT_TEMP_FILE)
             except FileNotFoundError:
-                return True
+                return None
             except OSError:
                 staged = None
             metadata = os.fstat(directory)
@@ -554,32 +703,40 @@ class _ObservationRotationCore:
                 or metadata.st_uid != os.geteuid()
                 or stat.S_IMODE(metadata.st_mode) != 0o700
             ):
-                return False
+                return "receipt_reconciliation_failed"
             if staged == payload:
-                try:
-                    os.unlink(_RECEIPT_TEMP_FILE, dir_fd=directory)
-                except OSError:
-                    return False
+                if not mutate:
+                    return None
+                os.unlink(_RECEIPT_TEMP_FILE, dir_fd=directory)
+            elif staged is not None:
+                # Once canonical bytes exist, a different complete private temp
+                # is durable conflict evidence. Leave both names untouched so a
+                # retry cannot erase the conflict and later become eligible.
+                return "receipt_temp_conflict"
             else:
+                # Unsafe/non-regular crash debris has no candidate bytes. Keep
+                # the R13 bounded quarantine behavior without treating it as an
+                # alternate receipt payload. Read-only inspection never settles.
+                if not mutate:
+                    return "receipt_reconciliation_failed"
                 rejected = f".receipt.rejected-{uuid4().hex}"
-                try:
-                    os.rename(
-                        _RECEIPT_TEMP_FILE,
-                        rejected,
-                        src_dir_fd=directory,
-                        dst_dir_fd=directory,
-                    )
-                except OSError:
-                    return False
+                os.rename(
+                    _RECEIPT_TEMP_FILE,
+                    rejected,
+                    src_dir_fd=directory,
+                    dst_dir_fd=directory,
+                )
             os.fsync(directory)
-            return True
+            return None
         except OSError:
-            return False
+            return "receipt_reconciliation_failed"
         finally:
             os.close(directory)
 
-    def _publish_receipt(self, state_dir: Path, payload: bytes) -> bool:
-        """Converge absent/temp/published states without replacing conflicting bytes."""
+    def _publish_receipt(
+        self, state_dir: Path, payload: bytes
+    ) -> tuple[str | None, EvidenceInvalidReason | None]:
+        """Converge crashes while preserving and categorizing every conflict."""
         receipt = state_dir / _RECEIPT_FILE
         temporary = state_dir / _RECEIPT_TEMP_FILE
         for _ in range(3):
@@ -588,11 +745,18 @@ class _ObservationRotationCore:
             except FileNotFoundError:
                 pass
             except OSError:
-                return False
+                recovered = self._recover_link_publish(state_dir)
+                if recovered is None:
+                    return None, "receipt_reconciliation_failed"
+                digest = hashlib.sha256(recovered).hexdigest()
+                conflict = self._receipt_conflict_reason(recovered, payload)
+                return digest, conflict
             else:
-                if published != payload:
-                    return False
-                return self._settle_published_temp(state_dir, payload)
+                digest = hashlib.sha256(published).hexdigest()
+                conflict = self._receipt_conflict_reason(published, payload)
+                if conflict is not None:
+                    return digest, conflict
+                return digest, self._settle_published_temp(state_dir, payload)
             try:
                 staged = self._read_private_receipt(temporary)
             except FileNotFoundError:
@@ -601,52 +765,88 @@ class _ObservationRotationCore:
                 except FileExistsError:
                     continue
                 except OSError:
-                    return False
+                    return None, "receipt_reconciliation_failed"
                 staged = payload
             except OSError:
-                return False
+                return None, "receipt_reconciliation_failed"
             if staged != payload:
-                # A kill before the temp seal can leave any prefix on disk.
-                # Preserve those bytes under a non-authoritative name, then
-                # reconstruct from the still-validated proof; never overwrite
-                # either a conflicting temp or a published receipt.
+                # Before publication, an interrupted temp has no authority. Move
+                # it aside and reconstruct only from the still-validated proof.
                 rejected = state_dir / f".receipt.rejected-{uuid4().hex}"
                 try:
                     os.rename(temporary, rejected)
                 except OSError:
-                    return False
+                    return None, "receipt_reconciliation_failed"
                 continue
             try:
-                # A recovered full-size temp may have been killed before its
-                # fsync. Seal every matching temp before the atomic publish.
                 self._ops.seal_receipt_temp(temporary)
                 if receipt.exists() or receipt.is_symlink():
                     continue
                 self._ops.publish_receipt(temporary, receipt, state_dir)
-                return True
-            except FileNotFoundError:
+                return hashlib.sha256(payload).hexdigest(), None
+            except (FileExistsError, FileNotFoundError):
                 continue
             except OSError:
-                return False
+                return None, "receipt_reconciliation_failed"
         try:
             published = self._read_private_receipt(receipt)
         except OSError:
-            return False
-        return published == payload and self._settle_published_temp(state_dir, payload)
+            recovered = self._recover_link_publish(state_dir)
+            if recovered is None:
+                return None, "receipt_reconciliation_failed"
+            published = recovered
+        digest = hashlib.sha256(published).hexdigest()
+        conflict = self._receipt_conflict_reason(published, payload)
+        if conflict is not None:
+            return digest, conflict
+        return digest, self._settle_published_temp(state_dir, payload)
 
     def _reconcile_receipt(
         self,
         state_dir: Path,
         output_dir: Path,
         expected_platform_job_id: UUID,
-    ) -> tuple[bytes | None, EvidenceInvalidReason | None]:
+        *,
+        settle_temp: bool,
+    ) -> tuple[bytes | None, str | None, EvidenceInvalidReason | None]:
+        """Anchor replay to canonical bytes before consulting mutable state."""
+        receipt = state_dir / _RECEIPT_FILE
+        try:
+            published = self._read_private_receipt(receipt)
+        except FileNotFoundError:
+            published = None
+        except OSError:
+            published = self._recover_link_publish(state_dir) if settle_temp else None
+            if published is None:
+                return None, None, "receipt_reconciliation_failed"
+
+        if published is not None:
+            digest = hashlib.sha256(published).hexdigest()
+            document = self._receipt_document(published)
+            if document is None or document.get("platform_job_id") != str(
+                expected_platform_job_id
+            ):
+                return published, digest, "receipt_bytes_conflict"
+            temp_reason = self._settle_published_temp(
+                state_dir, published, mutate=settle_temp
+            )
+            if temp_reason is not None:
+                return published, digest, temp_reason
+            expected, state_reason = self._receipt_payload(
+                state_dir, output_dir, expected_platform_job_id
+            )
+            if state_reason is not None or expected is None:
+                return published, digest, "receipt_state_conflict"
+            conflict = self._receipt_conflict_reason(published, expected)
+            return published, digest, conflict
+
         payload, reason = self._receipt_payload(
             state_dir, output_dir, expected_platform_job_id
         )
         if reason is not None:
-            return None, reason
+            return None, None, reason
         assert payload is not None
-        return payload, None
+        return payload, None, None
 
     def _index_observations(
         self, journal: dict[str, object]
@@ -985,16 +1185,20 @@ class _ObservationRotationCore:
                 continue
             admissible[trial_id] = observation
         receipt_payload: bytes | None = None
+        receipt_digest: str | None = None
         if admissible:
-            receipt_payload, receipt_reason = self._reconcile_receipt(
+            receipt_payload, receipt_digest, receipt_reason = self._reconcile_receipt(
                 state_dir,
                 output_dir,
                 expected_platform_job_id,
+                settle_temp=publish_receipt,
             )
             if receipt_reason is not None:
                 classified.update(
                     {
-                        trial_id: FilesystemEvidence("invalid", receipt_reason, False)
+                        trial_id: FilesystemEvidence(
+                            "invalid", receipt_reason, False, receipt_digest
+                        )
                         for trial_id in admissible
                     }
                 )
@@ -1008,7 +1212,9 @@ class _ObservationRotationCore:
             if harbor_reason is not None:
                 classified.update(
                     {
-                        trial_id: FilesystemEvidence("invalid", harbor_reason, False)
+                        trial_id: FilesystemEvidence(
+                            "invalid", harbor_reason, False, receipt_digest
+                        )
                         for trial_id in admissible
                     }
                 )
@@ -1020,16 +1226,22 @@ class _ObservationRotationCore:
             if identity_reason is None:
                 continue
             identity_refused = True
-            classified[trial_id] = FilesystemEvidence("invalid", identity_reason, False)
+            classified[trial_id] = FilesystemEvidence(
+                "invalid", identity_reason, False, receipt_digest
+            )
             del admissible[trial_id]
 
         if publish_receipt and admissible and not identity_refused:
             assert receipt_payload is not None
-            if not self._publish_receipt(state_dir, receipt_payload):
+            published_digest, publish_reason = self._publish_receipt(
+                state_dir, receipt_payload
+            )
+            receipt_digest = published_digest or receipt_digest
+            if publish_reason is not None:
                 classified.update(
                     {
                         trial_id: FilesystemEvidence(
-                            "invalid", "receipt_reconciliation_failed", False
+                            "invalid", publish_reason, False, receipt_digest
                         )
                         for trial_id in admissible
                     }
@@ -1045,7 +1257,7 @@ class _ObservationRotationCore:
                     key = b""
             if len(key) < 32:
                 classified[trial_id] = FilesystemEvidence(
-                    "invalid", "observation_failed", False
+                    "invalid", "observation_failed", False, receipt_digest
                 )
                 continue
             mutation_reason = self._artifact_mutation_reason(
@@ -1053,12 +1265,16 @@ class _ObservationRotationCore:
             )
             if mutation_reason is not None:
                 classified[trial_id] = FilesystemEvidence(
-                    "invalid", mutation_reason, False
+                    "invalid", mutation_reason, False, receipt_digest
                 )
             else:
                 # A valid END binding still lacks later trust prerequisites.
                 classified[trial_id] = FilesystemEvidence(
-                    "invalid", "verifier_isolation_unproven", False
+                    "invalid",
+                    "verifier_isolation_unproven",
+                    False,
+                    receipt_digest,
+                    key,
                 )
         return classified
 
