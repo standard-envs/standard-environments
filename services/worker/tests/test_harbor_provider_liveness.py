@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import os
 import stat
 import sys
 import threading
+import time
 from collections import Counter
 from contextlib import contextmanager
 from dataclasses import replace
@@ -37,6 +39,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 import ge_core.harbor_plugin_shim as shim
 from ge_api.db.tables import Trial, TrialCriterionResult, TrialReward
+from ge_api.services.results import ingest_job_result
 from ge_core.adapters.factory import build_services
 from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.config import Settings
@@ -134,6 +137,30 @@ class _ProviderOps:
 
     def lstat(self, path: Path) -> os.stat_result:
         return path.lstat()
+
+
+class _BlockingProviderOps(_ProviderOps):
+    """Hold the first provider probe while recording independent loop progress."""
+
+    def __init__(self, heartbeat_ticks: list[int]) -> None:
+        super().__init__({AGENT_SESSION: "absent", VERIFIER_SESSION: "absent"})
+        self._heartbeat_ticks = heartbeat_ticks
+        self.entered = threading.Event()
+        self.release = threading.Event()
+        self.probe_thread_id: int | None = None
+        self.heartbeat_ticks_during_probe: int | None = None
+        self._blocked = False
+
+    def provider_session_state(self, session_id: str) -> ProviderState:
+        if not self._blocked:
+            self._blocked = True
+            self.probe_thread_id = threading.get_ident()
+            before = self._heartbeat_ticks[0]
+            self.entered.set()
+            if not self.release.wait(timeout=2):
+                raise AssertionError("blocking provider probe was never released")
+            self.heartbeat_ticks_during_probe = self._heartbeat_ticks[0] - before
+        return super().provider_session_state(session_id)
 
 
 @contextmanager
@@ -305,6 +332,101 @@ async def test_r11_provider_session_names_match_pinned_harbor_runtime(
 
     assert harbor_evidence._provider_sessions(trial_name) == expected  # noqa: SLF001
     assert shim._agent_provider_session(event) == expected[0]  # noqa: SLF001
+
+
+async def test_r11_async_result_ingest_keeps_event_loop_heartbeat_live(
+    session,
+    users,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Completed-run classification must not stall the worker event loop."""
+
+    harbor_result = json.loads((FIXTURE / "result.json").read_text())
+    job = await store.enqueue(
+        session,
+        harbor_job_config=json.loads((FIXTURE / "lock.json").read_text()),
+        submitted_by="dev-contributor",
+        environment="docker",
+    )
+    destination = tmp_path / "blocking-reference-stage"
+    output = destination / "output"
+    output.mkdir(parents=True)
+    output_identity = output.stat()
+    staged = stage_reference_run(
+        capture=FIXTURE,
+        destination=destination,
+        binding=ReferenceRunBinding(
+            platform_job_id=job.job_id,
+            harbor_job_id=UUID(harbor_result["id"]),
+            output_device=output_identity.st_dev,
+            output_inode=output_identity.st_ino,
+            launch_nonce=uuid4(),
+        ),
+        hmac_key=bytes(range(32)),
+    )
+
+    heartbeat_ticks = [0]
+    heartbeat_running = [True]
+    ops = _BlockingProviderOps(heartbeat_ticks)
+    monkeypatch.setattr(harbor_evidence, "_RealOps", lambda: ops)
+
+    async def event_loop_heartbeat() -> None:
+        while heartbeat_running[0]:
+            heartbeat_ticks[0] += 1
+            await asyncio.sleep(0.01)
+
+    released = [False]
+
+    def release_probe() -> None:
+        if ops.entered.wait(timeout=2):
+            time.sleep(0.25)
+            released[0] = True
+            ops.release.set()
+
+    heartbeat = asyncio.create_task(event_loop_heartbeat())
+    await asyncio.sleep(0)
+    event_loop_thread = threading.get_ident()
+    releaser = threading.Thread(target=release_probe, daemon=True)
+    releaser.start()
+    try:
+        summary = await ingest_job_result(
+            session,
+            job.job_id,
+            harbor_result,
+            output_dir=staged.output_dir,
+        )
+    finally:
+        ops.release.set()
+        heartbeat_running[0] = False
+        await heartbeat
+        releaser.join(timeout=1)
+
+    trial = await session.scalar(sa.select(Trial).where(Trial.job_id == job.job_id))
+    assert trial is not None
+    assert summary.n_trials == 1
+    assert {
+        "release_reached_probe": released[0],
+        "releaser_finished": not releaser.is_alive(),
+        "probe_left_event_loop": ops.probe_thread_id != event_loop_thread,
+        "provider_probes": ops.provider_probes,
+        "artifact_reads": ops.artifact_reads,
+        "heartbeat_advanced_during_probe": (
+            ops.heartbeat_ticks_during_probe is not None
+            and ops.heartbeat_ticks_during_probe >= 5
+        ),
+        "authority": trial.harbor_payload.get(AUTHORITY_KEY),
+        "reason": trial.harbor_payload.get(AUTHORITY_REASON_KEY),
+    } == {
+        "release_reached_probe": True,
+        "releaser_finished": True,
+        "probe_left_event_loop": True,
+        "provider_probes": Counter({AGENT_SESSION: 1, VERIFIER_SESSION: 1}),
+        "artifact_reads": 3,
+        "heartbeat_advanced_during_probe": True,
+        "authority": "invalid",
+        "reason": "verifier_isolation_unproven",
+    }
 
 
 def test_r11_reconciler_snapshots_provider_sessions_once(

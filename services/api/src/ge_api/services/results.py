@@ -43,6 +43,7 @@ of `TrialLock.task.digest`. Joining on it would silently never match.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import math
@@ -355,7 +356,13 @@ async def ingest_job_result(
             for trial in raw_trial_results
         ]
     else:
-        batch = _read_trial_results(output_dir, expected_platform_job_id=job_id)
+        # Filesystem/provider classification may block, but every DB operation
+        # below remains on this task and in its original transaction order.
+        batch = await asyncio.to_thread(
+            _read_trial_results,
+            output_dir,
+            expected_platform_job_id=job_id,
+        )
         trial_candidates = batch.candidates
         n_unreadable = batch.unreadable
     effective_source = _credential_source(credential_source)
