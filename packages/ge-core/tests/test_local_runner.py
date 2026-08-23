@@ -1368,6 +1368,75 @@ async def test_malformed_runtime_identity_blocks_cleanup_and_retry(
     assert secret_file.read_text() == "owner-only credential"
 
 
+async def test_background_handle_write_is_private_under_group_writable_umask(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A concurrent process-wide umask change cannot create a 0664 handle."""
+    harbor = _write_success_harbor(tmp_path / "harbor")
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin=str(harbor))
+    spec = _spec()
+    write_entered = threading.Event()
+    release_write = threading.Event()
+    write_finished = threading.Event()
+    real_write_handle = runner._write_handle
+    write_calls = 0
+
+    def coordinated_write(handle: RunHandle) -> None:
+        nonlocal write_calls
+        write_calls += 1
+        if write_calls == 1:
+            write_entered.set()
+            if not release_write.wait(timeout=5):
+                raise AssertionError("umask window was never released")
+        try:
+            real_write_handle(handle)
+        finally:
+            write_finished.set()
+
+    monkeypatch.setattr(runner, "_write_handle", coordinated_write)
+    submit = asyncio.create_task(runner.submit(spec))
+    assert await asyncio.to_thread(write_entered.wait, 5)
+    previous_umask = os.umask(0o002)
+    try:
+        release_write.set()
+        assert await asyncio.to_thread(write_finished.wait, 5)
+        handle = await submit
+    finally:
+        release_write.set()
+        os.umask(previous_umask)
+
+    handle_path = runner.job_dir(spec.job_id) / "handle.json"
+    assert stat.S_IMODE(handle_path.stat().st_mode) == 0o600
+    assert runner.read_handle(spec.job_id) == handle
+    assert (await _await_terminal(runner, handle)).status is RunStatus.SUCCEEDED
+
+
+def test_write_handle_retries_short_descriptor_writes_and_seals_private_mode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The source writer owns full writes instead of relying on text helpers."""
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    handle = RunHandle(job_id=uuid4(), status=RunStatus.RUNNING, external_ref="4242")
+    runner.job_dir(handle.job_id).mkdir(parents=True)
+    real_write = os.write
+    write_sizes: list[int] = []
+
+    def short_write(descriptor: int, payload: bytes) -> int:
+        amount = max(1, len(payload) // 2)
+        written = real_write(descriptor, payload[:amount])
+        write_sizes.append(written)
+        return written
+
+    monkeypatch.setattr(local_runner_module.os, "write", short_write)
+    runner._write_handle(handle)
+
+    handle_path = runner.job_dir(handle.job_id) / "handle.json"
+    assert len(write_sizes) >= 2
+    assert stat.S_IMODE(handle_path.stat().st_mode) == 0o600
+    assert runner.read_handle(handle.job_id) == handle
+    assert not list(handle_path.parent.glob(".handle.json.*.tmp"))
+
+
 def test_read_handle_tightens_a_legacy_owner_owned_regular_file(
     tmp_path: Path,
 ) -> None:

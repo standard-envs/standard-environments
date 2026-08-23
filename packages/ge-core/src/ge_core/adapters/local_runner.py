@@ -64,7 +64,6 @@ from ge_core.harbor_runtime import (
     read_runtime_record,
     signal_runtime,
     write_launch_intent,
-    write_recovery_handle,
 )
 from ge_core.harbor_runtime import runtime_state as probe_runtime_state
 from ge_core.models.job_env import refused_job_env_selector_names
@@ -845,7 +844,82 @@ class LocalHarborRunner:
         return self.job_dir(job_id) / _HANDLE_FILE
 
     def _write_handle(self, handle: RunHandle) -> None:
-        write_recovery_handle(self._handle_path(handle.job_id), handle)
+        """Atomically publish a private handle independent of process umask."""
+        path = self._handle_path(handle.job_id)
+        staged = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
+        payload = json.dumps(
+            handle.model_dump(mode="json"), sort_keys=True, separators=(",", ":")
+        ).encode()
+        if len(payload) > _MAX_HANDLE_BYTES:
+            raise ValueError("durable handle exceeds the maximum size")
+
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+        flags |= getattr(os, "O_NOFOLLOW", 0)
+        descriptor = -1
+        try:
+            descriptor = os.open(staged, flags, 0o600)
+            os.fchmod(descriptor, 0o600)
+            before = os.fstat(descriptor)
+            if (
+                not stat.S_ISREG(before.st_mode)
+                or before.st_uid != os.geteuid()
+                or before.st_nlink != 1
+                or stat.S_IMODE(before.st_mode) != 0o600
+                or before.st_size != 0
+            ):
+                raise PermissionError("durable handle temp is not private")
+
+            written = 0
+            while written < len(payload):
+                amount = os.write(descriptor, payload[written:])
+                if amount <= 0:
+                    raise OSError("durable handle write made no progress")
+                written += amount
+            os.fsync(descriptor)
+            after = os.fstat(descriptor)
+            if (
+                (after.st_dev, after.st_ino, after.st_uid, after.st_nlink)
+                != (before.st_dev, before.st_ino, before.st_uid, before.st_nlink)
+                or not stat.S_ISREG(after.st_mode)
+                or stat.S_IMODE(after.st_mode) != 0o600
+                or after.st_size != len(payload)
+            ):
+                raise OSError("durable handle temp changed while it was written")
+            os.close(descriptor)
+            descriptor = -1
+
+            staged_identity = staged.lstat()
+            if (
+                (staged_identity.st_dev, staged_identity.st_ino)
+                != (after.st_dev, after.st_ino)
+                or staged_identity.st_uid != os.geteuid()
+                or staged_identity.st_nlink != 1
+                or not stat.S_ISREG(staged_identity.st_mode)
+                or stat.S_IMODE(staged_identity.st_mode) != 0o600
+                or staged_identity.st_size != len(payload)
+            ):
+                raise OSError("durable handle temp identity changed before publication")
+
+            os.replace(staged, path)
+            directory_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+            directory_flags |= getattr(os, "O_NOFOLLOW", 0)
+            directory = os.open(path.parent, directory_flags)
+            try:
+                directory_identity = os.fstat(directory)
+                if (
+                    not stat.S_ISDIR(directory_identity.st_mode)
+                    or directory_identity.st_uid != os.geteuid()
+                ):
+                    raise PermissionError("durable handle directory is not private")
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+        except BaseException:
+            staged.unlink(missing_ok=True)
+            raise
+        finally:
+            if descriptor >= 0:
+                os.close(descriptor)
 
     def read_handle(self, job_id: UUID) -> RunHandle | None:
         """Rehydrate a handle from disk. This is the resume path."""
