@@ -49,7 +49,7 @@ from uuid import UUID, uuid4
 import yaml
 
 from ge_core.credential_channel import RoleCredentialChannel
-from ge_core.harbor.evidence import gc_plugin_state_pass
+from ge_core.harbor.evidence import EvidenceCleanupResult, gc_plugin_state_pass
 from ge_core.harbor.provider_liveness import docker_client_environment
 from ge_core.harbor_runtime import (
     abandon_launch_intent,
@@ -500,12 +500,12 @@ class LocalHarborRunner:
             raise
         return path
 
-    def discard_secrets(self, job_id: UUID) -> bool:
+    def discard_secrets(self, job_id: UUID) -> EvidenceCleanupResult:
         """Destroy credentials and advance bounded evidence GC for *job_id*.
 
-        Return ``False`` only when a safe GC pass made terminal cleanup
-        resumable but incomplete. Provider-blocked quarantine remains retained
-        without changing the existing terminal liveness contract.
+        The typed result lets the worker distinguish useful bounded progress
+        from zero-progress or provider-blocked retries without widening
+        ``JobRunner``.
 
         Called by the worker when a job reaches a terminal state. Idempotent,
         but deliberately refuses while Harbor is active or its identity is
@@ -534,33 +534,54 @@ class LocalHarborRunner:
                 raise OSError(f"credential directory still exists for job {job_id}")
         return self._discard_inert_evidence(job_id)
 
-    def _discard_inert_evidence(self, job_id: UUID) -> bool:
+    def _discard_inert_evidence(self, job_id: UUID) -> EvidenceCleanupResult:
         """Advance one bounded GC pass after every deterministic session is absent."""
         evidence_dir = self.job_dir(job_id) / _EVIDENCE_SUBDIR
         output_dir = self._harbor_output_dir(job_id)
+        if not evidence_dir.exists() and not evidence_dir.is_symlink():
+            return EvidenceCleanupResult(complete=True, progressed=False)
         if evidence_dir.is_symlink() or not evidence_dir.is_dir():
-            return True
+            return EvidenceCleanupResult(complete=False, progressed=False)
         if output_dir.is_symlink():
-            return True
+            return EvidenceCleanupResult(
+                complete=False, progressed=False, provider_blocked=True
+            )
         trials = (
             list(islice(output_dir.iterdir(), 8_193)) if output_dir.is_dir() else []
         )
         if len(trials) > 8_192 or any(path.is_symlink() for path in trials):
-            return True
+            return EvidenceCleanupResult(
+                complete=False, progressed=False, provider_blocked=True
+            )
         trial_names = tuple(path.name for path in trials if path.is_dir())
         state_roots = list(islice(evidence_dir.iterdir(), 65))
         complete = len(state_roots) <= 64
+        progressed = False
+        provider_blocked = False
         for state_root in state_roots[:64]:
             if (
-                state_root.name.startswith(".harbor-state-")
-                and not state_root.is_symlink()
-                and state_root.is_dir()
-                and gc_plugin_state_pass(state_root, trial_names) == "incomplete"
+                not state_root.name.startswith(".harbor-state-")
+                or state_root.is_symlink()
+                or not state_root.is_dir()
             ):
                 complete = False
-        with contextlib.suppress(OSError):
-            evidence_dir.rmdir()
-        return complete
+                continue
+            state_result = gc_plugin_state_pass(state_root, trial_names)
+            complete &= state_result.complete
+            progressed |= state_result.progressed
+            provider_blocked |= state_result.provider_blocked
+        if evidence_dir.exists():
+            try:
+                evidence_dir.rmdir()
+            except OSError:
+                complete = False
+            else:
+                progressed = True
+        return EvidenceCleanupResult(
+            complete=complete,
+            progressed=progressed,
+            provider_blocked=provider_blocked,
+        )
 
     def _discard_orphaned_secrets_before_submit(self, job_id: UUID) -> None:
         """Detach stale launch material without racing a live supervisor.

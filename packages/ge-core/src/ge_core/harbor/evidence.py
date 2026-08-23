@@ -38,7 +38,16 @@ EvidenceInvalidReason = Literal[
 ]
 EvidenceAbsentReason = Literal["trial_cancelled"]
 EvidenceReason = EvidenceInvalidReason | EvidenceAbsentReason
-GcPassResult = Literal["complete", "incomplete", "blocked"]
+
+
+@dataclass(frozen=True, slots=True)
+class EvidenceCleanupResult:
+    """One bounded GC pass, including whether retry made useful progress."""
+
+    complete: bool
+    progressed: bool
+    provider_blocked: bool = False
+
 
 _REFERENCE_FORMAT = "ge-reference-harbor-envelope-v1"
 _CANCELLATION_PAYLOAD = b'{"authority":"absent","reason":"trial_cancelled"}\n'
@@ -508,25 +517,37 @@ def _provider_sessions(trial_name: str) -> tuple[str, str]:
     )
 
 
-def gc_plugin_state_pass(state_dir: Path, trial_names: Iterable[str]) -> GcPassResult:
+def gc_plugin_state_pass(
+    state_dir: Path, trial_names: Iterable[str]
+) -> EvidenceCleanupResult:
     """Run one provider-gated, descriptor-relative, resumable GC pass."""
+
+    removals = 0
+
+    def result(
+        *, complete: bool = False, provider_blocked: bool = False
+    ) -> EvidenceCleanupResult:
+        return EvidenceCleanupResult(
+            complete=complete,
+            progressed=removals > 0,
+            provider_blocked=provider_blocked,
+        )
 
     names = tuple(dict.fromkeys(trial_names))
     ops = _RealOps()
     for trial_name in names:
         agent_session, verifier_session = _provider_sessions(trial_name)
         if ops.provider_session_state(agent_session) != "absent":
-            return "blocked"
+            return result(provider_blocked=True)
         if ops.provider_session_state(verifier_session) != "absent":
-            return "blocked"
+            return result(provider_blocked=True)
 
     directory_flag = getattr(os, "O_DIRECTORY", 0)
     nofollow_flag = getattr(os, "O_NOFOLLOW", 0)
     if not directory_flag or not nofollow_flag:
-        return "blocked"
+        return result()
     flags = os.O_RDONLY | directory_flag | nofollow_flag
     deadline = time.monotonic() + _GC_MAX_SECONDS
-    removals = 0
 
     def budget_available() -> bool:
         return removals < _GC_MAX_REMOVALS and time.monotonic() < deadline
@@ -557,23 +578,26 @@ def gc_plugin_state_pass(state_dir: Path, trial_names: Iterable[str]) -> GcPassR
         return True
 
     def state_entry_names(directory: int) -> list[str] | None:
-        result: list[str] = []
+        entries_seen: list[str] = []
         with os.scandir(directory) as entries:
             for entry in entries:
-                if len(result) >= _GC_MAX_STATE_ENTRIES or time.monotonic() >= deadline:
+                if (
+                    len(entries_seen) >= _GC_MAX_STATE_ENTRIES
+                    or time.monotonic() >= deadline
+                ):
                     return None
-                result.append(entry.name)
-        return result
+                entries_seen.append(entry.name)
+        return entries_seen
 
     try:
         parent = os.open(state_dir.parent, flags)
     except OSError:
-        return "blocked"
+        return result()
     try:
         try:
             state = os.open(state_dir.name, flags, dir_fd=parent)
         except OSError:
-            return "blocked"
+            return result()
         try:
             metadata = os.fstat(state)
             if (
@@ -581,38 +605,38 @@ def gc_plugin_state_pass(state_dir: Path, trial_names: Iterable[str]) -> GcPassR
                 or metadata.st_uid != os.geteuid()
                 or stat.S_IMODE(metadata.st_mode) != 0o700
             ):
-                return "blocked"
+                return result()
             state_names = state_entry_names(state)
             if state_names is None:
-                return "incomplete"
+                return result()
             quarantines = [
                 name for name in state_names if name.startswith(_QUARANTINE_PREFIX)
             ]
             if quarantines and not names:
-                return "blocked"
+                return result(provider_blocked=True)
             for name in quarantines:
                 try:
                     UUID(name.removeprefix(_QUARANTINE_PREFIX))
                     quarantine = os.open(name, flags, dir_fd=state)
                 except (OSError, ValueError):
-                    return "blocked"
+                    return result()
                 try:
                     if not remove_tree_contents(quarantine) or not budget_available():
-                        return "incomplete"
+                        return result()
                 finally:
                     os.close(quarantine)
                 try:
                     os.rmdir(name, dir_fd=state)
                 except OSError:
-                    return "incomplete"
+                    return result()
                 removals += 1
 
             remaining = state_entry_names(state)
             if remaining is None:
-                return "incomplete"
+                return result()
             for name in remaining:
                 if not budget_available():
-                    return "incomplete"
+                    return result()
                 try:
                     metadata = os.stat(name, dir_fd=state, follow_symlinks=False)
                     if stat.S_ISDIR(metadata.st_mode):
@@ -621,18 +645,19 @@ def gc_plugin_state_pass(state_dir: Path, trial_names: Iterable[str]) -> GcPassR
                         os.unlink(name, dir_fd=state)
                     removals += 1
                 except OSError:
-                    return "incomplete"
+                    return result()
         finally:
             os.close(state)
         try:
             os.rmdir(state_dir.name, dir_fd=parent)
         except OSError:
-            return "incomplete"
+            return result()
+        removals += 1
     finally:
         os.close(parent)
     with contextlib.suppress(OSError):
         state_dir.parent.rmdir()
-    return "complete"
+    return result(complete=True)
 
 
 def _json_bytes(value: object) -> bytes:

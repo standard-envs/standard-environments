@@ -938,7 +938,9 @@ def test_r12_gc_final_rmdir_race_is_resumable(
         state_dir, ("task-recovery__Lp7bgke",)
     )
 
-    assert result == "incomplete"
+    assert not result.complete
+    assert result.progressed
+    assert not result.provider_blocked
     assert injected
     assert (state_dir / "late-state").read_bytes() == b"retry-me\n"
     assert outside_marker.read_bytes() == b"safe\n"
@@ -946,7 +948,9 @@ def test_r12_gc_final_rmdir_race_is_resumable(
     resumed = harbor_evidence.gc_plugin_state_pass(
         state_dir, ("task-recovery__Lp7bgke",)
     )
-    assert resumed == "complete"
+    assert resumed.complete
+    assert resumed.progressed
+    assert not resumed.provider_blocked
     assert not state_dir.exists()
     assert outside_marker.read_bytes() == b"safe\n"
 
@@ -1024,6 +1028,7 @@ async def test_r12_terminal_worker_resumes_bounded_quarantine_gc_before_ack(
     job.lease_token = uuid4()
     job.lease_expires_at = datetime.now(UTC) + timedelta(minutes=1)
     attempts_before = job.attempts
+    terminalization_attempts_before = job.terminalization_attempts
     await session.flush()
     service = JobService(
         async_sessionmaker(session.bind, expire_on_commit=False),
@@ -1058,3 +1063,173 @@ async def test_r12_terminal_worker_resumes_bounded_quarantine_gc_before_ack(
     assert len(heartbeat_calls) >= 2
     assert submit_calls == []
     assert job.attempts == attempts_before
+    assert job.terminalization_attempts == terminalization_attempts_before
+
+
+async def _terminal_gc_case(
+    session,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    provider_state: ProviderState,
+) -> SimpleNamespace:
+    harbor_result = json.loads((FIXTURE / "result.json").read_text())
+    job = await store.enqueue(
+        session,
+        harbor_job_config=json.loads((FIXTURE / "lock.json").read_text()),
+        submitted_by="dev-contributor",
+        environment="docker",
+    )
+    destination = tmp_path / f"terminal-gc-{uuid4()}"
+    output = destination / "output"
+    output.mkdir(parents=True)
+    identity = output.stat()
+    staged = stage_reference_run(
+        capture=FIXTURE,
+        destination=destination,
+        binding=ReferenceRunBinding(
+            platform_job_id=job.job_id,
+            harbor_job_id=UUID(harbor_result["id"]),
+            output_device=identity.st_dev,
+            output_inode=identity.st_ino,
+            launch_nonce=uuid4(),
+        ),
+        hmac_key=bytes(range(32)),
+    )
+    runner = LocalHarborRunner(tmp_path / f"runner-{job.job_id}")
+    job_dir = runner.job_dir(job.job_id)
+    job_dir.mkdir(parents=True)
+    _, state_path = runner._prepare_harbor_plugin(job_dir)  # noqa: SLF001
+    runtime_trial = (
+        runner._harbor_output_dir(job.job_id)  # noqa: SLF001
+        / "task-recovery__Lp7bgke"
+    )
+    runtime_trial.mkdir(parents=True)
+    states: dict[str, ProviderState] = {
+        AGENT_SESSION: provider_state,
+        VERIFIER_SESSION: provider_state,
+    }
+    ops = _ProviderOps(states)
+    monkeypatch.setattr(harbor_evidence, "_RealOps", lambda: ops)
+
+    ack_calls: list[tuple[UUID, RunStatus]] = []
+    heartbeat_calls: list[UUID] = []
+    submit_calls: list[JobSpec] = []
+    real_ack = store.ack
+    real_heartbeat = store.heartbeat
+
+    async def counted_ack(*args: Any, **kwargs: Any) -> None:
+        ack_calls.append((args[1].job_id, kwargs["status"]))
+        await real_ack(*args, **kwargs)
+
+    async def counted_heartbeat(*args: Any, **kwargs: Any) -> None:
+        heartbeat_calls.append(args[1].job_id)
+        await real_heartbeat(*args, **kwargs)
+
+    async def counted_submit(spec: JobSpec):
+        submit_calls.append(spec)
+        raise AssertionError("terminal cleanup must not relaunch Harbor")
+
+    monkeypatch.setattr(store, "ack", counted_ack)
+    monkeypatch.setattr(store, "heartbeat", counted_heartbeat)
+    monkeypatch.setattr(runner, "submit", counted_submit)
+
+    job.status = RunStatus.RUNNING
+    job.terminal_status = RunStatus.SUCCEEDED
+    job.external_ref = "reference-staged-terminal"
+    job.output_dir = str(staged.output_dir)
+    job.lease_token = uuid4()
+    job.lease_expires_at = datetime.now(UTC) + timedelta(minutes=1)
+    await session.flush()
+    service = JobService(
+        async_sessionmaker(session.bind, expire_on_commit=False),
+        replace(build_services(Settings()), runner=runner),
+        WorkerSettings(lease_seconds=60),
+    )
+    return SimpleNamespace(
+        job=job,
+        runner=runner,
+        service=service,
+        state_path=state_path,
+        states=states,
+        ops=ops,
+        ack_calls=ack_calls,
+        heartbeat_calls=heartbeat_calls,
+        submit_calls=submit_calls,
+    )
+
+
+async def test_r12_zero_progress_cleanup_exhausts_terminalization_attempts(
+    session,
+    users,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A permanent inert directory fails terminalization instead of looping."""
+
+    case = await _terminal_gc_case(session, tmp_path, monkeypatch, "absent")
+    (case.state_path / "private-state").unlink()
+    stubborn = case.state_path / "permanent-non-quarantine"
+    stubborn.mkdir()
+    marker = stubborn / "must-remain"
+    marker.write_bytes(b"not-empty\n")
+    attempts_before = case.job.attempts
+
+    outcomes = []
+    for _ in range(case.job.max_attempts + 2):
+        if case.job.status is not RunStatus.RUNNING:
+            break
+        outcomes.append(await case.service.poll(session, case.job))
+        await session.refresh(case.job)
+
+    assert case.job.status is RunStatus.FAILED
+    assert case.job.terminalization_attempts == case.job.max_attempts
+    assert case.job.last_error == "runtime cleanup made no progress"
+    assert outcomes[-1].status is RunStatus.FAILED
+    assert outcomes[-1].error == "runtime cleanup made no progress"
+    assert marker.read_bytes() == b"not-empty\n"
+    assert case.ack_calls == [(case.job.job_id, RunStatus.FAILED)]
+    assert len(case.heartbeat_calls) == case.job.max_attempts - 1
+    assert case.submit_calls == []
+    assert case.job.attempts == attempts_before
+
+
+@pytest.mark.parametrize("provider_state", ["live", "unknown"])
+async def test_r12_provider_blocked_cleanup_can_resume_before_exhaustion(
+    session,
+    users,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    provider_state: ProviderState,
+) -> None:
+    """Blocked cleanup spends one bounded bookkeeping retry, then resumes safely."""
+
+    case = await _terminal_gc_case(session, tmp_path, monkeypatch, provider_state)
+    quarantine = case.state_path / f"verifier-quarantine-{uuid4()}"
+    quarantine.mkdir()
+    marker = quarantine / "provider-owned"
+    marker.write_bytes(b"retain-while-live\n")
+    attempts_before = case.job.attempts
+
+    first = await case.service.poll(session, case.job)
+    await session.refresh(case.job)
+
+    assert first.status is RunStatus.RUNNING
+    assert first.error == "runtime cleanup blocked by provider liveness"
+    assert case.job.status is RunStatus.RUNNING
+    assert case.job.terminalization_attempts == 1
+    assert marker.read_bytes() == b"retain-while-live\n"
+    assert case.ack_calls == []
+    assert case.heartbeat_calls == [case.job.job_id]
+
+    case.states[AGENT_SESSION] = "absent"
+    case.states[VERIFIER_SESSION] = "absent"
+    second = await case.service.poll(session, case.job)
+    await session.refresh(case.job)
+
+    assert second.status is RunStatus.SUCCEEDED
+    assert case.job.status is RunStatus.SUCCEEDED
+    assert case.job.terminalization_attempts == 1
+    assert not case.state_path.exists()
+    assert case.ack_calls == [(case.job.job_id, RunStatus.SUCCEEDED)]
+    assert case.submit_calls == []
+    assert case.job.attempts == attempts_before
