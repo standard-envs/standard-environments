@@ -62,6 +62,7 @@ from ge_api.services.gate import (
 )
 from ge_api.services.jobs import prepare_task_job
 from ge_core.adapters.factory import Services
+from ge_core.adapters.local_runner import EvidenceCleanupIncomplete
 from ge_core.harbor.evidence import EvidenceCleanupResult
 from ge_core.live_trajectory import LiveStreamState
 from ge_core.models.credential import (
@@ -388,6 +389,18 @@ class JobService:
         await session.commit()
         try:
             handle = await self._services.runner.submit(spec)
+        except EvidenceCleanupIncomplete:
+            logger.warning(
+                "deferred launch while prior evidence cleanup resumes for %s",
+                job.job_id,
+            )
+            await store.defer_unstarted_launch(
+                session,
+                job,
+                error="prior evidence cleanup incomplete",
+                retry_in_seconds=self._settings.retry_backoff_seconds,
+            )
+            return job
         except Exception as exc:  # noqa: BLE001 -- a launch failure is a nack
             logger.exception("failed to launch job %s", job.job_id)
             await self._nack(session, job, error=f"{type(exc).__name__}: {exc}")
@@ -672,16 +685,49 @@ class JobService:
 
         cleanup = self._discard_run_secrets(job)
         if not cleanup.complete:
-            await store.heartbeat(
-                session, job, lease_seconds=self._settings.lease_seconds
-            )
-            return PollOutcome(
-                job_id=job.job_id,
-                status=RunStatus.RUNNING,
-                error="runtime cleanup deferred; shutdown is not proven",
-            )
+            if cleanup.progressed:
+                await store.heartbeat(
+                    session, job, lease_seconds=self._settings.lease_seconds
+                )
+                return PollOutcome(
+                    job_id=job.job_id,
+                    status=RunStatus.RUNNING,
+                    error="runtime cleanup incomplete; cancellation will resume",
+                )
+            return await self._retry_cancellation_cleanup(session, job, cleanup)
         await store.ack(session, job, status=RunStatus.CANCELLED)
         return PollOutcome(job_id=job.job_id, status=RunStatus.CANCELLED)
+
+    async def _retry_cancellation_cleanup(
+        self,
+        session: AsyncSession,
+        job: JobSubmission,
+        cleanup: EvidenceCleanupResult,
+    ) -> PollOutcome:
+        """Bound zero-progress cancellation cleanup without reopening spend."""
+
+        error = (
+            "runtime cleanup blocked by provider liveness"
+            if cleanup.provider_blocked
+            else "runtime cleanup made no progress"
+        )
+        job.terminalization_attempts += 1
+        job.last_error = error
+        if job.terminalization_attempts >= job.max_attempts:
+            logger.warning(
+                "cancellation cleanup exhausted automatic retries for %s; "
+                "retained state requires janitor or manual remediation",
+                job.job_id,
+            )
+            await store.ack(session, job, status=RunStatus.CANCELLED)
+            return PollOutcome(
+                job_id=job.job_id,
+                status=RunStatus.CANCELLED,
+                error=error,
+            )
+        await store.heartbeat(session, job, lease_seconds=self._settings.lease_seconds)
+        await session.commit()
+        return PollOutcome(job_id=job.job_id, status=RunStatus.RUNNING, error=error)
 
     async def _credential_provenance(
         self, session: AsyncSession, job: JobSubmission

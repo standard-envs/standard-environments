@@ -413,6 +413,30 @@ async def ack(
     await session.flush()
 
 
+async def defer_unstarted_launch(
+    session: AsyncSession,
+    job: JobSubmission,
+    *,
+    error: str,
+    retry_in_seconds: int,
+) -> None:
+    """Requeue a cleanup-blocked claim without charging a launch attempt."""
+
+    _require_lease(job)
+    if job.attempts <= 0:
+        raise RuntimeError("claimed launch has no attempt to restore")
+    now = datetime.now(UTC)
+    job.attempts -= 1
+    job.status = RunStatus.PENDING
+    job.last_error = error
+    job.lease_token = None
+    job.lease_expires_at = None
+    job.available_at = now + timedelta(seconds=retry_in_seconds)
+    if job.attempts == 0:
+        job.started_at = None
+    await session.flush()
+
+
 async def nack(
     session: AsyncSession,
     job: JobSubmission,
