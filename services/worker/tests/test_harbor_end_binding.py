@@ -165,6 +165,112 @@ def test_r10a_multi_trial_reader_parses_and_indexes_end_observation_once(
     }
 
 
+def test_r13_resource_refusal_precedes_job_receipt_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output_dir, trial_ids = _stage_multi_trial_reference(tmp_path, trial_count=2)
+    state = output_dir.parent / "platform-state"
+    resource_trial, receipt_trial = trial_ids
+    (state / f"isolation-status-{resource_trial}.json").write_bytes(
+        b'{"authority":"invalid","reason":"verifier_resource_bounds_exceeded"}\n'
+    )
+    receipt = state / "receipt.json"
+    receipt.write_bytes(b"conflicting-canonical-receipt\n")
+    os.chmod(receipt, 0o600)
+
+    ops = _CountingOps()
+    receipt_calls = 0
+    original_reconcile = harbor_evidence._ObservationRotationCore._reconcile_receipt  # noqa: SLF001
+
+    def counting_reconcile(core, *args, **kwargs):
+        nonlocal receipt_calls
+        receipt_calls += 1
+        return original_reconcile(core, *args, **kwargs)
+
+    monkeypatch.setattr(harbor_evidence, "_RealOps", lambda: ops)
+    monkeypatch.setattr(
+        harbor_evidence._ObservationRotationCore,  # noqa: SLF001
+        "_reconcile_receipt",
+        counting_reconcile,
+    )
+
+    classified = harbor_evidence.reconcile_completed_runs(
+        output_dir,
+        expected_platform_job_id=UUID(int=100),
+        trial_ids=trial_ids,
+    )
+
+    assert classified[resource_trial] == harbor_evidence.FilesystemEvidence(
+        "invalid", "verifier_resource_bounds_exceeded", False
+    )
+    assert classified[receipt_trial] == harbor_evidence.FilesystemEvidence(
+        "invalid", "receipt_reconciliation_failed", False
+    )
+    assert receipt_calls == 1
+    assert sum(ops.reads[name] for name in harbor_evidence._ARTIFACT_NAMES) == 0  # noqa: SLF001
+    assert receipt.read_bytes() == b"conflicting-canonical-receipt\n"
+
+
+def test_r13_resource_refusal_skips_only_its_artifacts_with_valid_receipt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output_dir, trial_ids = _stage_multi_trial_reference(tmp_path, trial_count=2)
+    state = output_dir.parent / "platform-state"
+    resource_trial, receipt_trial = trial_ids
+    (state / f"isolation-status-{resource_trial}.json").write_bytes(
+        b'{"authority":"invalid","reason":"verifier_resource_bounds_exceeded"}\n'
+    )
+
+    class _PathCountingOps(_CountingOps):
+        def __init__(self) -> None:
+            super().__init__()
+            self.read_paths: list[Path] = []
+
+        def read_bytes(self, path: Path) -> bytes:
+            self.read_paths.append(path)
+            return super().read_bytes(path)
+
+    ops = _PathCountingOps()
+    receipt_calls = 0
+    original_reconcile = harbor_evidence._ObservationRotationCore._reconcile_receipt  # noqa: SLF001
+
+    def counting_reconcile(core, *args, **kwargs):
+        nonlocal receipt_calls
+        receipt_calls += 1
+        return original_reconcile(core, *args, **kwargs)
+
+    monkeypatch.setattr(harbor_evidence, "_RealOps", lambda: ops)
+    monkeypatch.setattr(
+        harbor_evidence._ObservationRotationCore,  # noqa: SLF001
+        "_reconcile_receipt",
+        counting_reconcile,
+    )
+
+    classified = harbor_evidence.reconcile_completed_runs(
+        output_dir,
+        expected_platform_job_id=UUID(int=100),
+        trial_ids=trial_ids,
+    )
+
+    assert classified[resource_trial].reason == "verifier_resource_bounds_exceeded"
+    assert classified[receipt_trial].reason == "verifier_isolation_unproven"
+    assert receipt_calls == 1
+    resource_artifacts = [
+        path
+        for path in ops.read_paths
+        if "batch-trial-0" in path.parts
+        and path.name in harbor_evidence._ARTIFACT_NAMES  # noqa: SLF001
+    ]
+    receipt_artifacts = [
+        path
+        for path in ops.read_paths
+        if "batch-trial-1" in path.parts
+        and path.name in harbor_evidence._ARTIFACT_NAMES  # noqa: SLF001
+    ]
+    assert resource_artifacts == []
+    assert receipt_artifacts
+
+
 @pytest.mark.parametrize("conflicting", [False, True], ids=["duplicate", "conflict"])
 def test_r10a_duplicate_observation_ids_fail_closed_for_the_batch(
     tmp_path: Path, conflicting: bool

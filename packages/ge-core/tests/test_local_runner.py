@@ -39,6 +39,7 @@ from ge_core.credential_channel import RoleCredentialChannel
 from ge_core.harbor import evidence as harbor_evidence
 from ge_core.harbor.provider_liveness import DOCKER_CLIENT_ENV_NAMES
 from ge_core.harbor_runtime import runtime_state as probe_runtime_state
+from ge_core.harbor_runtime import signal_runtime
 from ge_core.models.credential import (
     PROVIDER_ENV_SURFACE,
     CredentialKind,
@@ -1048,7 +1049,7 @@ def test_retry_submit_refuses_incomplete_prior_evidence_cleanup(
     prepare_calls = 0
     popen_calls = 0
 
-    def forbidden_prepare(_job_dir: Path):
+    def forbidden_prepare(_job_dir: Path, *_args: object):
         nonlocal prepare_calls
         prepare_calls += 1
         raise AssertionError("new plugin state prepared before prior cleanup")
@@ -1821,6 +1822,147 @@ pathlib.Path({str(recorder)!r}).write_text(json.dumps({{
     assert not (job_dir / "secrets" / "verifier-channel.json").exists()
 
 
+async def test_supervisor_kill_before_child_exit_cannot_claim_recovery(
+    tmp_path: Path,
+) -> None:
+    ready = tmp_path / "harbor.ready"
+    marker = tmp_path / "agent-attempts"
+    harbor = tmp_path / "harbor"
+    harbor.write_text(
+        f"""#!{sys.executable}
+import pathlib
+import sys
+import time
+args = sys.argv[1:]
+pathlib.Path(args[args.index("-c") + 1]).read_bytes()
+with pathlib.Path({str(marker)!r}).open("a") as stream:
+    stream.write("x")
+pathlib.Path({str(ready)!r}).write_text("ready")
+time.sleep(60)
+"""
+    )
+    harbor.chmod(0o755)
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin=str(harbor))
+    spec = _spec()
+    handle = await runner.submit(spec)
+    assert handle.external_ref is not None
+    supervisor_pid = int(handle.external_ref)
+    runtime_path = runner.job_dir(spec.job_id) / "runtime.json"
+
+    try:
+        deadline = asyncio.get_running_loop().time() + 5
+        while not ready.exists():
+            assert asyncio.get_running_loop().time() < deadline
+            await asyncio.sleep(0.01)
+        os.kill(supervisor_pid, signal.SIGKILL)
+        os.waitpid(supervisor_pid, 0)
+        assert signal_runtime(runtime_path, signal.SIGKILL)
+        deadline = asyncio.get_running_loop().time() + 5
+        while probe_runtime_state(runtime_path) is not RuntimeState.INACTIVE:
+            assert asyncio.get_running_loop().time() < deadline
+            await asyncio.sleep(0.01)
+
+        terminal = await _await_terminal(runner, handle)
+
+        assert terminal.status is RunStatus.FAILED
+        assert marker.read_text() == "x"
+        [state_dir] = (runner.job_dir(spec.job_id) / "evidence").iterdir()
+        assert not (state_dir / "child-exit.json").exists()
+        assert not (state_dir / "receipt.json").exists()
+    finally:
+        signal_runtime(runtime_path, signal.SIGKILL)
+        with contextlib.suppress(ChildProcessError, ProcessLookupError):
+            os.waitpid(supervisor_pid, 0)
+
+
+async def test_forwarded_graceful_sigterm_never_seals_child_exit_proof(
+    tmp_path: Path,
+) -> None:
+    ready = tmp_path / "graceful.ready"
+    harbor = tmp_path / "graceful-harbor"
+    harbor.write_text(
+        f"""#!{sys.executable}
+import pathlib
+import signal
+import sys
+import time
+stopping = False
+def stop(_signum, _frame):
+    global stopping
+    stopping = True
+signal.signal(signal.SIGTERM, stop)
+args = sys.argv[1:]
+pathlib.Path(args[args.index("-c") + 1]).read_bytes()
+pathlib.Path({str(ready)!r}).write_text("ready")
+while not stopping:
+    time.sleep(0.01)
+"""
+    )
+    harbor.chmod(0o755)
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin=str(harbor))
+    spec = _spec()
+    handle = await runner.submit(spec)
+
+    deadline = asyncio.get_running_loop().time() + 5
+    while not ready.exists():
+        assert asyncio.get_running_loop().time() < deadline
+        await asyncio.sleep(0.01)
+    cancelled = await runner.cancel(handle)
+
+    assert cancelled.status is RunStatus.CANCELLED
+    assert (runner.job_dir(spec.job_id) / "exit_code").read_text() == str(
+        128 + signal.SIGTERM
+    )
+    [state_dir] = (runner.job_dir(spec.job_id) / "evidence").iterdir()
+    assert not (state_dir / "child-exit.json").exists()
+    assert not (state_dir / "receipt.json").exists()
+
+
+async def test_supervisor_publishes_runtime_bound_child_exit_before_status(
+    tmp_path: Path,
+) -> None:
+    harbor = _write_success_harbor(tmp_path / "harbor")
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin=str(harbor))
+    spec = _spec()
+
+    terminal = await _await_terminal(runner, await runner.submit(spec))
+
+    assert terminal.status is RunStatus.SUCCEEDED
+    [state_dir] = (runner.job_dir(spec.job_id) / "evidence").iterdir()
+    proof_path = state_dir / "child-exit.json"
+    proof = json.loads(proof_path.read_text())
+    assert proof == {
+        "format": "ge-harbor-child-exit-v1",
+        "platform_job_id": str(spec.job_id),
+        "run_id": proof["run_id"],
+        "pid": proof["pid"],
+        "pgid": proof["pid"],
+        "start_identity": proof["start_identity"],
+        "exit_code": 0,
+        "terminal": True,
+    }
+    UUID(proof["run_id"])
+    assert isinstance(proof["pid"], int) and proof["pid"] > 0
+    assert isinstance(proof["start_identity"], str) and proof["start_identity"]
+    assert stat.S_IMODE(proof_path.stat().st_mode) == 0o600
+    assert not (state_dir / "receipt.json").exists()
+    handoff_path = runner.job_dir(spec.job_id) / ".evidence-state.json"
+    handoff = json.loads(handoff_path.read_text())
+    assert handoff == {
+        "format": "ge-harbor-state-handoff-v1",
+        "platform_job_id": str(spec.job_id),
+        "launch_nonce": proof["run_id"],
+        "state_name": state_dir.name,
+        "state_device": state_dir.stat().st_dev,
+        "state_inode": state_dir.stat().st_ino,
+    }
+    metadata = handoff_path.lstat()
+    assert stat.S_ISREG(metadata.st_mode)
+    assert metadata.st_uid == os.geteuid()
+    assert metadata.st_nlink == 1
+    assert stat.S_IMODE(metadata.st_mode) == 0o600
+
+
 async def test_unsignalled_large_config_broken_pipe_fails_closed(
     tmp_path: Path,
 ) -> None:
@@ -1893,6 +2035,32 @@ def test_signal_after_observed_child_exit_does_not_rewrite_success() -> None:
         )
         == 1
     )
+
+
+def test_signal_pending_during_wait_does_not_authorize_child_exit() -> None:
+    from ge_core.harbor_process import _poll_process
+
+    received_signal: int | None = None
+
+    def record_signal(signum: int, _frame: object) -> None:
+        nonlocal received_signal
+        received_signal = signum
+
+    class RacingProcess:
+        def wait(self, *, timeout: float) -> int:
+            assert timeout > 0
+            os.kill(os.getpid(), signal.SIGTERM)
+            return 0
+
+    previous_handler = signal.signal(signal.SIGTERM, record_signal)
+    try:
+        code, child_exit_observed = _poll_process(RacingProcess())  # type: ignore[arg-type]
+    finally:
+        signal.signal(signal.SIGTERM, previous_handler)
+
+    assert received_signal == signal.SIGTERM
+    assert code == 0
+    assert child_exit_observed is False
 
 
 def test_supervisor_publishes_launch_intent_before_wrapper_popen(

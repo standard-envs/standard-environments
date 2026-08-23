@@ -36,7 +36,11 @@ from uuid import UUID
 import yaml
 
 from ge_core.credential_channel import RoleCredentialChannel
-from ge_core.harbor_runtime import claim_launch_intent, write_recovery_handle
+from ge_core.harbor_runtime import (
+    claim_launch_intent,
+    write_child_exit_proof,
+    write_recovery_handle,
+)
 from ge_core.ports.runner import RunHandle, RunStatus
 
 _PROCESS_GROUP_GRACE_SECONDS = 5.0
@@ -190,6 +194,7 @@ def main() -> int:
 
     received_signal: int | None = None
     child_exit_observed = False
+    launch_failure_type: str | None = None
 
     def forward_signal(signum: int, _frame: object) -> None:
         nonlocal received_signal
@@ -282,16 +287,29 @@ def main() -> int:
         if received_signal is not None:
             code = 128 + received_signal
         else:
-            # Never include exception text: parser and OS errors can echo the YAML
-            # payload or a credential-bearing value. The type is enough for the
-            # worker's durable "harbor exited" status and the focused tests.
-            with args.log.open("ab") as log:
-                message = (
-                    f"credential-safe Harbor launch failed: {type(exc).__name__}\n"
-                )
-                log.write(message.encode())
+            # Never retain exception text: parser and OS errors can echo the YAML
+            # payload or a credential-bearing value. Delay even this fixed log
+            # until the observed child exit has been sealed below.
+            launch_failure_type = type(exc).__name__
             code = 1
     finally:
+        # The runtime record was published by the exec wrapper and the Popen
+        # leader has now been reaped. Seal that exact identity and observed
+        # return code before credential/config cleanup or receipt work.
+        if (
+            child_exit_observed
+            and process is not None
+            and process.returncode is not None
+        ):
+            with contextlib.suppress(OSError, UnicodeError, ValueError):
+                write_child_exit_proof(
+                    args.plugin_state / "child-exit.json",
+                    runtime_state_path=args.runtime_state,
+                    run_id=args.runtime_id,
+                    platform_job_id=args.job_id,
+                    child_pid=process.pid,
+                    exit_code=process.returncode,
+                )
         if read_fd >= 0:
             os.close(read_fd)
         if write_fd >= 0:
@@ -301,6 +319,11 @@ def main() -> int:
             args.agent_channel.unlink(missing_ok=True)
         if args.verifier_channel is not None:
             args.verifier_channel.unlink(missing_ok=True)
+
+    if launch_failure_type is not None:
+        with args.log.open("ab") as log:
+            message = f"credential-safe Harbor launch failed: {launch_failure_type}\n"
+            log.write(message.encode())
 
     # A signal can arrive while an exception path is logging a launch failure,
     # after that path already selected exit 1. Cancellation intent remains

@@ -2,8 +2,8 @@
 
 This is deliberately only the pre-activation scaffold.  It recognizes the
 platform-owned reference envelope used to exercise the current terminal caller,
-but it cannot publish trusted evidence.  Rotation, receipt validation, and
-trust activation remain later ticket-106 rungs.
+but it cannot publish trusted evidence. Rotation and receipt recovery are
+fail-closed scaffolds; trust activation remains a later ticket-106 rung.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol, cast
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from ge_core.harbor.provider_liveness import docker_client_environment
 
@@ -35,6 +35,8 @@ EvidenceInvalidReason = Literal[
     "isolation_unavailable",
     "artifact_identity_mismatch",
     "artifact_hmac_mismatch",
+    "child_exit_unproven",
+    "receipt_reconciliation_failed",
 ]
 EvidenceAbsentReason = Literal["trial_cancelled"]
 EvidenceReason = EvidenceInvalidReason | EvidenceAbsentReason
@@ -50,6 +52,13 @@ class EvidenceCleanupResult:
 
 
 _REFERENCE_FORMAT = "ge-reference-harbor-envelope-v1"
+_RECEIPT_FORMAT = "ge-platform-receipt-v1"
+_RECEIPT_FILE = "receipt.json"
+_RECEIPT_TEMP_FILE = ".receipt.json.tmp"
+LOCAL_JOBS_SUBDIR = "jobs"
+LOCAL_EVIDENCE_SUBDIR = "evidence"
+LOCAL_HANDOFF_FILE = ".evidence-state.json"
+LOCAL_HANDOFF_FORMAT = "ge-harbor-state-handoff-v1"
 _CANCELLATION_PAYLOAD = b'{"authority":"absent","reason":"trial_cancelled"}\n'
 _RESOURCE_REFUSAL_PAYLOAD = (
     b'{"authority":"invalid","reason":"verifier_resource_bounds_exceeded"}\n'
@@ -60,6 +69,7 @@ _REFERENCE_FILES = {
     "end-observation.json",
     "child-exit.json",
 }
+_PRODUCTION_ENVELOPE_FILES = _REFERENCE_FILES - {"child-exit.json"}
 _ARTIFACT_NAMES = {"reward.json", "reward-details.json", "reward-errors.json"}
 _MAX_ARTIFACT_BYTES = 8 * 1024 * 1024
 _MAX_TRIALS = 8_192
@@ -152,10 +162,18 @@ class _ObservationRotationCore:
 
     def __init__(self, ops: _Ops) -> None:
         self._ops = ops
+        self._shared_reads: dict[Path, bytes] = {}
+
+    def _read_shared_bytes(self, path: Path) -> bytes:
+        payload = self._shared_reads.get(path)
+        if payload is None:
+            payload = self._ops.read_bytes(path)
+            self._shared_reads[path] = payload
+        return payload
 
     def _read_reference_object(self, path: Path) -> dict[str, object] | None:
         try:
-            value = json.loads(self._ops.read_bytes(path))
+            value = json.loads(self._read_shared_bytes(path))
         except (OSError, UnicodeError, json.JSONDecodeError):
             return None
         return value if isinstance(value, dict) else None
@@ -173,7 +191,7 @@ class _ObservationRotationCore:
         if (
             envelope.get("format") != _REFERENCE_FORMAT
             or not isinstance(files, dict)
-            or set(files) != _REFERENCE_FILES
+            or set(files) not in (_REFERENCE_FILES, _PRODUCTION_ENVELOPE_FILES)
             or any(
                 not isinstance(digest, str)
                 or len(digest) != 64
@@ -207,6 +225,334 @@ class _ObservationRotationCore:
                 or isinstance(binding.get("receipt_digest"), str)
             )
         )
+
+    def _receipt_payload(
+        self,
+        state_dir: Path,
+        output_dir: Path,
+        expected_platform_job_id: UUID,
+    ) -> tuple[bytes | None, EvidenceInvalidReason | None]:
+        """Validate the independently staged exit proof and seal its durable inputs."""
+        try:
+            envelope_bytes = self._read_shared_bytes(
+                state_dir / "reference-envelope.json"
+            )
+            binding_bytes = self._read_shared_bytes(state_dir / "run-binding.json")
+            key = self._read_shared_bytes(state_dir / "hmac.key")
+            journal_bytes = self._read_shared_bytes(state_dir / "end-observation.json")
+            child_exit_bytes = self._read_shared_bytes(state_dir / "child-exit.json")
+        except OSError:
+            return None, "child_exit_unproven"
+        try:
+            envelope = json.loads(envelope_bytes)
+            binding = json.loads(binding_bytes)
+            child_exit = json.loads(child_exit_bytes)
+        except (UnicodeError, json.JSONDecodeError):
+            return None, "child_exit_unproven"
+        if not all(
+            isinstance(value, dict) for value in (envelope, binding, child_exit)
+        ):
+            return None, "child_exit_unproven"
+        files = envelope.get("files")
+        if envelope.get("format") != _REFERENCE_FORMAT or not isinstance(files, dict):
+            return None, "child_exit_unproven"
+        actual_digests = {
+            "run-binding.json": hashlib.sha256(binding_bytes).hexdigest(),
+            "hmac.key": hashlib.sha256(key).hexdigest(),
+            "end-observation.json": hashlib.sha256(journal_bytes).hexdigest(),
+            "child-exit.json": hashlib.sha256(child_exit_bytes).hexdigest(),
+        }
+        production_envelope = set(files) == _PRODUCTION_ENVELOPE_FILES
+        manifest_digests = (
+            {name: digest for name, digest in actual_digests.items() if name in files}
+            if production_envelope
+            else actual_digests
+        )
+        if files != manifest_digests or len(key) < 32:
+            return None, "child_exit_unproven"
+
+        platform_value = binding.get("platform_job_id")
+        launch_nonce = binding.get("launch_nonce")
+        output_device = binding.get("output_device")
+        output_inode = binding.get("output_inode")
+        try:
+            platform_job_id = (
+                UUID(platform_value) if isinstance(platform_value, str) else None
+            )
+            if isinstance(launch_nonce, str):
+                UUID(launch_nonce)
+            else:
+                raise ValueError
+            output_identity = self._ops.lstat(output_dir)
+        except (OSError, ValueError):
+            return None, "child_exit_unproven"
+        if (
+            platform_job_id != expected_platform_job_id
+            or type(output_device) is not int
+            or type(output_inode) is not int
+            or (output_identity.st_dev, output_identity.st_ino)
+            != (output_device, output_inode)
+        ):
+            return None, "child_exit_unproven"
+
+        binding_digest = actual_digests["run-binding.json"]
+        journal_digest = actual_digests["end-observation.json"]
+        exit_code = child_exit.get("exit_code")
+        if (
+            type(exit_code) is not int
+            or exit_code < 0
+            or child_exit.get("terminal") is not True
+        ):
+            # A signal-killed Harbor may not have run its scrub/finally path.
+            return None, "child_exit_unproven"
+        if child_exit.get("format") == _REFERENCE_FORMAT:
+            if production_envelope:
+                return None, "child_exit_unproven"
+            unsigned = {
+                "format": _REFERENCE_FORMAT,
+                "binding_sha256": binding_digest,
+                "journal_sha256": journal_digest,
+                "launch_nonce": launch_nonce,
+                "exit_code": exit_code,
+                "terminal": True,
+            }
+            expected_hmac = hmac.new(
+                key, _json_bytes(unsigned), hashlib.sha256
+            ).hexdigest()
+            if (
+                set(child_exit) != set(unsigned) | {"hmac_sha256"}
+                or not isinstance(child_exit.get("hmac_sha256"), str)
+                or not hmac.compare_digest(child_exit["hmac_sha256"], expected_hmac)
+            ):
+                return None, "child_exit_unproven"
+        elif child_exit.get("format") == "ge-harbor-child-exit-v1":
+            pid = child_exit.get("pid")
+            if (
+                set(child_exit)
+                != {
+                    "format",
+                    "platform_job_id",
+                    "run_id",
+                    "pid",
+                    "pgid",
+                    "start_identity",
+                    "exit_code",
+                    "terminal",
+                }
+                or child_exit.get("platform_job_id") != str(expected_platform_job_id)
+                or child_exit.get("run_id") != launch_nonce
+                or type(pid) is not int
+                or pid <= 0
+                or child_exit.get("pgid") != pid
+                or not isinstance(child_exit.get("start_identity"), str)
+                or not child_exit["start_identity"].strip()
+            ):
+                return None, "child_exit_unproven"
+        else:
+            return None, "child_exit_unproven"
+
+        return (
+            _json_bytes(
+                {
+                    "format": _RECEIPT_FORMAT,
+                    "platform_job_id": str(expected_platform_job_id),
+                    "launch_nonce": launch_nonce,
+                    "output_device": output_device,
+                    "output_inode": output_inode,
+                    "binding_sha256": binding_digest,
+                    "journal_sha256": journal_digest,
+                    "child_exit_sha256": actual_digests["child-exit.json"],
+                }
+            ),
+            None,
+        )
+
+    def _read_private_receipt(self, path: Path) -> bytes:
+        before = self._ops.lstat(path)
+        if (
+            not stat.S_ISREG(before.st_mode)
+            or before.st_uid != os.geteuid()
+            or before.st_nlink != 1
+            or stat.S_IMODE(before.st_mode) != 0o600
+            or before.st_size > 8 * 1024 * 1024
+        ):
+            raise PermissionError("receipt state is not a private regular file")
+        payload = self._ops.read_bytes(path)
+        after = self._ops.lstat(path)
+        if (
+            _stat_identity(before) != _stat_identity(after)
+            or len(payload) != before.st_size
+        ):
+            raise OSError("receipt state changed while it was read")
+        return payload
+
+    @staticmethod
+    def _read_private_receipt_at(directory: int, name: str) -> bytes:
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        flags |= getattr(os, "O_NONBLOCK", 0)
+        descriptor = os.open(name, flags, dir_fd=directory)
+        try:
+            before = os.fstat(descriptor)
+            if (
+                not stat.S_ISREG(before.st_mode)
+                or before.st_uid != os.geteuid()
+                or before.st_nlink != 1
+                or stat.S_IMODE(before.st_mode) != 0o600
+                or before.st_size > 8 * 1024 * 1024
+            ):
+                raise PermissionError("receipt state is not a private regular file")
+            chunks: list[bytes] = []
+            remaining = before.st_size
+            while remaining:
+                chunk = os.read(descriptor, min(remaining, 64 * 1024))
+                if not chunk:
+                    raise OSError("receipt state ended before its recorded size")
+                chunks.append(chunk)
+                remaining -= len(chunk)
+            payload = b"".join(chunks)
+            after = os.fstat(descriptor)
+            if _stat_identity(before) != _stat_identity(after):
+                raise OSError("receipt state changed while it was read")
+            return payload
+        finally:
+            os.close(descriptor)
+
+    def _settle_published_temp(self, state_dir: Path, payload: bytes) -> bool:
+        flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+        flags |= getattr(os, "O_NOFOLLOW", 0)
+        try:
+            directory = os.open(state_dir, flags)
+        except OSError:
+            return False
+        try:
+            try:
+                staged = self._read_private_receipt_at(directory, _RECEIPT_TEMP_FILE)
+            except FileNotFoundError:
+                return True
+            except OSError:
+                staged = None
+            metadata = os.fstat(directory)
+            if (
+                not stat.S_ISDIR(metadata.st_mode)
+                or metadata.st_uid != os.geteuid()
+                or stat.S_IMODE(metadata.st_mode) != 0o700
+            ):
+                return False
+            if staged == payload:
+                try:
+                    os.unlink(_RECEIPT_TEMP_FILE, dir_fd=directory)
+                except OSError:
+                    return False
+            else:
+                rejected = f".receipt.rejected-{uuid4().hex}"
+                try:
+                    os.rename(
+                        _RECEIPT_TEMP_FILE,
+                        rejected,
+                        src_dir_fd=directory,
+                        dst_dir_fd=directory,
+                    )
+                except OSError:
+                    return False
+            os.fsync(directory)
+            return True
+        except OSError:
+            return False
+        finally:
+            os.close(directory)
+
+    def _publish_receipt(self, state_dir: Path, payload: bytes) -> bool:
+        """Converge absent/temp/published states without replacing conflicting bytes."""
+        receipt = state_dir / _RECEIPT_FILE
+        temporary = state_dir / _RECEIPT_TEMP_FILE
+        for _ in range(3):
+            try:
+                published = self._read_private_receipt(receipt)
+            except FileNotFoundError:
+                pass
+            except OSError:
+                return False
+            else:
+                if published != payload:
+                    return False
+                return self._settle_published_temp(state_dir, payload)
+            try:
+                staged = self._read_private_receipt(temporary)
+            except FileNotFoundError:
+                flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                flags |= getattr(os, "O_NOFOLLOW", 0)
+                try:
+                    descriptor = os.open(temporary, flags, 0o600)
+                except FileExistsError:
+                    continue
+                except OSError:
+                    return False
+                try:
+                    os.fchmod(descriptor, 0o600)
+                    written = 0
+                    while written < len(payload):
+                        amount = os.write(descriptor, payload[written:])
+                        if amount <= 0:
+                            return False
+                        written += amount
+                    os.fsync(descriptor)
+                except OSError:
+                    return False
+                finally:
+                    os.close(descriptor)
+                staged = payload
+            except OSError:
+                return False
+            if staged != payload:
+                # A kill before the temp fsync can leave any prefix on disk.
+                # Preserve those bytes under a non-authoritative name, then
+                # reconstruct from the still-validated proof; never overwrite
+                # either a conflicting temp or a published receipt.
+                rejected = state_dir / f".receipt.rejected-{uuid4().hex}"
+                try:
+                    os.rename(temporary, rejected)
+                except OSError:
+                    return False
+                continue
+            try:
+                if receipt.exists() or receipt.is_symlink():
+                    continue
+                os.replace(temporary, receipt)
+                directory = os.open(
+                    state_dir, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+                )
+                try:
+                    os.fsync(directory)
+                finally:
+                    os.close(directory)
+                return True
+            except FileNotFoundError:
+                continue
+            except OSError:
+                return False
+        try:
+            published = self._read_private_receipt(receipt)
+        except OSError:
+            return False
+        return published == payload and self._settle_published_temp(state_dir, payload)
+
+    def _reconcile_receipt(
+        self,
+        state_dir: Path,
+        output_dir: Path,
+        expected_platform_job_id: UUID,
+        *,
+        publish: bool,
+    ) -> EvidenceInvalidReason | None:
+        payload, reason = self._receipt_payload(
+            state_dir, output_dir, expected_platform_job_id
+        )
+        if reason is not None:
+            return reason
+        assert payload is not None
+        if publish and not self._publish_receipt(state_dir, payload):
+            return "receipt_reconciliation_failed"
+        return None
 
     def _index_observations(
         self, journal: dict[str, object]
@@ -364,11 +710,15 @@ class _ObservationRotationCore:
         output_dir: Path,
         expected_platform_job_id: UUID | None,
         trial_ids: Iterable[UUID | None],
+        *,
+        state_dir: Path | None = None,
+        publish_receipt: bool = False,
     ) -> dict[UUID | None, FilesystemEvidence]:
+        self._shared_reads.clear()
         unique_ids = tuple(dict.fromkeys(trial_ids))
         if not unique_ids:
             return {}
-        state_dir = output_dir.parent / "platform-state"
+        state_dir = state_dir or output_dir.parent / "platform-state"
         if not self._ops.exists(state_dir):
             return {
                 trial_id: FilesystemEvidence("legacy_unverified", None, True)
@@ -429,7 +779,8 @@ class _ObservationRotationCore:
             )
         if not pending_ids:
             return classified
-        key: bytes | None = None
+        assert expected_platform_job_id is not None
+        admissible: dict[UUID, dict[str, object]] = {}
         for trial_id in pending_ids:
             observation = observations.get(trial_id)
             if observation is None:
@@ -454,9 +805,28 @@ class _ObservationRotationCore:
                     "invalid", "verifier_resource_bounds_exceeded", False
                 )
                 continue
+            admissible[trial_id] = observation
+        if admissible:
+            receipt_reason = self._reconcile_receipt(
+                state_dir,
+                output_dir,
+                expected_platform_job_id,
+                publish=publish_receipt,
+            )
+            if receipt_reason is not None:
+                classified.update(
+                    {
+                        trial_id: FilesystemEvidence("invalid", receipt_reason, False)
+                        for trial_id in admissible
+                    }
+                )
+                return classified
+
+        key: bytes | None = None
+        for trial_id, observation in admissible.items():
             if key is None:
                 try:
-                    key = self._ops.read_bytes(state_dir / "hmac.key")
+                    key = self._read_shared_bytes(state_dir / "hmac.key")
                 except OSError:
                     key = b""
             if len(key) < 32:
@@ -692,6 +1062,118 @@ def _stat_identity(value: os.stat_result) -> tuple[int, int, int, int, int, int,
     )
 
 
+def _discover_local_state(
+    output_dir: Path, platform_job_id: UUID
+) -> tuple[Path | None, bool]:
+    """Resolve one runner-owned state directory from its fixed identity handoff."""
+    job_name = str(platform_job_id)
+    job_dir = output_dir.parent.parent
+    if (
+        output_dir.name != job_name
+        or output_dir.parent.name != LOCAL_JOBS_SUBDIR
+        or job_dir.name != job_name
+    ):
+        return None, False
+    evidence = job_dir / LOCAL_EVIDENCE_SUBDIR
+    handoff_path = job_dir / LOCAL_HANDOFF_FILE
+    descriptor = -1
+    try:
+        if any(
+            path.is_symlink()
+            for path in (job_dir, output_dir.parent, output_dir, evidence)
+        ):
+            raise ValueError
+        descriptor = os.open(
+            handoff_path,
+            os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0),
+        )
+        before = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(before.st_mode)
+            or before.st_uid != os.geteuid()
+            or before.st_nlink != 1
+            or stat.S_IMODE(before.st_mode) != 0o600
+            or before.st_size > 4096
+        ):
+            raise ValueError
+        payload = os.read(descriptor, before.st_size + 1)
+        if len(payload) != before.st_size or _stat_identity(before) != _stat_identity(
+            os.fstat(descriptor)
+        ):
+            raise ValueError
+        value = json.loads(payload)
+        keys = {
+            "format",
+            "platform_job_id",
+            "launch_nonce",
+            "state_name",
+            "state_device",
+            "state_inode",
+        }
+        state_name = value.get("state_name") if isinstance(value, dict) else None
+        if (
+            not isinstance(value, dict)
+            or set(value) != keys
+            or value.get("format") != LOCAL_HANDOFF_FORMAT
+            or value.get("platform_job_id") != job_name
+            or not isinstance(value.get("launch_nonce"), str)
+            or not isinstance(state_name, str)
+            or re.fullmatch(r"\.harbor-state-[0-9a-f]{32}", state_name) is None
+        ):
+            raise ValueError
+        UUID(value["launch_nonce"])
+        state = evidence / state_name
+        state_stat = state.lstat()
+        evidence_stat = evidence.lstat()
+        if (
+            state.is_symlink()
+            or not stat.S_ISDIR(state_stat.st_mode)
+            or state_stat.st_uid != os.geteuid()
+            or stat.S_IMODE(state_stat.st_mode) != 0o700
+            or (state_stat.st_dev, state_stat.st_ino)
+            != (value.get("state_device"), value.get("state_inode"))
+            or not stat.S_ISDIR(evidence_stat.st_mode)
+            or evidence_stat.st_uid != os.geteuid()
+            or stat.S_IMODE(evidence_stat.st_mode) != 0o700
+        ):
+            raise ValueError
+        binding_path = state / "run-binding.json"
+        if binding_path.exists() or binding_path.is_symlink():
+            binding_stat = binding_path.lstat()
+            if (
+                binding_path.is_symlink()
+                or not stat.S_ISREG(binding_stat.st_mode)
+                or binding_stat.st_uid != os.geteuid()
+                or binding_stat.st_nlink != 1
+            ):
+                raise ValueError
+            binding = json.loads(binding_path.read_bytes())
+            if (
+                not isinstance(binding, dict)
+                or binding.get("launch_nonce") != value["launch_nonce"]
+            ):
+                raise ValueError
+        return state, True
+    except (OSError, UnicodeError, ValueError, json.JSONDecodeError):
+        return None, True
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
+
+
+def _local_state_context(
+    output: Path, expected: UUID | None
+) -> tuple[Path | None, bool, UUID | None]:
+    candidate = expected
+    if candidate is None and output.parent.name == LOCAL_JOBS_SUBDIR:
+        with contextlib.suppress(ValueError):
+            candidate = UUID(output.name)
+    if candidate is None:
+        return None, False, expected
+    state, local = _discover_local_state(output, candidate)
+    return state, local, candidate if local else expected
+
+
 def inspect_completed_runs(
     output_dir: Path | str,
     *,
@@ -699,8 +1181,44 @@ def inspect_completed_runs(
     trial_ids: Iterable[UUID | None],
 ) -> dict[UUID | None, FilesystemEvidence]:
     """Classify completed scopes after reading shared platform state once."""
+    output = Path(output_dir)
+    ids = tuple(trial_ids)
+    state, local, expected = _local_state_context(output, expected_platform_job_id)
+    if local and state is None:
+        return {
+            trial_id: FilesystemEvidence(
+                "invalid", "verifier_isolation_unproven", False
+            )
+            for trial_id in ids
+        }
     return _ObservationRotationCore(_RealOps()).inspect_batch(
-        Path(output_dir), expected_platform_job_id, trial_ids
+        output, expected, ids, state_dir=state
+    )
+
+
+def reconcile_completed_runs(
+    output_dir: Path | str,
+    *,
+    expected_platform_job_id: UUID,
+    trial_ids: Iterable[UUID | None],
+) -> dict[UUID | None, FilesystemEvidence]:
+    """Validate and publish once for the worker's terminal ingest transaction."""
+    output = Path(output_dir)
+    ids = tuple(trial_ids)
+    state_dir, local, expected = _local_state_context(output, expected_platform_job_id)
+    if local and state_dir is None:
+        return {
+            trial_id: FilesystemEvidence(
+                "invalid", "verifier_isolation_unproven", False
+            )
+            for trial_id in ids
+        }
+    return _ObservationRotationCore(_RealOps()).inspect_batch(
+        output,
+        expected,
+        ids,
+        state_dir=state_dir,
+        publish_receipt=True,
     )
 
 

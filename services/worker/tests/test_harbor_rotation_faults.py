@@ -143,7 +143,7 @@ class _RenameScript:
 def _private_plugin_state(path: Path) -> None:
     path.mkdir(mode=0o700)
     path.chmod(0o700)
-    private_state = path / "private-state"
+    private_state = path / "hmac.key"
     private_state.write_bytes(bytes(range(32)))
     private_state.chmod(0o600)
     assert stat.S_IMODE(path.stat().st_mode) == 0o700

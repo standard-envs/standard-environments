@@ -49,7 +49,14 @@ from uuid import UUID, uuid4
 import yaml
 
 from ge_core.credential_channel import RoleCredentialChannel
-from ge_core.harbor.evidence import EvidenceCleanupResult, gc_plugin_state_pass
+from ge_core.harbor.evidence import (
+    LOCAL_EVIDENCE_SUBDIR,
+    LOCAL_HANDOFF_FILE,
+    LOCAL_HANDOFF_FORMAT,
+    LOCAL_JOBS_SUBDIR,
+    EvidenceCleanupResult,
+    gc_plugin_state_pass,
+)
 from ge_core.harbor.provider_liveness import docker_client_environment
 from ge_core.harbor_runtime import (
     abandon_launch_intent,
@@ -70,9 +77,10 @@ _CONFIG_FILE = "job.yaml"
 _EXIT_CODE_FILE = "exit_code"
 _CANCEL_REQUESTED_FILE = "cancel_requested"
 _LOG_FILE = "harbor.log"
-_JOBS_SUBDIR = "jobs"
+_JOBS_SUBDIR = LOCAL_JOBS_SUBDIR
 _SECRETS_SUBDIR = "secrets"
-_EVIDENCE_SUBDIR = "evidence"
+_EVIDENCE_SUBDIR = LOCAL_EVIDENCE_SUBDIR
+_EVIDENCE_HANDOFF_FILE = LOCAL_HANDOFF_FILE
 _AGENT_CHANNEL_FILE = "agent-channel.json"
 _VERIFIER_CHANNEL_FILE = "verifier-channel.json"
 _RUNTIME_CONFIG_FILE = ".runtime-job.yaml"
@@ -82,7 +90,7 @@ _PLUGIN_IMPORT_PATH = f"{_PLUGIN_MODULE}:PlatformEvidencePlugin"
 _PLUGIN_SOURCE_SHA256 = (
     "bace7f466f1086a29523a584d2d6ae0c454a0703e0242468e491d3613eb6c107"
 )
-_PLUGIN_STATE_FILE = "private-state"
+_PLUGIN_STATE_FILE = "hmac.key"
 _MAX_HANDLE_BYTES = 64 * 1024
 
 
@@ -291,8 +299,12 @@ class LocalHarborRunner:
             config.setdefault("n_concurrent_trials", self._n_concurrent_trials)
         return config
 
-    def _prepare_harbor_plugin(self, job_dir: Path) -> tuple[Path, Path]:
+    def _prepare_harbor_plugin(
+        self, job_dir: Path, job_id: UUID | None = None, run_id: str | None = None
+    ) -> tuple[Path, Path]:
         """Copy the pinned shim and create its only private state channel."""
+        job_id = job_id or UUID(job_dir.name)
+        run_id = run_id or str(uuid4())
         source_path = Path(__file__).resolve().parents[1] / "harbor_plugin_shim.py"
         source = source_path.read_bytes()
         source_digest = hashlib.sha256(source).hexdigest()
@@ -324,6 +336,27 @@ class LocalHarborRunner:
         ):
             raise RuntimeError("copied Harbor plugin shim failed digest verification")
         self._write_private_file(state_root / _PLUGIN_STATE_FILE, os.urandom(32))
+        state_identity = state_root.stat()
+        handoff = job_dir / _EVIDENCE_HANDOFF_FILE
+        handoff.unlink(missing_ok=True)
+        self._write_private_file(
+            handoff,
+            (
+                json.dumps(
+                    {
+                        "format": LOCAL_HANDOFF_FORMAT,
+                        "platform_job_id": str(job_id),
+                        "launch_nonce": run_id,
+                        "state_name": state_root.name,
+                        "state_device": state_identity.st_dev,
+                        "state_inode": state_identity.st_ino,
+                    },
+                    sort_keys=True,
+                    separators=(",", ":"),
+                )
+                + "\n"
+            ).encode(),
+        )
         return plugin_root.resolve(), state_root.resolve()
 
     @staticmethod
@@ -540,7 +573,10 @@ class LocalHarborRunner:
                 shutil.rmtree(secrets_dir)
             if secrets_dir.exists() or secrets_dir.is_symlink():
                 raise OSError(f"credential directory still exists for job {job_id}")
-        return self._discard_inert_evidence(job_id)
+        cleanup = self._discard_inert_evidence(job_id)
+        if cleanup.complete:
+            (self.job_dir(job_id) / _EVIDENCE_HANDOFF_FILE).unlink(missing_ok=True)
+        return cleanup
 
     def _discard_inert_evidence(self, job_id: UUID) -> EvidenceCleanupResult:
         """Advance one bounded GC pass after every deterministic session is absent."""
@@ -656,7 +692,10 @@ class LocalHarborRunner:
         # umask by an older worker. Tighten it before job.yaml, runtime links,
         # or role-channel material can appear beneath it.
         os.chmod(job_dir, 0o700)
-        plugin_root, plugin_state = self._prepare_harbor_plugin(job_dir)
+        run_id = str(uuid4())
+        plugin_root, plugin_state = self._prepare_harbor_plugin(
+            job_dir, spec.job_id, run_id
+        )
         (job_dir / _CONFIG_FILE).write_text(
             yaml.safe_dump(self._render_config(spec), sort_keys=True)
         )
@@ -710,7 +749,6 @@ class LocalHarborRunner:
         # why the prompt, not the error, was the only gate here, and why
         # finding 10 in ticket 015 asks for an allowlist rather than a prompt.
         process: subprocess.Popen[bytes] | None = None
-        run_id = str(uuid4())
         try:
             # Publish before Popen. A SIGKILL between spawn and handle.json can
             # otherwise leave a delayed supervisor with no durable trace and

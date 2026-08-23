@@ -74,6 +74,7 @@ from ge_core.harbor.evidence import (
     EvidenceAuthority,
     EvidenceReason,
     inspect_completed_runs,
+    reconcile_completed_runs,
 )
 from ge_core.harbor.reward_details import InvalidRewardDetails, parse_reward_details
 from ge_core.harbor.reward_errors import (
@@ -117,6 +118,20 @@ _JOB_STAT_COLUMNS = (
 )
 _EVIDENCE_AUTHORITY = "_ge_evidence_authority"
 _EVIDENCE_REASON = "_ge_evidence_reason"
+_INVALID_EVIDENCE_REASONS = frozenset(
+    {
+        "agent_session_absence_unproven",
+        "verifier_session_absence_unproven",
+        "verifier_isolation_unproven",
+        "verifier_resource_bounds_exceeded",
+        "observation_failed",
+        "isolation_unavailable",
+        "artifact_identity_mismatch",
+        "artifact_hmac_mismatch",
+        "child_exit_unproven",
+        "receipt_reconciliation_failed",
+    }
+)
 
 
 @dataclass(slots=True)
@@ -209,7 +224,10 @@ def read_trial_results(output_dir: Path | str | None) -> list[dict[str, Any]]:
 
 
 def _read_trial_results(
-    output_dir: Path | str | None, *, expected_platform_job_id: UUID | None = None
+    output_dir: Path | str | None,
+    *,
+    expected_platform_job_id: UUID | None = None,
+    _publish_receipt: bool = False,
 ) -> _TrialReadBatch:
     """Read trials and retain an explicit count of files that could not parse."""
     if output_dir is None:
@@ -237,11 +255,19 @@ def _read_trial_results(
         }
         parsed.append((result_path, payload, _uuid(payload.get("id"))))
 
-    evidence_by_trial_id = inspect_completed_runs(
-        root,
-        expected_platform_job_id=expected_platform_job_id,
-        trial_ids=(trial_id for _, _, trial_id in parsed),
-    )
+    trial_ids = tuple(trial_id for _, _, trial_id in parsed)
+    if _publish_receipt and expected_platform_job_id is not None:
+        evidence_by_trial_id = reconcile_completed_runs(
+            root,
+            expected_platform_job_id=expected_platform_job_id,
+            trial_ids=trial_ids,
+        )
+    else:
+        evidence_by_trial_id = inspect_completed_runs(
+            root,
+            expected_platform_job_id=expected_platform_job_id,
+            trial_ids=trial_ids,
+        )
     candidates: list[_TrialCandidate] = []
     for result_path, payload, trial_id in parsed:
         evidence = evidence_by_trial_id[trial_id]
@@ -362,6 +388,7 @@ async def ingest_job_result(
             _read_trial_results,
             output_dir,
             expected_platform_job_id=job_id,
+            _publish_receipt=True,
         )
         trial_candidates = batch.candidates
         n_unreadable = batch.unreadable
@@ -460,20 +487,12 @@ def _evidence_projection(evidence: _TrialEvidence) -> dict[str, str]:
             _EVIDENCE_REASON: evidence.reason,
         }
     if evidence.authority == "invalid":
-        if evidence.reason not in {
-            "agent_session_absence_unproven",
-            "verifier_session_absence_unproven",
-            "verifier_isolation_unproven",
-            "verifier_resource_bounds_exceeded",
-            "observation_failed",
-            "isolation_unavailable",
-            "artifact_identity_mismatch",
-            "artifact_hmac_mismatch",
-        }:
+        reason = evidence.reason
+        if not isinstance(reason, str) or reason not in _INVALID_EVIDENCE_REASONS:
             raise ValueError("unsupported invalid evidence reason")
         return {
             _EVIDENCE_AUTHORITY: "invalid",
-            _EVIDENCE_REASON: evidence.reason,
+            _EVIDENCE_REASON: reason,
         }
     return {_EVIDENCE_AUTHORITY: "legacy_unverified"}
 

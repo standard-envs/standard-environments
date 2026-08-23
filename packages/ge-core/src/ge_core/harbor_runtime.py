@@ -125,6 +125,45 @@ def write_recovery_handle(path: Path, handle: RunHandle) -> None:
     _write_payload(path, handle.model_dump(mode="json"), str(uuid4()))
 
 
+def write_child_exit_proof(
+    path: Path,
+    *,
+    runtime_state_path: Path,
+    run_id: str,
+    platform_job_id: UUID,
+    child_pid: int,
+    exit_code: int,
+) -> None:
+    """Publish proof only for the exact validated runtime the supervisor reaped."""
+    canonical_run_id = str(UUID(run_id))
+    record = read_runtime_record(runtime_state_path)
+    if (
+        record.run_id != canonical_run_id
+        or record.pid != child_pid
+        or record.pgid != child_pid
+    ):
+        raise ValueError("child exit does not match the durable runtime identity")
+    payload: dict[str, object] = {
+        "format": "ge-harbor-child-exit-v1",
+        "platform_job_id": str(platform_job_id),
+        "run_id": canonical_run_id,
+        "pid": record.pid,
+        "pgid": record.pgid,
+        "start_identity": record.start_identity,
+        "exit_code": exit_code,
+        "terminal": True,
+    }
+    if path.exists() or path.is_symlink():
+        try:
+            existing = json.loads(path.read_text())
+        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+            raise ValueError("existing child-exit proof is invalid") from exc
+        if existing != payload:
+            raise ValueError("existing child-exit proof conflicts with this runtime")
+        return
+    _write_payload(path, payload, canonical_run_id)
+
+
 @contextmanager
 def _launch_lock(path: Path) -> Iterator[None]:
     """Serialize nonce claims and stale retirement across worker processes."""

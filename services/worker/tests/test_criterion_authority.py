@@ -7,7 +7,7 @@ import shutil
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import cast
+from typing import cast, get_args
 from uuid import UUID, uuid4
 
 import pytest
@@ -124,9 +124,7 @@ async def test_r4a_programmatic_ge_claims_cannot_create_evidence(
     assert "host_attested" not in json.dumps(trial.harbor_payload, sort_keys=True)
 
 
-@pytest.mark.parametrize(
-    "invalid_reason", ["observation_failed", "isolation_unavailable"]
-)
+@pytest.mark.parametrize("invalid_reason", get_args(EvidenceInvalidReason))
 async def test_closed_invalid_reason_persists_without_sidecars(
     session, users, invalid_reason: EvidenceInvalidReason
 ) -> None:
