@@ -2,8 +2,7 @@
 
 `ge_core.Settings` owns every *port* setting -- storage backend, identity
 backend, runner environment, queue, meter. This class owns only what is specific
-to running an HTTP service in front of them: a database URL, the object-store
-endpoint, and CORS.
+to running an HTTP service in front of them: a database URL and CORS.
 
 Keeping them separate matters because the worker reads the same `ge_core`
 settings and none of these. Folding a database URL into `ge_core.Settings` would
@@ -96,17 +95,6 @@ class ApiSettings(BaseSettings):
     #: large pool on a laptop mostly buys connection-limit errors.
     database_pool_size: int = 10
     database_max_overflow: int = 5
-
-    # --- object storage (filesystem locally, GCS later) ------------------------
-    #: Empty means "use ge_core's local filesystem storage". Set it and the S3
-    #: adapter takes over -- the same switch, one level up from ge_core's
-    #: `GE_STORAGE__BACKEND`, because ge_core ships no S3 implementation yet.
-    s3_endpoint_url: str | None = "http://localhost:9000"
-    s3_access_key: str = "ge-access-key"
-    s3_secret_key: str = "ge-secret-key"
-    s3_region: str = "us-east-1"
-    bundle_bucket: str = "ge-bundles"
-    artifact_bucket: str = "ge-artifacts"
 
     # --- service ----------------------------------------------------------
     title: str = "general-environments API"

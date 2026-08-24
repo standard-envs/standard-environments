@@ -1,0 +1,230 @@
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+import pytest
+from gcs_test_support import (
+    FakeBucket,
+    FakeStorageClient,
+    gcs_storage,
+    google_exception,
+    key_for,
+)
+
+from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.layer_manifest import decode_layer_manifest
+from ge_core.ports.storage import ObjectStorage
+
+
+@pytest.fixture(params=["local", "gcs"])
+def storage_case(request) -> str:
+    return request.param
+
+
+def _storage(case: str, tmp_path: Path) -> tuple[ObjectStorage, FakeBucket | None]:
+    if case == "local":
+        return LocalFileStorage(tmp_path / "local-cas"), None
+    client = FakeStorageClient()
+    bucket = client.bucket("ticket-119-contract")
+    storage = gcs_storage(client, bucket.name)
+    bucket.precondition_error = google_exception(
+        "PreconditionFailed", "conditional create replay"
+    )
+    return storage, bucket
+
+
+def _archive_tree(root: Path) -> Path:
+    (root / "empty").mkdir(parents=True)
+    (root / "nested").mkdir()
+    (root / "nested" / "payload.txt").write_bytes(b"archive payload\n")
+    (root / "run.sh").write_bytes(b"#!/bin/sh\nexit 0\n")
+    (root / "run.sh").chmod(0o755)
+    os.link(root / "nested" / "payload.txt", root / "duplicate.txt")
+    return root
+
+
+def _layered_tree(root: Path) -> Path:
+    (root / "empty-dir").mkdir(parents=True)
+    (root / "bin").mkdir()
+    (root / "empty-file").write_bytes(b"")
+    (root / "plain.txt").write_bytes(b"duplicate bytes\n")
+    (root / "bin" / "executable").write_bytes(b"duplicate bytes\n")
+    (root / "bin" / "executable").chmod(0o755)
+    os.link(root / "plain.txt", root / "hardlink-copy.txt")
+    (root / "unique.txt").write_bytes(b"unique bytes\n")
+    return root
+
+
+def _files(root: Path) -> dict[str, bytes]:
+    return {
+        path.relative_to(root).as_posix(): path.read_bytes()
+        for path in root.rglob("*")
+        if path.is_file()
+    }
+
+
+async def test_bytes_and_archive_roundtrip_is_deterministic(
+    storage_case: str, tmp_path: Path
+) -> None:
+    storage, _bucket = _storage(storage_case, tmp_path)
+    payload = b"empty-safe bytes\x00"
+    first_bytes = await storage.put_bytes(payload)
+    second_bytes = await storage.put_bytes(payload)
+    assert first_bytes.digest == second_bytes.digest
+    assert await storage.get_bytes(first_bytes.digest) == payload
+
+    first_tree = _archive_tree(tmp_path / "archive-one")
+    second_tree = _archive_tree(tmp_path / "archive-two")
+    first = await storage.put_dir(first_tree)
+    second = await storage.put_dir(second_tree)
+    assert first.digest == second.digest
+
+    restored = tmp_path / "archive-restored"
+    await storage.extract_dir(first.digest, restored)
+    assert _files(restored) == _files(first_tree)
+    assert (restored / "empty").is_dir()
+    assert LocalFileStorage.archive_dir(restored) == LocalFileStorage.archive_dir(
+        first_tree
+    )
+
+
+async def test_layered_roundtrip_preserves_empty_dirs_modes_duplicates_and_size(
+    storage_case: str, tmp_path: Path
+) -> None:
+    storage, _bucket = _storage(storage_case, tmp_path)
+    source = _layered_tree(tmp_path / "layered")
+    expected_new_bytes = len(b"duplicate bytes\n") + len(b"unique bytes\n")
+    expected_archive = LocalFileStorage.archive_dir(source)
+
+    first = await storage.put_dir_layered(source)
+    replay = await storage.put_dir_layered(source)
+    target = tmp_path / "materialised"
+    await storage.materialise_dir(first.digest, target)
+
+    assert first.size_bytes == expected_new_bytes
+    assert replay.size_bytes == 0
+    assert replay.digest == first.digest
+    assert _files(target) == _files(source)
+    assert (target / "empty-dir").is_dir()
+    assert (target / "empty-file").is_file()
+    assert (target / "empty-file").stat().st_size == 0
+    assert (
+        target.joinpath("plain.txt").stat().st_ino
+        != target.joinpath("hardlink-copy.txt").stat().st_ino
+    )
+    assert target.joinpath("plain.txt").stat().st_mode & 0o777 == 0o644
+    assert target.joinpath("bin/executable").stat().st_mode & 0o777 == 0o755
+    assert LocalFileStorage.archive_dir(target) == expected_archive
+
+
+async def test_materialise_missing_and_corrupt_manifests_leaves_no_partial_target(
+    storage_case: str, tmp_path: Path
+) -> None:
+    storage, _bucket = _storage(storage_case, tmp_path)
+    absent = "sha256:" + "0" * 64
+    absent_target = tmp_path / "absent-target"
+    with pytest.raises(FileNotFoundError):
+        await storage.materialise_dir(absent, absent_target)
+    assert not absent_target.exists()
+
+    malformed = await storage.put_bytes(b"not a layer manifest")
+    malformed_target = tmp_path / "malformed-target"
+    with pytest.raises(ValueError, match="manifest|json|utf-8|canonical"):
+        await storage.materialise_dir(malformed.digest, malformed_target)
+    assert not malformed_target.exists()
+
+
+async def test_materialise_missing_layer_blob_removes_every_partial_file(
+    storage_case: str, tmp_path: Path
+) -> None:
+    storage, bucket = _storage(storage_case, tmp_path)
+    source = tmp_path / "missing-blob-source"
+    source.mkdir()
+    (source / "a-present.txt").write_bytes(b"written before missing blob")
+    (source / "z-missing.txt").write_bytes(b"delete this blob")
+    manifest = await storage.put_dir_layered(source)
+    entries = decode_layer_manifest(await storage.get_bytes(manifest.digest))
+    missing = next(entry.digest for entry in entries if entry.path == "z-missing.txt")
+    assert missing is not None
+    if bucket is None:
+        assert isinstance(storage, LocalFileStorage)
+        storage._path_for(missing).unlink()
+    else:
+        bucket.delete_digest(missing)
+
+    target = tmp_path / "missing-blob-target"
+    with pytest.raises(FileNotFoundError):
+        await storage.materialise_dir(manifest.digest, target)
+
+    assert not target.exists() or list(target.rglob("*")) == []
+
+
+async def test_materialise_corrupt_blob_is_refused_and_partial_target_is_removed(
+    storage_case: str, tmp_path: Path
+) -> None:
+    storage, bucket = _storage(storage_case, tmp_path)
+    source = _layered_tree(tmp_path / "corrupt-blob-source")
+    manifest = await storage.put_dir_layered(source)
+    entries = decode_layer_manifest(await storage.get_bytes(manifest.digest))
+    corrupt_digest = next(
+        entry.digest for entry in entries if entry.path == "unique.txt"
+    )
+    assert corrupt_digest is not None
+    if bucket is None:
+        assert isinstance(storage, LocalFileStorage)
+        storage._path_for(corrupt_digest).write_bytes(b"corrupt")
+    else:
+        bucket.objects[key_for(corrupt_digest)].data = b"corrupt"
+
+    target = tmp_path / "corrupt-blob-target"
+    with pytest.raises(ValueError, match="digest|sha256|integrity|blob|content"):
+        await storage.materialise_dir(manifest.digest, target)
+
+    assert not target.exists() or list(target.rglob("*")) == []
+
+
+async def test_materialise_refuses_unsafe_manifest_and_targets(
+    storage_case: str, tmp_path: Path
+) -> None:
+    storage, _bucket = _storage(storage_case, tmp_path)
+    blob = await storage.put_bytes(b"escape")
+    unsafe = json.dumps(
+        {
+            "entries": [
+                {
+                    "digest": blob.digest,
+                    "mode": "0644",
+                    "path": "../escape",
+                    "size": 6,
+                }
+            ],
+            "version": 3,
+        },
+        separators=(",", ":"),
+        sort_keys=True,
+    ).encode()
+    manifest = await storage.put_bytes(unsafe)
+    unsafe_target = tmp_path / "unsafe-target"
+    with pytest.raises(ValueError, match="path|unsafe|canonical"):
+        await storage.materialise_dir(manifest.digest, unsafe_target)
+    assert not (tmp_path / "escape").exists()
+    assert not unsafe_target.exists()
+
+    valid = await storage.put_dir_layered(_layered_tree(tmp_path / "valid-source"))
+    nonempty = tmp_path / "nonempty"
+    nonempty.mkdir()
+    marker = nonempty / "keep"
+    marker.write_bytes(b"do not replace")
+    with pytest.raises(ValueError, match="empty|target|directory"):
+        await storage.materialise_dir(valid.digest, nonempty)
+    assert marker.read_bytes() == b"do not replace"
+
+    real_directory = tmp_path / "real-directory"
+    real_directory.mkdir()
+    symlink_target = tmp_path / "symlink-target"
+    symlink_target.symlink_to(real_directory, target_is_directory=True)
+    with pytest.raises(ValueError, match="symlink|target|directory"):
+        await storage.materialise_dir(valid.digest, symlink_target)
+    assert list(real_directory.iterdir()) == []

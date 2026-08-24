@@ -23,7 +23,6 @@ from ge_core.adapters.factory import (
     build_cost_meter,
     build_identity_provider,
     build_job_queue,
-    build_object_storage,
 )
 from ge_core.config import (
     IdentityBackend,
@@ -98,7 +97,6 @@ def test_cloud_backends_fail_loudly(tmp_path: Path) -> None:
     the next deploy -- the failure mode this check exists to prevent.
     """
     cases = [
-        (Settings(data_dir=tmp_path, storage={"backend": "gcs"}), build_object_storage),
         (
             Settings(data_dir=tmp_path, identity={"backend": "oidc"}),
             build_identity_provider,
@@ -129,6 +127,12 @@ def test_runner_environment_switches_the_harbor_flag(tmp_path: Path) -> None:
 
 def test_env_vars_drive_the_switch(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
     monkeypatch.setenv("GE_STORAGE__BACKEND", "gcs")
+    monkeypatch.setenv("GE_STORAGE__BUCKET", "ticket-119-cas")
+    monkeypatch.setenv("GE_STORAGE__PROJECT", "ticket-119-project")
+    monkeypatch.setenv(
+        "GE_STORAGE__SIGNING_SERVICE_ACCOUNT",
+        "storage-signer@example.iam.gserviceaccount.com",
+    )
     monkeypatch.setenv("GE_RUNNER__ENVIRONMENT", "gke")
     monkeypatch.setenv("GE_METER__DEFAULT_MAX_JOB_USD", "12.5")
     monkeypatch.setenv("GE_DATA_DIR", str(tmp_path))
@@ -136,6 +140,12 @@ def test_env_vars_drive_the_switch(monkeypatch: pytest.MonkeyPatch, tmp_path) ->
     settings = Settings()
 
     assert settings.storage.backend is StorageBackend.GCS
+    assert settings.storage.bucket == "ticket-119-cas"
+    assert settings.storage.project == "ticket-119-project"
+    assert (
+        settings.storage.signing_service_account
+        == "storage-signer@example.iam.gserviceaccount.com"
+    )
     assert settings.runner.environment is RunnerEnvironment.GKE
     assert settings.meter.default_max_job_usd == 12.5
     assert not settings.is_local

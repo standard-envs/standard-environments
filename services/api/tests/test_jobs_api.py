@@ -156,7 +156,7 @@ def _with_meter(api_app, tmp_path: Path, *, max_job_usd: float | None) -> None:
     # someone adds one, for reasons unrelated to what they assert.
     api_app.state.services = replace(
         build_services(settings),
-        storage=api_app.state.bundle_storage,
+        storage=api_app.state.services.storage,
         meter=NoopCostMeter(settings.meter),
     )
 

@@ -75,7 +75,7 @@ class ObjectStorage(Protocol):
 
     def iter_digests(self, prefix: str = "") -> AsyncIterator[str]: ...
 
-    def url_for(self, digest: str, *, expires_seconds: int = 3600) -> str:
+    async def url_for(self, digest: str, *, expires_seconds: int = 3600) -> str:
         """A retrieval URL. Local impl returns a file:// path; GCS returns a
         signed URL. Anything user-facing must go through this, never a raw path.
         """

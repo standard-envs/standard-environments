@@ -28,7 +28,6 @@ from starlette.responses import Response
 
 from ge_api.authoring_schemas import AuthoringErrorCode, AuthoringErrorRead
 from ge_api.db.session import dispose_engine, get_sessionmaker
-from ge_api.deps import build_bundle_storage
 from ge_api.routers import (
     agents,
     authoring,
@@ -79,7 +78,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     app.state.api_settings = api_settings
     app.state.services = build_services(core_settings)
-    app.state.bundle_storage = build_bundle_storage(api_settings, app.state.services)
     app.state.sessionmaker = get_sessionmaker(api_settings)
 
     logger.info(

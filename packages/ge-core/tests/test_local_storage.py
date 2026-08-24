@@ -146,7 +146,7 @@ async def test_iter_digests_lists_what_was_stored(storage: LocalFileStorage) -> 
 
 async def test_url_for_is_a_file_url(storage: LocalFileStorage) -> None:
     stored = await storage.put_bytes(b"payload")
-    assert storage.url_for(stored.digest).startswith("file://")
+    assert (await storage.url_for(stored.digest)).startswith("file://")
 
 
 # --- layers round-trip (ticket 005, SPEC 12 D23) ---------------------------

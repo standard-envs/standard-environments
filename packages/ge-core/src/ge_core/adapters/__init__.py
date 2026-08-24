@@ -24,6 +24,7 @@ from ge_core.adapters.factory import (
     build_secret_store,
     build_services,
 )
+from ge_core.adapters.gcs_storage import GcsStorage
 from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.adapters.local_storage import LocalFileStorage
@@ -34,6 +35,7 @@ __all__ = [
     "DEFAULT_FIXTURES",
     "DevHeaderIdentity",
     "DirectOpenRouterGateway",
+    "GcsStorage",
     "InMemoryQueue",
     "LocalFileSecretStore",
     "LocalFileStorage",

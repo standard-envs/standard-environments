@@ -17,6 +17,7 @@ from dataclasses import dataclass
 
 from ge_core.adapters.dev_identity import DevHeaderIdentity
 from ge_core.adapters.direct_openrouter_gateway import DirectOpenRouterGateway
+from ge_core.adapters.gcs_storage import GcsStorage
 from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.adapters.local_storage import LocalFileStorage
@@ -51,7 +52,14 @@ def build_object_storage(settings: Settings) -> ObjectStorage:
         case StorageBackend.LOCAL:
             return LocalFileStorage(settings.storage_root)
         case StorageBackend.GCS:
-            raise _not_built("storage", "GE_STORAGE__BACKEND", settings.storage.backend)
+            assert settings.storage.bucket is not None
+            assert settings.storage.project is not None
+            assert settings.storage.signing_service_account is not None
+            return GcsStorage(
+                settings.storage.bucket,
+                project=settings.storage.project,
+                signing_service_account=settings.storage.signing_service_account,
+            )
 
 
 def build_identity_provider(settings: Settings) -> IdentityProvider:
