@@ -167,12 +167,12 @@ async def list_agent_roster(
             assert openrouter_catalog is not None
             provider = CredentialProvider.OPENROUTER
             selected = openrouter_runnable[0]
-            satisfying_id = selected.credential_id
-            satisfying_source = credential_source_for(selected.kind)
             model_catalog = _live_catalog(openrouter_catalog, compatible_models)
             if openrouter_catalog.freshness is CatalogFreshness.FRESH:
                 state = AgentAvailability.AVAILABLE
                 reason = None
+                satisfying_id = selected.credential_id
+                satisfying_source = credential_source_for(selected.kind)
             else:
                 reason = (
                     "OpenRouter model metadata is stale and remains visible only; "

@@ -307,6 +307,24 @@ async def test_http_client_timeout_maps_to_closed_timeout_reason() -> None:
     assert "raw-timeout-canary" not in repr(catalog)
 
 
+async def test_harbor_base_url_trailing_slash_stays_request_safe() -> None:
+    port, adapter = _modules()
+    transport = ControlledTransport([_response(adapter, _body())])
+    gateway = adapter.DirectOpenRouterGateway(
+        secret_store=FakeStore("sk-or-v1-shape-A9x_Kd3Qw8Ex2m"),
+        transport=transport,
+        resolver=ControlledResolver("8.8.8.8"),
+        base_url="https://openrouter.example/api/v1/",
+    )
+
+    catalog = await gateway.list_models(
+        _credential(port), port.FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+
+    assert catalog.freshness is port.CatalogFreshness.FRESH
+    assert transport.calls[0]["url"] == "https://openrouter.example/api/v1/models"
+
+
 async def test_rate_limit_maps_to_closed_reason_without_retry_or_raw_body() -> None:
     port, adapter = _modules()
     canary = b"secret provider diagnostic canary"
