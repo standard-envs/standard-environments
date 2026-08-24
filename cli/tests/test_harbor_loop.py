@@ -30,6 +30,7 @@ import subprocess
 import sys
 from collections.abc import Mapping
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 
@@ -179,7 +180,7 @@ def test_full_loop_on_a_scaffolded_task(tmp_path: Path):
     # Structure only: no Docker, no verdict. `not_run` is the honest outcome --
     # the gate has not executed, which is a different fact from failing.
     assert (
-        _validate(task_dir, tmp_path, "--skip-run", expected_exit=1)["outcome"]
+        _validate(task_dir, tmp_path, "--skip-run", expected_exit=0)["outcome"]
         == "not_run"
     )
 
@@ -187,7 +188,7 @@ def test_full_loop_on_a_scaffolded_task(tmp_path: Path):
     # scores 0.0, while its seeded oracle solution creates the declared output
     # and scores 1.0. Authors replace both files, but a broken execution or
     # verifier topology is visible before they do.
-    bare = _validate(task_dir, tmp_path, expected_exit=1)
+    bare = _validate(task_dir, tmp_path, expected_exit=0)
     assert bare["nop_reward"] == 0.0
     assert bare["oracle_reward"] == 1.0
     assert bare["satisfied"] is True
@@ -318,14 +319,44 @@ def test_a_task_that_nop_already_passes_never_reaches_the_paid_rung(tmp_path: Pa
     )
     task_dir = tmp_path / "demo"
     _author(task_dir)
-    dockerfile = task_dir / "environment" / "Dockerfile"
-    dockerfile.write_text(
-        dockerfile.read_text(encoding="utf-8") + "\nRUN echo done > /app/output.txt\n",
+    assert not (task_dir / "environment" / "Dockerfile").exists()
+
+    # Ticket 113 makes a certified/prebuilt image, not a contributor-owned
+    # Dockerfile, the scaffold's source of truth. Build this negative-control
+    # image outside the bundle, then select it through task.toml exactly as an
+    # authored task selects its environment.
+    image = f"ge-test-nop-positive:{uuid4().hex}"
+    context = tmp_path / "nop-positive-image"
+    context.mkdir()
+    (context / "Dockerfile").write_text(
+        "FROM ge-minimal:0.1.0\nRUN echo done > /app/output.txt\n",
         encoding="utf-8",
     )
+    built = subprocess.run(
+        ["docker", "build", "-t", image, str(context)],
+        capture_output=True,
+        text=True,
+    )
+    assert built.returncode == 0, built.stdout + built.stderr
 
-    gate = _validate(task_dir, tmp_path, expected_exit=1)
-    assert gate["outcome"] == "nop_positive", gate
-    assert gate["nop_reward"] == 1.0, gate
-    assert gate["oracle_reward"] is None, gate
-    assert gate["oracle_exceptions"] is None, gate
+    try:
+        config = task_dir / "task.toml"
+        source = config.read_text(encoding="utf-8")
+        assert 'docker_image = "ge-minimal:0.1.0"' in source
+        config.write_text(
+            source.replace(
+                'docker_image = "ge-minimal:0.1.0"', f'docker_image = "{image}"'
+            ),
+            encoding="utf-8",
+        )
+        gate = _validate(task_dir, tmp_path, expected_exit=1)
+        assert gate["outcome"] == "nop_positive", gate
+        assert gate["nop_reward"] == 1.0, gate
+        assert gate["oracle_reward"] is None, gate
+        assert gate["oracle_exceptions"] is None, gate
+    finally:
+        subprocess.run(
+            ["docker", "image", "rm", "--force", image],
+            capture_output=True,
+            check=False,
+        )

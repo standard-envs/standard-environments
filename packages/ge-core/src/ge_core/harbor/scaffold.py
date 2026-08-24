@@ -51,6 +51,7 @@ class TaskScaffold:
     org: str
     name: str
     harbor_version: str
+    directories: tuple[str, ...]
     files: tuple[ScaffoldFile, ...]
 
     @property
@@ -239,6 +240,11 @@ def build_task_scaffold(
         org=org,
         name=name,
         harbor_version=pin,
+        # Harbor's Task.is_valid_dir requires this directory even when
+        # [environment].docker_image selects a prebuilt, certified image. It is
+        # intentionally empty: ticket 113 makes the selected image/build spec,
+        # not a contributor-owned Dockerfile, the environment source of truth.
+        directories=("environment",),
         files=tuple(sorted(files, key=lambda file: file.path)),
     )
 
@@ -256,6 +262,11 @@ def write_task_scaffold(scaffold: TaskScaffold, target: Path) -> None:
     """Write into a newly created target; never merge with an old task."""
     target = Path(target)
     target.mkdir(parents=True, exist_ok=False)
+    for directory in scaffold.directories:
+        relative = PurePosixPath(directory)
+        if relative.is_absolute() or not relative.parts or ".." in relative.parts:
+            raise ValueError(f"unsafe scaffold directory: {directory!r}")
+        target.joinpath(*relative.parts).mkdir(parents=True, exist_ok=True)
     for file in scaffold.files:
         relative = PurePosixPath(file.path)
         if relative.is_absolute() or ".." in relative.parts:

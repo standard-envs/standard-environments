@@ -204,6 +204,20 @@ def secure_gate_run(
     channel_path = _write_private_channel(
         launch_dir / "verifier-channel.json", verifier_channel
     )
+    if channel_path is None:
+        # Free programmatic rungs have no secret role material to isolate. Run
+        # their ordinary tasks[].path config through stock Harbor directly;
+        # the fixed bootstrap environment still prevents task-controlled host
+        # interpolation from inheriting ambient credentials. The supervisor is
+        # reserved for the credential-bearing path it exists to protect.
+        return subprocess.run(
+            [harbor_bin, "run", "--config", str(config_path), "--yes"],
+            cwd=launch_dir,
+            env=bootstrap_env(),
+            text=True,
+            capture_output=True,
+        )
+
     log_path = launch_dir / "harbor.log"
     exit_path = launch_dir / "exit-code"
     command = [

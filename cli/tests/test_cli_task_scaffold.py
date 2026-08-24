@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import json
 from pathlib import Path
 
 import pytest
@@ -51,3 +52,30 @@ def test_task_init_writes_the_shared_scaffold_byte_for_byte(
         expected_root,
     )
     assert _tree(tmp_path / "demo") == _tree(expected_root)
+
+
+def test_task_init_is_immediately_valid_as_a_stock_harbor_task(tmp_path: Path) -> None:
+    initialized = CliRunner().invoke(
+        app,
+        ["task", "init", "acme/demo", "--tasks-dir", str(tmp_path)],
+    )
+    task_dir = tmp_path / "demo"
+
+    validated = CliRunner().invoke(
+        app,
+        [
+            "task",
+            "validate",
+            str(task_dir),
+            "--skip-run",
+            "--skip-quality",
+            "--json",
+        ],
+    )
+
+    assert initialized.exit_code == 0, initialized.output
+    assert task_dir.joinpath("environment").is_dir()
+    assert validated.exit_code == 0, validated.output
+    result = json.loads(validated.output)
+    assert result["outcome"] == "not_run"
+    assert result["schema_valid"] is True
