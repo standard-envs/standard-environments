@@ -160,33 +160,57 @@ def main() -> int:
     parser.add_argument("--agent-channel", type=Path)
     parser.add_argument("--verifier-channel", type=Path)
     parser.add_argument("--runtime-config", type=Path, required=True)
-    parser.add_argument("--runtime-state", type=Path, required=True)
-    parser.add_argument("--runtime-id", required=True)
-    parser.add_argument("--job-id", type=UUID, required=True)
-    parser.add_argument("--recovery-handle", type=Path, required=True)
-    parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--ephemeral", action="store_true")
+    parser.add_argument("--runtime-state", type=Path)
+    parser.add_argument("--runtime-id")
+    parser.add_argument("--job-id", type=UUID)
+    parser.add_argument("--recovery-handle", type=Path)
+    parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--log", type=Path, required=True)
     parser.add_argument("--exit-code", type=Path, required=True)
-    parser.add_argument("--plugin", required=True)
-    parser.add_argument("--plugin-state", type=Path, required=True)
+    parser.add_argument("--plugin")
+    parser.add_argument("--plugin-state", type=Path)
     args = parser.parse_args()
 
-    # The parent published this nonce before spawning us. If recovery already
-    # retired or replaced it, this delayed supervisor belongs to an old launch
-    # and must exit without touching the new run's fixed-name files.
-    if not claim_launch_intent(args.runtime_state, args.runtime_id):
-        return 0
-
-    write_recovery_handle(
+    durable_args = (
+        args.runtime_state,
+        args.runtime_id,
+        args.job_id,
         args.recovery_handle,
-        RunHandle(
-            job_id=args.job_id,
-            status=RunStatus.RUNNING,
-            external_ref=str(os.getpid()),
-            output_dir=args.output_dir,
-            started_at=datetime.now(UTC),
-        ),
+        args.output_dir,
+        args.plugin,
+        args.plugin_state,
     )
+    if args.ephemeral:
+        if any(value is not None for value in durable_args):
+            parser.error(
+                "durable runtime arguments cannot be combined with --ephemeral"
+            )
+    elif any(value is None for value in durable_args):
+        parser.error("durable runtime arguments are required without --ephemeral")
+
+    if not args.ephemeral:
+        assert args.runtime_state is not None
+        assert args.runtime_id is not None
+        assert args.job_id is not None
+        assert args.recovery_handle is not None
+        assert args.output_dir is not None
+        # The parent published this nonce before spawning us. If recovery already
+        # retired or replaced it, this delayed supervisor belongs to an old launch
+        # and must exit without touching the new run's fixed-name files.
+        if not claim_launch_intent(args.runtime_state, args.runtime_id):
+            return 0
+
+        write_recovery_handle(
+            args.recovery_handle,
+            RunHandle(
+                job_id=args.job_id,
+                status=RunStatus.RUNNING,
+                external_ref=str(os.getpid()),
+                output_dir=args.output_dir,
+                started_at=datetime.now(UTC),
+            ),
+        )
 
     process: subprocess.Popen[bytes] | None = None
     read_fd = -1
@@ -223,14 +247,28 @@ def main() -> int:
         else:
             log = args.log.open("ab")
             with log:
-                # Publish before Popen: after this boundary, a killed
-                # supervisor cannot prove whether the wrapper is merely
-                # delayed or already executing Harbor. The wrapper atomically
-                # replaces this intent with its kernel-backed identity.
-                if not claim_launch_intent(args.runtime_state, args.runtime_id):
-                    raise RuntimeError("runtime launch nonce was retired or replaced")
-                process = subprocess.Popen(
-                    [
+                if args.ephemeral:
+                    child_command = [
+                        str(args.harbor_bin),
+                        "run",
+                        "-c",
+                        str(args.runtime_config),
+                        "--yes",
+                    ]
+                else:
+                    assert args.runtime_state is not None
+                    assert args.runtime_id is not None
+                    assert args.plugin is not None
+                    assert args.plugin_state is not None
+                    # Publish before Popen: after this boundary, a killed
+                    # supervisor cannot prove whether the wrapper is merely
+                    # delayed or already executing Harbor. The wrapper atomically
+                    # replaces this intent with its kernel-backed identity.
+                    if not claim_launch_intent(args.runtime_state, args.runtime_id):
+                        raise RuntimeError(
+                            "runtime launch nonce was retired or replaced"
+                        )
+                    child_command = [
                         sys.executable,
                         "-m",
                         "ge_core.harbor_runtime",
@@ -249,7 +287,9 @@ def main() -> int:
                         args.plugin,
                         "--plugin-kwarg",
                         f"state_path={args.plugin_state}",
-                    ],
+                    ]
+                process = subprocess.Popen(
+                    child_command,
                     stdin=subprocess.DEVNULL,
                     stdout=log,
                     stderr=subprocess.STDOUT,
@@ -297,10 +337,15 @@ def main() -> int:
         # leader has now been reaped. Seal that exact identity and observed
         # return code before credential/config cleanup or receipt work.
         if (
-            child_exit_observed
+            not args.ephemeral
+            and child_exit_observed
             and process is not None
             and process.returncode is not None
         ):
+            assert args.plugin_state is not None
+            assert args.runtime_state is not None
+            assert args.runtime_id is not None
+            assert args.job_id is not None
             with contextlib.suppress(OSError, UnicodeError, ValueError):
                 write_child_exit_proof(
                     args.plugin_state / "child-exit.json",

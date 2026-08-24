@@ -533,6 +533,11 @@ def test_secure_gate_transports_exact_judge_secret_outside_argv_and_env(
 
     command = observed["command"]
     assert isinstance(command, list)
+    assert "--ephemeral" in command
+    assert "--job-id" not in command
+    assert "--recovery-handle" not in command
+    assert "--plugin" not in command
+    assert "--plugin-state" not in command
     assert secret not in " ".join(command)
     assert observed["env"] == {"PATH": os.environ["PATH"]}
     assert observed["channel"] == {

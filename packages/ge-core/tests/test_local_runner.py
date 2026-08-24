@@ -2205,6 +2205,66 @@ def test_signal_pending_during_wait_does_not_authorize_child_exit() -> None:
     assert child_exit_observed is False
 
 
+def test_ephemeral_supervisor_runs_without_worker_runtime_arguments(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ge_core.harbor_process import main
+
+    config = tmp_path / "job.yaml"
+    config.write_text(yaml.safe_dump({"agents": [{"name": "oracle"}]}))
+    channel = tmp_path / "verifier-channel.json"
+    channel.write_text(
+        json.dumps({"env": {"REWARDKIT_MODEL": "test-model"}, "unset": []})
+    )
+    runtime_config = tmp_path / ".runtime-job.yaml"
+    log = tmp_path / "harbor.log"
+    exit_code = tmp_path / "exit_code"
+    observed_config = tmp_path / "observed-config.json"
+    harbor = tmp_path / "harbor"
+    harbor.write_text(
+        f"""#!{sys.executable}
+import json
+import pathlib
+import sys
+import yaml
+
+args = sys.argv[1:]
+config_path = pathlib.Path(args[args.index("-c") + 1])
+config = yaml.safe_load(config_path.read_text())
+pathlib.Path({str(observed_config)!r}).write_text(json.dumps(config))
+"""
+    )
+    harbor.chmod(0o755)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "ge_core.harbor_process",
+            "--harbor-bin",
+            str(harbor),
+            "--config",
+            str(config),
+            "--verifier-channel",
+            str(channel),
+            "--runtime-config",
+            str(runtime_config),
+            "--ephemeral",
+            "--log",
+            str(log),
+            "--exit-code",
+            str(exit_code),
+        ],
+    )
+
+    assert main() == 0
+    assert exit_code.read_text() == "0"
+    assert not channel.exists()
+    assert json.loads(observed_config.read_text()) == {
+        "agents": [{"name": "oracle"}],
+        "verifier": {"env": {"REWARDKIT_MODEL": "test-model"}},
+    }
+
+
 def test_supervisor_publishes_launch_intent_before_wrapper_popen(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

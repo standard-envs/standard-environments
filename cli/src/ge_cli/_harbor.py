@@ -20,7 +20,6 @@ import subprocess
 import sys
 from collections.abc import Iterable, Mapping
 from pathlib import Path
-from uuid import uuid4
 
 import typer
 
@@ -230,10 +229,7 @@ def secure_gate_run(
         str(config_path),
         "--runtime-config",
         str(launch_dir / ".runtime-job.yaml"),
-        "--runtime-state",
-        str(launch_dir / "runtime.json"),
-        "--runtime-id",
-        str(uuid4()),
+        "--ephemeral",
         "--log",
         str(log_path),
         "--exit-code",
