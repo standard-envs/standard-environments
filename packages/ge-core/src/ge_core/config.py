@@ -21,11 +21,13 @@ Nested settings use a double underscore:
 
 from __future__ import annotations
 
+import ipaddress
 from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -207,6 +209,39 @@ class Settings(BaseSettings):
     queue: QueueSettings = Field(default_factory=QueueSettings)
     meter: MeterSettings = Field(default_factory=MeterSettings)
     secrets: SecretsSettings = Field(default_factory=SecretsSettings)
+    #: Operator authority only. ``None`` reads the default from the exactly
+    #: pinned Harbor provider declaration when the gateway is built.
+    openrouter_base_url: str | None = None
+
+    @field_validator("openrouter_base_url")
+    @classmethod
+    def validate_openrouter_base_url(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        parsed = urlsplit(value)
+        path = unquote(parsed.path)
+        if (
+            parsed.scheme != "https"
+            or not parsed.hostname
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.query
+            or parsed.fragment
+            or path in {"", "/"}
+            or "\\" in path
+            or "//" in path
+            or any(part in {".", ".."} for part in path.split("/"))
+        ):
+            raise ValueError(
+                "OpenRouter base URL must be an HTTPS origin with a fixed API path"
+            )
+        try:
+            address = ipaddress.ip_address(parsed.hostname)
+        except ValueError:
+            return value.rstrip("/")
+        if not address.is_global:
+            raise ValueError("OpenRouter base URL literal must be globally routable")
+        return value.rstrip("/")
 
     @property
     def secrets_root(self) -> Path:

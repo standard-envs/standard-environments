@@ -16,6 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ge_core.adapters.dev_identity import DevHeaderIdentity
+from ge_core.adapters.direct_openrouter_gateway import DirectOpenRouterGateway
 from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.adapters.local_storage import LocalFileStorage
@@ -32,6 +33,7 @@ from ge_core.config import (
 )
 from ge_core.ports.identity import IdentityProvider
 from ge_core.ports.meter import CostMeter
+from ge_core.ports.model_gateway import ModelGateway
 from ge_core.ports.queue import JobQueue
 from ge_core.ports.runner import JobRunner
 from ge_core.ports.secrets import SecretStore
@@ -112,6 +114,14 @@ def build_cost_meter(settings: Settings) -> CostMeter:
             raise _not_built("meter", "GE_METER__BACKEND", settings.meter.backend)
 
 
+def build_model_gateway(settings: Settings, secrets: SecretStore) -> ModelGateway:
+    # A ``None`` endpoint is resolved lazily from pinned Harbor only after a
+    # request has passed credential authorization. API startup remains Harbor-free.
+    return DirectOpenRouterGateway(
+        secret_store=secrets, base_url=settings.openrouter_base_url
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class Services:
     """Every port, built once.
@@ -128,10 +138,12 @@ class Services:
     queue: JobQueue
     meter: CostMeter
     secrets: SecretStore
+    model_gateway: ModelGateway
 
 
 def build_services(settings: Settings | None = None) -> Services:
     resolved = settings or get_settings()
+    secrets = build_secret_store(resolved)
     return Services(
         settings=resolved,
         storage=build_object_storage(resolved),
@@ -139,7 +151,8 @@ def build_services(settings: Settings | None = None) -> Services:
         runner=build_job_runner(resolved),
         queue=build_job_queue(resolved),
         meter=build_cost_meter(resolved),
-        secrets=build_secret_store(resolved),
+        secrets=secrets,
+        model_gateway=build_model_gateway(resolved, secrets),
     )
 
 
@@ -149,6 +162,7 @@ __all__ = [
     "build_identity_provider",
     "build_job_queue",
     "build_job_runner",
+    "build_model_gateway",
     "build_object_storage",
     "build_secret_store",
     "build_services",

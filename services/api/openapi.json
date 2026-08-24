@@ -9,8 +9,84 @@
         "title": "AgentAvailability",
         "type": "string"
       },
+      "AgentCatalogModelRead": {
+        "properties": {
+          "availability_reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CatalogUnavailableReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "context_length": {
+            "title": "Context Length",
+            "type": "integer"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "harbor_model_name": {
+            "title": "Harbor Model Name",
+            "type": "string"
+          },
+          "input_modalities": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Input Modalities",
+            "type": "array"
+          },
+          "is_free": {
+            "title": "Is Free",
+            "type": "boolean"
+          },
+          "output_modalities": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Output Modalities",
+            "type": "array"
+          },
+          "price": {
+            "$ref": "#/components/schemas/AgentModelPriceRead"
+          },
+          "provider_model_id": {
+            "title": "Provider Model Id",
+            "type": "string"
+          },
+          "supported_parameters": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Supported Parameters",
+            "type": "array"
+          }
+        },
+        "required": [
+          "provider_model_id",
+          "harbor_model_name",
+          "display_name",
+          "context_length",
+          "input_modalities",
+          "output_modalities",
+          "supported_parameters",
+          "price",
+          "is_free",
+          "available"
+        ],
+        "title": "AgentCatalogModelRead",
+        "type": "object"
+      },
       "AgentModelCatalogRead": {
-        "description": "Honest model choice state from the pinned runtime.\n\nHarbor 0.21 has no authoritative model catalog.  ``runtime_default`` means\nthe agent declares a fixed provider and accepts an omitted model; it does\nnot turn historical trial model names into choices. ``credential_derived``\nmeans every choice belongs to the caller's one runnable credential for the\nexact provider/kind path. ``unknown`` is the fail-closed state for\nprovider-selectable or unloadable agents.",
+        "description": "Static legacy choices or a bounded caller-private live snapshot.",
         "properties": {
           "choices": {
             "items": {
@@ -19,8 +95,81 @@
             "title": "Choices",
             "type": "array"
           },
+          "fresh_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fresh Until"
+          },
+          "freshness": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CatalogFreshness"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/AgentCatalogModelRead"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "observed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed At"
+          },
+          "provider_total": {
+            "default": 0,
+            "title": "Provider Total",
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CatalogUnavailableReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stale_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stale Until"
+          },
           "state": {
             "$ref": "#/components/schemas/ModelCatalogState"
+          },
+          "truncated": {
+            "default": false,
+            "title": "Truncated",
+            "type": "boolean"
           }
         },
         "required": [
@@ -28,6 +177,128 @@
           "choices"
         ],
         "title": "AgentModelCatalogRead",
+        "type": "object"
+      },
+      "AgentModelPriceRead": {
+        "properties": {
+          "currency": {
+            "const": "USD",
+            "default": "USD",
+            "title": "Currency",
+            "type": "string"
+          },
+          "image_unit": {
+            "const": "image",
+            "default": "image",
+            "title": "Image Unit",
+            "type": "string"
+          },
+          "image_usd": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Usd"
+          },
+          "input_cache_read_usd_per_token": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Cache Read Usd Per Token"
+          },
+          "input_cache_write_usd_per_token": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Cache Write Usd Per Token"
+          },
+          "input_usd_per_token": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Input Usd Per Token",
+            "type": "string"
+          },
+          "internal_reasoning_usd": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Internal Reasoning Usd"
+          },
+          "observed_at": {
+            "format": "date-time",
+            "title": "Observed At",
+            "type": "string"
+          },
+          "output_usd_per_token": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Output Usd Per Token",
+            "type": "string"
+          },
+          "request_unit": {
+            "const": "request",
+            "default": "request",
+            "title": "Request Unit",
+            "type": "string"
+          },
+          "request_usd": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Usd"
+          },
+          "token_unit": {
+            "const": "token",
+            "default": "token",
+            "title": "Token Unit",
+            "type": "string"
+          },
+          "web_search_usd": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Web Search Usd"
+          }
+        },
+        "required": [
+          "input_usd_per_token",
+          "output_usd_per_token",
+          "observed_at"
+        ],
+        "title": "AgentModelPriceRead",
         "type": "object"
       },
       "AgentRosterRead": {
@@ -1141,6 +1412,29 @@
         "title": "CatalogAppToolRead",
         "type": "object"
       },
+      "CatalogFreshness": {
+        "enum": [
+          "fresh",
+          "stale",
+          "unavailable"
+        ],
+        "title": "CatalogFreshness",
+        "type": "string"
+      },
+      "CatalogUnavailableReason": {
+        "enum": [
+          "credential_unusable",
+          "harbor_unavailable",
+          "provider_timeout",
+          "provider_rate_limited",
+          "provider_unavailable",
+          "invalid_response",
+          "response_too_large",
+          "cache_expired"
+        ],
+        "title": "CatalogUnavailableReason",
+        "type": "string"
+      },
       "ClaudeJobEnvSelectors": {
         "additionalProperties": false,
         "properties": {
@@ -1540,11 +1834,12 @@
         "type": "object"
       },
       "CredentialProvider": {
-        "description": "Whose credential this is.\n\nThe three providers SPEC 5.3c's licensing table names. Deliberately *not*\n\"every provider Harbor's agent roster can reach\": an entry here is a claim\nthat we know which env vars satisfy it and what its terms permit, and a\nprovider we cannot say that about must not be offerable (102's `unknown`\nstate).",
+        "description": "Whose credential this is.\n\nThe initial providers come from SPEC 5.3c's licensing table; OpenRouter is\nadded by ADR-0003. Deliberately *not* \"every provider Harbor's agent roster\ncan reach\": an entry here is a claim\nthat we know which env vars satisfy it and what its terms permit, and a\nprovider we cannot say that about must not be offerable (102's `unknown`\nstate).",
         "enum": [
           "anthropic",
           "openai",
-          "google"
+          "google",
+          "openrouter"
         ],
         "title": "CredentialProvider",
         "type": "string"

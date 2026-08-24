@@ -1690,3 +1690,56 @@ async def test_new_task_draft_identity_index_is_unique_and_partial(session) -> N
     assert "CREATE UNIQUE INDEX" in definition
     assert "(contributor_id, org, name)" in definition
     assert "WHERE (base_task_id IS NULL)" in definition
+
+
+def test_openrouter_enum_migration_round_trip_and_lossy_downgrade_guard(
+    migrated_database: str,
+) -> None:
+    config = _alembic_config(migrated_database)
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    user_id = f"openrouter-migration-{uuid4()}"
+    credential_id = uuid4()
+    try:
+        with engine.begin() as connection:
+            labels = (
+                connection.execute(
+                    sa.text(
+                        "SELECT enumlabel FROM pg_enum JOIN pg_type "
+                        "ON pg_type.oid=pg_enum.enumtypid "
+                        "WHERE typname='credential_provider' ORDER BY enumsortorder"
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            assert labels == ["anthropic", "openai", "google", "openrouter"]
+            connection.execute(
+                sa.text(
+                    "INSERT INTO users (user_id, role) VALUES (:user, 'contributor')"
+                ),
+                {"user": user_id},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO user_credentials "
+                    "(credential_id,user_id,provider,kind,label,secret_ref,"
+                    "fingerprint,hint) "
+                    "VALUES (:id,:user,'openrouter','api_key','migration guard',"
+                    "'opaque','fingerprint','sk-or...test')"
+                ),
+                {"id": credential_id, "user": user_id},
+            )
+
+        with pytest.raises(sa.exc.DBAPIError, match="OpenRouter credentials exist"):
+            command.downgrade(config, "109a1b2c3d4e")
+    finally:
+        command.upgrade(config, "head")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("DELETE FROM user_credentials WHERE credential_id=:id"),
+                {"id": credential_id},
+            )
+            connection.execute(
+                sa.text("DELETE FROM users WHERE user_id=:user"), {"user": user_id}
+            )
+        engine.dispose()

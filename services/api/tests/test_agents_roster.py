@@ -9,7 +9,10 @@ to prevent.
 from __future__ import annotations
 
 import builtins
+import dataclasses
 import json
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 
 import httpx
 import pytest
@@ -869,3 +872,92 @@ async def test_pinned_fallback_keeps_job_credential_selection_working_without_ha
         clear_native_agent_cache()
 
     assert str(selected[CredentialRole.AGENT].credential_id) == credential_id
+
+
+class _RosterGateway:
+    def __init__(self, catalog) -> None:
+        self.catalog = catalog
+        self.calls = []
+
+    async def list_models(self, credential, freshness):
+        self.calls.append((credential, freshness))
+        return dataclasses.replace(self.catalog, credential_id=credential.credential_id)
+
+
+async def test_openrouter_live_catalog_merges_only_into_harbor_resolved_harnesses(
+    client: httpx.AsyncClient, api_app, users: dict[str, str], monkeypatch
+) -> None:
+    monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "true")
+    from ge_api.adapters.harbor_roster import clear_native_agent_cache
+    from ge_core.ports.model_gateway import (
+        CatalogFreshness,
+        CatalogModel,
+        FreshnessRequirement,
+        ModelCatalog,
+        ModelPrice,
+    )
+
+    headers = as_user(users["contributor"])
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openrouter",
+            "kind": "api_key",
+            "label": "OpenRouter key",
+            "secret": "sk-or-v1-production-shaped-A9x_Kd3Qw8Ex2m",
+        },
+        headers=headers,
+    )
+    assert created.status_code == 201, created.text
+    observed = datetime(2026, 8, 23, 17, tzinfo=UTC)
+    price = ModelPrice(
+        input_usd_per_token=Decimal("0"),
+        output_usd_per_token=Decimal("0"),
+        observed_at=observed,
+    )
+    model = CatalogModel(
+        provider_model_id="openai/gpt-4.1",
+        harbor_model_name="openrouter/openai/gpt-4.1",
+        display_name="GPT 4.1",
+        context_length=1048576,
+        input_modalities=("text",),
+        output_modalities=("text",),
+        supported_parameters=("tools",),
+        price=price,
+    )
+    gateway = _RosterGateway(
+        ModelCatalog(
+            provider=CredentialProvider("openrouter"),
+            credential_id=created.json()["credential_id"],
+            endpoint="https://openrouter.example/api/v1",
+            freshness=CatalogFreshness.FRESH,
+            models=(model,),
+            observed_at=observed,
+            fresh_until=observed + timedelta(seconds=300),
+            stale_until=observed + timedelta(seconds=1800),
+            provider_total=1,
+        )
+    )
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services, model_gateway=gateway
+    )
+    clear_native_agent_cache()
+    try:
+        response = await client.get("/agents?limit=200", headers=headers)
+    finally:
+        clear_native_agent_cache()
+
+    assert response.status_code == 200, response.text
+    _assert_private_roster(response)
+    by_name = {item["name"]: item for item in response.json()["items"]}
+    assert by_name["aider"]["state"] == "available"
+    assert by_name["aider"]["credential_provider"] == "openrouter"
+    assert by_name["aider"]["model_catalog"]["choices"] == ["openrouter/openai/gpt-4.1"]
+    assert by_name["aider"]["model_catalog"]["freshness"] == "fresh"
+    assert by_name["aider"]["model_catalog"]["models"][0]["is_free"] is True
+    assert by_name["claude-code"]["model_catalog"]["choices"] == []
+    assert len(gateway.calls) == 1
+    credential, freshness = gateway.calls[0]
+    assert freshness is FreshnessRequirement.DISPLAY_ALLOW_STALE
+    assert "secret_ref" not in response.text
+    assert credential.provider is CredentialProvider("openrouter")

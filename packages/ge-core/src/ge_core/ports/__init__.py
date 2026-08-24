@@ -17,6 +17,7 @@ local -> GCP move a wiring change instead of a rewrite.
 
 from ge_core.ports.identity import IdentityProvider, Principal
 from ge_core.ports.meter import CostMeter, CostRecord, SpendCeiling
+from ge_core.ports.model_gateway import ModelGateway
 from ge_core.ports.queue import JobQueue, QueuedJob
 from ge_core.ports.runner import JobRunner, RunHandle, RunStatus, RuntimeState
 from ge_core.ports.secrets import SecretNotFound, SecretStore
@@ -28,6 +29,7 @@ __all__ = [
     "IdentityProvider",
     "JobQueue",
     "JobRunner",
+    "ModelGateway",
     "ObjectStorage",
     "Principal",
     "QueuedJob",

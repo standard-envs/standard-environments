@@ -68,8 +68,9 @@ __all__ = [
 class CredentialProvider(StrEnum):
     """Whose credential this is.
 
-    The three providers SPEC 5.3c's licensing table names. Deliberately *not*
-    "every provider Harbor's agent roster can reach": an entry here is a claim
+    The initial providers come from SPEC 5.3c's licensing table; OpenRouter is
+    added by ADR-0003. Deliberately *not* "every provider Harbor's agent roster
+    can reach": an entry here is a claim
     that we know which env vars satisfy it and what its terms permit, and a
     provider we cannot say that about must not be offerable (102's `unknown`
     state).
@@ -78,6 +79,7 @@ class CredentialProvider(StrEnum):
     ANTHROPIC = "anthropic"
     OPENAI = "openai"
     GOOGLE = "google"
+    OPENROUTER = "openrouter"
 
 
 class CredentialRole(StrEnum):
@@ -337,6 +339,10 @@ PROVIDER_ENV_SURFACE: frozenset[str] = frozenset(
         "CLAUDE_CODE_OAUTH_TOKEN",
         "CLAUDE_FORCE_OAUTH",
         "OPENAI_API_KEY",
+        "OPENAI_BASE_URL",
+        "OPENAI_API_BASE",
+        "OPENROUTER_API_KEY",
+        "OPENROUTER_BASE_URL",
         "CODEX_AUTH_JSON",
         "CODEX_AUTH_JSON_B64",
         "CODEX_ACCESS_TOKEN",
@@ -364,6 +370,7 @@ PROVIDER_CREDENTIAL_ENV_NAMES: frozenset[str] = frozenset(
         "ANTHROPIC_API_KEY",
         "CLAUDE_CODE_OAUTH_TOKEN",
         "OPENAI_API_KEY",
+        "OPENROUTER_API_KEY",
         "CODEX_AUTH_JSON",
         "CODEX_AUTH_JSON_B64",
         "GOOGLE_API_KEY",
@@ -492,6 +499,18 @@ def env_for(
             # verifier env declares both. Setting one is a coin flip.
             return CredentialMaterial(
                 env={"GOOGLE_API_KEY": secret, "GEMINI_API_KEY": secret},
+                source=source,
+            )
+
+        case (CredentialProvider.OPENROUTER, CredentialKind.API_KEY):
+            # Harbor 0.21's reviewed provider declaration accepts exactly this
+            # key. OpenAI-compatible transport does not make this an OpenAI
+            # credential, and inherited OpenAI authority must not win.
+            return CredentialMaterial(
+                env={"OPENROUTER_API_KEY": secret},
+                unset=frozenset(
+                    {"OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_API_BASE"}
+                ),
                 source=source,
             )
 

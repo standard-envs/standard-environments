@@ -20,6 +20,7 @@ adding pagination to a shipped array response is a breaking change.
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
@@ -56,6 +57,7 @@ from ge_core.models.task import (
 )
 from ge_core.models.trial import RewardStatus, validate_reward_outcome
 from ge_core.ports.identity import Capability, Role
+from ge_core.ports.model_gateway import CatalogFreshness, CatalogUnavailableReason
 
 
 class Page[T](BaseModel):
@@ -770,6 +772,15 @@ class UserCredentialCreate(BaseModel):
     #: enforced at run time; refresh is unspecified and not built.
     expires_at: datetime | None = None
 
+    @model_validator(mode="after")
+    def openrouter_is_api_key_only(self) -> UserCredentialCreate:
+        if (
+            self.provider is CredentialProvider.OPENROUTER
+            and self.kind is not CredentialKind.API_KEY
+        ):
+            raise ValueError("OpenRouter supports API-key credentials only")
+        return self
+
 
 class UserCredentialRead(ORMModel):
     """A credential, as the API is willing to describe it.
@@ -816,19 +827,49 @@ class UserCredentialRead(ORMModel):
 # --------------------------------------------------------------------------
 
 
-class AgentModelCatalogRead(BaseModel):
-    """Honest model choice state from the pinned runtime.
+class AgentModelPriceRead(BaseModel):
+    input_usd_per_token: Decimal
+    output_usd_per_token: Decimal
+    request_usd: Decimal | None = None
+    image_usd: Decimal | None = None
+    web_search_usd: Decimal | None = None
+    internal_reasoning_usd: Decimal | None = None
+    input_cache_read_usd_per_token: Decimal | None = None
+    input_cache_write_usd_per_token: Decimal | None = None
+    currency: Literal["USD"] = "USD"
+    token_unit: Literal["token"] = "token"
+    request_unit: Literal["request"] = "request"
+    image_unit: Literal["image"] = "image"
+    observed_at: datetime
 
-    Harbor 0.21 has no authoritative model catalog.  ``runtime_default`` means
-    the agent declares a fixed provider and accepts an omitted model; it does
-    not turn historical trial model names into choices. ``credential_derived``
-    means every choice belongs to the caller's one runnable credential for the
-    exact provider/kind path. ``unknown`` is the fail-closed state for
-    provider-selectable or unloadable agents.
-    """
+
+class AgentCatalogModelRead(BaseModel):
+    provider_model_id: str
+    harbor_model_name: str
+    display_name: str
+    context_length: int
+    input_modalities: list[str]
+    output_modalities: list[str]
+    supported_parameters: list[str]
+    price: AgentModelPriceRead
+    is_free: bool
+    available: bool
+    availability_reason: CatalogUnavailableReason | None = None
+
+
+class AgentModelCatalogRead(BaseModel):
+    """Static legacy choices or a bounded caller-private live snapshot."""
 
     state: ModelCatalogState
     choices: list[str]
+    freshness: CatalogFreshness | None = None
+    reason: CatalogUnavailableReason | None = None
+    models: list[AgentCatalogModelRead] = Field(default_factory=list)
+    observed_at: datetime | None = None
+    fresh_until: datetime | None = None
+    stale_until: datetime | None = None
+    provider_total: int = 0
+    truncated: bool = False
 
 
 class AgentRosterRead(BaseModel):

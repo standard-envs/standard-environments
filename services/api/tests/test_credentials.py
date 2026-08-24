@@ -1750,3 +1750,104 @@ async def test_the_gate_route_refuses_ambiguity_instead_of_500ing(
         headers=headers,
     )
     assert named.status_code in (200, 201, 202), named.text
+
+
+# ── OpenRouter first-class provider (ticket 118 S1) ─────────────────────────
+
+FAKE_OPENROUTER_KEY = "sk-or-v1-production-shaped-A9x_Kd3Qw8Ex2mQw8Ex2m"
+
+
+async def test_openrouter_key_round_trips_as_distinct_provider(
+    client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
+) -> None:
+    headers = as_user(users["contributor"])
+    response = await client.post(
+        "/settings/credentials",
+        json=_body(
+            provider="openrouter",
+            kind="api_key",
+            label="OpenRouter key",
+            secret=FAKE_OPENROUTER_KEY,
+        ),
+        headers=headers,
+    )
+
+    assert response.status_code == 201, response.text
+    assert response.json()["provider"] == "openrouter"
+    assert response.json()["credential_source"] == "byo_api_key"
+    assert FAKE_OPENROUTER_KEY not in response.text
+    credential_id = UUID(response.json()["credential_id"])
+    raw_provider = await session.scalar(
+        sa.text("SELECT provider::text FROM user_credentials WHERE credential_id=:id"),
+        {"id": credential_id},
+    )
+    assert raw_provider == "openrouter"
+    assert raw_provider != "openai"
+
+
+async def test_openrouter_materializes_through_secret_store_with_api_key_parity(
+    client: httpx.AsyncClient,
+    session: AsyncSession,
+    secret_store: LocalFileSecretStore,
+    users: dict[str, str],
+) -> None:
+    headers = as_user(users["contributor"])
+    created = await client.post(
+        "/settings/credentials",
+        json=_body(
+            provider="openrouter",
+            kind="api_key",
+            label="OpenRouter key",
+            secret=FAKE_OPENROUTER_KEY,
+        ),
+        headers=headers,
+    )
+    assert created.status_code == 201, created.text
+    credential_id = UUID(created.json()["credential_id"])
+
+    material = await resolve_for_run(
+        session,
+        secret_store,
+        credential_id=credential_id,
+        user_id=users["contributor"],
+    )
+
+    assert material.env == {"OPENROUTER_API_KEY": FAKE_OPENROUTER_KEY}
+    assert material.source is CredentialSource.BYO_API_KEY
+    assert FAKE_OPENROUTER_KEY not in repr(material)
+
+    revoked = await client.delete(
+        f"/settings/credentials/{credential_id}", headers=headers
+    )
+    assert revoked.status_code == 200
+    with pytest.raises(CredentialUnusable, match="revoked"):
+        await resolve_for_run(
+            session,
+            secret_store,
+            credential_id=credential_id,
+            user_id=users["contributor"],
+        )
+
+
+async def test_openrouter_oauth_registration_is_refused_without_persistence(
+    client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
+) -> None:
+    response = await client.post(
+        "/settings/credentials",
+        json=_body(
+            provider="openrouter",
+            kind="oauth_subscription",
+            label="not supported",
+            secret=FAKE_OPENROUTER_KEY,
+        ),
+        headers=as_user(users["contributor"]),
+    )
+
+    assert response.status_code == 422, response.text
+    count = await session.scalar(
+        sa.text(
+            "SELECT count(*) FROM user_credentials WHERE provider::text='openrouter'"
+        )
+    )
+    assert count == 0
+    assert FAKE_OPENROUTER_KEY not in response.text

@@ -94,3 +94,6 @@ class NativeAgentDefinition:
     model_catalog_state: ModelCatalogState
     error: str | None = None
     discovery_fallback: bool = False
+    #: Opaque pinned-Harbor ModelConnectionSpec. The shared contract never
+    #: imports Harbor; the API adapter passes this only to Harbor's resolver.
+    model_connection: object | None = None
