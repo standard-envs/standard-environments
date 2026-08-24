@@ -11,6 +11,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from email.utils import parsedate_to_datetime
 from typing import Annotated, Any, Protocol
 from urllib.parse import urlsplit, urlunsplit
 
@@ -309,7 +310,7 @@ class DirectOpenRouterGateway(ModelGateway):
             try:
                 from harbor.agents.model_connection import PROVIDERS
 
-                self._url = PROVIDERS["openrouter"].base_url
+                self._url = PROVIDERS["openrouter"].base_url.rstrip("/")
             except Exception as exc:
                 raise _Failure(CatalogUnavailableReason.HARBOR_UNAVAILABLE) from exc
         if self._url is None:
@@ -400,13 +401,26 @@ class DirectOpenRouterGateway(ModelGateway):
         if response.status_code in {401, 403}:
             raise _Failure(CatalogUnavailableReason.CREDENTIAL_UNUSABLE)
         if response.status_code == 429:
-            try:
-                delay = min(
-                    30.0, max(0.0, float(response.headers.get("retry-after", 0)))
-                )
-            except ValueError:
-                delay = 0
-            self._retry_at[key] = self._clock() + timedelta(seconds=delay)
+            retry_after = response.headers.get("retry-after")
+            delay = 0.0
+            if retry_after is not None:
+                try:
+                    delay = float(retry_after)
+                except ValueError:
+                    try:
+                        retry_after_at = parsedate_to_datetime(retry_after)
+                    except (TypeError, ValueError):
+                        retry_after_at = None
+                    if retry_after_at is not None:
+                        current = self._clock()
+                        if retry_after_at.tzinfo is None:
+                            retry_after_at = retry_after_at.replace(tzinfo=UTC)
+                        delay = (
+                            retry_after_at.astimezone(UTC) - current
+                        ).total_seconds()
+            self._retry_at[key] = self._clock() + timedelta(
+                seconds=min(30.0, max(0.0, delay))
+            )
             raise _Failure(CatalogUnavailableReason.PROVIDER_RATE_LIMITED)
         if response.status_code != 200:
             raise _Failure(CatalogUnavailableReason.PROVIDER_UNAVAILABLE)

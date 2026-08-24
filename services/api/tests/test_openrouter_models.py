@@ -3,9 +3,11 @@ from __future__ import annotations
 import asyncio
 import importlib
 import json
+import sys
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from types import ModuleType
 from uuid import uuid4
 
 import httpx
@@ -145,6 +147,47 @@ async def test_catalog_validates_and_normalizes_provider_response() -> None:
     assert call["headers"] == {"Authorization": f"Bearer {secret}"}
     assert call["follow_redirects"] is False
     assert call["resolved_ip"] == "8.8.8.8"
+
+
+async def test_harbor_default_endpoint_is_stripped_before_request() -> None:
+    port, adapter = _modules()
+    secret = "sk-or-v1-production-shaped-A9x_Kd3Qw8Ex2m"
+    clock = FakeClock(datetime(2026, 8, 23, 17, tzinfo=UTC))
+    transport = ControlledTransport([_response(adapter, _body())])
+    fake_model_connection = ModuleType("harbor.agents.model_connection")
+    fake_model_connection.PROVIDERS = {
+        "openrouter": type(
+            "Provider",
+            (),
+            {"base_url": "https://openrouter.example/api/v1/"},
+        )()
+    }
+    fake_agents = ModuleType("harbor.agents")
+    fake_agents.model_connection = fake_model_connection
+    fake_harbor = ModuleType("harbor")
+    fake_harbor.agents = fake_agents
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setitem(sys.modules, "harbor", fake_harbor)
+    monkeypatch.setitem(sys.modules, "harbor.agents", fake_agents)
+    monkeypatch.setitem(
+        sys.modules, "harbor.agents.model_connection", fake_model_connection
+    )
+    try:
+        gateway = adapter.DirectOpenRouterGateway(
+            secret_store=FakeStore(secret),
+            transport=transport,
+            resolver=ControlledResolver("8.8.8.8"),
+            base_url=None,
+            clock=clock,
+        )
+
+        await gateway.list_models(
+            _credential(port), port.FreshnessRequirement.DISPLAY_ALLOW_STALE
+        )
+    finally:
+        monkeypatch.undo()
+
+    assert transport.calls[0]["url"] == "https://openrouter.example/api/v1/models"
 
 
 async def test_free_requires_all_fresh_applicable_prices_to_be_zero() -> None:
@@ -289,6 +332,41 @@ async def test_rate_limit_maps_to_closed_reason_without_retry_or_raw_body() -> N
     assert again.reason is port.CatalogUnavailableReason.PROVIDER_RATE_LIMITED
     assert len(transport.calls) == 1
     assert canary.decode() not in repr(catalog)
+
+
+async def test_http_date_retry_after_sets_a_real_backoff() -> None:
+    port, adapter = _modules()
+    canary = b"secret provider diagnostic canary"
+    transport = ControlledTransport(
+        [
+            _response(
+                adapter,
+                canary,
+                status=429,
+                **{"retry-after": "Sun, 23 Aug 2026 17:00:10 GMT"},
+            )
+        ]
+    )
+    clock = FakeClock(datetime(2026, 8, 23, 17, tzinfo=UTC))
+    gateway = adapter.DirectOpenRouterGateway(
+        secret_store=FakeStore("sk-or-v1-shape-A9x_Wm2p"),
+        transport=transport,
+        resolver=ControlledResolver("8.8.8.8"),
+        base_url="https://openrouter.example/api/v1",
+        clock=clock,
+    )
+
+    ref = _credential(port)
+    catalog = await gateway.list_models(
+        ref, port.FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+    again = await gateway.list_models(
+        ref, port.FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+
+    assert catalog.reason is port.CatalogUnavailableReason.PROVIDER_RATE_LIMITED
+    assert again.reason is port.CatalogUnavailableReason.PROVIDER_RATE_LIMITED
+    assert len(transport.calls) == 1
 
 
 async def test_one_flight_per_credential_and_global_transport_is_injected() -> None:

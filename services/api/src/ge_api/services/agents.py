@@ -91,6 +91,7 @@ async def list_agent_roster(
         if credential_health(credential) in RUNNABLE_HEALTH
     ]
     openrouter_catalog: ModelCatalog | None = None
+    openrouter_catalog_revoked = False
     if len(openrouter_runnable) == 1:
         credential = openrouter_runnable[0]
         openrouter_catalog = await model_gateway.list_models(
@@ -117,6 +118,7 @@ async def list_agent_roster(
                 stale_until=None,
                 reason=CatalogUnavailableReason.CREDENTIAL_UNUSABLE,
             )
+            openrouter_catalog_revoked = True
 
     rows: list[AgentRosterRead] = []
     for definition in native_agent_definitions():
@@ -161,7 +163,7 @@ async def list_agent_roster(
         elif definition.name in CREDENTIALLESS_NATIVE_AGENTS:
             state = AgentAvailability.AVAILABLE
             reason = None
-        elif compatible_models:
+        elif compatible_models and not openrouter_catalog_revoked:
             assert openrouter_catalog is not None
             provider = CredentialProvider.OPENROUTER
             selected = openrouter_runnable[0]
@@ -179,9 +181,10 @@ async def list_agent_roster(
         elif openrouter_path and openrouter_candidates:
             provider = CredentialProvider.OPENROUTER
             if openrouter_catalog is not None:
-                selected = openrouter_runnable[0]
-                satisfying_id = selected.credential_id
-                satisfying_source = credential_source_for(selected.kind)
+                if not openrouter_catalog_revoked:
+                    selected = openrouter_runnable[0]
+                    satisfying_id = selected.credential_id
+                    satisfying_source = credential_source_for(selected.kind)
                 model_catalog = _live_catalog(openrouter_catalog, [])
                 if openrouter_catalog.freshness is CatalogFreshness.FRESH:
                     reason = (
