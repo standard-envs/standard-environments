@@ -22,6 +22,7 @@ from ge_core.harbor.pin import pinned_harbor_version
 
 SUPPORTED_HARBOR_VERSION = "0.21.0"
 HARBOR_SCHEMA_VERSION = "1.4"
+DEFAULT_AGENT_IMAGE = "ge-minimal:0.1.0"
 DEFAULT_VERIFIER_IMAGE = "ge-verifier:0.3.0"
 
 _IDENTITY = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]*/[a-zA-Z0-9][a-zA-Z0-9._-]*$")
@@ -94,6 +95,7 @@ collect = []
 timeout_sec = 600.0
 
 [environment]
+docker_image = "{DEFAULT_AGENT_IMAGE}"
 network_mode = "{network_mode}"
 build_timeout_sec = 600.0
 os = "linux"
@@ -178,14 +180,6 @@ def build_task_scaffold(
             ),
         ),
         ScaffoldFile("README.md", _utf8(f"# {qualified_name}\n")),
-        ScaffoldFile(
-            "environment/Dockerfile",
-            _utf8(
-                "FROM ubuntu:24.04\n\n"
-                + "# Install or copy over any environment dependencies here.\n\n"
-                + "WORKDIR /app\n"
-            ),
-        ),
         ScaffoldFile(
             "instruction.md",
             _utf8(f"<!-- harbor-canary GUID {canary_guid} -->\n"),
@@ -273,6 +267,7 @@ def write_task_scaffold(scaffold: TaskScaffold, target: Path) -> None:
 
 
 __all__ = [
+    "DEFAULT_AGENT_IMAGE",
     "DEFAULT_VERIFIER_IMAGE",
     "SUPPORTED_HARBOR_VERSION",
     "ScaffoldFile",

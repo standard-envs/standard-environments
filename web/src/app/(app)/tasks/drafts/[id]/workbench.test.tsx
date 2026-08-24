@@ -21,6 +21,7 @@ function workspaceResponse(
   revisionId = "a21c4102-86f0-408d-b39e-00b0a4f3aa42",
   sequence = 1,
   isFork = true,
+  appSlugs = ["clock"],
 ): Response {
   return new Response(
     JSON.stringify({
@@ -51,7 +52,8 @@ function workspaceResponse(
       forked_from_digest: isFork ? `sha256:${"a".repeat(64)}` : null,
       instruction,
       task_toml: '[task]\nname = "acme/my-private-fork"\n',
-      app_slugs: ["clock"],
+      app_slugs: appSlugs,
+      base_image_id: "b6358f8c-d839-40f9-8139-55d00397e304",
       criteria: {
         aggregation: "weighted_mean",
         criteria: [
@@ -110,6 +112,167 @@ describe("DraftWorkbench", () => {
       {
         method: "GET",
         headers: { "X-Dev-User": "dev-contributor" },
+        signal: expect.any(AbortSignal),
+      },
+    );
+  });
+
+  it("browses selector metadata before selection and applies a credential-safe app set", async () => {
+    const baseImageId = "b6358f8c-d839-40f9-8139-55d00397e304";
+    const otherBaseImageId = "7b6334ce-5bec-4f81-a01d-9c2a777accd5";
+    const clockAppId = "42d0d0a4-4fe8-4795-89d8-b21ed96b5147";
+    const ledgerAppId = "e02f09d9-4d9a-4dd1-806a-ed4eecc2bb70";
+    const nextRevision = "f9469e6b-8100-475a-b64f-132576118cc3";
+    const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/app-catalog/base-images?origin=platform")) {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                image_id: otherBaseImageId,
+                reference: "ge-standard:1.0.0",
+                origin: "platform",
+              },
+              {
+                image_id: baseImageId,
+                reference: "ge-minimal:0.1.0",
+                origin: "platform",
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith("/catalog/apps?limit=200&offset=0")) {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                app_id: clockAppId,
+                slug: "clock",
+                name: "Clock",
+                description: "Reads the current time",
+                version: "0.1.0",
+                domains: ["productivity"],
+                tools: [
+                  {
+                    name: "read-time",
+                    description: "Reads time",
+                    is_destructive: false,
+                  },
+                ],
+                credentials: [],
+                is_stateful: false,
+              },
+              {
+                app_id: ledgerAppId,
+                slug: "ledger",
+                name: "Ledger",
+                description: "Maintains account state",
+                version: "1.0.0",
+                domains: ["accounting"],
+                tools: [
+                  {
+                    name: "erase-ledger",
+                    description: "Deletes ledger rows",
+                    is_destructive: true,
+                  },
+                ],
+                credentials: [
+                  {
+                    env_var: "LEDGER_TOKEN",
+                    description: "Required per-run token",
+                    required: true,
+                    third_party_api: true,
+                  },
+                ],
+                is_stateful: true,
+              },
+            ],
+            total: 2,
+            limit: 50,
+            offset: 0,
+          }),
+          { status: 200 },
+        );
+      }
+      if (init?.method === "PUT" && url.endsWith(`/drafts/${DRAFT_ID}/apps`)) {
+        return new Response(
+          JSON.stringify({
+            draft: {
+              draft_id: DRAFT_ID,
+              base_task_id: null,
+              org: "acme",
+              name: "my-private-fork",
+              current: {
+                revision_id: nextRevision,
+                sequence: 2,
+                manifest_digest: `sha256:${"d".repeat(64)}`,
+                harbor_digest: `sha256:${"e".repeat(64)}`,
+              },
+            },
+            selection: { app_slugs: ["clock"] },
+            build: {
+              status: "pending",
+              spec_digest: `sha256:${"f".repeat(64)}`,
+              image: "ge-composed:ffffffffffffffffffffffffffffffff",
+              error: null,
+            },
+          }),
+          { status: 202 },
+        );
+      }
+      return fetch.mock.calls.filter(([called]) =>
+        String(called).endsWith(`/drafts/${DRAFT_ID}/workspace`),
+      ).length === 1
+        ? workspaceResponse("Pick safe apps.", undefined, 1, false, [])
+        : workspaceResponse("Pick safe apps.", nextRevision, 2, false, ["clock"]);
+    });
+    vi.stubGlobal("fetch", fetch);
+    const user = (await import("@testing-library/user-event")).default.setup();
+
+    render(<DraftWorkbench draftId={DRAFT_ID} />, { wrapper: wrapper() });
+
+    expect(await screen.findByRole("heading", { name: "App catalog" })).toBeInTheDocument();
+    expect(screen.getByText("erase-ledger")).toBeInTheDocument();
+    expect(screen.getByText("Destructive")).toBeInTheDocument();
+    expect(screen.getByText("LEDGER_TOKEN")).toBeInTheDocument();
+    expect(screen.getByText("Required per-run token")).toBeInTheDocument();
+    expect(screen.getByText(/Stateful app.*artifact/i)).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: /Select Ledger/ })).toBeDisabled();
+    expect(screen.getByRole("combobox", { name: "Certified base image" })).toHaveValue(
+      baseImageId,
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Filter apps by domain" }),
+      "accounting",
+    );
+    expect(screen.queryByRole("checkbox", { name: /Select Clock/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: /Select Ledger/ })).toBeInTheDocument();
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Filter apps by domain" }),
+      "all",
+    );
+
+    await user.click(screen.getByRole("checkbox", { name: /Select Clock/ }));
+    await user.click(screen.getByRole("button", { name: "Apply app selection" }));
+
+    expect(await screen.findByText("1 apps")).toBeInTheDocument();
+    expect(fetch).toHaveBeenCalledWith(
+      `http://localhost:8000/drafts/${DRAFT_ID}/apps`,
+      {
+        method: "PUT",
+        headers: {
+          "X-Dev-User": "dev-contributor",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          expected_revision_id: "a21c4102-86f0-408d-b39e-00b0a4f3aa42",
+          base_image_id: baseImageId,
+          app_ids: [clockAppId],
+          wire_state_dumps: true,
+        }),
         signal: expect.any(AbortSignal),
       },
     );
@@ -234,19 +397,29 @@ describe("DraftWorkbench", () => {
   });
 
   it("shows the current revision and reload or retry guidance after a stale draft write", async () => {
-    const fetch = vi
-      .fn()
-      .mockResolvedValueOnce(workspaceResponse())
-      .mockResolvedValueOnce(
-        new Response(
+    const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/app-catalog/base-images?origin=platform")) {
+        return new Response(JSON.stringify({ items: [] }), { status: 200 });
+      }
+      if (url.endsWith("/catalog/apps?limit=200&offset=0")) {
+        return new Response(
+          JSON.stringify({ items: [], total: 0, limit: 200, offset: 0 }),
+          { status: 200 },
+        );
+      }
+      if (init?.method === "PUT") {
+        return new Response(
           JSON.stringify({
             code: "revision_conflict",
             detail: "draft revision is stale",
             current_revision_id: "f9469e6b-8100-475a-b64f-132576118cc3",
           }),
           { status: 409 },
-        ),
-      );
+        );
+      }
+      return workspaceResponse();
+    });
     vi.stubGlobal("fetch", fetch);
     const user = (await import("@testing-library/user-event")).default.setup();
 
@@ -258,9 +431,11 @@ describe("DraftWorkbench", () => {
     await user.type(editor, "Newer local instruction");
     await user.tab();
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Revision f9469e6b-8100-475a-b64f-132576118cc3 is current. Reload, then retry your preserved edit.",
-    );
+    expect(
+      await screen.findByText(
+        "Revision f9469e6b-8100-475a-b64f-132576118cc3 is current. Reload, then retry your preserved edit.",
+      ),
+    ).toHaveAttribute("role", "alert");
     expect(editor).toHaveValue("Newer local instruction");
   });
 });

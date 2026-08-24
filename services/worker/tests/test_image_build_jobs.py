@@ -1,0 +1,409 @@
+"""App selections execute through the durable worker queue (ticket 113)."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import sqlalchemy as sa
+
+from ge_api.db.tables import (
+    CatalogApp,
+    ImageBuildSpec,
+    ImageBuildSpecMcp,
+    JobSubmission,
+    RegistryComponent,
+)
+from ge_api.services import image_compose
+from ge_api.services.image_compose import ComposeResult, record_composition
+from ge_api.services.image_contract import ContractReport, _fold, _parse_records
+from ge_api.services.image_spec import (
+    BuildSpec,
+    directory_digest,
+    resolve_catalog_component,
+)
+from ge_api.services.images import ResolvedImage
+from ge_core.config import Settings
+from ge_core.models.catalog import (
+    ComponentKind,
+    ImageBuildStatus,
+    ImageDigestSource,
+    McpTransport,
+    SecurityReviewState,
+)
+from ge_core.ports.runner import RunStatus
+from ge_worker import store
+from ge_worker.service import JobService
+from ge_worker.settings import WorkerSettings
+
+IMAGE_BUILD_KIND = "image_build"
+BASE_DIGEST = "sha256:" + "a" * 64
+IMAGE_DIGEST = "sha256:" + "b" * 64
+REPO_ROOT = Path(__file__).resolve().parents[3]
+CATALOG_ROOT = REPO_ROOT / "catalog" / "mcp"
+
+
+class _UnusedRunner:
+    submissions: list[Any] = []
+
+    async def ensure_ready(self) -> None:
+        raise OSError("Harbor is deliberately unavailable")
+
+    async def submit(self, spec):  # pragma: no cover - image builds bypass Harbor
+        self.submissions.append(spec)
+        raise AssertionError("an image build must not be submitted to Harbor")
+
+
+class _NonClosingSession:
+    def __init__(self, session) -> None:
+        self._session = session
+
+    async def __aenter__(self):
+        return self._session
+
+    async def __aexit__(self, *exc) -> None:
+        return None
+
+
+class _Sessionmaker:
+    def __init__(self, session) -> None:
+        self._session = session
+
+    def __call__(self):
+        return _NonClosingSession(self._session)
+
+
+def _service(
+    session,
+    tmp_path: Path,
+    *,
+    max_attempts: int = 1,
+    retry_backoff_seconds: int = 30,
+) -> tuple[JobService, _UnusedRunner]:
+    from ge_core.adapters.factory import build_services
+
+    runner = _UnusedRunner()
+    real = build_services(Settings(data_dir=tmp_path / "data"))
+    services = replace(real, runner=runner)
+    return (
+        JobService(
+            _Sessionmaker(session),
+            services,
+            WorkerSettings(
+                lease_seconds=60,
+                max_attempts=max_attempts,
+                retry_backoff_seconds=retry_backoff_seconds,
+            ),
+        ),
+        runner,
+    )
+
+
+def _contract_report(spec: BuildSpec, *, ok: bool) -> ContractReport:
+    records = [
+        "GE-CHECK\tentrypoint\tok\texec'd /bin/true and exited 0",
+        "GE-CHECK\tstage_barrier\tok\texits 1 while upload is incomplete",
+        "GE-CHECK\tstage_release\tok\texits 0 once staged",
+        "GE-CHECK\tmcp_dispatch\tok\trejects an unknown server",
+        (
+            "GE-CHECK\tmcp_server:clock\tok\tcompleted initialize"
+            if ok
+            else "GE-CHECK\tmcp_server:clock\tfailed\tno reply"
+        ),
+        "GE-CHECK\tcollect_artifact\tok\tone archive",
+        "GE-CHECK\tcollect_reporting\tok\treports write failure",
+        "GE-CHECK\timport\tok\tpresent",
+    ]
+    report = ContractReport(
+        reference=spec.tag, verbs=_fold(_parse_records("\n".join(records)))
+    )
+    report.manifest_source = "manifest"
+    report.resolved = ResolvedImage(
+        reference=spec.tag,
+        repository="ge-composed",
+        tag=spec.tag.split(":", 1)[1],
+        registry_host=None,
+        resolved_digest=IMAGE_DIGEST,
+        digest_source=ImageDigestSource.LOCAL_IMAGE_ID,
+        size_bytes=1024,
+    )
+    return report
+
+
+async def _pending_spec_and_job(
+    session,
+    *,
+    review_state=SecurityReviewState.APPROVED,
+    max_attempts: int = 1,
+):
+    component_root = CATALOG_ROOT / "clock"
+    component = resolve_catalog_component(
+        "clock", catalog_root=CATALOG_ROOT, version="0.1.0"
+    )
+    app = CatalogApp(
+        slug="clock",
+        name="Clock",
+        version="0.1.0",
+        description="Clock test app",
+        source_repo_url="https://example.invalid/clock.git",
+        source_commit="a" * 40,
+        license="Apache-2.0",
+        license_allows_commercial_redistribution=True,
+        transport=McpTransport.STDIO,
+        command="/usr/local/bin/ge-mcp",
+        args=["clock"],
+        install_lines=[],
+        review_state=SecurityReviewState.APPROVED,
+        submitted_by="dev-contributor",
+    )
+    session.add(app)
+    await session.flush()
+    session.add(
+        RegistryComponent(
+            kind=ComponentKind.CATALOG_APP,
+            org="ge",
+            name="clock",
+            version="0.1.0",
+            digest=directory_digest(component_root),
+            publisher_id="dev-contributor",
+            app_id=app.app_id,
+            review_state=review_state,
+        )
+    )
+    spec = BuildSpec(
+        base_reference="ge-minimal:0.1.0",
+        base_digest=BASE_DIGEST,
+        mcps=(component,),
+        system_packages=component.system_packages,
+    )
+    spec_id = await record_composition(
+        session, ComposeResult(spec=spec), author_id="dev-contributor"
+    )
+    row = await session.get(ImageBuildSpec, spec_id)
+    assert row is not None
+    job = await store.enqueue(
+        session,
+        kind=IMAGE_BUILD_KIND,
+        submitted_by="dev-contributor",
+        harbor_job_config={
+            "image_build_spec_id": str(spec_id),
+            "spec_digest": spec.digest,
+        },
+        max_attempts=max_attempts,
+    )
+    return spec, row, job
+
+
+async def test_worker_claims_persisted_reviewed_spec_and_records_ready_once(
+    session, users, tmp_path, monkeypatch
+) -> None:
+    spec, row, job = await _pending_spec_and_job(session)
+    binding = await session.scalar(
+        sa.select(ImageBuildSpecMcp).where(ImageBuildSpecMcp.spec_id == row.spec_id)
+    )
+    assert binding is not None
+    binding.source_path = "/api-host/checkout/catalog/mcp/clock"
+    await session.flush()
+    calls: list[BuildSpec] = []
+
+    async def compose(persisted: BuildSpec) -> ComposeResult:
+        calls.append(persisted)
+        assert session.in_transaction() is False
+        assert persisted.digest == spec.digest
+        assert persisted.mcps[0].local_dir == CATALOG_ROOT / "clock"
+        assert persisted.mcps[0].source.content_digest == directory_digest(
+            CATALOG_ROOT / "clock"
+        )
+        return ComposeResult(
+            spec=persisted,
+            report=_contract_report(persisted, ok=True),
+            status=ImageBuildStatus.BUILT,
+        )
+
+    monkeypatch.setattr(image_compose, "compose_build_spec", compose, raising=False)
+    service, runner = _service(session, tmp_path)
+
+    touched = await service.tick()
+    await service.tick()
+
+    await session.refresh(job)
+    await session.refresh(row)
+    assert touched == 1
+    assert job.attempts == 1
+    assert job.status is RunStatus.SUCCEEDED
+    assert job.lease_token is None
+    assert row.status is ImageBuildStatus.BUILT
+    assert row.built_image_id is not None
+    assert row.build_error is None
+    assert calls == [spec]
+    assert runner.submissions == []
+
+
+async def test_worker_records_composition_failure_idempotently(
+    session, users, tmp_path, monkeypatch
+) -> None:
+    spec, row, job = await _pending_spec_and_job(session)
+    calls: list[BuildSpec] = []
+
+    async def compose(persisted: BuildSpec) -> ComposeResult:
+        calls.append(persisted)
+        return ComposeResult(
+            spec=persisted,
+            report=_contract_report(persisted, ok=False),
+            status=ImageBuildStatus.FAILED,
+            error="failed the five-verb contract: mcp",
+        )
+
+    monkeypatch.setattr(image_compose, "compose_build_spec", compose, raising=False)
+    service, runner = _service(session, tmp_path)
+
+    await service.tick()
+    await service.tick()
+
+    await session.refresh(job)
+    await session.refresh(row)
+    assert job.status is RunStatus.FAILED
+    assert job.finished_at is not None
+    assert row.status is ImageBuildStatus.FAILED
+    assert row.built_image_id is not None
+    assert row.build_error == "failed the five-verb contract: mcp"
+    assert calls == [spec]
+    assert runner.submissions == []
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(JobSubmission.kind == IMAGE_BUILD_KIND)
+        )
+        == 1
+    )
+
+
+async def test_worker_retries_transient_composition_without_losing_the_spec(
+    session, users, tmp_path, monkeypatch
+) -> None:
+    spec, row, job = await _pending_spec_and_job(session, max_attempts=2)
+    calls = 0
+
+    async def compose(persisted: BuildSpec) -> ComposeResult:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise OSError("temporary Docker outage")
+        return ComposeResult(
+            spec=persisted,
+            report=_contract_report(persisted, ok=True),
+            status=ImageBuildStatus.BUILT,
+        )
+
+    monkeypatch.setattr(image_compose, "compose_build_spec", compose, raising=False)
+    service, _ = _service(session, tmp_path, max_attempts=2, retry_backoff_seconds=0)
+
+    await service.tick()
+    await session.refresh(job)
+    await session.refresh(row)
+    assert job.status is RunStatus.PENDING
+    assert row.status is ImageBuildStatus.PENDING
+
+    await service.tick()
+    await session.refresh(job)
+    await session.refresh(row)
+    assert job.attempts == 2
+    assert job.status is RunStatus.SUCCEEDED
+    assert row.status is ImageBuildStatus.BUILT
+    assert calls == 2
+
+
+async def test_worker_refuses_component_when_review_is_no_longer_approved(
+    session, users, tmp_path, monkeypatch
+) -> None:
+    _, row, job = await _pending_spec_and_job(
+        session, review_state=SecurityReviewState.SUBMITTED
+    )
+    calls = 0
+
+    async def compose(persisted: BuildSpec) -> ComposeResult:
+        nonlocal calls
+        calls += 1
+        return ComposeResult(spec=persisted)
+
+    monkeypatch.setattr(image_compose, "compose_build_spec", compose, raising=False)
+    service, _ = _service(session, tmp_path)
+
+    await service.tick()
+
+    await session.refresh(job)
+    await session.refresh(row)
+    assert calls == 0
+    assert job.status is RunStatus.FAILED
+    assert row.status is ImageBuildStatus.FAILED
+    assert "no longer an approved current catalog component" in row.build_error
+
+
+async def test_terminal_digest_mismatch_fails_the_referenced_spec(
+    session, users, tmp_path
+) -> None:
+    _, row, job = await _pending_spec_and_job(session, max_attempts=1)
+    job.harbor_job_config = {
+        **job.harbor_job_config,
+        "spec_digest": "sha256:" + "f" * 64,
+    }
+    await session.flush()
+    service, _ = _service(session, tmp_path, max_attempts=1)
+
+    await service.tick()
+
+    await session.refresh(job)
+    await session.refresh(row)
+    assert job.status is RunStatus.FAILED
+    assert row.status is ImageBuildStatus.FAILED
+    assert row.build_error == (
+        "ImageBuildJobError: image_build job does not match its persisted spec"
+    )
+
+
+async def test_exhausted_expired_build_fails_its_spec_instead_of_sticking_pending(
+    session, users, tmp_path
+) -> None:
+    _, row, job = await _pending_spec_and_job(session, max_attempts=1)
+    job.status = RunStatus.RUNNING
+    job.attempts = 1
+    job.lease_token = uuid4()
+    job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    await session.flush()
+    service, _ = _service(session, tmp_path, max_attempts=1)
+
+    await service.tick()
+
+    await session.refresh(job)
+    await session.refresh(row)
+    assert job.status is RunStatus.FAILED
+    assert row.status is ImageBuildStatus.FAILED
+    assert row.build_error == "image build lease expired after 1 attempt(s)"
+
+
+async def test_exhausted_expired_build_fails_referenced_spec_on_digest_mismatch(
+    session, users, tmp_path
+) -> None:
+    _, row, job = await _pending_spec_and_job(session, max_attempts=1)
+    job.harbor_job_config = {
+        **job.harbor_job_config,
+        "spec_digest": "sha256:" + "f" * 64,
+    }
+    job.status = RunStatus.RUNNING
+    job.attempts = 1
+    job.lease_token = uuid4()
+    job.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    await session.flush()
+    service, _ = _service(session, tmp_path, max_attempts=1)
+
+    await service.tick()
+
+    await session.refresh(job)
+    await session.refresh(row)
+    assert job.status is RunStatus.FAILED
+    assert row.status is ImageBuildStatus.FAILED
+    assert row.build_error == "image build lease expired after 1 attempt(s)"

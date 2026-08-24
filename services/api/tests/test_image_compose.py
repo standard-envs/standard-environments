@@ -638,6 +638,34 @@ async def test_recomposing_the_same_selection_reuses_the_row(session) -> None:
     assert count == 1
 
 
+async def test_pending_cache_lookup_cannot_demote_a_built_spec(session) -> None:
+    built = _result("ge-composed:cache-ready", ok=True)
+    spec_id = await record_composition(session, built)
+    row = await session.get(ImageBuildSpec, spec_id)
+    built_image_id = row.built_image_id
+
+    same_id = await record_composition(session, ComposeResult(spec=built.spec))
+
+    await session.refresh(row)
+    assert same_id == spec_id
+    assert row.status is ImageBuildStatus.BUILT
+    assert row.built_image_id == built_image_id
+    assert row.build_error is None
+
+
+async def test_pending_cache_lookup_cannot_erase_a_failed_spec(session) -> None:
+    failed = _result("ge-composed:cache-failed", ok=False)
+    spec_id = await record_composition(session, failed)
+    row = await session.get(ImageBuildSpec, spec_id)
+
+    same_id = await record_composition(session, ComposeResult(spec=failed.spec))
+
+    await session.refresh(row)
+    assert same_id == spec_id
+    assert row.status is ImageBuildStatus.FAILED
+    assert row.build_error == "failed the five-verb contract: mcp"
+
+
 async def test_status_cannot_be_claimed_by_a_caller(session) -> None:
     """`record_composition` derives `status` from the report, exactly as
     `record_contract_check` derives `contract_ok`. There is no argument through

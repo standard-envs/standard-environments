@@ -148,6 +148,7 @@ def _is_authoring_path(path: str) -> bool:
     return (
         path == "/drafts"
         or path.startswith("/drafts/")
+        or path.startswith("/app-catalog/")
         or (path.startswith("/tasks/") and path.endswith("/drafts"))
         or (
             path.startswith("/tasks/")

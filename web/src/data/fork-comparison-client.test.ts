@@ -91,6 +91,7 @@ function draftWorkspace(overrides: Record<string, unknown> = {}) {
     instruction: "Line one\nFork line",
     task_toml: '[task]\nname = "acme/learned-widget"\ntimeout = 10',
     app_slugs: ["clock", "docs"],
+    base_image_id: null,
     criteria: {
       aggregation: "weighted_mean",
       criteria: [

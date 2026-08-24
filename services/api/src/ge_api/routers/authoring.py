@@ -1,12 +1,18 @@
 from __future__ import annotations
 
-from typing import Annotated, Any
+import tomllib
+from pathlib import Path
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 import sqlalchemy as sa
 from fastapi import APIRouter, Query, Response, status
 
 from ge_api.authoring_schemas import (
+    AppSelectionBaseImageRead,
+    AppSelectionBaseImagesRead,
+    AppSelectionBuildRead,
+    AppSelectionRead,
     AuthenticationErrorRead,
     AuthoringDraftDetailRead,
     AuthoringDraftRead,
@@ -16,6 +22,8 @@ from ge_api.authoring_schemas import (
     AuthoringRevisionRead,
     AuthoringTreeEntryRead,
     AuthoringTreeRead,
+    DraftAppSelectionRead,
+    DraftAppSelectionRequest,
     DraftCriteriaRead,
     DraftCriterionUpdate,
     DraftGateRunRead,
@@ -29,7 +37,16 @@ from ge_api.authoring_schemas import (
     TaskForkLineageRead,
     TaskWorkspaceRead,
 )
-from ge_api.db.tables import Submission
+from ge_api.db.tables import (
+    CatalogApp,
+    CatalogAppCredential,
+    EnvironmentImage,
+    EnvironmentImageContractCheck,
+    ImageBuildSpec,
+    JobSubmission,
+    RegistryComponent,
+    Submission,
+)
 from ge_api.deps import (
     ApiConfig,
     Contributor,
@@ -39,11 +56,19 @@ from ge_api.deps import (
     Storage,
 )
 from ge_api.schemas import JobEnvSelectors, TaskRead, ValidityGateRead
+from ge_api.services.app_selection import (
+    APP_SELECTION_BASE_MARKER,
+    AppSelectionBase,
+    AppSelectionItem,
+    plan_app_selection,
+    restore_app_selection_base,
+)
 from ge_api.services.authoring import (
     AuthoringActionRefused,
     AuthoringConflict,
     AuthoringDraft,
     AuthoringNotFound,
+    AuthoringValidationError,
     DraftRevisionGate,
     create_or_resume_draft,
     create_or_resume_fork_draft,
@@ -61,6 +86,7 @@ from ge_api.services.authoring_criteria import (
     remove_draft_criterion,
     update_draft_criterion,
 )
+from ge_api.services.bundles import task_toml_app_slugs
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
@@ -75,15 +101,27 @@ from ge_api.services.gate import (
     draft_quality_credential_id,
     enqueue_draft_gate_run_idempotent,
 )
+from ge_api.services.image_compose import ComposeResult, record_composition
 from ge_api.services.task_workspace import read_task_workspace as load_task_workspace
+from ge_core.models.catalog import (
+    ComponentKind,
+    ContractVerbStatus,
+    ImageBuildStatus,
+    ImageOrigin,
+    McpTransport,
+    SecurityReviewState,
+)
 from ge_core.models.job_env import safe_job_env_selectors
 from ge_core.models.review import ReviewState
 from ge_core.models.task import GateCredentialPolicy
 from ge_core.ports.meter import SpendRefused
+from ge_core.ports.runner import RunStatus
 
 router = APIRouter(tags=["authoring"])
 
 MAX_TREE_PAGE = 500
+_APP_CATALOG_ROOT = Path(__file__).resolve().parents[5] / "catalog" / "mcp"
+_REQUIRED_IMAGE_VERBS = frozenset({"entrypoint", "stage", "mcp", "collect", "import"})
 
 _ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
     401: {
@@ -224,6 +262,43 @@ async def read_task_workspace(
     )
 
 
+async def _workspace_base_image_id(session: DbSession, task_toml: str) -> UUID | None:
+    try:
+        document = tomllib.loads(task_toml)
+    except tomllib.TOMLDecodeError:
+        return None
+    environment = document.get("environment")
+    if not isinstance(environment, dict):
+        return None
+    reference = environment.get("docker_image")
+    if not isinstance(reference, str) or not reference:
+        return None
+
+    spec = await session.scalar(
+        sa.select(ImageBuildSpec).where(ImageBuildSpec.tag == reference)
+    )
+    if spec is not None and spec.base_digest is not None:
+        return await session.scalar(
+            sa.select(EnvironmentImage.image_id).where(
+                EnvironmentImage.reference == spec.base_reference,
+                EnvironmentImage.resolved_digest == spec.base_digest,
+                EnvironmentImage.image_origin == ImageOrigin.PLATFORM,
+                EnvironmentImage.contract_ok.is_(True),
+            )
+        )
+
+    matches = list(
+        await session.scalars(
+            sa.select(EnvironmentImage.image_id).where(
+                EnvironmentImage.reference == reference,
+                EnvironmentImage.image_origin == ImageOrigin.PLATFORM,
+                EnvironmentImage.contract_ok.is_(True),
+            )
+        )
+    )
+    return matches[0] if len(matches) == 1 else None
+
+
 @router.get(
     "/drafts/{draft_id}/workspace",
     response_model=DraftWorkspaceRead,
@@ -255,6 +330,7 @@ async def read_draft_workspace(
         instruction=workspace.instruction,
         task_toml=workspace.task_toml,
         app_slugs=list(workspace.app_slugs),
+        base_image_id=await _workspace_base_image_id(session, workspace.task_toml),
         criteria=TaskCriteriaRead.model_validate(workspace.criteria),
         estimated_usd=gate.estimated_usd,
         active_job_id=gate.active_job_id,
@@ -430,6 +506,10 @@ async def write_authoring_file(
     path: str,
     body: AuthoringFileWrite,
 ) -> AuthoringDraftRead:
+    if path == "task.toml" and APP_SELECTION_BASE_MARKER in body.content:
+        raise AuthoringValidationError(
+            "task.toml contains reserved app-selection metadata; deselect apps first"
+        )
     draft = await write_draft_file(
         session,
         storage,
@@ -440,6 +520,337 @@ async def write_authoring_file(
         expected_revision=body.expected_revision_id,
     )
     return _draft_response(draft)
+
+
+@router.get(
+    "/app-catalog/base-images",
+    response_model=AppSelectionBaseImagesRead,
+    responses=_READ_ERRORS,
+    summary="List certified base images for the authoring app catalog",
+)
+async def list_app_selection_base_images(
+    principal: CurrentUser,
+    session: DbSession,
+    origin: Annotated[ImageOrigin | None, Query()] = None,
+) -> AppSelectionBaseImagesRead:
+    del (
+        principal
+    )  # The dependency authenticates; certified platform metadata is shared.
+    complete_contract = (
+        sa.select(sa.func.count(sa.distinct(EnvironmentImageContractCheck.verb)))
+        .where(
+            EnvironmentImageContractCheck.image_id == EnvironmentImage.image_id,
+            EnvironmentImageContractCheck.verb.in_(_REQUIRED_IMAGE_VERBS),
+            EnvironmentImageContractCheck.status == ContractVerbStatus.OK,
+            EnvironmentImageContractCheck.verb_path.is_not(None),
+        )
+        .correlate(EnvironmentImage)
+        .scalar_subquery()
+    )
+    conditions = [
+        EnvironmentImage.image_origin == ImageOrigin.PLATFORM,
+        EnvironmentImage.contract_ok.is_(True),
+        EnvironmentImage.resolved_digest.is_not(None),
+        complete_contract == len(_REQUIRED_IMAGE_VERBS),
+    ]
+    if origin is not None:
+        conditions.append(EnvironmentImage.image_origin == origin)
+    images = list(
+        await session.scalars(
+            sa.select(EnvironmentImage)
+            .where(*conditions)
+            .order_by(EnvironmentImage.reference, EnvironmentImage.image_id)
+        )
+    )
+    return AppSelectionBaseImagesRead(
+        items=[
+            AppSelectionBaseImageRead(
+                image_id=image.image_id,
+                reference=image.reference,
+                origin=image.image_origin,
+            )
+            for image in images
+        ]
+    )
+
+
+async def _certified_selection_base(
+    session: DbSession, image_id: UUID
+) -> tuple[EnvironmentImage, str, dict[str, str]]:
+    image = await session.get(EnvironmentImage, image_id)
+    if (
+        image is None
+        or image.image_origin is not ImageOrigin.PLATFORM
+        or image.contract_ok is not True
+    ):
+        raise AuthoringValidationError("base image is not certified for app selection")
+    resolved_digest = image.resolved_digest
+    if resolved_digest is None:
+        raise AuthoringValidationError("base image is not certified for app selection")
+    checks = list(
+        await session.scalars(
+            sa.select(EnvironmentImageContractCheck).where(
+                EnvironmentImageContractCheck.image_id == image.image_id
+            )
+        )
+    )
+    paths = {
+        check.verb: check.verb_path
+        for check in checks
+        if check.status is ContractVerbStatus.OK and check.verb_path is not None
+    }
+    if not paths.keys() >= _REQUIRED_IMAGE_VERBS:
+        raise AuthoringValidationError(
+            "base image does not expose the complete five-verb contract"
+        )
+    return image, resolved_digest, paths
+
+
+async def _verified_selection_items(
+    session: DbSession,
+    app_ids: list[UUID],
+    *,
+    wire_state_dumps: bool,
+) -> tuple[AppSelectionItem, ...]:
+    if len(set(app_ids)) != len(app_ids):
+        raise AuthoringValidationError("an app is selected twice")
+    if not app_ids:
+        return ()
+    apps = list(
+        await session.scalars(
+            sa.select(CatalogApp).where(
+                CatalogApp.app_id.in_(app_ids),
+                CatalogApp.review_state == SecurityReviewState.APPROVED,
+            )
+        )
+    )
+    if len(apps) != len(app_ids):
+        raise AuthoringValidationError("one or more selected apps are unavailable")
+
+    requires_secret = await session.scalar(
+        sa.select(sa.literal(True)).where(
+            sa.exists().where(
+                CatalogAppCredential.app_id.in_(app_ids),
+                CatalogAppCredential.required.is_(True),
+            )
+        )
+    )
+    if requires_secret:
+        raise AuthoringActionRefused(
+            "apps requiring credentials cannot be selected yet",
+            code="required_app_credentials_unsupported",
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        )
+
+    components = list(
+        await session.scalars(
+            sa.select(RegistryComponent).where(
+                RegistryComponent.app_id.in_(app_ids),
+                RegistryComponent.kind == ComponentKind.CATALOG_APP,
+                RegistryComponent.review_state == SecurityReviewState.APPROVED,
+                RegistryComponent.superseded_by_component_id.is_(None),
+            )
+        )
+    )
+    items: list[AppSelectionItem] = []
+    for app in sorted(apps, key=lambda row: row.slug):
+        matches = [
+            component
+            for component in components
+            if component.app_id == app.app_id
+            and component.name == app.slug
+            and component.version == app.version
+        ]
+        if len(matches) != 1:
+            raise AuthoringValidationError(
+                "selected app has no unique approved catalog component"
+            )
+        if app.transport is not McpTransport.STDIO:
+            raise AuthoringValidationError(
+                "only stdio catalog apps are selector-ready in this release"
+            )
+        try:
+            items.append(
+                AppSelectionItem.from_catalog(
+                    slug=app.slug,
+                    version=app.version,
+                    component_root=_APP_CATALOG_ROOT / app.slug,
+                    component_digest=matches[0].digest,
+                    state_dump_command=(
+                        app.state_dump_command
+                        if wire_state_dumps and app.is_stateful
+                        else None
+                    ),
+                    state_dump_path=(
+                        app.state_dump_path
+                        if wire_state_dumps and app.is_stateful
+                        else None
+                    ),
+                )
+            )
+        except ValueError as exc:
+            raise AuthoringValidationError(str(exc)) from exc
+    return tuple(items)
+
+
+async def _enqueue_image_build_once(
+    session: DbSession, *, spec: ImageBuildSpec, submitted_by: str
+) -> None:
+    existing = await session.scalar(
+        sa.select(sa.literal(True)).where(
+            sa.exists().where(
+                JobSubmission.kind == "image_build",
+                JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
+                JobSubmission.harbor_job_config["spec_digest"].as_string()
+                == spec.spec_digest,
+            )
+        )
+    )
+    if existing:
+        return
+    session.add(
+        JobSubmission(
+            kind="image_build",
+            submitted_by=submitted_by,
+            status=RunStatus.PENDING,
+            environment="docker",
+            harbor_job_config={
+                "image_build_spec_id": str(spec.spec_id),
+                "spec_digest": spec.spec_digest,
+            },
+            max_attempts=3,
+        )
+    )
+    await session.flush()
+
+
+@router.put(
+    "/drafts/{draft_id}/apps",
+    response_model=DraftAppSelectionRead,
+    status_code=status.HTTP_202_ACCEPTED,
+    responses=_ERROR_RESPONSES,
+    summary="Replace a draft's catalog app selection atomically",
+)
+async def replace_draft_app_selection(
+    body: DraftAppSelectionRequest,
+    principal: CurrentUser,
+    session: DbSession,
+    storage: Storage,
+    draft_id: UUID,
+) -> DraftAppSelectionRead:
+    visible = await get_draft(session, principal, draft_id, for_update=True)
+    if visible.current_revision_id != body.expected_revision_id:
+        raise AuthoringConflict(
+            "draft changed since it was read; reload before selecting apps",
+            current_revision_id=visible.current_revision_id,
+        )
+    base_image, base_digest, verbs = await _certified_selection_base(
+        session, body.base_image_id
+    )
+    items = await _verified_selection_items(
+        session,
+        body.app_ids,
+        wire_state_dumps=body.wire_state_dumps,
+    )
+    current_file = await read_draft_file(
+        session, storage, principal, draft_id, "task.toml"
+    )
+
+    if not items:
+        try:
+            current_bytes = current_file.content.encode("utf-8")
+            has_inverse = any(
+                line.startswith(APP_SELECTION_BASE_MARKER)
+                for line in current_file.content.splitlines()
+            )
+            if not has_inverse and task_toml_app_slugs(current_file.content):
+                raise ValueError(
+                    "cannot deselect apps because inverse metadata is missing"
+                )
+            restored = restore_app_selection_base(current_bytes)
+            content = restored.decode("utf-8")
+        except (UnicodeDecodeError, ValueError) as exc:
+            raise AuthoringValidationError(str(exc)) from exc
+        updated = await write_draft_file(
+            session,
+            storage,
+            principal,
+            draft_id,
+            "task.toml",
+            content,
+            expected_revision=visible.current_revision_id,
+        )
+        return DraftAppSelectionRead(
+            draft=_draft_response(updated),
+            selection=AppSelectionRead(app_slugs=[]),
+            build=AppSelectionBuildRead(
+                status="ready",
+                spec_digest=None,
+                image=base_image.reference,
+                error=None,
+            ),
+        )
+
+    selection_base = AppSelectionBase(
+        reference=base_image.reference,
+        digest=base_digest,
+        stage=verbs["stage"],
+        mcp=verbs["mcp"],
+        collect=verbs["collect"],
+        advertised_mcp_names=(),
+    )
+    try:
+        plan = plan_app_selection(
+            current_file.content.encode("utf-8"), selection_base, items
+        )
+    except ValueError as exc:
+        raise AuthoringValidationError(str(exc)) from exc
+    updated = await write_draft_file(
+        session,
+        storage,
+        principal,
+        draft_id,
+        "task.toml",
+        plan.task_toml.decode("utf-8"),
+        expected_revision=visible.current_revision_id,
+    )
+
+    await session.execute(
+        sa.text(
+            "SELECT pg_advisory_xact_lock(hashtextextended(:digest, 0))"
+        ).bindparams(digest=plan.build_spec.digest)
+    )
+    spec_id = await record_composition(
+        session,
+        ComposeResult(spec=plan.build_spec),
+        author_id=principal.user_id,
+    )
+    spec = await session.get(ImageBuildSpec, spec_id)
+    if spec is None:  # pragma: no cover - record_composition flushed this row
+        raise RuntimeError("image build spec was not persisted")
+    if spec.status is ImageBuildStatus.PENDING:
+        await _enqueue_image_build_once(
+            session, spec=spec, submitted_by=principal.user_id
+        )
+    build_status: Literal["ready", "pending", "failed"]
+    if spec.status is ImageBuildStatus.BUILT:
+        build_status = "ready"
+    elif spec.status is ImageBuildStatus.FAILED:
+        build_status = "failed"
+    elif spec.status is ImageBuildStatus.PENDING:
+        build_status = "pending"
+    else:  # pragma: no cover - database enum and Python enum are closed together
+        raise RuntimeError(f"unsupported image build status: {spec.status}")
+    return DraftAppSelectionRead(
+        draft=_draft_response(updated),
+        selection=AppSelectionRead(app_slugs=list(plan.app_slugs)),
+        build=AppSelectionBuildRead(
+            status=build_status,
+            spec_digest=spec.spec_digest,
+            image=spec.tag,
+            error=spec.build_error,
+        ),
+    )
 
 
 @router.get(

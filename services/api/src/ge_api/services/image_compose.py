@@ -522,6 +522,63 @@ async def compose_image(
     """
     started = time.monotonic()
     spec = await resolve_build_spec(spec_path, catalog_root=catalog_root)
+    return await _compose_resolved_spec(
+        spec,
+        started=started,
+        rebuild=rebuild,
+        build_timeout=build_timeout,
+        certify=certify,
+        mcp_timeout=mcp_timeout,
+    )
+
+
+async def compose_build_spec(
+    spec: BuildSpec,
+    *,
+    rebuild: bool = False,
+    build_timeout: float = DEFAULT_BUILD_TIMEOUT_SECONDS,
+    certify: bool = True,
+    mcp_timeout: float | None = None,
+) -> ComposeResult:
+    """Compose an already-resolved, content-addressed build spec.
+
+    Worker jobs reconstruct this value from normalized persistence rather than
+    from a caller-controlled spec file. The mutable base tag is still resolved
+    at execution time: bypassing that check would let the persisted digest name
+    different bytes after a base rebuild.
+    """
+    started = time.monotonic()
+    resolved_base = await resolve_image(spec.base_reference)
+    if resolved_base.resolved_digest != spec.base_digest:
+        actual = (
+            resolved_base.resolved_digest
+            or resolved_base.resolution_error
+            or "not present locally"
+        )
+        raise ComposeError(
+            f"the base image {spec.base_reference} no longer resolves to "
+            f"the persisted digest {spec.base_digest} ({actual})"
+        )
+    return await _compose_resolved_spec(
+        spec,
+        started=started,
+        rebuild=rebuild,
+        build_timeout=build_timeout,
+        certify=certify,
+        mcp_timeout=mcp_timeout,
+    )
+
+
+async def _compose_resolved_spec(
+    spec: BuildSpec,
+    *,
+    started: float,
+    rebuild: bool,
+    build_timeout: float,
+    certify: bool,
+    mcp_timeout: float | None,
+) -> ComposeResult:
+    """Run ticket 018's cache/build/certification pipeline for one pinned spec."""
     result = ComposeResult(spec=spec)
 
     if not rebuild and await image_exists(spec.tag):
@@ -623,6 +680,7 @@ async def record_composition(
     row = await session.scalar(
         sa.select(ImageBuildSpec).where(ImageBuildSpec.spec_digest == spec.digest)
     )
+    created = row is None
     if row is None:
         row = ImageBuildSpec(
             spec_digest=spec.digest,
@@ -660,15 +718,18 @@ async def record_composition(
         row.built_image_id = image_id
         row.built_at = result.composed_at
 
-    row.build_error = result.error
     # Ordered so the invariant is unmissable: a spec is `built` only when an
-    # image row exists behind it *and* that image passed certification.
+    # image row exists behind it *and* that image passed certification. A bare
+    # spec records demand; it must not erase a terminal cache result.
     if result.report is not None and result.report.contract_ok:
         row.status = ImageBuildStatus.BUILT
+        row.build_error = None
     elif result.report is not None or result.error is not None:
         row.status = ImageBuildStatus.FAILED
-    else:
+        row.build_error = result.error
+    elif created:
         row.status = ImageBuildStatus.PENDING
+        row.build_error = None
     await session.flush()
     return row.spec_id
 
