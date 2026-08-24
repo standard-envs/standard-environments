@@ -181,10 +181,6 @@ async def list_agent_roster(
         elif openrouter_path and openrouter_candidates:
             provider = CredentialProvider.OPENROUTER
             if openrouter_catalog is not None:
-                if not openrouter_catalog_revoked:
-                    selected = openrouter_runnable[0]
-                    satisfying_id = selected.credential_id
-                    satisfying_source = credential_source_for(selected.kind)
                 model_catalog = _live_catalog(openrouter_catalog, [])
                 if openrouter_catalog.freshness is CatalogFreshness.FRESH:
                     reason = (
