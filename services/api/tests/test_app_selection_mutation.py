@@ -498,6 +498,8 @@ async def test_certified_base_image_choices_are_filtered_by_origin(
     )
 
     assert response.status_code == 200, response.text
+    assert response.headers["cache-control"] == "private, no-store"
+    assert "x-dev-user" in response.headers["vary"].lower()
     assert response.json() == {
         "items": [
             {
@@ -516,6 +518,18 @@ async def test_certified_base_image_choices_are_filtered_by_origin(
     )
     assert imported_choices.status_code == 200, imported_choices.text
     assert imported_choices.json() == {"items": []}
+
+    invalid_origin = await client.get(
+        "/app-catalog/base-images?origin=invalid",
+        headers=as_user(users["contributor"]),
+    )
+    assert invalid_origin.status_code == 422
+    assert invalid_origin.json() == {
+        "code": "request_validation",
+        "detail": "request validation failed",
+        "current_revision_id": None,
+    }
+    assert invalid_origin.headers["cache-control"] == "private, no-store"
 
     app = await _approved_app(session, slug="clock")
     draft = await _draft(client, users, name="imported-base-refused")
