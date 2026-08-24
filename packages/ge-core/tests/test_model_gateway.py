@@ -203,6 +203,32 @@ async def test_direct_openrouter_route_binds_exact_matrix_snapshot_and_runtime()
     assert transport.calls == 1
 
 
+async def test_direct_openrouter_route_checks_remaining_balance() -> None:
+    module = _gateway_module()
+    from ge_core.adapters.direct_openrouter_gateway import DirectOpenRouterGateway
+    from ge_core.ports.meter import SpendCeiling, SpendRefused
+
+    gateway = DirectOpenRouterGateway(
+        secret_store=_SecretStore(),
+        base_url="https://openrouter.example/api/v1",
+        transport=_Transport(),
+        resolver=_Resolver(),
+        clock=lambda: datetime(2026, 8, 23, tzinfo=UTC),
+    )
+
+    with pytest.raises(SpendRefused, match=r"remaining balance of \$0.20"):
+        await gateway.prepare_run(
+            module.ModelSelection(
+                targets=(module.ModelTarget("aider", "openai/gpt-4.1"),),
+                attempts=1,
+                token_bound=100_000,
+            ),
+            _credential_ref(),
+            SpendCeiling(user_id="contributor", balance_usd=0.5),
+            spent_usd=0.3,
+        )
+
+
 async def test_direct_finish_rates_snapshot_without_provider_call() -> None:
     module = _gateway_module()
     from ge_core.adapters.direct_openrouter_gateway import DirectOpenRouterGateway

@@ -1037,8 +1037,7 @@ class JobService:
                     and attribution.credential_id == route.credential_id
                     and attribution.credential_source == route.credential_source
                     and attribution.cost_usd is not None
-                    and Decimal(str(attribution.cost_usd))
-                    == result.snapshot_rated_cost_usd
+                    and attribution.cost_usd == float(result.snapshot_rated_cost_usd)
                 )
                 replay = replace(
                     result,

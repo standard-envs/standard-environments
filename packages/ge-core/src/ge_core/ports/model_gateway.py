@@ -327,6 +327,8 @@ class ModelGateway(Protocol):
         selection: ModelSelection,
         credential: ModelCredentialRef,
         ceiling: SpendCeiling,
+        *,
+        spent_usd: float = 0.0,
     ) -> ModelRoute: ...
 
     async def finish_run(

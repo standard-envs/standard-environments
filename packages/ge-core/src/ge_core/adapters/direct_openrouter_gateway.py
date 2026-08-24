@@ -401,6 +401,8 @@ class DirectOpenRouterGateway(ModelGateway):
         selection: ModelSelection,
         credential: ModelCredentialRef,
         ceiling: SpendCeiling,
+        *,
+        spent_usd: float = 0.0,
     ) -> ModelRoute:
         if (
             credential.provider is not CredentialProvider.OPENROUTER
@@ -467,7 +469,9 @@ class DirectOpenRouterGateway(ModelGateway):
             raise ValueError(
                 "OpenRouter matrix estimate exceeds the durable route bound"
             )
-        decision = ceiling.check(estimated_usd=_ceiling_float(estimate))
+        decision = ceiling.check(
+            estimated_usd=_ceiling_float(estimate), spent_usd=spent_usd
+        )
         if not decision.allowed:
             raise SpendRefused(decision)
         return ModelRoute(

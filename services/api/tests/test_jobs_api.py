@@ -49,11 +49,14 @@ from ge_core.ports.runner import RunHandle, RunStatus, RuntimeState
 class _PreparedOpenRouterGateway:
     def __init__(self) -> None:
         self.selections = []
+        self.finished = []
 
     async def list_models(self, credential, freshness):  # pragma: no cover
         raise AssertionError("submission must use prepare_run")
 
-    async def prepare_run(self, selection, credential, ceiling):
+    async def prepare_run(
+        self, selection, credential, ceiling, *, spent_usd: float = 0.0
+    ):
         from datetime import timedelta
         from decimal import Decimal
 
@@ -74,7 +77,7 @@ class _PreparedOpenRouterGateway:
             observed_at=observed,
         )
         total = Decimal(selection.attempts * len(selection.targets)) * Decimal("0.3")
-        decision = ceiling.check(estimated_usd=float(total))
+        decision = ceiling.check(estimated_usd=float(total), spent_usd=spent_usd)
         if not decision.allowed:
             from ge_core.ports.meter import SpendRefused
 
@@ -106,17 +109,21 @@ class _PreparedOpenRouterGateway:
             ),
         )
 
-    async def finish_run(self, route, usage):  # pragma: no cover
-        raise AssertionError("submission must not finish a route")
+    async def finish_run(self, route, usage):
+        self.finished.append((route, usage))
 
 
 class _ValidatingOpenRouterGateway(_PreparedOpenRouterGateway):
-    async def prepare_run(self, selection, credential, ceiling):
+    async def prepare_run(
+        self, selection, credential, ceiling, *, spent_usd: float = 0.0
+    ):
         if any(
             target.provider_model_id == "missing/model" for target in selection.targets
         ):
             raise ValueError("OpenRouter model is unavailable: missing/model")
-        return await super().prepare_run(selection, credential, ceiling)
+        return await super().prepare_run(
+            selection, credential, ceiling, spent_usd=spent_usd
+        )
 
 
 CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
@@ -1134,6 +1141,96 @@ async def test_openrouter_submission_records_ordered_normalized_route(
         target.input_usd_per_token == Decimal("0.000001") for target in route.targets
     )
     assert gateway.selections[0].token_bound == 100_000
+
+
+async def test_duplicate_openrouter_submission_reuses_active_snapshot(
+    client, api_app, session, task, tmp_path
+) -> None:
+    from ge_core.ports.model_gateway import UsageDisposition
+
+    _with_meter(api_app, tmp_path, max_job_usd=10)
+    gateway = _PreparedOpenRouterGateway()
+    api_app.state.services = replace(api_app.state.services, model_gateway=gateway)
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openrouter",
+            "kind": "api_key",
+            "label": "idempotent route key",
+            "secret": "sk-or-v1-idempotent-shaped-A9x_Kd3Qw8Ex2mQw8Ex2m",
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 201, created.text
+    payload = {
+        "task_id": str(task.task_id),
+        "targets": [{"harness": "aider", "provider_model_id": "openai/gpt-4.1"}],
+        "credential_id": created.json()["credential_id"],
+    }
+
+    first = await client.post("/jobs", json=payload, headers=as_user("dev-contributor"))
+    second = await client.post(
+        "/jobs", json=payload, headers=as_user("dev-contributor")
+    )
+
+    assert first.status_code == second.status_code == 202
+    assert first.json()["job_id"] == second.json()["job_id"]
+    assert len(gateway.selections) == 2
+    assert len(gateway.finished) == 1
+    assert (
+        gateway.finished[0][1].disposition is UsageDisposition.ABANDONED_BEFORE_ENQUEUE
+    )
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 1
+    )
+
+
+async def test_openrouter_submission_checks_remaining_account_balance(
+    client, api_app, session, task, tmp_path
+) -> None:
+    from ge_core.ports.meter import CostRecord, SpendCeiling
+
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    meter = NoopCostMeter(
+        ceilings={
+            "dev-contributor": SpendCeiling(user_id="dev-contributor", balance_usd=0.5)
+        }
+    )
+    await meter.record(
+        CostRecord(trial_id=uuid4(), user_id="dev-contributor", cost_usd=0.3)
+    )
+    api_app.state.services = replace(
+        api_app.state.services,
+        meter=meter,
+        model_gateway=_PreparedOpenRouterGateway(),
+    )
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openrouter",
+            "kind": "api_key",
+            "label": "remaining balance key",
+            "secret": "sk-or-v1-balance-shaped-A9x_Kd3Qw8Ex2mQw8Ex2m",
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 201, created.text
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "aider", "provider_model_id": "openai/gpt-4.1"}],
+            "credential_id": created.json()["credential_id"],
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 402, response.text
+    assert "remaining balance of $0.20" in response.json()["detail"]
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 0
+    )
 
 
 @pytest.mark.parametrize(

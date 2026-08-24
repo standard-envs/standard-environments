@@ -509,8 +509,11 @@ async def test_openrouter_worker_launches_persisted_typed_route_without_catalog_
         async def list_models(self, credential, freshness):
             raise AssertionError("worker must not requery the catalog")
 
-        async def prepare_run(self, selection, credential, ceiling):
+        async def prepare_run(
+            self, selection, credential, ceiling, *, spent_usd: float = 0.0
+        ):
             self.prepare_calls += 1
+            assert spent_usd == 0.0
             observed = datetime.now(UTC)
             price = ModelPrice(
                 input_usd_per_token=Decimal("0.000001"),
@@ -549,7 +552,7 @@ async def test_openrouter_worker_launches_persisted_typed_route_without_catalog_
             return ReconciliationResult(
                 route_id=route.route_id,
                 usage_id=usage.usage_id,
-                snapshot_rated_cost_usd=Decimal("0.00014"),
+                snapshot_rated_cost_usd=Decimal("0.000140000000000000123"),
                 harbor_reported_cost_usd=usage.harbor_reported_cost_usd,
                 provider_reported_cost_usd=None,
                 cleanup_complete=True,
@@ -626,7 +629,7 @@ async def test_openrouter_worker_launches_persisted_typed_route_without_catalog_
     trial_id = UUID(trial["id"])
     attribution = await session.get(CostAttribution, trial_id)
     assert attribution is not None
-    assert attribution.cost_usd == pytest.approx(0.00014)
+    assert attribution.cost_usd == float(Decimal("0.000140000000000000123"))
 
     replayed = await service._reconcile_model_usage(
         session,

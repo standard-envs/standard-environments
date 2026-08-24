@@ -219,7 +219,9 @@ def _incompatible_active_fields(
         fields.append("agents/models/task fanout")
     if active.environment != environment:
         fields.append("environment")
-    if active.estimated_usd != estimated_usd:
+    if active.estimated_usd != estimated_usd and (
+        active.model_route is None or model_route is None
+    ):
         fields.append("estimated_usd")
     if active.max_attempts != max_attempts:
         fields.append("max_attempts")
@@ -236,24 +238,21 @@ def _incompatible_active_fields(
     if (active_route is None) != (model_route is None):
         fields.append("model_route")
     elif active_route is not None and model_route is not None:
+        # A duplicate request is the caller's stable intent, not a request to
+        # replace an already-active job with a newly observed catalog snapshot.
+        # Price, freshness, endpoint, and derived estimate are immutable facts of
+        # the active route, but they are not fields the caller chose.
         active_identity = (
             active_route.gateway_kind,
             active_route.provider,
             active_route.credential_id,
             active_route.credential_source,
-            active_route.endpoint,
-            active_route.catalog_observed_at,
-            active_route.fresh_until,
-            active_route.total_estimated_usd,
             tuple(
                 (
                     target.ordinal,
                     target.harness_name,
                     target.provider_model_id,
                     target.harbor_model_name,
-                    target.input_usd_per_token,
-                    target.output_usd_per_token,
-                    target.request_usd,
                 )
                 for target in active_route.targets
             ),
@@ -263,19 +262,12 @@ def _incompatible_active_fields(
             model_route.provider,
             model_route.credential_id,
             model_route.credential_source,
-            model_route.endpoint,
-            model_route.catalog_observed_at,
-            model_route.fresh_until,
-            model_route.total_estimated_usd,
             tuple(
                 (
                     target.ordinal,
                     target.harness,
                     target.provider_model_id,
                     target.harbor_model_name,
-                    target.price.input_usd_per_token,
-                    target.price.output_usd_per_token,
-                    target.price.request_usd,
                 )
                 for target in model_route.targets
             ),
@@ -553,6 +545,7 @@ async def submit_task_job(
                 token_bound=estimated_tokens_per_trial,
             )
             ceiling = await meter.ceiling_for(submitted_by)
+            spent_usd = await meter.total_spend(user_id=submitted_by)
             prepared_route = await model_gateway.prepare_run(
                 selection,
                 ModelCredentialRef(
@@ -565,6 +558,7 @@ async def submit_task_job(
                     source=credential_source_for(route_credential.kind),
                 ),
                 ceiling,
+                spent_usd=spent_usd,
             )
         except ValueError as exc:
             raise JobSubmissionRefused(str(exc)) from exc
@@ -710,7 +704,7 @@ async def submit_task_job(
         "queued job %s for task %s agents=%s credentials=%s",
         job.job_id,
         task.task_id,
-        agents,
+        effective_agents,
         sorted(role.value for role in bindings),
     )
     return job
