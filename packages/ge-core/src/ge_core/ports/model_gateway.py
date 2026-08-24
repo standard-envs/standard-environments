@@ -15,6 +15,7 @@ from ge_core.models.credential import (
     CredentialProvider,
 )
 from ge_core.models.market import CredentialSource
+from ge_core.ports.meter import SpendCeiling
 
 
 class FreshnessRequirement(StrEnum):
@@ -144,6 +145,175 @@ class ModelCatalog:
     reason: CatalogUnavailableReason | None = None
 
 
+class GatewayKind(StrEnum):
+    DIRECT_OPENROUTER = "direct_openrouter"
+
+
+@dataclass(frozen=True)
+class ModelTarget:
+    harness: str
+    provider_model_id: str
+
+    def __post_init__(self) -> None:
+        if not self.harness.isascii() or not 1 <= len(self.harness) <= 200:
+            raise ValueError("harness must be nonempty bounded ASCII")
+        if (
+            not self.provider_model_id.isascii()
+            or not 1 <= len(self.provider_model_id) <= 200
+            or self.provider_model_id.startswith("openrouter/")
+        ):
+            raise ValueError("provider model id must be exact bounded unprefixed ASCII")
+
+
+@dataclass(frozen=True)
+class ModelSelection:
+    targets: tuple[ModelTarget, ...]
+    attempts: int
+    token_bound: int
+
+    def __post_init__(self) -> None:
+        deduplicated = tuple(dict.fromkeys(self.targets))
+        object.__setattr__(self, "targets", deduplicated)
+        if not 1 <= len(deduplicated) <= 32:
+            raise ValueError("selection must contain between 1 and 32 unique targets")
+        if not 1 <= self.attempts <= 8:
+            raise ValueError("selection attempts must be between 1 and 8")
+        if len(deduplicated) * self.attempts > 256:
+            raise ValueError("selection may produce at most 256 trials")
+        if self.token_bound < 0:
+            raise ValueError("selection token bound must be nonnegative")
+
+
+@dataclass(frozen=True)
+class ProviderRuntimeRoute:
+    api_key_env: str
+    base_url_env: str
+    base_url: str
+
+    def __post_init__(self) -> None:
+        for name in (self.api_key_env, self.base_url_env):
+            if not name.isascii() or not name or len(name) > 100 or not name.isupper():
+                raise ValueError("runtime route names must be bounded uppercase ASCII")
+        if not self.base_url:
+            raise ValueError("runtime route base URL must be nonempty")
+
+
+@dataclass(frozen=True)
+class ModelRouteTarget:
+    ordinal: int
+    harness: str
+    provider_model_id: str
+    harbor_model_name: str
+    price: ModelPrice
+
+
+@dataclass(frozen=True)
+class ModelRoute:
+    route_id: UUID
+    gateway_kind: GatewayKind
+    provider: CredentialProvider
+    credential_id: UUID
+    credential_source: CredentialSource
+    endpoint: str
+    catalog_observed_at: datetime
+    fresh_until: datetime
+    targets: tuple[ModelRouteTarget, ...]
+    total_estimated_usd: Decimal
+    runtime: ProviderRuntimeRoute
+
+    def __post_init__(self) -> None:
+        if self.catalog_observed_at.tzinfo is None or self.fresh_until.tzinfo is None:
+            raise ValueError("route freshness timestamps must be timezone-aware")
+        if (
+            not self.total_estimated_usd.is_finite()
+            or self.total_estimated_usd < 0
+            or self.total_estimated_usd >= Decimal("1000000000000")
+        ):
+            raise ValueError(
+                "route estimate must be finite, nonnegative, and fit Numeric(30,18)"
+            )
+        if not 1 <= len(self.targets) <= 32:
+            raise ValueError("route must contain between 1 and 32 targets")
+        if tuple(target.ordinal for target in self.targets) != tuple(
+            range(len(self.targets))
+        ):
+            raise ValueError("route target ordinals must be contiguous and ordered")
+        if (
+            self.gateway_kind is not GatewayKind.DIRECT_OPENROUTER
+            or self.provider is not CredentialProvider.OPENROUTER
+            or self.credential_source is not CredentialSource.BYO_API_KEY
+            or self.runtime.api_key_env != "OPENROUTER_API_KEY"
+            or self.runtime.base_url_env != "OPENROUTER_BASE_URL"
+            or self.runtime.base_url != self.endpoint
+        ):
+            raise ValueError("direct OpenRouter route provenance/runtime is incoherent")
+        if any(
+            target.harbor_model_name != f"openrouter/{target.provider_model_id}"
+            or target.price.observed_at != self.catalog_observed_at
+            for target in self.targets
+        ):
+            raise ValueError("route target provider identity or snapshot is incoherent")
+
+
+class UsageDisposition(StrEnum):
+    COMPLETED = "completed"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+    ABANDONED_BEFORE_ENQUEUE = "abandoned_before_enqueue"
+
+
+@dataclass(frozen=True)
+class ObservedModelUsage:
+    route_id: UUID
+    usage_id: str
+    disposition: UsageDisposition
+    target_ordinal: int | None
+    trial_id: UUID | None
+    n_input_tokens: int
+    n_cache_tokens: int
+    n_output_tokens: int
+    harbor_reported_cost_usd: Decimal | None = None
+
+    def __post_init__(self) -> None:
+        if not 1 <= len(self.usage_id) <= 300:
+            raise ValueError("usage identity must be nonempty and bounded")
+        counts = (self.n_input_tokens, self.n_cache_tokens, self.n_output_tokens)
+        if (
+            any(value < 0 for value in counts)
+            or self.n_cache_tokens > self.n_input_tokens
+        ):
+            raise ValueError("usage token counts must be coherent and nonnegative")
+        if self.disposition is UsageDisposition.ABANDONED_BEFORE_ENQUEUE:
+            if (
+                any(counts)
+                or self.target_ordinal is not None
+                or self.trial_id is not None
+            ):
+                raise ValueError("abandoned preparation must carry zero usage")
+        elif self.target_ordinal is None or self.trial_id is None:
+            raise ValueError("terminal usage must identify its target and trial")
+        reported = self.harbor_reported_cost_usd
+        if reported is not None and (not reported.is_finite() or reported < 0):
+            raise ValueError("reported cost must be finite and nonnegative")
+
+
+class ReplayDisposition(StrEnum):
+    NEW = "new"
+    ALREADY_RECONCILED = "already_reconciled"
+    CONFLICTING_REPLAY = "conflicting_replay"
+
+
+@dataclass(frozen=True)
+class ReconciliationResult:
+    route_id: UUID
+    usage_id: str
+    snapshot_rated_cost_usd: Decimal
+    harbor_reported_cost_usd: Decimal | None
+    provider_reported_cost_usd: Decimal | None
+    cleanup_complete: bool
+    replay: ReplayDisposition
+
+
 @runtime_checkable
 class ModelGateway(Protocol):
     async def list_models(
@@ -151,3 +321,16 @@ class ModelGateway(Protocol):
         credential: ModelCredentialRef,
         freshness: FreshnessRequirement,
     ) -> ModelCatalog: ...
+
+    async def prepare_run(
+        self,
+        selection: ModelSelection,
+        credential: ModelCredentialRef,
+        ceiling: SpendCeiling,
+    ) -> ModelRoute: ...
+
+    async def finish_run(
+        self,
+        route: ModelRoute,
+        usage: ObservedModelUsage,
+    ) -> ReconciliationResult: ...

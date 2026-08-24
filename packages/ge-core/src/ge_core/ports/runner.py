@@ -29,6 +29,7 @@ from pydantic import BaseModel, Field
 
 from ge_core.models.credential import CredentialMaterial
 from ge_core.models.market import CredentialSource
+from ge_core.ports.model_gateway import ModelRoute
 
 
 class RunStatus(StrEnum):
@@ -100,6 +101,10 @@ class JobSpec(BaseModel):
     #: delivered through Harbor's verifier-only channel, and an agent token is
     #: never available to the verifier container.
     judge_credential: CredentialMaterial | None = None
+    #: Immutable normalized model authority loaded from the admitted route rows.
+    #: Provider secrets remain in ``credential``; this carries only exact typed
+    #: endpoint/model/price materialization instructions.
+    model_route: ModelRoute | None = None
 
     @property
     def credential_source(self) -> CredentialSource:

@@ -1743,3 +1743,109 @@ def test_openrouter_enum_migration_round_trip_and_lossy_downgrade_guard(
                 sa.text("DELETE FROM users WHERE user_id=:user"), {"user": user_id}
             )
         engine.dispose()
+
+
+def test_model_route_schema_precision_secrecy_and_immutability(
+    migrated_database: str,
+) -> None:
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    user_id = f"model-route-migration-{uuid4()}"
+    credential_id, job_id, route_id = uuid4(), uuid4(), uuid4()
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("INSERT INTO users (user_id, role) VALUES (:u, 'contributor')"),
+                {"u": user_id},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO user_credentials "
+                    "(credential_id,user_id,provider,kind,label,secret_ref,"
+                    "fingerprint,hint) "
+                    "VALUES (:c,:u,'openrouter','api_key','route','opaque','fp','hint')"
+                ),
+                {"c": credential_id, "u": user_id},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO job_submissions "
+                    "(job_id,submitted_by,status,harbor_job_config) "
+                    "VALUES (:j,:u,'pending','{}'::jsonb)"
+                ),
+                {"j": job_id, "u": user_id},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO job_credentials (job_id,role,credential_id) "
+                    "VALUES (:j,'agent',:c)"
+                ),
+                {"j": job_id, "c": credential_id},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO job_model_routes "
+                    "(route_id,job_id,gateway_kind,provider,credential_id,"
+                    "credential_source,endpoint,api_key_env,base_url_env,"
+                    "catalog_observed_at,fresh_until,total_estimated_usd) VALUES "
+                    "(:r,:j,'direct_openrouter','openrouter',:c,'byo_api_key',"
+                    "'https://openrouter.example/api/v1','OPENROUTER_API_KEY',"
+                    "'OPENROUTER_BASE_URL',now(),now()+interval '5 minutes',0.3)"
+                ),
+                {"r": route_id, "j": job_id, "c": credential_id},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO job_model_targets "
+                    "(route_id,ordinal,harness_name,provider_model_id,harbor_model_name,"
+                    "input_usd_per_token,output_usd_per_token,price_observed_at) "
+                    "SELECT :r,0,'aider','openai/gpt-4.1',"
+                    "'openrouter/openai/gpt-4.1',0.000001,0.000002,catalog_observed_at "
+                    "FROM job_model_routes WHERE route_id=:r"
+                ),
+                {"r": route_id},
+            )
+            assert connection.execute(
+                sa.text(
+                    "SELECT numeric_precision,numeric_scale "
+                    "FROM information_schema.columns "
+                    "WHERE table_name='job_model_targets' "
+                    "AND column_name='input_usd_per_token'"
+                )
+            ).one() == (30, 18)
+            columns = set(
+                connection.scalars(
+                    sa.text(
+                        "SELECT column_name FROM information_schema.columns "
+                        "WHERE table_name IN ('job_model_routes','job_model_targets')"
+                    )
+                )
+            )
+            assert not {"secret", "secret_ref", "env", "payload"} & columns
+
+        with (
+            pytest.raises(sa.exc.DBAPIError, match="immutable"),
+            engine.begin() as connection,
+        ):
+            connection.execute(
+                sa.text(
+                    "UPDATE job_model_targets SET harness_name='goose' "
+                    "WHERE route_id=:r"
+                ),
+                {"r": route_id},
+            )
+        with pytest.raises(sa.exc.DBAPIError, match="admitted model routes exist"):
+            command.downgrade(_alembic_config(migrated_database), "118a1b2c3d4e")
+    finally:
+        command.upgrade(_alembic_config(migrated_database), "head")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("DELETE FROM job_submissions WHERE job_id=:j"), {"j": job_id}
+            )
+            connection.execute(
+                sa.text("DELETE FROM user_credentials WHERE credential_id=:c"),
+                {"c": credential_id},
+            )
+            connection.execute(
+                sa.text("DELETE FROM users WHERE user_id=:u"), {"u": user_id}
+            )
+        engine.dispose()

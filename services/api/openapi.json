@@ -3642,13 +3642,13 @@
         "type": "object"
       },
       "JobSubmitRequest": {
+        "additionalProperties": false,
         "description": "Ask for one Harbor run against one stored task version (SPEC 8.7).\n\n`agents` is Harbor's fan-out dimension and it stays a list here for exactly\nthat reason: a caller asking for two agents is asking Harbor for two trials,\nwhich is Harbor's concern, not a loop of ours (D11). Same for `models` and\n`n_attempts` -- they are passed through into the `JobConfig` untouched.\n\nThe server always computes a conservative fan-out estimate. A caller may\nsupply a larger `estimated_usd` when it knows this task will cost more, but\nzero can never lower the server estimate and bypass the spend ceiling.",
         "properties": {
           "agents": {
             "items": {
               "type": "string"
             },
-            "minItems": 1,
             "title": "Agents",
             "type": "array"
           },
@@ -3711,6 +3711,21 @@
             "title": "N Attempts",
             "type": "integer"
           },
+          "targets": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ModelTargetRequest"
+                },
+                "maxItems": 32,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Targets"
+          },
           "task_id": {
             "format": "uuid",
             "title": "Task Id",
@@ -3718,8 +3733,7 @@
           }
         },
         "required": [
-          "task_id",
-          "agents"
+          "task_id"
         ],
         "title": "JobSubmitRequest",
         "type": "object"
@@ -4003,6 +4017,29 @@
           "members"
         ],
         "title": "ModelSetRead",
+        "type": "object"
+      },
+      "ModelTargetRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "harness": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Harness",
+            "type": "string"
+          },
+          "provider_model_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Provider Model Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "harness",
+          "provider_model_id"
+        ],
+        "title": "ModelTargetRequest",
         "type": "object"
       },
       "NewAuthoringDraftCreate": {

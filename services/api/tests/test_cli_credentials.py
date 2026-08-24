@@ -56,6 +56,26 @@ def test_both_queueing_verbs_can_name_a_credential(command: str) -> None:
     assert args.credential_id == "cred-id"
 
 
+def test_job_submit_accepts_exact_ordered_openrouter_targets() -> None:
+    args = build_parser().parse_args(
+        [
+            "job-submit",
+            "task-id",
+            "--target",
+            "aider=openai/gpt-4.1",
+            "--target",
+            "goose=anthropic/claude-sonnet-4",
+        ]
+    )
+
+    assert args.targets == [
+        "aider=openai/gpt-4.1",
+        "goose=anthropic/claude-sonnet-4",
+    ]
+    assert args.agents is None
+    assert args.models is None
+
+
 @pytest.mark.parametrize("command", ["gate", "job-submit"])
 def test_naming_no_credential_is_still_allowed(command: str) -> None:
     """Omitting it must stay the platform-metered path, not an error."""

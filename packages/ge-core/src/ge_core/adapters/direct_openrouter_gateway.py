@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import json
+import math
 import socket
 from collections import OrderedDict
 from collections.abc import Callable, Mapping
@@ -14,6 +15,7 @@ from decimal import Decimal
 from email.utils import parsedate_to_datetime
 from typing import Annotated, Any, Protocol
 from urllib.parse import urlsplit, urlunsplit
+from uuid import uuid4
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -23,15 +25,25 @@ from ge_core.models.credential import (
     CredentialKind,
     CredentialProvider,
 )
+from ge_core.ports.meter import SpendCeiling, SpendRefused
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
     CatalogModel,
     CatalogUnavailableReason,
     FreshnessRequirement,
+    GatewayKind,
     ModelCatalog,
     ModelCredentialRef,
     ModelGateway,
     ModelPrice,
+    ModelRoute,
+    ModelRouteTarget,
+    ModelSelection,
+    ObservedModelUsage,
+    ProviderRuntimeRoute,
+    ReconciliationResult,
+    ReplayDisposition,
+    UsageDisposition,
 )
 from ge_core.ports.secrets import SecretNotFound, SecretStore
 
@@ -281,6 +293,42 @@ def _normalize(
     )
 
 
+def _harbor_compatible(harness: str, harbor_model_name: str) -> bool:
+    """Resolve one exact route through Harbor's pinned declaration."""
+    try:
+        from harbor.agents.factory import AgentFactory
+        from harbor.agents.model_connection import resolve_model_connection
+
+        agent_name = next(
+            name for name in AgentFactory._AGENT_MAP if name.value == harness
+        )
+        declaration = getattr(
+            AgentFactory.get_agent_class(agent_name), "MODEL_CONNECTION", None
+        )
+        if declaration is None:
+            return False
+
+        def resolve_env(*names: str) -> tuple[str, str] | None:
+            if "OPENROUTER_API_KEY" in names:
+                return "OPENROUTER_API_KEY", "shape-only-not-a-real-secret"
+            if "OPENROUTER_BASE_URL" in names:
+                return "OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"
+            return None
+
+        resolved = resolve_model_connection(harbor_model_name, declaration, resolve_env)
+    except Exception:
+        return False
+    return resolved.provider == "openrouter" and resolved.api_key is not None
+
+
+def _ceiling_float(value: Decimal) -> float:
+    """Convert once at the existing meter boundary, never rounding downward."""
+    result = float(value)
+    if Decimal.from_float(result) < value:
+        result = math.nextafter(result, math.inf)
+    return result
+
+
 class DirectOpenRouterGateway(ModelGateway):
     def __init__(
         self,
@@ -347,6 +395,136 @@ class DirectOpenRouterGateway(ModelGateway):
             return self._fallback(key, credential, freshness, exc.reason)
         self._cache_put(key, catalog)
         return catalog
+
+    async def prepare_run(
+        self,
+        selection: ModelSelection,
+        credential: ModelCredentialRef,
+        ceiling: SpendCeiling,
+    ) -> ModelRoute:
+        if (
+            credential.provider is not CredentialProvider.OPENROUTER
+            or credential.kind is not CredentialKind.API_KEY
+            or credential.source.value != "byo_api_key"
+            or credential.health not in RUNNABLE_HEALTH
+        ):
+            raise ValueError("a runnable OpenRouter API-key credential is required")
+        for selected in selection.targets:
+            harbor_model_name = f"openrouter/{selected.provider_model_id}"
+            if not _harbor_compatible(selected.harness, harbor_model_name):
+                raise ValueError(
+                    "Harbor cannot route OpenRouter target "
+                    f"{selected.harness}/{selected.provider_model_id}"
+                )
+        endpoint = self._endpoint()
+        key = (endpoint, credential.credential_id)
+        cached = self._cache.get(key)
+        now = self._clock()
+        catalog = (
+            cached[0]
+            if cached is not None
+            and cached[0].fresh_until is not None
+            and now < cached[0].fresh_until
+            else await self.list_models(
+                credential, FreshnessRequirement.ADMISSION_FRESH
+            )
+        )
+        now = self._clock()
+        if (
+            catalog.freshness is not CatalogFreshness.FRESH
+            or catalog.observed_at is None
+            or catalog.fresh_until is None
+            or now >= catalog.fresh_until
+        ):
+            raise ValueError("a fresh OpenRouter catalog snapshot is required")
+        by_id = {model.provider_model_id: model for model in catalog.models}
+        route_targets: list[ModelRouteTarget] = []
+        for ordinal, selected in enumerate(selection.targets):
+            model = by_id.get(selected.provider_model_id)
+            if model is None or not model.available:
+                raise ValueError(
+                    f"OpenRouter model is unavailable: {selected.provider_model_id}"
+                )
+            route_targets.append(
+                ModelRouteTarget(
+                    ordinal=ordinal,
+                    harness=selected.harness,
+                    provider_model_id=model.provider_model_id,
+                    harbor_model_name=model.harbor_model_name,
+                    price=model.price,
+                )
+            )
+        estimate = Decimal(selection.attempts) * sum(
+            (
+                Decimal(selection.token_bound)
+                * (target.price.input_usd_per_token + target.price.output_usd_per_token)
+                + (target.price.request_usd or Decimal(0))
+                for target in route_targets
+            ),
+            start=Decimal(0),
+        )
+        if estimate >= Decimal("1000000000000"):
+            raise ValueError(
+                "OpenRouter matrix estimate exceeds the durable route bound"
+            )
+        decision = ceiling.check(estimated_usd=_ceiling_float(estimate))
+        if not decision.allowed:
+            raise SpendRefused(decision)
+        return ModelRoute(
+            route_id=uuid4(),
+            gateway_kind=GatewayKind.DIRECT_OPENROUTER,
+            provider=CredentialProvider.OPENROUTER,
+            credential_id=credential.credential_id,
+            credential_source=credential.source,
+            endpoint=catalog.endpoint,
+            catalog_observed_at=catalog.observed_at,
+            fresh_until=catalog.fresh_until,
+            targets=tuple(route_targets),
+            total_estimated_usd=estimate,
+            runtime=ProviderRuntimeRoute(
+                api_key_env="OPENROUTER_API_KEY",
+                base_url_env="OPENROUTER_BASE_URL",
+                base_url=catalog.endpoint,
+            ),
+        )
+
+    async def finish_run(
+        self, route: ModelRoute, usage: ObservedModelUsage
+    ) -> ReconciliationResult:
+        if usage.route_id != route.route_id:
+            raise ValueError("usage route identity does not match admitted route")
+        if usage.disposition is UsageDisposition.ABANDONED_BEFORE_ENQUEUE:
+            rated = Decimal(0)
+        else:
+            assert usage.target_ordinal is not None
+            try:
+                target = route.targets[usage.target_ordinal]
+            except IndexError as exc:
+                raise ValueError("usage target is outside admitted route") from exc
+            if target.ordinal != usage.target_ordinal:
+                raise ValueError("usage target ordinal is not admitted")
+            price = target.price
+            uncached = usage.n_input_tokens - usage.n_cache_tokens
+            cache_rate = (
+                price.input_cache_read_usd_per_token
+                if price.input_cache_read_usd_per_token is not None
+                else price.input_usd_per_token
+            )
+            rated = (
+                Decimal(uncached) * price.input_usd_per_token
+                + Decimal(usage.n_cache_tokens) * cache_rate
+                + Decimal(usage.n_output_tokens) * price.output_usd_per_token
+                + (price.request_usd or Decimal(0))
+            )
+        return ReconciliationResult(
+            route_id=route.route_id,
+            usage_id=usage.usage_id,
+            snapshot_rated_cost_usd=rated,
+            harbor_reported_cost_usd=usage.harbor_reported_cost_usd,
+            provider_reported_cost_usd=None,
+            cleanup_complete=True,
+            replay=ReplayDisposition.NEW,
+        )
 
     async def _one_flight(
         self, key: tuple[str, object], credential: ModelCredentialRef

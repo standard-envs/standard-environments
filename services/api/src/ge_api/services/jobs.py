@@ -41,8 +41,20 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import JobCredential, JobSubmission, Task, UserCredential
-from ge_api.services.credentials import select_credentials_for_job
+from ge_api.db.tables import (
+    JobCredential,
+    JobModelRoute,
+    JobModelTarget,
+    JobSubmission,
+    Task,
+    UserCredential,
+)
+from ge_api.services.credentials import (
+    credential_health,
+    list_credentials,
+    read_credential,
+    select_credentials_for_job,
+)
 from ge_api.services.gate import (
     bundle_path,
     digest_from_bundle_path,
@@ -50,8 +62,22 @@ from ge_api.services.gate import (
 )
 from ge_api.services.job_env import JobEnvRefused, build_job_env
 from ge_api.settings import CredentialModelCatalog
-from ge_core.models.credential import CredentialRole
+from ge_core.models.credential import (
+    RUNNABLE_HEALTH,
+    CredentialProvider,
+    CredentialRole,
+    credential_source_for,
+)
 from ge_core.ports.meter import CostMeter, enforce_ceiling
+from ge_core.ports.model_gateway import (
+    ModelCredentialRef,
+    ModelGateway,
+    ModelRoute,
+    ModelSelection,
+    ModelTarget,
+    ObservedModelUsage,
+    UsageDisposition,
+)
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
 
@@ -82,6 +108,26 @@ class JobSubmissionRefused(RuntimeError):
 
 class ActiveJobInvariantError(RuntimeError):
     """A principal/task scope contains more than one nonterminal platform run."""
+
+
+async def _abandon_prepared_route(
+    gateway: ModelGateway | None, route: ModelRoute | None
+) -> None:
+    if gateway is None or route is None:
+        return
+    await gateway.finish_run(
+        route,
+        ObservedModelUsage(
+            route_id=route.route_id,
+            usage_id=f"abandoned:{route.route_id}",
+            disposition=UsageDisposition.ABANDONED_BEFORE_ENQUEUE,
+            target_ordinal=None,
+            trial_id=None,
+            n_input_tokens=0,
+            n_cache_tokens=0,
+            n_output_tokens=0,
+        ),
+    )
 
 
 def _validate_models_for_selected_credential(
@@ -166,6 +212,7 @@ def _incompatible_active_fields(
     litellm_key: str | None,
     bindings: dict[CredentialRole, UUID],
     env_rows: list[Any],
+    model_route: ModelRoute | None,
 ) -> list[str]:
     fields: list[str] = []
     if active.harbor_job_config != config:
@@ -185,6 +232,56 @@ def _incompatible_active_fields(
     requested_env = {row.name: row.value for row in env_rows}
     if active_env != requested_env:
         fields.append("env")
+    active_route = active.model_route
+    if (active_route is None) != (model_route is None):
+        fields.append("model_route")
+    elif active_route is not None and model_route is not None:
+        active_identity = (
+            active_route.gateway_kind,
+            active_route.provider,
+            active_route.credential_id,
+            active_route.credential_source,
+            active_route.endpoint,
+            active_route.catalog_observed_at,
+            active_route.fresh_until,
+            active_route.total_estimated_usd,
+            tuple(
+                (
+                    target.ordinal,
+                    target.harness_name,
+                    target.provider_model_id,
+                    target.harbor_model_name,
+                    target.input_usd_per_token,
+                    target.output_usd_per_token,
+                    target.request_usd,
+                )
+                for target in active_route.targets
+            ),
+        )
+        requested_identity = (
+            model_route.gateway_kind,
+            model_route.provider,
+            model_route.credential_id,
+            model_route.credential_source,
+            model_route.endpoint,
+            model_route.catalog_observed_at,
+            model_route.fresh_until,
+            model_route.total_estimated_usd,
+            tuple(
+                (
+                    target.ordinal,
+                    target.harness,
+                    target.provider_model_id,
+                    target.harbor_model_name,
+                    target.price.input_usd_per_token,
+                    target.price.output_usd_per_token,
+                    target.price.request_usd,
+                )
+                for target in model_route.targets
+            ),
+        )
+        if active_identity != requested_identity:
+            fields.append("model_route")
     return fields
 
 
@@ -237,6 +334,7 @@ def task_job_config(
     *,
     agents: list[str],
     models: list[str] | None = None,
+    targets: Sequence[ModelTarget] | None = None,
     n_attempts: int = 1,
 ) -> dict[str, Any]:
     """The Harbor `JobConfig` for one task, as a plain dict.
@@ -266,9 +364,23 @@ def task_job_config(
     complete at enqueue time and the worker rebuilds the bytes at claim time.
     """
     entries: list[dict[str, Any]] = (
-        [{"name": agent, "model_name": model} for agent in agents for model in models]
-        if models
-        else [{"name": agent} for agent in agents]
+        [
+            {
+                "name": target.harness,
+                "model_name": f"openrouter/{target.provider_model_id}",
+            }
+            for target in targets
+        ]
+        if targets
+        else (
+            [
+                {"name": agent, "model_name": model}
+                for agent in agents
+                for model in models
+            ]
+            if models
+            else [{"name": agent} for agent in agents]
+        )
     )
     return {
         "n_attempts": n_attempts,
@@ -286,6 +398,8 @@ async def submit_task_job(
     model_catalogs: Sequence[CredentialModelCatalog],
     agents: list[str],
     models: list[str] | None = None,
+    targets: Sequence[ModelTarget] | None = None,
+    model_gateway: ModelGateway | None = None,
     n_attempts: int = 1,
     submitted_by: str | None = None,
     estimated_usd: float | None = None,
@@ -323,15 +437,33 @@ async def submit_task_job(
     picks the unambiguous one and returns None when there is no unambiguous
     answer, which leaves the pre-vault behaviour exactly intact.
     """
-    if not agents:
+    normalized_targets = tuple(targets or ())
+    if normalized_targets and (agents or models):
+        raise JobSubmissionRefused(
+            "exact targets cannot be combined with agents or models"
+        )
+    if normalized_targets and estimated_usd is not None:
+        raise JobSubmissionRefused(
+            "exact targets use the server price snapshot estimate"
+        )
+    effective_agents = (
+        list(dict.fromkeys(target.harness for target in normalized_targets))
+        if normalized_targets
+        else agents
+    )
+    if not effective_agents:
         raise JobSubmissionRefused("a job needs at least one agent to run")
+    if normalized_targets and (model_gateway is None or submitted_by is None):
+        raise JobSubmissionRefused(
+            "exact model targets require a submitter and model gateway"
+        )
     if not task.archive_digest:
         raise JobSubmissionRefused(
             f"task {task.task_id} has no archive_digest; there is no bundle to run"
         )
 
     server_estimate = estimate_task_job_usd(
-        agents=agents,
+        agents=effective_agents,
         models=models,
         n_attempts=n_attempts,
         tokens_per_trial=estimated_tokens_per_trial,
@@ -358,21 +490,110 @@ async def submit_task_job(
         raise JobSubmissionRefused(str(exc)) from exc
 
     if submitted_by is not None:
-        selected = await select_credentials_for_job(
-            session,
-            user_id=submitted_by,
-            agents=agents,
-            agent_credential_id=credential_id,
-            judge_credential_id=judge_credential_id,
-        )
+        if normalized_targets:
+            if credential_id is not None:
+                credential = await read_credential(
+                    session, credential_id=credential_id, user_id=submitted_by
+                )
+                candidates = [credential]
+            else:
+                candidates = [
+                    credential
+                    for credential in await list_credentials(
+                        session, user_id=submitted_by
+                    )
+                    if credential.provider is CredentialProvider.OPENROUTER
+                ]
+            runnable = [
+                credential
+                for credential in candidates
+                if credential.provider is CredentialProvider.OPENROUTER
+                and credential_health(credential) in RUNNABLE_HEALTH
+            ]
+            if len(runnable) != 1:
+                raise JobSubmissionRefused(
+                    "exact OpenRouter targets require one exact runnable "
+                    "OpenRouter credential"
+                )
+            selected[CredentialRole.AGENT] = runnable[0]
+            if judge_credential_id is not None:
+                judge = await read_credential(
+                    session,
+                    credential_id=judge_credential_id,
+                    user_id=submitted_by,
+                )
+                if credential_health(judge) not in RUNNABLE_HEALTH:
+                    raise JobSubmissionRefused("judge credential is not runnable")
+                selected[CredentialRole.JUDGE] = judge
+        else:
+            selected = await select_credentials_for_job(
+                session,
+                user_id=submitted_by,
+                agents=effective_agents,
+                agent_credential_id=credential_id,
+                judge_credential_id=judge_credential_id,
+            )
         bindings = {role: c.credential_id for role, c in selected.items()}
     _validate_models_for_selected_credential(
         models=models, selected=selected, catalogs=model_catalogs
     )
 
+    prepared_route: ModelRoute | None = None
+    if normalized_targets:
+        route_credential = selected.get(CredentialRole.AGENT)
+        if route_credential is None:
+            raise JobSubmissionRefused(
+                "exact model targets require one exact runnable agent credential"
+            )
+        assert submitted_by is not None and model_gateway is not None
+        try:
+            selection = ModelSelection(
+                targets=normalized_targets,
+                attempts=n_attempts,
+                token_bound=estimated_tokens_per_trial,
+            )
+            ceiling = await meter.ceiling_for(submitted_by)
+            prepared_route = await model_gateway.prepare_run(
+                selection,
+                ModelCredentialRef(
+                    credential_id=route_credential.credential_id,
+                    owner_id=route_credential.user_id,
+                    provider=route_credential.provider,
+                    kind=route_credential.kind,
+                    secret_ref=route_credential.secret_ref,
+                    health=credential_health(route_credential),
+                    source=credential_source_for(route_credential.kind),
+                ),
+                ceiling,
+            )
+        except ValueError as exc:
+            raise JobSubmissionRefused(str(exc)) from exc
+        await session.refresh(route_credential)
+        if (
+            credential_health(route_credential) not in RUNNABLE_HEALTH
+            or route_credential.provider is not prepared_route.provider
+        ):
+            await _abandon_prepared_route(model_gateway, prepared_route)
+            raise JobSubmissionRefused(
+                "OpenRouter credential became unusable during route preparation"
+            )
+        normalized_targets = tuple(
+            ModelTarget(target.harness, target.provider_model_id)
+            for target in prepared_route.targets
+        )
+        estimated_usd = float(prepared_route.total_estimated_usd)
+
     config = task_job_config(
-        bundle_root, task, agents=agents, models=models, n_attempts=n_attempts
+        bundle_root,
+        task,
+        agents=agents,
+        models=models,
+        targets=normalized_targets,
+        n_attempts=n_attempts,
     )
+    if prepared_route is not None and datetime.now(UTC) >= prepared_route.fresh_until:
+        await _abandon_prepared_route(model_gateway, prepared_route)
+        raise JobSubmissionRefused("OpenRouter price snapshot expired before enqueue")
     await _lock_submission_scope(
         session, submitted_by=submitted_by, task_id=task.task_id
     )
@@ -397,14 +618,63 @@ async def submit_task_job(
             litellm_key=litellm_key,
             bindings=bindings,
             env_rows=env_rows,
+            model_route=prepared_route,
         )
+        if prepared_route is not None:
+            # Release the transaction-scoped advisory lock before adapter cleanup;
+            # a future gateway may do external cleanup behind ``finish_run``.
+            await session.commit()
+            await _abandon_prepared_route(model_gateway, prepared_route)
         if incompatible:
             raise JobSubmissionRefused(
                 "active job has incompatible intent: " + ", ".join(incompatible)
             )
         return active
 
-    await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=estimated_usd)
+    if prepared_route is None:
+        await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=estimated_usd)
+
+    route_row = None
+    if prepared_route is not None:
+        route_row = JobModelRoute(
+            route_id=prepared_route.route_id,
+            gateway_kind=prepared_route.gateway_kind,
+            provider=prepared_route.provider,
+            credential_id=prepared_route.credential_id,
+            credential_source=prepared_route.credential_source,
+            endpoint=prepared_route.endpoint,
+            api_key_env=prepared_route.runtime.api_key_env,
+            base_url_env=prepared_route.runtime.base_url_env,
+            catalog_observed_at=prepared_route.catalog_observed_at,
+            fresh_until=prepared_route.fresh_until,
+            total_estimated_usd=prepared_route.total_estimated_usd,
+            targets=[
+                JobModelTarget(
+                    ordinal=target.ordinal,
+                    harness_name=target.harness,
+                    provider_model_id=target.provider_model_id,
+                    harbor_model_name=target.harbor_model_name,
+                    input_usd_per_token=target.price.input_usd_per_token,
+                    output_usd_per_token=target.price.output_usd_per_token,
+                    request_usd=target.price.request_usd,
+                    image_usd=target.price.image_usd,
+                    web_search_usd=target.price.web_search_usd,
+                    internal_reasoning_usd=target.price.internal_reasoning_usd,
+                    input_cache_read_usd_per_token=(
+                        target.price.input_cache_read_usd_per_token
+                    ),
+                    input_cache_write_usd_per_token=(
+                        target.price.input_cache_write_usd_per_token
+                    ),
+                    price_observed_at=target.price.observed_at,
+                    currency=target.price.currency,
+                    token_unit=target.price.token_unit,
+                    request_unit=target.price.request_unit,
+                    image_unit=target.price.image_unit,
+                )
+                for target in prepared_route.targets
+            ],
+        )
 
     job = JobSubmission(
         # Built before the insert so one flush persists the job and everything
@@ -414,6 +684,7 @@ async def submit_task_job(
             for role, bound in bindings.items()
         ],
         env=env_rows,
+        model_route=route_row,
         kind=HARBOR_RUN_KIND,
         submitted_by=submitted_by,
         task_id=task.task_id,
@@ -425,7 +696,15 @@ async def submit_task_job(
         max_attempts=max_attempts,
     )
     session.add(job)
-    await session.flush()
+    try:
+        await session.flush()
+    except BaseException:
+        # A failed flush leaves PostgreSQL's transaction aborted and its
+        # advisory lock held. Roll back before gateway cleanup so no external
+        # adapter call runs while a database lock remains held.
+        await session.rollback()
+        await _abandon_prepared_route(model_gateway, prepared_route)
+        raise
 
     logger.info(
         "queued job %s for task %s agents=%s credentials=%s",

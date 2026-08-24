@@ -21,6 +21,8 @@ import sys
 import textwrap
 import threading
 import time
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -33,6 +35,7 @@ import ge_core.adapters.local_runner as local_runner_module
 from ge_core.adapters.local_runner import (
     LocalHarborRunner,
     UnsafeJobEnvironment,
+    UnsafeModelRoute,
     UnsafeRuntimeState,
 )
 from ge_core.credential_channel import RoleCredentialChannel
@@ -47,6 +50,13 @@ from ge_core.models.credential import (
     env_for,
 )
 from ge_core.models.market import CredentialSource
+from ge_core.ports.model_gateway import (
+    GatewayKind,
+    ModelPrice,
+    ModelRoute,
+    ModelRouteTarget,
+    ProviderRuntimeRoute,
+)
 from ge_core.ports.runner import JobRunner, JobSpec, RunHandle, RunStatus, RuntimeState
 
 _PRIVATE_KEY_BODY = "g" * 40
@@ -64,6 +74,69 @@ def _spec(**overrides) -> JobSpec:
         },
     }
     return JobSpec(**(base | overrides))
+
+
+def test_openrouter_route_uses_private_role_channel_and_exact_harbor_config(
+    tmp_path: Path,
+) -> None:
+    observed = datetime.now(UTC)
+    route = ModelRoute(
+        route_id=uuid4(),
+        gateway_kind=GatewayKind.DIRECT_OPENROUTER,
+        provider=CredentialProvider.OPENROUTER,
+        credential_id=uuid4(),
+        credential_source=CredentialSource.BYO_API_KEY,
+        endpoint="https://snapshot.openrouter.example/api/v1",
+        catalog_observed_at=observed,
+        fresh_until=observed + timedelta(minutes=5),
+        targets=(
+            ModelRouteTarget(
+                ordinal=0,
+                harness="aider",
+                provider_model_id="openai/gpt-4.1",
+                harbor_model_name="openrouter/openai/gpt-4.1",
+                price=ModelPrice(
+                    input_usd_per_token=Decimal("0.000001"),
+                    output_usd_per_token=Decimal("0.000002"),
+                    observed_at=observed,
+                ),
+            ),
+        ),
+        total_estimated_usd=Decimal("0.3"),
+        runtime=ProviderRuntimeRoute(
+            api_key_env="OPENROUTER_API_KEY",
+            base_url_env="OPENROUTER_BASE_URL",
+            base_url="https://snapshot.openrouter.example/api/v1",
+        ),
+    )
+    spec = _spec(
+        harbor_job_config={
+            "agents": [{"name": "aider", "model_name": "openrouter/openai/gpt-4.1"}]
+        },
+        credential=env_for(
+            CredentialProvider.OPENROUTER,
+            CredentialKind.API_KEY,
+            "sk-or-v1-runner-route-A9x_Kd3Qw8Ex2mQw8Ex2m",
+        ),
+        model_route=route,
+    )
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+
+    config = runner._render_config(spec)
+    agent, verifier = runner._credential_channels(spec, runner.job_dir(spec.job_id))
+
+    assert config["agents"] == [
+        {"name": "aider", "model_name": "openrouter/openai/gpt-4.1"}
+    ]
+    assert agent.env["OPENROUTER_BASE_URL"] == route.endpoint
+    assert "OPENROUTER_BASE_URL" not in runner._child_env(spec)
+    assert not verifier.env
+    with pytest.raises(UnsafeModelRoute):
+        runner._render_config(
+            spec.model_copy(
+                update={"harbor_job_config": {"agents": [{"name": "aider"}]}}
+            )
+        )
 
 
 async def _await_terminal(runner: LocalHarborRunner, handle, *, timeout: float = 10.0):

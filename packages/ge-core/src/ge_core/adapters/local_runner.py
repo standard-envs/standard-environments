@@ -97,6 +97,10 @@ class UnsafeJobEnvironment(ValueError):
     """An explicit per-job entry outside the reviewed selector surface."""
 
 
+class UnsafeModelRoute(RuntimeError):
+    """Persisted Harbor config disagrees with its immutable model route."""
+
+
 class UnsafeRuntimeState(RuntimeError):
     """The previous Harbor runtime is active or cannot be disproved."""
 
@@ -288,6 +292,15 @@ class LocalHarborRunner:
 
     def _render_config(self, spec: JobSpec) -> dict[str, Any]:
         config = dict(spec.harbor_job_config)
+        if spec.model_route is not None:
+            expected_agents = [
+                {"name": target.harness, "model_name": target.harbor_model_name}
+                for target in spec.model_route.targets
+            ]
+            if config.get("agents") != expected_agents:
+                raise UnsafeModelRoute(
+                    "Harbor config does not match the immutable admitted model route"
+                )
         config["job_name"] = str(spec.job_id)
         config["jobs_dir"] = _JOBS_SUBDIR
         environment = dict(config.get("environment") or {})
@@ -458,6 +471,14 @@ class LocalHarborRunner:
             agent_env = spec.credential.apply(agent_env)
             agent_unset = spec.credential.unset
             agent_env = self._materialise_agent_credential_files(agent_env, job_dir)
+        if spec.model_route is not None:
+            runtime = spec.model_route.runtime
+            if runtime.api_key_env not in agent_env:
+                raise UnsafeModelRoute(
+                    "model route credential materialization does not contain "
+                    "its API key"
+                )
+            agent_env[runtime.base_url_env] = runtime.base_url
         if spec.judge_credential is not None:
             verifier_env = spec.judge_credential.apply(verifier_env)
             verifier_unset = spec.judge_credential.unset
