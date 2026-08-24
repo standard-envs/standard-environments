@@ -515,9 +515,7 @@ async def test_certified_base_image_choices_are_filtered_by_origin(
         headers=as_user(users["contributor"]),
     )
     assert imported_choices.status_code == 200, imported_choices.text
-    assert [row["image_id"] for row in imported_choices.json()["items"]] == [
-        str(imported.image_id)
-    ]
+    assert imported_choices.json() == {"items": []}
 
     app = await _approved_app(session, slug="clock")
     draft = await _draft(client, users, name="imported-base-refused")

@@ -548,6 +548,7 @@ async def list_app_selection_base_images(
         .scalar_subquery()
     )
     conditions = [
+        EnvironmentImage.image_origin == ImageOrigin.PLATFORM,
         EnvironmentImage.contract_ok.is_(True),
         EnvironmentImage.resolved_digest.is_not(None),
         complete_contract == len(_REQUIRED_IMAGE_VERBS),
