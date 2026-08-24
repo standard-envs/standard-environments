@@ -325,6 +325,13 @@ class GateRunRead(BaseModel):
     env: JobEnvSelectors = Field(default_factory=JobEnvSelectors)
 
 
+class ModelTargetRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    harness: str = Field(min_length=1, max_length=200)
+    provider_model_id: str = Field(min_length=1, max_length=200)
+
+
 class JobSubmitRequest(BaseModel):
     """Ask for one Harbor run against one stored task version (SPEC 8.7).
 
@@ -338,9 +345,12 @@ class JobSubmitRequest(BaseModel):
     zero can never lower the server estimate and bypass the spend ceiling.
     """
 
+    model_config = ConfigDict(extra="forbid")
+
     task_id: UUID
-    agents: list[str] = Field(min_length=1)
+    agents: list[str] = Field(default_factory=list)
     models: list[str] | None = None
+    targets: list[ModelTargetRequest] | None = Field(default=None, max_length=32)
     n_attempts: int = Field(default=1, ge=1)
     estimated_usd: float | None = Field(default=None, ge=0)
     #: Run on one of the caller's own stored credentials (SPEC 5.3c, D14).
@@ -363,6 +373,17 @@ class JobSubmitRequest(BaseModel):
     #: Reviewed per-job selectors. Only exact shared-registry name/value pairs
     #: are accepted; credentials and arbitrary strings belong elsewhere.
     env: JobEnvSelectors = Field(default_factory=JobEnvSelectors)
+
+    @model_validator(mode="after")
+    def exact_target_matrix_or_legacy_fanout(self) -> JobSubmitRequest:
+        if self.targets:
+            if self.agents or self.models:
+                raise ValueError("targets cannot be combined with agents or models")
+            if self.estimated_usd is not None:
+                raise ValueError("exact targets use the server price snapshot estimate")
+        elif not self.agents:
+            raise ValueError("a job needs agents or an exact target matrix")
+        return self
 
 
 class JobSubmissionRead(BaseModel):

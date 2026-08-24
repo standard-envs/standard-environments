@@ -3,7 +3,7 @@ from __future__ import annotations
 import importlib
 from datetime import UTC, datetime
 from decimal import Decimal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -12,10 +12,14 @@ def _gateway_module():
     return importlib.import_module("ge_core.ports.model_gateway")
 
 
-def test_s1_gateway_contract_exposes_live_catalog_operation() -> None:
+def test_s2_gateway_contract_exposes_catalog_prepare_and_finish() -> None:
     module = _gateway_module()
 
-    assert set(module.ModelGateway.__protocol_attrs__) == {"list_models"}
+    assert set(module.ModelGateway.__protocol_attrs__) == {
+        "list_models",
+        "prepare_run",
+        "finish_run",
+    }
 
 
 def test_model_credential_reference_repr_excludes_opaque_secret_reference() -> None:
@@ -93,3 +97,189 @@ def test_decimal_price_free_classification_uses_every_applicable_charge() -> Non
             output_usd_per_token=Decimal("0"),
             observed_at=observed,
         )
+
+
+class _SecretStore:
+    async def get(self, ref: str) -> str:
+        assert ref == "vault/ref"
+        return "or-test-secret-never-render"
+
+
+class _Resolver:
+    async def resolve(self, host: str) -> tuple[str, ...]:
+        assert host == "openrouter.example"
+        return ("93.184.216.34",)
+
+
+class _Transport:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def get(self, *_args, **_kwargs):
+        from ge_core.adapters.direct_openrouter_gateway import HttpResponse
+
+        self.calls += 1
+        return HttpResponse(
+            200,
+            {},
+            b"""{"data":[{"id":"openai/gpt-4.1","name":"GPT 4.1","description":"x","context_length":100000,"architecture":{"modality":"text->text","tokenizer":"x","instruct_type":null,"input_modalities":["text"],"output_modalities":["text"]},"pricing":{"prompt":"0.000001","completion":"0.000002","request":"0.01","image":null,"web_search":null,"internal_reasoning":null,"input_cache_read":"0.0000005","input_cache_write":null,"discount":null},"supported_parameters":[]}]}""",  # noqa: E501
+        )
+
+
+def _credential_ref():
+    module = _gateway_module()
+    from ge_core.models.credential import (
+        CredentialHealth,
+        CredentialKind,
+        CredentialProvider,
+    )
+    from ge_core.models.market import CredentialSource
+
+    return module.ModelCredentialRef(
+        credential_id=uuid4(),
+        owner_id="contributor",
+        provider=CredentialProvider.OPENROUTER,
+        kind=CredentialKind.API_KEY,
+        secret_ref="vault/ref",
+        health=CredentialHealth.VALID,
+        source=CredentialSource.BYO_API_KEY,
+    )
+
+
+async def test_direct_openrouter_route_binds_exact_matrix_snapshot_and_runtime() -> (
+    None
+):
+    module = _gateway_module()
+    from ge_core.adapters.direct_openrouter_gateway import DirectOpenRouterGateway
+    from ge_core.models.credential import CredentialProvider
+    from ge_core.models.market import CredentialSource
+    from ge_core.ports.meter import SpendCeiling
+
+    transport = _Transport()
+    gateway = DirectOpenRouterGateway(
+        secret_store=_SecretStore(),
+        base_url="https://openrouter.example/api/v1",
+        transport=transport,
+        resolver=_Resolver(),
+        clock=lambda: datetime(2026, 8, 23, tzinfo=UTC),
+    )
+    credential = _credential_ref()
+    selection = module.ModelSelection(
+        targets=(
+            module.ModelTarget("aider", "openai/gpt-4.1"),
+            module.ModelTarget("aider", "openai/gpt-4.1"),
+            module.ModelTarget("goose", "openai/gpt-4.1"),
+        ),
+        attempts=2,
+        token_bound=100_000,
+    )
+
+    route = await gateway.prepare_run(
+        selection,
+        credential,
+        SpendCeiling(user_id="contributor", max_job_usd=10),
+    )
+
+    assert [(target.harness, target.provider_model_id) for target in route.targets] == [
+        ("aider", "openai/gpt-4.1"),
+        ("goose", "openai/gpt-4.1"),
+    ]
+    assert route.gateway_kind is module.GatewayKind.DIRECT_OPENROUTER
+    assert route.provider is CredentialProvider.OPENROUTER
+    assert route.credential_source is CredentialSource.BYO_API_KEY
+    assert route.endpoint == "https://openrouter.example/api/v1"
+    assert route.runtime == module.ProviderRuntimeRoute(
+        api_key_env="OPENROUTER_API_KEY",
+        base_url_env="OPENROUTER_BASE_URL",
+        base_url="https://openrouter.example/api/v1",
+    )
+    assert route.total_estimated_usd == Decimal("1.24")
+    assert all(
+        isinstance(target.price.input_usd_per_token, Decimal)
+        for target in route.targets
+    )
+    assert "secret" not in repr(route).lower()
+    assert not hasattr(route, "env")
+    assert transport.calls == 1
+
+
+async def test_direct_openrouter_route_checks_remaining_balance() -> None:
+    module = _gateway_module()
+    from ge_core.adapters.direct_openrouter_gateway import DirectOpenRouterGateway
+    from ge_core.ports.meter import SpendCeiling, SpendRefused
+
+    gateway = DirectOpenRouterGateway(
+        secret_store=_SecretStore(),
+        base_url="https://openrouter.example/api/v1",
+        transport=_Transport(),
+        resolver=_Resolver(),
+        clock=lambda: datetime(2026, 8, 23, tzinfo=UTC),
+    )
+
+    with pytest.raises(SpendRefused, match=r"remaining balance of \$0.20"):
+        await gateway.prepare_run(
+            module.ModelSelection(
+                targets=(module.ModelTarget("aider", "openai/gpt-4.1"),),
+                attempts=1,
+                token_bound=100_000,
+            ),
+            _credential_ref(),
+            SpendCeiling(user_id="contributor", balance_usd=0.5),
+            spent_usd=0.3,
+        )
+
+
+async def test_direct_finish_rates_snapshot_without_provider_call() -> None:
+    module = _gateway_module()
+    from ge_core.adapters.direct_openrouter_gateway import DirectOpenRouterGateway
+    from ge_core.ports.meter import SpendCeiling
+
+    transport = _Transport()
+    gateway = DirectOpenRouterGateway(
+        secret_store=_SecretStore(),
+        base_url="https://openrouter.example/api/v1",
+        transport=transport,
+        resolver=_Resolver(),
+        clock=lambda: datetime(2026, 8, 23, tzinfo=UTC),
+    )
+    route = await gateway.prepare_run(
+        module.ModelSelection(
+            targets=(module.ModelTarget("aider", "openai/gpt-4.1"),),
+            attempts=1,
+            token_bound=100_000,
+        ),
+        _credential_ref(),
+        SpendCeiling(user_id="contributor", max_job_usd=10),
+    )
+    usage = module.ObservedModelUsage(
+        route_id=route.route_id,
+        usage_id="trial:00000000-0000-0000-0000-000000000001",
+        disposition=module.UsageDisposition.COMPLETED,
+        target_ordinal=0,
+        trial_id=UUID("00000000-0000-0000-0000-000000000001"),
+        n_input_tokens=100,
+        n_cache_tokens=40,
+        n_output_tokens=20,
+        harbor_reported_cost_usd=Decimal("0.123"),
+    )
+
+    first = await gateway.finish_run(route, usage)
+    second = await gateway.finish_run(route, usage)
+
+    assert first == second
+    assert first.snapshot_rated_cost_usd == Decimal("0.01012")
+    assert first.harbor_reported_cost_usd == Decimal("0.123")
+    assert first.replay is module.ReplayDisposition.NEW
+    assert transport.calls == 1
+
+
+@pytest.mark.parametrize(("target_count", "attempts"), [(33, 1), (32, 9)])
+def test_model_selection_bounds_complete_matrix(
+    target_count: int, attempts: int
+) -> None:
+    module = _gateway_module()
+    targets = tuple(
+        module.ModelTarget(f"h{i}", "openai/gpt-4.1") for i in range(target_count)
+    )
+    with pytest.raises(ValueError):
+        module.ModelSelection(targets=targets, attempts=attempts, token_bound=100_000)

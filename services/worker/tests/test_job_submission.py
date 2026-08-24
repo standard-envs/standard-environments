@@ -26,16 +26,19 @@ how a large on-disk corpus checkout will be run before it is ever ingested.
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
 from harbor_fixtures import job_result, rung_trial
 
-from ge_api.db.tables import JobSubmission, Trial
+from ge_api.db.tables import CostAttribution, JobSubmission, Trial
 from ge_api.services.bundles import ingest_bundle
+from ge_api.services.credentials import register_credential
 from ge_api.services.gate import bundle_path, digest_from_bundle_path
 from ge_api.services.jobs import (
     HARBOR_RUN_KIND,
@@ -46,6 +49,7 @@ from ge_api.services.jobs import (
 )
 from ge_api.testing import write_bundle
 from ge_core.config import Settings
+from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.meter import CeilingDecision, SpendRefused
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
@@ -481,3 +485,168 @@ def test_the_config_survives_harbors_own_parser(ingested_task) -> None:
     assert not hasattr(parsed, "models")
     dropped = JobConfig.model_validate({**config, "models": [{"name": "gpt-5-mini"}]})
     assert not hasattr(dropped, "models")
+
+
+async def test_openrouter_worker_launches_persisted_typed_route_without_catalog_requery(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    from ge_core.ports.model_gateway import (
+        GatewayKind,
+        ModelPrice,
+        ModelRoute,
+        ModelRouteTarget,
+        ModelTarget,
+        ProviderRuntimeRoute,
+        ReconciliationResult,
+        ReplayDisposition,
+    )
+
+    class PreparedGateway:
+        def __init__(self) -> None:
+            self.prepare_calls = 0
+            self.finished = []
+
+        async def list_models(self, credential, freshness):
+            raise AssertionError("worker must not requery the catalog")
+
+        async def prepare_run(
+            self, selection, credential, ceiling, *, spent_usd: float = 0.0
+        ):
+            self.prepare_calls += 1
+            assert spent_usd == 0.0
+            observed = datetime.now(UTC)
+            price = ModelPrice(
+                input_usd_per_token=Decimal("0.000001"),
+                output_usd_per_token=Decimal("0.000002"),
+                observed_at=observed,
+            )
+            target = selection.targets[0]
+            return ModelRoute(
+                route_id=uuid4(),
+                gateway_kind=GatewayKind.DIRECT_OPENROUTER,
+                provider=CredentialProvider.OPENROUTER,
+                credential_id=credential.credential_id,
+                credential_source=credential.source,
+                endpoint="https://snapshot.openrouter.example/api/v1",
+                catalog_observed_at=observed,
+                fresh_until=observed + timedelta(minutes=5),
+                targets=(
+                    ModelRouteTarget(
+                        ordinal=0,
+                        harness=target.harness,
+                        provider_model_id=target.provider_model_id,
+                        harbor_model_name=f"openrouter/{target.provider_model_id}",
+                        price=price,
+                    ),
+                ),
+                total_estimated_usd=Decimal("0.3"),
+                runtime=ProviderRuntimeRoute(
+                    api_key_env="OPENROUTER_API_KEY",
+                    base_url_env="OPENROUTER_BASE_URL",
+                    base_url="https://snapshot.openrouter.example/api/v1",
+                ),
+            )
+
+        async def finish_run(self, route, usage):
+            self.finished.append(usage)
+            return ReconciliationResult(
+                route_id=route.route_id,
+                usage_id=usage.usage_id,
+                snapshot_rated_cost_usd=Decimal("0.000140000000000000123"),
+                harbor_reported_cost_usd=usage.harbor_reported_cost_usd,
+                provider_reported_cost_usd=None,
+                cleanup_complete=True,
+                replay=ReplayDisposition.NEW,
+            )
+
+    data_dir = tmp_path / "data"
+    trial = rung_trial(
+        "aider",
+        1.0,
+        task_name=ingested_task.qualified_name,
+        _lock_task_digest=ingested_task.digest,
+        agent_info={
+            "name": "aider",
+            "version": "1.0",
+            "model_info": {
+                "name": "openrouter/openai/gpt-4.1",
+                "provider": "openrouter",
+            },
+        },
+        agent_result={
+            "n_input_tokens": 100,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 20,
+            "cost_usd": 0.42,
+        },
+    )
+    runner = FakeRunner(job_result([trial]))
+    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
+    gateway = PreparedGateway()
+    service._services = replace(service._services, model_gateway=gateway)
+    credential = await register_credential(
+        session,
+        service._services.secrets,
+        user_id="dev-contributor",
+        provider=CredentialProvider.OPENROUTER,
+        kind=CredentialKind.API_KEY,
+        label="worker route",
+        secret="sk-or-v1-worker-route-A9x_Kd3Qw8Ex2mQw8Ex2m",
+        salt="worker-route-test",
+    )
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=data_dir / "bundles",
+        model_catalogs=[],
+        agents=[],
+        targets=(ModelTarget("aider", "openai/gpt-4.1"),),
+        model_gateway=gateway,
+        credential_id=credential.credential_id,
+        submitted_by="dev-contributor",
+    )
+    await session.commit()
+
+    await service.tick()
+
+    assert gateway.prepare_calls == 1
+    assert len(runner.submissions) == 1
+    spec = runner.submissions[0]
+    assert spec.model_route is not None
+    assert spec.model_route.endpoint == "https://snapshot.openrouter.example/api/v1"
+    assert spec.model_route.targets[0].harbor_model_name == "openrouter/openai/gpt-4.1"
+    assert spec.credential is not None
+    assert set(spec.credential.env) == {"OPENROUTER_API_KEY"}
+    assert job.harbor_job_config["agents"] == [
+        {"name": "aider", "model_name": "openrouter/openai/gpt-4.1"}
+    ]
+
+    await service.tick()
+
+    assert len(gateway.finished) == 1
+    assert gateway.finished[0].harbor_reported_cost_usd == Decimal("0.42")
+    trial_id = UUID(trial["id"])
+    attribution = await session.get(CostAttribution, trial_id)
+    assert attribution is not None
+    assert attribution.cost_usd == float(Decimal("0.000140000000000000123"))
+
+    replayed = await service._reconcile_model_usage(
+        session,
+        job,
+        RunStatus.SUCCEEDED,
+        prior_reconciled_trial_ids=frozenset({trial_id}),
+    )
+    assert replayed[0].replay is ReplayDisposition.ALREADY_RECONCILED
+    original_cost = attribution.cost_usd
+    stored_trial = await session.get(Trial, trial_id)
+    assert stored_trial is not None
+    stored_trial.n_output_tokens = (stored_trial.n_output_tokens or 0) + 1
+    with pytest.raises(ValueError, match="conflicting model usage replay"):
+        await service._reconcile_model_usage(
+            session,
+            job,
+            RunStatus.SUCCEEDED,
+            prior_reconciled_trial_ids=frozenset({trial_id}),
+        )
+    assert attribution.cost_usd == original_cost

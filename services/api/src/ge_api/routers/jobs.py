@@ -50,6 +50,7 @@ from ge_core.models.job_env import (
     safe_job_env_selectors,
 )
 from ge_core.ports.meter import SpendRefused
+from ge_core.ports.model_gateway import ModelTarget
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
@@ -146,6 +147,15 @@ async def create_job(
             meter=services.meter,
             bundle_root=services.settings.bundle_root,
             agents=body.agents,
+            targets=(
+                [
+                    ModelTarget(target.harness, target.provider_model_id)
+                    for target in body.targets
+                ]
+                if body.targets
+                else None
+            ),
+            model_gateway=services.model_gateway,
             credential_id=body.credential_id,
             judge_credential_id=body.judge_credential_id,
             env=body.env.as_mapping(),

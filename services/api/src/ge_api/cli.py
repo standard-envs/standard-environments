@@ -97,6 +97,7 @@ from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
 from ge_api.settings import get_api_settings
 from ge_core.adapters.factory import (
     build_cost_meter,
+    build_model_gateway,
     build_object_storage,
     build_secret_store,
 )
@@ -106,6 +107,7 @@ from ge_core.models.job_env import JOB_ENV_SELECTOR_HELP, safe_job_env_selectors
 from ge_core.models.task import GateRung, TaskProvenance
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.meter import SpendRefused
+from ge_core.ports.model_gateway import ModelTarget
 from ge_core.ports.runner import RunStatus
 
 #: Imports are platform actions, not contributions, so they are owned by an
@@ -379,7 +381,18 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         dest="models",
         default=None,
-        help="Harbor model name; repeat for fan-out. nop and oracle need none.",
+        help="Harbor model name; repeat for legacy Cartesian fan-out.",
+    )
+    submit.add_argument(
+        "--target",
+        action="append",
+        dest="targets",
+        default=None,
+        metavar="HARNESS=PROVIDER_MODEL_ID",
+        help=(
+            "Exact ordered OpenRouter target; repeat for a non-Cartesian matrix. "
+            "Cannot be combined with --agent or --model."
+        ),
     )
     submit.add_argument(
         "--n-attempts",
@@ -1176,7 +1189,19 @@ async def _run_gate(args: argparse.Namespace) -> int:
 async def _run_job_submit(args: argparse.Namespace) -> int:
     settings = get_settings()
     api_settings = get_api_settings()
-    agents = args.agents or [NOP_AGENT]
+    if args.targets and (args.agents or args.models):
+        print(
+            "error: --target cannot be combined with --agent or --model",
+            file=sys.stderr,
+        )
+        return 2
+    try:
+        targets = tuple(_parse_model_target(value) for value in (args.targets or ()))
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    agents = [] if targets else (args.agents or [NOP_AGENT])
+    secrets = build_secret_store(settings)
     async with session_scope() as session:
         principal = await _ensure_user(session, args.as_user)
         task = await session.get(Task, UUID(args.task_id))
@@ -1197,6 +1222,8 @@ async def _run_job_submit(args: argparse.Namespace) -> int:
                 bundle_root=settings.bundle_root,
                 model_catalogs=api_settings.credential_model_catalogs,
                 agents=agents,
+                targets=targets,
+                model_gateway=build_model_gateway(settings, secrets),
                 credential_id=UUID(args.credential_id) if args.credential_id else None,
                 judge_credential_id=(
                     UUID(args.judge_credential_id) if args.judge_credential_id else None
@@ -1227,7 +1254,15 @@ async def _run_job_submit(args: argparse.Namespace) -> int:
     print(f"queued job        {job.job_id}")
     print(f"task              {task.qualified_name} v{task.version} ({task.task_id})")
     print(f"digest            {task.digest}")
-    print(f"agents            {', '.join(agents)}")
+    if targets:
+        print(
+            "targets           "
+            + ", ".join(
+                f"{target.harness}={target.provider_model_id}" for target in targets
+            )
+        )
+    else:
+        print(f"agents            {', '.join(agents)}")
     if args.models:
         print(f"models            {', '.join(args.models)}")
     selectors = safe_job_env_selectors({row.name: row.value for row in job.env})
@@ -1324,6 +1359,13 @@ async def _run_credentials_import(args: argparse.Namespace) -> int:
     # run that would have used it will now fail, and a green exit would hide
     # that behind a wall of successful lines.
     return 2 if report.refused else 0
+
+
+def _parse_model_target(value: str) -> ModelTarget:
+    harness, separator, provider_model_id = value.partition("=")
+    if not separator or not harness or not provider_model_id:
+        raise ValueError("--target must be HARNESS=PROVIDER_MODEL_ID")
+    return ModelTarget(harness, provider_model_id)
 
 
 def _parse_env(pairs: list[str] | None) -> dict[str, str]:

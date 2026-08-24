@@ -29,7 +29,7 @@ not a settings blob, because nothing here is a setting anyone toggles.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -40,6 +40,9 @@ from ge_api.db.base import Base, Timestamp, created_at, pg_enum
 from ge_core.models.credential import CredentialRole
 from ge_core.models.market import CredentialSource
 from ge_core.ports.runner import RunStatus
+
+if TYPE_CHECKING:
+    from ge_api.db.tables.model_routes import JobModelRoute
 
 
 class JobEnv(Base):
@@ -237,6 +240,12 @@ class JobSubmission(Base):
         back_populates="job",
         cascade="all, delete-orphan",
         lazy="selectin",
+    )
+    model_route: Mapped[JobModelRoute | None] = relationship(
+        back_populates="job",
+        cascade="all, delete-orphan",
+        lazy="selectin",
+        uselist=False,
     )
 
     def credential_for(self, role: CredentialRole) -> UUID | None:

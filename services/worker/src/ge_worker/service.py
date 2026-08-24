@@ -31,8 +31,9 @@ import asyncio
 import logging
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -41,6 +42,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import (
+    CostAttribution,
     DraftQualityCheckRun,
     Job,
     JobSubmission,
@@ -72,6 +74,17 @@ from ge_core.models.credential import (
 )
 from ge_core.models.market import CredentialSource
 from ge_core.ports.meter import enforce_ceiling
+from ge_core.ports.model_gateway import (
+    GatewayKind,
+    ModelPrice,
+    ModelRoute,
+    ModelRouteTarget,
+    ObservedModelUsage,
+    ProviderRuntimeRoute,
+    ReconciliationResult,
+    ReplayDisposition,
+    UsageDisposition,
+)
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
 from ge_core.ports.secrets import SecretNotFound
 from ge_core.scrubber import Scrubber
@@ -94,6 +107,75 @@ _CAPACITY_EXHAUSTED_WARNING_INTERVAL_SECONDS = 60.0
 
 def _reject_untrusted_artifact(_value: str) -> str:
     raise ValueError("exact terminal scrubber is unavailable")
+
+
+def _persisted_model_route(job: JobSubmission) -> ModelRoute | None:
+    row = job.model_route
+    if row is None:
+        return None
+    if (
+        row.api_key_env != "OPENROUTER_API_KEY"
+        or row.base_url_env != "OPENROUTER_BASE_URL"
+    ):
+        raise ValueError("persisted model route has invalid runtime names")
+    if any(
+        target.currency != "USD"
+        or target.token_unit != "token"
+        or target.request_unit != "request"
+        or target.image_unit != "image"
+        for target in row.targets
+    ):
+        raise ValueError("persisted model route has invalid price units")
+    return ModelRoute(
+        route_id=row.route_id,
+        gateway_kind=GatewayKind(row.gateway_kind),
+        provider=row.provider,
+        credential_id=row.credential_id,
+        credential_source=row.credential_source,
+        endpoint=row.endpoint,
+        catalog_observed_at=row.catalog_observed_at,
+        fresh_until=row.fresh_until,
+        total_estimated_usd=row.total_estimated_usd,
+        runtime=ProviderRuntimeRoute(
+            api_key_env="OPENROUTER_API_KEY",
+            base_url_env="OPENROUTER_BASE_URL",
+            base_url=row.endpoint,
+        ),
+        targets=tuple(
+            ModelRouteTarget(
+                ordinal=target.ordinal,
+                harness=target.harness_name,
+                provider_model_id=target.provider_model_id,
+                harbor_model_name=target.harbor_model_name,
+                price=ModelPrice(
+                    input_usd_per_token=target.input_usd_per_token,
+                    output_usd_per_token=target.output_usd_per_token,
+                    request_usd=target.request_usd,
+                    image_usd=target.image_usd,
+                    web_search_usd=target.web_search_usd,
+                    internal_reasoning_usd=target.internal_reasoning_usd,
+                    input_cache_read_usd_per_token=(
+                        target.input_cache_read_usd_per_token
+                    ),
+                    input_cache_write_usd_per_token=(
+                        target.input_cache_write_usd_per_token
+                    ),
+                    observed_at=target.price_observed_at,
+                    currency="USD",
+                    token_unit="token",
+                    request_unit="request",
+                    image_unit="image",
+                ),
+            )
+            for target in row.targets
+        ),
+    )
+
+
+class ConflictingModelUsageReplay(ValueError):
+    def __init__(self, result: ReconciliationResult) -> None:
+        self.result = result
+        super().__init__(f"conflicting model usage replay: {result.usage_id}")
 
 
 @dataclass(slots=True)
@@ -394,6 +476,21 @@ class JobService:
                 await self._nack(session, job, error=f"credential unusable: {exc}")
                 return job
 
+        model_route = _persisted_model_route(job)
+        if model_route is not None and (
+            bindings.get(CredentialRole.AGENT) != model_route.credential_id
+            or credentials.get(CredentialRole.AGENT) is None
+        ):
+            await self._nack(
+                session,
+                job,
+                error=(
+                    "model route credential binding does not match the "
+                    "runnable credential"
+                ),
+            )
+            return job
+
         spec = JobSpec(
             job_id=job.job_id,
             harbor_job_config=job.harbor_job_config,
@@ -406,6 +503,7 @@ class JobService:
             extra_env={row.name: row.value for row in job.env},
             credential=credentials.get(CredentialRole.AGENT),
             judge_credential=credentials.get(CredentialRole.JUDGE),
+            model_route=model_route,
         )
         # Persist the exact tier selected for this process before external IO;
         # terminal ingest must not re-derive provenance from mutable metadata.
@@ -874,6 +972,102 @@ class JobService:
         )
         return source, (Scrubber(secrets) if secrets else shape_scrub), provenance_id
 
+    async def _reconcile_model_usage(
+        self,
+        session: AsyncSession,
+        job: JobSubmission,
+        status: RunStatus,
+        *,
+        prior_reconciled_trial_ids: frozenset[UUID] = frozenset(),
+    ) -> tuple[ReconciliationResult, ...]:
+        route = _persisted_model_route(job)
+        if route is None:
+            return ()
+        targets = {
+            (target.harness, target.harbor_model_name): target
+            for target in route.targets
+        }
+        disposition = {
+            RunStatus.SUCCEEDED: UsageDisposition.COMPLETED,
+            RunStatus.FAILED: UsageDisposition.FAILED,
+            RunStatus.CANCELLED: UsageDisposition.CANCELLED,
+        }[status]
+        trials = list(
+            await session.scalars(
+                sa.select(Trial)
+                .where(Trial.job_id == job.job_id)
+                .order_by(Trial.trial_id)
+            )
+        )
+        reconciled: list[ReconciliationResult] = []
+        for trial in trials:
+            if trial.model_name is None:
+                raise ValueError(
+                    "terminal Harbor trial has no model for its immutable route"
+                )
+            target = targets.get((trial.agent_name, trial.model_name))
+            if target is None:
+                raise ValueError(
+                    "terminal Harbor trial does not match the immutable model route"
+                )
+            usage = ObservedModelUsage(
+                route_id=route.route_id,
+                usage_id=f"trial:{trial.trial_id}",
+                disposition=disposition,
+                target_ordinal=target.ordinal,
+                trial_id=trial.trial_id,
+                n_input_tokens=trial.n_input_tokens or 0,
+                n_cache_tokens=trial.n_cache_tokens or 0,
+                n_output_tokens=trial.n_output_tokens or 0,
+                harbor_reported_cost_usd=(
+                    Decimal(str(trial.cost_usd)) if trial.cost_usd is not None else None
+                ),
+            )
+            result = await self._services.model_gateway.finish_run(route, usage)
+            attribution = await session.get(CostAttribution, trial.trial_id)
+            if trial.trial_id in prior_reconciled_trial_ids:
+                identical = (
+                    attribution is not None
+                    and attribution.job_id == job.job_id
+                    and attribution.user_id == job.submitted_by
+                    and attribution.model_name == trial.model_name
+                    and attribution.n_input_tokens == trial.n_input_tokens
+                    and attribution.n_cache_tokens == trial.n_cache_tokens
+                    and attribution.n_output_tokens == trial.n_output_tokens
+                    and attribution.credential_id == route.credential_id
+                    and attribution.credential_source == route.credential_source
+                    and attribution.cost_usd is not None
+                    and attribution.cost_usd == float(result.snapshot_rated_cost_usd)
+                )
+                replay = replace(
+                    result,
+                    replay=(
+                        ReplayDisposition.ALREADY_RECONCILED
+                        if identical
+                        else ReplayDisposition.CONFLICTING_REPLAY
+                    ),
+                )
+                if not identical:
+                    raise ConflictingModelUsageReplay(replay)
+                reconciled.append(replay)
+                continue
+            if attribution is None:
+                attribution = CostAttribution(
+                    trial_id=trial.trial_id,
+                    job_id=job.job_id,
+                    user_id=job.submitted_by,
+                    model_name=trial.model_name,
+                    n_input_tokens=trial.n_input_tokens,
+                    n_cache_tokens=trial.n_cache_tokens,
+                    n_output_tokens=trial.n_output_tokens,
+                    credential_id=route.credential_id,
+                    credential_source=route.credential_source,
+                )
+                session.add(attribution)
+            attribution.cost_usd = float(result.snapshot_rated_cost_usd)
+            reconciled.append(result)
+        return tuple(reconciled)
+
     async def _finish_terminal(
         self,
         session: AsyncSession,
@@ -892,6 +1086,17 @@ class JobService:
             return await self._cleanup_and_ack_terminal(
                 session, job, current, ingested=None
             )
+
+        # Capture persistence identities before ingest upserts Harbor's current
+        # observations. Existing rows are the durable replay arbiter; rows first
+        # created below are new reconciliations, not conflicting prior payloads.
+        prior_reconciled_trial_ids = frozenset(
+            await session.scalars(
+                sa.select(CostAttribution.trial_id)
+                .join(Trial, Trial.trial_id == CostAttribution.trial_id)
+                .where(Trial.job_id == job.job_id)
+            )
+        )
 
         # Succeeded, failed, or cancelled: Harbor may have written results, and
         # completed trials are still worth having (and may already be paid for).
@@ -958,6 +1163,21 @@ class JobService:
                     job,
                     f"gate bookkeeping failed: {type(exc).__name__}: {exc}",
                 )
+
+        try:
+            await self._reconcile_model_usage(
+                session,
+                job,
+                current.status,
+                prior_reconciled_trial_ids=prior_reconciled_trial_ids,
+            )
+        except Exception as exc:  # noqa: BLE001 -- retry terminal reconciliation
+            logger.exception("model usage reconciliation failed for %s", job.job_id)
+            return await self._retry_after_terminal_error(
+                session,
+                job,
+                f"model usage reconciliation failed: {type(exc).__name__}: {exc}",
+            )
 
         await self._reconcile_terminal_previews(
             session,

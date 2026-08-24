@@ -45,6 +45,87 @@ from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunHandle, RunStatus, RuntimeState
 
+
+class _PreparedOpenRouterGateway:
+    def __init__(self) -> None:
+        self.selections = []
+        self.finished = []
+
+    async def list_models(self, credential, freshness):  # pragma: no cover
+        raise AssertionError("submission must use prepare_run")
+
+    async def prepare_run(
+        self, selection, credential, ceiling, *, spent_usd: float = 0.0
+    ):
+        from datetime import timedelta
+        from decimal import Decimal
+
+        from ge_core.models.credential import CredentialProvider
+        from ge_core.ports.model_gateway import (
+            GatewayKind,
+            ModelPrice,
+            ModelRoute,
+            ModelRouteTarget,
+            ProviderRuntimeRoute,
+        )
+
+        self.selections.append(selection)
+        observed = datetime.now(UTC)
+        price = ModelPrice(
+            input_usd_per_token=Decimal("0.000001"),
+            output_usd_per_token=Decimal("0.000002"),
+            observed_at=observed,
+        )
+        total = Decimal(selection.attempts * len(selection.targets)) * Decimal("0.3")
+        decision = ceiling.check(estimated_usd=float(total), spent_usd=spent_usd)
+        if not decision.allowed:
+            from ge_core.ports.meter import SpendRefused
+
+            raise SpendRefused(decision)
+        return ModelRoute(
+            route_id=uuid4(),
+            gateway_kind=GatewayKind.DIRECT_OPENROUTER,
+            provider=CredentialProvider.OPENROUTER,
+            credential_id=credential.credential_id,
+            credential_source=credential.source,
+            endpoint="https://openrouter.example/api/v1",
+            catalog_observed_at=observed,
+            fresh_until=observed + timedelta(minutes=5),
+            targets=tuple(
+                ModelRouteTarget(
+                    ordinal=ordinal,
+                    harness=target.harness,
+                    provider_model_id=target.provider_model_id,
+                    harbor_model_name=f"openrouter/{target.provider_model_id}",
+                    price=price,
+                )
+                for ordinal, target in enumerate(selection.targets)
+            ),
+            total_estimated_usd=total,
+            runtime=ProviderRuntimeRoute(
+                api_key_env="OPENROUTER_API_KEY",
+                base_url_env="OPENROUTER_BASE_URL",
+                base_url="https://openrouter.example/api/v1",
+            ),
+        )
+
+    async def finish_run(self, route, usage):
+        self.finished.append((route, usage))
+
+
+class _ValidatingOpenRouterGateway(_PreparedOpenRouterGateway):
+    async def prepare_run(
+        self, selection, credential, ceiling, *, spent_usd: float = 0.0
+    ):
+        if any(
+            target.provider_model_id == "missing/model" for target in selection.targets
+        ):
+            raise ValueError("OpenRouter model is unavailable: missing/model")
+        return await super().prepare_run(
+            selection, credential, ceiling, spent_usd=spent_usd
+        )
+
+
 CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
 _PRIVATE_KEY_BODY = "g" * 40
 _PRIVATE_KEY = (
@@ -1002,6 +1083,208 @@ async def test_submission_persists_allowed_model_with_exact_credential(
     binding = await session.get(JobCredential, (job.job_id, CredentialRole.AGENT))
     assert binding is not None
     assert str(binding.credential_id) == credential_id
+
+
+async def test_openrouter_submission_records_ordered_normalized_route(
+    client, api_app, session, task, tmp_path
+) -> None:
+    from decimal import Decimal
+
+    from ge_api.db.tables import JobModelRoute
+
+    _with_meter(api_app, tmp_path, max_job_usd=10)
+    gateway = _PreparedOpenRouterGateway()
+    api_app.state.services = replace(api_app.state.services, model_gateway=gateway)
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openrouter",
+            "kind": "api_key",
+            "label": "route key",
+            "secret": "sk-or-v1-production-shaped-A9x_Kd3Qw8Ex2mQw8Ex2m",
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 201, created.text
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [
+                {"harness": "aider", "provider_model_id": "openai/gpt-4.1"},
+                {"harness": "goose", "provider_model_id": "openai/gpt-4.1"},
+            ],
+            "credential_id": created.json()["credential_id"],
+            "n_attempts": 1,
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    route = await session.scalar(
+        sa.select(JobModelRoute).where(
+            JobModelRoute.job_id == UUID(response.json()["job_id"])
+        )
+    )
+    assert route is not None
+    assert route.provider.value == "openrouter"
+    assert route.credential_source is CredentialSource.BYO_API_KEY
+    assert route.total_estimated_usd == Decimal("0.600000000000000000")
+    assert [target.ordinal for target in route.targets] == [0, 1]
+    assert [target.harness_name for target in route.targets] == ["aider", "goose"]
+    assert {target.provider_model_id for target in route.targets} == {"openai/gpt-4.1"}
+    assert {target.harbor_model_name for target in route.targets} == {
+        "openrouter/openai/gpt-4.1"
+    }
+    assert all(
+        target.input_usd_per_token == Decimal("0.000001") for target in route.targets
+    )
+    assert gateway.selections[0].token_bound == 100_000
+
+
+async def test_duplicate_openrouter_submission_reuses_active_snapshot(
+    client, api_app, session, task, tmp_path
+) -> None:
+    from ge_core.ports.model_gateway import UsageDisposition
+
+    _with_meter(api_app, tmp_path, max_job_usd=10)
+    gateway = _PreparedOpenRouterGateway()
+    api_app.state.services = replace(api_app.state.services, model_gateway=gateway)
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openrouter",
+            "kind": "api_key",
+            "label": "idempotent route key",
+            "secret": "sk-or-v1-idempotent-shaped-A9x_Kd3Qw8Ex2mQw8Ex2m",
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 201, created.text
+    payload = {
+        "task_id": str(task.task_id),
+        "targets": [{"harness": "aider", "provider_model_id": "openai/gpt-4.1"}],
+        "credential_id": created.json()["credential_id"],
+    }
+
+    first = await client.post("/jobs", json=payload, headers=as_user("dev-contributor"))
+    second = await client.post(
+        "/jobs", json=payload, headers=as_user("dev-contributor")
+    )
+
+    assert first.status_code == second.status_code == 202
+    assert first.json()["job_id"] == second.json()["job_id"]
+    assert len(gateway.selections) == 2
+    assert len(gateway.finished) == 1
+    assert (
+        gateway.finished[0][1].disposition is UsageDisposition.ABANDONED_BEFORE_ENQUEUE
+    )
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 1
+    )
+
+
+async def test_openrouter_submission_checks_remaining_account_balance(
+    client, api_app, session, task, tmp_path
+) -> None:
+    from ge_core.ports.meter import CostRecord, SpendCeiling
+
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    meter = NoopCostMeter(
+        ceilings={
+            "dev-contributor": SpendCeiling(user_id="dev-contributor", balance_usd=0.5)
+        }
+    )
+    await meter.record(
+        CostRecord(trial_id=uuid4(), user_id="dev-contributor", cost_usd=0.3)
+    )
+    api_app.state.services = replace(
+        api_app.state.services,
+        meter=meter,
+        model_gateway=_PreparedOpenRouterGateway(),
+    )
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openrouter",
+            "kind": "api_key",
+            "label": "remaining balance key",
+            "secret": "sk-or-v1-balance-shaped-A9x_Kd3Qw8Ex2mQw8Ex2m",
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 201, created.text
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "aider", "provider_model_id": "openai/gpt-4.1"}],
+            "credential_id": created.json()["credential_id"],
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 402, response.text
+    assert "remaining balance of $0.20" in response.json()["detail"]
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 0
+    )
+
+
+@pytest.mark.parametrize(
+    ("gateway_type", "max_job_usd", "second_model", "expected_status"),
+    [
+        (_PreparedOpenRouterGateway, 0.1, "openai/gpt-4.1", 402),
+        (_ValidatingOpenRouterGateway, 10.0, "missing/model", 409),
+    ],
+)
+async def test_openrouter_matrix_refusal_is_atomic_and_zero_row(
+    client,
+    api_app,
+    session,
+    task,
+    tmp_path,
+    gateway_type,
+    max_job_usd,
+    second_model,
+    expected_status,
+) -> None:
+    from ge_api.db.tables import CostAttribution, JobModelRoute, JobModelTarget
+
+    _with_meter(api_app, tmp_path, max_job_usd=max_job_usd)
+    api_app.state.services = replace(
+        api_app.state.services, model_gateway=gateway_type()
+    )
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openrouter",
+            "kind": "api_key",
+            "label": "refusal key",
+            "secret": "sk-or-v1-refusal-shaped-A9x_Kd3Qw8Ex2mQw8Ex2m",
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 201, created.text
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [
+                {"harness": "aider", "provider_model_id": "openai/gpt-4.1"},
+                {"harness": "goose", "provider_model_id": second_model},
+            ],
+            "credential_id": created.json()["credential_id"],
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == expected_status, response.text
+    for table in (JobSubmission, JobModelRoute, JobModelTarget, CostAttribution):
+        assert await session.scalar(sa.select(sa.func.count()).select_from(table)) == 0
 
 
 async def test_submission_does_not_replace_stale_selected_credential(
