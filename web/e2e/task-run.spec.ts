@@ -369,6 +369,162 @@ test("open a task, start a run, see the transcript and the grade", async ({ page
   await expect(page).toHaveURL(/\/tasks\/11111111-1111-4111-8111-111111111111$/);
 });
 
+test("renders a server-only live model canary and disables stale metadata", async ({ page }) => {
+  await routeAuthoringWorkspace(page);
+  const serverOnlyModel = `server-only/${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const credentialId = "d13b3791-bba3-4ba8-a328-ad21f0696510";
+  await page.route("http://localhost:8000/agents", async (route) => {
+    const request = route.request();
+    const headers = corsHeaders(request);
+    if (request.method() === "OPTIONS") {
+      await route.fulfill({ status: 204, headers });
+      return;
+    }
+    const payload = {
+      items: [
+          {
+            name: "aider",
+            state: "available",
+            credential_provider: "openrouter",
+            credential_kinds: ["api_key"],
+            satisfying_credential_id: credentialId,
+            satisfying_credential_source: "byo_api_key",
+            reason: null,
+            model_catalog: {
+              state: "credential_derived",
+              choices: [serverOnlyModel],
+              freshness: "fresh",
+              reason: null,
+              models: [
+                {
+                  provider_model_id: serverOnlyModel,
+                  harbor_model_name: `openrouter/${serverOnlyModel}`,
+                  display_name: "Canary from server response",
+                  context_length: 65536,
+                  input_modalities: ["text"],
+                  output_modalities: ["text"],
+                  supported_parameters: ["tools"],
+                  price: {
+                    input_usd_per_token: "0",
+                    output_usd_per_token: "0",
+                    request_usd: null,
+                    image_usd: null,
+                    web_search_usd: null,
+                    internal_reasoning_usd: null,
+                    input_cache_read_usd_per_token: null,
+                    input_cache_write_usd_per_token: null,
+                    currency: "USD",
+                    token_unit: "token",
+                    request_unit: "request",
+                    image_unit: "image",
+                    observed_at: "2026-08-24T12:00:00Z",
+                  },
+                  is_free: true,
+                  available: true,
+                  availability_reason: null,
+                },
+                {
+                  provider_model_id: "provider/stale-visible",
+                  harbor_model_name: "openrouter/provider/stale-visible",
+                  display_name: "Stale visible model",
+                  context_length: 32768,
+                  input_modalities: ["text"],
+                  output_modalities: ["text"],
+                  supported_parameters: [],
+                  price: {
+                    input_usd_per_token: "0.000001",
+                    output_usd_per_token: "0.000002",
+                    request_usd: null,
+                    image_usd: null,
+                    web_search_usd: null,
+                    internal_reasoning_usd: null,
+                    input_cache_read_usd_per_token: null,
+                    input_cache_write_usd_per_token: null,
+                    currency: "USD",
+                    token_unit: "token",
+                    request_unit: "request",
+                    image_unit: "image",
+                    observed_at: "2026-08-24T11:00:00Z",
+                  },
+                  is_free: false,
+                  available: false,
+                  availability_reason: "cache_expired",
+                },
+              ],
+              observed_at: "2026-08-24T12:00:00Z",
+              fresh_until: "2026-08-24T12:05:00Z",
+              stale_until: "2026-08-24T12:30:00Z",
+              provider_total: 2,
+              truncated: false,
+            },
+          },
+      ],
+      total: 1,
+      limit: 50,
+      offset: 0,
+    };
+    payload.items.push({ ...payload.items[0], name: "goose" });
+    payload.total = 2;
+    await route.fulfill({
+      status: 200,
+      headers,
+      body: JSON.stringify(payload),
+    });
+  });
+  let submitted: unknown = null;
+  await page.route("http://localhost:8000/jobs**", async (route) => {
+    const request = route.request();
+    const headers = corsHeaders(request);
+    if (request.method() === "OPTIONS") {
+      await route.fulfill({ status: 204, headers });
+      return;
+    }
+    if (request.method() === "POST") {
+      submitted = request.postDataJSON();
+      await route.fulfill({
+        status: 202,
+        headers,
+        body: JSON.stringify({
+          job_id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+          submitted_at: "2026-08-24T12:00:00Z",
+          kind: "harbor_run",
+          status: "pending",
+          trial_ids: [],
+        }),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 404,
+      headers,
+      body: JSON.stringify({ detail: "no active job" }),
+    });
+  });
+
+  await page.goto(`/tasks/${TASK_ID}`);
+
+  const selector = page.getByRole("combobox", { name: "aider model" });
+  await expect(selector.getByRole("option", { name: new RegExp(serverOnlyModel) })).toBeAttached();
+  await expect(selector.getByRole("option", { name: /server response.*Free/ })).toBeEnabled();
+  const stale = selector.getByRole("option", { name: /Stale visible model.*cache_expired/ });
+  await expect(stale).toBeDisabled();
+  await expect(page.getByText(new RegExp(`${credentialId}.*byo_api_key`))).toBeAttached();
+  await expect(page.getByRole("textbox", { name: /model/i })).toHaveCount(0);
+
+  await page.getByRole("combobox", { name: "Add harness" }).selectOption("goose");
+  await page.getByRole("button", { name: "Add harness" }).click();
+  await expect(page.getByRole("combobox", { name: "goose model" })).toBeEnabled();
+  await page.getByRole("button", { name: "▸ Run", exact: true }).first().click();
+  await expect.poll(() => submitted).toEqual({
+    task_id: TASK_ID,
+    targets: [
+      { harness: "aider", provider_model_id: serverOnlyModel },
+      { harness: "goose", provider_model_id: serverOnlyModel },
+    ],
+    credential_id: credentialId,
+  });
+});
+
 test("a read-only identity loses the write affordances", async ({ page }) => {
   await routeAgentRoster(page);
   await routeAuthoringWorkspace(page);

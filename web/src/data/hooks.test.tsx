@@ -22,6 +22,7 @@ import {
   useLiveTranscript,
   usePlatformRun,
   useTaskList,
+  useVault,
   useWorkspace,
   type NavigationIntents,
 } from "./hooks";
@@ -70,6 +71,7 @@ describe("queryKeys", () => {
     expect(queryKeys.transcript("r1", "u1")).toEqual(["trial", "r1", "u1", "transcript"]);
     expect(queryKeys.grade("r1", "u1")).toEqual(["trial", "r1", "u1", "grade"]);
     expect(queryKeys.agents("u1")).toEqual(["agents", "u1"]);
+    expect(queryKeys.credentials("u1")).toEqual(["credentials", "u1"]);
     expect(queryKeys.job("j1", "u1")).toEqual(["job", "j1", "u1"]);
     expect(queryKeys.draftAuthoring("d1", "u1")).toEqual([
       "draft",
@@ -765,6 +767,85 @@ describe("useAgentRoster", () => {
     expect(client.getQueryData(queryKeys.agents("dev-reviewer"))).toMatchObject({
       items: [{ name: "claude-code" }],
     });
+  });
+});
+
+describe("useVault", () => {
+  it("isolates credential metadata by identity and aborts the old request", async () => {
+    const loads = vi.spyOn(api, "fetchCredentials").mockImplementation(
+      async (devUserId: string) => [
+        {
+          id: devUserId === "dev-contributor"
+            ? "d13b3791-bba3-4ba8-a328-ad21f0696510"
+            : "9a9e3327-38ae-451e-a486-cebc7ce60ff5",
+          provider: "openrouter",
+          kind: "api_key",
+          label: devUserId,
+          fingerprint: "metadata",
+          hint: "sk-or-v1…safe",
+          credentialSource: "byo_api_key",
+          usable: true,
+          createdAt: "2026-08-24T12:00:00Z",
+        },
+      ],
+    );
+    const { client, Wrapper } = wrapper({ gcTime: Infinity });
+    const mounted = renderHook(({ user }) => useVault(user), {
+      initialProps: { user: "dev-contributor" },
+      wrapper: Wrapper,
+    });
+    await waitFor(() =>
+      expect(mounted.result.current.resources.credentials?.[0]?.label).toBe(
+        "dev-contributor",
+      ),
+    );
+
+    mounted.rerender({ user: "dev-reviewer" });
+    await waitFor(() =>
+      expect(mounted.result.current.resources.credentials?.[0]?.label).toBe(
+        "dev-reviewer",
+      ),
+    );
+
+    expect(loads.mock.calls.map(([user]) => user)).toEqual([
+      "dev-contributor",
+      "dev-reviewer",
+    ]);
+    expect(client.getQueryData(queryKeys.credentials("dev-contributor"))).toBeDefined();
+    expect(client.getQueryData(queryKeys.credentials("dev-reviewer"))).toBeDefined();
+  });
+
+  it("never places registration secret variables in the TanStack mutation cache", async () => {
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+    vi.spyOn(api, "addCredential").mockResolvedValue({
+      id: "d13b3791-bba3-4ba8-a328-ad21f0696510",
+      provider: "openrouter",
+      kind: "api_key",
+      label: "router",
+      fingerprint: "metadata",
+      hint: "sk-or-v1…safe",
+      credentialSource: "byo_api_key",
+      usable: true,
+      createdAt: "2026-08-24T12:00:00Z",
+    });
+    const { client, Wrapper } = wrapper({ gcTime: Infinity });
+    const mounted = renderHook(() => useVault("dev-contributor"), {
+      wrapper: Wrapper,
+    });
+    await waitFor(() => expect(mounted.result.current.isLoading).toBe(false));
+    const secret = "sk-or-v1-cache-canary-secret";
+
+    await act(async () => {
+      await mounted.result.current.actions["credentials.add"]?.({
+        provider: "openrouter",
+        kind: "api_key",
+        label: "router",
+        secret,
+      });
+    });
+
+    expect(JSON.stringify(client.getQueryCache().getAll())).not.toContain(secret);
+    expect(JSON.stringify(client.getMutationCache().getAll())).not.toContain(secret);
   });
 });
 

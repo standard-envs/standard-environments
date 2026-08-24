@@ -22,6 +22,7 @@ import type {
   TaskSummary,
   Transcript,
   TrialSummary,
+  RunTargetSelection,
 } from "@/contracts";
 
 import { MIN_CREDENTIAL_LENGTH } from "@/contracts";
@@ -55,8 +56,14 @@ export interface PlatformJob {
 
 export interface StartRunInput {
   readonly taskId: string;
-  readonly agent: string;
+  /** Legacy single-agent path. */
+  readonly agent?: string;
   readonly model?: string;
+  /** Ordered live-catalog path; credential identity is coherent at request level. */
+  readonly targets?: readonly Pick<
+    RunTargetSelection,
+    "harness" | "providerModelId"
+  >[];
   readonly credentialId?: string;
   readonly devUserId: string;
 }
@@ -104,30 +111,124 @@ const trialWireSchema = z.object({
   ),
 });
 
+const credentialProviderWireSchema = z.enum([
+  "anthropic",
+  "openai",
+  "google",
+  "openrouter",
+]);
+const credentialKindWireSchema = z.enum(["oauth_subscription", "api_key"]);
+const credentialSourceWireSchema = z.enum([
+  "platform",
+  "byo_oauth",
+  "byo_api_key",
+  "unknown",
+]);
+const catalogReasonWireSchema = z.enum([
+  "credential_unusable",
+  "harbor_unavailable",
+  "provider_timeout",
+  "provider_rate_limited",
+  "provider_unavailable",
+  "invalid_response",
+  "response_too_large",
+  "cache_expired",
+]);
+const nullableDecimal = z.string().nullable();
+const agentModelPriceWireSchema = z.object({
+  input_usd_per_token: z.string(),
+  output_usd_per_token: z.string(),
+  request_usd: nullableDecimal,
+  image_usd: nullableDecimal,
+  web_search_usd: nullableDecimal,
+  internal_reasoning_usd: nullableDecimal,
+  input_cache_read_usd_per_token: nullableDecimal,
+  input_cache_write_usd_per_token: nullableDecimal,
+  currency: z.literal("USD"),
+  token_unit: z.literal("token"),
+  request_unit: z.literal("request"),
+  image_unit: z.literal("image"),
+  observed_at: z.string().datetime({ offset: true }),
+});
+const agentCatalogModelWireSchema = z.object({
+  provider_model_id: z.string().min(1),
+  harbor_model_name: z.string().min(1),
+  display_name: z.string().min(1),
+  context_length: z.number().int().nonnegative(),
+  input_modalities: z.array(z.string()),
+  output_modalities: z.array(z.string()),
+  supported_parameters: z.array(z.string()),
+  price: agentModelPriceWireSchema,
+  is_free: z.boolean(),
+  available: z.boolean(),
+  availability_reason: catalogReasonWireSchema.nullable().optional(),
+});
+const agentModelCatalogWireSchema = z.object({
+  state: z.enum(["runtime_default", "credential_derived", "unknown"]),
+  choices: z.array(z.string()),
+  freshness: z.enum(["fresh", "stale", "unavailable"]).nullable().optional(),
+  reason: catalogReasonWireSchema.nullable().optional(),
+  models: z.array(agentCatalogModelWireSchema).optional(),
+  observed_at: z.string().datetime({ offset: true }).nullable().optional(),
+  fresh_until: z.string().datetime({ offset: true }).nullable().optional(),
+  stale_until: z.string().datetime({ offset: true }).nullable().optional(),
+  provider_total: z.number().int().nonnegative().optional(),
+  truncated: z.boolean().optional(),
+});
+const agentRosterWireSchema = z
+  .object({
+    name: z.string().min(1),
+    state: z.enum(["available", "unavailable"]),
+    credential_provider: credentialProviderWireSchema.nullable(),
+    credential_kinds: z.array(credentialKindWireSchema),
+    satisfying_credential_id: z.string().uuid().nullable(),
+    satisfying_credential_source: credentialSourceWireSchema.nullable(),
+    reason: z.string().min(1).nullable(),
+    model_catalog: agentModelCatalogWireSchema,
+  })
+  .superRefine((agent, context) => {
+    if (agent.credential_provider !== "openrouter") return;
+    const catalog = agent.model_catalog;
+    if (
+      catalog.freshness === undefined ||
+      catalog.reason === undefined ||
+      catalog.models === undefined ||
+      catalog.observed_at === undefined ||
+      catalog.fresh_until === undefined ||
+      catalog.stale_until === undefined ||
+      catalog.provider_total === undefined ||
+      catalog.truncated === undefined
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["model_catalog"],
+        message: "OpenRouter requires complete live catalog metadata",
+      });
+    }
+  });
 const agentRosterPageWireSchema = z.object({
-  items: z.array(
-    z.object({
-      name: z.string().min(1),
-      state: z.enum(["available", "unavailable"]),
-      credential_provider: z
-        .enum(["anthropic", "openai", "google"])
-        .nullable(),
-      credential_kinds: z.array(z.enum(["oauth_subscription", "api_key"])),
-      satisfying_credential_id: z.string().uuid().nullable(),
-      satisfying_credential_source: z
-        .enum(["platform", "byo_oauth", "byo_api_key", "unknown"])
-        .nullable(),
-      reason: z.string().min(1).nullable(),
-      model_catalog: z.object({
-        state: z.enum(["runtime_default", "credential_derived", "unknown"]),
-        choices: z.array(z.string()),
-      }),
-    }),
-  ),
+  items: z.array(agentRosterWireSchema),
   total: z.number().int().nonnegative(),
   limit: z.number().int().positive(),
   offset: z.number().int().nonnegative(),
 });
+
+const credentialWireSchema = z.object({
+  credential_id: z.string().uuid(),
+  provider: credentialProviderWireSchema,
+  kind: credentialKindWireSchema,
+  label: z.string().min(1),
+  fingerprint: z.string().min(1),
+  hint: z.string().min(1),
+  credential_source: credentialSourceWireSchema,
+  health: z.string().min(1),
+  usable: z.boolean(),
+  unusable_reason: z.string().min(1).nullable(),
+  created_at: z.string().datetime({ offset: true }),
+  last_used_at: z.string().datetime({ offset: true }).nullable(),
+  expires_at: z.string().datetime({ offset: true }).nullable(),
+  revoked_at: z.string().datetime({ offset: true }).nullable(),
+}).strict();
 
 const digestWireSchema = z.string().regex(/^sha256:[0-9a-f]{64}$/);
 
@@ -240,7 +341,7 @@ function jobErrorDetail(payload: unknown, status: number): string {
 function requestErrorDetail(
   payload: unknown,
   status: number,
-  subject: "Job" | "Task",
+  subject: "Job" | "Task" | "Credential",
 ): string {
   if (!payload || typeof payload !== "object" || !("detail" in payload)) {
     return `${subject} request failed with HTTP ${status}`;
@@ -257,8 +358,15 @@ function requestErrorDetail(
   return `${subject} request failed with HTTP ${status}`;
 }
 
-/** Launch one task/agent pair through the durable platform job seam. */
+/** Launch one legacy pair or one exact ordered live-catalog target matrix. */
 export async function startRun(input: StartRunInput): Promise<PlatformJob> {
+  const hasTargets = Boolean(input.targets?.length);
+  if (hasTargets && !input.credentialId) {
+    throw new Error("An ordered target matrix requires one credential.");
+  }
+  if (!hasTargets && !input.agent) {
+    throw new Error("A legacy run requires one agent.");
+  }
   const taskId = await resolveLaunchTaskId(input.taskId, input.devUserId);
   return jobRequest("/jobs", {
     method: "POST",
@@ -268,8 +376,17 @@ export async function startRun(input: StartRunInput): Promise<PlatformJob> {
     },
     body: JSON.stringify({
       task_id: taskId,
-      agents: [input.agent],
-      ...(input.model ? { models: [input.model] } : {}),
+      ...(hasTargets
+        ? {
+            targets: input.targets?.map((target) => ({
+              harness: target.harness,
+              provider_model_id: target.providerModelId,
+            })),
+          }
+        : {
+            agents: [input.agent],
+            ...(input.model ? { models: [input.model] } : {}),
+          }),
       ...(input.credentialId ? { credential_id: input.credentialId } : {}),
     }),
   });
@@ -320,7 +437,6 @@ const store = {
     criteria: [...fixtures.criteria.criteria],
   } as CriteriaSet,
   grade: { ...fixtures.grade, entries: [...fixtures.grade.entries] } as GradeReport,
-  credentials: [...fixtures.credentials] as Credential[],
 };
 
 export async function fetchTaskList(
@@ -422,6 +538,60 @@ export async function fetchAgentRoster(
       modelCatalog: {
         state: agent.model_catalog.state,
         choices: agent.model_catalog.choices,
+        ...(agent.model_catalog.freshness
+          ? { freshness: agent.model_catalog.freshness }
+          : {}),
+        ...(agent.model_catalog.reason ? { reason: agent.model_catalog.reason } : {}),
+        ...(agent.model_catalog.models
+          ? {
+              models: agent.model_catalog.models.map((model) => ({
+                providerModelId: model.provider_model_id,
+                harborModelName: model.harbor_model_name,
+                displayName: model.display_name,
+                contextLength: model.context_length,
+                inputModalities: model.input_modalities,
+                outputModalities: model.output_modalities,
+                supportedParameters: model.supported_parameters,
+                price: {
+                  inputUsdPerToken: model.price.input_usd_per_token,
+                  outputUsdPerToken: model.price.output_usd_per_token,
+                  requestUsd: model.price.request_usd,
+                  imageUsd: model.price.image_usd,
+                  webSearchUsd: model.price.web_search_usd,
+                  internalReasoningUsd: model.price.internal_reasoning_usd,
+                  inputCacheReadUsdPerToken:
+                    model.price.input_cache_read_usd_per_token,
+                  inputCacheWriteUsdPerToken:
+                    model.price.input_cache_write_usd_per_token,
+                  currency: model.price.currency,
+                  tokenUnit: model.price.token_unit,
+                  requestUnit: model.price.request_unit,
+                  imageUnit: model.price.image_unit,
+                  observedAt: model.price.observed_at,
+                },
+                isFree: model.is_free,
+                available: model.available,
+                ...(model.availability_reason
+                  ? { availabilityReason: model.availability_reason }
+                  : {}),
+              })),
+            }
+          : {}),
+        ...(agent.model_catalog.observed_at
+          ? { observedAt: agent.model_catalog.observed_at }
+          : {}),
+        ...(agent.model_catalog.fresh_until
+          ? { freshUntil: agent.model_catalog.fresh_until }
+          : {}),
+        ...(agent.model_catalog.stale_until
+          ? { staleUntil: agent.model_catalog.stale_until }
+          : {}),
+        ...(agent.model_catalog.provider_total !== undefined
+          ? { providerTotal: agent.model_catalog.provider_total }
+          : {}),
+        ...(agent.model_catalog.truncated !== undefined
+          ? { truncated: agent.model_catalog.truncated }
+          : {}),
       },
     })),
   };
@@ -584,61 +754,90 @@ export async function setGroundTruth(
  * the worker resolving it one step before a subprocess launch, which is not a
  * path the browser is on.
  */
-export async function fetchCredentials(): Promise<readonly Credential[]> {
-  return delay(store.credentials);
+function credentialFromWire(
+  wire: z.infer<typeof credentialWireSchema>,
+): Credential {
+  return {
+    id: wire.credential_id,
+    provider: wire.provider,
+    kind: wire.kind,
+    label: wire.label,
+    fingerprint: wire.fingerprint,
+    hint: wire.hint,
+    credentialSource: wire.credential_source,
+    usable: wire.usable,
+    ...(wire.unusable_reason ? { unusableReason: wire.unusable_reason } : {}),
+    createdAt: wire.created_at,
+    ...(wire.last_used_at ? { lastUsedAt: wire.last_used_at } : {}),
+    ...(wire.expires_at ? { expiresAt: wire.expires_at } : {}),
+    ...(wire.revoked_at ? { revokedAt: wire.revoked_at } : {}),
+  };
 }
 
-export async function addCredential(draft: CredentialDraft): Promise<Credential> {
+async function credentialResponse(response: Response): Promise<Credential> {
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new ApiRequestError(
+      requestErrorDetail(payload, response.status, "Credential"),
+      response.status,
+    );
+  }
+  return credentialFromWire(credentialWireSchema.parse(payload));
+}
+
+export async function fetchCredentials(
+  devUserId: string,
+  signal?: AbortSignal,
+): Promise<readonly Credential[]> {
+  const response = await fetch(`${API_BASE_URL}/settings/credentials`, {
+    method: "GET",
+    headers: { "X-Dev-User": devUserId },
+    signal,
+  });
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new ApiRequestError(
+      requestErrorDetail(payload, response.status, "Credential"),
+      response.status,
+    );
+  }
+  return z.array(credentialWireSchema).parse(payload).map(credentialFromWire);
+}
+
+export async function addCredential(
+  draft: CredentialDraft,
+  devUserId: string,
+): Promise<Credential> {
   if (draft.secret.length < MIN_CREDENTIAL_LENGTH) {
-    // The server refuses this independently and is the authority; refusing
-    // here too keeps a value that will be rejected from travelling at all.
     throw new Error(
       `A credential shorter than ${MIN_CREDENTIAL_LENGTH} characters is refused: ` +
         "the artifact scrubber would replace every occurrence of it in trial " +
         "logs and verifier output, corrupting them.",
     );
   }
-  if (
-    store.credentials.some(
-      (c) => c.provider === draft.provider && c.label === draft.label,
-    )
-  ) {
-    throw new Error(
-      `A ${draft.provider} credential named "${draft.label}" already exists; ` +
-        "revoke it first to replace it.",
-    );
-  }
-  const created: Credential = {
-    id: `cred_${Math.random().toString(36).slice(2, 10)}`,
-    provider: draft.provider,
-    kind: draft.kind,
-    label: draft.label,
-    // The server computes both from the secret and returns only these. The
-    // stand-in derives them from length and tail so the shape is right; the
-    // value is meaningless either way, which is what makes it safe to fake.
-    fingerprint: `${draft.secret.length}`.padStart(32, "0"),
-    hint: draft.secret.trimStart().startsWith("{")
-      ? "auth.json"
-      : `${draft.secret.slice(0, 7)}…${draft.secret.slice(-4)}`,
-    credentialSource: draft.kind === "oauth_subscription" ? "byo_oauth" : "byo_api_key",
-    usable: !(draft.provider === "google" && draft.kind === "oauth_subscription"),
-    unusableReason:
-      draft.provider === "google" && draft.kind === "oauth_subscription"
-        ? "google oauth_subscription has no verified credential mapping — its subscription terms are unresearched"
-        : undefined,
-    createdAt: new Date().toISOString(),
-  };
-  // The draft's `secret` is dropped here and never enters the store. That is
-  // the same shape as the server, where the plaintext goes to a `SecretStore`
-  // and only a reference reaches the row.
-  store.credentials = [created, ...store.credentials];
-  return delay(created);
+  return credentialResponse(
+    await fetch(`${API_BASE_URL}/settings/credentials`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "X-Dev-User": devUserId,
+      },
+      body: JSON.stringify(draft),
+    }),
+  );
 }
 
-export async function revokeCredential(credentialId: string): Promise<void> {
-  // Revocation is a timestamp, not a delete (D14): a past trial's provenance
-  // has to survive its credential. The list endpoint filters revoked rows out
-  // by default, which is why this reads as a removal from the UI's side.
-  store.credentials = store.credentials.filter((c) => c.id !== credentialId);
-  await delay(undefined);
+export async function revokeCredential(
+  credentialId: string,
+  devUserId: string,
+): Promise<void> {
+  await credentialResponse(
+    await fetch(
+      `${API_BASE_URL}/settings/credentials/${encodeURIComponent(credentialId)}`,
+      {
+        method: "DELETE",
+        headers: { "X-Dev-User": devUserId },
+      },
+    ),
+  );
 }

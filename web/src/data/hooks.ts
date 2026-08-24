@@ -11,7 +11,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import type { CredentialDraft, Transcript, TranscriptStep } from "@/contracts";
+import type {
+  CredentialDraft,
+  RunTargetSelection,
+  Transcript,
+  TranscriptStep,
+} from "@/contracts";
 import type { AtifStep, AtifTrajectory } from "@/contracts/atif";
 import { parseObservation, redactArtifact, redactSecrets } from "@/lib/atif";
 import type { ActionEnvelope, ResourceEnvelope } from "@/modules/types";
@@ -45,7 +50,7 @@ export const queryKeys = {
     ["trial", trialId, devUserId, "grade"] as const,
   trialTask: (trialId: string, devUserId: string) =>
     ["trial", trialId, devUserId, "task"] as const,
-  credentials: () => ["credentials"] as const,
+  credentials: (devUserId: string) => ["credentials", devUserId] as const,
   agents: (devUserId: string) => ["agents", devUserId] as const,
   job: (jobId: string, devUserId = "") => ["job", jobId, devUserId] as const,
   launchTask: (taskId: string, devUserId: string) =>
@@ -175,7 +180,11 @@ export function usePlatformRun(taskId: string, devUserId: string) {
 
   const launchAsync = launch.mutateAsync;
   const start = useCallback(
-    async (agent: string, model?: string, credentialId?: string) => {
+    async (
+      selection: string | readonly RunTargetSelection[],
+      model?: string,
+      credentialId?: string,
+    ) => {
       const requestKey = `${taskId}\u0000${devUserId}`;
       setPending((current) => ({
         ...current,
@@ -185,8 +194,14 @@ export function usePlatformRun(taskId: string, devUserId: string) {
       try {
         const launchedJob = await launchAsync({
           taskId,
-          agent,
-          ...(model ? { model } : {}),
+          ...(typeof selection === "string"
+            ? { agent: selection, ...(model ? { model } : {}) }
+            : {
+                targets: selection.map((target) => ({
+                  harness: target.harness,
+                  providerModelId: target.providerModelId,
+                })),
+              }),
           ...(credentialId ? { credentialId } : {}),
           devUserId,
         });
@@ -978,47 +993,50 @@ export interface Vault {
  * reach it would make every existing query fire for a page that wants none of
  * them.
  *
- * The mutations deliberately do **not** swallow their errors. A credential
- * that failed to store must surface as a message in the form -- the scrubber's
- * refusal is the useful part -- so `mutateAsync` rejects through to the module,
- * which is why the action wrappers here re-throw rather than returning void on
- * failure.
+ * Actions deliberately do **not** swallow errors. They also bypass TanStack's
+ * mutation cache because it retains variables, and credential drafts contain a
+ * write-only secret.
  */
-export function useVault(): Vault {
+export function useVault(devUserId: string): Vault {
   const queryClient = useQueryClient();
+  const credentialKey = useMemo(
+    () => queryKeys.credentials(devUserId),
+    [devUserId],
+  );
 
   const credentials = useQuery({
-    queryKey: queryKeys.credentials(),
-    queryFn: api.fetchCredentials,
+    queryKey: credentialKey,
+    queryFn: ({ signal }) => api.fetchCredentials(devUserId, signal),
   });
 
-  const invalidate = () =>
-    queryClient.invalidateQueries({ queryKey: queryKeys.credentials() });
+  const invalidatePrivateMetadata = useCallback(
+    () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: credentialKey }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.agents(devUserId) }),
+      ]),
+    [credentialKey, devUserId, queryClient],
+  );
 
-  const add = useMutation({ mutationFn: api.addCredential, onSuccess: invalidate });
-  const revoke = useMutation({
-    mutationFn: api.revokeCredential,
-    onSuccess: invalidate,
-  });
-
-  const addAsync = add.mutateAsync;
-  const revokeAsync = revoke.mutateAsync;
+  // Deliberately no useMutation: TanStack retains mutation variables, which
+  // would put a write-only credential secret into its inspectable cache.
+  const actions: ActionEnvelope = useMemo(
+    () => ({
+      "credentials.add": async (draft: CredentialDraft) => {
+        await api.addCredential(draft, devUserId);
+        await invalidatePrivateMetadata();
+      },
+      "credentials.revoke": async (credentialId: string) => {
+        await api.revokeCredential(credentialId, devUserId);
+        await invalidatePrivateMetadata();
+      },
+    }),
+    [devUserId, invalidatePrivateMetadata],
+  );
 
   const resources: ResourceEnvelope = useMemo(
     () => ({ credentials: credentials.data }),
     [credentials.data],
-  );
-
-  const actions: ActionEnvelope = useMemo(
-    () => ({
-      "credentials.add": async (draft: CredentialDraft) => {
-        await addAsync(draft);
-      },
-      "credentials.revoke": async (credentialId: string) => {
-        await revokeAsync(credentialId);
-      },
-    }),
-    [addAsync, revokeAsync],
   );
 
   return {

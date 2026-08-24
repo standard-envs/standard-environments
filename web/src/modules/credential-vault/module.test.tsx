@@ -160,6 +160,53 @@ describe("adding a credential", () => {
     expect(screen.getByText(/already registered/)).toBeInTheDocument();
   });
 
+  it("offers OpenRouter only as an API key and clears secret state after success", async () => {
+    const user = userEvent.setup();
+    const add = vi.fn(async () => {});
+    renderVault([], { providers: ["openrouter"] }, { "credentials.add": add });
+
+    await user.click(screen.getByRole("button", { name: /Add credential/ }));
+    expect(screen.getByRole("option", { name: "OpenRouter" })).toBeVisible();
+    expect(screen.queryByRole("option", { name: "OAuth subscription" })).not.toBeInTheDocument();
+    const secret = "sk-or-v1-not-a-real-secret";
+    const field = screen.getByLabelText("credential secret");
+    await user.type(field, secret);
+    await user.click(screen.getByRole("button", { name: /Store credential/ }));
+
+    expect(add).toHaveBeenCalledWith({
+      provider: "openrouter",
+      kind: "api_key",
+      label: "Untitled",
+      secret,
+    });
+    expect(field).toHaveValue("");
+    expect(document.body.innerHTML).not.toContain(secret);
+  });
+
+  it("clears and redacts secret state after an error and on unmount", async () => {
+    const user = userEvent.setup();
+    const secret = "sk-or-v1-error-canary-secret";
+    const add = vi.fn(async () => {
+      throw new Error(`provider rejected ${secret}`);
+    });
+    const rendered = renderVault(
+      [],
+      { providers: ["openrouter"] },
+      { "credentials.add": add },
+    );
+
+    await user.click(screen.getByRole("button", { name: /Add credential/ }));
+    const field = screen.getByLabelText("credential secret");
+    await user.type(field, secret);
+    await user.click(screen.getByRole("button", { name: /Store credential/ }));
+
+    expect(field).toHaveValue("");
+    expect(document.body.innerHTML).not.toContain(secret);
+    expect(screen.getByRole("alert")).toHaveTextContent("[redacted]");
+    rendered.unmount();
+    expect(document.body.innerHTML).not.toContain(secret);
+  });
+
   it("offers only the providers a host configured", async () => {
     const user = userEvent.setup();
     renderVault([], { providers: ["anthropic"] });

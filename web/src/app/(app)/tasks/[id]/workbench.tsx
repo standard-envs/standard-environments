@@ -16,7 +16,11 @@ import { StateChip } from "@/components/state-chip";
 import { AgentSelector } from "@/components/agent-selector";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
-import type { AgentRosterEntry, GateCheck } from "@/contracts";
+import type {
+  AgentRosterEntry,
+  GateCheck,
+  RunTargetSelection,
+} from "@/contracts";
 import { useAgentRoster, usePlatformRun, useWorkspace } from "@/data/hooks";
 import { workbenchLayout } from "@/data/layouts";
 import { useIdentity } from "@/lib/identity";
@@ -26,8 +30,9 @@ import { ModuleHost } from "@/modules/host";
 export function Workbench({ taskId }: { taskId: string }) {
   const router = useRouter();
   const { capabilities, identity } = useIdentity();
-  const [chosenAgent, setChosenAgent] = useState<string>("");
-  const [chosenModel, setChosenModel] = useState<string>("");
+  const [chosenTargets, setChosenTargets] = useState<
+    readonly RunTargetSelection[]
+  >([]);
   const run = usePlatformRun(taskId, identity.userId);
   const activeTrial = run.job?.trialIds[0] ?? run.job?.liveTrialIds[0];
 
@@ -53,24 +58,34 @@ export function Workbench({ taskId }: { taskId: string }) {
     "authoring",
   );
   const agents = useAgentRoster(identity.userId);
-  const roster = agents.data ?? [];
-  const selectedAgent = selectAvailableAgent(roster, chosenAgent);
-  const selectedModel = selectAvailableModel(roster, selectedAgent, chosenModel);
-  const selectedCredentialId = roster.find(
-    (agent) => agent.name === selectedAgent,
-  )?.satisfyingCredentialId;
+  const roster = useMemo(() => agents.data ?? [], [agents.data]);
+  const selectedTargets = useMemo(
+    () => selectAvailableTargets(roster, chosenTargets),
+    [chosenTargets, roster],
+  );
+  const targetRefusal = useMemo(
+    () => runTargetRefusal(roster, chosenTargets),
+    [chosenTargets, roster],
+  );
+  const selectedCredentialId = selectedTargets[0]?.credentialId;
 
   const task = resources.task;
   const startPlatformRun = run.start;
   const startRun = useCallback(() => {
-    if (selectedAgent) {
-      void startPlatformRun(
-        selectedAgent,
-        selectedModel || undefined,
-        selectedCredentialId,
-      ).catch(() => undefined);
-    }
-  }, [selectedAgent, selectedCredentialId, selectedModel, startPlatformRun]);
+    const first = selectedTargets[0];
+    if (!first) return;
+    const liveCatalog = roster.find(
+      (agent) => agent.name === first.harness,
+    )?.modelCatalog.models;
+    const request = liveCatalog
+      ? startPlatformRun(selectedTargets, undefined, selectedCredentialId)
+      : startPlatformRun(
+          first.harness,
+          first.providerModelId,
+          selectedCredentialId,
+        );
+    void request.catch(() => undefined);
+  }, [roster, selectedCredentialId, selectedTargets, startPlatformRun]);
 
   const runIsActive = run.job?.status === "pending" || run.job?.status === "running";
 
@@ -100,25 +115,20 @@ export function Workbench({ taskId }: { taskId: string }) {
         <div className="flex-1" />
         <AgentSelector
           agents={roster}
-          value={selectedAgent}
-          onChange={(agent) => {
-            setChosenAgent(agent);
-            setChosenModel("");
-          }}
-          modelValue={selectedModel}
-          onModelChange={setChosenModel}
+          targets={selectedTargets}
+          onTargetsChange={setChosenTargets}
           isLoading={agents.isPending && agents.fetchStatus !== "idle"}
         />
         <Button
           onClick={startRun}
           disabled={
-            !selectedAgent ||
+            selectedTargets.length === 0 ||
             runIsActive ||
             run.isStarting ||
             run.isResolvingTask ||
             !run.canStart
           }
-          title={run.unavailableReason ?? undefined}
+          title={targetRefusal ?? run.unavailableReason ?? undefined}
         >
           ▸ {runIsActive || run.isStarting ? "Running…" : "Run"}
         </Button>
@@ -185,14 +195,14 @@ export function Workbench({ taskId }: { taskId: string }) {
             <EmptyRun
               onRun={startRun}
               disabled={
-                !selectedAgent ||
+                selectedTargets.length === 0 ||
                 runIsActive ||
                 run.isStarting ||
                 run.isResolvingTask ||
                 !run.canStart
               }
               status={run.job?.status}
-              unavailableReason={run.unavailableReason}
+              unavailableReason={targetRefusal ?? run.unavailableReason}
             />
           )}
         </section>
@@ -214,30 +224,125 @@ export function Workbench({ taskId }: { taskId: string }) {
   );
 }
 
-export function selectAvailableAgent(
-  roster: readonly AgentRosterEntry[],
-  chosenAgent: string,
-): string {
-  return (
-    (chosenAgent &&
-    roster.some(
-      (agent) => agent.name === chosenAgent && agent.state === "available",
-    )
-      ? chosenAgent
-      : roster.find((agent) => agent.state === "available")?.name) ?? ""
-  );
+function initialTarget(agent: AgentRosterEntry): RunTargetSelection | null {
+  if (agent.state !== "available") return null;
+  const liveModels = agent.modelCatalog.models;
+  const providerModelId = liveModels
+    ? agent.modelCatalog.freshness === "fresh"
+      ? liveModels.find((model) => model.available)?.providerModelId
+      : undefined
+    : agent.modelCatalog.choices[0];
+  if (liveModels && !providerModelId) return null;
+  return {
+    harness: agent.name,
+    ...(providerModelId ? { providerModelId } : {}),
+    ...(agent.satisfyingCredentialId
+      ? { credentialId: agent.satisfyingCredentialId }
+      : {}),
+    ...(agent.satisfyingCredentialSource
+      ? { credentialSource: agent.satisfyingCredentialSource }
+      : {}),
+  };
 }
 
-export function selectAvailableModel(
+function targetIsCurrent(
   roster: readonly AgentRosterEntry[],
-  agentName: string,
-  chosenModel: string,
-): string {
-  const choices =
-    roster.find((agent) => agent.name === agentName)?.modelCatalog.choices ?? [];
-  return chosenModel && choices.includes(chosenModel)
-    ? chosenModel
-    : (choices[0] ?? "");
+  target: RunTargetSelection,
+): boolean {
+  const agent = roster.find((candidate) => candidate.name === target.harness);
+  if (!agent || agent.state !== "available") return false;
+  if (agent.satisfyingCredentialId !== target.credentialId) return false;
+  const liveModels = agent.modelCatalog.models;
+  if (liveModels) {
+    return (
+      agent.modelCatalog.freshness === "fresh" &&
+      liveModels.some(
+        (model) =>
+          model.providerModelId === target.providerModelId && model.available,
+      )
+    );
+  }
+  return target.providerModelId
+    ? agent.modelCatalog.choices.includes(target.providerModelId)
+    : agent.modelCatalog.choices.length === 0;
+}
+
+export function selectAvailableTargets(
+  roster: readonly AgentRosterEntry[],
+  chosenTargets: readonly RunTargetSelection[],
+): readonly RunTargetSelection[] {
+  if (chosenTargets.length === 0) {
+    for (const agent of roster) {
+      const target = initialTarget(agent);
+      if (target) return [target];
+    }
+    return [];
+  }
+  const credentials = new Set(
+    chosenTargets.map((target) => target.credentialId ?? ""),
+  );
+  if (credentials.size !== 1) return [];
+  if (
+    chosenTargets.length > 1 &&
+    chosenTargets.some(
+      (target) =>
+        !roster.find((agent) => agent.name === target.harness)?.modelCatalog
+          .models,
+    )
+  ) {
+    return [];
+  }
+  return chosenTargets.every((target) => targetIsCurrent(roster, target))
+    ? chosenTargets
+    : [];
+}
+
+export function runTargetRefusal(
+  roster: readonly AgentRosterEntry[],
+  chosenTargets: readonly RunTargetSelection[],
+): string | null {
+  if (chosenTargets.length === 0) return null;
+  const credentials = new Set(
+    chosenTargets.map((target) => target.credentialId ?? ""),
+  );
+  if (credentials.size !== 1) {
+    return "All ordered targets must use one credential.";
+  }
+  if (
+    chosenTargets.length > 1 &&
+    chosenTargets.some(
+      (target) =>
+        !roster.find((agent) => agent.name === target.harness)?.modelCatalog
+          .models,
+    )
+  ) {
+    return "Ordered multi-harness runs require live server models.";
+  }
+  for (const target of chosenTargets) {
+    const agent = roster.find((candidate) => candidate.name === target.harness);
+    if (!agent) return "The selected harness is no longer in the server roster.";
+    if (agent.state !== "available") return agent.reason ?? "unavailable";
+    if (agent.satisfyingCredentialId !== target.credentialId) {
+      return "All ordered targets must use one credential.";
+    }
+    if (agent.modelCatalog.models) {
+      if (agent.modelCatalog.freshness !== "fresh") {
+        return agent.modelCatalog.reason ?? "unavailable";
+      }
+      const model = agent.modelCatalog.models.find(
+        (candidate) => candidate.providerModelId === target.providerModelId,
+      );
+      if (!model?.available) {
+        return model?.availabilityReason ?? "unavailable";
+      }
+    } else if (
+      target.providerModelId &&
+      !agent.modelCatalog.choices.includes(target.providerModelId)
+    ) {
+      return "The selected model is no longer in the server roster.";
+    }
+  }
+  return null;
 }
 
 function GateIndicator({ check }: { check: GateCheck }) {

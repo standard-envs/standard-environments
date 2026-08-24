@@ -21,7 +21,7 @@ export const credentialVaultConfigSchema = z.object({
    * §5.3c owes that verification per provider). Empty means all.
    */
   providers: z
-    .array(z.enum(["anthropic", "openai", "google"]))
+    .array(z.enum(["anthropic", "openai", "google", "openrouter"]))
     .default([]),
 });
 

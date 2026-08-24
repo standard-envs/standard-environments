@@ -51,6 +51,7 @@ const PROVIDER_LABEL: Record<CredentialProvider, string> = {
   anthropic: "Anthropic",
   openai: "OpenAI",
   google: "Google",
+  openrouter: "OpenRouter",
 };
 
 /** Two letters, not an icon font: the glyph has to survive a font that has not
@@ -59,6 +60,7 @@ const PROVIDER_GLYPH: Record<CredentialProvider, string> = {
   anthropic: "AN",
   openai: "OA",
   google: "GO",
+  openrouter: "OR",
 };
 
 const KIND_LABEL: Record<CredentialKind, string> = {
@@ -82,12 +84,17 @@ const SECRET_HINT: Record<CredentialProvider, Record<CredentialKind, string>> = 
     oauth_subscription: "Terms unverified — stored, not runnable",
     api_key: "AIza…",
   },
+  openrouter: {
+    oauth_subscription: "OpenRouter OAuth is not supported",
+    api_key: "sk-or-v1-…",
+  },
 };
 
 const ALL_PROVIDERS: readonly CredentialProvider[] = [
   "anthropic",
   "openai",
   "google",
+  "openrouter",
 ];
 
 export default function CredentialVault({
@@ -236,8 +243,11 @@ function AddCredentialForm({
     secret: string;
   }) => Promise<void>;
 }) {
-  const [provider, setProvider] = useState<CredentialProvider>(providers[0]);
-  const [kind, setKind] = useState<CredentialKind>("oauth_subscription");
+  const initialProvider = providers[0] ?? "anthropic";
+  const [provider, setProvider] = useState<CredentialProvider>(initialProvider);
+  const [kind, setKind] = useState<CredentialKind>(
+    initialProvider === "openrouter" ? "api_key" : "oauth_subscription",
+  );
   const [label, setLabel] = useState("");
   const [secret, setSecret] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -256,14 +266,21 @@ function AddCredentialForm({
     }
     setBusy(true);
     setError(null);
+    const submittedSecret = secret;
+    // Clear browser-owned state before the network await. The request closure
+    // is the only remaining reference and TanStack never receives this draft.
+    setSecret("");
     try {
-      await onSubmit({ provider, kind, label: label.trim() || "Untitled", secret });
-      // Cleared on the way out. The value has no other home in this component
-      // and no home at all in the read model.
-      setSecret("");
+      await onSubmit({
+        provider,
+        kind,
+        label: label.trim() || "Untitled",
+        secret: submittedSecret,
+      });
       setLabel("");
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Could not store it.");
+      const message = caught instanceof Error ? caught.message : "Could not store it.";
+      setError(message.split(submittedSecret).join("[redacted]"));
     } finally {
       setBusy(false);
     }
@@ -281,7 +298,11 @@ function AddCredentialForm({
             id={`${instanceId}-provider`}
             className={field}
             value={provider}
-            onChange={(e) => setProvider(e.target.value as CredentialProvider)}
+            onChange={(e) => {
+              const next = e.target.value as CredentialProvider;
+              setProvider(next);
+              if (next === "openrouter") setKind("api_key");
+            }}
           >
             {providers.map((value) => (
               <option key={value} value={value}>
@@ -299,11 +320,11 @@ function AddCredentialForm({
             value={kind}
             onChange={(e) => setKind(e.target.value as CredentialKind)}
           >
-            {/* OAuth first because it is the primary path (R24) and the
-                cheaper one, not because it sorts first. */}
-            <option value="oauth_subscription">
-              {KIND_LABEL.oauth_subscription}
-            </option>
+            {provider !== "openrouter" ? (
+              <option value="oauth_subscription">
+                {KIND_LABEL.oauth_subscription}
+              </option>
+            ) : null}
             <option value="api_key">{KIND_LABEL.api_key}</option>
           </select>
         </label>
@@ -338,7 +359,7 @@ function AddCredentialForm({
       </label>
 
       {error ? (
-        <p className="mt-2 rounded-[var(--radius)] border border-err bg-err-dim px-2 py-1.5 text-[11.5px] leading-relaxed text-err">
+        <p role="alert" className="mt-2 rounded-[var(--radius)] border border-err bg-err-dim px-2 py-1.5 text-[11.5px] leading-relaxed text-err">
           {error}
         </p>
       ) : null}

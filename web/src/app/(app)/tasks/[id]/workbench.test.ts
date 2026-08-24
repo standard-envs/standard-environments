@@ -1,22 +1,167 @@
 import { describe, expect, it } from "vitest";
 
-import type { AgentRosterEntry } from "@/contracts";
+import type { AgentRosterEntry, RunTargetSelection } from "@/contracts";
 
-import { selectAvailableAgent } from "./workbench";
+import { runTargetRefusal, selectAvailableTargets } from "./workbench";
 
-describe("selectAvailableAgent", () => {
-  it("drops the prior identity's choice when that agent is unavailable", () => {
+const CREDENTIAL_ID = "d13b3791-bba3-4ba8-a328-ad21f0696510";
+
+function liveAgent(name: string, credentialId = CREDENTIAL_ID): AgentRosterEntry {
+  return {
+    name,
+    state: "available",
+    credentialProvider: "openrouter",
+    credentialKinds: ["api_key"],
+    satisfyingCredentialId: credentialId,
+    satisfyingCredentialSource: "byo_api_key",
+    modelCatalog: {
+      state: "credential_derived",
+      choices: ["vendor/model"],
+      freshness: "fresh",
+      models: [
+        {
+          providerModelId: "vendor/model",
+          harborModelName: "openrouter/vendor/model",
+          displayName: "Server model",
+          contextLength: 32_000,
+          inputModalities: ["text"],
+          outputModalities: ["text"],
+          supportedParameters: [],
+          price: {
+            inputUsdPerToken: "0",
+            outputUsdPerToken: "0",
+            requestUsd: null,
+            imageUsd: null,
+            webSearchUsd: null,
+            internalReasoningUsd: null,
+            inputCacheReadUsdPerToken: null,
+            inputCacheWriteUsdPerToken: null,
+            currency: "USD",
+            tokenUnit: "token",
+            requestUnit: "request",
+            imageUnit: "image",
+            observedAt: "2026-08-24T12:00:00Z",
+          },
+          isFree: true,
+          available: true,
+        },
+      ],
+      observedAt: "2026-08-24T12:00:00Z",
+      freshUntil: "2026-08-24T12:05:00Z",
+      staleUntil: "2026-08-24T12:30:00Z",
+      providerTotal: 1,
+      truncated: false,
+    },
+  };
+}
+
+const target: RunTargetSelection = {
+  harness: "aider",
+  providerModelId: "vendor/model",
+  credentialId: CREDENTIAL_ID,
+  credentialSource: "byo_api_key",
+};
+
+describe("selectAvailableTargets", () => {
+  it("starts from the first fresh server model and preserves explicit target order", () => {
+    const roster = [liveAgent("aider"), liveAgent("goose")];
+    expect(selectAvailableTargets(roster, [])).toEqual([target]);
+
+    const ordered = [
+      { ...target, harness: "goose" },
+      target,
+    ];
+    expect(selectAvailableTargets(roster, ordered)).toEqual(ordered);
+  });
+
+  it("invalidates a selected model when a roster refresh marks it stale", () => {
+    const fresh = liveAgent("aider");
+    const stale: AgentRosterEntry = {
+      ...fresh,
+      modelCatalog: {
+        ...fresh.modelCatalog,
+        freshness: "stale",
+        reason: "cache_expired",
+        choices: [],
+        models: fresh.modelCatalog.models?.map((item) => ({
+          ...item,
+          available: false,
+          availabilityReason: "cache_expired" as const,
+        })),
+      },
+    };
+
+    expect(selectAvailableTargets([stale], [target])).toEqual([]);
+    expect(runTargetRefusal([stale], [target])).toBe("cache_expired");
+  });
+
+  it("refuses a mixed satisfying credential before the run action", () => {
+    const mixed = [
+      target,
+      {
+        ...target,
+        harness: "goose",
+        credentialId: "9a9e3327-38ae-451e-a486-cebc7ce60ff5",
+      },
+    ];
+    const roster = [
+      liveAgent("aider"),
+      liveAgent("goose", "9a9e3327-38ae-451e-a486-cebc7ce60ff5"),
+    ];
+
+    expect(selectAvailableTargets(roster, mixed)).toEqual([]);
+    expect(runTargetRefusal(roster, mixed)).toMatch(/one credential/);
+  });
+
+  it("refuses multiple legacy targets rather than silently dropping one", () => {
     const roster: readonly AgentRosterEntry[] = [
       {
         name: "codex",
-        state: "unavailable",
+        state: "available",
         credentialProvider: "openai",
         credentialKinds: ["api_key"],
-        reason: "Add an OpenAI API key.",
+        satisfyingCredentialId: CREDENTIAL_ID,
+        satisfyingCredentialSource: "byo_api_key",
+        modelCatalog: { state: "runtime_default", choices: [] },
+      },
+      {
+        name: "qwen-coder",
+        state: "available",
+        credentialProvider: "openai",
+        credentialKinds: ["api_key"],
+        satisfyingCredentialId: CREDENTIAL_ID,
+        satisfyingCredentialSource: "byo_api_key",
+        modelCatalog: { state: "runtime_default", choices: [] },
+      },
+    ];
+    const legacyTargets = [
+      { harness: "codex", credentialId: CREDENTIAL_ID },
+      { harness: "qwen-coder", credentialId: CREDENTIAL_ID },
+    ];
+
+    expect(selectAvailableTargets(roster, legacyTargets)).toEqual([]);
+    expect(runTargetRefusal(roster, legacyTargets)).toMatch(/live server models/);
+  });
+
+  it("preserves the legacy single-agent runtime-default path", () => {
+    const roster: readonly AgentRosterEntry[] = [
+      {
+        name: "codex",
+        state: "available",
+        credentialProvider: "openai",
+        credentialKinds: ["api_key"],
+        satisfyingCredentialId: CREDENTIAL_ID,
+        satisfyingCredentialSource: "byo_api_key",
         modelCatalog: { state: "runtime_default", choices: [] },
       },
     ];
 
-    expect(selectAvailableAgent(roster, "codex")).toBe("");
+    expect(selectAvailableTargets(roster, [])).toEqual([
+      {
+        harness: "codex",
+        credentialId: CREDENTIAL_ID,
+        credentialSource: "byo_api_key",
+      },
+    ]);
   });
 });
