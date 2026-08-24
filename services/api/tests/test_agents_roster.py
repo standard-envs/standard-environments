@@ -121,6 +121,7 @@ async def test_roster_never_returns_credential_material(
     assert "secret_ref" not in response.text
     assert "fingerprint" not in response.text
     assert "hint" not in response.text
+    assert json.dumps(created.json()["credential_id"]) in response.text
 
 
 async def test_revoked_openrouter_credential_clears_satisfying_identity(
