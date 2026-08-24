@@ -444,6 +444,52 @@ def test_direct_harbor_api_refuses_detached_auto_consent() -> None:
         _harbor.harbor("run", "--yes", env={"PATH": "/trusted/bin"})
 
 
+def test_free_secure_gate_uses_stock_harbor_with_only_bootstrap_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_dir = tmp_path / "task"
+    jobs_dir = tmp_path / "jobs"
+    task_dir.mkdir()
+    jobs_dir.mkdir()
+    monkeypatch.setenv("OPENAI_API_KEY", "ambient-must-not-cross")
+    monkeypatch.setattr(_harbor, "require", lambda *_args: "/usr/bin/true")
+    observed: dict[str, object] = {}
+
+    def fake_run(
+        command: list[str], **kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        observed["command"] = command
+        observed["env"] = kwargs["env"]
+        config_path = Path(command[command.index("--config") + 1])
+        observed["config"] = json.loads(config_path.read_text())
+        return subprocess.CompletedProcess(command, 0, "stock output", "")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    result = _harbor.secure_gate_run(
+        task_dir=task_dir,
+        rung=GateRung.NOP,
+        jobs_dir=jobs_dir,
+    )
+
+    assert observed["command"] == [
+        "/usr/bin/true",
+        "run",
+        "--config",
+        str(jobs_dir / ".ge-launch/job.json"),
+        "--yes",
+    ]
+    assert observed["env"] == {"PATH": os.environ["PATH"]}
+    assert observed["config"] == {
+        "n_attempts": 1,
+        "agents": [{"name": "nop"}],
+        "tasks": [{"path": str(task_dir)}],
+        "jobs_dir": str(jobs_dir),
+    }
+    assert not (jobs_dir / ".ge-launch/verifier-channel.json").exists()
+    assert result.returncode == 0
+
+
 def test_secure_gate_transports_exact_judge_secret_outside_argv_and_env(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -487,6 +533,11 @@ def test_secure_gate_transports_exact_judge_secret_outside_argv_and_env(
 
     command = observed["command"]
     assert isinstance(command, list)
+    assert "--ephemeral" in command
+    assert "--job-id" not in command
+    assert "--recovery-handle" not in command
+    assert "--plugin" not in command
+    assert "--plugin-state" not in command
     assert secret not in " ".join(command)
     assert observed["env"] == {"PATH": os.environ["PATH"]}
     assert observed["channel"] == {

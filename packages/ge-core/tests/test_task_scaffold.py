@@ -32,6 +32,7 @@ def test_scaffold_is_deterministic_and_pinned_to_the_harbor_contract() -> None:
     assert first == second
     assert first.harbor_version == pinned_harbor_version() == "0.21.0"
     assert first.qualified_name == "acme/demo"
+    assert first.directories == ("environment",)
     assert tuple(file.path for file in first.files) == tuple(
         sorted(file.path for file in first.files)
     )
