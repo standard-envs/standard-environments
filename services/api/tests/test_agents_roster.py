@@ -9,7 +9,12 @@ to prevent.
 from __future__ import annotations
 
 import builtins
+import dataclasses
 import json
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from types import SimpleNamespace
+from uuid import UUID
 
 import httpx
 import pytest
@@ -21,6 +26,7 @@ from ge_api.services.credentials import (
 )
 from ge_api.testing import as_user
 from ge_core.models.credential import (
+    CredentialHealth,
     CredentialKind,
     CredentialProvider,
     CredentialRole,
@@ -116,6 +122,234 @@ async def test_roster_never_returns_credential_material(
     assert "fingerprint" not in response.text
     assert "hint" not in response.text
     assert json.dumps(created.json()["credential_id"]) in response.text
+
+
+async def test_revoked_openrouter_credential_clears_satisfying_identity(
+    monkeypatch,
+) -> None:
+    from ge_api.services import agents as agents_service
+    from ge_core.models.agent_roster import AgentAvailability, ModelCatalogState
+    from ge_core.models.market import CredentialSource
+    from ge_core.ports.model_gateway import (
+        CatalogFreshness,
+        CatalogModel,
+        CatalogUnavailableReason,
+        ModelCatalog,
+        ModelPrice,
+    )
+
+    observed = datetime(2026, 8, 23, 17, tzinfo=UTC)
+    price = ModelPrice(
+        input_usd_per_token=Decimal("0"),
+        output_usd_per_token=Decimal("0"),
+        observed_at=observed,
+    )
+    catalog = ModelCatalog(
+        provider=CredentialProvider.OPENROUTER,
+        credential_id=UUID("11111111-1111-1111-1111-111111111111"),
+        endpoint="https://openrouter.example/api/v1",
+        freshness=CatalogFreshness.FRESH,
+        models=(
+            CatalogModel(
+                provider_model_id="openai/gpt-4.1",
+                harbor_model_name="openrouter/openai/gpt-4.1",
+                display_name="GPT 4.1",
+                context_length=1048576,
+                input_modalities=("text",),
+                output_modalities=("text",),
+                supported_parameters=("tools",),
+                price=price,
+            ),
+        ),
+        observed_at=observed,
+        fresh_until=observed + timedelta(seconds=300),
+        stale_until=observed + timedelta(seconds=1800),
+        provider_total=1,
+    )
+    credential = SimpleNamespace(
+        credential_id=UUID("11111111-1111-1111-1111-111111111111"),
+        user_id="contributor",
+        provider=CredentialProvider.OPENROUTER,
+        kind=CredentialKind.API_KEY,
+        secret_ref="opaque-ref",
+        revoked=False,
+    )
+    definition = SimpleNamespace(
+        name="aider",
+        error=None,
+        credential_provider=CredentialProvider.OPENROUTER,
+        credential_kinds=(CredentialKind.API_KEY,),
+        model_catalog_state=ModelCatalogState.CREDENTIAL_DERIVED,
+        model_connection=object(),
+    )
+
+    class FakeSession:
+        async def refresh(self, ref) -> None:
+            ref.revoked = True
+
+    class FakeGateway:
+        def __init__(self, catalog) -> None:
+            self.catalog = catalog
+            self.calls = []
+
+        async def list_models(self, credential_ref, freshness):
+            self.calls.append((credential_ref, freshness))
+            return self.catalog
+
+    def fake_credential_health(ref):
+        return (
+            CredentialHealth.REVOKED
+            if getattr(ref, "revoked", False)
+            else CredentialHealth.VALID
+        )
+
+    def fake_resolves(definition, harbor_model_name: str) -> bool:
+        return harbor_model_name in {
+            "openrouter/__ge_catalog_probe__",
+            "openrouter/openai/gpt-4.1",
+        }
+
+    async def fake_list_credentials(session, user_id):
+        return [credential]
+
+    monkeypatch.setattr(agents_service, "list_credentials", fake_list_credentials)
+    monkeypatch.setattr(agents_service, "credential_health", fake_credential_health)
+    monkeypatch.setattr(
+        agents_service,
+        "credential_source_for",
+        lambda kind: CredentialSource.BYO_API_KEY,
+    )
+    monkeypatch.setattr(
+        agents_service, "native_agent_definitions", lambda: [definition]
+    )
+    monkeypatch.setattr(agents_service, "resolves_openrouter_model", fake_resolves)
+
+    rows = await agents_service.list_agent_roster(
+        FakeSession(),
+        user_id="contributor",
+        model_gateway=FakeGateway(catalog),
+        model_catalogs=(),
+    )
+
+    row = next(item for item in rows if item.name == "aider")
+    assert row.state is AgentAvailability.UNAVAILABLE
+    assert row.satisfying_credential_id is None
+    assert row.satisfying_credential_source is None
+    assert row.model_catalog.freshness is CatalogFreshness.UNAVAILABLE
+    assert row.model_catalog.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+    assert row.model_catalog.models == []
+    assert row.reason == "OpenRouter catalog unavailable (credential_unusable)."
+
+
+async def test_openrouter_no_compatible_models_keeps_identity_unset(
+    monkeypatch,
+) -> None:
+    from ge_api.services import agents as agents_service
+    from ge_core.models.agent_roster import AgentAvailability, ModelCatalogState
+    from ge_core.models.market import CredentialSource
+    from ge_core.ports.model_gateway import (
+        CatalogFreshness,
+        CatalogModel,
+        ModelCatalog,
+        ModelPrice,
+    )
+
+    observed = datetime(2026, 8, 23, 17, tzinfo=UTC)
+    price = ModelPrice(
+        input_usd_per_token=Decimal("0"),
+        output_usd_per_token=Decimal("0"),
+        observed_at=observed,
+    )
+    catalog = ModelCatalog(
+        provider=CredentialProvider.OPENROUTER,
+        credential_id=UUID("22222222-2222-2222-2222-222222222222"),
+        endpoint="https://openrouter.example/api/v1",
+        freshness=CatalogFreshness.FRESH,
+        models=(
+            CatalogModel(
+                provider_model_id="openai/gpt-4.1",
+                harbor_model_name="openrouter/openai/gpt-4.1",
+                display_name="GPT 4.1",
+                context_length=1048576,
+                input_modalities=("text",),
+                output_modalities=("text",),
+                supported_parameters=("tools",),
+                price=price,
+            ),
+        ),
+        observed_at=observed,
+        fresh_until=observed + timedelta(seconds=300),
+        stale_until=observed + timedelta(seconds=1800),
+        provider_total=1,
+    )
+    credential = SimpleNamespace(
+        credential_id=UUID("22222222-2222-2222-2222-222222222222"),
+        user_id="contributor",
+        provider=CredentialProvider.OPENROUTER,
+        kind=CredentialKind.API_KEY,
+        secret_ref="opaque-ref",
+        revoked=False,
+    )
+    definition = SimpleNamespace(
+        name="aider",
+        error=None,
+        credential_provider=CredentialProvider.OPENROUTER,
+        credential_kinds=(CredentialKind.API_KEY,),
+        model_catalog_state=ModelCatalogState.CREDENTIAL_DERIVED,
+        model_connection=object(),
+    )
+
+    class FakeSession:
+        async def refresh(self, ref) -> None:
+            return None
+
+    class FakeGateway:
+        def __init__(self, catalog) -> None:
+            self.catalog = catalog
+            self.calls = []
+
+        async def list_models(self, credential_ref, freshness):
+            self.calls.append((credential_ref, freshness))
+            return self.catalog
+
+    def fake_credential_health(ref):
+        return CredentialHealth.VALID
+
+    def fake_resolves(definition, harbor_model_name: str) -> bool:
+        return harbor_model_name == "openrouter/__ge_catalog_probe__"
+
+    async def fake_list_credentials(session, user_id):
+        return [credential]
+
+    monkeypatch.setattr(agents_service, "list_credentials", fake_list_credentials)
+    monkeypatch.setattr(agents_service, "credential_health", fake_credential_health)
+    monkeypatch.setattr(
+        agents_service,
+        "credential_source_for",
+        lambda kind: CredentialSource.BYO_API_KEY,
+    )
+    monkeypatch.setattr(
+        agents_service, "native_agent_definitions", lambda: [definition]
+    )
+    monkeypatch.setattr(agents_service, "resolves_openrouter_model", fake_resolves)
+
+    rows = await agents_service.list_agent_roster(
+        FakeSession(),
+        user_id="contributor",
+        model_gateway=FakeGateway(catalog),
+        model_catalogs=(),
+    )
+
+    row = next(item for item in rows if item.name == "aider")
+    assert row.state is AgentAvailability.UNAVAILABLE
+    assert row.satisfying_credential_id is None
+    assert row.satisfying_credential_source is None
+    assert row.model_catalog.freshness is CatalogFreshness.FRESH
+    assert row.model_catalog.choices == []
+    assert row.reason == (
+        "No model in the served OpenRouter snapshot routes through this pinned "
+        "Harbor declaration."
+    )
 
 
 def test_adapter_uses_every_factory_entry_and_retains_import_failures(
@@ -869,3 +1103,92 @@ async def test_pinned_fallback_keeps_job_credential_selection_working_without_ha
         clear_native_agent_cache()
 
     assert str(selected[CredentialRole.AGENT].credential_id) == credential_id
+
+
+class _RosterGateway:
+    def __init__(self, catalog) -> None:
+        self.catalog = catalog
+        self.calls = []
+
+    async def list_models(self, credential, freshness):
+        self.calls.append((credential, freshness))
+        return dataclasses.replace(self.catalog, credential_id=credential.credential_id)
+
+
+async def test_openrouter_live_catalog_merges_only_into_harbor_resolved_harnesses(
+    client: httpx.AsyncClient, api_app, users: dict[str, str], monkeypatch
+) -> None:
+    monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "true")
+    from ge_api.adapters.harbor_roster import clear_native_agent_cache
+    from ge_core.ports.model_gateway import (
+        CatalogFreshness,
+        CatalogModel,
+        FreshnessRequirement,
+        ModelCatalog,
+        ModelPrice,
+    )
+
+    headers = as_user(users["contributor"])
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openrouter",
+            "kind": "api_key",
+            "label": "OpenRouter key",
+            "secret": "sk-or-v1-production-shaped-A9x_Kd3Qw8Ex2m",
+        },
+        headers=headers,
+    )
+    assert created.status_code == 201, created.text
+    observed = datetime(2026, 8, 23, 17, tzinfo=UTC)
+    price = ModelPrice(
+        input_usd_per_token=Decimal("0"),
+        output_usd_per_token=Decimal("0"),
+        observed_at=observed,
+    )
+    model = CatalogModel(
+        provider_model_id="openai/gpt-4.1",
+        harbor_model_name="openrouter/openai/gpt-4.1",
+        display_name="GPT 4.1",
+        context_length=1048576,
+        input_modalities=("text",),
+        output_modalities=("text",),
+        supported_parameters=("tools",),
+        price=price,
+    )
+    gateway = _RosterGateway(
+        ModelCatalog(
+            provider=CredentialProvider("openrouter"),
+            credential_id=created.json()["credential_id"],
+            endpoint="https://openrouter.example/api/v1",
+            freshness=CatalogFreshness.FRESH,
+            models=(model,),
+            observed_at=observed,
+            fresh_until=observed + timedelta(seconds=300),
+            stale_until=observed + timedelta(seconds=1800),
+            provider_total=1,
+        )
+    )
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services, model_gateway=gateway
+    )
+    clear_native_agent_cache()
+    try:
+        response = await client.get("/agents?limit=200", headers=headers)
+    finally:
+        clear_native_agent_cache()
+
+    assert response.status_code == 200, response.text
+    _assert_private_roster(response)
+    by_name = {item["name"]: item for item in response.json()["items"]}
+    assert by_name["aider"]["state"] == "available"
+    assert by_name["aider"]["credential_provider"] == "openrouter"
+    assert by_name["aider"]["model_catalog"]["choices"] == ["openrouter/openai/gpt-4.1"]
+    assert by_name["aider"]["model_catalog"]["freshness"] == "fresh"
+    assert by_name["aider"]["model_catalog"]["models"][0]["is_free"] is True
+    assert by_name["claude-code"]["model_catalog"]["choices"] == []
+    assert len(gateway.calls) == 1
+    credential, freshness = gateway.calls[0]
+    assert freshness is FreshnessRequirement.DISPLAY_ALLOW_STALE
+    assert "secret_ref" not in response.text
+    assert credential.provider is CredentialProvider("openrouter")

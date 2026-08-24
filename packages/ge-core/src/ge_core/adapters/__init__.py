@@ -12,12 +12,14 @@ Local only, for now. Nothing outside this package may import from here except
 """
 
 from ge_core.adapters.dev_identity import DEFAULT_FIXTURES, DevHeaderIdentity
+from ge_core.adapters.direct_openrouter_gateway import DirectOpenRouterGateway
 from ge_core.adapters.factory import (
     Services,
     build_cost_meter,
     build_identity_provider,
     build_job_queue,
     build_job_runner,
+    build_model_gateway,
     build_object_storage,
     build_secret_store,
     build_services,
@@ -31,6 +33,7 @@ from ge_core.adapters.noop_meter import NoopCostMeter
 __all__ = [
     "DEFAULT_FIXTURES",
     "DevHeaderIdentity",
+    "DirectOpenRouterGateway",
     "InMemoryQueue",
     "LocalFileSecretStore",
     "LocalFileStorage",
@@ -42,6 +45,7 @@ __all__ = [
     "build_identity_provider",
     "build_job_queue",
     "build_job_runner",
+    "build_model_gateway",
     "build_object_storage",
     "build_secret_store",
     "build_services",

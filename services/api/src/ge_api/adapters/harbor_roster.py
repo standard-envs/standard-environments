@@ -26,6 +26,7 @@ __all__ = [
     "load_native_agent_definitions",
     "native_agent_definitions",
     "provider_for_agent",
+    "resolves_openrouter_model",
 ]
 
 
@@ -154,6 +155,7 @@ def _load_native_agent_definitions() -> tuple[NativeAgentDefinition, ...]:
                     if provider is not None
                     else ModelCatalogState.UNKNOWN
                 ),
+                model_connection=connection,
             )
         )
     return tuple(definitions)
@@ -219,3 +221,30 @@ def credential_requirement_for_agent(
 def provider_for_agent(name: str) -> CredentialProvider | None:
     requirement = credential_requirement_for_agent(name)
     return requirement[0] if requirement is not None else None
+
+
+def resolves_openrouter_model(
+    definition: NativeAgentDefinition, harbor_model_name: str
+) -> bool:
+    """Ask pinned Harbor whether this exact declaration routes OpenRouter."""
+    if definition.model_connection is None or definition.error is not None:
+        return False
+    try:
+        from harbor.agents.model_connection import resolve_model_connection
+
+        def resolve_env(*names: str) -> tuple[str, str] | None:
+            if "OPENROUTER_API_KEY" in names:
+                return "OPENROUTER_API_KEY", "shape-only-not-a-real-secret"
+            if "OPENROUTER_BASE_URL" in names:
+                return "OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"
+            return None
+
+        resolved = resolve_model_connection(
+            harbor_model_name, definition.model_connection, resolve_env
+        )
+    except Exception:
+        return False
+    return (
+        resolved.provider == CredentialProvider.OPENROUTER.value
+        and resolved.api_key is not None
+    )

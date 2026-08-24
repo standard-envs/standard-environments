@@ -1,0 +1,496 @@
+"""Bounded, vault-backed OpenRouter live-catalog adapter."""
+
+from __future__ import annotations
+
+import asyncio
+import ipaddress
+import json
+import socket
+from collections import OrderedDict
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from email.utils import parsedate_to_datetime
+from typing import Annotated, Any, Protocol
+from urllib.parse import urlsplit, urlunsplit
+
+import httpx
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from ge_core.models.credential import (
+    RUNNABLE_HEALTH,
+    CredentialKind,
+    CredentialProvider,
+)
+from ge_core.ports.model_gateway import (
+    CatalogFreshness,
+    CatalogModel,
+    CatalogUnavailableReason,
+    FreshnessRequirement,
+    ModelCatalog,
+    ModelCredentialRef,
+    ModelGateway,
+    ModelPrice,
+)
+from ge_core.ports.secrets import SecretNotFound, SecretStore
+
+_MAX_BODY = 2 * 1024 * 1024
+_FRESH = timedelta(seconds=300)
+_STALE = timedelta(seconds=1800)
+
+
+@dataclass(frozen=True)
+class HttpResponse:
+    status_code: int
+    headers: Mapping[str, str]
+    body: bytes
+
+
+class Resolver(Protocol):
+    async def resolve(self, host: str) -> tuple[str, ...]: ...
+
+
+class CatalogTransport(Protocol):
+    async def get(
+        self,
+        url: str,
+        *,
+        headers: Mapping[str, str],
+        resolved_ip: str,
+        server_hostname: str,
+        follow_redirects: bool,
+        timeout: float,
+    ) -> HttpResponse: ...
+
+
+class SystemResolver:
+    async def resolve(self, host: str) -> tuple[str, ...]:
+        loop = asyncio.get_running_loop()
+        records = await loop.getaddrinfo(
+            host, None, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP
+        )
+        return tuple(dict.fromkeys(record[4][0] for record in records))
+
+
+class HttpxCatalogTransport:
+    """Connect to the checked IP while preserving the reviewed Host and TLS SNI."""
+
+    async def get(
+        self,
+        url: str,
+        *,
+        headers: Mapping[str, str],
+        resolved_ip: str,
+        server_hostname: str,
+        follow_redirects: bool,
+        timeout: float,
+    ) -> HttpResponse:
+        parsed = urlsplit(url)
+        address = f"[{resolved_ip}]" if ":" in resolved_ip else resolved_ip
+        netloc = f"{address}:{parsed.port}" if parsed.port else address
+        checked_url = urlunsplit((parsed.scheme, netloc, parsed.path, "", ""))
+        request_headers = dict(headers) | {"Host": parsed.netloc}
+        config = httpx.Timeout(timeout, connect=2.0)
+        async with httpx.AsyncClient(
+            follow_redirects=follow_redirects, timeout=config
+        ) as client:
+            request = client.build_request("GET", checked_url, headers=request_headers)
+            request.extensions["sni_hostname"] = server_hostname
+            response = await client.send(request, stream=True)
+            try:
+                body = bytearray()
+                async for chunk in response.aiter_bytes():
+                    body.extend(chunk)
+                    if len(body) > _MAX_BODY:
+                        raise _Failure(CatalogUnavailableReason.RESPONSE_TOO_LARGE)
+                return HttpResponse(
+                    response.status_code, dict(response.headers), bytes(body)
+                )
+            finally:
+                await response.aclose()
+
+
+class _Failure(Exception):
+    def __init__(self, reason: CatalogUnavailableReason) -> None:
+        self.reason = reason
+        super().__init__(reason.value)
+
+
+class _Closed(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+_Text = Annotated[str, Field(min_length=1, max_length=4096)]
+_ShortText = Annotated[str, Field(min_length=1, max_length=300)]
+_Items16 = Annotated[list[_Text], Field(max_length=16)]
+
+
+class _Architecture(_Closed):
+    modality: _Text
+    tokenizer: _Text
+    instruct_type: _Text | None
+    input_modalities: _Items16
+    output_modalities: _Items16
+
+
+class _Pricing(_Closed):
+    prompt: _Text
+    completion: _Text
+    request: _Text | None = None
+    image: _Text | None = None
+    web_search: _Text | None = None
+    internal_reasoning: _Text | None = None
+    input_cache_read: _Text | None = None
+    input_cache_write: _Text | None = None
+    discount: float | None = None
+
+
+class _TopProvider(_Closed):
+    context_length: int | None = None
+    max_completion_tokens: int | None = None
+    is_moderated: bool | None = None
+
+
+class _RequestLimits(_Closed):
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+
+
+class _ProviderModel(_Closed):
+    id: Annotated[str, Field(min_length=1, max_length=200)]
+    canonical_slug: _Text | None = None
+    hugging_face_id: _Text | None = None
+    name: _ShortText
+    description: Annotated[str, Field(max_length=16384)]
+    context_length: Annotated[int, Field(ge=1, le=100_000_000)]
+    architecture: _Architecture
+    pricing: _Pricing
+    supported_parameters: Annotated[list[_Text], Field(max_length=64)]
+    created: int | None = None
+    expiration_date: _Text | None = None
+    top_provider: _TopProvider | None = None
+    per_request_limits: _RequestLimits | None = None
+    default_parameters: dict[str, object] | None = None
+
+
+class _ProviderResponse(_Closed):
+    data: Annotated[list[_ProviderModel], Field(max_length=2048)]
+
+
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate key")
+        result[key] = value
+    return result
+
+
+def _bounded(value: object, depth: int = 0) -> None:
+    if depth > 32 or isinstance(value, str) and len(value) > 16_384:
+        raise ValueError("provider JSON exceeds structural bounds")
+    if isinstance(value, list):
+        for item in value:
+            _bounded(item, depth + 1)
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            if len(key) > 4096:
+                raise ValueError("provider JSON key exceeds bound")
+            _bounded(item, depth + 1)
+
+
+def _price(item: _Pricing, observed_at: datetime) -> ModelPrice:
+    values = item.model_dump()
+    try:
+        return ModelPrice(
+            input_usd_per_token=Decimal(item.prompt),
+            output_usd_per_token=Decimal(item.completion),
+            observed_at=observed_at,
+            request_usd=Decimal(values["request"]) if values["request"] else None,
+            image_usd=Decimal(values["image"]) if values["image"] else None,
+            web_search_usd=(
+                Decimal(values["web_search"]) if values["web_search"] else None
+            ),
+            internal_reasoning_usd=(
+                Decimal(values["internal_reasoning"])
+                if values["internal_reasoning"]
+                else None
+            ),
+            input_cache_read_usd_per_token=(
+                Decimal(values["input_cache_read"])
+                if values["input_cache_read"]
+                else None
+            ),
+            input_cache_write_usd_per_token=(
+                Decimal(values["input_cache_write"])
+                if values["input_cache_write"]
+                else None
+            ),
+        )
+    except (ValueError, ArithmeticError) as exc:
+        raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE) from exc
+
+
+def _normalize(
+    body: bytes, credential: ModelCredentialRef, endpoint: str, observed_at: datetime
+) -> ModelCatalog:
+    if len(body) > _MAX_BODY:
+        raise _Failure(CatalogUnavailableReason.RESPONSE_TOO_LARGE)
+    try:
+        raw = json.loads(body, object_pairs_hook=_unique_object)
+        _bounded(raw)
+        response = _ProviderResponse.model_validate(raw)
+        models = [
+            CatalogModel(
+                provider_model_id=item.id,
+                harbor_model_name=f"openrouter/{item.id}",
+                display_name=item.name,
+                context_length=item.context_length,
+                input_modalities=tuple(item.architecture.input_modalities),
+                output_modalities=tuple(item.architecture.output_modalities),
+                supported_parameters=tuple(item.supported_parameters),
+                price=_price(item.pricing, observed_at),
+            )
+            for item in response.data
+            if item.id.isascii() and not item.id.startswith("openrouter/")
+        ]
+    except (
+        ValueError,
+        UnicodeDecodeError,
+        json.JSONDecodeError,
+        ValidationError,
+    ) as exc:
+        raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE) from exc
+    ids = [model.provider_model_id for model in models]
+    if len(models) != len(response.data) or len(ids) != len(set(ids)):
+        raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
+    models.sort(key=lambda model: model.provider_model_id)
+    total = len(models)
+    return ModelCatalog(
+        provider=CredentialProvider.OPENROUTER,
+        credential_id=credential.credential_id,
+        endpoint=endpoint,
+        freshness=CatalogFreshness.FRESH,
+        models=tuple(models[:512]),
+        observed_at=observed_at,
+        fresh_until=observed_at + _FRESH,
+        stale_until=observed_at + _STALE,
+        provider_total=total,
+        truncated=total > 512,
+    )
+
+
+class DirectOpenRouterGateway(ModelGateway):
+    def __init__(
+        self,
+        *,
+        secret_store: SecretStore,
+        base_url: str | None,
+        transport: CatalogTransport | None = None,
+        resolver: Resolver | None = None,
+        clock: Callable[[], datetime] | None = None,
+    ) -> None:
+        self._store = secret_store
+        self._url = base_url.rstrip("/") if base_url else None
+        self._transport = transport or HttpxCatalogTransport()
+        self._resolver = resolver or SystemResolver()
+        self._clock = clock or (lambda: datetime.now(UTC))
+        self._cache: OrderedDict[tuple[str, object], tuple[ModelCatalog, int]] = (
+            OrderedDict()
+        )
+        self._weight = 0
+        self._flights: dict[tuple[str, object], asyncio.Task[ModelCatalog]] = {}
+        self._retry_at: dict[tuple[str, object], datetime] = {}
+        self._lock = asyncio.Lock()
+        self._slots = asyncio.Semaphore(16)
+
+    def _endpoint(self) -> str:
+        if self._url is None:
+            try:
+                from harbor.agents.model_connection import PROVIDERS
+
+                self._url = PROVIDERS["openrouter"].base_url.rstrip("/")
+            except Exception as exc:
+                raise _Failure(CatalogUnavailableReason.HARBOR_UNAVAILABLE) from exc
+        if self._url is None:
+            raise _Failure(CatalogUnavailableReason.HARBOR_UNAVAILABLE)
+        return self._url
+
+    async def list_models(
+        self, credential: ModelCredentialRef, freshness: FreshnessRequirement
+    ) -> ModelCatalog:
+        if (
+            credential.provider is not CredentialProvider.OPENROUTER
+            or credential.kind is not CredentialKind.API_KEY
+            or credential.source.value != "byo_api_key"
+            or credential.health not in RUNNABLE_HEALTH
+        ):
+            return self._unavailable(
+                credential, CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+            )
+        try:
+            key = (self._endpoint(), credential.credential_id)
+        except _Failure as exc:
+            return self._unavailable(credential, exc.reason)
+        now = self._clock()
+        if now < self._retry_at.get(key, now):
+            return self._fallback(
+                key,
+                credential,
+                freshness,
+                CatalogUnavailableReason.PROVIDER_RATE_LIMITED,
+            )
+        try:
+            catalog = await self._one_flight(key, credential)
+        except _Failure as exc:
+            return self._fallback(key, credential, freshness, exc.reason)
+        self._cache_put(key, catalog)
+        return catalog
+
+    async def _one_flight(
+        self, key: tuple[str, object], credential: ModelCredentialRef
+    ) -> ModelCatalog:
+        async with self._lock:
+            task = self._flights.get(key)
+            if task is None:
+                task = asyncio.create_task(self._refresh(key, credential))
+                self._flights[key] = task
+                task.add_done_callback(
+                    lambda done: (
+                        self._flights.pop(key, None)
+                        if self._flights.get(key) is done
+                        else None
+                    )
+                )
+        return await asyncio.shield(task)
+
+    async def _refresh(
+        self, key: tuple[str, object], credential: ModelCredentialRef
+    ) -> ModelCatalog:
+        try:
+            secret = await self._store.get(credential.secret_ref)
+        except SecretNotFound as exc:
+            raise _Failure(CatalogUnavailableReason.CREDENTIAL_UNUSABLE) from exc
+        endpoint = self._endpoint()
+        parsed = urlsplit(endpoint)
+        if parsed.scheme != "https" or parsed.hostname is None:
+            raise _Failure(CatalogUnavailableReason.PROVIDER_UNAVAILABLE)
+        try:
+            async with asyncio.timeout(5):
+                addresses = await self._resolver.resolve(parsed.hostname)
+                if not addresses or any(
+                    not ipaddress.ip_address(address).is_global for address in addresses
+                ):
+                    raise _Failure(CatalogUnavailableReason.PROVIDER_UNAVAILABLE)
+                async with self._slots:
+                    response = await self._transport.get(
+                        f"{endpoint}/models",
+                        headers={"Authorization": f"Bearer {secret}"},
+                        resolved_ip=addresses[0],
+                        server_hostname=parsed.hostname,
+                        follow_redirects=False,
+                        timeout=5,
+                    )
+        except _Failure:
+            raise
+        except (TimeoutError, httpx.TimeoutException) as exc:
+            raise _Failure(CatalogUnavailableReason.PROVIDER_TIMEOUT) from exc
+        except Exception as exc:
+            raise _Failure(CatalogUnavailableReason.PROVIDER_UNAVAILABLE) from exc
+        if response.status_code in {401, 403}:
+            raise _Failure(CatalogUnavailableReason.CREDENTIAL_UNUSABLE)
+        if response.status_code == 429:
+            retry_after = response.headers.get("retry-after", "0")
+            try:
+                delay = float(retry_after)
+            except ValueError:
+                try:
+                    delay = (
+                        parsedate_to_datetime(retry_after) - self._clock()
+                    ).total_seconds()
+                except (TypeError, ValueError):
+                    delay = 0
+            self._retry_at[key] = self._clock() + timedelta(
+                seconds=min(30.0, max(0.0, delay))
+            )
+            raise _Failure(CatalogUnavailableReason.PROVIDER_RATE_LIMITED)
+        if response.status_code != 200:
+            raise _Failure(CatalogUnavailableReason.PROVIDER_UNAVAILABLE)
+        self._retry_at.pop(key, None)
+        return _normalize(response.body, credential, endpoint, self._clock())
+
+    def _fallback(
+        self,
+        key: tuple[str, object],
+        credential: ModelCredentialRef,
+        freshness: FreshnessRequirement,
+        failure: CatalogUnavailableReason,
+    ) -> ModelCatalog:
+        cached = self._cache.get(key)
+        now = self._clock()
+        if cached is None:
+            return self._unavailable(credential, failure)
+        catalog = cached[0]
+        self._cache.move_to_end(key)
+        if catalog.fresh_until and now < catalog.fresh_until:
+            return catalog
+        if freshness is FreshnessRequirement.DISPLAY_ALLOW_STALE and (
+            catalog.stale_until and now < catalog.stale_until
+        ):
+            return replace(
+                catalog,
+                freshness=CatalogFreshness.STALE,
+                reason=CatalogUnavailableReason.CACHE_EXPIRED,
+                models=tuple(
+                    replace(
+                        model,
+                        availability_reason=CatalogUnavailableReason.CACHE_EXPIRED,
+                    )
+                    for model in catalog.models
+                ),
+            )
+        self._cache_remove(key)
+        return self._unavailable(credential, CatalogUnavailableReason.CACHE_EXPIRED)
+
+    def _unavailable(
+        self, credential: ModelCredentialRef, reason: CatalogUnavailableReason
+    ) -> ModelCatalog:
+        return ModelCatalog(
+            provider=CredentialProvider.OPENROUTER,
+            credential_id=credential.credential_id,
+            endpoint=self._url or "",
+            freshness=CatalogFreshness.UNAVAILABLE,
+            models=(),
+            observed_at=None,
+            fresh_until=None,
+            stale_until=None,
+            reason=reason,
+        )
+
+    def _cache_put(self, key: tuple[str, object], catalog: ModelCatalog) -> None:
+        weight = sum(
+            len(model.provider_model_id) + len(model.display_name) + 256
+            for model in catalog.models
+        )
+        self._cache_remove(key)
+        self._cache[key] = catalog, weight
+        self._weight += weight
+        while len(self._cache) > 128 or self._weight > 64 * 1024 * 1024:
+            _, (_, removed) = self._cache.popitem(last=False)
+            self._weight -= removed
+
+    def _cache_remove(self, key: tuple[str, object]) -> None:
+        removed = self._cache.pop(key, None)
+        if removed:
+            self._weight -= removed[1]
+
+
+__all__ = [
+    "CatalogTransport",
+    "DirectOpenRouterGateway",
+    "HttpResponse",
+    "HttpxCatalogTransport",
+    "Resolver",
+    "SystemResolver",
+]
