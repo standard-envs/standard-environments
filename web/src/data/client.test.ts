@@ -561,6 +561,137 @@ describe("fetchAgentRoster", () => {
     });
   });
 
+  it("parses the complete server-authoritative live model metadata", async () => {
+    const serverOnlyModel = `server-only/${crypto.randomUUID()}`;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            items: [
+              {
+                name: "aider",
+                state: "available",
+                credential_provider: "openrouter",
+                credential_kinds: ["api_key"],
+                satisfying_credential_id: "d13b3791-bba3-4ba8-a328-ad21f0696510",
+                satisfying_credential_source: "byo_api_key",
+                reason: null,
+                model_catalog: {
+                  state: "credential_derived",
+                  choices: [serverOnlyModel],
+                  freshness: "fresh",
+                  reason: null,
+                  models: [
+                    {
+                      provider_model_id: serverOnlyModel,
+                      harbor_model_name: `openrouter/${serverOnlyModel}`,
+                      display_name: "Dynamic server model",
+                      context_length: 131072,
+                      input_modalities: ["text", "image"],
+                      output_modalities: ["text"],
+                      supported_parameters: ["tools", "reasoning"],
+                      price: {
+                        input_usd_per_token: "0.00000125",
+                        output_usd_per_token: "0.00001",
+                        request_usd: "0.001",
+                        image_usd: "0.002",
+                        web_search_usd: null,
+                        internal_reasoning_usd: "0.000003",
+                        input_cache_read_usd_per_token: "0.0000001",
+                        input_cache_write_usd_per_token: "0.0000002",
+                        currency: "USD",
+                        token_unit: "token",
+                        request_unit: "request",
+                        image_unit: "image",
+                        observed_at: "2026-08-24T12:00:00Z",
+                      },
+                      is_free: false,
+                      available: true,
+                      availability_reason: null,
+                    },
+                  ],
+                  observed_at: "2026-08-24T12:00:00Z",
+                  fresh_until: "2026-08-24T12:05:00Z",
+                  stale_until: "2026-08-24T12:30:00Z",
+                  provider_total: 734,
+                  truncated: true,
+                },
+              },
+            ],
+            total: 1,
+            limit: 50,
+            offset: 0,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      ),
+    );
+
+    const model = (await client.fetchAgentRoster("dev-contributor")).items[0]
+      ?.modelCatalog.models?.[0];
+
+    expect(model).toEqual({
+      providerModelId: serverOnlyModel,
+      harborModelName: `openrouter/${serverOnlyModel}`,
+      displayName: "Dynamic server model",
+      contextLength: 131072,
+      inputModalities: ["text", "image"],
+      outputModalities: ["text"],
+      supportedParameters: ["tools", "reasoning"],
+      price: {
+        inputUsdPerToken: "0.00000125",
+        outputUsdPerToken: "0.00001",
+        requestUsd: "0.001",
+        imageUsd: "0.002",
+        webSearchUsd: null,
+        internalReasoningUsd: "0.000003",
+        inputCacheReadUsdPerToken: "0.0000001",
+        inputCacheWriteUsdPerToken: "0.0000002",
+        currency: "USD",
+        tokenUnit: "token",
+        requestUnit: "request",
+        imageUnit: "image",
+        observedAt: "2026-08-24T12:00:00Z",
+      },
+      isFree: false,
+      available: true,
+    });
+  });
+
+  it("refuses an OpenRouter choices-only payload instead of falling back to strings", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            items: [
+              {
+                name: "aider",
+                state: "available",
+                credential_provider: "openrouter",
+                credential_kinds: ["api_key"],
+                satisfying_credential_id: "d13b3791-bba3-4ba8-a328-ad21f0696510",
+                satisfying_credential_source: "byo_api_key",
+                reason: null,
+                model_catalog: {
+                  state: "credential_derived",
+                  choices: ["invented/fallback"],
+                },
+              },
+            ],
+            total: 1,
+            limit: 50,
+            offset: 0,
+          }),
+          { status: 200 },
+        ),
+      ),
+    );
+
+    await expect(client.fetchAgentRoster("dev-contributor")).rejects.toThrow();
+  });
+
   it("rejects a malformed server roster instead of inventing availability", async () => {
     vi.stubGlobal(
       "fetch",
@@ -761,6 +892,63 @@ describe("platform jobs", () => {
       models: ["openai/gpt-5.4"],
       credential_id: "9a9e3327-38ae-451e-a486-cebc7ce60ff5",
     });
+  });
+
+  it("submits the exact ordered target matrix with one caller-owned credential", async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3" }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            job_id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+            submitted_at: "2026-08-19T09:00:00Z",
+            kind: "harbor_run",
+            status: "pending",
+            trial_ids: [],
+          }),
+          { status: 202 },
+        ),
+      );
+    vi.stubGlobal("fetch", fetch);
+
+    await client.startRun({
+      taskId: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+      targets: [
+        { harness: "goose", providerModelId: "vendor/second" },
+        { harness: "aider", providerModelId: "vendor/first" },
+      ],
+      credentialId: "9a9e3327-38ae-451e-a486-cebc7ce60ff5",
+      devUserId: "dev-contributor",
+    });
+
+    const [, init] = fetch.mock.calls[1] as [string, RequestInit];
+    expect(JSON.parse(init.body as string)).toEqual({
+      task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+      targets: [
+        { harness: "goose", provider_model_id: "vendor/second" },
+        { harness: "aider", provider_model_id: "vendor/first" },
+      ],
+      credential_id: "9a9e3327-38ae-451e-a486-cebc7ce60ff5",
+    });
+  });
+
+  it("rejects a mixed or missing matrix credential before network action", async () => {
+    vi.stubGlobal("fetch", vi.fn());
+
+    await expect(
+      client.startRun({
+        taskId: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+        targets: [{ harness: "aider", providerModelId: "vendor/model" }],
+        devUserId: "dev-contributor",
+      }),
+    ).rejects.toThrow(/one credential/);
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it("refuses launch when the workbench task UUID is not present in the API", async () => {
@@ -1150,8 +1338,8 @@ describe("the fixture seam", () => {
 /* ── the credential vault (SPEC §5.3c, §8.4j — ticket 101) ────────────── */
 
 const credentialSchema = z.object({
-  id: z.string().min(1),
-  provider: z.enum(["anthropic", "openai", "google"]),
+  id: z.string().uuid(),
+  provider: z.enum(["anthropic", "openai", "google", "openrouter"]),
   kind: z.enum(["oauth_subscription", "api_key"]),
   label: z.string().min(1),
   fingerprint: z.string().min(1),
@@ -1165,103 +1353,125 @@ const credentialSchema = z.object({
   revokedAt: iso.optional(),
 });
 
+function credentialWire(overrides: Record<string, unknown> = {}) {
+  return {
+    credential_id: "d13b3791-bba3-4ba8-a328-ad21f0696510",
+    provider: "openrouter",
+    kind: "api_key",
+    label: "personal router",
+    fingerprint: "sha256:metadata-only",
+    hint: "sk-or-v1…cdef",
+    credential_source: "byo_api_key",
+    health: "active",
+    usable: true,
+    unusable_reason: null,
+    created_at: "2026-08-24T12:00:00Z",
+    last_used_at: null,
+    expires_at: null,
+    revoked_at: null,
+    ...overrides,
+  };
+}
+
 describe("credentials", () => {
-  it("returns metadata whose shape matches the read model", async () => {
-    const client = await freshClient();
-    const credentials = await client.fetchCredentials();
-    expect(credentials.length).toBeGreaterThan(0);
-    for (const credential of credentials) {
-      credentialSchema.parse(credential);
-    }
+  it("reads real caller-private metadata and never a fixture fallback", async () => {
+    const fetch = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify([credentialWire()]), { status: 200 }),
+    );
+    vi.stubGlobal("fetch", fetch);
+
+    const credentials = await client.fetchCredentials("dev-contributor");
+
+    expect(credentials).toHaveLength(1);
+    expect(credentialSchema.parse(credentials[0])).toMatchObject({
+      provider: "openrouter",
+      kind: "api_key",
+      credentialSource: "byo_api_key",
+    });
+    expect(fetch).toHaveBeenCalledWith(
+      "http://localhost:8000/settings/credentials",
+      expect.objectContaining({
+        method: "GET",
+        headers: { "X-Dev-User": "dev-contributor" },
+      }),
+    );
   });
 
-  /**
-   * The one that matters. The seam has three credential functions and none of
-   * them can return a secret, because the server has no endpoint that would --
-   * the only path from a stored credential to plaintext is the worker
-   * resolving it one step before a subprocess launch. A `fetchCredentialSecret`
-   * appearing here later would be a genuine architecture change, and this test
-   * is what makes it a visible one.
-   */
+  it("registers an OpenRouter API key through the normal credential action without echoing it", async () => {
+    const secret = "sk-or-v1-not-a-real-secret";
+    const fetch = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify(credentialWire()), { status: 201 }),
+    );
+    vi.stubGlobal("fetch", fetch);
+
+    const created = await client.addCredential(
+      {
+        provider: "openrouter",
+        kind: "api_key",
+        label: "personal router",
+        secret,
+      },
+      "dev-contributor",
+    );
+
+    const [url, init] = fetch.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("http://localhost:8000/settings/credentials");
+    expect(init).toMatchObject({
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "X-Dev-User": "dev-contributor",
+      },
+    });
+    expect(JSON.parse(init.body as string)).toEqual({
+      provider: "openrouter",
+      kind: "api_key",
+      label: "personal router",
+      secret,
+    });
+    expect(JSON.stringify(created)).not.toContain(secret);
+  });
+
+  it("refuses a short secret before any request", async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    await expect(
+      client.addCredential(
+        { provider: "openrouter", kind: "api_key", label: "short", secret: "1" },
+        "dev-contributor",
+      ),
+    ).rejects.toThrow(/artifact scrubber/);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("revokes through the owner-private endpoint", async () => {
+    const fetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify(credentialWire({ revoked_at: "2026-08-24T12:10:00Z" })),
+        { status: 200 },
+      ),
+    );
+    vi.stubGlobal("fetch", fetch);
+
+    await client.revokeCredential(
+      "d13b3791-bba3-4ba8-a328-ad21f0696510",
+      "dev-contributor",
+    );
+
+    expect(fetch).toHaveBeenCalledWith(
+      "http://localhost:8000/settings/credentials/d13b3791-bba3-4ba8-a328-ad21f0696510",
+      { method: "DELETE", headers: { "X-Dev-User": "dev-contributor" } },
+    );
+  });
+
   it("exposes no function that could return a secret", async () => {
-    const client = await freshClient();
-    const names = Object.keys(client).filter((n) => /credential/i.test(n));
+    const names = Object.keys(await freshClient()).filter((name) =>
+      /credential/i.test(name),
+    );
     expect(names.sort()).toEqual([
       "addCredential",
       "fetchCredentials",
       "revokeCredential",
     ]);
-  });
-
-  it("does not keep the secret it was handed", async () => {
-    const client = await freshClient();
-    const secret = "sk-ant-oat01-not-a-real-token-value";
-
-    await client.addCredential({
-      provider: "anthropic",
-      kind: "oauth_subscription",
-      label: "second subscription",
-      secret,
-    });
-    const credentials = await client.fetchCredentials();
-
-    expect(JSON.stringify(credentials)).not.toContain(secret);
-    // What survives is the recognisable-but-unusable hint, OpenRouter-style.
-    expect(credentials[0].hint).toBe(`${secret.slice(0, 7)}…${secret.slice(-4)}`);
-  });
-
-  it("refuses a secret below the scrubber floor, with the reason", async () => {
-    const client = await freshClient();
-    await expect(
-      client.addCredential({
-        provider: "anthropic",
-        kind: "api_key",
-        label: "too short",
-        secret: "1",
-      }),
-    ).rejects.toThrow(/artifact scrubber/);
-  });
-
-  it("records a BYO tier, never `platform`", async () => {
-    const client = await freshClient();
-    const created = await client.addCredential({
-      provider: "openai",
-      kind: "api_key",
-      label: "personal key",
-      secret: "sk-proj-not-a-real-key-value",
-    });
-    // D14: a credential a user supplied can never make a run platform-metered,
-    // and therefore can never make one eligible for delivery.
-    expect(created.credentialSource).toBe("byo_api_key");
-  });
-
-  it("marks an unresearched provider/kind pair unusable rather than offering it", async () => {
-    const client = await freshClient();
-    const created = await client.addCredential({
-      provider: "google",
-      kind: "oauth_subscription",
-      label: "gemini",
-      secret: "not-a-real-google-oauth-value",
-    });
-    expect(created.usable).toBe(false);
-    expect(created.unusableReason).toMatch(/unresearched/);
-  });
-
-  it("makes a write visible to the next read", async () => {
-    const client = await freshClient();
-    const before = (await client.fetchCredentials()).length;
-
-    const created = await client.addCredential({
-      provider: "anthropic",
-      kind: "api_key",
-      label: "another key",
-      secret: "sk-ant-api03-not-a-real-key",
-    });
-    expect(await client.fetchCredentials()).toHaveLength(before + 1);
-
-    await client.revokeCredential(created.id);
-    const after = await client.fetchCredentials();
-    expect(after).toHaveLength(before);
-    expect(after.map((c) => c.id)).not.toContain(created.id);
   });
 });

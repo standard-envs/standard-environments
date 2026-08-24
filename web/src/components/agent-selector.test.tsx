@@ -1,84 +1,210 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
-import type { AgentRosterEntry } from "@/contracts";
+import type { AgentRosterEntry, RunTargetSelection } from "@/contracts";
 
 import { AgentSelector } from "./agent-selector";
 
-const roster: readonly AgentRosterEntry[] = [
-  {
-    name: "codex",
+const CREDENTIAL_ID = "d13b3791-bba3-4ba8-a328-ad21f0696510";
+const OTHER_CREDENTIAL_ID = "9a9e3327-38ae-451e-a486-cebc7ce60ff5";
+
+function model(
+  providerModelId: string,
+  options: {
+    free?: boolean;
+    available?: boolean;
+    reason?: "cache_expired" | "provider_unavailable";
+  } = {},
+) {
+  return {
+    providerModelId,
+    harborModelName: `openrouter/${providerModelId}`,
+    displayName: `Display ${providerModelId}`,
+    contextLength: 131_072,
+    inputModalities: ["text"],
+    outputModalities: ["text"],
+    supportedParameters: ["tools"],
+    price: {
+      inputUsdPerToken: options.free ? "0" : "0.00000125",
+      outputUsdPerToken: options.free ? "0" : "0.00001",
+      requestUsd: null,
+      imageUsd: null,
+      webSearchUsd: null,
+      internalReasoningUsd: null,
+      inputCacheReadUsdPerToken: null,
+      inputCacheWriteUsdPerToken: null,
+      currency: "USD" as const,
+      tokenUnit: "token" as const,
+      requestUnit: "request" as const,
+      imageUnit: "image" as const,
+      observedAt: "2026-08-24T12:00:00Z",
+    },
+    isFree: options.free ?? false,
+    available: options.available ?? true,
+    ...(options.reason ? { availabilityReason: options.reason } : {}),
+  };
+}
+
+function openRouterAgent(
+  name: string,
+  models = [model("vendor/free", { free: true }), model("vendor/paid")],
+  credentialId = CREDENTIAL_ID,
+): AgentRosterEntry {
+  return {
+    name,
     state: "available",
-    credentialProvider: "openai",
-    credentialKinds: ["oauth_subscription", "api_key"],
-    satisfyingCredentialId: "credential-1",
-    satisfyingCredentialSource: "byo_oauth",
-    modelCatalog: { state: "runtime_default", choices: [] },
-  },
-  {
-    name: "qwen-coder",
-    state: "unavailable",
-    credentialProvider: "openai",
+    credentialProvider: "openrouter",
     credentialKinds: ["api_key"],
-    reason: "Add a usable openai api_key credential to run this agent.",
-    modelCatalog: { state: "runtime_default", choices: [] },
-  },
-];
+    satisfyingCredentialId: credentialId,
+    satisfyingCredentialSource: "byo_api_key",
+    modelCatalog: {
+      state: "credential_derived",
+      choices: models.filter((item) => item.available).map((item) => item.providerModelId),
+      freshness: "fresh",
+      models,
+      observedAt: "2026-08-24T12:00:00Z",
+      freshUntil: "2026-08-24T12:05:00Z",
+      staleUntil: "2026-08-24T12:30:00Z",
+      providerTotal: models.length,
+      truncated: false,
+    },
+  };
+}
+
+const initialTarget: RunTargetSelection = {
+  harness: "aider",
+  providerModelId: "vendor/free",
+  credentialId: CREDENTIAL_ID,
+  credentialSource: "byo_api_key",
+};
+
+function renderSelector(
+  agents: readonly AgentRosterEntry[],
+  targets: readonly RunTargetSelection[] = [initialTarget],
+  onTargetsChange = vi.fn(),
+) {
+  return {
+    onTargetsChange,
+    ...render(
+      <AgentSelector
+        agents={agents}
+        targets={targets}
+        onTargetsChange={onTargetsChange}
+      />,
+    ),
+  };
+}
 
 describe("AgentSelector", () => {
-  it("disables unavailable agents and renders the server reason verbatim", () => {
-    const reason = "Add a usable openai api_key credential to run this agent.";
-    render(
-      <AgentSelector agents={roster} value="codex" onChange={vi.fn()} />,
+  it("labels free and paid choices only from server price metadata", () => {
+    renderSelector([openRouterAgent("aider")]);
+
+    const choices = within(
+      screen.getByRole("combobox", { name: "aider model" }),
+    ).getAllByRole("option");
+    expect(choices[0]).toHaveTextContent("Free");
+    expect(choices[0]).toHaveTextContent("$0 input · $0 output / token");
+    expect(choices[1]).toHaveTextContent("Paid");
+    expect(choices[1]).toHaveTextContent(
+      "$0.00000125 input · $0.00001 output / token",
     );
+    expect(screen.getByText(/131,072 context · text → text · tools/)).toBeVisible();
+  });
+
+  it("keeps stale and unavailable models visible, disabled, with the exact server reason", () => {
+    const staleReason = "cache_expired" as const;
+    const fresh = openRouterAgent("aider", [
+      model("vendor/stale", { available: false, reason: staleReason }),
+    ]);
+    const stale: AgentRosterEntry = {
+      ...fresh,
+      modelCatalog: {
+        ...fresh.modelCatalog,
+        freshness: "stale",
+        reason: staleReason,
+        choices: [],
+      },
+    };
+
+    renderSelector([stale], [
+      { ...initialTarget, providerModelId: "vendor/stale" },
+    ]);
+
+    const option = screen.getByRole("option", {
+      name: new RegExp(`vendor/stale.*${staleReason}`),
+    });
+    expect(option).toBeDisabled();
+    expect(screen.getByRole("status")).toHaveTextContent(staleReason);
+  });
+
+  it("renders a server-only model canary without a frontend or fixture fallback", () => {
+    const serverOnlyModel = `server-only/${crypto.randomUUID()}`;
+    renderSelector([openRouterAgent("aider", [model(serverOnlyModel)])], [
+      { ...initialTarget, providerModelId: serverOnlyModel },
+    ]);
+
+    expect(screen.getByRole("option", { name: new RegExp(serverOnlyModel) })).toBeVisible();
+    expect(document.querySelector('input[type="text"]')).not.toBeInTheDocument();
+  });
+
+  it("adds compatible harnesses in user-selected order and announces credential identity", async () => {
+    const user = userEvent.setup();
+    const onTargetsChange = vi.fn();
+    renderSelector(
+      [openRouterAgent("aider"), openRouterAgent("goose")],
+      [initialTarget],
+      onTargetsChange,
+    );
+
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Add harness" }),
+      "goose",
+    );
+    await user.click(screen.getByRole("button", { name: "Add harness" }));
+
+    expect(onTargetsChange).toHaveBeenCalledWith([
+      initialTarget,
+      {
+        harness: "goose",
+        providerModelId: "vendor/free",
+        credentialId: CREDENTIAL_ID,
+        credentialSource: "byo_api_key",
+      },
+    ]);
+    expect(screen.getByText(new RegExp(`${CREDENTIAL_ID}.*byo_api_key`))).toBeVisible();
+  });
+
+  it("disables a mixed-credential harness before it can join the action", () => {
+    renderSelector([
+      openRouterAgent("aider"),
+      openRouterAgent("goose", undefined, OTHER_CREDENTIAL_ID),
+    ]);
+
+    const incompatible = screen.getByRole("option", {
+      name: /goose.*different satisfying credential/,
+    });
+    expect(incompatible).toBeDisabled();
+  });
+
+  it("keeps unavailable harnesses visible and keyboard-disabled with the exact reason", () => {
+    const reason = "Add a usable openrouter api_key credential to run this agent.";
+    renderSelector([
+      openRouterAgent("aider"),
+      {
+        name: "qwen-coder",
+        state: "unavailable",
+        credentialProvider: "openrouter",
+        credentialKinds: ["api_key"],
+        reason,
+        modelCatalog: { state: "unknown", choices: [] },
+      },
+    ]);
 
     const unavailable = screen.getByRole("option", {
       name: `qwen-coder — ${reason}`,
     });
     expect(unavailable).toBeDisabled();
     expect(unavailable).toHaveAttribute("title", reason);
-  });
-
-  it("keeps an available selection enabled", () => {
-    render(
-      <AgentSelector agents={roster} value="codex" onChange={vi.fn()} />,
-    );
-
-    expect(screen.getByRole("combobox", { name: "Agent" })).toBeEnabled();
-    expect(screen.getByRole("option", { name: "codex" })).toBeEnabled();
-  });
-
-  it("offers only the selected agent's credential-derived models", async () => {
-    const onModelChange = vi.fn();
-    const credentialDerivedRoster: readonly AgentRosterEntry[] = [
-      {
-        ...roster[0],
-        modelCatalog: {
-          state: "credential_derived",
-          choices: ["openai/gpt-5.4-mini", "openai/gpt-5.4"],
-        },
-      },
-      roster[1],
-    ];
-    render(
-      <AgentSelector
-        agents={credentialDerivedRoster}
-        value="codex"
-        onChange={vi.fn()}
-        modelValue="openai/gpt-5.4-mini"
-        onModelChange={onModelChange}
-      />,
-    );
-
-    await userEvent.selectOptions(
-      screen.getByRole("combobox", { name: "Model" }),
-      "openai/gpt-5.4",
-    );
-
-    expect(onModelChange).toHaveBeenCalledWith("openai/gpt-5.4");
-    expect(
-      screen.queryByRole("option", { name: "openai/api-key-only-canary" }),
-    ).not.toBeInTheDocument();
   });
 });

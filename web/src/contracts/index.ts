@@ -28,7 +28,11 @@ export interface Identity {
  * satisfy it and what its terms permit. Ticket 102 keeps the rest visible but
  * unavailable rather than inventing an `unknown` credential provider.
  */
-export type CredentialProvider = "anthropic" | "openai" | "google";
+export type CredentialProvider =
+  | "anthropic"
+  | "openai"
+  | "google"
+  | "openrouter";
 
 /** OAuth is the primary path, not the fallback (R24) — it is materially
  *  cheaper than API billing for Gemini, Claude, and Codex. R27 has users
@@ -96,11 +100,70 @@ export const MIN_CREDENTIAL_LENGTH = 8;
 
 /* ── Native Harbor agents (ticket 102) ────────────────────────────────── */
 
+export type CatalogFreshness = "fresh" | "stale" | "unavailable";
+
+export type CatalogUnavailableReason =
+  | "credential_unusable"
+  | "harbor_unavailable"
+  | "provider_timeout"
+  | "provider_rate_limited"
+  | "provider_unavailable"
+  | "invalid_response"
+  | "response_too_large"
+  | "cache_expired";
+
+export interface AgentModelPrice {
+  readonly inputUsdPerToken: string;
+  readonly outputUsdPerToken: string;
+  readonly requestUsd: string | null;
+  readonly imageUsd: string | null;
+  readonly webSearchUsd: string | null;
+  readonly internalReasoningUsd: string | null;
+  readonly inputCacheReadUsdPerToken: string | null;
+  readonly inputCacheWriteUsdPerToken: string | null;
+  readonly currency: "USD";
+  readonly tokenUnit: "token";
+  readonly requestUnit: "request";
+  readonly imageUnit: "image";
+  readonly observedAt: string;
+}
+
+export interface AgentCatalogModel {
+  readonly providerModelId: string;
+  readonly harborModelName: string;
+  readonly displayName: string;
+  readonly contextLength: number;
+  readonly inputModalities: readonly string[];
+  readonly outputModalities: readonly string[];
+  readonly supportedParameters: readonly string[];
+  readonly price: AgentModelPrice;
+  readonly isFree: boolean;
+  readonly available: boolean;
+  readonly availabilityReason?: CatalogUnavailableReason;
+}
+
 export interface AgentModelCatalog {
   /** `credential_derived` choices belong only to the unique runnable
    * credential selected by the server for this agent. */
   readonly state: "runtime_default" | "credential_derived" | "unknown";
+  /** Legacy string choices remain for non-live provider paths. */
   readonly choices: readonly string[];
+  readonly freshness?: CatalogFreshness;
+  readonly reason?: CatalogUnavailableReason;
+  readonly models?: readonly AgentCatalogModel[];
+  readonly observedAt?: string;
+  readonly freshUntil?: string;
+  readonly staleUntil?: string;
+  readonly providerTotal?: number;
+  readonly truncated?: boolean;
+}
+
+/** One ordered browser intent. Credential fields are metadata identity only. */
+export interface RunTargetSelection {
+  readonly harness: string;
+  readonly providerModelId?: string;
+  readonly credentialId?: string;
+  readonly credentialSource?: CredentialSource;
 }
 
 export interface AgentRosterEntry {

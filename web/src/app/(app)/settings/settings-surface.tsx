@@ -23,7 +23,7 @@ import { ModuleHost } from "@/modules/host";
 
 export function SettingsSurface() {
   const { identity, capabilities } = useIdentity();
-  const { resources, actions, isLoading, error } = useVault();
+  const { resources, actions, isLoading, error } = useVault(identity.userId);
 
   return (
     <div className="grid h-full grid-rows-[auto_1fr] overflow-hidden">

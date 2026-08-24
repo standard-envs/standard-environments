@@ -1,79 +1,268 @@
 "use client";
 
-import type { AgentRosterEntry } from "@/contracts";
+import { useMemo, useState } from "react";
+
+import type {
+  AgentCatalogModel,
+  AgentRosterEntry,
+  RunTargetSelection,
+} from "@/contracts";
+
+function firstSelectableModel(agent: AgentRosterEntry): string | undefined {
+  const live = agent.modelCatalog.models;
+  if (live) {
+    if (agent.modelCatalog.freshness !== "fresh") return undefined;
+    return live.find((model) => model.available)?.providerModelId;
+  }
+  return agent.modelCatalog.choices[0];
+}
+
+function targetFor(agent: AgentRosterEntry): RunTargetSelection | null {
+  if (agent.state !== "available") return null;
+  const providerModelId = firstSelectableModel(agent);
+  if (agent.modelCatalog.models && !providerModelId) return null;
+  return {
+    harness: agent.name,
+    ...(providerModelId ? { providerModelId } : {}),
+    ...(agent.satisfyingCredentialId
+      ? { credentialId: agent.satisfyingCredentialId }
+      : {}),
+    ...(agent.satisfyingCredentialSource
+      ? { credentialSource: agent.satisfyingCredentialSource }
+      : {}),
+  };
+}
+
+function harnessReason(
+  agent: AgentRosterEntry,
+  targets: readonly RunTargetSelection[],
+  agents: readonly AgentRosterEntry[],
+): string | undefined {
+  if (agent.state !== "available") return agent.reason;
+  if (targets.some((target) => target.harness === agent.name)) {
+    return "already selected";
+  }
+  const credentialId = targets[0]?.credentialId;
+  const selectedUsesLiveCatalog = targets.every((target) =>
+    agents.find((candidate) => candidate.name === target.harness)?.modelCatalog
+      .models,
+  );
+  if (
+    targets.length > 0 &&
+    (!selectedUsesLiveCatalog || !agent.modelCatalog.models)
+  ) {
+    return "ordered multi-harness requires live server models";
+  }
+  if (
+    credentialId &&
+    agent.satisfyingCredentialId &&
+    agent.satisfyingCredentialId !== credentialId
+  ) {
+    return "different satisfying credential";
+  }
+  if (agent.modelCatalog.models && !firstSelectableModel(agent)) {
+    return agent.modelCatalog.reason ?? "no fresh available model";
+  }
+  return undefined;
+}
+
+function modelLabel(model: AgentCatalogModel): string {
+  const tier = model.isFree ? "Free" : "Paid";
+  const price = `$${model.price.inputUsdPerToken} input · $${model.price.outputUsdPerToken} output / ${model.price.tokenUnit}`;
+  const reason = model.available
+    ? ""
+    : ` — ${model.availabilityReason ?? "unavailable"}`;
+  return `${model.displayName} (${model.providerModelId}) — ${tier} · ${price}${reason}`;
+}
 
 export function AgentSelector({
   agents,
-  value,
-  onChange,
-  modelValue = "",
-  onModelChange,
+  targets,
+  onTargetsChange,
   isLoading = false,
 }: {
   agents: readonly AgentRosterEntry[];
-  value: string;
-  onChange: (name: string) => void;
-  modelValue?: string;
-  onModelChange?: (name: string) => void;
+  targets: readonly RunTargetSelection[];
+  onTargetsChange: (targets: readonly RunTargetSelection[]) => void;
   isLoading?: boolean;
 }) {
-  const modelChoices =
-    agents.find((agent) => agent.name === value)?.modelCatalog.choices ?? [];
+  const [pendingHarness, setPendingHarness] = useState("");
+  const addable = useMemo(
+    () =>
+      agents.map((agent) => ({
+        agent,
+        reason: harnessReason(agent, targets, agents),
+      })),
+    [agents, targets],
+  );
+
+  function addHarness() {
+    const agent = agents.find((candidate) => candidate.name === pendingHarness);
+    if (!agent || harnessReason(agent, targets, agents)) return;
+    const target = targetFor(agent);
+    if (!target) return;
+    onTargetsChange([...targets, target]);
+    setPendingHarness("");
+  }
 
   return (
-    <div className="flex items-center gap-1.5">
-      <label htmlFor="agent-selector" className="sr-only">
-        Agent
+    <fieldset
+      className="flex min-w-0 items-center gap-1.5"
+      aria-label="Ordered run targets"
+      disabled={isLoading}
+    >
+      <legend className="sr-only">Ordered run targets</legend>
+      <ol aria-label="Selected run targets" className="flex items-center gap-1.5">
+        {targets.map((target, index) => {
+          const agent = agents.find((candidate) => candidate.name === target.harness);
+          if (!agent) return null;
+          const models = agent.modelCatalog.models;
+          const selectedModel = models?.find(
+            (model) => model.providerModelId === target.providerModelId,
+          );
+          const unavailableReason =
+            selectedModel && !selectedModel.available
+              ? selectedModel.availabilityReason
+              : agent.modelCatalog.freshness &&
+                  agent.modelCatalog.freshness !== "fresh"
+                ? agent.modelCatalog.reason
+                : undefined;
+          return (
+            <li key={`${target.harness}-${index}`} className="flex items-center gap-1.5">
+              <span className="sr-only">Target {index + 1}</span>
+              <span className="font-mono text-[11px] text-muted">{target.harness}</span>
+              {models ? (
+                <>
+                  <label htmlFor={`target-${index}-model`} className="sr-only">
+                    {target.harness} model
+                  </label>
+                  <select
+                    id={`target-${index}-model`}
+                    aria-label={`${target.harness} model`}
+                    className="h-7 max-w-[430px] rounded-sm border border-border bg-bg px-2 font-mono text-[11px] text-muted disabled:opacity-50"
+                    value={target.providerModelId ?? ""}
+                    disabled={agent.modelCatalog.freshness !== "fresh"}
+                    onChange={(event) =>
+                      onTargetsChange(
+                        targets.map((item, itemIndex) =>
+                          itemIndex === index
+                            ? { ...item, providerModelId: event.target.value }
+                            : item,
+                        ),
+                      )
+                    }
+                  >
+                    {models.map((model) => (
+                      <option
+                        key={model.providerModelId}
+                        value={model.providerModelId}
+                        disabled={!model.available}
+                        title={model.availabilityReason}
+                      >
+                        {modelLabel(model)}
+                      </option>
+                    ))}
+                  </select>
+                  {selectedModel ? (
+                    <span className="hidden text-[10px] text-faint xl:inline">
+                      {selectedModel.contextLength.toLocaleString()} context ·{" "}
+                      {selectedModel.inputModalities.join(", ")} →{" "}
+                      {selectedModel.outputModalities.join(", ")}
+                      {selectedModel.supportedParameters.length
+                        ? ` · ${selectedModel.supportedParameters.join(", ")}`
+                        : ""}
+                    </span>
+                  ) : null}
+                </>
+              ) : agent.modelCatalog.choices.length > 0 ? (
+                <>
+                  <label htmlFor={`target-${index}-model`} className="sr-only">
+                    {target.harness} model
+                  </label>
+                  <select
+                    id={`target-${index}-model`}
+                    aria-label={`${target.harness} model`}
+                    className="h-7 max-w-[330px] rounded-sm border border-border bg-bg px-2 font-mono text-[11px] text-muted"
+                    value={target.providerModelId ?? ""}
+                    onChange={(event) =>
+                      onTargetsChange(
+                        targets.map((item, itemIndex) =>
+                          itemIndex === index
+                            ? { ...item, providerModelId: event.target.value }
+                            : item,
+                        ),
+                      )
+                    }
+                  >
+                    {agent.modelCatalog.choices.map((choice) => (
+                      <option key={choice} value={choice}>
+                        {choice}
+                      </option>
+                    ))}
+                  </select>
+                </>
+              ) : null}
+              {targets.length > 1 ? (
+                <button
+                  type="button"
+                  className="font-mono text-[10px] text-faint hover:text-err"
+                  aria-label={`Remove ${target.harness} target`}
+                  onClick={() =>
+                    onTargetsChange(
+                      targets.filter((_item, itemIndex) => itemIndex !== index),
+                    )
+                  }
+                >
+                  remove
+                </button>
+              ) : null}
+              {unavailableReason ? (
+                <span role="status" className="font-mono text-[10px] text-warn">
+                  {unavailableReason}
+                </span>
+              ) : null}
+            </li>
+          );
+        })}
+      </ol>
+
+      <label htmlFor="add-harness" className="sr-only">
+        Add harness
       </label>
       <select
-        id="agent-selector"
-        aria-label="Agent"
-        className="h-7 max-w-[330px] rounded-sm border border-border bg-bg px-2 font-mono text-[11px] text-muted disabled:opacity-50"
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
+        id="add-harness"
+        aria-label="Add harness"
+        className="h-7 max-w-[280px] rounded-sm border border-border bg-bg px-2 font-mono text-[11px] text-muted disabled:opacity-50"
+        value={pendingHarness}
+        onChange={(event) => setPendingHarness(event.target.value)}
         disabled={isLoading || agents.length === 0}
       >
-        <option value="" disabled>
-          {isLoading ? "loading agents…" : "select an agent"}
-        </option>
-        {agents.map((agent) => (
+        <option value="">{isLoading ? "loading harnesses…" : "add harness…"}</option>
+        {addable.map(({ agent, reason }) => (
           <option
             key={agent.name}
             value={agent.name}
-            disabled={agent.state !== "available"}
-            title={agent.reason}
+            disabled={Boolean(reason)}
+            title={reason}
           >
             {agent.name}
-            {agent.reason ? ` — ${agent.reason}` : ""}
+            {reason ? ` — ${reason}` : ""}
           </option>
         ))}
       </select>
-      {modelChoices.length > 0 ? (
-        <>
-          <label htmlFor="model-selector" className="sr-only">
-            Model
-          </label>
-          <select
-            id="model-selector"
-            aria-label="Model"
-            className="h-7 max-w-[330px] rounded-sm border border-border bg-bg px-2 font-mono text-[11px] text-muted disabled:opacity-50"
-            value={modelValue}
-            onChange={(event) => onModelChange?.(event.target.value)}
-          >
-            {modelChoices.map((model) => (
-              <option key={model} value={model}>
-                {model}
-              </option>
-            ))}
-          </select>
-        </>
+      <button
+        type="button"
+        className="h-7 rounded-sm border border-border px-2 font-mono text-[10px] text-muted disabled:opacity-50"
+        onClick={addHarness}
+        disabled={!pendingHarness}
+      >
+        Add harness
+      </button>
+      {targets[0]?.credentialId ? (
+        <span className="font-mono text-[9px] text-faint">
+          Credential {targets[0].credentialId} · {targets[0].credentialSource}
+        </span>
       ) : null}
-      <span className="sr-only" aria-live="polite">
-        {agents
-          .filter((agent) => agent.state === "unavailable")
-          .map((agent) => agent.reason)
-          .join(" ")}
-      </span>
-    </div>
+    </fieldset>
   );
 }
