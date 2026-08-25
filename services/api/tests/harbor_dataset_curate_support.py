@@ -18,11 +18,15 @@ the importer re-derives with.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+import os
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
+from typing import Any
+
+import pytest
 
 from ge_api.services.bundles import harbor_content_digest
-from ge_api.services.harbor_dataset_curate import CurationFile
+from ge_api.services.harbor_dataset_curate import CurationFile, _ObjectStore
 from ge_api.services.harbor_dataset_import import HarborRecord, ProvenanceRecord
 
 DATASET_ORG = "fixture"
@@ -135,3 +139,66 @@ def curation_file_for(servers: Sequence[str] = ()) -> CurationFile:
             notices=[],
         ),
     )
+
+
+def hook_absorb(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    relative: str,
+    action: Callable[[], None],
+    after: bool = False,
+) -> None:
+    """Run `action` immediately before or after the curator absorbs one file.
+
+    The curator's two identity guards -- the file one between the walk's
+    `os.stat` and the reader's `os.open`, and the directory one after a
+    recursion returns -- only fire when the source tree changes underneath the
+    walk. No fixture can arrange that from the outside, because the window is
+    inside a single call. This opens it.
+
+    `_walk` calls `absorb` positionally, so the file's task-relative path is
+    the fourth argument.
+    """
+    original = _ObjectStore.absorb
+
+    def wrapper(self: Any, *args: Any, **kwargs: Any) -> Any:
+        matched = len(args) > 3 and args[3] == relative
+        if matched and not after:
+            action()
+        result = original(self, *args, **kwargs)
+        if matched and after:
+            action()
+        return result
+
+    monkeypatch.setattr(_ObjectStore, "absorb", wrapper)
+
+
+def inflate_staged_reads(monkeypatch: pytest.MonkeyPatch, *, extra: int) -> None:
+    """Make every read inside the curator's staging loop over-return.
+
+    `st_size` is checked once before the read and `copied` is checked on every
+    chunk inside it. Only a file whose declared size is a lie separates the
+    two -- an export racing an unpack, a stat taken before a write landed --
+    so the fault goes in at the read rather than being faked at the stat.
+
+    Scoped to the staging loop: reads of `tasks/dataset.toml` go through the
+    same `os.read`, and inflating those would corrupt the descriptor instead
+    of testing the cap.
+    """
+    real_read = os.read
+    depth: list[bool] = []
+    original_stage = _ObjectStore._stage
+
+    def staged(self: Any, *args: Any, **kwargs: Any) -> Any:
+        depth.append(True)
+        try:
+            return original_stage(self, *args, **kwargs)
+        finally:
+            depth.pop()
+
+    def read(fd: int, size: int) -> bytes:
+        chunk = real_read(fd, size)
+        return chunk + b"\0" * extra if depth and chunk else chunk
+
+    monkeypatch.setattr(_ObjectStore, "_stage", staged)
+    monkeypatch.setattr(os, "read", read)

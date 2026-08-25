@@ -28,6 +28,7 @@ upload 169.50 GB and report success.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
 import shutil
@@ -110,6 +111,12 @@ DATASET_TOML = PurePosixPath("tasks/dataset.toml")
 _CHUNK = 1024 * 1024
 _STAGING = ".curate-staging"
 
+#: Emitted directories are chmod'ed rather than left to the umask. Directory
+#: entries carry no mode in a layer manifest and `harbor_content_digest` hashes
+#: files only, so this changes no digest -- but two machines with different
+#: umasks should not produce envelopes that differ on disk.
+_DIR_MODE = 0o755
+
 _ObjectKind = Literal["blob", "layered_manifest", "archive", "evidence", "diagnostic"]
 
 
@@ -150,6 +157,12 @@ class CurationMetrics:
     the envelope also stores; they are excluded here because the number this
     exists to report is the corpus dedup ratio, and mixing derived objects into
     it makes a 14.3x collapse read as something else.
+
+    `unique_bytes` is therefore a floor on disk use rather than a measurement of
+    it. It also excludes the one extra copy each digest needs for every mode
+    beyond 0644 (see `_ObjectStore._materialise`), so `dedup_ratio` slightly
+    overstates the saving wherever an executable shares its bytes with a plain
+    file.
     """
 
     file_count: int
@@ -227,10 +240,13 @@ def write_object(root: Path, data: bytes) -> str:
     `LocalManifestReader` resolves against, so it is a format constant and not
     a directory-sharding preference.
 
-    An object that is already there is verified and left alone. Curation is
-    replayable and the store holds gigabytes, so rewriting on every pass is
-    waste -- but "assume whatever is there is right" is how a truncated object
-    survives a rerun, so the stored bytes are read back before the skip.
+    An object that is already there is verified and left alone. That path is
+    reached within a single run -- two members with identical trees encode the
+    same layer manifest, and identical evidence digests the same -- and by a
+    second dataset curated into a store this one shares. It is not a whole-run
+    replay: `curate_dataset` refuses `envelope_occupied` rather than write over
+    a task tree it did not create. "Assume whatever is there is right" is how a
+    truncated object survives, so the stored bytes are read back before the skip.
     """
     digest = digest_bytes(data)
     target = _object_path(root, digest)
@@ -328,7 +344,15 @@ class _ObjectStore:
         return LayerEntry(path=relative, digest=digest, size=size, mode=mode)
 
     def close(self) -> None:
-        self._staging.rmdir()
+        """Remove the staging directory, which is empty by now or leaked.
+
+        Called while an exception may be unwinding, so a failure here must not
+        replace the refusal that caused it. A staging directory that survives
+        is the evidence that an incoming file leaked, which is worth more left
+        in place than converted into a second, less informative error.
+        """
+        with contextlib.suppress(OSError):
+            self._staging.rmdir()
 
     def _stage(
         self,
@@ -525,7 +549,8 @@ def _walk(
             raise CurationRefused("member_replaced", display) from exc
         if stat.S_ISDIR(path_stat.st_mode):
             child = target / name
-            child.mkdir()
+            child.mkdir(mode=_DIR_MODE)
+            child.chmod(_DIR_MODE)
             entries.append(LayerEntry(path=relative, directory=True))
             try:
                 child_fd = os.open(
@@ -547,6 +572,18 @@ def _walk(
                     job,
                     limits,
                 )
+                # The same post-recursion identity check `_copy_directory`
+                # makes. The open descriptor pins the inode we actually read,
+                # so the emitted tree is sound either way -- but a directory
+                # whose name was swapped underneath the walk means the source
+                # moved during curation, and the tree we are describing is no
+                # longer the tree anyone else will find at that path.
+                after = os.fstat(child_fd)
+                after_path = os.stat(name, dir_fd=source_fd, follow_symlinks=False)
+                if not _same_stat(path_stat, after) or not _same_stat(
+                    path_stat, after_path
+                ):
+                    raise CurationRefused("member_replaced", display)
             finally:
                 os.close(child_fd)
         elif stat.S_ISREG(path_stat.st_mode):
@@ -615,6 +652,7 @@ def _curate_task(
     if target.exists():
         raise CurationRefused("envelope_occupied", bundle_path)
     target.mkdir(parents=True)
+    target.chmod(_DIR_MODE)
     entries: list[LayerEntry] = []
     task = _Counters()
     with _refusals(bundle_path):
@@ -731,6 +769,16 @@ def curate_dataset(
         with _refusals(DATASET_TOML.as_posix()):
             raw = reader.read_manifest(root_fd, DATASET_TOML, limits)
         dataset, members = _dataset_record(raw)
+        if len(members) > limits.max_tasks:
+            # The one limit the importer can only reach after the walk. The
+            # member count is known from the descriptor, so refusing here costs
+            # nothing and saves reading a corpus that was never going to import.
+            raise CurationRefused(
+                "resource_limit",
+                f"{len(members)} members exceeds max_tasks {limits.max_tasks}",
+            )
+        (root / "tasks").mkdir(mode=_DIR_MODE, exist_ok=True)
+        (root / "tasks").chmod(_DIR_MODE)
         tasks: list[TaskRecord] = []
         entries: dict[str, tuple[LayerEntry, ...]] = {}
         for ordinal, member in enumerate(members):
@@ -741,7 +789,7 @@ def curate_dataset(
             entries[record.bundle_path] = layer
     finally:
         os.close(root_fd)
-    store.close()
+        store.close()
 
     try:
         manifest = HarborDatasetManifestV1(

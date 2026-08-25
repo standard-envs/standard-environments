@@ -6,15 +6,19 @@ of a production algorithm, living where no production caller could reach it.
 The curator needs exactly that algorithm, so it moves rather than doubles.
 """
 
+import errno
 import json
 import os
 import re
+import time
 from pathlib import Path, PurePosixPath
 
 import pytest
 from harbor_dataset_curate_support import (
     TEST_SCRIPT,
     curation_file_for,
+    hook_absorb,
+    inflate_staged_reads,
     write_strict_harbor_tree,
 )
 
@@ -411,3 +415,321 @@ def test_a_stale_declared_digest_is_recorded_as_evidence_not_refused(
     assert evidence["declared_digest"] == stale
     assert "declared_digest_stale" in evidence["checks"]
     assert evidence["bundle_digest"] == task.bundle_digest
+
+
+def test_a_file_replaced_between_the_stat_and_the_open_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The stat-identity guard, pinned.
+
+    The walk stats a name, then the staging loop opens it. Everything the
+    curator declares about that file -- its digest, its size, its mode, and
+    the layer entry the importer re-derives -- assumes the two touched the
+    same inode. Delete `_same_stat(before, path_stat)` and this test is the
+    only thing that goes red.
+    """
+    source = tmp_path / "source"
+    out = tmp_path / "envelope"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"original\n")
+    victim = source / "tasks/alpha/environment/world.bin"
+
+    def substitute() -> None:
+        # Rewritten in place rather than unlinked and recreated. Replacing the
+        # file would also bump the parent directory's mtime, and the
+        # post-recursion directory guard would catch it -- which would leave
+        # this test green with the file guard deleted. A truncating rewrite
+        # touches nothing but the inode, so this guard is the only one that
+        # can see it.
+        with victim.open("wb") as handle:
+            handle.write(b"a different file entirely\n")
+
+    hook_absorb(monkeypatch, relative="environment/world.bin", action=substitute)
+
+    with pytest.raises(CurationRefused) as caught:
+        curate_dataset(source, curation_file_for(()), out)
+
+    assert caught.value.code == "member_replaced"
+    assert caught.value.detail == "tasks/alpha/environment/world.bin"
+
+
+def test_a_directory_swapped_under_the_walk_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The post-recursion half of the same guard.
+
+    The open descriptor pins the inode that was actually read, so the emitted
+    tree is sound either way. What the check catches is that the source moved
+    during curation -- the tree being described is no longer the tree anyone
+    else will find at that path.
+    """
+    source = tmp_path / "source"
+    out = tmp_path / "envelope"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"w\n")
+    tests_dir = source / "tasks/alpha/tests"
+
+    def substitute() -> None:
+        tests_dir.rename(tests_dir.with_name("tests-was"))
+        tests_dir.mkdir()
+
+    hook_absorb(monkeypatch, relative="tests/test.sh", action=substitute, after=True)
+
+    with pytest.raises(CurationRefused) as caught:
+        curate_dataset(source, curation_file_for(()), out)
+
+    assert caught.value.code == "member_replaced"
+    # The directory itself, not a file inside it: the file guard would name
+    # `tasks/alpha/tests/test.sh`, so this equality is what tells the two
+    # guards apart.
+    assert caught.value.detail == "tasks/alpha/tests"
+
+
+def test_a_cross_device_link_is_refused_rather_than_silently_copied(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """EXDEV is the failure mode that would cost 169.50 GB without a word.
+
+    The envelope root and its object store are one tree by construction, so
+    `os.link` cannot fail today. If someone later splits them, the alternative
+    to this refusal is not an error -- it is a curator that quietly copies
+    every byte it was supposed to share.
+    """
+    source = tmp_path / "source"
+    out = tmp_path / "envelope"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"w\n")
+
+    def cross_device(src: object, dst: object) -> None:
+        raise OSError(errno.EXDEV, os.strerror(errno.EXDEV))
+
+    monkeypatch.setattr(os, "link", cross_device)
+
+    with pytest.raises(CurationRefused) as caught:
+        curate_dataset(source, curation_file_for(()), out)
+
+    assert caught.value.code == "link_failed"
+    assert "objects/sha256" in str(caught.value)
+    assert os.strerror(errno.EXDEV) in str(caught.value)
+
+
+def test_the_in_loop_byte_cap_stops_a_file_whose_declared_size_was_a_lie(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`st_size` is the cheap check, not the only one.
+
+    The pre-read check refuses a file that admits how big it is. A file that
+    reads longer than it stats -- an SMB export racing an unpack -- gets past
+    it, and the cap inside the read loop is what stops the curator from
+    streaming an unbounded object into the store.
+    """
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"w\n")
+    limits = ImportLimits(max_file_bytes=4096)
+
+    # Control: every file in the fixture is well under the cap, so the
+    # pre-read check passes and curation succeeds.
+    curate_dataset(source, curation_file_for(()), tmp_path / "control", limits=limits)
+
+    inflate_staged_reads(monkeypatch, extra=8192)
+
+    with pytest.raises(CurationRefused) as caught:
+        curate_dataset(
+            source, curation_file_for(()), tmp_path / "faulted", limits=limits
+        )
+
+    assert caught.value.code == "resource_limit"
+
+
+def test_the_entry_budget_for_one_task_is_enforced(tmp_path: Path) -> None:
+    """Entries are counted as they are scanned, before anything is opened."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"w\n")
+
+    with pytest.raises(CurationRefused) as caught:
+        curate_dataset(
+            source,
+            curation_file_for(()),
+            tmp_path / "envelope",
+            limits=ImportLimits(max_entries_per_task=3),
+        )
+
+    assert caught.value.code == "resource_limit"
+    assert "tasks/alpha" in str(caught.value)
+
+
+def test_the_entry_budget_for_the_whole_job_carries_across_tasks(
+    tmp_path: Path,
+) -> None:
+    """A per-task budget cannot bound a 480-member corpus; the job one can.
+
+    Each fixture task scans six entries, so a job budget of nine is spent
+    partway through the second member while the per-task budget is untouched.
+    """
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha", "beta"), shared_payload=b"w\n")
+
+    with pytest.raises(CurationRefused) as caught:
+        curate_dataset(
+            source,
+            curation_file_for(()),
+            tmp_path / "envelope",
+            limits=ImportLimits(max_entries_per_job=9),
+        )
+
+    assert caught.value.code == "resource_limit"
+    assert "tasks/beta" in str(caught.value)
+
+
+def test_the_file_budget_for_one_task_is_enforced(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"w\n")
+
+    with pytest.raises(CurationRefused) as caught:
+        curate_dataset(
+            source,
+            curation_file_for(()),
+            tmp_path / "envelope",
+            limits=ImportLimits(max_files_per_task=3),
+        )
+
+    assert caught.value.code == "resource_limit"
+    assert "tasks/alpha" in str(caught.value)
+
+
+def test_the_file_budget_for_the_whole_job_carries_across_tasks(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha", "beta"), shared_payload=b"w\n")
+
+    with pytest.raises(CurationRefused) as caught:
+        curate_dataset(
+            source,
+            curation_file_for(()),
+            tmp_path / "envelope",
+            limits=ImportLimits(max_files_per_job=6),
+        )
+
+    assert caught.value.code == "resource_limit"
+    assert "tasks/beta" in str(caught.value)
+
+
+def test_the_logical_byte_budget_for_one_task_is_enforced(tmp_path: Path) -> None:
+    """8 GiB per task in production; the largest APEX member is 2.12 GB."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"w" * 64)
+
+    with pytest.raises(CurationRefused) as caught:
+        curate_dataset(
+            source,
+            curation_file_for(()),
+            tmp_path / "envelope",
+            limits=ImportLimits(max_task_bytes=10),
+        )
+
+    assert caught.value.code == "resource_limit"
+    assert "tasks/alpha" in str(caught.value)
+
+
+def test_the_logical_byte_budget_for_the_whole_job_carries_across_tasks(
+    tmp_path: Path,
+) -> None:
+    """169.50 GB logical is the number this budget exists to bound.
+
+    The limit is derived from a clean run rather than guessed, so the test
+    still means what it says if the fixture's byte count ever changes.
+    """
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha", "beta"), shared_payload=b"w" * 64)
+    clean = curate_dataset(source, curation_file_for(()), tmp_path / "clean")
+
+    with pytest.raises(CurationRefused) as caught:
+        curate_dataset(
+            source,
+            curation_file_for(()),
+            tmp_path / "envelope",
+            limits=ImportLimits(max_job_bytes=clean.metrics.logical_bytes - 1),
+        )
+
+    assert caught.value.code == "resource_limit"
+    assert "tasks/beta" in str(caught.value)
+
+
+def test_a_path_longer_than_the_byte_budget_is_refused(tmp_path: Path) -> None:
+    """Path length is a limit the reader applies, so the writer applies it too.
+
+    Twenty bytes clears `tasks/dataset.toml` and every task-relative path in
+    the fixture except `environment/world.bin`, which is twenty-one -- so the
+    refusal is the walk's, not the descriptor read's.
+    """
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"w\n")
+
+    with pytest.raises(CurationRefused) as caught:
+        curate_dataset(
+            source,
+            curation_file_for(()),
+            tmp_path / "envelope",
+            limits=ImportLimits(max_path_bytes=20),
+        )
+
+    assert caught.value.code == "resource_limit"
+    assert "tasks/alpha/environment/world.bin" in str(caught.value)
+
+
+def test_a_read_that_outlasts_the_file_timeout_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stalled SMB read must not hold a 480-member curation open forever.
+
+    The clock is driven rather than waited on, so the test costs no wall time
+    and cannot pass by accident on a fast machine.
+    """
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"w\n")
+    ticks = iter(float(value) for value in range(0, 1_000_000, 100))
+    monkeypatch.setattr(time, "monotonic", lambda: next(ticks))
+
+    with pytest.raises(CurationRefused) as caught:
+        curate_dataset(
+            source,
+            curation_file_for(()),
+            tmp_path / "envelope",
+            limits=ImportLimits(
+                file_timeout_seconds=1.0, manifest_timeout_seconds=100_000.0
+            ),
+        )
+
+    assert caught.value.code == "resource_limit"
+
+
+def test_more_members_than_the_task_budget_refuses_before_reading_any_bytes(
+    tmp_path: Path,
+) -> None:
+    """The one limit the importer can only reach after the whole walk.
+
+    `dataset.toml` states the member count, so a corpus that was never going
+    to import is refused before a single task byte is read off SMB.
+    """
+    source = tmp_path / "source"
+    out = tmp_path / "envelope"
+    write_strict_harbor_tree(source, tasks=("alpha", "beta"), shared_payload=b"w\n")
+
+    with pytest.raises(CurationRefused) as caught:
+        curate_dataset(
+            source, curation_file_for(()), out, limits=ImportLimits(max_tasks=1)
+        )
+
+    assert caught.value.code == "resource_limit"
+    assert not (out / "tasks").exists()
+
+
+def test_the_staging_directory_does_not_survive_a_refusal(tmp_path: Path) -> None:
+    """A dot-directory left inside the envelope is a tree M3 later walks."""
+    source = tmp_path / "source"
+    out = tmp_path / "envelope"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"w\n")
+    (source / "tasks/alpha/environment/link").symlink_to("world.bin")
+
+    with pytest.raises(CurationRefused):
+        curate_dataset(source, curation_file_for(()), out)
+
+    assert ".curate-staging" not in {item.name for item in out.iterdir()}
