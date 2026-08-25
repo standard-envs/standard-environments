@@ -11,7 +11,7 @@ class RecordingStorage:
     def __init__(self) -> None:
         self.url_calls: list[tuple[str, int]] = []
 
-    async def url_for(self, digest: str, *, expires_seconds: int = 3600) -> str:
+    async def url_for(self, digest: str, *, expires_seconds: int = 900) -> str:
         self.url_calls.append((digest, expires_seconds))
         return f"https://storage.test/object/{digest}"
 
@@ -59,4 +59,4 @@ async def test_task_detail_authorizes_before_issuing_a_storage_capability(
     assert visible.json()["bundle_url"] == (
         f"https://storage.test/object/{archive_digest}"
     )
-    assert storage.url_calls == [(archive_digest, 3600)]
+    assert storage.url_calls == [(archive_digest, 900)]

@@ -347,10 +347,11 @@ def _ttl_seconds(expiration: dt.timedelta | dt.datetime | int | float) -> int:
 
 
 @pytest.mark.parametrize(
-    ("requested", "expected"), [(-10, 1), (0, 1), (1, 1), (900, 900), (901, 900)]
+    ("requested", "expected"),
+    [(None, 900), (-10, 1), (0, 1), (1, 1), (900, 900), (901, 900)],
 )
 async def test_signed_urls_clamp_ttl_and_target_only_the_digest(
-    requested: int, expected: int
+    requested: int | None, expected: int
 ) -> None:
     client = FakeStorageClient()
     bucket = client.bucket(BUCKET)
@@ -366,7 +367,11 @@ async def test_signed_urls_clamp_ttl_and_target_only_the_digest(
     bucket.put_digest(digest, b"private object")
     caller_thread = threading.get_ident()
 
-    url = await storage.url_for(digest, expires_seconds=requested)
+    url = (
+        await storage.url_for(digest)
+        if requested is None
+        else await storage.url_for(digest, expires_seconds=requested)
+    )
 
     call = bucket.signed_calls[-1]
     assert call["key"] == key_for(digest)
@@ -577,6 +582,109 @@ async def test_spec_review_extract_cleans_partial_target_on_cancellation(
         await pending
     assert await asyncio.to_thread(complete.wait, 5)
     await asyncio.sleep(0)
+
+    assert not target.exists()
+
+
+async def test_materialisation_filesystem_work_does_not_block_event_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = native_gcs_module()
+    storage = gcs_storage(FakeStorageClient(), BUCKET)
+    source = tmp_path / "layer-source"
+    source.mkdir()
+    (source / "empty").mkdir()
+    (source / "payload.txt").write_bytes(b"layered\n")
+    layered = await storage.put_dir_layered(source)
+    caller_thread = threading.get_ident()
+    thread_ids: dict[str, list[int]] = {
+        "validate_target": [],
+        "create_target": [],
+        "prepare_entry": [],
+        "publish_entry": [],
+    }
+
+    validate_target = module._validate_materialisation_target
+    create_target = module._create_materialisation_target
+    prepare_entry = module._prepare_layer_entry
+    publish_entry = module._publish_layer_entry
+
+    def tracked_validate_target(target: Path) -> bool:
+        thread_ids["validate_target"].append(threading.get_ident())
+        return validate_target(target)
+
+    def tracked_create_target(target: Path) -> None:
+        thread_ids["create_target"].append(threading.get_ident())
+        create_target(target)
+
+    def tracked_prepare_entry(
+        target: Path, entry: LayerEntry
+    ) -> tuple[Path, Path] | None:
+        thread_ids["prepare_entry"].append(threading.get_ident())
+        return prepare_entry(target, entry)
+
+    def tracked_publish_entry(staged: Path, output: Path, mode: int) -> None:
+        thread_ids["publish_entry"].append(threading.get_ident())
+        publish_entry(staged, output, mode)
+
+    monkeypatch.setattr(
+        module, "_validate_materialisation_target", tracked_validate_target
+    )
+    monkeypatch.setattr(module, "_create_materialisation_target", tracked_create_target)
+    monkeypatch.setattr(module, "_prepare_layer_entry", tracked_prepare_entry)
+    monkeypatch.setattr(module, "_publish_layer_entry", tracked_publish_entry)
+
+    target = tmp_path / "layer-target"
+    await storage.materialise_dir(layered.digest, target)
+
+    assert (target / "payload.txt").read_bytes() == b"layered\n"
+    assert (target / "empty").is_dir()
+    assert all(thread_ids.values())
+    assert all(
+        thread_id != caller_thread
+        for operation_threads in thread_ids.values()
+        for thread_id in operation_threads
+    )
+
+
+@pytest.mark.parametrize(
+    "operation_name",
+    [
+        "_validate_materialisation_target",
+        "_create_materialisation_target",
+        "_prepare_layer_entry",
+        "_publish_layer_entry",
+    ],
+)
+async def test_materialisation_cancellation_waits_for_filesystem_work_before_cleanup(
+    operation_name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = native_gcs_module()
+    storage = gcs_storage(FakeStorageClient(), BUCKET)
+    source = tmp_path / f"cancel-source-{operation_name}"
+    source.mkdir()
+    (source / "payload.txt").write_bytes(b"layered\n")
+    layered = await storage.put_dir_layered(source)
+    operation = getattr(module, operation_name)
+    started = threading.Event()
+    release = threading.Event()
+
+    def blocking_operation(*args, **kwargs):
+        result = operation(*args, **kwargs)
+        started.set()
+        if not release.wait(timeout=5):
+            raise TimeoutError("test filesystem operation was never released")
+        return result
+
+    monkeypatch.setattr(module, operation_name, blocking_operation)
+    target = tmp_path / f"cancel-target-{operation_name}"
+    pending = asyncio.create_task(storage.materialise_dir(layered.digest, target))
+    assert await asyncio.to_thread(started.wait, 5)
+
+    pending.cancel()
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await pending
 
     assert not target.exists()
 

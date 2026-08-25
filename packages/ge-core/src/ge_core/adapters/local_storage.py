@@ -458,7 +458,7 @@ class LocalFileStorage:
             if digest.startswith(prefix) or path.name.startswith(prefix):
                 yield digest
 
-    async def url_for(self, digest: str, *, expires_seconds: int = 3600) -> str:
+    async def url_for(self, digest: str, *, expires_seconds: int = 900) -> str:
         """A `file://` URL. `expires_seconds` is ignored locally -- there is
         nothing to sign, and pretending otherwise would let a caller believe a
         local URL expires."""

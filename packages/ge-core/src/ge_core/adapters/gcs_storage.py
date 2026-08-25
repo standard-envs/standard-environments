@@ -109,6 +109,34 @@ def _clear_target(target: Path, remove_root: bool) -> None:
         target.rmdir()
 
 
+def _validate_materialisation_target(target: Path) -> bool:
+    if target.is_symlink() or (target.exists() and not target.is_dir()):
+        raise ValueError("materialisation target must be a non-symlink directory")
+    if target.exists() and any(target.iterdir()):
+        raise ValueError("materialisation target must be empty")
+    return not target.exists()
+
+
+def _create_materialisation_target(target: Path) -> None:
+    target.mkdir(parents=True, exist_ok=True)
+
+
+def _prepare_layer_entry(target: Path, entry: LayerEntry) -> tuple[Path, Path] | None:
+    output = target.joinpath(*entry.path.split("/"))
+    if entry.directory:
+        output.mkdir(parents=True, exist_ok=True)
+        return None
+    output.parent.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(dir=output.parent, suffix=".tmp")
+    os.close(fd)
+    return Path(name), output
+
+
+def _publish_layer_entry(staged: Path, output: Path, mode: int) -> None:
+    os.replace(staged, output)
+    output.chmod(mode)
+
+
 class GcsStorage:
     def __init__(
         self,
@@ -253,7 +281,7 @@ class GcsStorage:
                 )
             return actual_size
         except BaseException:
-            target.unlink(missing_ok=True)
+            await asyncio.to_thread(target.unlink, missing_ok=True)
             raise
 
     async def _upload_bytes(
@@ -425,28 +453,32 @@ class GcsStorage:
         if logical_size > _MAX_LOGICAL_SIZE:
             raise ValueError("layered directory exceeds 256 GiB logical size")
         target = Path(target)
-        if target.is_symlink() or (target.exists() and not target.is_dir()):
-            raise ValueError("materialisation target must be a non-symlink directory")
-        if target.exists() and any(target.iterdir()):
-            raise ValueError("materialisation target must be empty")
-        remove_root = not target.exists()
-        target.mkdir(parents=True, exist_ok=True)
+        remove_root = await self._finish_on_cancel(
+            asyncio.to_thread(_validate_materialisation_target, target)
+        )
         try:
+            await self._finish_on_cancel(
+                asyncio.to_thread(_create_materialisation_target, target)
+            )
             for entry in entries:
-                output = target.joinpath(*entry.path.split("/"))
-                if entry.directory:
-                    output.mkdir(parents=True, exist_ok=True)
+                prepared = await self._finish_on_cancel(
+                    asyncio.to_thread(_prepare_layer_entry, target, entry)
+                )
+                if prepared is None:
                     continue
-                output.parent.mkdir(parents=True, exist_ok=True)
+                staged, output = prepared
                 assert entry.digest is not None and entry.size is not None
-                fd, name = tempfile.mkstemp(dir=output.parent, suffix=".tmp")
-                os.close(fd)
-                staged = Path(name)
                 await self._finish_on_cancel(
                     self._download_file(entry.digest, staged, expected_size=entry.size)
                 )
-                os.replace(staged, output)
-                output.chmod(entry.mode or REGULAR_MODE)
+                await self._finish_on_cancel(
+                    asyncio.to_thread(
+                        _publish_layer_entry,
+                        staged,
+                        output,
+                        entry.mode or REGULAR_MODE,
+                    )
+                )
         except BaseException:
             await asyncio.to_thread(_clear_target, target, remove_root)
             raise
@@ -539,7 +571,7 @@ class GcsStorage:
             )
         )
 
-    async def url_for(self, digest: str, *, expires_seconds: int = 3600) -> str:
+    async def url_for(self, digest: str, *, expires_seconds: int = 900) -> str:
         blob = self._bucket.blob(_key_for(digest))
         signing_service_account = self._signing_service_account
         if not (signing_service_account or "").strip():
