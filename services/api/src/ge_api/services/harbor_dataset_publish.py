@@ -1,4 +1,4 @@
-"""Ticket 116 M2: the preflight and upload halves of canonical publication.
+"""Ticket 116 M2: preflight, upload, and the one canonical publication.
 
 M1 (`harbor_dataset_import`) proves a manifest describes the bytes on disk.
 This module answers the questions that need the database: is this exact
@@ -30,6 +30,16 @@ nothing relational has happened yet, which is what makes both outcomes a retry
 rather than a cleanup. The writes are content-addressed, so the retry stores
 the same bytes at the same addresses.
 
+**Then exactly one transaction writes everything.** It re-takes the same
+locks in the same order, re-runs the same classification -- the preflight's
+answer was taken under locks that ended with the preflight's own transaction,
+so it is advisory and this one is final -- and then indexes every prepared
+bundle, inserts the legacy `datasets` projection, the publication, its
+component bindings, and its ordered membership. There is no second write and
+no compensating delete: a failure anywhere leaves zero relational publication
+and some content-addressed bytes in CAS, which are exactly the bytes a retry
+would write again.
+
 **The component rule is ticket 113's, not the trigger's.** The
 `validate_canonical_component_binding()` constraint trigger (migration
 `20260825_0100_116`) checks the app side -- approved app, approved
@@ -47,6 +57,7 @@ refuses to build.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
@@ -56,15 +67,30 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import CanonicalDatasetPublication, CatalogApp, RegistryComponent
+from ge_api.db.tables import (
+    CanonicalDatasetComponent,
+    CanonicalDatasetPublication,
+    CanonicalDatasetTask,
+    CatalogApp,
+    Dataset,
+    RegistryComponent,
+)
 from ge_api.db.tables import Task as TaskRow
 from ge_api.services.bundles import (
+    IngestResult,
     PreparedBundle,
+    index_prepared_bundle,
     lock_task_identity,
     prepare_bundle,
 )
-from ge_api.services.harbor_dataset_import import ValidatedDatasetImport
+from ge_api.services.harbor_dataset_import import (
+    ImportDiagnostic,
+    ImportReport,
+    ValidatedDatasetImport,
+)
+from ge_api.services.ingest import ManifestEntry, dataset_content_hash
 from ge_core.models.catalog import ComponentKind, SecurityReviewState
+from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage, StoredObject
 
@@ -348,3 +374,210 @@ class PostgresDatasetPublisher:
         return UploadedDataset(
             tuple(prepared_tasks), tuple(uploaded_components), tuple(uploaded_objects)
         )
+
+    async def _require_declared_objects_present(
+        self, validated: ValidatedDatasetImport
+    ) -> None:
+        """Fail closed unless the store holds every object V1 declared.
+
+        `upload` only writes the objects M1 snapshotted; a digest the manifest
+        names but no task tree, component tree, or standalone snapshot covers
+        would otherwise be published as a promise the store cannot keep. Asked
+        of the configured storage rather than of our own receipts on purpose --
+        the question is what is retrievable now, not what we believe we sent.
+        """
+        for record in validated.manifest.objects:
+            if not await self._storage.exists(record.digest):
+                raise PublicationRefused("publication_conflict", kind="storage")
+
+    async def _publish_locked(
+        self,
+        session: AsyncSession,
+        validated: ValidatedDatasetImport,
+        uploaded: UploadedDataset,
+        resolved: tuple[ResolvedComponent, ...],
+    ) -> None:
+        """Write the whole publication, or none of it.
+
+        Order is forced by the foreign keys, not chosen: task rows exist before
+        the memberships whose exact `(task_id, task_digest)` key points at them,
+        and the legacy `datasets` row exists before the publication that shares
+        its primary key. `task_count` is set from the membership the same loop
+        writes, because `validate_canonical_dataset_membership()` compares the
+        two and a count derived from anything else is a second source of truth.
+
+        Flushes but never commits -- the `SessionScope` owns that edge. The one
+        thing it does force is `SET CONSTRAINTS ALL IMMEDIATE`, which runs the
+        deferred membership and component-binding triggers here rather than at
+        commit. Same rows either way; the difference is that a violation
+        surfaces inside the publisher, where it can be attributed, instead of
+        out of whatever statement happens to end the transaction.
+        """
+        manifest = validated.manifest
+        results: list[IngestResult] = []
+        for prepared in uploaded.tasks:
+            results.append(
+                await index_prepared_bundle(
+                    session,
+                    self._principal,
+                    prepared,
+                    provenance=TaskProvenance.BENCHMARK_REFERENCE,
+                )
+            )
+        entries = [
+            ManifestEntry(task.record.harbor_name, task.record.bundle_digest)
+            for task in validated.tasks
+        ]
+        dataset = Dataset(
+            name=manifest.dataset.name,
+            org=manifest.dataset.name.partition("/")[0],
+            version=manifest.dataset.version,
+            description=manifest.dataset.description,
+            content_hash=dataset_content_hash(entries),
+            task_count=len(validated.tasks),
+            harbor_payload=manifest.dataset.model_dump(mode="json"),
+        )
+        session.add(dataset)
+        await session.flush()
+        revision = manifest.dataset.source_revision
+        session.add(
+            CanonicalDatasetPublication(
+                dataset_id=dataset.dataset_id,
+                name=manifest.dataset.name,
+                version=manifest.dataset.version,
+                source_revision_kind=revision.kind,
+                source_revision_value=revision.value,
+                manifest_digest=validated.manifest_digest,
+                manifest_format=manifest.format_version,
+                converter_name=manifest.converter.name,
+                converter_version=manifest.converter.version,
+                converter_source_commit=manifest.converter.source_commit,
+                converter_mapping_digest=manifest.converter.mapping_digest,
+                harbor_version=manifest.harbor.version,
+                harbor_source_commit=manifest.harbor.source_commit,
+                source_upstream=manifest.provenance.upstream,
+                source_digest=manifest.provenance.source_digest,
+                license_expression=manifest.provenance.license_expression,
+                license_source=manifest.provenance.license_source,
+                notices=list(manifest.provenance.notices),
+                created_by=self._principal.user_id,
+            )
+        )
+        # Flushed before its children rather than with them: neither child
+        # declares an ORM relationship to the publication, so the unit of work
+        # has only table-level foreign keys to sort by and has been observed
+        # emitting the component INSERT first -- a foreign-key violation on a
+        # row order that is otherwise entirely correct.
+        await session.flush()
+        resolved_by_identity = {item.app_identity: item for item in resolved}
+        uploaded_by_identity = {
+            item.resolved.app_identity: item for item in uploaded.components
+        }
+        for item in validated.components:
+            component = resolved_by_identity[item.record.identity]
+            uploaded_component = uploaded_by_identity[item.record.identity]
+            session.add(
+                CanonicalDatasetComponent(
+                    dataset_id=dataset.dataset_id,
+                    app_identity=item.record.identity,
+                    app_slug=item.record.slug,
+                    app_version=item.record.version,
+                    component_id=component.component_id,
+                    component_digest=component.component_digest,
+                    layer_manifest_digest=uploaded_component.layer_manifest_digest,
+                )
+            )
+        for member, result in zip(validated.tasks, results, strict=True):
+            record = member.record
+            session.add(
+                CanonicalDatasetTask(
+                    dataset_id=dataset.dataset_id,
+                    ordinal=record.ordinal,
+                    source_task_id=record.source_task_id,
+                    harbor_name=record.harbor_name,
+                    bundle_path=record.bundle_path,
+                    task_id=result.task.task_id,
+                    task_digest=record.bundle_digest,
+                    bundle_manifest_digest=record.bundle_manifest_digest,
+                    step_count=record.topology.step_count,
+                    verifier_environment_mode=record.topology.verifier_environment_mode,
+                    environment_type=record.topology.environment_type,
+                    criterion_count=record.topology.criterion_count,
+                    dimensions=list(record.topology.dimensions),
+                    app_identities=list(record.app_identities),
+                )
+            )
+        await session.flush()
+        await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
+
+    def _report(
+        self,
+        validated: ValidatedDatasetImport,
+        status: Literal["accepted", "duplicate", "refused", "unsupported"],
+        diagnostic: ImportDiagnostic | None = None,
+    ) -> ImportReport:
+        dataset = validated.manifest.dataset
+        revision = dataset.source_revision
+        return ImportReport(
+            status=status,
+            manifest_digest=validated.manifest_digest,
+            format_version=validated.manifest.format_version,
+            dataset_identity=(
+                dataset.name,
+                dataset.version,
+                revision.kind,
+                revision.value,
+            ),
+            task_total=len(validated.tasks),
+            app_total=len(validated.components),
+            diagnostics=() if diagnostic is None else (diagnostic,),
+        )
+
+    async def publish(self, validated: ValidatedDatasetImport) -> ImportReport:
+        """Preflight, upload, then one transaction that writes everything.
+
+        The duplicate short-circuit is before the upload rather than after it
+        because an exact replay of a published dataset should cost nothing:
+        the bytes are already content-addressed in CAS and the rows are already
+        there, so re-uploading them would be work whose only effect is to
+        rewrite what it read.
+
+        The preflight's answer is advisory, not final. Its locks end with its
+        own transaction, so the publication transaction re-takes the same keys
+        in the same order and re-runs the same classification; a changed answer
+        the second time is the real one. Everything durable happens inside that
+        second transaction, which is why a failure anywhere in it leaves no
+        publication at all -- only content-addressed bytes in CAS, which the
+        retry would write again identically.
+        """
+        try:
+            initial = await self.precheck(validated)
+            if initial.duplicate:
+                return self._report(validated, "duplicate")
+            uploaded = await self.upload(validated, initial.components)
+            await self._require_declared_objects_present(validated)
+            duplicate = False
+            async with self._session_scope() as session:
+                await session.execute(sa.text("SET LOCAL lock_timeout = '30s'"))
+                await _lock_publication_identities(session, validated)
+                final = await _classify_locked(session, validated)
+                if final.duplicate:
+                    duplicate = True
+                else:
+                    await self._publish_locked(
+                        session, validated, uploaded, final.components
+                    )
+            return self._report(validated, "duplicate" if duplicate else "accepted")
+        except asyncio.CancelledError:
+            raise
+        except PublicationRefused as exc:
+            return self._report(
+                validated,
+                exc.status,
+                ImportDiagnostic(
+                    code=exc.code,
+                    record_kind=exc.kind,
+                    record_identity=exc.kind,
+                    detail=f"dataset publication refused: {exc.code}",
+                ),
+            )

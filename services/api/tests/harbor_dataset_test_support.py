@@ -33,12 +33,20 @@ import rfc8785
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import CanonicalDatasetPublication, CatalogApp, RegistryComponent
+from ge_api.db.tables import (
+    CanonicalDatasetComponent,
+    CanonicalDatasetPublication,
+    CanonicalDatasetTask,
+    CatalogApp,
+    Dataset,
+    RegistryComponent,
+)
 from ge_api.db.tables import Task as TaskRow
 from ge_api.services.bundles import harbor_content_digest
 from ge_api.services.harbor_dataset_import import (
     AppRecord,
     HarborDatasetImporter,
+    HarborDatasetManifestV1,
     ImportLimits,
     ImportReport,
     LocalManifestReader,
@@ -394,6 +402,27 @@ class WrongReceiptStorage(RecordingStorage):
         return _falsified(receipt) if self._receipt_kind == "object" else receipt
 
 
+class ForgetfulStorage(RecordingStorage):
+    """Real CAS that reports one declared digest missing after the upload.
+
+    Stands in for the case the presence check exists for: a manifest naming an
+    object no snapshot covered, so nothing ever put it in CAS. Faked by lying
+    about `exists` rather than by mutating the fixture manifest, because a
+    manifest with an uncovered object is refused by M1 long before the
+    publisher sees it -- and the publisher's own fail-closed step is what is
+    under test.
+    """
+
+    def __init__(self, absent_digest: str) -> None:
+        super().__init__(valid_storage())
+        self._absent_digest = absent_digest
+
+    async def exists(self, digest: str) -> bool:
+        if digest == self._absent_digest:
+            return False
+        return await super().exists(digest)
+
+
 class FailingStorage(RecordingStorage):
     """Real CAS that raises the adapter's own error on the Nth write.
 
@@ -443,13 +472,19 @@ class FailingStorage(RecordingStorage):
 def session_scope_for(session: AsyncSession) -> SessionScope:
     """A `SessionScope` over the suite's rolled-back test session.
 
-    It deliberately does not commit: the fixture session lives inside an outer
-    transaction the suite rolls back, and a commit here would end it.
+    A savepoint rather than a bare yield, because the publisher's atomicity
+    claim is about a boundary: production's `db.session.session_scope` commits
+    on success and rolls back on error, and a scope that did neither would let
+    a rollback test pass while every partial row it was meant to prove absent
+    was still sitting in the session. `begin_nested` gives exactly those two
+    edges inside the outer transaction the suite rolls back, so no commit here
+    ever escapes the test.
     """
 
     @asynccontextmanager
     async def scope() -> AsyncIterator[AsyncSession]:
-        yield session
+        async with session.begin_nested():
+            yield session
 
     return scope
 
@@ -619,6 +654,76 @@ async def canonical_publication_count(session: AsyncSession) -> int:
             sa.select(sa.func.count()).select_from(CanonicalDatasetPublication)
         )
     ) or 0
+
+
+async def imported_task_count(session: AsyncSession) -> int:
+    """Every indexed task row, whoever wrote it.
+
+    Deliberately unfiltered: a rollback assertion that counted only rows
+    matching the import's own names would pass against a publisher that
+    indexed the right tasks under the wrong identity.
+    """
+    return (await session.scalar(sa.select(sa.func.count()).select_from(TaskRow))) or 0
+
+
+@dataclass(frozen=True, slots=True)
+class CanonicalProjection:
+    """Everything one published dataset left behind, read back from Postgres.
+
+    `manifest` is decoded from the bytes CAS holds at the publication's
+    recorded `manifest_digest` -- not from the fixture on disk -- so a test
+    comparing rows against it is comparing them against what was actually
+    published rather than against the input it started from.
+    """
+
+    dataset: Dataset
+    publication: CanonicalDatasetPublication
+    tasks: tuple[CanonicalDatasetTask, ...]
+    components: tuple[CanonicalDatasetComponent, ...]
+    manifest: HarborDatasetManifestV1
+
+
+async def read_canonical_projection(
+    session: AsyncSession,
+    identity: tuple[str, str, str, str] | None,
+    storage: ObjectStorage,
+) -> CanonicalProjection:
+    assert identity is not None
+    name, version, revision_kind, revision_value = identity
+    publication = await session.scalar(
+        sa.select(CanonicalDatasetPublication).where(
+            CanonicalDatasetPublication.name == name,
+            CanonicalDatasetPublication.version == version,
+            CanonicalDatasetPublication.source_revision_kind == revision_kind,
+            CanonicalDatasetPublication.source_revision_value == revision_value,
+        )
+    )
+    if publication is None:
+        raise AssertionError(f"no canonical publication for {identity}")
+    dataset = await session.get(Dataset, publication.dataset_id)
+    assert dataset is not None
+    tasks = list(
+        await session.scalars(
+            sa.select(CanonicalDatasetTask)
+            .where(CanonicalDatasetTask.dataset_id == publication.dataset_id)
+            .order_by(CanonicalDatasetTask.ordinal)
+        )
+    )
+    components = list(
+        await session.scalars(
+            sa.select(CanonicalDatasetComponent)
+            .where(CanonicalDatasetComponent.dataset_id == publication.dataset_id)
+            .order_by(CanonicalDatasetComponent.app_identity)
+        )
+    )
+    raw = await storage.get_bytes(publication.manifest_digest)
+    return CanonicalProjection(
+        dataset=dataset,
+        publication=publication,
+        tasks=tuple(tasks),
+        components=tuple(components),
+        manifest=HarborDatasetManifestV1.model_validate_json(raw),
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -819,6 +924,44 @@ async def seed_conflicting_task(
 @pytest.fixture
 def recording_storage() -> RecordingStorage:
     return RecordingStorage(valid_storage())
+
+
+@pytest.fixture
+def canonical_storage() -> ObjectStorage:
+    """The one CAS a full end-to-end import writes to and is read back from."""
+    return valid_storage()
+
+
+@pytest.fixture
+def canonical_root(canonical_fixture: CanonicalFixture) -> Path:
+    return canonical_fixture.root
+
+
+@pytest.fixture
+def manifest_digest(canonical_fixture: CanonicalFixture) -> str:
+    return canonical_fixture.manifest_digest
+
+
+@pytest.fixture
+def canonical_importer(
+    session: AsyncSession,
+    users: dict[str, str],
+    canonical_storage: ObjectStorage,
+) -> HarborDatasetImporter:
+    """The real M1 importer wired to the real M2 publisher.
+
+    Nothing between them is stubbed, so a test using this fixture exercises
+    exactly the path production takes: manifest validation, snapshotting,
+    preflight, upload, and the one publication transaction.
+    """
+    return HarborDatasetImporter(
+        principal=admin_principal(users["admin"]),
+        reader=LocalManifestReader(),
+        publisher=publisher_for_session(
+            session, users["admin"], storage=canonical_storage
+        ),
+        limits=ImportLimits(),
+    )
 
 
 @pytest.fixture

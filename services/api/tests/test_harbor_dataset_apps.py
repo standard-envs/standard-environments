@@ -18,6 +18,7 @@ from harbor_dataset_test_support import (
     canonical_publication_count,
     insert_reviewed_component,
     publisher_for_session,
+    read_canonical_projection,
     seed_component_case,
     seed_conflicting_task,
     valid_storage,
@@ -106,3 +107,44 @@ async def test_existing_task_identity_or_archive_conflict_refuses_before_upload(
 
     assert caught.value.code == "task_identity_conflict"
     assert storage.calls == []
+
+
+async def test_publication_binds_every_app_to_its_reviewed_component(
+    session: AsyncSession,
+    users: dict[str, str],
+    canonical_app_import: ValidatedDatasetImport,
+) -> None:
+    """The app half of the publication transaction, checked by the trigger.
+
+    `_publish_locked` forces `SET CONSTRAINTS ALL IMMEDIATE`, so
+    `validate_canonical_component_binding()` has already run against these rows
+    by the time `publish` returns -- an accepted report is itself the assertion
+    that Postgres agreed the binding was to an approved, non-superseded
+    catalog component of an approved app.
+    """
+    approved = await insert_reviewed_component(
+        session,
+        users["admin"],
+        canonical_app_import.components[0].record,
+        app_state=SecurityReviewState.APPROVED,
+        component_state=SecurityReviewState.APPROVED,
+    )
+    storage = valid_storage()
+    publisher = publisher_for_session(session, users["admin"], storage=storage)
+
+    report = await publisher.publish(canonical_app_import)
+
+    assert report.status == "accepted"
+    assert report.app_total == 1
+    projection = await read_canonical_projection(
+        session, report.dataset_identity, storage
+    )
+    record = canonical_app_import.components[0].record
+    assert [item.app_identity for item in projection.components] == [record.identity]
+    binding = projection.components[0]
+    assert binding.component_id == approved.component_id
+    assert binding.component_digest == approved.digest
+    assert binding.app_slug == record.slug
+    assert binding.app_version == record.version
+    assert binding.layer_manifest_digest == record.component.layer_manifest_digest
+    assert [item.app_identities for item in projection.tasks] == [[record.identity]]

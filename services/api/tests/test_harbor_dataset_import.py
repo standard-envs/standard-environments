@@ -2,33 +2,53 @@ from __future__ import annotations
 
 import asyncio
 import builtins
+import dataclasses
 import hashlib
 import importlib
 import json
 import os
 import shutil
 import stat
-import sys
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from types import ModuleType
 from typing import Any
 
 import pytest
+import sqlalchemy as sa
 
 # Re-exported in the redundant-alias form (`x as x`) so a test parameter of the
 # same name does not read as a redefinition of the import it resolves against.
 from harbor_dataset_test_support import (
+    CanonicalFixture,
     FailingStorage,
+    ForgetfulStorage,
     PublisherFactory,
     RecordingStorage,
     ReviewedComponent,
     WrongReceiptStorage,
     canonical_publication_count,
+    imported_task_count,
+    read_canonical_projection,
+    valid_storage,
 )
 from harbor_dataset_test_support import canonical_app_fixture as canonical_app_fixture
 from harbor_dataset_test_support import canonical_app_import as canonical_app_import
+from harbor_dataset_test_support import canonical_fixture as canonical_fixture
+from harbor_dataset_test_support import canonical_import as canonical_import
+from harbor_dataset_test_support import canonical_importer as canonical_importer
+from harbor_dataset_test_support import canonical_root as canonical_root
+from harbor_dataset_test_support import canonical_storage as canonical_storage
+from harbor_dataset_test_support import (
+    canonical_two_task_fixture as canonical_two_task_fixture,
+)
+from harbor_dataset_test_support import (
+    canonical_two_task_import as canonical_two_task_import,
+)
+from harbor_dataset_test_support import manifest_digest as manifest_digest
 from harbor_dataset_test_support import publisher as publisher
 from harbor_dataset_test_support import publisher_factory as publisher_factory
 from harbor_dataset_test_support import recording_storage as recording_storage
@@ -37,8 +57,15 @@ from harbor_dataset_test_support import (
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.services.bundles import harbor_content_digest, parse_bundle
-from ge_api.services.harbor_dataset_import import ValidatedDatasetImport
+from ge_api.services import harbor_dataset_publish as publisher_module
+from ge_api.services.bundles import IngestResult, harbor_content_digest, parse_bundle
+from ge_api.services.harbor_dataset_import import (
+    HarborDatasetImporter,
+    ImportLimits,
+    LocalManifestReader,
+    ManifestLocation,
+    ValidatedDatasetImport,
+)
 from ge_api.services.harbor_dataset_publish import (
     PostgresDatasetPublisher,
     PublicationRefused,
@@ -51,6 +78,7 @@ from ge_core.layer_manifest import (
     encode_layer_manifest,
 )
 from ge_core.ports.identity import Principal, Role
+from ge_core.ports.storage import ObjectStorage
 
 MODULE_NAME = "ge_api.services.harbor_dataset_import"
 DATASET_ROOT = Path(__file__).parent / "data/harbor-dataset-v1"
@@ -1073,33 +1101,127 @@ async def test_private_key_and_configured_canary_smuggling_is_refused_and_redact
     assert all(smuggled not in item.detail for item in report.diagnostics)
 
 
-async def test_already_converted_dataset_imports_without_source_adapter(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    forbidden_fragments = ("ge_adapter", "source_adapter", "converter", "temporal")
+#: Modules an already-converted import must never reach for, by name
+#: wherever they live: the converter and source-adapter packages themselves,
+#: and Temporal, which only the conversion workflow needs.
+FORBIDDEN_IMPORT_FRAGMENTS = ("ge_adapter", "source_adapter", "converter", "temporal")
+
+
+@contextmanager
+def forbid_imports(modules: set[str]) -> Iterator[None]:
+    """Fail if anything imports a source or converter dependency.
+
+    Patched onto `builtins.__import__` rather than onto a module attribute so
+    it also catches imports made from the worker threads `_offload` runs the
+    blocking phases on -- which is where a lazily-imported adapter would
+    actually surface.
+    """
     real_import = builtins.__import__
 
-    def trapped_import(
+    def guarded(
         name: str,
         globals: dict[str, Any] | None = None,
         locals: dict[str, Any] | None = None,
         fromlist: tuple[str, ...] = (),
         level: int = 0,
     ) -> Any:
-        if any(fragment in name.lower() for fragment in forbidden_fragments):
+        lowered = name.lower()
+        if name.partition(".")[0] in modules or any(
+            fragment in lowered for fragment in FORBIDDEN_IMPORT_FRAGMENTS
+        ):
             raise AssertionError(f"forbidden source/converter import: {name}")
         return real_import(name, globals, locals, fromlist, level)
 
-    sys.modules.pop(MODULE_NAME, None)
-    monkeypatch.setattr(builtins, "__import__", trapped_import)
-    module = harbor_dataset_module()
-    importer = _importer(module)
+    builtins.__import__ = guarded
+    try:
+        yield
+    finally:
+        builtins.__import__ = real_import
 
-    report = await importer.import_harbor_dataset(
-        module.ManifestLocation(root=DATASET_ROOT), MANIFEST_DIGEST, dry_run=True
+
+async def test_already_converted_dataset_imports_without_source_adapter(
+    canonical_importer: HarborDatasetImporter,
+    canonical_root: Path,
+    manifest_digest: str,
+    canonical_storage: ObjectStorage,
+    session: AsyncSession,
+) -> None:
+    blocked_modules = {"git", "docker", "temporalio", "httpx"}
+    with forbid_imports(blocked_modules):
+        report = await canonical_importer.import_harbor_dataset(
+            ManifestLocation(canonical_root), manifest_digest
+        )
+
+    assert report.status == "accepted"
+    projection = await read_canonical_projection(
+        session, report.dataset_identity, canonical_storage
+    )
+    assert projection.publication.manifest_digest == manifest_digest
+    assert projection.dataset.task_count == report.task_total
+    assert [member.ordinal for member in projection.tasks] == list(
+        range(report.task_total)
+    )
+    assert [member.task_digest for member in projection.tasks] == [
+        item.bundle_digest for item in projection.manifest.tasks
+    ]
+
+
+async def test_invalid_member_aborts_dataset_publication(
+    canonical_two_task_fixture: CanonicalFixture,
+    publisher_factory: PublisherFactory,
+    session: AsyncSession,
+) -> None:
+    second = canonical_two_task_fixture.root / "tasks" / "minimal-no-app-2"
+    (second / "instruction.md").write_text("changed after manifest validation\n")
+    storage = RecordingStorage(valid_storage())
+    publisher = publisher_factory(storage)
+    importer = HarborDatasetImporter(
+        principal=_admin(),
+        reader=LocalManifestReader(),
+        publisher=publisher,
+        limits=ImportLimits(),
     )
 
-    assert report.status == "dry_run_valid"
+    report = await importer.import_harbor_dataset(
+        ManifestLocation(canonical_two_task_fixture.root),
+        canonical_two_task_fixture.manifest_digest,
+    )
+
+    assert report.status == "refused"
+    assert [item.code for item in report.diagnostics] == ["task_digest_mismatch"]
+    assert storage.calls == []
+    assert await canonical_publication_count(session) == 0
+    assert await imported_task_count(session) == 0
+
+
+async def test_late_index_failure_rolls_back_all_publication_rows(
+    publisher_factory: PublisherFactory,
+    canonical_two_task_import: ValidatedDatasetImport,
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = 0
+    real_index = publisher_module.index_prepared_bundle
+
+    async def fail_after_final_index(*args: object, **kwargs: object) -> IngestResult:
+        nonlocal calls
+        result = await real_index(*args, **kwargs)
+        calls += 1
+        if calls == 2:
+            raise sa.exc.SQLAlchemyError("injected final index failure")
+        return result
+
+    monkeypatch.setattr(
+        publisher_module, "index_prepared_bundle", fail_after_final_index
+    )
+    publisher = publisher_factory(valid_storage())
+
+    with pytest.raises(sa.exc.SQLAlchemyError, match="injected final index failure"):
+        await publisher.publish(canonical_two_task_import)
+
+    assert calls == 2
+    assert await canonical_publication_count(session) == 0
+    assert await imported_task_count(session) == 0
 
 
 async def test_authorization_happens_before_opening_dataset_root(
@@ -1580,3 +1702,53 @@ async def test_storage_failure_propagates_with_zero_relational_publication(
         await publisher.upload(canonical_app_import, precheck.components)
 
     assert await canonical_publication_count(session) == 0
+
+
+async def test_object_missing_from_storage_refuses_before_any_row(
+    publisher_factory: PublisherFactory,
+    canonical_import: ValidatedDatasetImport,
+    session: AsyncSession,
+) -> None:
+    absent = canonical_import.manifest.objects[0].digest
+    publisher = publisher_factory(ForgetfulStorage(absent))
+
+    report = await publisher.publish(canonical_import)
+
+    assert report.status == "refused"
+    assert [item.code for item in report.diagnostics] == ["publication_conflict"]
+    assert await canonical_publication_count(session) == 0
+    assert await imported_task_count(session) == 0
+
+
+async def test_sparse_membership_fails_inside_the_publication_transaction(
+    publisher_factory: PublisherFactory,
+    canonical_two_task_import: ValidatedDatasetImport,
+    session: AsyncSession,
+) -> None:
+    """The deferred membership trigger must fire before `publish` returns.
+
+    `validate_canonical_dataset_membership()` is `INITIALLY DEFERRED`, so
+    nothing checks it until something forces it -- and a publisher that left
+    that to whatever ends the transaction would hand its caller an `accepted`
+    report for a publication Postgres was about to reject. One record's
+    `ordinal` is moved off the dense sequence here, which is the smallest
+    change that makes the set invalid while leaving every digest, path, and
+    identity exactly as M1 validated them.
+    """
+    second = canonical_two_task_import.tasks[1]
+    sparse = dataclasses.replace(
+        canonical_two_task_import,
+        tasks=(
+            canonical_two_task_import.tasks[0],
+            dataclasses.replace(
+                second, record=second.record.model_copy(update={"ordinal": 5})
+            ),
+        ),
+    )
+    publisher = publisher_factory(valid_storage())
+
+    with pytest.raises(sa.exc.IntegrityError):
+        await publisher.publish(sparse)
+
+    assert await canonical_publication_count(session) == 0
+    assert await imported_task_count(session) == 0
