@@ -8,9 +8,14 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.adapters.harbor_provider_support import (
+    HARBOR_PINNED_VERSION,
+    harness_accepts_provider,
+)
 from ge_api.adapters.harbor_roster import (
     native_agent_definitions,
     resolves_openrouter_model,
+    routes_openrouter_model,
 )
 from ge_api.schemas import (
     AgentCatalogModelRead,
@@ -147,15 +152,19 @@ async def list_agent_roster(
             choices=model_choices,
         )
 
-        openrouter_path = resolves_openrouter_model(
-            definition, "openrouter/__ge_catalog_probe__"
-        )
+        probe = "openrouter/__ge_catalog_probe__"
+        openrouter_path = routes_openrouter_model(definition, probe)
+        # Pinned Harbor plumbs the connection but refuses the provider in
+        # `run()`: the exact shape that made this roster over-permissive.
+        openrouter_declared_but_refused = not harness_accepts_provider(
+            definition.name, CredentialProvider.OPENROUTER.value
+        ) and resolves_openrouter_model(definition, probe)
         compatible_models: list[CatalogModel] = []
         if openrouter_path and openrouter_catalog is not None:
             compatible_models = [
                 model
                 for model in openrouter_catalog.models
-                if resolves_openrouter_model(definition, model.harbor_model_name)
+                if routes_openrouter_model(definition, model.harbor_model_name)
             ]
 
         if definition.error is not None:
@@ -206,9 +215,16 @@ async def list_agent_roster(
                 reason = "Add a usable openrouter api_key credential to run this agent."
         elif provider is None or not definition.credential_kinds:
             reason = (
-                "Pinned Harbor does not declare one supported credential provider "
-                "for this agent; provider-selectable models are not offered until "
-                "their credential path can be proven."
+                (
+                    f"Pinned Harbor {HARBOR_PINNED_VERSION} {definition.name} does "
+                    f"not accept provider {CredentialProvider.OPENROUTER.value}."
+                )
+                if openrouter_declared_but_refused
+                else (
+                    "Pinned Harbor does not declare one supported credential "
+                    "provider for this agent; provider-selectable models are not "
+                    "offered until their credential path can be proven."
+                )
             )
         elif len(runnable) == 1:
             selected = runnable[0]

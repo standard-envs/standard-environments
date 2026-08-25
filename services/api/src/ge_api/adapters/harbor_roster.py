@@ -12,6 +12,10 @@ from collections.abc import Mapping
 from functools import lru_cache
 from time import monotonic as _monotonic
 
+from ge_api.adapters.harbor_provider_support import (
+    HARBOR_MODEL_NAME_SEPARATOR,
+    harness_accepts_provider,
+)
 from ge_core.models.agent_roster import (
     HARBOR_0_21_NATIVE_AGENT_NAMES,
     ModelCatalogState,
@@ -27,6 +31,7 @@ __all__ = [
     "native_agent_definitions",
     "provider_for_agent",
     "resolves_openrouter_model",
+    "routes_openrouter_model",
 ]
 
 
@@ -248,3 +253,31 @@ def resolves_openrouter_model(
         resolved.provider == CredentialProvider.OPENROUTER.value
         and resolved.api_key is not None
     )
+
+
+def routes_openrouter_model(
+    definition: NativeAgentDefinition, harbor_model_name: str
+) -> bool:
+    """Does pinned Harbor both accept and route this OpenRouter model?
+
+    Two independent questions and both are necessary.  ``ModelConnectionSpec``
+    answers only whether the *connection* plumbs to OpenRouter; the pinned
+    provider table answers whether the agent's ``run()`` accepts the provider
+    at all.  Asking only the first is what listed nine harnesses as available
+    and then died at launch on ``Unsupported provider: openrouter``.
+
+    An agent that declares no ``MODEL_CONNECTION`` has no declarative
+    connection to interrogate: Harbor's own ``BaseAgent`` splits the
+    ``provider/model`` prefix and the agent configures the provider itself, so
+    for those the prefix is the whole routing decision.
+    """
+    if definition.error is not None:
+        return False
+    if not harness_accepts_provider(
+        definition.name, CredentialProvider.OPENROUTER.value
+    ):
+        return False
+    if definition.model_connection is None:
+        prefix = f"{CredentialProvider.OPENROUTER.value}{HARBOR_MODEL_NAME_SEPARATOR}"
+        return harbor_model_name.startswith(prefix)
+    return resolves_openrouter_model(definition, harbor_model_name)

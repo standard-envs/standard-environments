@@ -223,6 +223,7 @@ async def test_revoked_openrouter_credential_clears_satisfying_identity(
         agents_service, "native_agent_definitions", lambda: [definition]
     )
     monkeypatch.setattr(agents_service, "resolves_openrouter_model", fake_resolves)
+    monkeypatch.setattr(agents_service, "routes_openrouter_model", fake_resolves)
 
     rows = await agents_service.list_agent_roster(
         FakeSession(),
@@ -332,6 +333,7 @@ async def test_openrouter_no_compatible_models_keeps_identity_unset(
         agents_service, "native_agent_definitions", lambda: [definition]
     )
     monkeypatch.setattr(agents_service, "resolves_openrouter_model", fake_resolves)
+    monkeypatch.setattr(agents_service, "routes_openrouter_model", fake_resolves)
 
     rows = await agents_service.list_agent_roster(
         FakeSession(),
@@ -1181,14 +1183,175 @@ async def test_openrouter_live_catalog_merges_only_into_harbor_resolved_harnesse
     assert response.status_code == 200, response.text
     _assert_private_roster(response)
     by_name = {item["name"]: item for item in response.json()["items"]}
-    assert by_name["aider"]["state"] == "available"
-    assert by_name["aider"]["credential_provider"] == "openrouter"
-    assert by_name["aider"]["model_catalog"]["choices"] == ["openrouter/openai/gpt-4.1"]
-    assert by_name["aider"]["model_catalog"]["freshness"] == "fresh"
-    assert by_name["aider"]["model_catalog"]["models"][0]["is_free"] is True
+    # trae-agent resolves the connection declaratively *and* accepts the
+    # provider in run(); aider resolves the connection and then refuses it.
+    assert by_name["trae-agent"]["state"] == "available"
+    assert by_name["trae-agent"]["credential_provider"] == "openrouter"
+    assert by_name["trae-agent"]["model_catalog"]["choices"] == [
+        "openrouter/openai/gpt-4.1"
+    ]
+    assert by_name["trae-agent"]["model_catalog"]["freshness"] == "fresh"
+    assert by_name["trae-agent"]["model_catalog"]["models"][0]["is_free"] is True
+    assert by_name["aider"]["state"] == "unavailable"
+    assert by_name["aider"]["model_catalog"]["choices"] == []
     assert by_name["claude-code"]["model_catalog"]["choices"] == []
     assert len(gateway.calls) == 1
     credential, freshness = gateway.calls[0]
     assert freshness is FreshnessRequirement.DISPLAY_ALLOW_STALE
     assert "secret_ref" not in response.text
     assert credential.provider is CredentialProvider("openrouter")
+
+
+async def test_pinned_provider_support_gates_the_openrouter_roster(
+    client: httpx.AsyncClient, api_app, users: dict[str, str], monkeypatch
+) -> None:
+    """Harbor 0.21 enforces provider support inside each agent's ``run()``.
+
+    The declarative ``ModelConnectionSpec`` answers only whether an
+    ``openrouter/<id>`` name *can* be plumbed to OpenRouter.  Nine harnesses
+    passed that test and then died at launch with
+    ``ValueError: Unsupported provider: openrouter`` from a hardcoded set in
+    ``run()``, while the harnesses that genuinely configure OpenRouter declare
+    no ``MODEL_CONNECTION`` at all and were reported unavailable.
+    """
+    monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "true")
+    from ge_api.adapters.harbor_roster import clear_native_agent_cache
+    from ge_core.ports.model_gateway import (
+        CatalogFreshness,
+        CatalogModel,
+        ModelCatalog,
+        ModelPrice,
+    )
+
+    headers = as_user(users["contributor"])
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openrouter",
+            "kind": "api_key",
+            "label": "OpenRouter key",
+            "secret": "sk-or-v1-production-shaped-A9x_Kd3Qw8Ex2m",
+        },
+        headers=headers,
+    )
+    assert created.status_code == 201, created.text
+    observed = datetime(2026, 8, 23, 17, tzinfo=UTC)
+    price = ModelPrice(
+        input_usd_per_token=Decimal("0"),
+        output_usd_per_token=Decimal("0"),
+        observed_at=observed,
+    )
+    model = CatalogModel(
+        provider_model_id="stealth/ox-alpha",
+        harbor_model_name="openrouter/stealth/ox-alpha",
+        display_name="Ox Alpha",
+        context_length=1048576,
+        input_modalities=("text",),
+        output_modalities=("text",),
+        supported_parameters=("tools",),
+        price=price,
+    )
+    gateway = _RosterGateway(
+        ModelCatalog(
+            provider=CredentialProvider("openrouter"),
+            credential_id=created.json()["credential_id"],
+            endpoint="https://openrouter.example/api/v1",
+            freshness=CatalogFreshness.FRESH,
+            models=(model,),
+            observed_at=observed,
+            fresh_until=observed + timedelta(seconds=300),
+            stale_until=observed + timedelta(seconds=1800),
+            provider_total=1,
+        )
+    )
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services, model_gateway=gateway
+    )
+    clear_native_agent_cache()
+    try:
+        response = await client.get("/agents?limit=200", headers=headers)
+    finally:
+        clear_native_agent_cache()
+
+    assert response.status_code == 200, response.text
+    by_name = {item["name"]: item for item in response.json()["items"]}
+
+    # kimi-cli configures OpenRouter explicitly (`_PROVIDER_CONFIG`) and
+    # declares no MODEL_CONNECTION, so only the pinned table can prove it.
+    assert by_name["kimi-cli"]["state"] == "available"
+    assert by_name["kimi-cli"]["reason"] is None
+    assert by_name["kimi-cli"]["credential_provider"] == "openrouter"
+    assert by_name["kimi-cli"]["credential_kinds"] == ["api_key"]
+    assert (
+        by_name["kimi-cli"]["satisfying_credential_id"]
+        == (created.json()["credential_id"])
+    )
+    assert by_name["kimi-cli"]["model_catalog"]["choices"] == [
+        "openrouter/stealth/ox-alpha"
+    ]
+
+    # Harnesses whose run() hardcodes a provider set without openrouter.
+    for harness in ("goose", "aider", "opencode", "mini-swe-agent", "openhands"):
+        assert by_name[harness]["state"] == "unavailable", harness
+        assert by_name[harness]["model_catalog"]["choices"] == [], harness
+        assert by_name[harness]["satisfying_credential_id"] is None, harness
+    assert by_name["goose"]["reason"] == (
+        "Pinned Harbor 0.21.0 goose does not accept provider openrouter."
+    )
+    assert by_name["aider"]["reason"] == (
+        "Pinned Harbor 0.21.0 aider does not accept provider openrouter."
+    )
+
+    # The other harnesses whose run() genuinely accepts openrouter.
+    for harness in ("hermes", "grok-build", "deerflow", "trae-agent"):
+        assert by_name[harness]["state"] == "available", harness
+        assert by_name[harness]["credential_provider"] == "openrouter", harness
+
+    # cline-cli reads OPENROUTER_API_KEY but parses `provider:model`, so a
+    # Harbor `openrouter/<id>` route name can never reach its provider gate.
+    assert by_name["cline-cli"]["state"] == "unavailable"
+
+    # The credential-declared path is untouched by the provider table.
+    assert by_name["claude-code"]["credential_provider"] == "anthropic"
+    assert by_name["claude-code"]["model_catalog"]["choices"] == []
+
+
+def test_pinned_provider_support_is_rederived_from_installed_harbor(
+    monkeypatch,
+) -> None:
+    """Re-derive every pinned row from the installed Harbor source.
+
+    The table is a measurement of Harbor 0.21.0, not an opinion about it.  A
+    Harbor bump must fail here rather than silently keep answering with a
+    stale measurement.
+    """
+    monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "true")
+    from importlib.metadata import version as metadata_version
+
+    from harbor.agents.factory import AgentFactory
+
+    from ge_api.adapters.harbor_provider_support import (
+        HARBOR_PINNED_VERSION,
+        PINNED_HARNESS_PROVIDER_SUPPORT,
+        harness_accepts_provider,
+        rederive_harness_provider_support,
+    )
+
+    assert HARBOR_PINNED_VERSION == "0.21.0"
+    assert metadata_version("harbor") == HARBOR_PINNED_VERSION
+    assert set(PINNED_HARNESS_PROVIDER_SUPPORT) == {
+        name.value for name in AgentFactory._AGENT_MAP
+    }
+
+    rederived = rederive_harness_provider_support()
+    assert rederived == PINNED_HARNESS_PROVIDER_SUPPORT
+
+    accepts = {
+        name
+        for name in PINNED_HARNESS_PROVIDER_SUPPORT
+        if harness_accepts_provider(name, "openrouter")
+    }
+    assert accepts == {"kimi-cli", "trae-agent", "grok-build", "hermes", "deerflow"}
+    assert harness_accepts_provider("goose", "anthropic") is True
+    assert harness_accepts_provider("goose", "openrouter") is False
+    assert harness_accepts_provider("not-a-harbor-agent", "openrouter") is False
