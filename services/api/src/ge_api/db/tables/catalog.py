@@ -204,6 +204,12 @@ class RegistryComponent(Base):
     __tablename__ = "registry_components"
     __table_args__ = (
         sa.UniqueConstraint("org", "name", "version"),
+        # Referenced by `CanonicalDatasetComponent`'s exact FK: a canonical
+        # binding pins a component by id *and* digest, so the pair has to be
+        # a real, checkable key on this side rather than an id alone.
+        sa.UniqueConstraint(
+            "component_id", "digest", name="uq_registry_components_id_digest"
+        ),
         digest_check("digest"),
         sa.CheckConstraint(
             "NOT is_paid OR price_usd_cents IS NOT NULL",

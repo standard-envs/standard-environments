@@ -297,7 +297,27 @@ class Dataset(Base):
     """
 
     __tablename__ = "datasets"
-    __table_args__ = (sa.UniqueConstraint("name", "content_hash"),)
+    __table_args__ = (
+        # `NULLS NOT DISTINCT`: `version` is nullable, and two legacy imports
+        # of the same unversioned corpus with the same content must collide
+        # here exactly as two versioned ones would -- Postgres's default
+        # treatment of NULL as "distinct from every other NULL" would let an
+        # unversioned re-import through unnoticed.
+        sa.UniqueConstraint(
+            "name",
+            "version",
+            "content_hash",
+            name="uq_datasets_name_version_content_hash",
+            postgresql_nulls_not_distinct=True,
+        ),
+        # Referenced by `CanonicalDatasetPublication`'s exact FK back to the
+        # legacy row it projects -- a publication cannot point at "some
+        # dataset row with this id" independent of what that row currently
+        # says its own name/version are.
+        sa.UniqueConstraint(
+            "dataset_id", "name", "version", name="uq_datasets_id_name_version"
+        ),
+    )
 
     dataset_id: Mapped[UUID] = mapped_column(
         sa.Uuid, primary_key=True, server_default=sa.func.gen_random_uuid()
