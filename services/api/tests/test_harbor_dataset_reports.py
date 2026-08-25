@@ -36,6 +36,8 @@ import sqlalchemy as sa
 from harbor_dataset_test_support import (
     CREDENTIAL_CANARIES,
     BlockingVerifiedStorage,
+    CanonicalFixture,
+    CommittedPublication,
     PublisherFactory,
     TerminalCaseFactory,
     canonical_publication_count,
@@ -43,6 +45,8 @@ from harbor_dataset_test_support import (
     private_app_count,
     publisher_for_session,
     scan_publication_text_for,
+    session_scope_for,
+    valid_storage,
 )
 from harbor_dataset_test_support import canonical_fixture as canonical_fixture
 from harbor_dataset_test_support import canonical_import as canonical_import
@@ -52,6 +56,10 @@ from harbor_dataset_test_support import (
 from harbor_dataset_test_support import (
     canonical_private_app_import as canonical_private_app_import,
 )
+from harbor_dataset_test_support import (
+    committed_private_publication as committed_private_publication,
+)
+from harbor_dataset_test_support import durable_database as durable_database
 from harbor_dataset_test_support import publisher_factory as publisher_factory
 from harbor_dataset_test_support import recording_storage as recording_storage
 from harbor_dataset_test_support import (
@@ -60,7 +68,9 @@ from harbor_dataset_test_support import (
 from harbor_dataset_test_support import terminal_case as terminal_case
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api import cli
 from ge_api.services.harbor_dataset_import import ValidatedDatasetImport
+from ge_api.services.harbor_dataset_publish import read_import_attempts
 
 #: Exactly the keys a diagnostic may put in the JSONB column. Restated here
 #: rather than read off the row, because the point is that the shape is closed:
@@ -356,3 +366,76 @@ async def test_the_publication_sweep_reads_the_attempt_log_it_covers(
         session, ("accepted",)
     )
     assert await scan_publication_text_for(session, CREDENTIAL_CANARIES) == []
+
+
+async def test_import_report_survives_process_restart(
+    committed_private_publication: CommittedPublication,
+) -> None:
+    """116-C5: the terminal state outlives the process that produced it.
+
+    A second engine over the same database, built after the publisher's own
+    engine is disposed -- not a second session on the same connection, which
+    would prove only that the row is visible to the transaction that wrote
+    it. What an operator has the morning after an import is a new process
+    and a manifest digest, and this is that.
+    """
+    await committed_private_publication.dispose()
+
+    async with committed_private_publication.reopen() as session:
+        attempts = await read_import_attempts(
+            session, committed_private_publication.manifest_digest
+        )
+
+    assert [item.status for item in attempts] == ["accepted"]
+    assert attempts[0].private_app_total == 1
+    assert attempts[0].dataset_id == committed_private_publication.dataset_id
+    assert attempts[0].created_by == "dev-admin"
+
+
+async def test_an_importer_stage_refusal_through_the_cli_leaves_a_receipt(
+    session: AsyncSession,
+    users: dict[str, str],
+    canonical_fixture: CanonicalFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A refusal that never reaches the publisher is still durable.
+
+    `manifest_digest_mismatch` is decided by M1, which holds no session and
+    must not acquire one -- it validates manifests for a dry run that is
+    supposed to reach neither Postgres nor a bucket. So the write path's owner
+    records it: the CLI already holds the session scope and the publisher, and
+    it is the only place that knows this run was a write rather than a
+    verification. Without this, the one refusal an operator is most likely to
+    hit is the one refusal they cannot read back -- which is exactly the hole
+    116-C5 names.
+
+    The digest recorded is the one the manifest actually hashes to, not the
+    one the operator expected. A row keyed on the expected digest would be a
+    receipt for a manifest that does not exist.
+    """
+    monkeypatch.setattr(cli, "session_scope", session_scope_for(session))
+    monkeypatch.setattr(cli, "build_object_storage", lambda settings: valid_storage())
+    args = cli.build_parser().parse_args(
+        [
+            "dataset",
+            str(canonical_fixture.root),
+            "--expected-digest",
+            f"sha256:{'0' * 64}",
+            "--as-user",
+            users["admin"],
+        ]
+    )
+
+    result = await cli._run_dataset(args)
+
+    assert result == 2
+    attempts = await import_attempt_rows(session, canonical_fixture.manifest_digest)
+    assert [item.status for item in attempts] == ["refused"]
+    assert [item["code"] for item in attempts[0].diagnostics] == [
+        "manifest_digest_mismatch"
+    ]
+    assert all(set(item) == DIAGNOSTIC_KEYS for item in attempts[0].diagnostics)
+    assert attempts[0].diagnostics[0]["record_kind"] == "manifest"
+    assert attempts[0].diagnostics[0]["record_identity"] == "manifest"
+    assert attempts[0].dataset_id is None
+    assert attempts[0].created_by == users["admin"]

@@ -1,9 +1,10 @@
 """`ge-ingest` -- the platform's operator CLI over the corpus and its images.
 
-    ge-ingest dataset    /path/to/harbor/apex-agents/tasks
-    ge-ingest job        /path/to/jobs/2026-08-17__15-41-37
-    ge-ingest job-submit <task_id> --agent nop
-    ge-ingest image check apex-agents-env:0.2.0
+    ge-ingest dataset          /path/to/harbor/apex-agents/tasks
+    ge-ingest dataset-attempts sha256:<hex>
+    ge-ingest job              /path/to/jobs/2026-08-17__15-41-37
+    ge-ingest job-submit       <task_id> --agent nop
+    ge-ingest image check      apex-agents-env:0.2.0
 
 Named for what it started as. `image check` (SPEC 5.3f, D16) lives here rather
 than in a third CLI because it operates on the same rows `dataset` writes --
@@ -77,7 +78,10 @@ from ge_api.services.harbor_dataset_import import (
     ManifestLocation,
     RejectingDatasetPublisher,
 )
-from ge_api.services.harbor_dataset_publish import PostgresDatasetPublisher
+from ge_api.services.harbor_dataset_publish import (
+    PostgresDatasetPublisher,
+    read_import_attempts,
+)
 from ge_api.services.image_compose import (
     DEFAULT_BUILD_TIMEOUT_SECONDS,
     DEFAULT_CATALOG_ROOT,
@@ -264,6 +268,19 @@ def build_parser() -> argparse.ArgumentParser:
         "job",
         parents=[common],
         help="Ingest a Harbor job output directory (result.json + trial dirs).",
+    )
+
+    # Deliberately not `parents=[common]`: that parser requires a `path`
+    # positional and carries `--limit`, `--dry-run`, and `--commit-every`,
+    # none of which a query has any use for. Accepting them would advertise
+    # options that silently do nothing.
+    attempts = sub.add_parser(
+        "dataset-attempts",
+        help="Read the durable import attempts recorded for one manifest digest.",
+    )
+    attempts.add_argument(
+        "manifest_digest",
+        help="The sha256:<hex> digest of the canonical manifest to look up.",
     )
 
     # The operator's half of ticket 010. `POST /tasks/{id}/gate` is the same
@@ -785,6 +802,7 @@ async def _run_dataset(args: argparse.Namespace) -> int:
                 "canonical manifest import requires an admin identity", file=sys.stderr
             )
             return 2
+        recorder: PostgresDatasetPublisher | None = None
         if args.dry_run:
             # Nothing to connect to and nothing to write: a dry run that opened
             # a pool or a bucket would make "verifies without writing" a claim
@@ -807,11 +825,12 @@ async def _run_dataset(args: argparse.Namespace) -> int:
             # `session_scope` rather than the session above: the publisher's
             # locks are `pg_advisory_xact_lock`, which only mean anything if it
             # owns the transaction they are scoped to.
-            publisher = PostgresDatasetPublisher(
+            recorder = PostgresDatasetPublisher(
                 principal=principal,
                 storage=storage,
                 session_scope=session_scope,
             )
+            publisher = recorder
         importer = HarborDatasetImporter(
             principal=principal,
             reader=LocalManifestReader(),
@@ -823,7 +842,24 @@ async def _run_dataset(args: argparse.Namespace) -> int:
             args.expected_digest,
             dry_run=args.dry_run,
         )
-        print(f"{canonical_report.status} {canonical_report.manifest_digest}")
+        if recorder is not None and not recorder.publish_reached:
+            # A refusal the importer decided on its own -- a digest mismatch,
+            # an unsupported format version, a manifest that fails schema
+            # validation, a bundle that leaves its root. Terminal all the
+            # same, and the ones an operator is most likely to hit, so they
+            # get the same durable receipt a publication refusal gets
+            # (116-C5). Recorded here rather than in M1 because M1 is the code
+            # a dry run runs and must stay session-free; this branch is the
+            # only place that knows the run was a write. Nothing is recorded
+            # for a report that reached `publish`, which has already written
+            # its own row, and nothing at all for an exception -- an import
+            # that raised is a retry, not an outcome.
+            await recorder.record_terminal(canonical_report)
+        print(
+            f"{canonical_report.status} {canonical_report.manifest_digest} "
+            f"apps={canonical_report.app_total} "
+            f"private={canonical_report.private_app_total}"
+        )
         for diagnostic in canonical_report.diagnostics:
             print(diagnostic.code, diagnostic.record_identity)
         return (
@@ -860,6 +896,41 @@ async def _run_dataset(args: argparse.Namespace) -> int:
             return 2
     _print_dataset_report(report)
     return 1 if report.failed else 0
+
+
+async def _run_dataset_attempts(args: argparse.Namespace) -> int:
+    """Print what a canonical import did, after the process that did it exited.
+
+    A read-only projection of `import_attempts` through the same publication
+    module the write path uses -- no new HTTP route, and no second copy of
+    the query (116-E1). One line per attempt, oldest first, so a replay reads
+    as an event after the publication rather than as a correction to it.
+
+    No admin check, and none is owed: this reads rows an admin already wrote
+    and returns nothing a `ge-ingest` operator could not read straight out of
+    Postgres. Requiring one here would be theatre over a binary that already
+    takes `--as-user` on trust.
+    """
+    async with session_scope() as session:
+        attempts = await read_import_attempts(session, args.manifest_digest)
+    if not attempts:
+        print(
+            f"no import attempts recorded for {args.manifest_digest}",
+            file=sys.stderr,
+        )
+        return 1
+    for attempt in attempts:
+        print(
+            attempt.created_at.isoformat(),
+            attempt.status,
+            attempt.task_total,
+            attempt.app_total,
+            attempt.private_app_total,
+            attempt.dataset_id if attempt.dataset_id is not None else "-",
+        )
+        for diagnostic in attempt.diagnostics:
+            print("   ", diagnostic["code"], diagnostic["record_identity"])
+    return 0
 
 
 async def _run_image_check(args: argparse.Namespace) -> int:
@@ -1646,6 +1717,8 @@ async def _main(argv: list[str] | None = None) -> int:
         datefmt="%H:%M:%S",
     )
     try:
+        if args.command == "dataset-attempts":
+            return await _run_dataset_attempts(args)
         if args.command == "dataset":
             return await _run_dataset(args)
         if args.command == "image":

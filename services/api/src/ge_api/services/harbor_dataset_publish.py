@@ -738,6 +738,15 @@ class PostgresDatasetPublisher:
         self._principal = principal
         self._storage = storage
         self._session_scope = session_scope
+        #: Whether `publish` was ever entered on this publisher. Every report
+        #: `publish` returns is recorded before it returns, so this is how a
+        #: caller tells a report the publisher has already made durable from
+        #: one the importer refused on its own -- which is the same question
+        #: as "did the manifest ever get past validation", asked of the object
+        #: that knows rather than inferred from the report's shape. An
+        #: importer-stage refusal after the identity is parsed looks exactly
+        #: like a publication refusal, so the shape cannot answer it.
+        self.publish_reached = False
 
     async def precheck(self, validated: ValidatedDatasetImport) -> PublicationPrecheck:
         """Classify this import under the publication's own locks, writing nothing.
@@ -1019,8 +1028,8 @@ class PostgresDatasetPublisher:
             private_app_total=private_app_total,
         )
 
-    async def _record_terminal(
-        self, report: ImportReport, dataset_id: UUID | None
+    async def record_terminal(
+        self, report: ImportReport, dataset_id: UUID | None = None
     ) -> ImportReport:
         """Record a terminal state that happened outside a publication.
 
@@ -1029,6 +1038,16 @@ class PostgresDatasetPublisher:
         could not be written is not a refusal an operator can read back later,
         and a caller told "refused" with nothing durable behind it has been
         given the one answer 116-C5 exists to prevent.
+
+        Public because the importer refuses before it ever reaches a
+        publisher -- a digest mismatch, an unsupported format version, a
+        manifest that fails schema validation -- and those refusals are just
+        as terminal. The importer holds no session and must not acquire one:
+        it is the same code a dry run runs, and a dry run that opened a
+        connection would make "verifies without writing" a claim about intent
+        rather than about reach. So the caller that owns the write path hands
+        the report here instead. `dataset_id` defaults to None because a
+        refusal decided before publication has no dataset to point at.
         """
         async with self._session_scope() as session:
             _record_attempt(session, report, dataset_id, self._principal.user_id)
@@ -1069,10 +1088,11 @@ class PostgresDatasetPublisher:
         in an append-only log looking exactly like a terminal state nobody can
         act on.
         """
+        self.publish_reached = True
         try:
             initial = await self.precheck(validated)
             if initial.duplicate:
-                return await self._record_terminal(
+                return await self.record_terminal(
                     self._report(
                         validated,
                         "duplicate",
@@ -1106,7 +1126,7 @@ class PostgresDatasetPublisher:
             # precheck, upload receipt, the late `TaskIdentityInAuthoring` --
             # reaches exactly one durable write. A second write inside
             # `_publish_locked` would be a second row for one report.
-            return await self._record_terminal(
+            return await self.record_terminal(
                 self._report(
                     validated,
                     exc.status,

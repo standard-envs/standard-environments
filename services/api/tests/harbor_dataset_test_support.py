@@ -26,13 +26,20 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
 import rfc8785
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 
 from ge_api.db.tables import (
     Base,
@@ -53,6 +60,7 @@ from ge_api.db.tables import (
     McpIntake,
     RegistryComponent,
     TaskDraft,
+    User,
 )
 from ge_api.db.tables import Task as TaskRow
 from ge_api.services.bundles import harbor_content_digest
@@ -2092,3 +2100,222 @@ def terminal_case(
         raise AssertionError(case)
 
     return build
+
+
+# -- the committed publication 116-C5 reads back after a restart -------------
+
+#: The admin every durable publication is attributed to. A real committed
+#: `users` row rather than the suite's rolled-back one, because
+#: `canonical_dataset_publications.created_by` is a foreign key and the row it
+#: points at has to outlive the transaction that published.
+DURABLE_ADMIN_ID = "dev-admin"
+
+#: `insufficient_privilege`. The one Postgres failure creating the durable
+#: database converts into a skip: it is a missing grant on the machine rather
+#: than anything a branch changed.
+INSUFFICIENT_PRIVILEGE = "42501"
+
+
+def committed_session_scope(engine: AsyncEngine) -> SessionScope:
+    """`db.session.session_scope`'s contract, bound to one engine.
+
+    Commit on success, roll back on anything else. `BaseException` rather than
+    `Exception` so a cancelled publication rolls back explicitly instead of
+    relying on `close()` to undo it as a side effect of releasing the
+    connection.
+    """
+    factory = async_sessionmaker(engine, expire_on_commit=False, autoflush=False)
+
+    @asynccontextmanager
+    async def scope() -> AsyncIterator[AsyncSession]:
+        async with factory() as session:
+            try:
+                yield session
+                await session.commit()
+            except BaseException:
+                await session.rollback()
+                raise
+
+    return scope
+
+
+@pytest.fixture(scope="session")
+def durable_database(migrated_database: str) -> str:
+    """A second migrated database, for rows that commit and are meant to stay.
+
+    Not the suite's own. The suite's session is one outer transaction that is
+    always rolled back, so a row committed into it is visible to every later
+    test in the monorepo -- several of which count `tasks` globally on the
+    documented assumption that only their own fixtures wrote any. Committing
+    there once made seven of them fail, which is why
+    `test_z_harbor_dataset_concurrency.py` opened its own database and why
+    this opens one too. Ordering cannot substitute: this file sorts long
+    before `services/worker/tests` runs.
+
+    Created rather than reused, and never dropped -- dropping it would be the
+    suite erasing the one piece of evidence 116-C5 is about. Derived from the
+    run's own database name, so a fresh run gets a fresh one; a repeated run
+    against the same name appends, which is harmless because every
+    publication here carries a UUID suffix no other run will claim.
+
+    `CREATE DATABASE` cannot run inside a transaction, hence the autocommit
+    connection to `postgres`. The migration runs the real alembic scripts, so
+    this database is the schema at head -- deferred membership triggers
+    included -- rather than a `create_all` approximation the publisher would
+    sail straight through.
+    """
+    from alembic import command
+    from alembic.config import Config
+
+    from ge_api.testing import API_ROOT
+
+    sync = sa.engine.make_url(migrated_database.replace("+asyncpg", "+psycopg"))
+    assert sync.database is not None
+    durable = sync.set(database=f"{sync.database}_durable")
+    admin = sa.create_engine(
+        sync.set(database="postgres"), isolation_level="AUTOCOMMIT"
+    )
+    try:
+        with admin.connect() as connection:
+            present = connection.scalar(
+                sa.text("SELECT 1 FROM pg_database WHERE datname = :name"),
+                {"name": durable.database},
+            )
+            if not present:
+                connection.execute(sa.text(f'CREATE DATABASE "{durable.database}"'))
+    except sa.exc.DBAPIError as exc:
+        if getattr(exc.orig, "sqlstate", None) != INSUFFICIENT_PRIVILEGE:
+            raise
+        pytest.skip(
+            "the durability proof needs CONNECT on the `postgres` database and "
+            f"the CREATEDB privilege to create `{durable.database}`; grant them "
+            "with `ALTER ROLE <role> CREATEDB` and re-run"
+        )
+    finally:
+        admin.dispose()
+    url = durable.set(drivername="postgresql+asyncpg").render_as_string(
+        hide_password=False
+    )
+    # `-x url=` rather than `sqlalchemy.url`: `migrations/env.py` overwrites
+    # that option from settings, so setting it alone migrates the suite's
+    # database and leaves this one empty.
+    config = Config(
+        str(API_ROOT / "alembic.ini"), cmd_opts=SimpleNamespace(x=[f"url={url}"])
+    )
+    config.set_main_option("script_location", str(API_ROOT / "migrations"))
+    command.upgrade(config, "head")
+    return url
+
+
+class CommittedPublication:
+    """One canonical publication that committed, and the way back to it.
+
+    Holds the engine the publisher wrote through so a test can dispose it --
+    the restart proof needs the writing engine *gone*, not merely idle, since
+    a second session on a live pool can be handed the very connection that
+    wrote the row -- and the URL so `reopen` builds a genuinely new one.
+    """
+
+    def __init__(
+        self,
+        *,
+        url: str,
+        engine: AsyncEngine,
+        manifest_digest: str,
+        dataset_id: UUID,
+    ) -> None:
+        self._url = url
+        self._engine: AsyncEngine | None = engine
+        self.manifest_digest = manifest_digest
+        self.dataset_id = dataset_id
+
+    async def dispose(self) -> None:
+        """Retire the publisher's engine. Idempotent, so a test may call it."""
+        if self._engine is not None:
+            await self._engine.dispose()
+            self._engine = None
+
+    @asynccontextmanager
+    async def reopen(self) -> AsyncIterator[AsyncSession]:
+        """A session on a new engine over the same database."""
+        engine = create_async_engine(self._url, poolclass=sa.pool.NullPool)
+        try:
+            factory = async_sessionmaker(engine, expire_on_commit=False)
+            async with factory() as session:
+                yield session
+        finally:
+            await engine.dispose()
+
+
+@pytest.fixture
+async def committed_private_publication(
+    durable_database: str, tmp_path: Path
+) -> AsyncIterator[CommittedPublication]:
+    """One accepted two-app publication, committed and left where it landed.
+
+    The renamed private-app fixture rather than the plain one: an attempt row
+    whose `private_app_total` is only ever 0 cannot tell a correct count from
+    an absent one, and the rename gives this run a dataset identity no earlier
+    run took. The reviewed half of the pair is seeded only when the durable
+    database does not already own the slug, so a re-run against the same
+    database finds the catalog state it needs instead of colliding with it.
+    """
+    suffix = uuid4().hex[:12]
+    fixture = write_renamed_private_app_fixture(tmp_path / "durable", suffix)
+    validated = await validated_import(fixture, tmp_path / "keep-durable")
+    engine = create_async_engine(durable_database, poolclass=sa.pool.NullPool)
+    factory = async_sessionmaker(engine, expire_on_commit=False, autoflush=False)
+    reviewed = next(
+        item.record
+        for item in validated.components
+        if item.record.slug == COMPONENT_SLUG
+    )
+    async with factory() as setup:
+        await setup.execute(
+            pg_insert(User.__table__)
+            .values(
+                user_id=DURABLE_ADMIN_ID,
+                role=Role.ADMIN,
+                display_name="Durable Admin",
+            )
+            .on_conflict_do_nothing(index_elements=["user_id"])
+        )
+        owned = await setup.scalar(
+            sa.select(CatalogApp.app_id).where(CatalogApp.slug == reviewed.slug)
+        )
+        if owned is None:
+            await insert_reviewed_component(
+                setup,
+                DURABLE_ADMIN_ID,
+                reviewed,
+                app_state=SecurityReviewState.APPROVED,
+                component_state=SecurityReviewState.APPROVED,
+            )
+        await setup.commit()
+    publisher = PostgresDatasetPublisher(
+        principal=admin_principal(DURABLE_ADMIN_ID),
+        storage=valid_storage(),
+        session_scope=committed_session_scope(engine),
+    )
+    report = await publisher.publish(validated)
+    assert report.status == "accepted", (report.status, report.diagnostics)
+    async with factory() as reader:
+        # Read from the publication row rather than carried out of the
+        # report, so the identity the attempt is checked against comes from a
+        # table the receipt does not write.
+        dataset_id = await reader.scalar(
+            sa.select(CanonicalDatasetPublication.dataset_id).where(
+                CanonicalDatasetPublication.manifest_digest == report.manifest_digest
+            )
+        )
+    assert dataset_id is not None
+    publication = CommittedPublication(
+        url=durable_database,
+        engine=engine,
+        manifest_digest=report.manifest_digest,
+        dataset_id=dataset_id,
+    )
+    try:
+        yield publication
+    finally:
+        await publication.dispose()
