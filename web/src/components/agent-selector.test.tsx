@@ -2,6 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
+import { selectAvailableTargets } from "@/app/(app)/tasks/[id]/workbench";
 import type { AgentRosterEntry, RunTargetSelection } from "@/contracts";
 
 import { AgentSelector } from "./agent-selector";
@@ -70,6 +71,30 @@ function openRouterAgent(
       truncated: false,
     },
   };
+}
+
+function runtimeDefaultAgent(name: string): AgentRosterEntry {
+  return {
+    name,
+    state: "available",
+    credentialProvider: "openrouter",
+    credentialKinds: ["api_key"],
+    satisfyingCredentialId: CREDENTIAL_ID,
+    satisfyingCredentialSource: "byo_api_key",
+    modelCatalog: { state: "runtime_default", choices: [] },
+  };
+}
+
+function enabledHarnessOptions(): string[] {
+  return within(screen.getByRole("combobox", { name: "Add harness" }))
+    .getAllByRole("option")
+    .filter(
+      (option): option is HTMLOptionElement =>
+        option instanceof HTMLOptionElement &&
+        option.value !== "" &&
+        !option.disabled,
+    )
+    .map((option) => option.value);
 }
 
 const initialTarget: RunTargetSelection = {
@@ -206,5 +231,47 @@ describe("AgentSelector", () => {
     });
     expect(unavailable).toBeDisabled();
     expect(unavailable).toHaveAttribute("title", reason);
+  });
+
+  it("leaves a harness addable behind the target the roster derives for itself", () => {
+    const agents = [
+      runtimeDefaultAgent("oracle"),
+      openRouterAgent("aider"),
+      openRouterAgent("goose"),
+    ];
+    const derived = selectAvailableTargets(agents, []);
+
+    renderSelector(agents, derived);
+
+    expect(derived.map((item) => item.harness)).toEqual(["aider"]);
+    expect(enabledHarnessOptions()).toEqual(["goose"]);
+  });
+
+  it("removes the only selected target so a derived default is never a dead end", async () => {
+    const user = userEvent.setup();
+    const onTargetsChange = vi.fn();
+    renderSelector(
+      [runtimeDefaultAgent("oracle"), openRouterAgent("aider")],
+      [
+        {
+          harness: "oracle",
+          credentialId: CREDENTIAL_ID,
+          credentialSource: "byo_api_key",
+        },
+      ],
+      onTargetsChange,
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "Remove oracle target" }),
+    );
+
+    expect(onTargetsChange).toHaveBeenCalledWith([]);
+  });
+
+  it("offers every compatible harness once the target list is empty", () => {
+    renderSelector([runtimeDefaultAgent("oracle"), openRouterAgent("aider")], []);
+
+    expect(enabledHarnessOptions()).toEqual(["oracle", "aider"]);
   });
 });

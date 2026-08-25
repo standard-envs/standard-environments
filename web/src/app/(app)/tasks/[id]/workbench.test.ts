@@ -2,7 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import type { AgentRosterEntry, RunTargetSelection } from "@/contracts";
 
-import { runTargetRefusal, selectAvailableTargets } from "./workbench";
+import {
+  resolveRunTargetRefusal,
+  resolveRunTargets,
+  runTargetRefusal,
+  selectAvailableTargets,
+} from "./workbench";
 
 const CREDENTIAL_ID = "d13b3791-bba3-4ba8-a328-ad21f0696510";
 
@@ -55,9 +60,48 @@ function liveAgent(name: string, credentialId = CREDENTIAL_ID): AgentRosterEntry
   };
 }
 
+function runtimeDefaultAgent(
+  name: string,
+  credentialId = CREDENTIAL_ID,
+): AgentRosterEntry {
+  return {
+    name,
+    state: "available",
+    credentialProvider: "openrouter",
+    credentialKinds: ["api_key"],
+    satisfyingCredentialId: credentialId,
+    satisfyingCredentialSource: "byo_api_key",
+    modelCatalog: { state: "runtime_default", choices: [] },
+  };
+}
+
+function staleAgent(name: string): AgentRosterEntry {
+  const fresh = liveAgent(name);
+  return {
+    ...fresh,
+    modelCatalog: {
+      ...fresh.modelCatalog,
+      freshness: "stale",
+      reason: "cache_expired",
+      choices: [],
+      models: fresh.modelCatalog.models?.map((item) => ({
+        ...item,
+        available: false,
+        availabilityReason: "cache_expired" as const,
+      })),
+    },
+  };
+}
+
 const target: RunTargetSelection = {
   harness: "aider",
   providerModelId: "vendor/model",
+  credentialId: CREDENTIAL_ID,
+  credentialSource: "byo_api_key",
+};
+
+const runtimeDefaultTarget: RunTargetSelection = {
+  harness: "oracle",
   credentialId: CREDENTIAL_ID,
   credentialSource: "byo_api_key",
 };
@@ -163,5 +207,49 @@ describe("selectAvailableTargets", () => {
         credentialSource: "byo_api_key",
       },
     ]);
+  });
+
+  it("derives a live-catalog harness ahead of an earlier agent with no server models", () => {
+    const roster = [runtimeDefaultAgent("oracle"), liveAgent("aider")];
+
+    expect(selectAvailableTargets(roster, [])).toEqual([target]);
+  });
+
+  it("falls back to the first available agent when no live catalog is selectable", () => {
+    const roster = [runtimeDefaultAgent("oracle"), staleAgent("aider")];
+
+    expect(selectAvailableTargets(roster, [])).toEqual([runtimeDefaultTarget]);
+  });
+
+  it("refuses a target list that mixes live and runtime-default harnesses", () => {
+    const roster = [liveAgent("aider"), runtimeDefaultAgent("oracle")];
+    const mixed = [target, runtimeDefaultTarget];
+
+    expect(selectAvailableTargets(roster, mixed)).toEqual([]);
+    expect(runTargetRefusal(roster, mixed)).toMatch(/live server models/);
+  });
+});
+
+describe("resolveRunTargets", () => {
+  it("derives a default only until the contributor has chosen for themselves", () => {
+    const roster = [runtimeDefaultAgent("oracle"), liveAgent("aider")];
+
+    expect(resolveRunTargets(roster, null)).toEqual([target]);
+    expect(resolveRunTargets(roster, [])).toEqual([]);
+    expect(resolveRunTargets(roster, [target])).toEqual([target]);
+  });
+
+  it("keeps an emptied target list empty instead of re-deriving the default", () => {
+    const roster = [liveAgent("aider"), liveAgent("goose")];
+
+    expect(resolveRunTargets(roster, [])).toEqual([]);
+  });
+
+  it("refuses to start on an emptied target list and says why", () => {
+    const roster = [liveAgent("aider")];
+
+    expect(resolveRunTargetRefusal(roster, null)).toBeNull();
+    expect(resolveRunTargetRefusal(roster, [])).toMatch(/at least one harness/);
+    expect(resolveRunTargetRefusal(roster, [target])).toBeNull();
   });
 });
