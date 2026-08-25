@@ -1,0 +1,879 @@
+"""Per-harness provider support, measured from the exactly pinned Harbor.
+
+Harbor 0.21 publishes provider *access* declaratively -- ``PROVIDERS`` and
+``ModelConnectionSpec`` -- but enforces per-harness provider *support*
+imperatively, inside each agent's ``run()``.  ``resolve_model_connection``
+answers "can an ``openrouter/<id>`` name be plumbed to OpenRouter for this
+agent's ``MODEL_CONNECTION``", which is necessary and not sufficient:
+``goose.run()`` then rejects everything outside a hardcoded set and the trial
+dies with ``ValueError: Unsupported provider: openrouter`` before the agent
+starts.  The inverse also bites -- the harnesses that genuinely configure
+OpenRouter (``kimi-cli``, ``hermes``, ``grok-build``, ``deerflow``) declare no
+``MODEL_CONNECTION`` at all, so the declarative probe reports them unusable.
+
+This module is the missing half: one version-pinned table, measured by reading
+the installed ``harbor==0.21.0`` agents' source.  Each row carries two
+independent properties, because a launch needs both and either one failing is
+equally fatal:
+
+1. **Which providers the agent's ``run()`` accepts** (``accepted_providers``).
+2. **Where the agent reads its provider API key from** (``key_resolution``) --
+   the half the declarative probe used to supply through ``resolved.api_key``.
+   ``hermes`` and ``kimi-cli`` accept OpenRouter and then read the key from the
+   host process ``os.environ``, which our credential channel never populates.
+
+It is a measurement, not an opinion, so ``rederive_harness_provider_support``
+re-extracts every row from the installed package source and the suite asserts
+equality.  A Harbor bump therefore fails loudly here instead of silently
+answering from a stale measurement.
+
+Fail closed on both axes: an agent whose gate or whose key path cannot be
+determined statically gets no provider-selectable model.  Under-offering a
+harness is a visible gap; over-offering one spends a launch on a guaranteed
+``ValueError``.
+"""
+
+from __future__ import annotations
+
+import ast
+import hashlib
+from dataclasses import dataclass, replace
+from enum import StrEnum
+from pathlib import Path
+
+__all__ = [
+    "HARBOR_PINNED_VERSION",
+    "OPENROUTER_API_KEY_ENV",
+    "PINNED_HARNESS_PROVIDER_SUPPORT",
+    "GateKind",
+    "HarnessProviderSupport",
+    "KeyResolution",
+    "harness_accepts_provider",
+    "harness_key_path_is_reachable",
+    "rederive_harness_provider_support",
+]
+
+
+#: The Harbor release this table was measured against.  ``==`` pinned in the
+#: workspace; the re-derivation test asserts the installed version matches.
+HARBOR_PINNED_VERSION = "0.21.0"
+
+#: Harbor's own model-name convention (``BaseAgent._parse_model_name``) and the
+#: only shape our immutable model routes mint.
+HARBOR_MODEL_NAME_SEPARATOR = "/"
+
+#: Harbor's canonical OpenRouter key name.  The re-derivation test pins this
+#: against ``harbor.agents.model_connection.PROVIDERS`` so a rename fails loudly
+#: rather than turning a reason string into a lie.
+OPENROUTER_API_KEY_ENV = "OPENROUTER_API_KEY"
+
+
+class GateKind(StrEnum):
+    """How one agent decides which providers it will run."""
+
+    #: ``MODEL_CONNECTION = ModelConnectionSpec(default_provider=...)`` pins the
+    #: provider regardless of the model-name prefix.
+    CONNECTION_DEFAULT_PROVIDER = "connection_default_provider"
+    #: ``run()`` raises for any provider outside an inline set literal.
+    RUN_REJECTS_OUTSIDE_SET = "run_rejects_outside_set"
+    #: A class attribute holds the supported set, validated in ``run()``.
+    CLASS_PROVIDER_SET = "class_provider_set"
+    #: A provider -> config mapping; anything absent is unsupported.
+    PROVIDER_MAPPING_KEYS = "provider_mapping_keys"
+    #: No static provider gate. Fail closed.
+    UNDETERMINED = "undetermined"
+
+
+class KeyResolution(StrEnum):
+    """Where one agent reads its provider API key from.
+
+    ``BaseAgent._env_sources`` is ``(self._extra_env, os.environ)`` in that
+    order, and our credential lands in ``extra_env`` only: the API writes it
+    into the agent's Harbor config ``env`` (``ge_core.harbor_process``), which
+    ``AgentFactory`` passes as ``extra_env``, while ``local_runner._child_env``
+    deliberately keeps provider credentials out of the Harbor process
+    environment so a task cannot copy an agent token into its verifier.
+
+    An agent that reaches the key through ``_get_env``/``_resolve_env`` or its
+    ``MODEL_CONNECTION`` therefore sees ours.  One that reads ``os.environ``
+    directly never does, however well it supports the provider.
+    """
+
+    #: Reads ``access.api_key`` / ``access.env`` from its ``MODEL_CONNECTION``.
+    MODEL_CONNECTION = "model_connection"
+    #: Reads through ``BaseAgent._get_env`` / ``_resolve_env`` (extra_env first).
+    HARBOR_ENV = "harbor_env"
+    #: Reads ``os.environ`` directly, which the platform never populates.
+    OS_ENVIRON = "os_environ"
+    #: No key-resolving function identified. Fail closed.
+    UNDETERMINED = "undetermined"
+
+
+#: The two paths our credential channel can actually reach.
+PLATFORM_REACHABLE_KEY_RESOLUTIONS = frozenset(
+    {KeyResolution.MODEL_CONNECTION, KeyResolution.HARBOR_ENV}
+)
+
+
+@dataclass(frozen=True)
+class HarnessProviderSupport:
+    """One measured row: which providers this harness's ``run()`` accepts."""
+
+    harness: str
+    #: Dotted module inside the installed ``harbor`` package.
+    module: str
+    gate_kind: GateKind
+    #: Symbol the gate reads, when the gate is a named mapping or set.
+    gate_symbol: str | None
+    #: The full accepted set: symbol-derived providers plus ``branch_providers``.
+    accepted_providers: frozenset[str]
+    #: Providers accepted by an explicit branch rather than by the symbol.
+    branch_providers: frozenset[str]
+    #: Exact source substrings that must still be present for the row to hold.
+    evidence: tuple[str, ...]
+    #: Separator the agent splits ``provider<sep>model`` on. Anything other than
+    #: ``/`` cannot be reached by a Harbor-style route name at all.
+    model_name_separator: str
+    #: SHA-256 of the agent module source as pinned.
+    source_sha256: str
+    note: str
+    #: Function whose body resolves the provider API key, when one was found.
+    key_symbol: str | None = None
+    #: Measured from that function's body.
+    key_resolution: KeyResolution = KeyResolution.UNDETERMINED
+
+
+def harness_accepts_provider(harness: str, provider: str) -> bool:
+    """Does pinned Harbor's ``harness`` actually run ``provider`` models?
+
+    False for an unknown harness and for one whose gate could not be measured:
+    the caller is deciding whether to offer a paid launch.  This answers the
+    provider gate only -- see ``harness_key_path_is_reachable`` for whether the
+    credential can reach the agent at all.
+    """
+    row = PINNED_HARNESS_PROVIDER_SUPPORT.get(harness)
+    if row is None:
+        return False
+    if row.model_name_separator != HARBOR_MODEL_NAME_SEPARATOR:
+        # The gate exists but no `provider/model` route name reaches it.
+        return False
+    return provider in row.accepted_providers
+
+
+def harness_key_path_is_reachable(harness: str) -> bool:
+    """Can our credential channel deliver a provider key to this harness?
+
+    Accepting the provider and receiving the key are separate facts, and a
+    harness that fails the second dies at launch exactly as loudly as one that
+    fails the first.  Fail closed on unknown and unmeasured.
+    """
+    row = PINNED_HARNESS_PROVIDER_SUPPORT.get(harness)
+    if row is None:
+        return False
+    return row.key_resolution in PLATFORM_REACHABLE_KEY_RESOLUTIONS
+
+
+def rederive_harness_provider_support() -> dict[str, HarnessProviderSupport]:
+    """Re-extract every row from the installed Harbor package source.
+
+    Returns rows structurally identical to the pinned table except for the
+    three measured fields (``accepted_providers``, ``key_resolution`` and
+    ``source_sha256``), so a plain equality assert reports exactly what moved.
+    """
+    rederived: dict[str, HarnessProviderSupport] = {}
+    for harness, row in PINNED_HARNESS_PROVIDER_SUPPORT.items():
+        source = _module_source(row.module)
+        rederived[harness] = replace(
+            row,
+            accepted_providers=_derive_accepted_providers(row, source),
+            key_resolution=_derive_key_resolution(row, source),
+            source_sha256=hashlib.sha256(source.encode("utf-8")).hexdigest(),
+        )
+    return rederived
+
+
+# --- derivation ------------------------------------------------------------
+
+
+def _module_source(module: str) -> str:
+    """Read one agent module's source without importing it.
+
+    Importing is what makes discovery expensive and order-dependent (several
+    agent modules pull LiteLLM); the gate is a syntactic fact and does not
+    need a live class.
+    """
+    import harbor
+
+    root = Path(harbor.__path__[0])
+    base = root.joinpath(*module.split(".")[1:])
+    path = base.with_suffix(".py")
+    if not path.exists():
+        # Several agents are packages whose class lives in ``__init__``.
+        path = base / "__init__.py"
+    return path.read_text(encoding="utf-8")
+
+
+def _derive_accepted_providers(
+    row: HarnessProviderSupport, source: str
+) -> frozenset[str]:
+    if any(fragment not in source for fragment in row.evidence):
+        # A gate whose own source has moved is a gate we have not measured.
+        return frozenset()
+    tree = ast.parse(source)
+    derived: frozenset[str] | None
+    match row.gate_kind:
+        case GateKind.CONNECTION_DEFAULT_PROVIDER:
+            derived = _connection_default_provider(tree)
+        case GateKind.RUN_REJECTS_OUTSIDE_SET:
+            derived = _run_rejection_set(tree)
+        case GateKind.CLASS_PROVIDER_SET | GateKind.PROVIDER_MAPPING_KEYS:
+            derived = (
+                None
+                if row.gate_symbol is None
+                else _string_members(_assigned_value(tree, row.gate_symbol))
+            )
+        case _:
+            # GateKind.UNDETERMINED, and any kind a future Harbor introduces.
+            return frozenset()
+    if derived is None:
+        return frozenset()
+    return derived | row.branch_providers
+
+
+def _derive_key_resolution(row: HarnessProviderSupport, source: str) -> KeyResolution:
+    """Classify how ``row.key_symbol`` obtains the provider API key.
+
+    Reads only that one function, because the mechanism an agent uses for an
+    unrelated variable says nothing about the key.  ``grok-build`` resolves
+    ``RUST_LOG`` through ``_get_env`` too; ``cline-cli`` calls ``os.environ``
+    in ``install``.  Neither is the question.
+    """
+    if row.key_symbol is None:
+        return KeyResolution.UNDETERMINED
+    if any(fragment not in source for fragment in row.evidence):
+        return KeyResolution.UNDETERMINED
+    function = _find_function(ast.parse(source), row.key_symbol)
+    if function is None:
+        return KeyResolution.UNDETERMINED
+
+    # Locals bound to `self.model_connection`, so `access.api_key` resolves.
+    # The direct `self.model_connection.env` form is matched by `_roots_at`.
+    aliases: set[str] = set()
+    for node in ast.walk(function):
+        if not isinstance(node, ast.Assign) or not _is_model_connection(node.value):
+            continue
+        for target in node.targets:
+            if isinstance(target, ast.Name):
+                aliases.add(target.id)
+
+    found: set[KeyResolution] = set()
+    for node in ast.walk(function):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in {"_get_env", "_resolve_env"}
+        ):
+            found.add(KeyResolution.HARBOR_ENV)
+        if isinstance(node, ast.Attribute):
+            if node.attr in {"api_key", "env"} and _roots_at(node.value, aliases):
+                found.add(KeyResolution.MODEL_CONNECTION)
+            if (
+                node.attr == "environ"
+                and isinstance(node.value, ast.Name)
+                and node.value.id == "os"
+            ):
+                found.add(KeyResolution.OS_ENVIRON)
+
+    # A reachable path anywhere in the key function is enough: `_resolve_env`
+    # consults `extra_env` before `os.environ`, so our credential still wins.
+    for candidate in (
+        KeyResolution.MODEL_CONNECTION,
+        KeyResolution.HARBOR_ENV,
+        KeyResolution.OS_ENVIRON,
+    ):
+        if candidate in found:
+            return candidate
+    return KeyResolution.UNDETERMINED
+
+
+def _is_model_connection(node: ast.expr) -> bool:
+    return isinstance(node, ast.Attribute) and node.attr == "model_connection"
+
+
+def _roots_at(node: ast.expr, aliases: set[str]) -> bool:
+    if isinstance(node, ast.Name):
+        return node.id in aliases
+    return _is_model_connection(node)
+
+
+def _find_function(
+    tree: ast.Module, name: str
+) -> ast.FunctionDef | ast.AsyncFunctionDef | None:
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and (
+            node.name == name
+        ):
+            return node
+    return None
+
+
+def _statements(tree: ast.Module):
+    """Module-level statements plus one level into class bodies."""
+    for node in tree.body:
+        yield node
+        if isinstance(node, ast.ClassDef):
+            yield from node.body
+
+
+def _assigned_value(tree: ast.Module, symbol: str) -> ast.expr | None:
+    for node in _statements(tree):
+        if isinstance(node, ast.AnnAssign):
+            if isinstance(node.target, ast.Name) and node.target.id == symbol:
+                return node.value
+        elif isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id == symbol:
+                    return node.value
+    return None
+
+
+def _string_members(value: ast.expr | None) -> frozenset[str] | None:
+    """Keys of a dict literal, or elements of a set/frozenset/tuple/list."""
+    if value is None:
+        return None
+    node: ast.expr = value
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "frozenset"
+        and len(node.args) == 1
+        and not node.keywords
+    ):
+        node = node.args[0]
+    items: list[ast.expr | None]
+    if isinstance(node, ast.Dict):
+        items = list(node.keys)
+    elif isinstance(node, ast.Set | ast.Tuple | ast.List):
+        items = list(node.elts)
+    else:
+        return None
+    members: set[str] = set()
+    for item in items:
+        if not isinstance(item, ast.Constant) or not isinstance(item.value, str):
+            return None
+        members.add(item.value)
+    return frozenset(members)
+
+
+def _connection_default_provider(tree: ast.Module) -> frozenset[str] | None:
+    value = _assigned_value(tree, "MODEL_CONNECTION")
+    if not isinstance(value, ast.Call):
+        return None
+    for keyword in value.keywords:
+        if (
+            keyword.arg == "default_provider"
+            and isinstance(keyword.value, ast.Constant)
+            and isinstance(keyword.value.value, str)
+        ):
+            return frozenset({keyword.value.value})
+    return None
+
+
+def _run_rejection_set(tree: ast.Module) -> frozenset[str] | None:
+    """``if provider not in {...}: raise`` inside ``run()``."""
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            continue
+        if node.name != "run":
+            continue
+        for inner in ast.walk(node):
+            if not isinstance(inner, ast.Compare):
+                continue
+            if len(inner.ops) != 1 or not isinstance(inner.ops[0], ast.NotIn):
+                continue
+            if not isinstance(inner.left, ast.Name) or inner.left.id != "provider":
+                continue
+            members = _string_members(inner.comparators[0])
+            if members is not None:
+                return members
+    return None
+
+
+# --- the pinned table ------------------------------------------------------
+
+
+def _row(
+    harness: str,
+    module: str,
+    gate_kind: GateKind,
+    accepted: frozenset[str],
+    sha256: str,
+    note: str,
+    *,
+    gate_symbol: str | None = None,
+    branch: frozenset[str] = frozenset(),
+    evidence: tuple[str, ...] = (),
+    separator: str = HARBOR_MODEL_NAME_SEPARATOR,
+    key_symbol: str | None = None,
+    key_resolution: KeyResolution = KeyResolution.UNDETERMINED,
+) -> HarnessProviderSupport:
+    return HarnessProviderSupport(
+        harness=harness,
+        module=module,
+        gate_kind=gate_kind,
+        gate_symbol=gate_symbol,
+        accepted_providers=accepted,
+        branch_providers=branch,
+        evidence=evidence,
+        model_name_separator=separator,
+        source_sha256=sha256,
+        note=note,
+        key_symbol=key_symbol,
+        key_resolution=key_resolution,
+    )
+
+
+_UNDETERMINED_NOTE = (
+    "No static provider gate in the pinned source; the accepted set cannot be "
+    "measured, so no provider-selectable model is offered."
+)
+
+PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
+    row.harness: row
+    for row in (
+        _row(
+            "oracle",
+            "harbor.agents.oracle",
+            GateKind.UNDETERMINED,
+            frozenset(),
+            "7f27c34efa069173b74d2498baa5a86955f7b0c79fd4f3e232a33b25066ff620",
+            _UNDETERMINED_NOTE,
+        ),
+        _row(
+            "nop",
+            "harbor.agents.nop",
+            GateKind.UNDETERMINED,
+            frozenset(),
+            "67727f4ea45a708647d029fc7eb2f5676f6fdfb9db6eb33d6f1989e6f466403a",
+            _UNDETERMINED_NOTE,
+        ),
+        _row(
+            "acp",
+            "harbor.agents.installed.acp",
+            GateKind.UNDETERMINED,
+            frozenset(),
+            "085f051610d4e05e51aef3c33a5352d3aebdf7399b0c2d6a98003d7a6ab77954",
+            _UNDETERMINED_NOTE,
+        ),
+        _row(
+            "terminus-2",
+            "harbor.agents.terminus_2.terminus_2",
+            GateKind.UNDETERMINED,
+            frozenset(),
+            "c6b72b8c6289809b2ff3a3009b8f118fa1edb1da205f48d0b56c6938a49cb12f",
+            _UNDETERMINED_NOTE,
+        ),
+        _row(
+            "claude-code",
+            "harbor.agents.installed.claude_code",
+            GateKind.CONNECTION_DEFAULT_PROVIDER,
+            frozenset({"anthropic"}),
+            "2e6f4b5d6394887e6b0a438a13465cbe5deb1652d5536f2c5fd916b9fea15ab8",
+            (
+                "MODEL_CONNECTION pins the provider, so the model-name prefix "
+                "never selects one."
+            ),
+            evidence=("MODEL_CONNECTION = ModelConnectionSpec(",),
+            key_symbol="run",
+            key_resolution=KeyResolution.MODEL_CONNECTION,
+        ),
+        _row(
+            "copilot-cli",
+            "harbor.agents.installed.copilot_cli",
+            GateKind.UNDETERMINED,
+            frozenset(),
+            "c2e65a699f62abc928486ddc144a262dbfad7338a61b45c05954976fbad82bd7",
+            _UNDETERMINED_NOTE,
+        ),
+        _row(
+            "aider",
+            "harbor.agents.installed.aider",
+            GateKind.RUN_REJECTS_OUTSIDE_SET,
+            frozenset({"anthropic", "openai"}),
+            "d507e19484d7e627c071f698a0751265534d749f3e23b92aa9202da85a0bf08f",
+            "run() raises for any provider outside the inline set.",
+            evidence=('raise ValueError(f"Unsupported provider: {provider}")',),
+            key_symbol="run",
+            key_resolution=KeyResolution.MODEL_CONNECTION,
+        ),
+        _row(
+            "cline-cli",
+            "harbor.agents.installed.cline.cline",
+            GateKind.PROVIDER_MAPPING_KEYS,
+            frozenset(
+                {
+                    "anthropic",
+                    "cline",
+                    "gemini",
+                    "google",
+                    "openai",
+                    "openrouter",
+                    "xai",
+                }
+            ),
+            "a4dae4dacdfb2b57c0e8d3206c5ddb830955b82ffe1f5fa646064212eed873d3",
+            (
+                "cline parses `provider:model-id`, so no Harbor "
+                "`provider/model` route name reaches this gate at all."
+            ),
+            gate_symbol="PROVIDER_API_KEY_ENVS",
+            evidence=('provider, model = self.model_name.split(":", 1)',),
+            separator=":",
+            key_symbol="_resolve_api_key",
+            key_resolution=KeyResolution.HARBOR_ENV,
+        ),
+        _row(
+            "codex",
+            "harbor.agents.installed.codex",
+            GateKind.CONNECTION_DEFAULT_PROVIDER,
+            frozenset({"openai"}),
+            "46a3b65f811ab34ecb32f485cd25856985c35ebae47b2a372bb60b7d40540c0d",
+            (
+                "MODEL_CONNECTION pins the provider, so the model-name prefix "
+                "never selects one."
+            ),
+            evidence=("MODEL_CONNECTION = ModelConnectionSpec(",),
+            key_symbol="run",
+            key_resolution=KeyResolution.MODEL_CONNECTION,
+        ),
+        _row(
+            "cortex-code",
+            "harbor.agents.installed.cortex_code",
+            GateKind.UNDETERMINED,
+            frozenset(),
+            "ca8f5defe4882841065d7e414c80cab3f82d6685602178a1d8e47661da495652",
+            _UNDETERMINED_NOTE,
+        ),
+        _row(
+            "cursor-cli",
+            "harbor.agents.installed.cursor_cli",
+            GateKind.UNDETERMINED,
+            frozenset(),
+            "d407f60c31e1ecbac8b75e9d6b006a2605efa8bef63cadde0aad4096c47b3961",
+            _UNDETERMINED_NOTE,
+        ),
+        _row(
+            "gemini-cli",
+            "harbor.agents.installed.gemini_cli",
+            GateKind.CONNECTION_DEFAULT_PROVIDER,
+            frozenset({"google"}),
+            "c020eb05d2e9ee363a26fd7cdc4d017cd8155b80b610f602003f694324b464a6",
+            (
+                "MODEL_CONNECTION pins the provider, so the model-name prefix "
+                "never selects one."
+            ),
+            evidence=("MODEL_CONNECTION = ModelConnectionSpec(",),
+            key_symbol="run",
+            key_resolution=KeyResolution.MODEL_CONNECTION,
+        ),
+        _row(
+            "antigravity-cli",
+            "harbor.agents.installed.antigravity_cli",
+            GateKind.UNDETERMINED,
+            frozenset(),
+            "3be891a20071f9b6a214393a6195e37ef501b3a3fd849cc578422ab160563737",
+            _UNDETERMINED_NOTE,
+        ),
+        _row(
+            "antigravity-sdk",
+            "harbor.agents.installed.antigravity_sdk",
+            GateKind.UNDETERMINED,
+            frozenset(),
+            "9f8bab8c514962d6c2bf245e57b416e25108231c0205723400fa58c5ff5b01a0",
+            _UNDETERMINED_NOTE,
+        ),
+        _row(
+            "rovodev-cli",
+            "harbor.agents.installed.rovodev_cli",
+            GateKind.UNDETERMINED,
+            frozenset(),
+            "0941a4711dc6725d4ea65b7e011ecd57b002eae0c28d2edd3236413dc278f1ab",
+            _UNDETERMINED_NOTE,
+        ),
+        _row(
+            "goose",
+            "harbor.agents.installed.goose",
+            GateKind.RUN_REJECTS_OUTSIDE_SET,
+            frozenset({"anthropic", "databricks", "google", "openai", "tetrate"}),
+            "20d429a3a734cdf009010968cb524c11dd0b2d367cc3cc91dc79086422b890ac",
+            "run() raises for any provider outside the inline set.",
+            evidence=('raise ValueError(f"Unsupported provider: {provider}")',),
+            key_symbol="run",
+            key_resolution=KeyResolution.MODEL_CONNECTION,
+        ),
+        _row(
+            "grok-build",
+            "harbor.agents.installed.grok_build",
+            GateKind.PROVIDER_MAPPING_KEYS,
+            frozenset({"anthropic", "openai", "openrouter"}),
+            "ba110d2848ac98ec522e7d24cfb1700211fef88d8a420039bcd6f3e66cf94a5d",
+            (
+                "A known non-xAI prefix configures that provider's base_url and "
+                "env key; anything else is treated as a native xAI slug and is "
+                "not measured here."
+            ),
+            gate_symbol="_PROVIDERS",
+            evidence=("if provider in self._PROVIDERS and rest:",),
+            key_symbol="run",
+            key_resolution=KeyResolution.HARBOR_ENV,
+        ),
+        _row(
+            "hermes",
+            "harbor.agents.installed.hermes",
+            GateKind.PROVIDER_MAPPING_KEYS,
+            frozenset(
+                {
+                    "anthropic",
+                    "kimi",
+                    "minimax",
+                    "minimax-cn",
+                    "openai",
+                    "openrouter",
+                    "zai",
+                }
+            ),
+            "bd103873cf77f14f8fce2742f5b3670d2dae065a7ac4be6abe0de7fb2c3e1a88",
+            (
+                "Native providers use their own key; every other prefix routes "
+                "through OpenRouter and run() raises without "
+                "OPENROUTER_API_KEY."
+            ),
+            gate_symbol="_NATIVE_PROVIDERS",
+            branch=frozenset({"openrouter"}),
+            evidence=(
+                'env["OPENROUTER_API_KEY"] = openrouter_key',
+                "if provider in _NATIVE_PROVIDERS:",
+            ),
+            key_symbol="run",
+            key_resolution=KeyResolution.OS_ENVIRON,
+        ),
+        _row(
+            "kimi-code",
+            "harbor.agents.installed.kimi_code",
+            GateKind.UNDETERMINED,
+            frozenset(),
+            "1a5c13e8fd4d055843d1f9609177fccb12ca7531f5a4d356b34ea35e471ffbe1",
+            _UNDETERMINED_NOTE,
+        ),
+        _row(
+            "kimi-cli",
+            "harbor.agents.installed.kimi_cli",
+            GateKind.PROVIDER_MAPPING_KEYS,
+            frozenset(
+                {
+                    "anthropic",
+                    "gemini",
+                    "google",
+                    "kimi",
+                    "moonshot",
+                    "openai",
+                    "openrouter",
+                }
+            ),
+            "9f7415b1d92554d730b9292e9065bc8779571cf111bd5477886f602321d059ff",
+            (
+                "run() splits the model-name prefix and _build_config_json() "
+                "raises for any provider absent from _PROVIDER_CONFIG; the "
+                "openrouter entry carries its own base_url and "
+                "OPENROUTER_API_KEY."
+            ),
+            gate_symbol="_PROVIDER_CONFIG",
+            evidence=(
+                "config_json = self._build_config_json(provider, model)",
+                "f\"Unsupported provider '{provider}' for kimi-cli. \"",
+            ),
+            key_symbol="_resolve_api_key",
+            key_resolution=KeyResolution.OS_ENVIRON,
+        ),
+        _row(
+            "langgraph",
+            "harbor.agents.installed.langgraph",
+            GateKind.UNDETERMINED,
+            frozenset(),
+            "adc0dee5a8b24a8f1ea1c59e044c0d8dcb1cc617ae248891b9b3752eba1aeff0",
+            _UNDETERMINED_NOTE,
+        ),
+        _row(
+            "deerflow",
+            "harbor.agents.installed.deerflow",
+            GateKind.PROVIDER_MAPPING_KEYS,
+            frozenset(
+                {"anthropic", "deepseek", "gemini", "google", "openai", "openrouter"}
+            ),
+            "914f0c58347fdd59c2ec819507ddb027a4094f1d6a1dff5e5372f62098472bbb",
+            (
+                "An explicit openrouter branch plus the native langchain "
+                "integrations in _DIRECT_PROVIDERS; other prefixes fall back to "
+                "an OpenAI-compatible client and are not measured here."
+            ),
+            gate_symbol="_DIRECT_PROVIDERS",
+            branch=frozenset({"openrouter"}),
+            evidence=('if sep and provider == "openrouter":',),
+            key_symbol="run",
+            key_resolution=KeyResolution.HARBOR_ENV,
+        ),
+        _row(
+            "mini-swe-agent",
+            "harbor.agents.installed.mini_swe_agent",
+            GateKind.UNDETERMINED,
+            frozenset(),
+            "6458398cc58f2d44612c8510a23ef8a6ce83803c318e890581fff01df9f58f34",
+            _UNDETERMINED_NOTE,
+        ),
+        _row(
+            "nemo-agent",
+            "harbor.agents.installed.nemo_agent",
+            GateKind.UNDETERMINED,
+            frozenset(),
+            "43d725ed605792c218dc2e0fe4c0263e495248aed3b4fd4b22a98d34b8a8f658",
+            _UNDETERMINED_NOTE,
+        ),
+        _row(
+            "swe-agent",
+            "harbor.agents.installed.swe_agent",
+            GateKind.UNDETERMINED,
+            frozenset(),
+            "1fcd19be73a8f6f696439f19d5c1b25f3e473cb988764fd475073ae4c0f0a790",
+            _UNDETERMINED_NOTE,
+        ),
+        _row(
+            "opencode",
+            "harbor.agents.installed.opencode",
+            GateKind.UNDETERMINED,
+            frozenset(),
+            "8557ecd4af47dc2d88c0e2f4ce72b8578eb69e766d518423d5ebfbaa6a850a78",
+            _UNDETERMINED_NOTE,
+        ),
+        _row(
+            "mimo",
+            "harbor.agents.installed.mimo",
+            GateKind.UNDETERMINED,
+            frozenset(),
+            "0bdcbce95745c7d17b8e47858d96c3d3df4a82f8259a42ca97b07eb4aadadd1f",
+            _UNDETERMINED_NOTE,
+        ),
+        _row(
+            "openclaw",
+            "harbor.agents.installed.openclaw",
+            GateKind.CLASS_PROVIDER_SET,
+            frozenset({"anthropic", "nvidia", "openai"}),
+            "c1a6511b54a926feda887f457df815b6a9e95873e2783d35be7a112849a0a0a7",
+            ("_validate_provider() raises for anything outside the class set."),
+            gate_symbol="_SUPPORTED_PROVIDERS",
+            evidence=("if provider not in cls._SUPPORTED_PROVIDERS:",),
+            key_symbol="run",
+            key_resolution=KeyResolution.HARBOR_ENV,
+        ),
+        _row(
+            "openhands",
+            "harbor.agents.installed.openhands",
+            GateKind.UNDETERMINED,
+            frozenset(),
+            "dcc131d0d8e5dcbef3c6e1e82f7100109b8dab302593e02da67e50722be021f4",
+            _UNDETERMINED_NOTE,
+        ),
+        _row(
+            "openhands-sdk",
+            "harbor.agents.installed.openhands_sdk",
+            GateKind.UNDETERMINED,
+            frozenset(),
+            "d2fc8e242e5b55396d42dc4fce18176ece8a33ac98a2bdb9d1821a1ad3cff93c",
+            _UNDETERMINED_NOTE,
+        ),
+        _row(
+            "pi",
+            "harbor.agents.installed.pi",
+            GateKind.UNDETERMINED,
+            frozenset(),
+            "17304778a023e2f214ae7d7bb8d4b14a6e84a0df2ed999857b5fffac2c2510a6",
+            _UNDETERMINED_NOTE,
+        ),
+        _row(
+            "qwen-coder",
+            "harbor.agents.installed.qwen_code",
+            GateKind.CONNECTION_DEFAULT_PROVIDER,
+            frozenset({"openai"}),
+            "be710640f59a95d56c09c019874ed51ca371fb6b944478594fdb40e01b1977ce",
+            (
+                "MODEL_CONNECTION pins the provider, so the model-name prefix "
+                "never selects one."
+            ),
+            evidence=("MODEL_CONNECTION = ModelConnectionSpec(",),
+            key_symbol="run",
+            key_resolution=KeyResolution.MODEL_CONNECTION,
+        ),
+        _row(
+            "devin",
+            "harbor.agents.installed.devin",
+            GateKind.UNDETERMINED,
+            frozenset(),
+            "7e369e88ffa399585d3b30f12bb5c4270655e4eb5a1cfb4c1100d88826db9d03",
+            _UNDETERMINED_NOTE,
+        ),
+        _row(
+            "trae-agent",
+            "harbor.agents.installed.trae_agent",
+            GateKind.PROVIDER_MAPPING_KEYS,
+            frozenset(
+                {
+                    "anthropic",
+                    "azure",
+                    "doubao",
+                    "gemini",
+                    "google",
+                    "ollama",
+                    "openai",
+                    "openrouter",
+                }
+            ),
+            "dc51162964a4d52812f60f55b302e29bdf86505ae28c756da3042f834a66441b",
+            "run() raises for any provider absent from _PROVIDER_MAP.",
+            gate_symbol="_PROVIDER_MAP",
+            evidence=("if not trae_provider or access.provider != trae_provider:",),
+            key_symbol="run",
+            key_resolution=KeyResolution.MODEL_CONNECTION,
+        ),
+        _row(
+            "computer-1",
+            "harbor.agents.computer_1.computer_1",
+            GateKind.UNDETERMINED,
+            frozenset(),
+            "602137e185791e6f545f3376fdc963df5c1b586912e5f11b975c76d4d968cb17",
+            _UNDETERMINED_NOTE,
+        ),
+        _row(
+            "eve",
+            "harbor.agents.installed.eve",
+            GateKind.UNDETERMINED,
+            frozenset(),
+            "2095bd58c00b82e540ca056ace8a6e8f09cc4715049c24e1fd864795629a26ce",
+            _UNDETERMINED_NOTE,
+        ),
+        _row(
+            "dspy-rlm",
+            "harbor.agents.dspy_rlm",
+            GateKind.UNDETERMINED,
+            frozenset(),
+            "dac10f0fe4154b3685bc63f7155ff3cdffb40de2a6df199a1b1383fe110540c7",
+            _UNDETERMINED_NOTE,
+        ),
+        _row(
+            "vibe",
+            "harbor.agents.installed.vibe",
+            GateKind.UNDETERMINED,
+            frozenset(),
+            "b364fb7aee94ce757665f72fa6f60540707090d23d2e94a7893cd325da0df577",
+            _UNDETERMINED_NOTE,
+        ),
+    )
+}

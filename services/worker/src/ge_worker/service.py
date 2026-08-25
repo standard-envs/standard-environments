@@ -172,6 +172,41 @@ def _persisted_model_route(job: JobSubmission) -> ModelRoute | None:
     )
 
 
+def _route_target_for_trial(
+    targets: dict[tuple[str, str], ModelRouteTarget],
+    *,
+    agent_name: str,
+    model_name: str,
+    model_provider: str | None,
+) -> ModelRouteTarget | None:
+    """Find the one route target this trial ran, or None.
+
+    Harbor does not echo the model name it was given.  ``BaseAgent`` splits
+    ``provider/model`` on the first separator and publishes the halves apart --
+    ``model_info.name`` unprefixed, ``model_info.provider`` beside it -- so a
+    route target keyed on the prefixed ``harbor_model_name`` matched nothing
+    for any prefixed route.  Reassembling the provider-qualified name is what
+    restores the join.
+
+    Both lookups are exact route-target keys, never a substring or suffix.
+    For a prefixed target that makes the provider load-bearing: a trial
+    reporting a different one matches neither candidate and is refused.  For an
+    unprefixed target the raw fallback matches whatever provider is reported,
+    which is the pre-existing behaviour for routes Harbor never split.
+    """
+    candidates = []
+    if model_provider:
+        candidates.append(f"{model_provider}/{model_name}")
+    # An unprefixed route (a bare model name Harbor never split) is still keyed
+    # on exactly what it persisted.
+    candidates.append(model_name)
+    for name in candidates:
+        target = targets.get((agent_name, name))
+        if target is not None:
+            return target
+    return None
+
+
 class ConflictingModelUsageReplay(ValueError):
     def __init__(self, result: ReconciliationResult) -> None:
         self.result = result
@@ -1005,7 +1040,12 @@ class JobService:
                 raise ValueError(
                     "terminal Harbor trial has no model for its immutable route"
                 )
-            target = targets.get((trial.agent_name, trial.model_name))
+            target = _route_target_for_trial(
+                targets,
+                agent_name=trial.agent_name,
+                model_name=trial.model_name,
+                model_provider=trial.model_provider,
+            )
             if target is None:
                 raise ValueError(
                     "terminal Harbor trial does not match the immutable model route"

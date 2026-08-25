@@ -650,3 +650,193 @@ async def test_openrouter_worker_launches_persisted_typed_route_without_catalog_
             prior_reconciled_trial_ids=frozenset({trial_id}),
         )
     assert attribution.cost_usd == original_cost
+
+
+async def test_reconciliation_matches_harbors_unprefixed_model_name(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """Harbor reports the model name without its provider prefix.
+
+    ``BaseAgent.to_agent_info`` splits ``provider/model`` and publishes the two
+    halves separately, so a route target keyed on the prefixed
+    ``harbor_model_name`` never matched an ingested trial.  The raise happens
+    inside the ingest transaction, so every OpenRouter job ended ``failed``
+    with zero trial rows -- the whole run lost to a naming mismatch.
+    """
+    from ge_core.ports.model_gateway import (
+        GatewayKind,
+        ModelPrice,
+        ModelRoute,
+        ModelRouteTarget,
+        ModelTarget,
+        ProviderRuntimeRoute,
+        ReconciliationResult,
+        ReplayDisposition,
+    )
+
+    class PreparedGateway:
+        def __init__(self) -> None:
+            self.finished = []
+
+        async def list_models(self, credential, freshness):
+            raise AssertionError("worker must not requery the catalog")
+
+        async def prepare_run(
+            self, selection, credential, ceiling, *, spent_usd: float = 0.0
+        ):
+            observed = datetime.now(UTC)
+            price = ModelPrice(
+                input_usd_per_token=Decimal("0"),
+                output_usd_per_token=Decimal("0"),
+                observed_at=observed,
+            )
+            target = selection.targets[0]
+            return ModelRoute(
+                route_id=uuid4(),
+                gateway_kind=GatewayKind.DIRECT_OPENROUTER,
+                provider=CredentialProvider.OPENROUTER,
+                credential_id=credential.credential_id,
+                credential_source=credential.source,
+                endpoint="https://snapshot.openrouter.example/api/v1",
+                catalog_observed_at=observed,
+                fresh_until=observed + timedelta(minutes=5),
+                targets=(
+                    ModelRouteTarget(
+                        ordinal=0,
+                        harness=target.harness,
+                        provider_model_id=target.provider_model_id,
+                        harbor_model_name=f"openrouter/{target.provider_model_id}",
+                        price=price,
+                    ),
+                ),
+                total_estimated_usd=Decimal("0"),
+                runtime=ProviderRuntimeRoute(
+                    api_key_env="OPENROUTER_API_KEY",
+                    base_url_env="OPENROUTER_BASE_URL",
+                    base_url="https://snapshot.openrouter.example/api/v1",
+                ),
+            )
+
+        async def finish_run(self, route, usage):
+            self.finished.append(usage)
+            return ReconciliationResult(
+                route_id=route.route_id,
+                usage_id=usage.usage_id,
+                snapshot_rated_cost_usd=Decimal("0"),
+                harbor_reported_cost_usd=usage.harbor_reported_cost_usd,
+                provider_reported_cost_usd=None,
+                cleanup_complete=True,
+                replay=ReplayDisposition.NEW,
+            )
+
+    data_dir = tmp_path / "data"
+    trial = rung_trial(
+        "kimi-cli",
+        1.0,
+        task_name=ingested_task.qualified_name,
+        _lock_task_digest=ingested_task.digest,
+        agent_info={
+            "name": "kimi-cli",
+            "version": "1.0",
+            # Exactly what Harbor 0.21 publishes: the prefix is stripped into
+            # `provider` and never reappears in `name`.
+            "model_info": {"name": "stealth/ox-alpha", "provider": "openrouter"},
+        },
+        agent_result={
+            "n_input_tokens": 100,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 20,
+            "cost_usd": 0.0,
+        },
+    )
+    runner = FakeRunner(job_result([trial]))
+    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
+    gateway = PreparedGateway()
+    service._services = replace(service._services, model_gateway=gateway)
+    credential = await register_credential(
+        session,
+        service._services.secrets,
+        user_id="dev-contributor",
+        provider=CredentialProvider.OPENROUTER,
+        kind=CredentialKind.API_KEY,
+        label="worker route",
+        secret="sk-or-v1-unprefixed-name-A9x_Kd3Qw8Ex2mQw8Ex2m",
+        salt="unprefixed-name-test",
+    )
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=data_dir / "bundles",
+        model_catalogs=[],
+        agents=[],
+        targets=(ModelTarget("kimi-cli", "stealth/ox-alpha"),),
+        model_gateway=gateway,
+        credential_id=credential.credential_id,
+        submitted_by="dev-contributor",
+    )
+    await session.commit()
+
+    await service.tick()
+    await service.tick()
+
+    submission = await session.get(JobSubmission, job.job_id)
+    assert submission is not None
+    assert submission.status is RunStatus.SUCCEEDED
+    assert len(gateway.finished) == 1
+    trial_id = UUID(trial["id"])
+    stored = await session.get(Trial, trial_id)
+    assert stored is not None
+    assert stored.model_name == "stealth/ox-alpha"
+    assert stored.model_provider == "openrouter"
+    attribution = await session.get(CostAttribution, trial_id)
+    assert attribution is not None
+
+    # The route is still the authority: a trial whose provider disagrees with
+    # the persisted route is refused, not absorbed.
+    stored.model_provider = "openai"
+    with pytest.raises(ValueError, match="does not match the immutable model route"):
+        await service._reconcile_model_usage(session, job, RunStatus.SUCCEEDED)
+
+
+def test_route_target_matching_is_provider_wide_not_openrouter_specific() -> None:
+    """Harbor strips the prefix for every `provider/model` name, not just ours.
+
+    Only `GatewayKind.DIRECT_OPENROUTER` can be minted today, so no other
+    prefixed route reaches the DB-backed path -- pin the general behaviour
+    here instead of waiting for the second gateway to rediscover it.
+    """
+    from ge_worker.service import _route_target_for_trial
+
+    target = object()
+    targets = {("claude-code", "anthropic/claude-sonnet-5"): target}
+
+    assert (
+        _route_target_for_trial(
+            targets,  # type: ignore[arg-type]
+            agent_name="claude-code",
+            model_name="claude-sonnet-5",
+            model_provider="anthropic",
+        )
+        is target
+    )
+    assert (
+        _route_target_for_trial(
+            targets,  # type: ignore[arg-type]
+            agent_name="claude-code",
+            model_name="claude-sonnet-5",
+            model_provider="openai",
+        )
+        is None
+    )
+    # An unprefixed target is still keyed on exactly what the route persisted.
+    bare = object()
+    assert (
+        _route_target_for_trial(
+            {("codex", "gpt-5.4"): bare},  # type: ignore[dict-item]
+            agent_name="codex",
+            model_name="gpt-5.4",
+            model_provider="openai",
+        )
+        is bare
+    )

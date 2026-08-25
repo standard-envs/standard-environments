@@ -8,9 +8,16 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.adapters.harbor_provider_support import (
+    HARBOR_PINNED_VERSION,
+    OPENROUTER_API_KEY_ENV,
+    harness_accepts_provider,
+    harness_key_path_is_reachable,
+)
 from ge_api.adapters.harbor_roster import (
     native_agent_definitions,
     resolves_openrouter_model,
+    routes_openrouter_model,
 )
 from ge_api.schemas import (
     AgentCatalogModelRead,
@@ -45,6 +52,40 @@ from ge_core.ports.model_gateway import (
 )
 
 __all__ = ["list_agent_roster"]
+
+
+_UNPROVEN_CREDENTIAL_PATH = (
+    "Pinned Harbor does not declare one supported credential provider for this "
+    "agent; provider-selectable models are not offered until their credential "
+    "path can be proven."
+)
+
+
+def _unproven_credential_path_reason(
+    name: str, *, declared_but_refused: bool, key_path_unreachable: bool
+) -> str:
+    """Say which half of the proof is missing, not merely that one is.
+
+    Only reached when the agent declares no credential provider of its own, so
+    the generic sentence stays true in all three cases.  The specific halves
+    are what tell an operator whether the answer is a different harness or a
+    different provider.
+    """
+    if key_path_unreachable:
+        return (
+            f"Pinned Harbor {HARBOR_PINNED_VERSION} {name} reads "
+            f"{OPENROUTER_API_KEY_ENV} from the process environment, which the "
+            "platform never populates; the credential reaches Harbor only "
+            "through the agent's configured env."
+        )
+    if declared_but_refused:
+        return (
+            f"Pinned Harbor {HARBOR_PINNED_VERSION} {name} does not accept "
+            f"provider {CredentialProvider.OPENROUTER.value}, and declares no "
+            "supported credential provider of its own; provider-selectable "
+            "models are not offered until their credential path can be proven."
+        )
+    return _UNPROVEN_CREDENTIAL_PATH
 
 
 def _catalog_model(model: CatalogModel) -> AgentCatalogModelRead:
@@ -147,15 +188,30 @@ async def list_agent_roster(
             choices=model_choices,
         )
 
-        openrouter_path = resolves_openrouter_model(
-            definition, "openrouter/__ge_catalog_probe__"
+        probe = "openrouter/__ge_catalog_probe__"
+        openrouter_path = routes_openrouter_model(definition, probe)
+        accepts_openrouter = harness_accepts_provider(
+            definition.name, CredentialProvider.OPENROUTER.value
+        )
+        # Pinned Harbor plumbs the connection but refuses the provider in
+        # `run()`: the exact shape that made this roster over-permissive.
+        openrouter_declared_but_refused = not accepts_openrouter and (
+            resolves_openrouter_model(definition, probe)
+        )
+        # And the mirror image: the provider is accepted, but the agent reads
+        # its key from the host process environment, where our credential
+        # deliberately never appears.
+        openrouter_key_path_unreachable = (
+            accepts_openrouter
+            and not definition.discovery_fallback
+            and not harness_key_path_is_reachable(definition.name)
         )
         compatible_models: list[CatalogModel] = []
         if openrouter_path and openrouter_catalog is not None:
             compatible_models = [
                 model
                 for model in openrouter_catalog.models
-                if resolves_openrouter_model(definition, model.harbor_model_name)
+                if routes_openrouter_model(definition, model.harbor_model_name)
             ]
 
         if definition.error is not None:
@@ -205,10 +261,10 @@ async def list_agent_roster(
             else:
                 reason = "Add a usable openrouter api_key credential to run this agent."
         elif provider is None or not definition.credential_kinds:
-            reason = (
-                "Pinned Harbor does not declare one supported credential provider "
-                "for this agent; provider-selectable models are not offered until "
-                "their credential path can be proven."
+            reason = _unproven_credential_path_reason(
+                definition.name,
+                declared_but_refused=openrouter_declared_but_refused,
+                key_path_unreachable=openrouter_key_path_unreachable,
             )
         elif len(runnable) == 1:
             selected = runnable[0]
