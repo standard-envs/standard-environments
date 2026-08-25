@@ -21,10 +21,26 @@ import time
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal, Protocol, cast
+from typing import Literal, NamedTuple, Protocol, cast
 from uuid import UUID, uuid4
 
 from ge_core.harbor.provider_liveness import docker_client_environment
+
+#: The one topology A1a can observe: local Docker plus a single-step
+#: separate verifier. Everything else stays on the compatibility path.
+_SUPPORTED_ENVIRONMENT_TYPE = "docker"
+_SUPPORTED_VERIFIER_MODE = "separate"
+
+
+class _PinnedTrialBytes(NamedTuple):
+    """The two identity-pinned trial documents a topology is classified from."""
+
+    result: bytes | None
+    lock: bytes | None
+
+
+#: No document was pinned, so no topology was declared.
+_NO_PINNED_BYTES = _PinnedTrialBytes(None, None)
 
 EvidenceAuthority = Literal["legacy_unverified", "absent", "invalid"]
 EvidenceInvalidReason = Literal[
@@ -914,11 +930,13 @@ class _ObservationRotationCore:
 
     def _result_lock_identity_reason(
         self, output_dir: Path, observation: dict[str, object]
-    ) -> tuple[EvidenceInvalidReason | None, bytes | None]:
-        """Pin result/lock identity and hand back the verified result bytes.
+    ) -> tuple[EvidenceInvalidReason | None, _PinnedTrialBytes]:
+        """Pin result/lock identity and hand back both verified documents.
 
         The bytes are returned so topology classification reads exactly what
-        END hashed rather than re-opening the path for a second, unpinned read.
+        END hashed rather than re-opening the paths for a second, unpinned read.
+        The trial declares its scope count and resolved verifier mode in the
+        result and its environment in the lock, so both are needed.
         """
         trial_name = observation.get("trial_name")
         if (
@@ -926,8 +944,8 @@ class _ObservationRotationCore:
             or not trial_name
             or Path(trial_name).name != trial_name
         ):
-            return "observation_failed", None
-        verified_result: bytes | None = None
+            return "observation_failed", _NO_PINNED_BYTES
+        verified: dict[str, bytes | None] = {"result.json": None, "lock.json": None}
         for name, digest_field, mismatch_reason in (
             ("result.json", "result_sha256", "result_identity_mismatch"),
             ("lock.json", "lock_sha256", "lock_identity_mismatch"),
@@ -940,7 +958,7 @@ class _ObservationRotationCore:
                     character not in "0123456789abcdef" for character in expected_digest
                 )
             ):
-                return "observation_failed", None
+                return "observation_failed", _NO_PINNED_BYTES
             path = output_dir / trial_name / name
             try:
                 before = self._ops.lstat(path)
@@ -949,11 +967,13 @@ class _ObservationRotationCore:
                     or before.st_nlink != 1
                     or before.st_size > _MAX_ARTIFACT_BYTES
                 ):
-                    return cast(EvidenceInvalidReason, mismatch_reason), None
+                    return cast(
+                        EvidenceInvalidReason, mismatch_reason
+                    ), _NO_PINNED_BYTES
                 payload = self._ops.read_bytes(path)
                 after = self._ops.lstat(path)
             except OSError:
-                return cast(EvidenceInvalidReason, mismatch_reason), None
+                return cast(EvidenceInvalidReason, mismatch_reason), _NO_PINNED_BYTES
             if (
                 _stat_identity(before) != _stat_identity(after)
                 or len(payload) != before.st_size
@@ -961,10 +981,9 @@ class _ObservationRotationCore:
                     hashlib.sha256(payload).hexdigest(), expected_digest
                 )
             ):
-                return cast(EvidenceInvalidReason, mismatch_reason), None
-            if name == "result.json":
-                verified_result = payload
-        return None, verified_result
+                return cast(EvidenceInvalidReason, mismatch_reason), _NO_PINNED_BYTES
+            verified[name] = payload
+        return None, _PinnedTrialBytes(verified["result.json"], verified["lock.json"])
 
     def _observed_artifact_reason(
         self, output_dir: Path, state_dir: Path, observation: dict[str, object]
@@ -1247,7 +1266,7 @@ class _ObservationRotationCore:
 
         identity_refused = False
         for trial_id, observation in tuple(admissible.items()):
-            identity_reason, verified_result = self._result_lock_identity_reason(
+            identity_reason, pinned = self._result_lock_identity_reason(
                 output_dir, observation
             )
             if identity_reason is not None:
@@ -1257,13 +1276,18 @@ class _ObservationRotationCore:
                 )
                 del admissible[trial_id]
                 continue
-            if _declares_multi_step_scopes(verified_result):
-                # END observes one verifier scope per trial. A multi-step trial
-                # keeps its sidecars under steps/{name}/verifier, which that
-                # scope never covers, so attesting the run would certify bytes
-                # nobody hashed. The compatibility projection is its permanent
-                # classification, and removing it here is what keeps the
-                # topology off the branch trust activation reads.
+            if _declares_unsupported_topology(pinned):
+                # A1a observes one Docker-hosted separate verifier scope per
+                # trial, at {trial_name}/verifier. Every other topology breaks
+                # that observation: a multi-step trial writes under
+                # steps/{name}/verifier, which the scope never covers; a shared
+                # verifier writes from inside the agent's own environment; and a
+                # non-Docker environment leaves no provider session the observer
+                # can prove absent. Attesting any of them would certify bytes
+                # nobody hashed, or hashed after the graded agent could reach
+                # them. The compatibility projection is their permanent
+                # classification, and removing them here is what keeps the
+                # topologies off the branch trust activation reads.
                 #
                 # Leaving admission must not lose the END artifact contract.
                 # Whatever END did observe for this trial is still checked
@@ -1566,21 +1590,48 @@ def _stat_identity(value: os.stat_result) -> tuple[int, int, int, int, int, int,
     )
 
 
-def _declares_multi_step_scopes(verified_result: bytes | None) -> bool:
-    """Whether identity-pinned trial bytes declare Harbor's per-step layout.
+def _pinned_document(payload: bytes | None) -> Mapping[str, object] | None:
+    if payload is None:
+        return None
+    try:
+        document = json.loads(payload)
+    except (UnicodeError, ValueError, RecursionError):
+        return None
+    return document if isinstance(document, Mapping) else None
+
+
+def _declares_unsupported_topology(pinned: _PinnedTrialBytes) -> bool:
+    """Whether identity-pinned trial bytes declare a topology A1a cannot verify.
 
     Only a positive declaration diverts a run to the compatibility projection.
-    Bytes that do not parse as an object stay on the single-scope path they
-    already take: the trusted reader drops an unparseable trial result before
-    any authority is persisted, so nothing downstream consumes them either way.
+    Bytes that do not parse as an object, or that omit the field being read,
+    stay on the single-scope path they already take: the trusted reader drops an
+    unparseable trial result before any authority is persisted, and a topology
+    the platform cannot confirm must fail closed on the `invalid` path rather
+    than be reclassified as compatible. R4b's activation gate is what turns the
+    remaining path into a positive check.
     """
-    if verified_result is None:
-        return False
-    try:
-        document = json.loads(verified_result)
-    except (UnicodeError, ValueError, RecursionError):
-        return False
-    return isinstance(document, Mapping) and bool(document.get("step_results"))
+    result = _pinned_document(pinned.result)
+    if result is not None:
+        # Harbor resolves the verifier mode per step and records None at the
+        # trial level exactly when it did, so a stepped trial is refused for
+        # having per-step scopes rather than for an unresolved mode.
+        if result.get("step_results"):
+            return True
+        mode = result.get("verifier_environment_mode")
+        if mode is not None and mode != _SUPPORTED_VERIFIER_MODE:
+            return True
+    lock = _pinned_document(pinned.lock)
+    if lock is not None:
+        environment = lock.get("environment")
+        # `type` is omitted entirely for an out-of-tree environment, which is
+        # itself the declaration that this is not the supported provider.
+        if (
+            isinstance(environment, Mapping)
+            and environment.get("type") != _SUPPORTED_ENVIRONMENT_TYPE
+        ):
+            return True
+    return False
 
 
 def _discover_local_state(
