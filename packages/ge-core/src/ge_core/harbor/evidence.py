@@ -106,6 +106,10 @@ _GC_MAX_SECONDS = 0.05
 _GC_MAX_STATE_ENTRIES = 4 * _MAX_TRIALS + 8
 _QUARANTINE_PREFIX = "verifier-quarantine-"
 _MAX_RESERVED_FIELD_DEPTH = 128
+#: Runner-owned state files whose privacy the classifier revalidates. Both are
+#: written 0600, single-link and owner-only at launch; either losing that after
+#: Harbor exits means the evidence they authenticate cannot be believed.
+_PRIVATE_STATE_FILES = ("hmac.key", "run-binding.json")
 
 
 def strip_reserved_fields(value: object) -> object:
@@ -1652,6 +1656,36 @@ def _declares_unsupported_topology(pinned: _PinnedTrialBytes) -> bool:
     return False
 
 
+def _require_private_state_file(path: Path) -> None:
+    """Refuse a runner-owned state file that stopped being owner-only.
+
+    ``hmac.key`` is the whole END contract. Anything able to read it can forge
+    an observation the platform would otherwise be asked to attest, and anything
+    able to write it can retro-sign one. The copied shim enforces exactly this
+    predicate while Harbor holds the state directory open, but nothing
+    re-established it afterwards: a key that gained a second hard link, lost its
+    0600 mode, or became a symlink to a world-readable copy once Harbor exited
+    was still read and used as if it had been private the whole time. The run
+    binding is checked the same way for the same reason -- it is what pins the
+    launch nonce this state belongs to.
+
+    Absence is a different failure and stays with the readers that need the
+    file, which already have exact reasons for it.
+    """
+    if not path.exists() and not path.is_symlink():
+        return
+    metadata = path.lstat()
+    if (
+        path.is_symlink()
+        or not stat.S_ISREG(metadata.st_mode)
+        or metadata.st_uid != os.geteuid()
+        or metadata.st_nlink != 1
+        or stat.S_IMODE(metadata.st_mode) != 0o600
+        or metadata.st_size == 0
+    ):
+        raise ValueError
+
+
 def _discover_local_state(
     output_dir: Path, platform_job_id: UUID
 ) -> tuple[Path | None, bool]:
@@ -1727,16 +1761,10 @@ def _discover_local_state(
             or stat.S_IMODE(evidence_stat.st_mode) != 0o700
         ):
             raise ValueError
+        for name in _PRIVATE_STATE_FILES:
+            _require_private_state_file(state / name)
         binding_path = state / "run-binding.json"
-        if binding_path.exists() or binding_path.is_symlink():
-            binding_stat = binding_path.lstat()
-            if (
-                binding_path.is_symlink()
-                or not stat.S_ISREG(binding_stat.st_mode)
-                or binding_stat.st_uid != os.geteuid()
-                or binding_stat.st_nlink != 1
-            ):
-                raise ValueError
+        if binding_path.exists():
             binding = json.loads(binding_path.read_bytes())
             if (
                 not isinstance(binding, dict)
