@@ -69,6 +69,13 @@ from ge_api.services.gate import (
     GateRunRefused,
     enqueue_gate_run_idempotent,
 )
+from ge_api.services.harbor_dataset_import import (
+    HarborDatasetImporter,
+    ImportLimits,
+    LocalManifestReader,
+    ManifestLocation,
+    RejectingDatasetPublisher,
+)
 from ge_api.services.image_compose import (
     DEFAULT_BUILD_TIMEOUT_SECONDS,
     DEFAULT_CATALOG_ROOT,
@@ -95,6 +102,7 @@ from ge_api.services.ingest import (
 )
 from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
 from ge_api.settings import get_api_settings
+from ge_core.adapters.dev_identity import DevHeaderIdentity
 from ge_core.adapters.factory import (
     build_cost_meter,
     build_model_gateway,
@@ -105,7 +113,7 @@ from ge_core.config import get_settings
 from ge_core.models.catalog import ImageOrigin
 from ge_core.models.job_env import JOB_ENV_SELECTOR_HELP, safe_job_env_selectors
 from ge_core.models.task import GateRung, TaskProvenance
-from ge_core.ports.identity import Principal, Role
+from ge_core.ports.identity import IdentityProvider, Principal, Role
 from ge_core.ports.meter import SpendRefused
 from ge_core.ports.model_gateway import ModelTarget
 from ge_core.ports.runner import RunStatus
@@ -174,6 +182,14 @@ def build_parser() -> argparse.ArgumentParser:
         "dataset",
         parents=[common],
         help="Ingest a Harbor dataset directory (dataset.toml + task dirs).",
+    )
+    dataset.add_argument(
+        "--expected-digest",
+        default=None,
+        help=(
+            "Validate a canonical harbor-dataset-manifest.v1.json against this "
+            "sha256 digest. M1 requires --dry-run."
+        ),
     )
     dataset.add_argument(
         "--allow-digest-drift",
@@ -752,6 +768,35 @@ async def _ensure_user(session: AsyncSession, user_id: str) -> Principal:
 
 
 async def _run_dataset(args: argparse.Namespace) -> int:
+    if args.expected_digest is not None:
+        if not args.dry_run:
+            print(
+                "canonical manifest import currently requires --dry-run",
+                file=sys.stderr,
+            )
+            return 2
+        identity: IdentityProvider = DevHeaderIdentity()
+        principal = await identity.principal_for(args.as_user)
+        if principal is None or principal.role is not Role.ADMIN:
+            print(
+                "canonical manifest import requires an admin identity", file=sys.stderr
+            )
+            return 2
+        importer = HarborDatasetImporter(
+            principal=principal,
+            reader=LocalManifestReader(),
+            publisher=RejectingDatasetPublisher(),
+            limits=ImportLimits(),
+        )
+        canonical_report = await importer.import_harbor_dataset(
+            ManifestLocation(root=args.path),
+            args.expected_digest,
+            dry_run=True,
+        )
+        print(f"{canonical_report.status} {canonical_report.manifest_digest}")
+        for diagnostic in canonical_report.diagnostics:
+            print(diagnostic.code, diagnostic.record_identity)
+        return 0 if canonical_report.status == "dry_run_valid" else 2
     storage = build_object_storage(get_settings())
     async with session_scope() as session:
         principal = await _ensure_user(session, args.as_user)

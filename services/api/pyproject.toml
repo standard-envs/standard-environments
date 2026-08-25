@@ -22,6 +22,7 @@ dependencies = [
     # Sync driver, used only by alembic: migrations are serial by nature and
     # async buys nothing while making every op.execute harder to write.
     "psycopg[binary]==3.3.4",
+    "rfc8785==0.1.4",
 ]
 
 [project.scripts]
