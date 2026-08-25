@@ -22,7 +22,7 @@ import json
 import shutil
 import tempfile
 import weakref
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -70,8 +70,10 @@ from ge_api.services.harbor_dataset_import import (
     ValidatedTaskSnapshot,
 )
 from ge_api.services.harbor_dataset_publish import (
+    ImportAttemptRecord,
     PostgresDatasetPublisher,
     SessionScope,
+    read_import_attempts,
 )
 from ge_api.services.image_spec import directory_digest
 from ge_api.services.ingest import ManifestEntry, dataset_content_hash
@@ -801,6 +803,34 @@ def session_scope_for(session: AsyncSession) -> SessionScope:
     return scope
 
 
+def failing_session_scope(session: AsyncSession, *, fail_on_scope: int) -> SessionScope:
+    """`session_scope_for` with the Nth transaction failing at its very end.
+
+    The failure is raised after the caller's block has finished and before the
+    savepoint is released, which is the one moment a receipt written *inside*
+    the publication transaction can be told apart from one written beside it:
+    a row added to this transaction disappears with the publication, a row
+    committed in a transaction of its own does not.
+
+    `fail_on_scope` counts scopes in the order the publisher opens them, so 2
+    is the publication transaction -- the preflight is 1.
+    """
+    inner = session_scope_for(session)
+    entered = 0
+
+    @asynccontextmanager
+    async def scope() -> AsyncIterator[AsyncSession]:
+        nonlocal entered
+        entered += 1
+        failing = entered == fail_on_scope
+        async with inner() as active:
+            yield active
+            if failing:
+                raise sa.exc.SQLAlchemyError("injected transaction failure")
+
+    return scope
+
+
 #: What a test names when it wants a publisher over one specific storage.
 PublisherFactory = Callable[[ObjectStorage], PostgresDatasetPublisher]
 
@@ -1384,6 +1414,19 @@ async def scan_publication_text_for(
     return sorted(leaked)
 
 
+async def import_attempt_rows(
+    session: AsyncSession, manifest_digest: str
+) -> tuple[ImportAttemptRecord, ...]:
+    """Every durable attempt for one manifest, read the way production reads it.
+
+    A thin delegate rather than a second query on purpose: a test that read
+    `import_attempts` its own way could pass against a publisher whose rows
+    the real reporting surface cannot find -- ordering, projection, and the
+    identity round-trip included.
+    """
+    return await read_import_attempts(session, manifest_digest)
+
+
 @dataclass(frozen=True, slots=True)
 class ReviewedComponent:
     app_id: UUID
@@ -1859,3 +1902,193 @@ async def reviewed_private_fixture_catalog(
         app_state=SecurityReviewState.APPROVED,
         component_state=SecurityReviewState.APPROVED,
     )
+
+
+# -- terminal-state scenarios ------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class TerminalCase:
+    """One publisher wound up to reach exactly one named terminal state.
+
+    `prior_attempts` is how many receipts the *setup* already left under this
+    manifest digest, so a test can assert "exactly one more" rather than
+    "exactly one". The duplicate case has to have published the same bytes
+    once already, and that first publication's own receipt is a row the
+    contract requires rather than noise an assertion should have to ignore.
+    """
+
+    publisher: PostgresDatasetPublisher
+    validated: ValidatedDatasetImport
+    manifest_digest: str
+    prior_attempts: int = 0
+
+
+#: What a test names when it wants one named terminal state set up for it.
+TerminalCaseFactory = Callable[[str], Awaitable[TerminalCase]]
+
+
+@pytest.fixture
+def terminal_case(
+    session: AsyncSession, users: dict[str, str], tmp_path: Path
+) -> TerminalCaseFactory:
+    """Set up exactly one named terminal state, reusing M2's own seeds.
+
+    Every case is built from a fixture writer and a seeder that already exist
+    -- `seed_component_case`, `seed_conflicting_task`, `write_redescribed_fixture`,
+    `WrongReceiptStorage`, `FailingStorage` -- so a terminal state this suite
+    asserts a receipt for is the same state the suite that owns that refusal
+    already proves the publisher reaches. A scenario invented here could drift
+    into a shape production never produces, and the receipt would then be
+    durable proof of a state nothing can reach.
+
+    The accepted and duplicate cases are built on the two-app private fixture
+    rather than the plain one on purpose: a receipt whose `private_app_total`
+    is only ever 0 cannot tell a correct count from an absent one.
+    """
+    root = tmp_path / "terminal"
+
+    async def import_of(
+        name: str, writer: Callable[[Path], CanonicalFixture]
+    ) -> ValidatedDatasetImport:
+        return await validated_import(writer(root / name), root / f"keep-{name}")
+
+    async def build(case: str) -> TerminalCase:
+        admin = users["admin"]
+        if case in {"accepted", "duplicate"}:
+            validated = await import_of("private", write_private_app_fixture)
+            await insert_reviewed_component(
+                session,
+                admin,
+                next(
+                    item.record
+                    for item in validated.components
+                    if item.record.slug == COMPONENT_SLUG
+                ),
+                app_state=SecurityReviewState.APPROVED,
+                component_state=SecurityReviewState.APPROVED,
+            )
+            publisher = publisher_for_session(session, admin)
+            prior = 0
+            if case == "duplicate":
+                first = await publisher.publish(validated)
+                assert first.status == "accepted", first.status
+                prior = 1
+            return TerminalCase(
+                publisher, validated, validated.manifest_digest, prior_attempts=prior
+            )
+        if case == "identity_conflict":
+            # The collision the canonical identity check exists for: the same
+            # four-part identity claimed by a second conversion. Keyed on a
+            # new manifest digest, so the first publication's own receipt is
+            # filed under a different digest and this case starts at zero.
+            published = await import_of("base", write_base_fixture)
+            publisher = publisher_for_session(session, admin)
+            first = await publisher.publish(published)
+            assert first.status == "accepted", first.status
+            validated = await import_of(
+                "redescribed",
+                lambda path: write_redescribed_fixture(
+                    path, "Reconverted from the same upstream revision by a later run."
+                ),
+            )
+            return TerminalCase(publisher, validated, validated.manifest_digest)
+        if case == "task_conflict":
+            validated = await import_of("base", write_base_fixture)
+            await seed_conflicting_task(session, admin, validated, "bundle_digest")
+            return TerminalCase(
+                publisher_for_session(session, admin),
+                validated,
+                validated.manifest_digest,
+            )
+        if case == "authoring_conflict":
+            # The same refusal code as `task_conflict` by a different route,
+            # and the only route that raises *inside* the publication
+            # transaction: the draft is another writer's reservation, which
+            # only `index_prepared_bundle` can see. Kept as its own case
+            # because the receipt for it has to be written after that
+            # transaction has already rolled back, which is the one placement
+            # a refusal recorded in the caller's transaction would lose.
+            validated = await import_of("base", write_base_fixture)
+            await seed_open_new_task_draft(session, users["contributor"], validated)
+            return TerminalCase(
+                publisher_for_session(session, admin),
+                validated,
+                validated.manifest_digest,
+            )
+        if case in {"unsupported_app", "reviewed_conflict"}:
+            validated = await import_of("app", write_acceptance_fixture)
+            await seed_component_case(
+                session,
+                admin,
+                validated,
+                "app_unapproved" if case == "unsupported_app" else "ambiguous",
+            )
+            return TerminalCase(
+                publisher_for_session(session, admin),
+                validated,
+                validated.manifest_digest,
+            )
+        if case in {"publication_conflict", "storage_failure"}:
+            validated = await import_of("base", write_base_fixture)
+            storage: ObjectStorage = (
+                WrongReceiptStorage("manifest")
+                if case == "publication_conflict"
+                else FailingStorage(fail_on_call=2)
+            )
+            return TerminalCase(
+                publisher_for_session(session, admin, storage=storage),
+                validated,
+                validated.manifest_digest,
+            )
+        if case == "post_upload_db_failure":
+            # One record off the dense ordinal sequence, which the deferred
+            # membership trigger rejects inside the publication transaction --
+            # a real database failure after a complete, verified upload, with
+            # nothing monkeypatched to produce it.
+            validated = await import_of("two-task", write_two_task_fixture)
+            second = validated.tasks[1]
+            sparse = replace(
+                validated,
+                tasks=(
+                    validated.tasks[0],
+                    replace(
+                        second, record=second.record.model_copy(update={"ordinal": 5})
+                    ),
+                ),
+            )
+            return TerminalCase(
+                publisher_for_session(session, admin), sparse, sparse.manifest_digest
+            )
+        if case in {"commit_failure", "refusal_receipt_failure", "accepted_no_third"}:
+            validated = await import_of("base", write_base_fixture)
+            if case == "accepted_no_third":
+                # Booby-trapped one scope *past* the accepted path's budget:
+                # a preflight and a publication transaction are the only two
+                # an acceptance is allowed, so this publisher succeeds exactly
+                # when the receipt rode along in the second one and fails the
+                # moment anything opens a third.
+                return TerminalCase(
+                    PostgresDatasetPublisher(
+                        principal=admin_principal(admin),
+                        storage=valid_storage(),
+                        session_scope=failing_session_scope(session, fail_on_scope=3),
+                    ),
+                    validated,
+                    validated.manifest_digest,
+                )
+            if case == "refusal_receipt_failure":
+                # Refused in the preflight, so the preflight's own scope ends
+                # by raising and the second scope the publisher opens is the
+                # short one the receipt is written in -- the same ordinal the
+                # publication transaction occupies on the accepted path.
+                await seed_conflicting_task(session, admin, validated, "bundle_digest")
+            publisher = PostgresDatasetPublisher(
+                principal=admin_principal(admin),
+                storage=valid_storage(),
+                session_scope=failing_session_scope(session, fail_on_scope=2),
+            )
+            return TerminalCase(publisher, validated, validated.manifest_digest)
+        raise AssertionError(case)
+
+    return build

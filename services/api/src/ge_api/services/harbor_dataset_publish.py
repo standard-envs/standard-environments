@@ -79,6 +79,7 @@ import asyncio
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
@@ -95,6 +96,7 @@ from ge_api.db.tables import (
     DatasetPrivateApp,
     DatasetPrivateAppCredential,
     DatasetPrivateAppTool,
+    ImportAttempt,
     RegistryComponent,
 )
 from ge_api.db.tables import Task as TaskRow
@@ -108,6 +110,7 @@ from ge_api.services.bundles import (
 )
 from ge_api.services.harbor_dataset_import import (
     AppRecord,
+    DatasetIdentity,
     ImportDiagnostic,
     ImportReport,
     ValidatedDatasetImport,
@@ -151,6 +154,30 @@ class PublicationPrecheck:
     components: tuple[ResolvedComponent, ...]
     private_apps: tuple[PrivateAppPlan, ...] = ()
     dataset_id: UUID | None = None
+    #: Private apps the publication this manifest already resolves to holds.
+    #: Only a duplicate sets it, because only a duplicate has a publication to
+    #: read it from.
+    published_private_app_total: int = 0
+
+    @property
+    def private_app_total(self) -> int:
+        """How many of this manifest's apps are private, however that was learned.
+
+        A fresh classification counts the plans it made. A duplicate has made
+        none -- the short-circuit answers before any app is looked at -- so
+        `len(private_apps)` would report a published dataset carrying private
+        apps as carrying none. That number reaches an `ImportReport` and a
+        durable receipt, and "no private apps" is an answer somebody acts on,
+        so the duplicate branch counts the rows the publication actually has
+        instead. Re-derived from `dataset_private_apps` rather than copied out
+        of the earlier attempt row: the log answers from the aggregate, never
+        from itself.
+        """
+        return (
+            self.published_private_app_total
+            if self.duplicate
+            else len(self.private_apps)
+        )
 
 
 def private_app_completeness_gap(
@@ -353,8 +380,21 @@ async def _classify_locked(
     )
     if publication is not None:
         if publication.manifest_digest == validated.manifest_digest:
+            # Counted here rather than left at zero because the answer travels:
+            # it reaches the caller's report and the durable receipt, and both
+            # are read by somebody who cannot re-run the import to check. The
+            # count is a property of the publication this manifest resolves
+            # to, taken under the locks that make the resolution stable.
+            published_private = await session.scalar(
+                sa.select(sa.func.count())
+                .select_from(DatasetPrivateApp)
+                .where(DatasetPrivateApp.dataset_id == publication.dataset_id)
+            )
             return PublicationPrecheck(
-                duplicate=True, components=(), dataset_id=publication.dataset_id
+                duplicate=True,
+                components=(),
+                dataset_id=publication.dataset_id,
+                published_private_app_total=published_private or 0,
             )
         raise PublicationRefused("identity_conflict")
 
@@ -550,6 +590,133 @@ async def _write_private_apps(
             )
         )
     await session.flush()
+
+
+@dataclass(frozen=True, slots=True)
+class ImportAttemptRecord:
+    """One durable attempt, read back from Postgres.
+
+    A projection rather than the ORM row so a reader of the import log holds
+    the same four-part `dataset_identity` an `ImportReport` carries, instead
+    of the four nullable columns it is stored as. The row is the thing that
+    outlives the process; this is the shape everything reading it agrees on.
+    """
+
+    attempt_id: UUID
+    manifest_digest: str
+    status: str
+    format_version: str | None
+    dataset_identity: DatasetIdentity | None
+    dataset_id: UUID | None
+    task_total: int
+    app_total: int
+    private_app_total: int
+    diagnostics: tuple[dict[str, str], ...]
+    created_by: str
+    created_at: datetime
+
+
+def _record_attempt(
+    session: AsyncSession,
+    report: ImportReport,
+    dataset_id: UUID | None,
+    created_by: str,
+) -> None:
+    """Add the receipt for one terminal report to the caller's transaction.
+
+    Takes a session rather than opening one, so an accepted publication and
+    the row saying it was accepted share a commit: there is no window in which
+    the dataset exists and its receipt does not, and a rollback takes both.
+    The refusal paths call this inside their own short transaction for the
+    same reason -- the row is the terminal state, not a note about it.
+
+    `diagnostics` is projected field by field into a closed four-key object
+    rather than dumped from the dataclass. That is what keeps the column to
+    codes and field names: a future diagnostic carrying a path, a provider
+    URL, or a credential value would have to be added here to reach the row,
+    which is a diff a reviewer sees.
+    """
+    identity = report.dataset_identity
+    session.add(
+        ImportAttempt(
+            manifest_digest=report.manifest_digest,
+            status=report.status,
+            format_version=report.format_version,
+            dataset_name=None if identity is None else identity[0],
+            dataset_version=None if identity is None else identity[1],
+            source_revision_kind=None if identity is None else identity[2],
+            source_revision_value=None if identity is None else identity[3],
+            dataset_id=dataset_id,
+            task_total=report.task_total,
+            app_total=report.app_total,
+            private_app_total=report.private_app_total,
+            diagnostics=[
+                {
+                    "code": item.code,
+                    "record_kind": item.record_kind,
+                    "record_identity": item.record_identity,
+                    "detail": item.detail,
+                }
+                for item in report.diagnostics
+            ],
+            created_by=created_by,
+            # `clock_timestamp()` rather than the column's `now()` default.
+            # `now()` is transaction *start* time, so two attempts recorded in
+            # one transaction share it exactly and "oldest first" collapses
+            # onto the random `attempt_id` tiebreak -- the log stops having an
+            # order at the one moment it is asked for the prior result. The
+            # ordering is a contract this module publishes; it should not
+            # depend on how a caller happened to arrange its transactions.
+            created_at=sa.func.clock_timestamp(),
+        )
+    )
+
+
+async def read_import_attempts(
+    session: AsyncSession, manifest_digest: str
+) -> tuple[ImportAttemptRecord, ...]:
+    """Every terminal outcome recorded for one manifest, oldest first.
+
+    Chronology comes from `created_at`, which `_record_attempt` sets from
+    `clock_timestamp()` so that it means when the attempt ended rather than
+    when its transaction began. `attempt_id` is only a tiebreak, and a random
+    one: it makes the order *total* -- two rows sharing a microsecond come
+    back in the same sequence on every read -- but it says nothing about which
+    of them happened first. Without it "the prior result" would be whichever
+    row the planner happened to emit, which is a different answer on a
+    different plan.
+    """
+    rows = await session.scalars(
+        sa.select(ImportAttempt)
+        .where(ImportAttempt.manifest_digest == manifest_digest)
+        .order_by(ImportAttempt.created_at, ImportAttempt.attempt_id)
+    )
+    return tuple(
+        ImportAttemptRecord(
+            attempt_id=row.attempt_id,
+            manifest_digest=row.manifest_digest,
+            status=row.status,
+            format_version=row.format_version,
+            dataset_identity=(
+                None
+                if row.dataset_name is None
+                else (
+                    row.dataset_name,
+                    row.dataset_version or "",
+                    row.source_revision_kind or "",
+                    row.source_revision_value or "",
+                )
+            ),
+            dataset_id=row.dataset_id,
+            task_total=row.task_total,
+            app_total=row.app_total,
+            private_app_total=row.private_app_total,
+            diagnostics=tuple(row.diagnostics),
+            created_by=row.created_by,
+            created_at=row.created_at,
+        )
+        for row in rows
+    )
 
 
 class PostgresDatasetPublisher:
@@ -852,6 +1019,21 @@ class PostgresDatasetPublisher:
             private_app_total=private_app_total,
         )
 
+    async def _record_terminal(
+        self, report: ImportReport, dataset_id: UUID | None
+    ) -> ImportReport:
+        """Record a terminal state that happened outside a publication.
+
+        Its own short transaction, and the report is returned only after that
+        transaction commits. Fail-closed on purpose: a refusal whose receipt
+        could not be written is not a refusal an operator can read back later,
+        and a caller told "refused" with nothing durable behind it has been
+        given the one answer 116-C5 exists to prevent.
+        """
+        async with self._session_scope() as session:
+            _record_attempt(session, report, dataset_id, self._principal.user_id)
+        return report
+
     async def publish(self, validated: ValidatedDatasetImport) -> ImportReport:
         """Preflight, upload, then one transaction that writes everything.
 
@@ -875,37 +1057,65 @@ class PostgresDatasetPublisher:
         transaction's locks, and comes back as the reviewed binding or as the
         conflict its state deserves. The plan the preflight handed back is
         never the plan that gets written.
+
+        **Every terminal report is durable before it is returned.** An
+        accepted publication records its receipt inside the same transaction
+        that wrote it, so the two commit or roll back together. Everything
+        else -- the duplicate short-circuit and every refusal -- records in a
+        short transaction of its own, because there is no publication for it
+        to ride on and the row is the terminal state rather than a note about
+        one. Nothing is recorded for a failure that propagates: an import that
+        raised is a retry, not an outcome, and a row describing it would sit
+        in an append-only log looking exactly like a terminal state nobody can
+        act on.
         """
         try:
             initial = await self.precheck(validated)
             if initial.duplicate:
-                return self._report(
-                    validated, "duplicate", private_app_total=len(initial.private_apps)
+                return await self._record_terminal(
+                    self._report(
+                        validated,
+                        "duplicate",
+                        private_app_total=initial.private_app_total,
+                    ),
+                    initial.dataset_id,
                 )
             uploaded = await self.upload(validated, initial)
             await self._require_declared_objects_present(validated)
-            final: PublicationPrecheck
             async with self._session_scope() as session:
                 await session.execute(sa.text("SET LOCAL lock_timeout = '30s'"))
                 await _lock_publication_identities(session, validated)
                 final = await _classify_locked(session, validated)
-                if not final.duplicate:
-                    await self._publish_locked(session, validated, uploaded, final)
-            return self._report(
-                validated,
-                "duplicate" if final.duplicate else "accepted",
-                private_app_total=len(final.private_apps),
-            )
+                if final.duplicate:
+                    dataset_id = final.dataset_id
+                else:
+                    dataset_id = await self._publish_locked(
+                        session, validated, uploaded, final
+                    )
+                report = self._report(
+                    validated,
+                    "duplicate" if final.duplicate else "accepted",
+                    private_app_total=final.private_app_total,
+                )
+                _record_attempt(session, report, dataset_id, self._principal.user_id)
+            return report
         except asyncio.CancelledError:
             raise
         except PublicationRefused as exc:
-            return self._report(
-                validated,
-                exc.status,
-                ImportDiagnostic(
-                    code=exc.code,
-                    record_kind=exc.kind,
-                    record_identity=exc.kind,
-                    detail=exc.detail or f"dataset publication refused: {exc.code}",
+            # The only place a refusal returns, so every one of them --
+            # precheck, upload receipt, the late `TaskIdentityInAuthoring` --
+            # reaches exactly one durable write. A second write inside
+            # `_publish_locked` would be a second row for one report.
+            return await self._record_terminal(
+                self._report(
+                    validated,
+                    exc.status,
+                    ImportDiagnostic(
+                        code=exc.code,
+                        record_kind=exc.kind,
+                        record_identity=exc.kind,
+                        detail=exc.detail or f"dataset publication refused: {exc.code}",
+                    ),
                 ),
+                None,
             )
