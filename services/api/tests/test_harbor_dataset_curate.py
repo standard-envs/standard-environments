@@ -10,6 +10,7 @@ import errno
 import json
 import os
 import re
+import shutil
 import time
 from pathlib import Path, PurePosixPath
 
@@ -1133,3 +1134,270 @@ def test_no_apex_credential_entry_carries_anything_but_a_name() -> None:
         credential.env_var for credential in credentials if credential.third_party_api
     } == {"EDGAR_USER_AGENT", "FMP_API_KEY"}
     assert not any(credential.required for credential in credentials)
+
+
+def test_two_runs_over_the_same_tree_emit_byte_identical_manifests(
+    tmp_path: Path,
+) -> None:
+    """116-E2's precondition.
+
+    Two independently created databases can only be compared byte-for-byte
+    if the manifest they were built from is itself byte-stable. Sorted lists,
+    ordinal task order, and a provenance record with no wall clock in it are
+    the three reasons this holds; this test is what notices when one of them
+    stops holding.
+    """
+    source = tmp_path / "source"
+    write_strict_harbor_tree(
+        source, tasks=("zulu", "alpha", "mike"), shared_payload=b"w\n"
+    )
+
+    first = curate_dataset(source, curation_file_for(()), tmp_path / "first")
+    second = curate_dataset(source, curation_file_for(()), tmp_path / "second")
+
+    first_raw = (tmp_path / "first/harbor-dataset-manifest.v1.json").read_bytes()
+    second_raw = (tmp_path / "second/harbor-dataset-manifest.v1.json").read_bytes()
+
+    assert first_raw == second_raw
+    assert first.manifest_digest == second.manifest_digest
+
+
+def test_two_runs_emit_the_same_object_inventory(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("a", "b"), shared_payload=b"w\n")
+
+    curate_dataset(source, curation_file_for(()), tmp_path / "first")
+    curate_dataset(source, curation_file_for(()), tmp_path / "second")
+
+    def inventory(root: Path) -> set[str]:
+        objects = root / "objects"
+        return {
+            item.relative_to(objects).as_posix()
+            for item in objects.rglob("*")
+            if item.is_file()
+        }
+
+    assert inventory(tmp_path / "first") == inventory(tmp_path / "second")
+
+
+def test_an_unconvertible_member_becomes_a_conversion_failure_not_a_member(
+    tmp_path: Path,
+) -> None:
+    """Two honest outcomes, kept apart.
+
+    A member whose *app metadata* is incomplete stays a member and the
+    importer refuses it with a code. A member whose *conversion* never
+    finished is not a member at all. Collapsing these lets a conversion bug
+    hide behind an app refusal.
+    """
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("good", "broken"), shared_payload=b"w\n")
+    (source / "tasks/broken/instruction.md").unlink()
+
+    envelope = curate_dataset(source, curation_file_for(()), tmp_path / "envelope")
+
+    names = [task.harbor_name.rsplit("/", 1)[-1] for task in envelope.manifest.tasks]
+    failures = {
+        failure.source_task_id: failure.category
+        for failure in envelope.manifest.conversion_failures
+    }
+
+    assert names == ["good"]
+    assert failures == {"broken": "missing_instruction_or_criteria"}
+
+
+def test_conversion_failures_are_sorted_by_source_task_id(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("zed", "abe", "mid"), shared_payload=b"w\n")
+    for name in ("zed", "abe", "mid"):
+        (source / f"tasks/{name}/instruction.md").unlink()
+
+    envelope = curate_dataset(source, curation_file_for(()), tmp_path / "envelope")
+    ids = [failure.source_task_id for failure in envelope.manifest.conversion_failures]
+
+    assert ids == sorted(ids)
+
+
+def test_declared_dataset_toml_digest_mismatch_is_a_conversion_failure(
+    tmp_path: Path,
+) -> None:
+    """Declared and computed are compared; neither is rewritten.
+
+    The mismatch this pins is the one no tree can ever satisfy: inserting two
+    characters after `sha256:` leaves a 66-character declaration, which is not
+    a digest at all. A *well-formed* declaration that simply disagrees with the
+    tree is the other case and stays what Task 2 made it -- recorded as
+    `declared_digest_stale` evidence with the computed digest winning, pinned
+    by `test_a_stale_declared_digest_is_recorded_as_evidence_not_refused`.
+    Collapsing the two would refuse all 480 members of the real corpus, whose
+    declarations are well-formed and uniformly stale, and publish an empty
+    dataset.
+    """
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"w\n")
+    toml = source / "tasks/dataset.toml"
+    toml.write_text(toml.read_text().replace("sha256:", "sha256:00", 1))
+
+    envelope = curate_dataset(source, curation_file_for(()), tmp_path / "envelope")
+
+    assert envelope.manifest.tasks == []
+    assert [f.category for f in envelope.manifest.conversion_failures] == [
+        "identity_collision_or_unstable_digest"
+    ]
+
+
+async def test_an_envelope_carrying_a_conversion_failure_still_passes_preflight(
+    tmp_path: Path,
+) -> None:
+    """A failure record is part of the format, not an escape from it.
+
+    `_validate_manifest` requires every `conversion_failures` entry to point at
+    an object of kind `diagnostic` and to name a member that is not also a
+    task. Asserting the categories alone would not notice either rule breaking,
+    because the curator writes both halves.
+    """
+    source = tmp_path / "source"
+    out = tmp_path / "envelope"
+    write_strict_harbor_tree(source, tasks=("good", "broken"), shared_payload=b"w\n")
+    (source / "tasks/broken/instruction.md").unlink()
+
+    envelope = curate_dataset(source, curation_file_for(()), out)
+
+    importer = HarborDatasetImporter(
+        principal=Principal(
+            user_id="curator-test", role=Role.ADMIN, display_name="Curator Test"
+        ),
+        reader=LocalManifestReader(),
+        publisher=RejectingDatasetPublisher(),
+        limits=ImportLimits(),
+        snapshot_parent=tmp_path / "snapshots",
+    )
+    (tmp_path / "snapshots").mkdir()
+    report = await importer.import_harbor_dataset(
+        ManifestLocation(root=out), envelope.manifest_digest, dry_run=True
+    )
+
+    assert report.status == "dry_run_valid"
+    assert report.task_total == 1
+    diagnostic = envelope.manifest.conversion_failures[0].diagnostic_digest
+    assert (
+        next(
+            item for item in envelope.manifest.objects if item.digest == diagnostic
+        ).kind
+        == "diagnostic"
+    )
+
+
+def test_a_failed_member_leaves_no_object_behind_it(tmp_path: Path) -> None:
+    """The importer reads every listed object and publishes the loose ones.
+
+    A blob only a failed member ever referenced is bytes nothing points at:
+    listed, it is validated, counted against the job's byte limits, and
+    uploaded. Both directions are asserted, because a store that forgot an
+    object it still has on disk and one that lists an object it deleted are
+    different bugs with the same shape.
+    """
+    source = tmp_path / "source"
+    out = tmp_path / "envelope"
+    write_strict_harbor_tree(source, tasks=("good", "broken"), shared_payload=b"w\n")
+    (source / "tasks/broken/environment/world.bin").write_bytes(b"only broken has me\n")
+    (source / "tasks/broken/instruction.md").unlink()
+
+    envelope = curate_dataset(source, curation_file_for(()), out)
+
+    on_disk = {item.name for item in (out / "objects").rglob("*") if item.is_file()}
+    declared = {
+        item.digest.removeprefix("sha256:") for item in envelope.manifest.objects
+    }
+    assert on_disk == declared
+    assert not (out / "tasks/broken").exists()
+    assert digest_bytes(b"only broken has me\n") not in {
+        item.digest for item in envelope.manifest.objects
+    }
+
+
+def test_a_failed_member_does_not_break_the_next_member_s_hardlinks(
+    tmp_path: Path,
+) -> None:
+    """The link source for a non-0644 mode lives inside a task tree.
+
+    An executable shares its content digest with every other copy of those
+    bytes, but not its inode -- one inode carries one mode -- so the first file
+    at 0755 becomes the link source for the rest. Discarding the failed member
+    that happened to be first deletes that source, and the next member linking
+    from it gets ENOENT reported as `link_failed`: a curator bug wearing a
+    filesystem error's clothing, visible only when a failure precedes a
+    success.
+    """
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("abroken", "bgood"), shared_payload=b"w\n")
+    (source / "tasks/abroken/instruction.md").unlink()
+
+    envelope = curate_dataset(source, curation_file_for(()), tmp_path / "envelope")
+
+    script = tmp_path / "envelope/tasks/bgood/tests/test.sh"
+    assert [task.source_task_id for task in envelope.manifest.tasks] == ["bgood"]
+    assert script.read_bytes() == TEST_SCRIPT
+    assert script.stat().st_mode & 0o111
+
+
+def test_a_member_with_no_image_and_nothing_to_run_is_its_own_category(
+    tmp_path: Path,
+) -> None:
+    """Both halves have to be absent before this fires.
+
+    A non-Docker task is an ordinary Harbor task and a Docker task graded some
+    other way has no `tests/`; only a member that names neither an image nor
+    anything to run against it has nothing an execution engine could do. A
+    check on either half alone would omit real members.
+    """
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("bare",), shared_payload=b"w\n")
+    task_toml = source / "tasks/bare/task.toml"
+    task_toml.write_text(
+        "\n".join(
+            line
+            for line in task_toml.read_text().splitlines()
+            if not line.startswith("docker_image")
+        )
+        + "\n"
+    )
+    shutil.rmtree(source / "tasks/bare/tests")
+
+    envelope = curate_dataset(source, curation_file_for(()), tmp_path / "envelope")
+
+    assert envelope.manifest.tasks == []
+    assert [f.category for f in envelope.manifest.conversion_failures] == [
+        "missing_image_or_verifier"
+    ]
+
+
+def test_a_docker_member_with_no_tests_directory_is_still_a_member(
+    tmp_path: Path,
+) -> None:
+    """The other half of the pair above, so the check cannot quietly widen."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("imaged",), shared_payload=b"w\n")
+    shutil.rmtree(source / "tasks/imaged/tests")
+
+    envelope = curate_dataset(source, curation_file_for(()), tmp_path / "envelope")
+
+    assert [task.source_task_id for task in envelope.manifest.tasks] == ["imaged"]
+    assert envelope.manifest.conversion_failures == []
+
+
+def test_limit_takes_the_first_n_members_in_descriptor_order(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    write_strict_harbor_tree(
+        source, tasks=("zulu", "alpha", "mike"), shared_payload=b"w\n"
+    )
+
+    envelope = curate_dataset(
+        source, curation_file_for(()), tmp_path / "envelope", limit=2
+    )
+
+    assert [task.source_task_id for task in envelope.manifest.tasks] == [
+        "zulu",
+        "alpha",
+    ]
+    assert [task.ordinal for task in envelope.manifest.tasks] == [0, 1]

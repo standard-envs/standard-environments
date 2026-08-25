@@ -71,6 +71,11 @@ from ge_api.services.gate import (
     GateRunRefused,
     enqueue_gate_run_idempotent,
 )
+from ge_api.services.harbor_dataset_curate import (
+    CurationRefused,
+    curate_dataset,
+    read_curation_file,
+)
 from ge_api.services.harbor_dataset_import import (
     DatasetPublisher,
     HarborDatasetImporter,
@@ -277,6 +282,50 @@ def build_parser() -> argparse.ArgumentParser:
         "job",
         parents=[common],
         help="Ingest a Harbor job output directory (result.json + trial dirs).",
+    )
+
+    # Deliberately not `parents=[common]`. Curation writes an envelope to disk
+    # and touches neither Postgres nor object storage, so `--dry-run`,
+    # `--commit-every` and `--as-user` would all be options that do nothing.
+    curate = sub.add_parser(
+        "dataset-curate",
+        help="Turn a strict Harbor dataset tree into a V1 canonical envelope.",
+    )
+    curate.add_argument("path", type=Path, help="Root of the strict Harbor tree.")
+    curate.add_argument(
+        "--curation",
+        type=Path,
+        required=True,
+        help=(
+            "The curation file: Harbor's version, the dataset's provenance, and "
+            "one [apps.<server>] table per MCP server the corpus declares. "
+            "Required because none of it is on disk, and refusing is the only "
+            "honest alternative to inventing it."
+        ),
+    )
+    curate.add_argument(
+        "--out", type=Path, required=True, help="Directory to write the envelope into."
+    )
+    curate.add_argument(
+        "--expect-manifest-digest",
+        default=None,
+        help=(
+            "Fail with exit 5 unless the manifest comes out at this digest. The "
+            "envelope is still written: the useful question after a mismatch is "
+            "what changed, and that needs both documents."
+        ),
+    )
+    curate.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="Curate only the first N members, in dataset.toml order.",
+    )
+    curate.add_argument(
+        "--metrics-json",
+        type=Path,
+        default=None,
+        help="Write the run's numbers here as JSON, for a script to read back.",
     )
 
     # Deliberately not `parents=[common]`: that parser requires a `path`
@@ -931,6 +980,73 @@ async def _run_dataset(args: argparse.Namespace) -> int:
             return 2
     _print_dataset_report(report)
     return 1 if report.failed else 0
+
+
+#: Exit codes for `dataset-curate`, which an operator's script reads to decide
+#: what to do next. 3 is "your turn" -- a curation file with a gap in it, the
+#: one outcome a human closes rather than a retry -- and it is separate from 4
+#: precisely so a script does not tell somebody to go and edit a field in a
+#: file that does not parse. 5 is the frozen-sample check.
+_CURATE_OK = 0
+_CURATE_CURATION_GAP = 3
+_CURATE_REFUSED = 4
+_CURATE_DIGEST_MISMATCH = 5
+
+
+def _run_dataset_curate(args: argparse.Namespace) -> int:
+    """Curate a strict Harbor tree into an envelope and print what it cost.
+
+    Every number goes out as its own `key=value` line. The publication
+    acceptance compares a manifest digest and a dedup ratio against a previous
+    run, and a `grep`-able line is the difference between a check somebody
+    automates and a paragraph somebody re-reads.
+
+    Synchronous on purpose: this reads a filesystem and writes a filesystem.
+    Wrapping it in `_offload` would buy nothing and hide the fact that a run
+    over the real corpus holds one core busy for hours.
+    """
+    try:
+        curation = read_curation_file(args.curation)
+        envelope = curate_dataset(args.path, curation, args.out, limit=args.limit)
+    except CurationRefused as exc:
+        print(f"refused: {exc.code}: {exc.detail}", file=sys.stderr)
+        # `app_*` is the family of refusals a human closes by editing the
+        # curation file. Everything else is an input or an environment problem.
+        return _CURATE_CURATION_GAP if exc.code.startswith("app_") else _CURATE_REFUSED
+
+    metrics = envelope.metrics
+    values: dict[str, object] = {
+        "manifest_digest": envelope.manifest_digest,
+        "envelope_root": str(envelope.root),
+        "task_total": len(envelope.manifest.tasks),
+        "failure_total": len(envelope.manifest.conversion_failures),
+        "file_count": metrics.file_count,
+        "object_count": metrics.object_count,
+        "logical_bytes": metrics.logical_bytes,
+        "unique_bytes": metrics.unique_bytes,
+        "dedup_ratio": round(metrics.dedup_ratio, 4),
+        "largest_file_bytes": metrics.largest_file_bytes,
+        "walk_seconds": round(metrics.walk_seconds, 3),
+    }
+    for key, value in values.items():
+        print(f"{key}={value}")
+    for failure in envelope.manifest.conversion_failures:
+        print(f"failure {failure.source_task_id} {failure.category}", file=sys.stderr)
+    if args.metrics_json is not None:
+        args.metrics_json.write_text(json.dumps(values, indent=2) + "\n")
+
+    if (
+        args.expect_manifest_digest is not None
+        and args.expect_manifest_digest != envelope.manifest_digest
+    ):
+        # The envelope stays on disk. A digest that moved is a question about
+        # what changed, and answering it needs the document that changed.
+        print(
+            f"expected {args.expect_manifest_digest}, got {envelope.manifest_digest}",
+            file=sys.stderr,
+        )
+        return _CURATE_DIGEST_MISMATCH
+    return _CURATE_OK
 
 
 async def _run_dataset_attempts(args: argparse.Namespace) -> int:
@@ -1764,6 +1880,8 @@ async def _main(argv: list[str] | None = None) -> int:
         datefmt="%H:%M:%S",
     )
     try:
+        if args.command == "dataset-curate":
+            return _run_dataset_curate(args)
         if args.command == "dataset-attempts":
             return await _run_dataset_attempts(args)
         if args.command == "dataset":

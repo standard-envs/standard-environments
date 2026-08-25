@@ -55,9 +55,11 @@ from ge_api.services.bundles import BundleError, harbor_content_digest, parse_bu
 # arriving as a refusal in a different milestone.
 from ge_api.services.harbor_dataset_import import (
     MANIFEST_NAME,
+    ConversionFailure,
     ConversionRecord,
     ConverterRecord,
     DatasetRecord,
+    FailureCategory,
     HarborDatasetManifestV1,
     HarborRecord,
     ImportLimits,
@@ -139,6 +141,25 @@ class CurationRefused(Exception):
         self.code = code
         self.detail = detail
         super().__init__(f"{code}: {detail}")
+
+
+class _Unconvertible(Exception):
+    """One member could not be converted. The other 479 still can.
+
+    The distinction `CurationRefused` cannot make. A refusal is about the run:
+    a curation file with a gap, a resource limit, a source tree moving under
+    the walk -- nothing downstream of it is trustworthy, so nothing downstream
+    of it happens. This is about one member: the corpus is what it is, the
+    member is not convertible, and an envelope that silently dropped it would
+    be indistinguishable from one whose converter has a bug. It becomes a
+    `ConversionFailure` in the manifest with a category from V1's closed list
+    and a diagnostic object stating what was actually wrong.
+    """
+
+    def __init__(self, category: FailureCategory, detail: str) -> None:
+        self.category: FailureCategory = category
+        self.detail = detail
+        super().__init__(f"{category}: {detail}")
 
 
 class _CuratedModel(BaseModel):
@@ -247,6 +268,15 @@ class CurationGap:
 #: a branch, or a short hash against a remote -- so the shape is all that can be
 #: checked, and checking it here beats discovering it at publication time.
 _COMMIT = re.compile(r"^[0-9a-f]{40}$")
+
+#: A content digest, spelled the way V1's `Digest` spells it. `tasks/dataset.toml`
+#: declares one per member, and the *shape* is the only part of that declaration
+#: the curator enforces: a well-formed declaration that disagrees with the tree
+#: is recorded as `declared_digest_stale` evidence (every member of the real
+#: `apex-agents` mount is exactly that, because the worlds are unpacked into
+#: `environment/` after `harbor add` wrote the digests), while a declaration that
+#: is not a digest at all cannot describe any tree and is a conversion failure.
+_DECLARED_DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
 
 #: `environment/runtime/apex-mcp`, the bash shim Harbor's four-field MCP
 #: declaration forces the corpus to carry: `[[environment.mcp_servers]]` has no
@@ -568,6 +598,48 @@ class _ObjectStore:
         self._place(digest, size, staging)
         self._materialise(digest, mode, target, display)
         return LayerEntry(path=relative, digest=digest, size=size, mode=mode)
+
+    def discard(self, tree: Path) -> None:
+        """Drop an emitted task tree and every link source inside it.
+
+        Called when a member turns out to be unconvertible after its bytes are
+        already on disk. Removing the tree is the obvious half. The other half
+        is `_links`: a `(digest, mode)` entry pointing into the removed tree is
+        a hardlink source that no longer exists, and the next member with the
+        same content at the same mode would fail `os.link` with ENOENT and be
+        reported as `link_failed` -- a curator bug wearing a filesystem error's
+        clothing, and one that only appears when a failed member happens to
+        precede a good one.
+
+        The CAS objects themselves stay: they are content-addressed and may
+        already be shared with a member that converted. `prune` sweeps the ones
+        that end up referenced by nothing.
+        """
+        shutil.rmtree(tree, ignore_errors=True)
+        for key, source in list(self._links.items()):
+            if source.is_relative_to(tree):
+                del self._links[key]
+
+    def prune(self, referenced: set[str]) -> None:
+        """Forget, and unlink, every object the emitted manifest does not name.
+
+        A failed member's blobs are the only things that reach here. Leaving
+        them listed is not cosmetic: `HarborDatasetImporter` reads every record
+        in `manifest.objects`, and snapshots each one that no task or component
+        tree covers as a standalone object -- so an unreferenced blob is bytes
+        that get validated, counted against the job's limits, and published.
+        """
+        for digest in list(self.records):
+            if digest in referenced:
+                continue
+            del self.records[digest]
+            if self.blobs.pop(digest, None) is not None:
+                _object_path(self.root, digest).unlink(missing_ok=True)
+        # `largest_file_bytes` is a claim about the envelope, not about the
+        # walk, so a file that only a failed member had cannot go on holding
+        # the record. Every blob's size is its source file's size, so the
+        # surviving blobs are the answer.
+        self.largest = max(self.blobs.values(), default=0)
 
     def close(self, *, strict: bool) -> None:
         """Remove the staging directory, which is empty unless a file leaked.
@@ -1007,6 +1079,47 @@ def _evidence(
     )
 
 
+def _diagnostic(source_task_id: str, failure: _Unconvertible) -> bytes:
+    """What was wrong with one member, in the bytes the failure record digests.
+
+    `ConversionFailure` carries a category from a thirteen-value list and a
+    digest. The category alone cannot tell an operator which file was missing
+    or what the tree claimed to be called, and the closed list is closed on
+    purpose -- so the sentence goes here, content-addressed and uploaded with
+    the envelope, and the manifest points at it. Canonical JSON with no clock
+    in it, for the same reason the manifest has none: the same corpus curated
+    twice has to produce the same digest.
+    """
+    return (
+        rfc8785.dumps(
+            {
+                "category": failure.category,
+                "converter": CURATOR_NAME,
+                "converter_version": CURATOR_VERSION,
+                "detail": failure.detail,
+                "source_task_id": source_task_id,
+            }
+        )
+        + b"\n"
+    )
+
+
+def _record_failure(
+    store: _ObjectStore, out_root: Path, member: _Member, failure: _Unconvertible
+) -> ConversionFailure:
+    """Turn one unconvertible member into the manifest's record of it."""
+    source_task_id = member.name.rsplit("/", 1)[-1]
+    store.discard(out_root / f"tasks/{source_task_id}")
+    diagnostic = _diagnostic(source_task_id, failure)
+    digest = write_object(out_root, diagnostic)
+    store.record(digest, len(diagnostic), "diagnostic", "application/json")
+    return ConversionFailure(
+        source_task_id=source_task_id,
+        category=failure.category,
+        diagnostic_digest=digest,
+    )
+
+
 def _curate_task(
     reader: LocalManifestReader,
     root_fd: int,
@@ -1021,6 +1134,17 @@ def _curate_task(
     bundle_path = f"tasks/{source_task_id}"
     with _refusals(bundle_path):
         _relative_parts(bundle_path, limits)
+    if member.declared_digest is not None and not _DECLARED_DIGEST.match(
+        member.declared_digest
+    ):
+        # Cheapest check there is, and the only member failure that can be
+        # decided before a byte of the tree is read. A declaration that is not
+        # a digest cannot agree with any tree, now or after a re-pack.
+        raise _Unconvertible(
+            "identity_collision_or_unstable_digest",
+            f"dataset.toml declares {member.declared_digest!r}, "
+            "which is not a sha256:<64 hex> digest",
+        )
     target = out_root / bundle_path
     if target.exists():
         raise CurationRefused("envelope_occupied", bundle_path)
@@ -1035,17 +1159,18 @@ def _curate_task(
     finally:
         os.close(source_fd)
 
+    # Everything from here to `evidence_digest` is a *check*, and every write it
+    # would otherwise interleave is deferred past them. A member that fails a
+    # check is discarded, and an object written before the failure would be an
+    # object the manifest never names -- garbage the importer would still read,
+    # validate, and publish as a loose blob.
     try:
         layer_bytes = encode_layer_manifest(entries)
     except LayerManifestError as exc:
         # The encoder enforces invariants the walk cannot see from one entry at
         # a time -- a path nested below a file, a duplicate. Reaching M1 with
         # one of those is the same refusal, one upload later.
-        raise CurationRefused(
-            "layer_manifest_invalid", f"{bundle_path}: {exc}"
-        ) from exc
-    layer_digest = write_object(out_root, layer_bytes)
-    store.record(layer_digest, len(layer_bytes), "layered_manifest", CONTENT_TYPE)
+        raise _Unconvertible("unsupported_source_shape", str(exc)) from exc
 
     bundle_digest = harbor_content_digest(target)
     checks = ["layer_manifest_encoded", "no_symlink_or_special_entry"]
@@ -1068,22 +1193,40 @@ def _curate_task(
     try:
         metadata = parse_bundle(target)
     except BundleError as exc:
-        raise CurationRefused(
-            "unsupported_source_shape", f"{bundle_path}: {exc}"
-        ) from exc
+        raise _Unconvertible("unsupported_source_shape", str(exc)) from exc
     if metadata.qualified_name != member.name:
-        raise CurationRefused(
-            "task_identity_mismatch",
-            f"{bundle_path} names {metadata.qualified_name}, "
+        raise _Unconvertible(
+            "identity_collision_or_unstable_digest",
+            f"the tree names {metadata.qualified_name}, "
             f"dataset.toml says {member.name}",
+        )
+    if not metadata.schema_valid:
+        # `parse_bundle` is deliberately tolerant past `[task] name` -- it
+        # reports a missing required file rather than raising -- so the curator
+        # has to read `schema_errors` to notice. `REQUIRED_FILES` is
+        # `task.toml` and `instruction.md`, which is exactly what V1 calls
+        # `missing_instruction_or_criteria`.
+        raise _Unconvertible(
+            "missing_instruction_or_criteria", "; ".join(metadata.schema_errors)
         )
     checks.append("harbor_bundle_parsed")
 
+    topology: TopologyRecord = _topology(target)
+    if topology.environment_type == "non_docker" and not (target / "tests").is_dir():
+        # Both halves, deliberately. A non-Docker task is an ordinary Harbor
+        # task and a Docker task with no `tests/` is graded some other way;
+        # only a member that names neither an image nor anything to run has
+        # nothing an execution engine could do with it.
+        raise _Unconvertible(
+            "missing_image_or_verifier",
+            "no docker image, no environment/Dockerfile, and no tests/ directory",
+        )
+
     evidence = _evidence(source_task_id, bundle_digest, member.declared_digest, checks)
+    layer_digest = write_object(out_root, layer_bytes)
+    store.record(layer_digest, len(layer_bytes), "layered_manifest", CONTENT_TYPE)
     evidence_digest = write_object(out_root, evidence)
     store.record(evidence_digest, len(evidence), "evidence", "application/json")
-
-    topology: TopologyRecord = _topology(target)
     try:
         record = TaskRecord(
             ordinal=ordinal,
@@ -1114,6 +1257,7 @@ def curate_dataset(
     out_root: Path | str,
     *,
     limits: ImportLimits | None = None,
+    limit: int | None = None,
 ) -> CuratedEnvelope:
     """Turn a strict Harbor dataset tree into a V1 canonical envelope.
 
@@ -1126,6 +1270,17 @@ def curate_dataset(
     The emitted manifest is validated against the importer's own schema and
     invariant checks before it is written, so a curation run that produces
     something M1 would refuse fails here, with the source tree still in hand.
+
+    `limit` takes the first N members in the descriptor's own order, which is
+    what makes a frozen sample reproducible: `--limit 5` twice is the same five
+    members with the same manifest digest on any machine. Everything else --
+    the dataset's source revision, the curation file's mapping digest -- still
+    describes the whole corpus, because that is what was declared.
+
+    The whole run is deterministic by construction, and the parts that make it
+    so are each load-bearing: `objects` and `conversion_failures` are sorted,
+    `tasks` keeps the descriptor's ordinal order, and no wall clock reaches the
+    emitted document. `walk_seconds` is a metric, never a manifest field.
     """
     limits = limits or ImportLimits()
     started = time.monotonic()
@@ -1143,6 +1298,10 @@ def curate_dataset(
             with _refusals(DATASET_TOML.as_posix()):
                 raw = reader.read_manifest(root_fd, DATASET_TOML, limits)
             dataset, members = _dataset_record(raw)
+            if limit is not None:
+                if limit < 1:
+                    raise CurationRefused("limit_invalid", f"--limit {limit}")
+                members = members[:limit]
             if len(members) > limits.max_tasks:
                 # The one limit the importer can only reach after the walk. The
                 # member count is known from the descriptor, so refusing here costs
@@ -1155,11 +1314,19 @@ def curate_dataset(
             _check_apps(reader, root_fd, curation, declared, limits)
             _make_directory(root, root / "tasks")
             tasks: list[TaskRecord] = []
+            failures: list[ConversionFailure] = []
             entries: dict[str, tuple[LayerEntry, ...]] = {}
-            for ordinal, member in enumerate(members):
-                record, layer = _curate_task(
-                    reader, root_fd, store, root, ordinal, member, job, limits
-                )
+            for member in members:
+                try:
+                    # `len(tasks)` rather than the loop index: `_validate_manifest`
+                    # requires `task.ordinal == index`, so a failed member has to
+                    # close the gap it leaves rather than reserve an ordinal.
+                    record, layer = _curate_task(
+                        reader, root_fd, store, root, len(tasks), member, job, limits
+                    )
+                except _Unconvertible as exc:
+                    failures.append(_record_failure(store, root, member, exc))
+                    continue
                 tasks.append(record)
                 entries[record.bundle_path] = layer
         finally:
@@ -1169,11 +1336,25 @@ def curate_dataset(
         store.close(strict=False)
         raise
     store.close(strict=True)
+    failures.sort(key=lambda failure: failure.source_task_id)
+    # Exactly the digests the emitted manifest names, computed the way the
+    # importer computes its own coverage set. Anything outside it belongs to a
+    # member that did not convert.
+    referenced = {failure.diagnostic_digest for failure in failures}
+    for record in tasks:
+        referenced.add(record.bundle_manifest_digest)
+        referenced.add(record.validation.evidence_digest)
+        referenced.update(
+            entry.digest
+            for entry in entries[record.bundle_path]
+            if entry.digest is not None
+        )
+    store.prune(referenced)
 
     try:
         manifest = HarborDatasetManifestV1(
             apps=[],
-            conversion_failures=[],
+            conversion_failures=failures,
             converter=ConverterRecord(
                 name=CURATOR_NAME,
                 version=CURATOR_VERSION,

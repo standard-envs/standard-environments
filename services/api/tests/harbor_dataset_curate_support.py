@@ -319,3 +319,35 @@ def inflate_staged_reads(monkeypatch: pytest.MonkeyPatch, *, extra: int) -> None
 
     monkeypatch.setattr(_ObjectStore, "_stage", staged)
     monkeypatch.setattr(os, "read", read)
+
+
+#: The smallest curation file `read_curation_file` accepts. `[harbor]` and
+#: `[provenance]` have no defaults on purpose -- a dataset whose provenance
+#: nobody stated is the case the file exists to refuse -- so a fixture that
+#: writes only `[apps]` is refused before the curator sees the tree. TOML has
+#: no null literal; `""` is how the reader is told "absent" for the three
+#: fields V1 makes nullable.
+MINIMAL_CURATION_TOML = """\
+[harbor]
+version = "0.1.0"
+source_commit = ""
+
+[provenance]
+upstream = "urn:ge:test:ticket116:strict-harbor"
+license_expression = "UNKNOWN"
+license_source = ""
+source_digest = ""
+notices = []
+"""
+
+
+def write_curation_toml(path: Path) -> Path:
+    """Write the minimal on-disk curation file and return its path.
+
+    The CLI takes a path rather than a `CurationFile`, so the tests that go
+    through `main` need the file the operator would actually write. Nothing
+    here curates an app: a dataset that declares a server is meant to be
+    refused by these bytes, which is what the exit-code-3 test asserts.
+    """
+    path.write_text(MINIMAL_CURATION_TOML, encoding="utf-8")
+    return path
