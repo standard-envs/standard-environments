@@ -124,3 +124,28 @@ def test_dataset_curate_writes_its_metrics_where_a_script_can_read_them(
     assert metrics["failure_total"] == 0
     assert metrics["logical_bytes"] > metrics["unique_bytes"]
     assert metrics["dedup_ratio"] > 1.0
+
+
+def test_dataset_curate_exits_four_on_a_limit_of_zero(tmp_path: Path) -> None:
+    """`--limit 0` is a typo, not a request for an empty envelope.
+
+    A curator that honoured it would write a valid, signed, empty manifest and
+    exit 0, and the frozen-sample run that asked for five members would report
+    success having published none of them.
+    """
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"w\n")
+
+    exit_code = main(
+        [
+            "dataset-curate",
+            str(source),
+            "--out",
+            str(tmp_path / "envelope"),
+            "--limit",
+            "0",
+        ]
+    )
+
+    assert exit_code == 4
+    assert not (tmp_path / "envelope/harbor-dataset-manifest.v1.json").exists()

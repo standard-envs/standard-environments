@@ -89,6 +89,7 @@ from ge_api.services.harbor_dataset_import import (
     _validate_manifest,
     _write_all,
 )
+from ge_core.harbor.scaffold import SUPPORTED_HARBOR_VERSION
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
     EXECUTABLE_MODE,
@@ -116,15 +117,6 @@ __all__ = [
 #: in either record would be a claim about work that did not happen.
 CURATOR_NAME = "ge-harbor-dataset-curate"
 CURATOR_VERSION = "1.0.0"
-
-#: `HarborRecord.version` for every envelope this curator writes. It is the
-#: version this repository pins -- `harbor==0.21.0` in
-#: `packages/ge-core/pyproject.toml` -- and not something read off the machine:
-#: `importlib.metadata.version("harbor")` would put the build environment into
-#: the emitted document, and two machines curating one tree must emit one
-#: digest. Harbor's own `tasks/dataset.toml` records no version to read, so the
-#: pin is the only recorded source there is. It moves when the pin moves.
-HARBOR_VERSION = "0.21.0"
 
 #: `ConverterRecord.mapping_digest`. There is no mapping table any more: the
 #: conversion is a walk of the tree Harbor already describes, so the digest is
@@ -1041,7 +1033,13 @@ def curate_dataset(
             ),
             dataset=dataset,
             format_version="ge.harbor-dataset-manifest/v1",
-            harbor=HarborRecord(version=HARBOR_VERSION, source_commit=None),
+            # `ge_core.harbor.scaffold` already owns this number and already
+            # checks it against `pinned_harbor_version()`, so a copy here would
+            # be a third spelling of the pin that nothing checks. Not read off
+            # the machine at runtime: that would put the build environment into
+            # a document whose digest has to match across machines, and
+            # Harbor's own `tasks/dataset.toml` records no version to read.
+            harbor=HarborRecord(version=SUPPORTED_HARBOR_VERSION, source_commit=None),
             objects=sorted(store.records.values(), key=lambda item: item.digest),
             provenance=ProvenanceRecord(
                 upstream=f"urn:ge:harbor-dataset:{dataset.name}",

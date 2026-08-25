@@ -646,16 +646,12 @@ def test_the_logical_byte_budget_for_the_whole_job_carries_across_tasks(
 def test_a_path_longer_than_the_byte_budget_is_refused(tmp_path: Path) -> None:
     """Path length is a limit the reader applies, so the writer applies it too.
 
-    Twenty bytes clears `tasks/dataset.toml` (18) and `tasks/abc/task.toml`
-    (19), which the app pre-pass reads before the walk starts, and clears every
-    task-relative path in the fixture except `environment/world.bin`, which is
-    twenty-one -- so the refusal is the walk's, not either descriptor read's.
-    The three-character task name is what keeps those two apart: at `alpha` the
-    pre-pass path is also twenty-one and refuses first, with the same code
-    against a different file.
+    Twenty bytes clears `tasks/dataset.toml` (18) and every task-relative path
+    in the fixture except `environment/world.bin`, which is twenty-one -- so
+    the refusal is the walk's, not the descriptor read's.
     """
     source = tmp_path / "source"
-    write_strict_harbor_tree(source, tasks=("abc",), shared_payload=b"w\n")
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"w\n")
 
     with pytest.raises(CurationRefused) as caught:
         curate_dataset(
@@ -665,7 +661,7 @@ def test_a_path_longer_than_the_byte_budget_is_refused(tmp_path: Path) -> None:
         )
 
     assert caught.value.code == "resource_limit"
-    assert "tasks/abc/environment/world.bin" in str(caught.value)
+    assert "tasks/alpha/environment/world.bin" in str(caught.value)
 
 
 def test_a_read_that_outlasts_the_file_timeout_is_refused(
