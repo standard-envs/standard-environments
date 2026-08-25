@@ -425,7 +425,11 @@ def write_redescribed_fixture(root: Path, description: str) -> CanonicalFixture:
 
 
 def write_unique_fixture(
-    root: Path, suffix: str, *, description: str | None = None
+    root: Path,
+    suffix: str,
+    *,
+    description: str | None = None,
+    base: Callable[[Path], CanonicalFixture] = write_base_fixture,
 ) -> CanonicalFixture:
     """The base fixture rewritten to a dataset and task identity nobody owns.
 
@@ -439,8 +443,15 @@ def write_unique_fixture(
     `description` changes the manifest bytes -- and so the manifest digest --
     while leaving all four parts of the canonical identity alone, which is
     exactly the shape of an identity conflict.
+
+    `base` is the fixture writer this renames, defaulting to the plain
+    single-task tree. Only the dataset name and the first task's identity are
+    touched below, so passing `write_private_app_fixture` here renames the
+    same dataset the two-app fixture builds without disturbing either app's
+    own component tree -- that is how `write_renamed_private_app_fixture`
+    gets a second, independent home for the private slug.
     """
-    write_base_fixture(root)
+    base(root)
     document = _read_manifest(root)
     task = document["tasks"][0]
     target_dir = root / f"tasks/minimal-no-app-{suffix}"
@@ -485,6 +496,20 @@ def write_unique_fixture(
     )
     document["objects"].sort(key=lambda item: item["digest"])
     return CanonicalFixture(root=root, manifest_digest=_write_manifest(root, document))
+
+
+def write_renamed_private_app_fixture(root: Path, suffix: str) -> CanonicalFixture:
+    """`write_private_app_fixture` over a dataset identity nobody owns.
+
+    116-D5's coexistence claim needs two *independent* publications that each
+    carry the private slug -- not the same publication read twice -- so this
+    is `write_unique_fixture`'s rename machinery run over the two-app fixture
+    instead of the plain one. Both apps stay in the manifest; only the
+    dataset name and the task's own bundle identity move, which is enough for
+    the publisher to see a second, unrelated dataset that happens to declare
+    the same unknown app.
+    """
+    return write_unique_fixture(root, suffix, base=write_private_app_fixture)
 
 
 def admin_principal(user_id: str = "dev-admin") -> Principal:
@@ -754,12 +779,24 @@ def session_scope_for(session: AsyncSession) -> SessionScope:
     was still sitting in the session. `begin_nested` gives exactly those two
     edges inside the outer transaction the suite rolls back, so no commit here
     ever escapes the test.
+
+    `_publish_locked` forces `SET CONSTRAINTS ALL IMMEDIATE` before it returns
+    and production never has to undo that -- a real `session_scope` commits,
+    which ends the transaction outright and resets deferral for the next one.
+    A `RELEASE SAVEPOINT` does not: constraint deferral is transaction-scoped
+    in Postgres, not savepoint-scoped, so it would otherwise leak forward into
+    whatever this same session does next. A test that publishes twice on one
+    session -- proving a second, independent publication reaches the same
+    trigger the first one did -- would see its second call's own deferred
+    checks fire mid-insert instead of at commit. Resetting here is what makes
+    one savepoint actually behave like one transaction.
     """
 
     @asynccontextmanager
     async def scope() -> AsyncIterator[AsyncSession]:
         async with session.begin_nested():
             yield session
+        await session.execute(sa.text("SET CONSTRAINTS ALL DEFERRED"))
 
     return scope
 
@@ -978,6 +1015,29 @@ async def canonical_private_app_import(
 
 
 @pytest.fixture
+def renamed_private_app_fixture(tmp_path: Path) -> CanonicalFixture:
+    """The two-app fixture again, over a dataset identity nobody owns.
+
+    A fixed suffix is fine here, unlike the concurrency suite's uuid4
+    suffixes: this fixture's whole point is a *second* home for the private
+    slug within one test's transaction, which the outer rollback clears
+    before any other test could collide with the name.
+    """
+    return write_renamed_private_app_fixture(
+        tmp_path / "dataset-private-renamed", "renamed"
+    )
+
+
+@pytest.fixture
+async def renamed_private_app_import(
+    renamed_private_app_fixture: CanonicalFixture, tmp_path: Path
+) -> ValidatedDatasetImport:
+    return await validated_import(
+        renamed_private_app_fixture, tmp_path / "keep-private-renamed"
+    )
+
+
+@pytest.fixture
 async def canonical_two_task_import(
     canonical_two_task_fixture: CanonicalFixture, tmp_path: Path
 ) -> ValidatedDatasetImport:
@@ -995,16 +1055,20 @@ async def canonical_publication_count(session: AsyncSession) -> int:
     ) or 0
 
 
-async def private_app_count(session: AsyncSession) -> int:
+async def private_app_count(session: AsyncSession, *, slug: str | None = None) -> int:
     """Every private app row, whoever wrote it.
 
-    Unfiltered for the same reason `imported_task_count` is: a refusal
-    assertion scoped to the identity under test would pass against a publisher
-    that registered the app under some other identity.
+    Unfiltered by default for the same reason `imported_task_count` is: a
+    refusal assertion scoped to the identity under test would pass against a
+    publisher that registered the app under some other identity. `slug`
+    narrows to one app slug across every dataset instead -- what the
+    coexistence proof needs, since a whole-table census can't tell "two
+    datasets each hold one" from "one dataset holds two".
     """
-    return (
-        await session.scalar(sa.select(sa.func.count()).select_from(DatasetPrivateApp))
-    ) or 0
+    statement = sa.select(sa.func.count()).select_from(DatasetPrivateApp)
+    if slug is not None:
+        statement = statement.where(DatasetPrivateApp.app_slug == slug)
+    return (await session.scalar(statement)) or 0
 
 
 async def imported_task_count(session: AsyncSession) -> int:
@@ -1093,6 +1157,31 @@ class CanonicalProjection:
     tasks: tuple[CanonicalDatasetTask, ...]
     components: tuple[CanonicalDatasetComponent, ...]
     manifest: HarborDatasetManifestV1
+
+
+async def dataset_id_for(
+    session: AsyncSession, identity: tuple[str, str, str, str] | None
+) -> UUID:
+    """The `dataset_id` one canonical identity resolves to.
+
+    The same lookup `read_canonical_projection` opens with, split out on its
+    own: a Task 5 proof that only needs a real publication's primary key --
+    to write a second row against it, or to bind another identity inside it
+    -- has no use for the projection built around it.
+    """
+    assert identity is not None
+    name, version, revision_kind, revision_value = identity
+    dataset_id = await session.scalar(
+        sa.select(CanonicalDatasetPublication.dataset_id).where(
+            CanonicalDatasetPublication.name == name,
+            CanonicalDatasetPublication.version == version,
+            CanonicalDatasetPublication.source_revision_kind == revision_kind,
+            CanonicalDatasetPublication.source_revision_value == revision_value,
+        )
+    )
+    if dataset_id is None:
+        raise AssertionError(f"no canonical publication for {identity}")
+    return dataset_id
 
 
 async def read_canonical_projection(
@@ -1365,6 +1454,92 @@ async def insert_reviewed_component(
     return ReviewedComponent(
         app_id=app_id, component_id=component.component_id, digest=component.digest
     )
+
+
+async def insert_reviewed_binding_for(
+    session: AsyncSession,
+    admin_user_id: str,
+    dataset_id: UUID,
+    app_identity: str,
+) -> None:
+    """Bind `app_identity` to a reviewed component inside `dataset_id`.
+
+    Builds a fresh, otherwise-valid catalog app and component for the
+    identity first -- approved, current, and named/versioned exactly per
+    ticket 113's binding -- so the row this inserts is one
+    `validate_canonical_component_binding` would accept standing alone. The
+    only thing a caller expects to fail is the collision with whatever
+    already occupies `app_identity` inside this dataset.
+    """
+    app = CatalogApp(
+        slug=app_identity,
+        name=f"Reviewed {app_identity}",
+        version=PRIVATE_VERSION,
+        source_repo_url="https://example.invalid/reviewed-collision.git",
+        source_commit="9" * 40,
+        license="MIT",
+        transport=McpTransport.STDIO,
+        command="reviewed-collision",
+        review_state=SecurityReviewState.APPROVED,
+        submitted_by=admin_user_id,
+    )
+    session.add(app)
+    await session.flush()
+    component = RegistryComponent(
+        kind=ComponentKind.CATALOG_APP,
+        org="fixture",
+        name=app_identity,
+        version=PRIVATE_VERSION,
+        digest=_sha256(f"reviewed component tree for {app_identity}".encode()),
+        publisher_id=admin_user_id,
+        app_id=app.app_id,
+        review_state=SecurityReviewState.APPROVED,
+    )
+    session.add(component)
+    await session.flush()
+    session.add(
+        CanonicalDatasetComponent(
+            dataset_id=dataset_id,
+            app_identity=app_identity,
+            app_slug=app_identity,
+            app_version=PRIVATE_VERSION,
+            component_id=component.component_id,
+            component_digest=component.digest,
+            layer_manifest_digest=_sha256(
+                f"reviewed layer manifest for {app_identity}".encode()
+            ),
+        )
+    )
+    await session.flush()
+
+
+async def insert_unrelated_publication(
+    session: AsyncSession, admin_user_id: str
+) -> UUID:
+    """Publish a second, wholly independent canonical dataset.
+
+    Runs the real importer and publisher over a `write_unique_fixture` tree
+    -- the same construction the concurrency suite uses to claim an identity
+    no earlier run holds -- so "unrelated" means what the reachability proof
+    needs: a `dataset_id` that is a real publication's primary key and
+    carries no private app of its own, not a row a test merely labelled
+    `other`.
+    """
+    workdir = Path(tempfile.mkdtemp(prefix="ge-p116-unrelated-"))
+    try:
+        fixture = write_unique_fixture(
+            workdir / "dataset", f"unrelated-{uuid4().hex[:8]}"
+        )
+        validated = await validated_import(fixture, workdir / "keep")
+        publisher = publisher_for_session(session, admin_user_id)
+        report = await publisher.publish(validated)
+        if report.status != "accepted":
+            raise AssertionError(
+                f"unrelated publication was not accepted: {report.status}"
+            )
+        return await dataset_id_for(session, report.dataset_identity)
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
 
 
 async def seed_component_case(

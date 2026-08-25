@@ -18,10 +18,14 @@ from harbor_dataset_test_support import (
     COMPONENT_SLUG,
     CREDENTIAL_CANARIES,
     PRIVATE_SLUG,
+    PRIVATE_VERSION,
     RecordingStorage,
     canonical_publication_count,
+    dataset_id_for,
     degrade_private_app,
+    insert_reviewed_binding_for,
     insert_reviewed_component,
+    insert_unrelated_publication,
     private_app_count,
     publisher_for_session,
     read_canonical_projection,
@@ -42,6 +46,12 @@ from harbor_dataset_test_support import (
 )
 from harbor_dataset_test_support import (
     canonical_private_app_import as canonical_private_app_import,
+)
+from harbor_dataset_test_support import (
+    renamed_private_app_fixture as renamed_private_app_fixture,
+)
+from harbor_dataset_test_support import (
+    renamed_private_app_import as renamed_private_app_import,
 )
 from harbor_dataset_test_support import (
     reviewed_private_fixture_catalog as reviewed_private_fixture_catalog,
@@ -486,3 +496,87 @@ async def test_the_credential_sweep_reaches_the_rows_it_claims_to_cover(
     assert "datasets.harbor_payload" in await scan_publication_text_for(
         session, (canonical_private_app_import.manifest.dataset.name,)
     )
+
+
+async def test_private_apps_are_reachable_only_from_their_own_dataset(
+    session: AsyncSession,
+    users: dict[str, str],
+    canonical_private_app_import: ValidatedDatasetImport,
+    reviewed_private_fixture_catalog: None,
+) -> None:
+    """116-D4 projection: a member task may reference it, nobody else can.
+
+    The FK is to this publication's `dataset_id`, so the binding is not a
+    convention a query has to remember -- there is no row shape that names a
+    private app from outside the dataset that registered it.
+    """
+    publisher = publisher_for_session(session, users["admin"])
+    report = await publisher.publish(canonical_private_app_import)
+    other = await insert_unrelated_publication(session, users["admin"])
+
+    with pytest.raises(sa.exc.IntegrityError):
+        async with session.begin_nested():
+            await session.execute(
+                sa.text(
+                    "INSERT INTO canonical_dataset_private_components "
+                    "(dataset_id, app_identity, app_slug, app_version, "
+                    "component_digest, layer_manifest_digest) VALUES "
+                    "(:dataset_id, :identity, :slug, :version, :digest, :layer)"
+                ),
+                {
+                    "dataset_id": other,
+                    "identity": PRIVATE_SLUG,
+                    "slug": PRIVATE_SLUG,
+                    "version": PRIVATE_VERSION,
+                    "digest": "sha256:" + "4" * 64,
+                    "layer": "sha256:" + "5" * 64,
+                },
+            )
+            await session.flush()
+
+    assert report.status == "accepted"
+
+
+async def test_an_app_identity_cannot_bind_reviewed_and_private_at_once(
+    session: AsyncSession,
+    users: dict[str, str],
+    canonical_private_app_import: ValidatedDatasetImport,
+    reviewed_private_fixture_catalog: None,
+) -> None:
+    publisher = publisher_for_session(session, users["admin"])
+    report = await publisher.publish(canonical_private_app_import)
+    projection_id = await dataset_id_for(session, report.dataset_identity)
+
+    with pytest.raises(sa.exc.IntegrityError) as caught:
+        async with session.begin_nested():
+            await insert_reviewed_binding_for(
+                session, users["admin"], projection_id, PRIVATE_SLUG
+            )
+            await session.flush()
+            await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
+
+    assert caught.value.orig.sqlstate == "23514"
+
+
+async def test_two_datasets_may_each_register_the_same_private_slug(
+    session: AsyncSession,
+    users: dict[str, str],
+    canonical_private_app_import: ValidatedDatasetImport,
+    renamed_private_app_import: ValidatedDatasetImport,
+    reviewed_private_fixture_catalog: None,
+) -> None:
+    """Coexistence, which is only safe because neither is in the catalog.
+
+    Ticket 113's `catalog_apps.slug` is globally unique and stays that way.
+    These two rows do not compete for it because they are not in that table
+    at all -- their key is `(dataset_id, app_identity)`, and each dataset
+    resolves its own.
+    """
+    publisher = publisher_for_session(session, users["admin"])
+
+    first = await publisher.publish(canonical_private_app_import)
+    second = await publisher.publish(renamed_private_app_import)
+
+    assert [first.status, second.status] == ["accepted", "accepted"]
+    assert first.dataset_identity != second.dataset_identity
+    assert await private_app_count(session, slug=PRIVATE_SLUG) == 2
