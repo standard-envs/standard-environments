@@ -1,16 +1,55 @@
 """The HTTP control plane does not require the optional execution binary."""
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 from pydantic import ValidationError
+from test_harbor_dataset_import_cli import canonical_write_args, stub_canonical_write
 
 import ge_core.adapters.factory as storage_factory
+from ge_api import cli
 from ge_api.main import create_app, lifespan
 from ge_api.settings import ApiSettings
 from ge_api.testing import configure_test_database_url
 from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.config import get_settings
+
+GCS_BUCKET = "ticket-119-cas"
+GCS_KWARGS: dict[str, object] = {
+    "project": "ticket-119-project",
+    "signing_service_account": "storage-signer@example.iam.gserviceaccount.com",
+}
+
+
+class RecordingGcsStorage:
+    """Stands in for the real GCS adapter, which needs credentials to build."""
+
+    def __init__(self, bucket: str, **kwargs: object) -> None:
+        self.bucket = bucket
+        self.kwargs = kwargs
+
+
+def configure_gcs_environment(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> list[tuple[str, dict[str, object]]]:
+    """Point the process at a configured GCS backend and record what it builds."""
+    constructed: list[tuple[str, dict[str, object]]] = []
+
+    def record(bucket: str, **kwargs: object) -> RecordingGcsStorage:
+        constructed.append((bucket, kwargs))
+        return RecordingGcsStorage(bucket, **kwargs)
+
+    monkeypatch.setenv("GE_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("GE_STORAGE__BACKEND", "gcs")
+    monkeypatch.setenv("GE_STORAGE__BUCKET", GCS_BUCKET)
+    monkeypatch.setenv("GE_STORAGE__PROJECT", str(GCS_KWARGS["project"]))
+    monkeypatch.setenv(
+        "GE_STORAGE__SIGNING_SERVICE_ACCOUNT",
+        str(GCS_KWARGS["signing_service_account"]),
+    )
+    monkeypatch.setattr(storage_factory, "GcsStorage", record)
+    return constructed
 
 
 async def test_api_only_process_starts_without_harbor(
@@ -34,21 +73,7 @@ async def test_api_only_process_starts_without_harbor(
 async def test_api_process_starts_with_configured_gcs_storage(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    constructed: list[tuple[str, dict[str, object]]] = []
-
-    class RecordingGcsStorage:
-        def __init__(self, bucket: str, **kwargs: object) -> None:
-            constructed.append((bucket, kwargs))
-
-    monkeypatch.setenv("GE_DATA_DIR", str(tmp_path / "data"))
-    monkeypatch.setenv("GE_STORAGE__BACKEND", "gcs")
-    monkeypatch.setenv("GE_STORAGE__BUCKET", "ticket-119-cas")
-    monkeypatch.setenv("GE_STORAGE__PROJECT", "ticket-119-project")
-    monkeypatch.setenv(
-        "GE_STORAGE__SIGNING_SERVICE_ACCOUNT",
-        "storage-signer@example.iam.gserviceaccount.com",
-    )
-    monkeypatch.setattr(storage_factory, "GcsStorage", RecordingGcsStorage)
+    constructed = configure_gcs_environment(monkeypatch, tmp_path)
     get_settings.cache_clear()
     try:
         app = create_app(ApiSettings())
@@ -57,17 +82,35 @@ async def test_api_process_starts_with_configured_gcs_storage(
     finally:
         get_settings.cache_clear()
 
-    assert constructed == [
-        (
-            "ticket-119-cas",
-            {
-                "project": "ticket-119-project",
-                "signing_service_account": (
-                    "storage-signer@example.iam.gserviceaccount.com"
-                ),
-            },
-        )
-    ]
+    assert constructed == [(GCS_BUCKET, GCS_KWARGS)]
+
+
+async def test_api_and_canonical_cli_share_object_storage_factory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One configured backend serves API startup and canonical publication.
+
+    The CLI is driven through its real write path rather than through a helper
+    import, because the claim is about the publisher the operator's command
+    actually constructs: a canonical import that reached a second factory --
+    or a local default -- would write the corpus somewhere the API cannot read.
+    """
+    reached: dict[str, Any] = {}
+    constructed = configure_gcs_environment(monkeypatch, tmp_path)
+    stub_canonical_write(monkeypatch, reached)
+    get_settings.cache_clear()
+    try:
+        app = create_app(ApiSettings())
+        async with lifespan(app):
+            api_storage = app.state.services.storage
+        assert await cli._run_dataset(canonical_write_args()) == 0
+    finally:
+        get_settings.cache_clear()
+
+    cli_storage = reached["storage"]
+    assert isinstance(api_storage, RecordingGcsStorage)
+    assert isinstance(cli_storage, RecordingGcsStorage)
+    assert constructed == [(GCS_BUCKET, GCS_KWARGS), (GCS_BUCKET, GCS_KWARGS)]
 
 
 def test_test_database_configuration_invalidates_preimported_settings(

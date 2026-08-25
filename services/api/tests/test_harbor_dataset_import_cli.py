@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import importlib
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -9,7 +11,7 @@ import pytest
 
 from ge_api import cli
 from ge_core.adapters.dev_identity import DevHeaderIdentity
-from ge_core.ports.identity import Role
+from ge_core.ports.identity import Principal, Role
 
 MODULE_NAME = "ge_api.services.harbor_dataset_import"
 DATASET_ROOT = Path(__file__).parent / "data/harbor-dataset-v1"
@@ -161,6 +163,203 @@ async def test_canonical_dry_run_refuses_non_admin_identity_before_importer_or_i
     )
 
     result = await cli._run_dataset(args)
+
+    assert result == 2
+    assert "admin" in capsys.readouterr().err.lower()
+
+
+def admin_report(status: str = "accepted") -> Any:
+    module = harbor_dataset_module()
+    return module.ImportReport(
+        status=status,
+        manifest_digest=MANIFEST_DIGEST,
+        format_version="harbor-dataset-manifest.v1",
+        dataset_identity=("apex-agents", "0.2.0", "git_commit", "0" * 40),
+        task_total=1,
+        app_total=0,
+        diagnostics=(
+            module.ImportDiagnostic(
+                code="legacy_dataset_conflict",
+                record_kind="dataset",
+                record_identity="apex-agents",
+                detail="a legacy row already holds this identity",
+            ),
+        ),
+    )
+
+
+def stub_canonical_write(
+    monkeypatch: pytest.MonkeyPatch,
+    reached: dict[str, Any],
+    *,
+    status: str = "accepted",
+) -> None:
+    """Replace only what a canonical write reaches past the storage factory.
+
+    `build_object_storage` and `get_settings` are deliberately left alone, so a
+    caller can either stub them (to assert the CLI passes what the factory
+    returned) or leave them real (to assert the CLI and the API startup path go
+    through the same factory).
+    """
+
+    @asynccontextmanager
+    async def recording_session_scope() -> AsyncIterator[object]:
+        session = object()
+        reached["session"] = session
+        yield session
+
+    async def recording_ensure_user(session: object, user_id: str) -> Principal:
+        reached["ensure_user_session"] = session
+        reached["ensure_user_id"] = user_id
+        return Principal(user_id=user_id, role=Role.ADMIN, display_name=user_id)
+
+    class RecordingPublisher:
+        def __init__(
+            self,
+            *,
+            principal: Principal,
+            storage: object,
+            session_scope: object,
+        ) -> None:
+            reached["principal"] = principal
+            reached["storage"] = storage
+            reached["publisher_session_scope"] = session_scope
+
+    class SuccessfulImporter:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            reached["importer_args"] = args
+            reached["importer_kwargs"] = kwargs
+
+        async def import_harbor_dataset(
+            self,
+            manifest_location: object,
+            expected_digest: str,
+            *,
+            dry_run: bool = False,
+        ) -> Any:
+            reached["manifest_location"] = manifest_location
+            reached["expected_digest"] = expected_digest
+            reached["dry_run"] = dry_run
+            return admin_report(status)
+
+    monkeypatch.setattr(cli, "session_scope", recording_session_scope)
+    monkeypatch.setattr(cli, "_ensure_user", recording_ensure_user)
+    monkeypatch.setattr(cli, "PostgresDatasetPublisher", RecordingPublisher)
+    monkeypatch.setattr(cli, "HarborDatasetImporter", SuccessfulImporter)
+    monkeypatch.setattr(cli, "ingest_dataset", forbidden_legacy_call)
+
+
+def forbidden_legacy_call(*args: object, **kwargs: object) -> Any:
+    raise AssertionError("canonical write reached the legacy ingest path")
+
+
+def canonical_write_args(user_id: str = "dev-admin") -> Any:
+    return cli.build_parser().parse_args(
+        [
+            "dataset",
+            str(DATASET_ROOT),
+            "--expected-digest",
+            MANIFEST_DIGEST,
+            "--as-user",
+            user_id,
+        ]
+    )
+
+
+async def test_canonical_write_cli_uses_configured_storage_session_and_admin(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Write mode builds storage from settings and publishes through Postgres.
+
+    The publisher is handed the module's own `session_scope` rather than the
+    session the admin lookup used, because it owns its transaction boundaries:
+    its advisory locks are `pg_advisory_xact_lock`, which only mean anything if
+    the publisher decides where the transaction ends.
+    """
+    reached: dict[str, Any] = {}
+    storage = object()
+    settings = object()
+
+    monkeypatch.setattr(cli, "build_object_storage", lambda value: storage)
+    monkeypatch.setattr(cli, "get_settings", lambda: settings)
+    stub_canonical_write(monkeypatch, reached)
+
+    result = await cli._run_dataset(canonical_write_args())
+
+    assert result == 0
+    assert reached["storage"] is storage
+    assert reached["principal"].role is Role.ADMIN
+    assert reached["principal"].user_id == "dev-admin"
+    assert reached["ensure_user_session"] is reached["session"]
+    assert reached["publisher_session_scope"] is cli.session_scope
+    assert reached["importer_kwargs"]["publisher"] is not None
+    assert type(reached["importer_kwargs"]["publisher"]).__name__ == (
+        "RecordingPublisher"
+    )
+    assert type(reached["importer_kwargs"]["reader"]).__name__ == "LocalManifestReader"
+    assert reached["dry_run"] is False
+    assert reached["expected_digest"] == MANIFEST_DIGEST
+    out = capsys.readouterr().out.splitlines()
+    assert out == [
+        f"accepted {MANIFEST_DIGEST}",
+        "legacy_dataset_conflict apex-agents",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        ("accepted", 0),
+        ("duplicate", 0),
+        ("dry_run_valid", 0),
+        ("refused", 2),
+        ("unsupported", 2),
+    ],
+)
+async def test_canonical_write_exit_code_follows_report_status(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    status: str,
+    expected: int,
+) -> None:
+    """Every terminal status maps to one exit code, and none suggests an override.
+
+    `--allow-digest-drift` is a legacy-path control. A canonical refusal that
+    recommended it would be telling an operator to route a manifest that failed
+    verification through the path with no manifest at all.
+    """
+    reached: dict[str, Any] = {}
+    monkeypatch.setattr(cli, "build_object_storage", lambda value: object())
+    monkeypatch.setattr(cli, "get_settings", lambda: object())
+    stub_canonical_write(monkeypatch, reached, status=status)
+
+    result = await cli._run_dataset(canonical_write_args())
+
+    assert result == expected
+    assert "digest-drift" not in capsys.readouterr().out
+
+
+async def test_canonical_write_refuses_non_admin_before_storage_or_session(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Authorization is answered before a connection or a bucket is opened."""
+
+    def must_not_construct(*args: object, **kwargs: object) -> Any:
+        pytest.fail("unauthorized canonical write constructed a platform dependency")
+
+    for attribute in (
+        "build_object_storage",
+        "get_settings",
+        "session_scope",
+        "_ensure_user",
+        "HarborDatasetImporter",
+        "ingest_dataset",
+    ):
+        monkeypatch.setattr(cli, attribute, must_not_construct)
+
+    result = await cli._run_dataset(canonical_write_args("dev-contributor"))
 
     assert result == 2
     assert "admin" in capsys.readouterr().err.lower()
