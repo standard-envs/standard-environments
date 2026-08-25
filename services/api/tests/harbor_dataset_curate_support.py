@@ -300,6 +300,40 @@ def hook_absorb(
     monkeypatch.setattr(_ObjectStore, "absorb", wrapper)
 
 
+def reverse_scandir(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make every directory listing arrive in reverse order.
+
+    Directory order belongs to the filesystem, not to the curator: ext4, APFS
+    and an SMB export all disagree about it, and this corpus is read over SMB.
+    Two runs in one process share whatever order the local filesystem happens
+    to give, so a determinism test that only runs twice cannot see an order
+    dependency at all -- it has to be introduced.
+
+    Entries are materialised while the real scanner is open, so the `name` the
+    walk reads is already resolved by the time the descriptor closes.
+    """
+    real_scandir = os.scandir
+
+    class _Reversed:
+        def __init__(self, entries: list[Any]) -> None:
+            self._entries = entries
+
+        def __enter__(self) -> _Reversed:
+            return self
+
+        def __exit__(self, *_: object) -> bool:
+            return False
+
+        def __iter__(self) -> Any:
+            return iter(self._entries)
+
+    def scandir(path: Any = ".") -> Any:
+        with real_scandir(path) as scanner:
+            return _Reversed(list(scanner)[::-1])
+
+    monkeypatch.setattr(os, "scandir", scandir)
+
+
 def inflate_staged_reads(monkeypatch: pytest.MonkeyPatch, *, extra: int) -> None:
     """Make every read inside the curator's staging loop over-return.
 

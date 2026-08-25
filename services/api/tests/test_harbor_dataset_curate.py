@@ -20,6 +20,7 @@ from harbor_dataset_curate_support import (
     curation_file_for,
     hook_absorb,
     inflate_staged_reads,
+    reverse_scandir,
     write_strict_harbor_tree,
 )
 
@@ -1828,3 +1829,99 @@ def test_two_declared_apps_sharing_a_slug_are_refused(tmp_path: Path) -> None:
         curate_dataset(source, collided, tmp_path / "envelope")
 
     assert caught.value.code == "app_identity_collision"
+
+
+def test_the_object_inventory_is_ordered_by_digest(tmp_path: Path) -> None:
+    """Two runs in one process share the filesystem's order, so a manifest
+    built from an insertion-ordered dict compares equal to itself and the
+    determinism tests stay green. The order is asserted directly instead."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(
+        source,
+        tasks=("zulu", "alpha", "mike"),
+        shared_payload=b"w\n",
+        servers=("chat_server", "calendar_server"),
+        extra_files={
+            "environment/one.bin": (b"one\n", 0o644),
+            "environment/two.bin": (b"two\n", 0o644),
+            "environment/three.sh": (b"#!/bin/sh\nexit 1\n", 0o755),
+        },
+    )
+
+    envelope = curate_dataset(
+        source,
+        curation_file_for(("chat_server", "calendar_server")),
+        tmp_path / "envelope",
+    )
+
+    digests = [item.digest for item in envelope.manifest.objects]
+    assert len(digests) > 5
+    assert digests == sorted(digests)
+
+
+def test_reversing_every_directory_listing_changes_no_manifest_byte(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The property the two-run determinism tests cannot reach.
+
+    `readdir` order is the filesystem's, and the corpus is read over an SMB
+    export whose order matches no local disk. If any of it reached the emitted
+    document, two machines curating the same bytes would publish two digests.
+    """
+    source = tmp_path / "source"
+    write_strict_harbor_tree(
+        source,
+        tasks=("zulu", "alpha"),
+        shared_payload=b"w\n",
+        servers=("chat_server", "calendar_server"),
+        extra_files={
+            "environment/one.bin": (b"one\n", 0o644),
+            "environment/nested/two.bin": (b"two\n", 0o644),
+        },
+    )
+    curation = curation_file_for(("chat_server", "calendar_server"))
+    forward = curate_dataset(source, curation, tmp_path / "forward")
+
+    reverse_scandir(monkeypatch)
+    reversed_run = curate_dataset(source, curation, tmp_path / "reversed")
+
+    assert (tmp_path / "forward/harbor-dataset-manifest.v1.json").read_bytes() == (
+        tmp_path / "reversed/harbor-dataset-manifest.v1.json"
+    ).read_bytes()
+    assert forward.manifest_digest == reversed_run.manifest_digest
+
+
+def test_a_resource_limit_names_the_same_file_in_any_directory_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What the walk's own sort holds up.
+
+    `encode_layer_manifest` sorts entries by path, so the manifest survives an
+    unsorted walk on its own. The refusal does not: which file trips a limit
+    first is decided by the order the walk visits them, and an operator told
+    to look at a different file on every run cannot act on the message.
+    """
+    source = tmp_path / "source"
+    write_strict_harbor_tree(
+        source,
+        tasks=("alpha",),
+        shared_payload=b"w\n",
+        extra_files={
+            "environment/aaa.bin": (b"a\n", 0o644),
+            "environment/zzz.bin": (b"z\n", 0o644),
+        },
+    )
+    limits = ImportLimits(max_files_per_task=2)
+
+    with pytest.raises(CurationRefused) as forward:
+        curate_dataset(
+            source, curation_file_for(()), tmp_path / "forward", limits=limits
+        )
+    reverse_scandir(monkeypatch)
+    with pytest.raises(CurationRefused) as backward:
+        curate_dataset(
+            source, curation_file_for(()), tmp_path / "reversed", limits=limits
+        )
+
+    assert forward.value.code == backward.value.code == "resource_limit"
+    assert forward.value.detail == backward.value.detail
