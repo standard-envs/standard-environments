@@ -9,6 +9,7 @@ import json
 import os
 import shutil
 import stat
+import sys
 import threading
 import time
 from collections.abc import Iterator
@@ -33,6 +34,8 @@ from harbor_dataset_test_support import (
     canonical_publication_count,
     imported_task_count,
     read_canonical_projection,
+    seed_legacy_dataset,
+    seed_open_new_task_draft,
     valid_storage,
 )
 from harbor_dataset_test_support import canonical_app_fixture as canonical_app_fixture
@@ -1752,3 +1755,82 @@ async def test_sparse_membership_fails_inside_the_publication_transaction(
 
     assert await canonical_publication_count(session) == 0
     assert await imported_task_count(session) == 0
+
+
+async def test_legacy_suite_collision_refuses_before_any_upload(
+    publisher_factory: PublisherFactory,
+    canonical_import: ValidatedDatasetImport,
+    session: AsyncSession,
+) -> None:
+    """A legacy `datasets` row nothing canonical points at is still a conflict.
+
+    `datasets` is unique on `(name, version, content_hash)` with NULLS NOT
+    DISTINCT, and a classifier reading only `canonical_dataset_publications`
+    cannot see that key at all -- so the first thing to learn about the
+    collision would be the INSERT, two phases and a full upload too late.
+    """
+    await seed_legacy_dataset(session, canonical_import)
+    storage = RecordingStorage(valid_storage())
+    publisher = publisher_factory(storage)
+
+    report = await publisher.publish(canonical_import)
+
+    assert report.status == "refused"
+    assert [item.code for item in report.diagnostics] == ["identity_conflict"]
+    assert storage.calls == []
+    assert await canonical_publication_count(session) == 0
+    assert await imported_task_count(session) == 0
+
+
+async def test_open_authoring_draft_refuses_instead_of_raising(
+    publisher_factory: PublisherFactory,
+    canonical_import: ValidatedDatasetImport,
+    session: AsyncSession,
+    users: dict[str, str],
+) -> None:
+    """`TaskIdentityInAuthoring` is a terminal state, not a crash.
+
+    It is only reachable inside the publication transaction -- the draft is
+    another writer's reservation of the same Harbor identity, and
+    `index_prepared_bundle` is what checks it -- so the upload has already
+    happened by the time it fires. Those bytes are content-addressed and
+    harmless; what must not survive is a row.
+    """
+    await seed_open_new_task_draft(session, users["contributor"], canonical_import)
+    storage = RecordingStorage(valid_storage())
+    publisher = publisher_factory(storage)
+
+    report = await publisher.publish(canonical_import)
+
+    assert report.status == "refused"
+    assert [item.code for item in report.diagnostics] == ["task_identity_conflict"]
+    assert storage.calls != []
+    assert await canonical_publication_count(session) == 0
+    assert await imported_task_count(session) == 0
+
+
+def test_publication_modules_import_without_source_adapter() -> None:
+    """The guard the end-to-end test cannot make: module-level imports.
+
+    `forbid_imports` around an already-imported module only sees lazy imports,
+    so an adapter pulled in at the top of either module would sail past it.
+    Dropping both from `sys.modules` and re-importing under the trap is what
+    puts every module-level import back inside the trap's reach. The originals
+    are restored afterwards so no later test binds to a second copy of these
+    classes.
+    """
+    names = (
+        "ge_api.services.harbor_dataset_import",
+        "ge_api.services.harbor_dataset_publish",
+    )
+    saved = {name: sys.modules[name] for name in names if name in sys.modules}
+    for name in names:
+        sys.modules.pop(name, None)
+    try:
+        with forbid_imports({"git", "docker", "temporalio", "httpx"}):
+            reimported = [importlib.import_module(name) for name in names]
+    finally:
+        sys.modules.update(saved)
+
+    assert [module.__name__ for module in reimported] == list(names)
+    assert callable(reimported[1].PostgresDatasetPublisher.publish)

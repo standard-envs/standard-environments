@@ -39,7 +39,9 @@ from ge_api.db.tables import (
     CanonicalDatasetTask,
     CatalogApp,
     Dataset,
+    DraftRevision,
     RegistryComponent,
+    TaskDraft,
 )
 from ge_api.db.tables import Task as TaskRow
 from ge_api.services.bundles import harbor_content_digest
@@ -61,6 +63,7 @@ from ge_api.services.harbor_dataset_publish import (
     SessionScope,
 )
 from ge_api.services.image_spec import directory_digest
+from ge_api.services.ingest import ManifestEntry, dataset_content_hash
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
 from ge_core.models.catalog import ComponentKind, McpTransport, SecurityReviewState
@@ -885,6 +888,77 @@ async def seed_component_case(
         )
         return
     raise AssertionError(case)
+
+
+async def seed_legacy_dataset(
+    session: AsyncSession, validated: ValidatedDatasetImport
+) -> Dataset:
+    """Occupy the legacy suite key `(name, version, content_hash)` first.
+
+    The row is built the way `services.ingest` builds one -- same
+    `dataset_content_hash` over the same manifest entries -- because the
+    collision under test is the real one: a suite already ingested through the
+    legacy path, or the same task set published at a different
+    `source_revision`. Nothing canonical points at it, which is exactly what
+    makes it invisible to a classifier that only reads
+    `canonical_dataset_publications`.
+    """
+    manifest = validated.manifest
+    dataset = Dataset(
+        name=manifest.dataset.name,
+        org=manifest.dataset.name.partition("/")[0],
+        version=manifest.dataset.version,
+        content_hash=dataset_content_hash(
+            ManifestEntry(item.record.harbor_name, item.record.bundle_digest)
+            for item in validated.tasks
+        ),
+        task_count=len(validated.tasks),
+        harbor_payload={},
+    )
+    session.add(dataset)
+    await session.flush()
+    return dataset
+
+
+async def seed_open_new_task_draft(
+    session: AsyncSession, contributor_id: str, validated: ValidatedDatasetImport
+) -> TaskDraft:
+    """Reserve the first task's Harbor identity with an unminted new-task draft.
+
+    A real draft plus its first revision, not a stub: `index_prepared_bundle`
+    decides by querying for a `TaskDraft` with no `base_task_id` whose
+    `current_revision_id` no `Task` was sealed from, so anything less would be
+    testing a shape rather than the condition.
+    """
+    org, _, name = validated.tasks[0].record.harbor_name.partition("/")
+    draft_id, revision_id = uuid4(), uuid4()
+    session.add(
+        TaskDraft(
+            draft_id=draft_id,
+            contributor_id=contributor_id,
+            org=org,
+            name=name,
+            base_task_id=None,
+            current_revision_id=revision_id,
+        )
+    )
+    session.add(
+        DraftRevision(
+            revision_id=revision_id,
+            draft_id=draft_id,
+            parent_revision_id=None,
+            sequence=1,
+            manifest_digest=validated.tasks[0].record.bundle_manifest_digest,
+            harbor_digest=validated.tasks[0].record.bundle_digest,
+            created_by=contributor_id,
+        )
+    )
+    await session.flush()
+    await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
+    await session.execute(sa.text("SET CONSTRAINTS ALL DEFERRED"))
+    draft = await session.get(TaskDraft, draft_id)
+    assert draft is not None
+    return draft
 
 
 async def seed_conflicting_task(

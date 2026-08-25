@@ -7,13 +7,22 @@ different bytes, and is every app it depends on backed by one reviewed,
 non-superseded catalog component at the exact tree digest the manifest
 declares.
 
-**Everything happens under locks taken in one fixed order.** The dataset
-identity first, then task identities in sorted Harbor-name order, then
-component identities in sorted app-identity order. A fixed order is what makes
-two concurrent imports of overlapping datasets queue instead of deadlock, and
-it is repeatable: the publication transaction re-acquires the same keys in the
-same sequence rather than inventing a second ordering that could interleave
-with this one.
+**Everything happens under locks taken in one fixed order.** The canonical
+dataset identity first, then the legacy suite key, then task identities in
+sorted Harbor-name order, then component identities in sorted app-identity
+order. A fixed order is what makes two concurrent imports of overlapping
+datasets queue instead of deadlock, and it is repeatable: the publication
+transaction re-acquires the same keys in the same sequence rather than
+inventing a second ordering that could interleave with this one.
+
+**A dataset has two identities, and both are checked.** The canonical one is
+`(name, version, source_revision_kind, source_revision_value)`; the legacy one
+is `datasets(name, version, content_hash)`, unique with NULLS NOT DISTINCT.
+They are not the same key, and neither implies the other -- the same task set
+converted from two upstream revisions has two canonical identities and one
+legacy one. A classifier reading only the canonical side hands back a clean
+preflight and discovers the collision from the INSERT, which is after every
+byte has been uploaded.
 
 **The preflight writes nothing.** Not to storage, not to Postgres. An import
 that uploaded a dataset's bytes and only then discovered its app was never
@@ -79,6 +88,7 @@ from ge_api.db.tables import Task as TaskRow
 from ge_api.services.bundles import (
     IngestResult,
     PreparedBundle,
+    TaskIdentityInAuthoring,
     index_prepared_bundle,
     lock_task_identity,
     prepare_bundle,
@@ -144,6 +154,19 @@ async def _advisory_lock(session: AsyncSession, identity: str) -> None:
     )
 
 
+def _legacy_content_hash(validated: ValidatedDatasetImport) -> str:
+    """The `datasets.content_hash` this publication's legacy projection takes.
+
+    Computed with the same `dataset_content_hash` the legacy ingest path uses,
+    over the same manifest entries, because the whole point is to collide with
+    a row that path may already have written.
+    """
+    return dataset_content_hash(
+        ManifestEntry(task.record.harbor_name, task.record.bundle_digest)
+        for task in validated.tasks
+    )
+
+
 async def _lock_publication_identities(
     session: AsyncSession, validated: ValidatedDatasetImport
 ) -> None:
@@ -153,6 +176,17 @@ async def _lock_publication_identities(
     await _advisory_lock(
         session,
         f"ge:dataset:{dataset.name}:{dataset.version}:{revision.kind}:{revision.value}",
+    )
+    # The legacy suite key is a second identity this publication occupies, and
+    # a different one: `datasets` is unique on `(name, version, content_hash)`
+    # with NULLS NOT DISTINCT, so two imports at different `source_revision`s
+    # over the same task set collide there while their canonical identities do
+    # not. Domain-separated and taken here so both classifications happen under
+    # locks, and always in this position so the order stays deterministic.
+    await _advisory_lock(
+        session,
+        f"ge:legacy-dataset:{dataset.name}:{dataset.version}"
+        f":{_legacy_content_hash(validated)}",
     )
     for task in sorted(validated.tasks, key=lambda value: value.record.harbor_name):
         org, separator, name = task.record.harbor_name.partition("/")
@@ -179,6 +213,22 @@ async def _classify_locked(
     if publication is not None:
         if publication.manifest_digest == validated.manifest_digest:
             return PublicationPrecheck(duplicate=True, components=())
+        raise PublicationRefused("identity_conflict")
+
+    # No canonical publication owns this four-part identity, so any legacy
+    # `datasets` row already holding the suite key belongs to something else --
+    # an older legacy ingest, or the same task set published at a different
+    # `source_revision`. Either way `_publish_locked`'s INSERT would be the
+    # first thing to find out, after a full upload. Refusing here is the same
+    # answer, two phases earlier and without the bytes.
+    legacy = await session.scalar(
+        sa.select(Dataset.dataset_id).where(
+            Dataset.name == dataset.name,
+            Dataset.version == dataset.version,
+            Dataset.content_hash == _legacy_content_hash(validated),
+        )
+    )
+    if legacy is not None:
         raise PublicationRefused("identity_conflict")
 
     for task in validated.tasks:
@@ -416,14 +466,22 @@ class PostgresDatasetPublisher:
         manifest = validated.manifest
         results: list[IngestResult] = []
         for prepared in uploaded.tasks:
-            results.append(
-                await index_prepared_bundle(
-                    session,
-                    self._principal,
-                    prepared,
-                    provenance=TaskProvenance.BENCHMARK_REFERENCE,
+            try:
+                results.append(
+                    await index_prepared_bundle(
+                        session,
+                        self._principal,
+                        prepared,
+                        provenance=TaskProvenance.BENCHMARK_REFERENCE,
+                    )
                 )
-            )
+            except TaskIdentityInAuthoring as exc:
+                # Another writer holds an open new-task draft on this Harbor
+                # identity. Only reachable here -- the preflight cannot see a
+                # reservation the ingest path owns -- so it is a terminal
+                # state discovered late, not a crash. The scope rolls the
+                # transaction back on the way out.
+                raise PublicationRefused("task_identity_conflict", kind="task") from exc
         entries = [
             ManifestEntry(task.record.harbor_name, task.record.bundle_digest)
             for task in validated.tasks
