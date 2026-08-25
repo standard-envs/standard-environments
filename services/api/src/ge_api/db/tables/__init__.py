@@ -23,6 +23,7 @@ from ge_api.db.tables.canonical_datasets import (
     CanonicalDatasetComponent,
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
+    ImportAttempt,
 )
 from ge_api.db.tables.catalog import (
     CatalogApp,
@@ -38,6 +39,12 @@ from ge_api.db.tables.catalog import (
     TaskEnvironmentImage,
 )
 from ge_api.db.tables.credentials import UserCredential
+from ge_api.db.tables.dataset_private_apps import (
+    CanonicalDatasetPrivateComponent,
+    DatasetPrivateApp,
+    DatasetPrivateAppCredential,
+    DatasetPrivateAppTool,
+)
 from ge_api.db.tables.diagnostics import (
     DiagnosticModelSet,
     DiagnosticModelSetMember,
@@ -116,6 +123,7 @@ __all__ = [
     "CalibrationPoint",
     "CalibrationSummary",
     "CanonicalDatasetComponent",
+    "CanonicalDatasetPrivateComponent",
     "CanonicalDatasetPublication",
     "CanonicalDatasetTask",
     "CatalogApp",
@@ -126,6 +134,9 @@ __all__ = [
     "ContributorDomain",
     "CostAttribution",
     "Dataset",
+    "DatasetPrivateApp",
+    "DatasetPrivateAppCredential",
+    "DatasetPrivateAppTool",
     "DraftRevision",
     "DraftRevisionGateResult",
     "DraftQualityCheckRun",
@@ -149,6 +160,7 @@ __all__ = [
     "HintCurveSummary",
     "ImageBuildSpec",
     "ImageBuildSpecMcp",
+    "ImportAttempt",
     "Job",
     "JobCredential",
     "JobEnv",
