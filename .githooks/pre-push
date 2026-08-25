@@ -20,20 +20,20 @@ lock_owner_tmp=
 if command -v flock >/dev/null 2>&1; then
   exec 9>"$lock_file"
   if ! flock -n 9; then
-    echo "pre-push: another full verification gate is already running for this clone" >&2
+    echo "pre-push: another verification gate is already running for this clone" >&2
     echo "pre-push: lock: $lock_file" >&2
     exit 1
   fi
   lock_backend=flock
 elif command -v shlock >/dev/null 2>&1; then
   if ! shlock -p "$$" -f "$lock_file"; then
-    echo "pre-push: another full verification gate is already running for this clone" >&2
+    echo "pre-push: another verification gate is already running for this clone" >&2
     echo "pre-push: lock: $lock_file" >&2
     exit 1
   fi
   lock_backend=shlock
 else
-  echo "pre-push: install flock (Linux) or shlock (BSD/macOS) to serialize the full gate" >&2
+  echo "pre-push: install flock (Linux) or shlock (BSD/macOS) to serialize the gate" >&2
   exit 1
 fi
 cleanup() {
@@ -53,14 +53,28 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-# Scope the gate to what the push can break. Web unit tests and the web
-# type-check only run when the push touches web files; Playwright never runs
-# here (see Makefile: `make check-full`).
-upstream=$(git rev-parse --verify --quiet '@{upstream}' || git rev-parse --verify --quiet origin/main || true)
-if [ -n "$upstream" ]; then
-  base=$(git merge-base "$upstream" HEAD 2>/dev/null || echo "$upstream")
-  changed=$(git diff --name-only "$base" HEAD)
-else
+# Scope the gate to what the push can break. git hands pre-push the pushed
+# refs on stdin as "<local ref> <local sha> <remote ref> <remote sha>" lines;
+# scoping from those (never from the checked-out branch) means pushing a
+# non-checked-out branch still runs the web suites when that branch touches
+# web files. Web unit tests and the web type-check run only when the pushed
+# commits touch web files; Playwright never runs here (see Makefile:
+# `make check-full`). Every fallback widens scope toward the gate.
+zero=0000000000000000000000000000000000000000
+changed=
+scoped=1
+while read -r _local_ref local_sha _remote_ref remote_sha; do
+  [ -n "$local_sha" ] || continue
+  [ "$local_sha" = "$zero" ] && continue  # deletion: nothing to test
+  if [ "$remote_sha" = "$zero" ] || ! git cat-file -e "$remote_sha" 2>/dev/null; then
+    base=$(git merge-base origin/main "$local_sha" 2>/dev/null) || { scoped=0; break; }
+  else
+    base=$(git merge-base "$remote_sha" "$local_sha" 2>/dev/null) || { scoped=0; break; }
+  fi
+  changed="$changed
+$(git diff --name-only "$base" "$local_sha")"
+done
+if [ "$scoped" -eq 0 ] || [ -z "$(printf '%s' "$changed" | tr -d '[:space:]')" ]; then
   changed=$(git ls-files)
 fi
 gate_target=check-py
