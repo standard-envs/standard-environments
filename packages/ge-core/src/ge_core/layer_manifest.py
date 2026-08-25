@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import stat
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -42,20 +43,28 @@ def tree_entries(root: Path) -> list[LayerEntry]:
     Same rule the reader applies: directories carry no metadata, files carry
     content digest, size, and a mode normalised to 0644/0755 by the execute
     bit alone.
+
+    Symlinks and other non-regular entries are refused rather than resolved.
+    The reader refuses them outright, so a writer that read through one would
+    describe a tree the reader will not accept -- and the tree that produced
+    the description would no longer be the tree anyone could reconstruct.
     """
     entries: list[LayerEntry] = []
     for path in sorted(root.rglob("*"), key=lambda item: item.relative_to(root)):
         relative = path.relative_to(root).as_posix()
-        if path.is_dir():
+        mode = path.lstat().st_mode
+        if stat.S_ISDIR(mode):
             entries.append(LayerEntry(path=relative, directory=True))
             continue
+        if not stat.S_ISREG(mode):
+            raise LayerManifestError(f"tree entry is not a regular file: {relative!r}")
         payload = path.read_bytes()
         entries.append(
             LayerEntry(
                 path=relative,
                 digest=digest_bytes(payload),
                 size=len(payload),
-                mode=EXECUTABLE_MODE if path.stat().st_mode & 0o111 else REGULAR_MODE,
+                mode=EXECUTABLE_MODE if mode & 0o111 else REGULAR_MODE,
             )
         )
     return entries

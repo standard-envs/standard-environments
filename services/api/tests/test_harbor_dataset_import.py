@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import builtins
 import dataclasses
-import hashlib
 import importlib
 import json
 import os
@@ -106,6 +105,11 @@ from ge_api.db.tables import (
 from ge_api.db.tables import Task as TaskRow
 from ge_api.services import harbor_dataset_publish as publisher_module
 from ge_api.services.bundles import IngestResult, harbor_content_digest, parse_bundle
+from ge_api.services.harbor_dataset_curate import (
+    MANIFEST_NAME,
+    write_manifest,
+    write_object,
+)
 from ge_api.services.harbor_dataset_import import (
     AppRecord,
     DatasetIdentity,
@@ -134,7 +138,6 @@ from ge_core.ports.storage import ObjectStorage
 
 MODULE_NAME = "ge_api.services.harbor_dataset_import"
 DATASET_ROOT = Path(__file__).parent / "data/harbor-dataset-v1"
-MANIFEST_NAME = "harbor-dataset-manifest.v1.json"
 DEFAULT_MANIFEST_PATH = PurePosixPath(MANIFEST_NAME)
 MANIFEST_DIGEST = (
     "sha256:5cd193eafbf36d23af685f5730e05860a2bca27ea1bb23e094ad3569d2a2bc4c"
@@ -161,21 +164,9 @@ def harbor_dataset_module() -> ModuleType:
         raise
 
 
-def _sha256(data: bytes) -> str:
-    return f"sha256:{hashlib.sha256(data).hexdigest()}"
-
-
 def _object_path(root: Path, digest: str) -> Path:
     hexdigest = digest.removeprefix("sha256:")
     return root / "objects/sha256" / hexdigest[:2] / hexdigest[2:4] / hexdigest
-
-
-def _write_object(root: Path, payload: bytes) -> str:
-    digest = _sha256(payload)
-    target = _object_path(root, digest)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(payload)
-    return digest
 
 
 def _copy_dataset(tmp_path: Path) -> Path:
@@ -191,20 +182,19 @@ def _manifest(root: Path) -> dict[str, Any]:
 def _write_manifest(
     root: Path, document: dict[str, Any] | None = None, *, raw: bytes | None = None
 ) -> str:
+    """Write a manifest the production writer's way, or exactly these bytes.
+
+    The `raw` arm exists for the tests that need a manifest which is *not*
+    canonical -- that is the thing under test there, so it cannot go through
+    the canonical writer. Everything else does, because a second canonical
+    serialiser in the test file is a second answer to "what are the manifest
+    bytes", and the digest every publication pins is taken over them.
+    """
     if raw is None:
         assert document is not None
-        raw = (
-            json.dumps(
-                document,
-                allow_nan=False,
-                ensure_ascii=False,
-                separators=(",", ":"),
-                sort_keys=True,
-            ).encode("utf-8")
-            + b"\n"
-        )
+        return write_manifest(root, document)
     (root / MANIFEST_NAME).write_bytes(raw)
-    return _sha256(raw)
+    return digest_bytes(raw)
 
 
 def _admin() -> Principal:
@@ -293,7 +283,7 @@ def test_fixture_manifest_is_exact_ascii_canonical_bytes_with_one_final_lf() -> 
     assert raw.isascii()
     assert raw.endswith(b"\n") and not raw.endswith(b"\n\n")
     assert raw == stdlib_equivalent_for_ascii_integer_fixture
-    assert _sha256(raw) == MANIFEST_DIGEST
+    assert digest_bytes(raw) == MANIFEST_DIGEST
     assert (DATASET_ROOT / f"{MANIFEST_NAME}.sha256").read_text() == (
         f"{MANIFEST_DIGEST}\n"
     )
@@ -415,7 +405,7 @@ def test_fixture_layer_manifest_binds_exact_task_files_and_bytes() -> None:
     for entry in files:
         payload = (bundle / entry.path).read_bytes()
         assert len(payload) == entry.size
-        assert _sha256(payload) == entry.digest
+        assert digest_bytes(payload) == entry.digest
         assert objects[entry.digest]["size_bytes"] == entry.size
 
 
@@ -425,7 +415,9 @@ def test_fixture_validation_evidence_is_content_addressed() -> None:
     evidence = evidence_path.read_bytes()
     objects = {item["digest"]: item for item in document["objects"]}
 
-    assert _sha256(evidence) == document["tasks"][0]["validation"]["evidence_digest"]
+    assert (
+        digest_bytes(evidence) == document["tasks"][0]["validation"]["evidence_digest"]
+    )
     assert len(evidence) == objects[EVIDENCE_DIGEST]["size_bytes"] == 67
 
 
@@ -435,7 +427,7 @@ def test_fixture_materializes_every_object_at_its_deterministic_local_key() -> N
     assert len(document["objects"]) == 7
     for item in document["objects"]:
         payload = _object_path(DATASET_ROOT, item["digest"]).read_bytes()
-        assert _sha256(payload) == item["digest"]
+        assert digest_bytes(payload) == item["digest"]
         assert len(payload) == item["size_bytes"]
 
 
@@ -1054,7 +1046,7 @@ def _add_valid_app(root: Path, document: dict[str, Any]) -> dict[str, Any]:
     payload = b"ticket116 component fixture\n"
     component_file = component_root / "component.txt"
     component_file.write_bytes(payload)
-    blob_digest = _write_object(root, payload)
+    blob_digest = write_object(root, payload)
     layer_bytes = encode_layer_manifest(
         [
             LayerEntry(
@@ -1065,7 +1057,7 @@ def _add_valid_app(root: Path, document: dict[str, Any]) -> dict[str, Any]:
             )
         ]
     )
-    layer_digest = _write_object(root, layer_bytes)
+    layer_digest = write_object(root, layer_bytes)
     app["component"] = {
         "digest": directory_digest(component_root),
         "kind": "catalog_app",
@@ -1499,7 +1491,7 @@ async def test_app_component_refuses_tree_layer_and_resource_mismatches(
 
 def _add_diagnostic_object(root: Path, document: dict[str, Any]) -> None:
     payload = b'{"category":"converter_crash"}\n'
-    digest = _write_object(root, payload)
+    digest = write_object(root, payload)
     document["objects"].append(
         {
             "content_type": "application/json",
@@ -2775,7 +2767,7 @@ async def test_reviewed_approval_between_precheck_and_publication_is_never_priva
         session=session,
         admin_user_id=users["admin"],
         record=record,
-        digest=_sha256(b"a component tree the reviewer approved instead"),
+        digest=digest_bytes(b"a component tree the reviewer approved instead"),
     )
 
     report = await publisher.publish(canonical_private_app_import)
