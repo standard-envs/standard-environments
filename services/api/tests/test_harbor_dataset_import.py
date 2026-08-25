@@ -24,6 +24,7 @@ import sqlalchemy as sa
 # Re-exported in the redundant-alias form (`x as x`) so a test parameter of the
 # same name does not read as a redefinition of the import it resolves against.
 from harbor_dataset_test_support import (
+    BlockingVerifiedStorage,
     CanonicalFixture,
     FailingStorage,
     ForgetfulStorage,
@@ -31,18 +32,23 @@ from harbor_dataset_test_support import (
     RecordingStorage,
     ReviewedComponent,
     WrongReceiptStorage,
+    admin_principal,
     canonical_publication_count,
     imported_task_count,
     read_canonical_projection,
     seed_legacy_dataset,
     seed_open_new_task_draft,
+    session_scope_for,
+    snapshot_publication_rows,
     valid_storage,
+    write_redescribed_fixture,
 )
 from harbor_dataset_test_support import canonical_app_fixture as canonical_app_fixture
 from harbor_dataset_test_support import canonical_app_import as canonical_app_import
 from harbor_dataset_test_support import canonical_fixture as canonical_fixture
 from harbor_dataset_test_support import canonical_import as canonical_import
 from harbor_dataset_test_support import canonical_importer as canonical_importer
+from harbor_dataset_test_support import canonical_location as canonical_location
 from harbor_dataset_test_support import canonical_root as canonical_root
 from harbor_dataset_test_support import canonical_storage as canonical_storage
 from harbor_dataset_test_support import (
@@ -63,6 +69,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.services import harbor_dataset_publish as publisher_module
 from ge_api.services.bundles import IngestResult, harbor_content_digest, parse_bundle
 from ge_api.services.harbor_dataset_import import (
+    DatasetIdentity,
     HarborDatasetImporter,
     ImportLimits,
     LocalManifestReader,
@@ -72,6 +79,8 @@ from ge_api.services.harbor_dataset_import import (
 from ge_api.services.harbor_dataset_publish import (
     PostgresDatasetPublisher,
     PublicationRefused,
+    ResolvedComponent,
+    UploadedDataset,
 )
 from ge_api.services.image_spec import directory_digest
 from ge_core.layer_manifest import (
@@ -1834,3 +1843,347 @@ def test_publication_modules_import_without_source_adapter() -> None:
 
     assert [module.__name__ for module in reimported] == list(names)
     assert callable(reimported[1].PostgresDatasetPublisher.publish)
+
+
+# -- M2 terminal states -------------------------------------------------------
+#
+# Replay, identity conflict, post-upload failure, and cancellation. Each one
+# asserts about what survived rather than about what was returned: a status is
+# a claim, and the rows and the storage call log are the evidence for it.
+
+
+async def _row_totals(session: AsyncSession) -> tuple[int, int]:
+    """Every publication and every indexed task, whoever wrote them.
+
+    Unfiltered on purpose: a rollback assertion restricted to the import's own
+    identity would pass against a publisher that wrote the right rows under
+    the wrong one. Compared as a *delta* rather than against zero because the
+    claim is about what this operation left behind, and an absolute count
+    quietly also asserts that the whole database started empty -- a much
+    larger claim, owned by no test, and the one that broke when committed rows
+    first appeared in this suite.
+    """
+    return (
+        await canonical_publication_count(session),
+        await imported_task_count(session),
+    )
+
+
+class BlockingPublicationPublisher(PostgresDatasetPublisher):
+    """The real publisher, parked inside its one publication transaction.
+
+    Subclassed rather than monkeypatched so the barrier sits exactly where the
+    claim is. Everything -- the indexed tasks, the legacy projection, the
+    publication, its membership -- is written and flushed, the deferred
+    triggers have already run, and nothing has committed. A caller cancelled
+    at that point is the worst moment there is, and it must still leave no row.
+    """
+
+    def __init__(self, *, session: AsyncSession, admin_user_id: str) -> None:
+        super().__init__(
+            principal=admin_principal(admin_user_id),
+            storage=valid_storage(),
+            session_scope=session_scope_for(session),
+        )
+        self._session = session
+        self.after_first_flush = asyncio.Event()
+        self.release = asyncio.Event()
+        #: What `transaction_open()` reports while the transaction is still
+        #: open. Recorded so the reading taken during cleanup is known to be a
+        #: distinction the probe can actually make, rather than a constant.
+        self.open_at_flush = False
+
+    async def _publish_locked(
+        self,
+        session: AsyncSession,
+        validated: ValidatedDatasetImport,
+        uploaded: UploadedDataset,
+        resolved: tuple[ResolvedComponent, ...],
+    ) -> None:
+        await super()._publish_locked(session, validated, uploaded, resolved)
+        self.open_at_flush = self.transaction_open()
+        self.after_first_flush.set()
+        await self.release.wait()
+
+    async def committed_rows(self) -> int:
+        """Publications visible on this publisher's own session.
+
+        Read back through the session the cancelled transaction ran on, so a
+        savepoint that was never rolled back would still be counted here. The
+        caller compares two readings rather than one against zero.
+        """
+        return await canonical_publication_count(self._session)
+
+    def transaction_open(self) -> bool:
+        """Whether the publication transaction is still in progress.
+
+        Sampled from inside the importer's cleanup, which is the only way to
+        assert an *ordering* rather than an end state: rows that are absent
+        afterwards are equally absent whether the rollback happened before the
+        snapshots were removed or after.
+        """
+        return self._session.in_nested_transaction()
+
+
+@pytest.fixture
+def snapshot_parent(tmp_path: Path) -> Path:
+    parent = tmp_path / "snapshots"
+    parent.mkdir()
+    return parent
+
+
+@pytest.fixture
+def blocking_publisher(
+    session: AsyncSession, users: dict[str, str]
+) -> BlockingPublicationPublisher:
+    return BlockingPublicationPublisher(session=session, admin_user_id=users["admin"])
+
+
+@pytest.fixture
+def blocking_importer(
+    blocking_publisher: BlockingPublicationPublisher,
+    snapshot_parent: Path,
+    users: dict[str, str],
+) -> HarborDatasetImporter:
+    """The real M1 importer over a publisher that parks mid-transaction."""
+    return HarborDatasetImporter(
+        principal=admin_principal(users["admin"]),
+        reader=LocalManifestReader(),
+        publisher=blocking_publisher,
+        limits=ImportLimits(),
+        snapshot_parent=snapshot_parent,
+    )
+
+
+@pytest.fixture
+def conflicting_canonical_location(tmp_path: Path) -> tuple[ManifestLocation, str]:
+    fixture = write_redescribed_fixture(
+        tmp_path / "dataset-conflict",
+        "Reconverted from the same upstream revision by a later run.",
+    )
+    return ManifestLocation(root=fixture.root), fixture.manifest_digest
+
+
+@pytest.fixture
+async def accepted_identity(
+    canonical_importer: HarborDatasetImporter,
+    canonical_location: ManifestLocation,
+    manifest_digest: str,
+) -> DatasetIdentity:
+    """One published dataset, so the next import has something to collide with."""
+    report = await canonical_importer.import_harbor_dataset(
+        canonical_location, manifest_digest
+    )
+    assert report.status == "accepted"
+    assert report.dataset_identity is not None
+    return report.dataset_identity
+
+
+async def test_identical_manifest_replay_is_a_noop(
+    canonical_importer: HarborDatasetImporter,
+    canonical_location: ManifestLocation,
+    manifest_digest: str,
+    session: AsyncSession,
+    recording_storage: RecordingStorage,
+) -> None:
+    """The second import of the same bytes writes nothing, anywhere.
+
+    Not merely "returns duplicate": the rows are compared value by value,
+    `created_at` included, and the storage call log is compared as a sequence.
+    A publisher that re-uploaded every byte before discovering the duplicate
+    would return the same status and fail here, which is the whole point --
+    the short-circuit has to be in front of the upload, not behind it.
+    """
+    first = await canonical_importer.import_harbor_dataset(
+        canonical_location, manifest_digest
+    )
+    before = await snapshot_publication_rows(session, first.dataset_identity)
+    calls_before = tuple(recording_storage.calls)
+
+    replay = await canonical_importer.import_harbor_dataset(
+        canonical_location, manifest_digest
+    )
+    after = await snapshot_publication_rows(session, first.dataset_identity)
+
+    assert first.status == "accepted"
+    assert replay.status == "duplicate"
+    assert replay.dataset_identity == first.dataset_identity
+    assert replay.diagnostics == ()
+    assert after == before
+    assert tuple(recording_storage.calls) == calls_before
+    assert calls_before != ()
+
+
+async def test_identity_reuse_with_different_bytes_is_refused(
+    canonical_importer: HarborDatasetImporter,
+    conflicting_canonical_location: tuple[ManifestLocation, str],
+    accepted_identity: DatasetIdentity,
+    session: AsyncSession,
+    recording_storage: RecordingStorage,
+) -> None:
+    """A second conversion of the same identity is refused before it uploads."""
+    before = await snapshot_publication_rows(session, accepted_identity)
+    calls_before = tuple(recording_storage.calls)
+
+    report = await canonical_importer.import_harbor_dataset(
+        conflicting_canonical_location[0], conflicting_canonical_location[1]
+    )
+
+    assert report.status == "refused"
+    assert [item.code for item in report.diagnostics] == ["identity_conflict"]
+    assert report.manifest_digest == conflicting_canonical_location[1]
+    assert await snapshot_publication_rows(session, accepted_identity) == before
+    assert tuple(recording_storage.calls) == calls_before
+
+
+async def test_post_upload_database_failure_leaves_zero_relational_publication(
+    publisher_factory: PublisherFactory,
+    canonical_import: ValidatedDatasetImport,
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A database failure after a complete, verified upload publishes nothing.
+
+    The injected failure fires *after* `_publish_locked` has written and
+    flushed every row, which is the only place a partial publication could
+    survive. What must be left is exactly the content-addressed bytes -- the
+    ones a retry would write again at the same addresses -- and no row.
+    """
+    real_publish_locked = PostgresDatasetPublisher._publish_locked
+
+    async def fail_after_membership_flush(
+        publisher: PostgresDatasetPublisher,
+        session: AsyncSession,
+        validated: ValidatedDatasetImport,
+        uploaded: UploadedDataset,
+        resolved: tuple[ResolvedComponent, ...],
+    ) -> None:
+        await real_publish_locked(publisher, session, validated, uploaded, resolved)
+        raise sa.exc.SQLAlchemyError("injected post-upload database failure")
+
+    monkeypatch.setattr(
+        PostgresDatasetPublisher, "_publish_locked", fail_after_membership_flush
+    )
+    storage = RecordingStorage(valid_storage())
+    publisher = publisher_factory(storage)
+    before = await _row_totals(session)
+
+    with pytest.raises(
+        sa.exc.SQLAlchemyError, match="injected post-upload database failure"
+    ):
+        await publisher.publish(canonical_import)
+
+    assert storage.calls == ["put_bytes", "put_dir_layered", "put_file"]
+    assert await storage.exists(canonical_import.manifest_digest)
+    for record in canonical_import.manifest.objects:
+        assert await storage.exists(record.digest)
+    assert await _row_totals(session) == before
+
+
+async def test_cancelled_upload_leaves_only_verified_cas_and_no_relational_rows(
+    publisher_factory: PublisherFactory,
+    canonical_import: ValidatedDatasetImport,
+    session: AsyncSession,
+) -> None:
+    """Cancellation mid-upload withholds a report and writes no row.
+
+    The publisher must not convert cancellation into a terminal status: an
+    import that was stopped is neither accepted nor duplicate nor refused, and
+    reporting any of those would tell a caller something finished that did
+    not. What is allowed to survive is CAS, and only bytes the store can still
+    produce at the address it issued a receipt for.
+    """
+    storage = BlockingVerifiedStorage(block_on_call=2)
+    publisher = publisher_factory(storage)
+    before = await _row_totals(session)
+    operation = asyncio.create_task(publisher.publish(canonical_import))
+    # Bounded rather than bare: a publisher that stopped uploading before the
+    # gated write should fail this test, not park the suite on it.
+    await asyncio.wait_for(storage.blocked.wait(), timeout=30)
+
+    operation.cancel()
+    storage.release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await operation
+
+    assert storage.unverified_objects == set()
+    assert await storage.exists(canonical_import.manifest_digest)
+    assert await _row_totals(session) == before
+
+
+async def test_cancelled_publication_rolls_back_before_snapshot_cleanup(
+    blocking_importer: HarborDatasetImporter,
+    blocking_publisher: BlockingPublicationPublisher,
+    snapshot_parent: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cancelled with every row flushed, the transaction still leaves none.
+
+    The order is the claim, not just the end state: cleanup is sampled as it
+    runs and the publication transaction is already closed by then. And the
+    importer still owns that cleanup on the way out -- the mode-0700 snapshot
+    root it created is gone by the time the `CancelledError` reaches the
+    caller, because cancellation is not an excuse to leave extracted task
+    bundles on disk.
+    """
+    module = harbor_dataset_module()
+    original_rmtree = module.shutil.rmtree
+    open_during_cleanup: list[bool] = []
+
+    def observing_cleanup(*args: object, **kwargs: object) -> object:
+        open_during_cleanup.append(blocking_publisher.transaction_open())
+        return original_rmtree(*args, **kwargs)
+
+    monkeypatch.setattr(module.shutil, "rmtree", observing_cleanup)
+    before = await blocking_publisher.committed_rows()
+    operation = asyncio.create_task(
+        blocking_importer.import_harbor_dataset(
+            ManifestLocation(root=DATASET_ROOT), MANIFEST_DIGEST
+        )
+    )
+    while not blocking_publisher.after_first_flush.is_set() and not operation.done():
+        await asyncio.sleep(0.001)
+    assert blocking_publisher.after_first_flush.is_set()
+
+    operation.cancel()
+    blocking_publisher.release.set()
+
+    with pytest.raises(asyncio.CancelledError):
+        await operation
+
+    assert blocking_publisher.open_at_flush is True
+    assert open_during_cleanup == [False]
+    assert await blocking_publisher.committed_rows() == before
+    assert list(snapshot_parent.iterdir()) == []
+
+
+async def test_snapshot_cleanup_failure_does_not_report_accepted(
+    canonical_importer: HarborDatasetImporter,
+    canonical_location: ManifestLocation,
+    manifest_digest: str,
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A publication that succeeded and a cleanup that failed is not accepted.
+
+    Cleanup is the importer's, on every path (task 3), and it is fail-closed:
+    snapshots the importer cannot remove are extracted bundles left in a
+    temporary directory, and swallowing that to hand back the `accepted`
+    report the publisher earned would hide it behind a success.
+    """
+    module = harbor_dataset_module()
+
+    def refused_cleanup(*args: object, **kwargs: object) -> None:
+        assert kwargs.get("ignore_errors") is not True
+        raise OSError("cleanup refused")
+
+    monkeypatch.setattr(module.shutil, "rmtree", refused_cleanup)
+    before = await canonical_publication_count(session)
+
+    with pytest.raises(OSError, match="cleanup refused"):
+        await canonical_importer.import_harbor_dataset(
+            canonical_location, manifest_digest
+        )
+
+    monkeypatch.undo()
+    assert await canonical_publication_count(session) == before + 1

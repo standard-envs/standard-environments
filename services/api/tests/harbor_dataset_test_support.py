@@ -16,6 +16,7 @@ part a test could get wrong -- are still M1's.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import shutil
@@ -281,6 +282,83 @@ def write_two_task_fixture(root: Path) -> CanonicalFixture:
     return CanonicalFixture(root=root, manifest_digest=_write_manifest(root, document))
 
 
+def write_redescribed_fixture(root: Path, description: str) -> CanonicalFixture:
+    """The base fixture with one field no identity reads changed.
+
+    New manifest bytes, so a new manifest digest, over the exact same
+    `(name, version, source_revision_kind, source_revision_value)`. That is
+    the only way to build the collision the canonical identity check exists
+    for: the same dataset claimed twice by two different conversions.
+    """
+    write_base_fixture(root)
+    document = _read_manifest(root)
+    document["dataset"]["description"] = description
+    return CanonicalFixture(root=root, manifest_digest=_write_manifest(root, document))
+
+
+def write_unique_fixture(
+    root: Path, suffix: str, *, description: str | None = None
+) -> CanonicalFixture:
+    """The base fixture rewritten to a dataset and task identity nobody owns.
+
+    Concurrency tests commit their rows and never delete them, so every run
+    needs identities no earlier run took. Renaming is not a string edit on the
+    manifest alone: `_validate_task_snapshot` re-derives the Harbor digest, the
+    layer manifest, and the topology from the bytes on disk and compares them
+    to what the manifest declares, so the bundle's own `task.toml` has to move
+    too and every digest it feeds has to be recomputed.
+
+    `description` changes the manifest bytes -- and so the manifest digest --
+    while leaving all four parts of the canonical identity alone, which is
+    exactly the shape of an identity conflict.
+    """
+    write_base_fixture(root)
+    document = _read_manifest(root)
+    task = document["tasks"][0]
+    target_dir = root / f"tasks/minimal-no-app-{suffix}"
+    (root / task["bundle_path"]).rename(target_dir)
+    task_toml = target_dir / "task.toml"
+    renamed = task_toml.read_bytes().replace(
+        b'name = "fixture/minimal-no-app"',
+        f'name = "fixture/minimal-no-app-{suffix}"'.encode(),
+    )
+    task_toml.write_bytes(renamed)
+    renamed_digest = _write_object(root, renamed)
+    entries = _tree_entries(target_dir)
+    layer_bytes = encode_layer_manifest(entries)
+    layer_digest = _write_object(root, layer_bytes)
+    task["source_task_id"] = f"minimal-no-app-{suffix}"
+    task["harbor_name"] = f"fixture/minimal-no-app-{suffix}"
+    task["bundle_path"] = f"tasks/minimal-no-app-{suffix}"
+    task["bundle_digest"] = harbor_content_digest(target_dir)
+    task["bundle_manifest_digest"] = layer_digest
+    task["resources"] = _tree_resources(entries)
+    document["dataset"]["name"] = f"fixture/ticket116-{suffix}"
+    if description is not None:
+        document["dataset"]["description"] = description
+    # The superseded task.toml blob and layer manifest stay declared and stay
+    # on disk: M1 reads and verifies every declared object, and an entry it
+    # could not find would be a fixture bug wearing a publisher bug's clothes.
+    document["objects"].extend(
+        [
+            {
+                "content_type": None,
+                "digest": renamed_digest,
+                "kind": "blob",
+                "size_bytes": len(renamed),
+            },
+            {
+                "content_type": "application/vnd.ge.layer-manifest+json",
+                "digest": layer_digest,
+                "kind": "layered_manifest",
+                "size_bytes": len(layer_bytes),
+            },
+        ]
+    )
+    document["objects"].sort(key=lambda item: item["digest"])
+    return CanonicalFixture(root=root, manifest_digest=_write_manifest(root, document))
+
+
 def admin_principal(user_id: str = "dev-admin") -> Principal:
     return Principal(user_id=user_id, role=Role.ADMIN, display_name="Dev Admin")
 
@@ -470,6 +548,72 @@ class FailingStorage(RecordingStorage):
     async def put_dir_layered(self, source: Path) -> StoredObject:
         self._next_write()
         return await super().put_dir_layered(source)
+
+
+class BlockingVerifiedStorage(RecordingStorage):
+    """Real CAS that parks on the Nth write until it is released.
+
+    The gate is taken *before* the inner write, so a caller cancelled while
+    parked never started that write at all -- which is what makes the
+    "only verified CAS survives" assertion about the publisher's ordering
+    rather than about how far through a file copy the interpreter happened to
+    be.
+
+    Every receipt handed back is checked against the store immediately:
+    `unverified_objects` is the set of digests the store issued a receipt for
+    and then could not produce. It is empty for a store behaving correctly,
+    which is the point -- a cancelled upload must leave CAS holding only bytes
+    that are retrievable at the address it reported.
+    """
+
+    def __init__(self, *, block_on_call: int) -> None:
+        super().__init__(valid_storage())
+        self._block_on_call = block_on_call
+        self._writes = 0
+        self.blocked = asyncio.Event()
+        self.release = asyncio.Event()
+        self.unverified_objects: set[str] = set()
+
+    async def _gate(self) -> None:
+        self._writes += 1
+        if self._writes == self._block_on_call:
+            self.blocked.set()
+            await self.release.wait()
+
+    async def _verify(self, receipt: StoredObject) -> StoredObject:
+        if not await self._inner.exists(receipt.digest):
+            self.unverified_objects.add(receipt.digest)
+        return receipt
+
+    async def put_bytes(
+        self, data: bytes, *, content_type: str | None = None
+    ) -> StoredObject:
+        await self._gate()
+        return await self._verify(
+            await super().put_bytes(data, content_type=content_type)
+        )
+
+    async def put_file(
+        self,
+        source: Path,
+        *,
+        expected_digest: str,
+        content_type: str | None = None,
+    ) -> StoredObject:
+        await self._gate()
+        return await self._verify(
+            await super().put_file(
+                source, expected_digest=expected_digest, content_type=content_type
+            )
+        )
+
+    async def put_dir(self, source: Path) -> StoredObject:
+        await self._gate()
+        return await self._verify(await super().put_dir(source))
+
+    async def put_dir_layered(self, source: Path) -> StoredObject:
+        await self._gate()
+        return await self._verify(await super().put_dir_layered(source))
 
 
 def session_scope_for(session: AsyncSession) -> SessionScope:
@@ -667,6 +811,67 @@ async def imported_task_count(session: AsyncSession) -> int:
     indexed the right tasks under the wrong identity.
     """
     return (await session.scalar(sa.select(sa.func.count()).select_from(TaskRow))) or 0
+
+
+async def _rows(session: AsyncSession, statement: sa.Select[Any]) -> tuple[Any, ...]:
+    return tuple(tuple(row) for row in (await session.execute(statement)).all())
+
+
+async def snapshot_publication_rows(
+    session: AsyncSession, identity: tuple[str, str, str, str] | None
+) -> dict[str, tuple[Any, ...]]:
+    """Every row one canonical identity owns, values and timestamps included.
+
+    Read through Core selects over the mapped tables rather than through the
+    ORM, so server-defaulted columns -- `created_at` above all -- are part of
+    what is compared. A replay that deleted and rewrote the same logical rows
+    would compare equal on the ORM attributes a test thought to name, and
+    unequal here, which is the difference the no-op claim is actually about.
+    """
+    assert identity is not None
+    name, version, revision_kind, revision_value = identity
+    publications = sa.select(CanonicalDatasetPublication.__table__).where(
+        CanonicalDatasetPublication.name == name,
+        CanonicalDatasetPublication.version == version,
+        CanonicalDatasetPublication.source_revision_kind == revision_kind,
+        CanonicalDatasetPublication.source_revision_value == revision_value,
+    )
+    dataset_ids = publications.with_only_columns(
+        CanonicalDatasetPublication.dataset_id
+    ).scalar_subquery()
+    members = sa.select(CanonicalDatasetTask.__table__).where(
+        CanonicalDatasetTask.dataset_id.in_(dataset_ids)
+    )
+    return {
+        "datasets": await _rows(
+            session,
+            sa.select(Dataset.__table__)
+            .where(Dataset.dataset_id.in_(dataset_ids))
+            .order_by(Dataset.dataset_id),
+        ),
+        "publications": await _rows(
+            session, publications.order_by(CanonicalDatasetPublication.dataset_id)
+        ),
+        "members": await _rows(session, members.order_by(CanonicalDatasetTask.ordinal)),
+        "components": await _rows(
+            session,
+            sa.select(CanonicalDatasetComponent.__table__)
+            .where(CanonicalDatasetComponent.dataset_id.in_(dataset_ids))
+            .order_by(CanonicalDatasetComponent.app_identity),
+        ),
+        "tasks": await _rows(
+            session,
+            sa.select(TaskRow.__table__)
+            .where(
+                TaskRow.task_id.in_(
+                    members.with_only_columns(
+                        CanonicalDatasetTask.task_id
+                    ).scalar_subquery()
+                )
+            )
+            .order_by(TaskRow.task_id),
+        ),
+    }
 
 
 @dataclass(frozen=True, slots=True)
@@ -1001,14 +1206,26 @@ def recording_storage() -> RecordingStorage:
 
 
 @pytest.fixture
-def canonical_storage() -> ObjectStorage:
-    """The one CAS a full end-to-end import writes to and is read back from."""
-    return valid_storage()
+def canonical_storage(recording_storage: RecordingStorage) -> ObjectStorage:
+    """The one CAS a full end-to-end import writes to and is read back from.
+
+    The recording store rather than a bare one, and the *same* object the
+    `recording_storage` fixture hands out, so a test can hold the importer's
+    storage and its call log without wiring a second publisher: a replay that
+    claims to have uploaded nothing has to be asserted against the store the
+    import actually wrote through.
+    """
+    return recording_storage
 
 
 @pytest.fixture
 def canonical_root(canonical_fixture: CanonicalFixture) -> Path:
     return canonical_fixture.root
+
+
+@pytest.fixture
+def canonical_location(canonical_fixture: CanonicalFixture) -> ManifestLocation:
+    return ManifestLocation(root=canonical_fixture.root)
 
 
 @pytest.fixture

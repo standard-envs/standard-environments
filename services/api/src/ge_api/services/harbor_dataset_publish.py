@@ -482,16 +482,12 @@ class PostgresDatasetPublisher:
                 # state discovered late, not a crash. The scope rolls the
                 # transaction back on the way out.
                 raise PublicationRefused("task_identity_conflict", kind="task") from exc
-        entries = [
-            ManifestEntry(task.record.harbor_name, task.record.bundle_digest)
-            for task in validated.tasks
-        ]
         dataset = Dataset(
             name=manifest.dataset.name,
             org=manifest.dataset.name.partition("/")[0],
             version=manifest.dataset.version,
             description=manifest.dataset.description,
-            content_hash=dataset_content_hash(entries),
+            content_hash=_legacy_content_hash(validated),
             task_count=len(validated.tasks),
             harbor_payload=manifest.dataset.model_dump(mode="json"),
         )
