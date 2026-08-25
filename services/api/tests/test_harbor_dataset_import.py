@@ -603,6 +603,56 @@ async def test_manifest_binds_every_task_digest(tmp_path: Path) -> None:
     assert report.manifest_digest == MANIFEST_DIGEST
 
 
+async def test_publisher_receives_one_typed_validated_dataset_import(
+    tmp_path: Path,
+) -> None:
+    root = _copy_dataset(tmp_path)
+    captured: list[object] = []
+
+    class CapturingPublisher:
+        async def publish(self, validated: object) -> object:
+            captured.append(validated)
+            return harbor_dataset_module().ImportReport(
+                "accepted",
+                MANIFEST_DIGEST,
+                "ge.harbor-dataset-manifest/v1",
+                (
+                    "fixture/ticket116-minimal",
+                    "1.0.0",
+                    "sha256",
+                    "38e55cd12418088f565b565776363c05646a8c8662590f1c3f507b947c53b5ea",
+                ),
+                1,
+                0,
+                (),
+            )
+
+    module = harbor_dataset_module()
+    importer = module.HarborDatasetImporter(
+        principal=_admin(),
+        reader=module.LocalManifestReader(),
+        publisher=CapturingPublisher(),
+        limits=module.ImportLimits(),
+    )
+    report = await importer.import_harbor_dataset(
+        module.ManifestLocation(root=root), MANIFEST_DIGEST
+    )
+
+    validated = captured[0]
+    assert report.status == "accepted"
+    assert isinstance(validated, module.ValidatedDatasetImport)
+    assert validated.manifest_bytes == (root / MANIFEST_NAME).read_bytes()
+    assert validated.manifest_digest == MANIFEST_DIGEST
+    assert [item.record.ordinal for item in validated.tasks] == [0]
+    assert validated.tasks[0].snapshot.name == "minimal-no-app"
+    assert validated.components == ()
+    assert [item.record.kind for item in validated.objects] == ["evidence"]
+    assert (
+        validated.objects[0].snapshot.read_bytes()
+        == _object_path(root, EVIDENCE_DIGEST).read_bytes()
+    )
+
+
 @pytest.mark.parametrize(
     "root_value,manifest_path",
     [
