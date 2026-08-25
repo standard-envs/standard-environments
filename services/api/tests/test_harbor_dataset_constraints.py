@@ -26,7 +26,7 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
@@ -225,39 +225,37 @@ async def apply_invalid_canonical_mutation(
 ) -> None:
     """Break exactly one thing about the valid fixture, by raw SQL."""
     if case == "canonical_identity_duplicate":
-        new_dataset_id = uuid4()
+        # A single WITH-INSERT-SELECT statement: the CTE mints a second legacy
+        # `datasets` row sharing the fixture's (name, version) so the second
+        # publication's FK to it is satisfiable, and the outer INSERT reuses
+        # its returned `dataset_id` to publish under the *same*
+        # (name, version, source_revision_kind, source_revision_value) as the
+        # fixture's own publication -- tripping `uq_canonical_dataset_identity`
+        # (23505) without a second round trip.
         await session.execute(
             sa.text(
+                "WITH new_dataset AS ("
                 "INSERT INTO datasets "
-                "(dataset_id, name, org, version, content_hash, task_count, "
-                "harbor_payload) "
-                "VALUES (:dataset_id, :name, 'fixture', :version, :content_hash, 0, "
-                "'{}'::jsonb)"
-            ),
-            {
-                "dataset_id": new_dataset_id,
-                "name": fixture.dataset_name,
-                "version": fixture.dataset_version,
-                "content_hash": _digest("duplicate-identity-dataset"),
-            },
-        )
-        await session.execute(
-            sa.text(
+                "(name, org, version, content_hash, task_count, harbor_payload) "
+                "VALUES (:name, 'fixture', :version, :content_hash, 0, '{}'::jsonb) "
+                "RETURNING dataset_id"
+                ") "
                 "INSERT INTO canonical_dataset_publications "
                 "(dataset_id, name, version, source_revision_kind, "
                 "source_revision_value, "
                 "manifest_digest, manifest_format, converter_name, converter_version, "
                 "converter_mapping_digest, harbor_version, source_upstream, "
                 "license_expression, notices, created_by) "
-                "VALUES (:dataset_id, :name, :version, :kind, :value, "
+                "SELECT new_dataset.dataset_id, :name, :version, :kind, :value, "
                 ":manifest_digest, 'ge.harbor-dataset-manifest/v1', 'harbor-import', "
                 "'1.0.0', :mapping_digest, '1.0.0', 'https://example.invalid/source', "
-                "'Apache-2.0', ARRAY[]::text[], :created_by)"
+                "'Apache-2.0', ARRAY[]::text[], :created_by "
+                "FROM new_dataset"
             ),
             {
-                "dataset_id": new_dataset_id,
                 "name": fixture.dataset_name,
                 "version": fixture.dataset_version,
+                "content_hash": _digest("duplicate-identity-dataset"),
                 "kind": fixture.source_revision_kind,
                 "value": fixture.source_revision_value,
                 "manifest_digest": _digest("duplicate-identity-manifest"),
