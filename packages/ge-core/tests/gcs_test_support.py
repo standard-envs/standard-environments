@@ -202,23 +202,35 @@ class FakePageIterator:
         *,
         prefix: str,
         page_size: int | None,
+        page_token: str | None,
         kwargs: dict[str, Any],
     ) -> None:
         self._bucket = bucket
         self._prefix = prefix
         self._page_size = page_size or bucket.page_size
         self._kwargs = kwargs
+        self.next_page_token = page_token
 
     @property
     def pages(self) -> Iterator[list[FakeBlob]]:
         names = sorted(
             name for name in self._bucket.objects if name.startswith(self._prefix)
         )
-        for offset in range(0, len(names), self._page_size):
+        start = int(self.next_page_token or "0")
+        for offset in range(start, len(names), self._page_size):
             self._bucket._enter_remote("list_page", self._kwargs)
             try:
                 self._bucket.pages_requested += 1
+                page_token = None if offset == 0 else str(offset)
+                page_failures = self._bucket.list_page_failures.get(page_token, [])
+                failure = page_failures.pop(0) if page_failures else None
+                if failure is not None:
+                    raise failure
                 page = names[offset : offset + self._page_size]
+                next_offset = offset + self._page_size
+                self.next_page_token = (
+                    str(next_offset) if next_offset < len(names) else None
+                )
             finally:
                 self._bucket._leave_remote()
             yield [self._bucket.blob(name) for name in page]
@@ -241,6 +253,7 @@ class FakeBucket:
         self.download_as_bytes_calls = 0
         self.download_to_filename_calls = 0
         self.failures: dict[str, list[Exception]] = {}
+        self.list_page_failures: dict[str | None, list[Exception]] = {}
         self.race_before_create: dict[str, bytes] = {}
         self.precondition_error: Exception | None = None
         self.pages_requested = 0
@@ -264,10 +277,15 @@ class FakeBucket:
         *,
         prefix: str = "",
         page_size: int | None = None,
+        page_token: str | None = None,
         **kwargs: Any,
     ) -> FakePageIterator:
         return FakePageIterator(
-            self, prefix=prefix, page_size=page_size, kwargs=dict(kwargs)
+            self,
+            prefix=prefix,
+            page_size=page_size,
+            page_token=page_token,
+            kwargs=dict(kwargs),
         )
 
     def _store(self, name: str, data: bytes, content_type: str | None) -> None:
@@ -330,6 +348,7 @@ class FakeStorageClient:
         *,
         prefix: str = "",
         page_size: int | None = None,
+        page_token: str | None = None,
         **kwargs: Any,
     ) -> FakePageIterator:
         bucket = (
@@ -337,7 +356,12 @@ class FakeStorageClient:
             if isinstance(bucket_or_name, FakeBucket)
             else self.bucket(bucket_or_name)
         )
-        return bucket.list_blobs(prefix=prefix, page_size=page_size, **kwargs)
+        return bucket.list_blobs(
+            prefix=prefix,
+            page_size=page_size,
+            page_token=page_token,
+            **kwargs,
+        )
 
 
 def finite_timeouts(bucket: FakeBucket) -> list[float]:

@@ -338,6 +338,45 @@ async def test_pagination_fetches_one_provider_page_at_a_time() -> None:
     assert bucket.pages_requested == 11
 
 
+async def test_pagination_retries_a_transient_page_fetch_without_truncation() -> None:
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    expected: list[str] = []
+    for index in range(201):
+        payload = f"retry-listed-{index:04d}".encode()
+        digest = digest_of(payload)
+        expected.append(digest)
+        bucket.put_digest(digest, payload)
+    bucket.list_page_failures["100"] = [
+        google_exception("ServiceUnavailable", "transient page fetch")
+    ]
+    storage = gcs_storage(client, BUCKET)
+
+    listed = [digest async for digest in storage.iter_digests()]
+
+    assert listed == sorted(expected, key=key_for)
+    assert bucket.pages_requested == 4
+
+
+async def test_pagination_raises_when_transient_page_retries_are_exhausted() -> None:
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    for index in range(201):
+        payload = f"persistently-failing-list-{index:04d}".encode()
+        bucket.put_digest(digest_of(payload), payload)
+    failures = [
+        google_exception("ServiceUnavailable", f"persistent page fetch {attempt}")
+        for attempt in range(4)
+    ]
+    bucket.list_page_failures["100"] = failures.copy()
+    storage = gcs_storage(client, BUCKET)
+
+    with pytest.raises(type(failures[0]), match="persistent page fetch 3"):
+        _ = [digest async for digest in storage.iter_digests()]
+
+    assert bucket.pages_requested == 5
+
+
 def _ttl_seconds(expiration: dt.timedelta | dt.datetime | int | float) -> int:
     if isinstance(expiration, dt.timedelta):
         return int(expiration.total_seconds())

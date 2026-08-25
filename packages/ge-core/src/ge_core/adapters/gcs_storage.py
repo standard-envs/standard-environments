@@ -9,7 +9,7 @@ import stat
 import tarfile
 import tempfile
 import time
-from collections.abc import AsyncIterator, Callable, Coroutine, Iterator
+from collections.abc import AsyncIterator, Callable, Coroutine
 from contextlib import suppress
 from datetime import timedelta
 from pathlib import Path
@@ -88,13 +88,6 @@ def _copy_and_digest(source: Path, target: Path) -> tuple[str, int]:
             hasher.update(chunk)
             size += len(chunk)
     return f"sha256:{hasher.hexdigest()}", size
-
-
-def _next_page(pages: Iterator[Any]) -> tuple[bool, Any | None]:
-    try:
-        return True, next(pages)
-    except StopIteration:
-        return False, None
 
 
 def _clear_target(target: Path, remove_root: bool) -> None:
@@ -527,27 +520,33 @@ class GcsStorage:
         except NotFound:
             return False
 
-    async def iter_digests(self, prefix: str = "") -> AsyncIterator[str]:
-        iterator = await self._call(
-            self._client.list_blobs,
+    def _list_page(self, page_token: str | None) -> tuple[list[Any], str | None]:
+        iterator = self._client.list_blobs(
             self._bucket,
             prefix="sha256/",
             page_size=100,
+            page_token=page_token,
             timeout=_TIMEOUT,
             retry=None,
         )
-        pages = iter(iterator.pages)
+        page = next(iter(iterator.pages), None)
+        if page is None:
+            return [], None
+        return list(page), cast("str | None", iterator.next_page_token)
+
+    async def iter_digests(self, prefix: str = "") -> AsyncIterator[str]:
+        page_token: str | None = None
         while True:
-            present, page = await self._call(_next_page, pages)
-            if not present:
-                return
-            assert page is not None
+            page, next_page_token = await self._call(self._list_page, page_token)
             for blob in page:
                 hexdigest = blob.name.rsplit("/", 1)[-1]
                 digest = f"sha256:{hexdigest}"
                 _key_for(digest)
                 if digest.startswith(prefix) or hexdigest.startswith(prefix):
                     yield digest
+            if next_page_token is None:
+                return
+            page_token = next_page_token
 
     @staticmethod
     def _generate_signed_url(
