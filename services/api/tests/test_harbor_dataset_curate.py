@@ -23,6 +23,7 @@ from harbor_dataset_curate_support import (
 )
 
 from ge_api.services.harbor_dataset_curate import (
+    _DIR_MODE,
     CurationRefused,
     curate_dataset,
     digest_bytes,
@@ -733,3 +734,85 @@ def test_the_staging_directory_does_not_survive_a_refusal(tmp_path: Path) -> Non
         curate_dataset(source, curation_file_for(()), out)
 
     assert ".curate-staging" not in {item.name for item in out.iterdir()}
+
+
+def test_a_staged_file_left_behind_by_a_clean_run_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A leak on the success path must not ship inside a valid envelope.
+
+    Suppressing the removal error unconditionally means a stray staged file
+    survives, the manifest is written anyway, and its digest certifies an
+    envelope that carries a file nothing declares. The refusal path still gets
+    a best-effort removal -- there the original refusal is the more useful
+    error -- but a clean run that leaked has to say so.
+    """
+    source = tmp_path / "source"
+    out = tmp_path / "envelope"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"w\n")
+
+    def leak() -> None:
+        (out / ".curate-staging" / "orphan").write_bytes(b"stray incoming bytes\n")
+
+    hook_absorb(monkeypatch, relative="task.toml", action=leak, after=True)
+
+    with pytest.raises(CurationRefused) as caught:
+        curate_dataset(source, curation_file_for(()), out)
+
+    assert caught.value.code == "staging_leaked"
+    assert "orphan" in str(caught.value)
+
+
+def test_a_staging_leak_does_not_mask_the_refusal_that_caused_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The other half of the same rule.
+
+    While an exception is unwinding, the refusal already in flight is the
+    useful one. A second error raised on the way out replaces a named path
+    with a note about a temporary directory.
+    """
+    source = tmp_path / "source"
+    out = tmp_path / "envelope"
+    write_strict_harbor_tree(source, tasks=("alpha", "beta"), shared_payload=b"w\n")
+    (source / "tasks/beta/environment/link").symlink_to("world.bin")
+
+    def leak() -> None:
+        (out / ".curate-staging" / "orphan").write_bytes(b"stray incoming bytes\n")
+
+    hook_absorb(monkeypatch, relative="task.toml", action=leak, after=True)
+
+    with pytest.raises(CurationRefused) as caught:
+        curate_dataset(source, curation_file_for(()), out)
+
+    assert caught.value.code == "path_forbidden"
+    assert caught.value.detail == "tasks/beta/environment/link"
+
+
+def test_every_directory_in_the_envelope_carries_the_same_mode(
+    tmp_path: Path,
+) -> None:
+    """`umask 077` is an ordinary hardened default, not an exotic setup.
+
+    The envelope's shape must not depend on the shell that produced it, and
+    the object store is most of that shape: `objects/`, `objects/sha256/`, and
+    two fanout levels per digest are directories the walk never touches.
+    """
+    source = tmp_path / "source"
+    out = tmp_path / "envelope"
+    write_strict_harbor_tree(source, tasks=("alpha", "beta"), shared_payload=b"w\n")
+
+    previous = os.umask(0o077)
+    try:
+        curate_dataset(source, curation_file_for(()), out)
+    finally:
+        os.umask(previous)
+
+    modes = {
+        path.relative_to(out).as_posix() or ".": path.stat().st_mode & 0o777
+        for path in [out, *(item for item in out.rglob("*") if item.is_dir())]
+    }
+
+    assert set(modes.values()) == {_DIR_MODE}, modes
+    assert modes["."] == _DIR_MODE
+    assert any(name.startswith("objects/sha256/") for name in modes)

@@ -204,6 +204,25 @@ def _object_path(root: Path, digest: str) -> Path:
     return root / "objects/sha256" / hexdigest[:2] / hexdigest[2:4] / hexdigest
 
 
+def _make_directory(root: Path, target: Path) -> None:
+    """Create `target` under `root` at the envelope's fixed directory mode.
+
+    `Path.mkdir(mode=...)` is masked by the process umask, and with
+    `parents=True` the parents do not receive the requested mode at all -- so
+    under `umask 077` the envelope root and every `objects/sha256/aa/bb` level
+    come out 0700 while the task trees come out 0755. Each level is chmod'ed
+    on the way back up, which is what makes the emitted tree a property of the
+    curator rather than of the shell that ran it.
+    """
+    target.mkdir(parents=True, exist_ok=True)
+    current = target
+    while True:
+        current.chmod(_DIR_MODE)
+        if current == root:
+            return
+        current = current.parent
+
+
 def _hash_file(path: Path) -> tuple[str, int]:
     hasher = hashlib.sha256()
     size = 0
@@ -253,7 +272,7 @@ def write_object(root: Path, data: bytes) -> str:
     if target.exists():
         _verify_object(target, digest, len(data))
         return digest
-    target.parent.mkdir(parents=True, exist_ok=True)
+    _make_directory(root, target.parent)
     staging = target.with_name(f".{target.name}.incoming")
     staging.write_bytes(data)
     os.replace(staging, target)
@@ -282,7 +301,7 @@ class _ObjectStore:
         self.records: dict[str, ObjectRecord] = {}
         self.largest = 0
         self._staging = root / _STAGING
-        self._staging.mkdir(parents=True, exist_ok=True)
+        _make_directory(root, self._staging)
         self._sequence = 0
         #: `(digest, mode)` -> an existing file to hardlink from. One inode
         #: carries one mode, so identical bytes at two modes need two inodes.
@@ -343,16 +362,29 @@ class _ObjectStore:
         self._materialise(digest, mode, target, display)
         return LayerEntry(path=relative, digest=digest, size=size, mode=mode)
 
-    def close(self) -> None:
-        """Remove the staging directory, which is empty by now or leaked.
+    def close(self, *, strict: bool) -> None:
+        """Remove the staging directory, which is empty unless a file leaked.
 
-        Called while an exception may be unwinding, so a failure here must not
-        replace the refusal that caused it. A staging directory that survives
-        is the evidence that an incoming file leaked, which is worth more left
-        in place than converted into a second, less informative error.
+        `strict` is the difference between the two callers, and it matters.
+        On a clean run a surviving staged file must fail the curation: the
+        manifest is about to be written and its digest would certify an
+        envelope carrying a file nothing declares. While an exception is
+        unwinding, the refusal already in flight is the more useful error, so
+        the removal is best effort and the directory is left as the evidence.
         """
-        with contextlib.suppress(OSError):
+        try:
             self._staging.rmdir()
+            return
+        except OSError as exc:
+            if not strict:
+                return
+            failure = exc
+        leaked: list[str] = []
+        with contextlib.suppress(OSError):
+            leaked = sorted(item.name for item in self._staging.iterdir())
+        raise CurationRefused(
+            "staging_leaked", f"{self._staging} survived curation holding {leaked}"
+        ) from failure
 
     def _stage(
         self,
@@ -434,7 +466,7 @@ class _ObjectStore:
             _verify_object(target, digest, size)
             staging.unlink()
         else:
-            target.parent.mkdir(parents=True, exist_ok=True)
+            _make_directory(self.root, target.parent)
             os.replace(staging, target)
             target.chmod(REGULAR_MODE)
         self.blobs[digest] = size
@@ -758,7 +790,7 @@ def curate_dataset(
     started = time.monotonic()
     source = Path(source_root)
     root = Path(out_root)
-    root.mkdir(parents=True, exist_ok=True)
+    _make_directory(root, root)
 
     reader = LocalManifestReader()
     store = _ObjectStore(root)
@@ -766,30 +798,34 @@ def curate_dataset(
     with _refusals(str(source)):
         root_fd = reader.open_root(source)
     try:
-        with _refusals(DATASET_TOML.as_posix()):
-            raw = reader.read_manifest(root_fd, DATASET_TOML, limits)
-        dataset, members = _dataset_record(raw)
-        if len(members) > limits.max_tasks:
-            # The one limit the importer can only reach after the walk. The
-            # member count is known from the descriptor, so refusing here costs
-            # nothing and saves reading a corpus that was never going to import.
-            raise CurationRefused(
-                "resource_limit",
-                f"{len(members)} members exceeds max_tasks {limits.max_tasks}",
-            )
-        (root / "tasks").mkdir(mode=_DIR_MODE, exist_ok=True)
-        (root / "tasks").chmod(_DIR_MODE)
-        tasks: list[TaskRecord] = []
-        entries: dict[str, tuple[LayerEntry, ...]] = {}
-        for ordinal, member in enumerate(members):
-            record, layer = _curate_task(
-                reader, root_fd, store, root, ordinal, member, job, limits
-            )
-            tasks.append(record)
-            entries[record.bundle_path] = layer
-    finally:
-        os.close(root_fd)
-        store.close()
+        try:
+            with _refusals(DATASET_TOML.as_posix()):
+                raw = reader.read_manifest(root_fd, DATASET_TOML, limits)
+            dataset, members = _dataset_record(raw)
+            if len(members) > limits.max_tasks:
+                # The one limit the importer can only reach after the walk. The
+                # member count is known from the descriptor, so refusing here costs
+                # nothing and saves reading a corpus that was never going to import.
+                raise CurationRefused(
+                    "resource_limit",
+                    f"{len(members)} members exceeds max_tasks {limits.max_tasks}",
+                )
+            _make_directory(root, root / "tasks")
+            tasks: list[TaskRecord] = []
+            entries: dict[str, tuple[LayerEntry, ...]] = {}
+            for ordinal, member in enumerate(members):
+                record, layer = _curate_task(
+                    reader, root_fd, store, root, ordinal, member, job, limits
+                )
+                tasks.append(record)
+                entries[record.bundle_path] = layer
+        finally:
+            os.close(root_fd)
+    except BaseException:
+        # Best effort while unwinding: see `_ObjectStore.close`.
+        store.close(strict=False)
+        raise
+    store.close(strict=True)
 
     try:
         manifest = HarborDatasetManifestV1(
