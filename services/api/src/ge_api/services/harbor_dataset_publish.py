@@ -394,9 +394,15 @@ MANIFEST_CONTENT_TYPE = "application/vnd.ge.harbor-dataset-manifest.v1+json"
 
 @dataclass(frozen=True, slots=True)
 class UploadedComponent:
-    """One resolved app whose component tree is now in CAS."""
+    """One component tree in CAS, filed under the app identity that named it.
 
-    resolved: ResolvedComponent
+    Keyed on identity rather than on a `ResolvedComponent` because reviewed
+    and private apps upload through the same call and differ only in which
+    table their binding lands in. A receipt that knew which kind it was would
+    be carrying a distinction the upload phase does not make.
+    """
+
+    app_identity: str
     layer_manifest_digest: str
 
 
@@ -465,7 +471,7 @@ class PostgresDatasetPublisher:
     async def upload(
         self,
         validated: ValidatedDatasetImport,
-        resolved: tuple[ResolvedComponent, ...],
+        precheck: PublicationPrecheck,
     ) -> UploadedDataset:
         """Put every declared byte in CAS and check what the store says back.
 
@@ -479,7 +485,17 @@ class PostgresDatasetPublisher:
         order, components in app-identity order, standalone objects in digest
         order -- so two runs of the same dataset issue the same calls, and a
         test can assert on the sequence rather than on a set.
+
+        Every component tree M1 validated is uploaded, whether the preflight
+        bound it to a reviewed catalog component or planned it privately: the
+        dataset's tasks materialize from the bytes either way, and which
+        relational table the binding lands in is the publication transaction's
+        question, not this one's.
         """
+        # Unused: `upload` puts what the manifest declared, not what the
+        # preflight decided. Kept in the signature so the phase boundary stays
+        # explicit and a caller cannot reach the upload without a preflight.
+        del precheck
         manifest_receipt = await self._storage.put_bytes(
             validated.manifest_bytes,
             content_type=MANIFEST_CONTENT_TYPE,
@@ -495,7 +511,6 @@ class PostgresDatasetPublisher:
                 prepared.archive_digest, task.record.bundle_manifest_digest
             )
             prepared_tasks.append(prepared)
-        resolved_by_identity = {item.app_identity: item for item in resolved}
         uploaded_components: list[UploadedComponent] = []
         for entry in sorted(
             validated.components, key=lambda item: item.record.identity
@@ -506,7 +521,7 @@ class PostgresDatasetPublisher:
             )
             uploaded_components.append(
                 UploadedComponent(
-                    resolved=resolved_by_identity[entry.record.identity],
+                    app_identity=entry.record.identity,
                     layer_manifest_digest=component_receipt.digest,
                 )
             )
@@ -624,9 +639,7 @@ class PostgresDatasetPublisher:
         # row order that is otherwise entirely correct.
         await session.flush()
         resolved_by_identity = {item.app_identity: item for item in resolved}
-        uploaded_by_identity = {
-            item.resolved.app_identity: item for item in uploaded.components
-        }
+        uploaded_by_identity = {item.app_identity: item for item in uploaded.components}
         for item in validated.components:
             component = resolved_by_identity[item.record.identity]
             uploaded_component = uploaded_by_identity[item.record.identity]
@@ -708,7 +721,7 @@ class PostgresDatasetPublisher:
             initial = await self.precheck(validated)
             if initial.duplicate:
                 return self._report(validated, "duplicate")
-            uploaded = await self.upload(validated, initial.components)
+            uploaded = await self.upload(validated, initial)
             await self._require_declared_objects_present(validated)
             duplicate = False
             async with self._session_scope() as session:

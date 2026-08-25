@@ -24,6 +24,8 @@ import sqlalchemy as sa
 # Re-exported in the redundant-alias form (`x as x`) so a test parameter of the
 # same name does not read as a redefinition of the import it resolves against.
 from harbor_dataset_test_support import (
+    COMPONENT_SLUG,
+    PRIVATE_SLUG,
     BlockingVerifiedStorage,
     CanonicalFixture,
     FailingStorage,
@@ -35,6 +37,8 @@ from harbor_dataset_test_support import (
     admin_principal,
     canonical_publication_count,
     imported_task_count,
+    insert_reviewed_component,
+    publisher_for_session,
     read_canonical_projection,
     seed_legacy_dataset,
     seed_open_new_task_draft,
@@ -49,6 +53,12 @@ from harbor_dataset_test_support import canonical_fixture as canonical_fixture
 from harbor_dataset_test_support import canonical_import as canonical_import
 from harbor_dataset_test_support import canonical_importer as canonical_importer
 from harbor_dataset_test_support import canonical_location as canonical_location
+from harbor_dataset_test_support import (
+    canonical_private_app_fixture as canonical_private_app_fixture,
+)
+from harbor_dataset_test_support import (
+    canonical_private_app_import as canonical_private_app_import,
+)
 from harbor_dataset_test_support import canonical_root as canonical_root
 from harbor_dataset_test_support import canonical_storage as canonical_storage
 from harbor_dataset_test_support import (
@@ -89,6 +99,7 @@ from ge_core.layer_manifest import (
     digest_bytes,
     encode_layer_manifest,
 )
+from ge_core.models.catalog import SecurityReviewState
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.storage import ObjectStorage
 
@@ -1659,7 +1670,7 @@ async def test_manifest_task_component_upload_receipts_equal_declarations(
     reviewed_canonical_component: ReviewedComponent,
 ) -> None:
     precheck = await publisher.precheck(canonical_app_import)
-    uploaded = await publisher.upload(canonical_app_import, precheck.components)
+    uploaded = await publisher.upload(canonical_app_import, precheck)
 
     assert recording_storage.calls == [
         "put_bytes",
@@ -1681,6 +1692,71 @@ async def test_manifest_task_component_upload_receipts_equal_declarations(
     assert uploaded.objects[0].digest == canonical_app_import.objects[0].record.digest
 
 
+@pytest.fixture
+async def reviewed_private_fixture_catalog(
+    session: AsyncSession,
+    users: dict[str, str],
+    canonical_private_app_import: ValidatedDatasetImport,
+) -> None:
+    """The one reviewed app in the private fixture, approved and current.
+
+    The fixture's other app is deliberately unknown to the catalog, so seeding
+    only this one is what makes the import reach `upload` with one reviewed
+    binding and one private plan. Seeding both would delete the mixture the
+    upload phase is being asked about.
+    """
+    reviewed = next(
+        item.record
+        for item in canonical_private_app_import.components
+        if item.record.slug == COMPONENT_SLUG
+    )
+    await insert_reviewed_component(
+        session,
+        users["admin"],
+        reviewed,
+        app_state=SecurityReviewState.APPROVED,
+        component_state=SecurityReviewState.APPROVED,
+    )
+
+
+async def test_upload_verifies_reviewed_and_private_component_receipts(
+    session: AsyncSession,
+    users: dict[str, str],
+    canonical_private_app_import: ValidatedDatasetImport,
+    reviewed_private_fixture_catalog: None,
+) -> None:
+    """Both component trees go to CAS through the identical path.
+
+    A private component is not a lesser object: its bytes are content-
+    addressed and its receipt is checked against the manifest's declared
+    layer digest exactly like a reviewed one, because the dataset's tasks
+    will materialize from it.
+    """
+    storage = RecordingStorage(valid_storage())
+    publisher = publisher_for_session(session, users["admin"], storage=storage)
+    precheck = await publisher.precheck(canonical_private_app_import)
+
+    uploaded = await publisher.upload(canonical_private_app_import, precheck)
+
+    assert storage.calls == [
+        "put_bytes",
+        "put_dir_layered",
+        "put_dir_layered",
+        "put_dir_layered",
+    ] + ["put_file"] * len(canonical_private_app_import.objects)
+    assert [item.app_identity for item in uploaded.components] == [
+        PRIVATE_SLUG,
+        COMPONENT_SLUG,
+    ]
+    assert [item.layer_manifest_digest for item in uploaded.components] == [
+        entry.record.component.layer_manifest_digest
+        for entry in sorted(
+            canonical_private_app_import.components,
+            key=lambda value: value.record.identity,
+        )
+    ]
+
+
 @pytest.mark.parametrize("receipt_kind", ["manifest", "task", "component", "object"])
 async def test_wrong_upload_receipt_refuses_before_relational_write(
     publisher_factory: PublisherFactory,
@@ -1694,7 +1770,7 @@ async def test_wrong_upload_receipt_refuses_before_relational_write(
     precheck = await publisher.precheck(canonical_app_import)
 
     with pytest.raises(PublicationRefused) as caught:
-        await publisher.upload(canonical_app_import, precheck.components)
+        await publisher.upload(canonical_app_import, precheck)
 
     assert caught.value.code == "publication_conflict"
     assert caught.value.kind == "storage"
@@ -1711,7 +1787,7 @@ async def test_storage_failure_propagates_with_zero_relational_publication(
     precheck = await publisher.precheck(canonical_app_import)
 
     with pytest.raises(OSError, match="injected storage failure"):
-        await publisher.upload(canonical_app_import, precheck.components)
+        await publisher.upload(canonical_app_import, precheck)
 
     assert await canonical_publication_count(session) == 0
 
