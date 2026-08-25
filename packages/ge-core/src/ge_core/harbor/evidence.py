@@ -966,6 +966,23 @@ class _ObservationRotationCore:
                 verified_result = payload
         return None, verified_result
 
+    def _observed_artifact_reason(
+        self, output_dir: Path, state_dir: Path, observation: dict[str, object]
+    ) -> tuple[EvidenceInvalidReason | None, bytes | None]:
+        """Check one trial's END-observed artifacts against the shared key.
+
+        Single entry point for the END artifact contract, so every classification
+        that leaves admission reaches it the same way. The key read is shared and
+        therefore happens once per batch.
+        """
+        try:
+            key = self._read_shared_bytes(state_dir / "hmac.key")
+        except OSError:
+            key = b""
+        if len(key) < 32:
+            return "observation_failed", None
+        return self._artifact_mutation_reason(output_dir, observation, key), key
+
     def _artifact_mutation_reason(
         self,
         output_dir: Path,
@@ -1247,8 +1264,24 @@ class _ObservationRotationCore:
                 # nobody hashed. The compatibility projection is its permanent
                 # classification, and removing it here is what keeps the
                 # topology off the branch trust activation reads.
-                classified[trial_id] = FilesystemEvidence(
-                    "legacy_unverified", None, True
+                #
+                # Leaving admission must not lose the END artifact contract.
+                # Whatever END did observe for this trial is still checked
+                # first: the compatibility projection claims no provenance, but
+                # it is never a place a detected post-END mutation can hide.
+                artifact_reason = (
+                    None
+                    if observation.get("artifacts") == []
+                    else self._observed_artifact_reason(
+                        output_dir, state_dir, observation
+                    )[0]
+                )
+                classified[trial_id] = (
+                    FilesystemEvidence("legacy_unverified", None, True)
+                    if artifact_reason is None
+                    else FilesystemEvidence(
+                        "invalid", artifact_reason, False, receipt_digest
+                    )
                 )
                 del admissible[trial_id]
 
@@ -1269,20 +1302,9 @@ class _ObservationRotationCore:
                 )
                 return classified
 
-        key: bytes | None = None
         for trial_id, observation in admissible.items():
-            if key is None:
-                try:
-                    key = self._read_shared_bytes(state_dir / "hmac.key")
-                except OSError:
-                    key = b""
-            if len(key) < 32:
-                classified[trial_id] = FilesystemEvidence(
-                    "invalid", "observation_failed", False, receipt_digest
-                )
-                continue
-            mutation_reason = self._artifact_mutation_reason(
-                output_dir, observation, key
+            mutation_reason, key = self._observed_artifact_reason(
+                output_dir, state_dir, observation
             )
             if mutation_reason is not None:
                 classified[trial_id] = FilesystemEvidence(
