@@ -1,4 +1,4 @@
-"""Ticket 116 M2: preflight, upload, and the one canonical publication.
+"""Ticket 116 M2/M3: preflight, upload, and the one canonical publication.
 
 M1 (`harbor_dataset_import`) proves a manifest describes the bytes on disk.
 This module answers the questions that need the database: is this exact
@@ -6,6 +6,15 @@ publication already here, is any task identity it claims already occupied by
 different bytes, and is every app it depends on backed by one reviewed,
 non-superseded catalog component at the exact tree digest the manifest
 declares.
+
+**An app the shared catalog does not own is planned privately instead.** M2
+refused every manifest app that had no reviewed component; M3 splits that
+answer in two. Ownership is asked of `catalog_apps.slug` alone -- globally
+unique, so a row at that slug means the shared catalog governs the name and
+the reviewed rule above is the only rule that may bind it. Only a slug no
+catalog app holds is eligible for a private plan, and only when its definition
+is complete; a gap is still `unsupported_app_definition`. The preflight plans
+and refuses -- it writes no private row, here or anywhere.
 
 **Everything happens under locks taken in one fixed order.** The canonical
 dataset identity first, then the legacy suite key, then task identities in
@@ -94,6 +103,7 @@ from ge_api.services.bundles import (
     prepare_bundle,
 )
 from ge_api.services.harbor_dataset_import import (
+    AppRecord,
     ImportDiagnostic,
     ImportReport,
     ValidatedDatasetImport,
@@ -120,9 +130,51 @@ class ResolvedComponent:
 
 
 @dataclass(frozen=True, slots=True)
+class PrivateAppPlan:
+    """One manifest app the shared catalog does not own, ready to register.
+
+    Carries the whole `AppRecord` rather than a flattened projection because
+    every field the private tables store is a field M1 already validated;
+    re-listing them here would be a second place for the two to disagree.
+    """
+
+    record: AppRecord
+
+
+@dataclass(frozen=True, slots=True)
 class PublicationPrecheck:
     duplicate: bool
     components: tuple[ResolvedComponent, ...]
+    private_apps: tuple[PrivateAppPlan, ...] = ()
+    dataset_id: UUID | None = None
+
+
+def private_app_completeness_gap(
+    record: AppRecord, declared_digests: frozenset[str]
+) -> str | None:
+    """Name the field that stops this unknown app being registrable, or None.
+
+    M1 already refuses an app with no `install_lines`, without a 40-hex
+    `source_commit`, without a dump contract while stateful, or sharing an
+    identity with another app in the same manifest. This is what is left that
+    only the publisher can see, and each check names a field the corpus survey
+    found absent (proof `116-harbor-dataset-import.md:126-129`). Nothing is
+    filled in: a gap is a refusal, and a curator supplies the real value.
+
+    An empty `tools` list is *not* a gap: resources-only MCP servers are
+    legitimate, and the destructive-tool review applies to the tools an app
+    declares. V1 requires the key to be present, so an empty list is a stated
+    fact rather than a missing field.
+    """
+    definition = record.definition
+    if definition.is_stateful and definition.seed_data_digest is None:
+        return "seed_data_digest"
+    if (
+        definition.seed_data_digest is not None
+        and definition.seed_data_digest not in declared_digests
+    ):
+        return "seed_data_digest_undeclared"
+    return None
 
 
 class PublicationRefused(RuntimeError):
@@ -197,6 +249,76 @@ async def _lock_publication_identities(
         await _advisory_lock(session, f"ge:component:{entry.record.identity}")
 
 
+async def _resolve_app_locked(
+    session: AsyncSession,
+    record: AppRecord,
+    declared_digests: frozenset[str],
+) -> ResolvedComponent | PrivateAppPlan:
+    """Bind one manifest app to a reviewed component, or plan it as private.
+
+    The first question is ownership of the *name*, asked with no version,
+    review-state, or component predicate: `catalog_apps.slug` is globally
+    unique (ticket 113), so a row at this slug means the shared catalog
+    governs this app and the reviewed path is the only path. Anything else --
+    an unapproved app, a superseded component, a drifted component name -- is
+    a reviewed app in an unusable state, and letting it fall through to a
+    private registration would be an import routing around a security review
+    by declaring the bytes the reviewer refused.
+    """
+    catalog_owns_slug = await session.scalar(
+        sa.select(sa.literal(True))
+        .where(sa.exists().where(CatalogApp.slug == record.slug))
+        .limit(1)
+    )
+    if not catalog_owns_slug:
+        if private_app_completeness_gap(record, declared_digests) is not None:
+            raise PublicationRefused(
+                "unsupported_app_definition", status="unsupported", kind="app"
+            )
+        return PrivateAppPlan(record=record)
+    candidates = (
+        await session.execute(
+            sa.select(RegistryComponent, CatalogApp)
+            .join(CatalogApp, CatalogApp.app_id == RegistryComponent.app_id)
+            .where(
+                CatalogApp.slug == record.slug,
+                CatalogApp.version == record.version,
+                # Ticket 113's binding: the component names the app's slug
+                # and carries the app's version, not merely a foreign key
+                # to it.
+                RegistryComponent.name == record.slug,
+                RegistryComponent.version == record.version,
+            )
+        )
+    ).all()
+    active = [
+        candidate
+        for candidate, catalog_app in candidates
+        if catalog_app.review_state is SecurityReviewState.APPROVED
+        and candidate.kind is ComponentKind.CATALOG_APP
+        and candidate.review_state is SecurityReviewState.APPROVED
+        and candidate.superseded_by_component_id is None
+    ]
+    if not candidates or not active:
+        raise PublicationRefused(
+            "unsupported_app_definition", status="unsupported", kind="app"
+        )
+    matching = [
+        candidate for candidate in active if candidate.digest == record.component.digest
+    ]
+    if len(matching) != 1:
+        raise PublicationRefused("reviewed_component_conflict", kind="app")
+    component = matching[0]
+    return ResolvedComponent(
+        app_identity=record.identity,
+        app_slug=record.slug,
+        app_version=record.version,
+        component_id=component.component_id,
+        component_digest=component.digest,
+        layer_manifest_digest=record.component.layer_manifest_digest,
+    )
+
+
 async def _classify_locked(
     session: AsyncSession, validated: ValidatedDatasetImport
 ) -> PublicationPrecheck:
@@ -212,7 +334,9 @@ async def _classify_locked(
     )
     if publication is not None:
         if publication.manifest_digest == validated.manifest_digest:
-            return PublicationPrecheck(duplicate=True, components=())
+            return PublicationPrecheck(
+                duplicate=True, components=(), dataset_id=publication.dataset_id
+            )
         raise PublicationRefused("identity_conflict")
 
     # No canonical publication owns this four-part identity, so any legacy
@@ -245,55 +369,21 @@ async def _classify_locked(
         ):
             raise PublicationRefused("task_identity_conflict", kind="task")
 
+    # Derived once rather than per app: it is a property of the manifest, and
+    # asking each app to rebuild it would make the gate's cost quadratic in a
+    # dataset's app count for an answer that cannot change between iterations.
+    declared_digests = frozenset(item.digest for item in validated.manifest.objects)
     resolved: list[ResolvedComponent] = []
+    private: list[PrivateAppPlan] = []
     for entry in sorted(validated.components, key=lambda value: value.record.identity):
-        app = entry.record
-        candidates = (
-            await session.execute(
-                sa.select(RegistryComponent, CatalogApp)
-                .join(CatalogApp, CatalogApp.app_id == RegistryComponent.app_id)
-                .where(
-                    CatalogApp.slug == app.slug,
-                    CatalogApp.version == app.version,
-                    # Ticket 113's binding: the component names the app's slug
-                    # and carries the app's version, not merely a foreign key
-                    # to it.
-                    RegistryComponent.name == app.slug,
-                    RegistryComponent.version == app.version,
-                )
-            )
-        ).all()
-        active = [
-            candidate
-            for candidate, catalog_app in candidates
-            if catalog_app.review_state is SecurityReviewState.APPROVED
-            and candidate.kind is ComponentKind.CATALOG_APP
-            and candidate.review_state is SecurityReviewState.APPROVED
-            and candidate.superseded_by_component_id is None
-        ]
-        if not candidates or not active:
-            raise PublicationRefused(
-                "unsupported_app_definition", status="unsupported", kind="app"
-            )
-        matching = [
-            candidate
-            for candidate in active
-            if candidate.digest == app.component.digest
-        ]
-        if len(matching) != 1:
-            raise PublicationRefused("reviewed_component_conflict", kind="app")
-        component = matching[0]
-        resolved.append(
-            ResolvedComponent(
-                app_identity=app.identity,
-                app_slug=app.slug,
-                app_version=app.version,
-                component_id=component.component_id,
-                component_digest=component.digest,
-                layer_manifest_digest=app.component.layer_manifest_digest,
-            )
-        )
-    return PublicationPrecheck(duplicate=False, components=tuple(resolved))
+        binding = await _resolve_app_locked(session, entry.record, declared_digests)
+        if isinstance(binding, PrivateAppPlan):
+            private.append(binding)
+        else:
+            resolved.append(binding)
+    return PublicationPrecheck(
+        duplicate=False, components=tuple(resolved), private_apps=tuple(private)
+    )
 
 
 #: What the manifest object is stored as. A content type rather than a bare

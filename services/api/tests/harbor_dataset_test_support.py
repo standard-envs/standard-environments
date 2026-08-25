@@ -24,7 +24,7 @@ import tempfile
 import weakref
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -40,6 +40,7 @@ from ge_api.db.tables import (
     CanonicalDatasetTask,
     CatalogApp,
     Dataset,
+    DatasetPrivateApp,
     DraftRevision,
     RegistryComponent,
     TaskDraft,
@@ -76,6 +77,9 @@ SOURCE_DATASET_ROOT = Path(__file__).parent / "data/harbor-dataset-v1"
 COMPONENT_PATH = "components/secret-app"
 COMPONENT_SLUG = "secret-app"
 COMPONENT_VERSION = "1.0.0"
+PRIVATE_SLUG = "private-app"
+PRIVATE_VERSION = "2.1.0"
+PRIVATE_PATH = f"components/{PRIVATE_SLUG}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -228,6 +232,121 @@ def write_acceptance_fixture(root: Path) -> CanonicalFixture:
     raw = rfc8785.dumps(document) + b"\n"
     manifest_path.write_bytes(raw)
     return CanonicalFixture(root=root, manifest_digest=_sha256(raw))
+
+
+def _private_app_record(root: Path) -> dict[str, Any]:
+    """One unknown app whose every field is observed, not synthesized."""
+    component_root = root / PRIVATE_PATH
+    component_root.mkdir(parents=True)
+    payload = b"ticket116 private component fixture\n"
+    (component_root / "server.py").write_bytes(payload)
+    seed = b"ticket116 private seed world\n"
+    seed_digest = _write_object(root, seed)
+    entries = _tree_entries(component_root)
+    for entry in entries:
+        if entry.digest is not None:
+            _write_object(root, (component_root / entry.path).read_bytes())
+    layer_bytes = encode_layer_manifest(entries)
+    layer_digest = _write_object(root, layer_bytes)
+    return {
+        "component": {
+            "digest": directory_digest(component_root),
+            "kind": "catalog_app",
+            "layer_manifest_digest": layer_digest,
+            "path": PRIVATE_PATH,
+            "resources": _tree_resources(entries),
+        },
+        "definition": {
+            "args": ["--serve"],
+            "command": "private-app",
+            "credentials": [
+                {
+                    "description": "Upstream API key",
+                    "env_var": "PRIVATE_APP_API_KEY",
+                    "required": True,
+                    "third_party_api": True,
+                },
+                {
+                    "description": "Optional debug endpoint",
+                    "env_var": "PRIVATE_APP_DEBUG_URL",
+                    "required": False,
+                    "third_party_api": False,
+                },
+            ],
+            "description": "Ticket 116 unknown app fixture",
+            "image_ref": "example.invalid/private-app@sha256:" + "2" * 64,
+            "install_lines": ["uv sync --all-extras"],
+            "is_stateful": True,
+            "license_expression": "Apache-2.0",
+            "name": "Private App",
+            "seed_data_digest": seed_digest,
+            "source_commit": "3" * 40,
+            "source_repo_url": "https://example.invalid/private-app.git",
+            "state_dump_command": "private-app dump",
+            "state_dump_path": "/tmp/private-app.tar.gz",
+            "tools": [
+                {
+                    "description": "Delete one record",
+                    "is_destructive": True,
+                    "name": "delete_record",
+                },
+                {
+                    "description": "Read one record",
+                    "is_destructive": False,
+                    "name": "read_record",
+                },
+            ],
+            "transport": "stdio",
+            "url": None,
+        },
+        "identity": PRIVATE_SLUG,
+        "slug": PRIVATE_SLUG,
+        "version": PRIVATE_VERSION,
+    }
+
+
+def write_private_app_fixture(root: Path) -> CanonicalFixture:
+    """The reviewed-app fixture plus one unknown-but-complete app.
+
+    Two apps rather than one on purpose: the reviewed and private branches
+    have to be exercised by a single publication, because the thing worth
+    proving is that one dataset can depend on both at once and that the two
+    bindings land in different tables.
+    """
+    write_acceptance_fixture(root)
+    document = _read_manifest(root)
+    private = _private_app_record(root)
+    document["apps"] = sorted(
+        [*document["apps"], private], key=lambda item: item["identity"]
+    )
+    document["tasks"][0]["app_identities"] = sorted(
+        item["identity"] for item in document["apps"]
+    )
+    seen = {item["digest"] for item in document["objects"]}
+    for path in sorted((root / "objects/sha256").rglob("*")):
+        if not path.is_file() or _sha256(path.read_bytes()) in seen:
+            continue
+        payload = path.read_bytes()
+        digest = _sha256(payload)
+        seen.add(digest)
+        document["objects"].append(
+            {
+                "content_type": (
+                    "application/vnd.ge.layer-manifest+json"
+                    if digest == private["component"]["layer_manifest_digest"]
+                    else None
+                ),
+                "digest": digest,
+                "kind": (
+                    "layered_manifest"
+                    if digest == private["component"]["layer_manifest_digest"]
+                    else "blob"
+                ),
+                "size_bytes": len(payload),
+            }
+        )
+    document["objects"].sort(key=lambda item: item["digest"])
+    return CanonicalFixture(root=root, manifest_digest=_write_manifest(root, document))
 
 
 def write_two_task_fixture(root: Path) -> CanonicalFixture:
@@ -753,6 +872,56 @@ async def validated_import(
     return publisher.captured
 
 
+#: What each `degrade_private_app` case does to the unknown app's definition.
+#: Both are gaps M1 has no opinion about -- it never asks whether a stateful
+#: app names seed bytes, nor whether the digest it names is one the manifest
+#: declares -- so both survive validation and reach the publisher intact.
+_PRIVATE_APP_DEGRADATIONS: dict[str, dict[str, Any]] = {
+    "stateful_without_seed": {"seed_data_digest": None},
+    "seed_digest_not_declared": {
+        "seed_data_digest": _sha256(b"seed bytes this dataset never carried")
+    },
+}
+
+
+def revise_private_app(
+    validated: ValidatedDatasetImport, **update: Any
+) -> ValidatedDatasetImport:
+    """Rebuild one import with the unknown app's definition field-swapped.
+
+    Only `components` is rebuilt. The manifest bytes, their digest, and the
+    `HarborDatasetManifestV1` parsed from them are the ones M1 produced and
+    stay untouched, because every question this reaches is a publisher-level
+    one: editing the manifest would turn it into an M1 parse failure and the
+    test would stop being about the publisher at all. `_classify_locked` reads
+    the app definitions from `components` and the declared digests from
+    `manifest.objects`, so the swap lands exactly where the gate reads.
+    """
+    return replace(
+        validated,
+        components=tuple(
+            item
+            if item.record.slug != PRIVATE_SLUG
+            else replace(
+                item,
+                record=item.record.model_copy(
+                    update={
+                        "definition": item.record.definition.model_copy(update=update)
+                    }
+                ),
+            )
+            for item in validated.components
+        ),
+    )
+
+
+def degrade_private_app(
+    validated: ValidatedDatasetImport, case: str
+) -> ValidatedDatasetImport:
+    """One named gap, applied to the unknown app's definition."""
+    return revise_private_app(validated, **_PRIVATE_APP_DEGRADATIONS[case])
+
+
 # -- pytest fixtures ---------------------------------------------------------
 
 
@@ -786,6 +955,20 @@ async def canonical_app_import(
 
 
 @pytest.fixture
+def canonical_private_app_fixture(tmp_path: Path) -> CanonicalFixture:
+    return write_private_app_fixture(tmp_path / "dataset-private")
+
+
+@pytest.fixture
+async def canonical_private_app_import(
+    canonical_private_app_fixture: CanonicalFixture, tmp_path: Path
+) -> ValidatedDatasetImport:
+    return await validated_import(
+        canonical_private_app_fixture, tmp_path / "keep-private"
+    )
+
+
+@pytest.fixture
 async def canonical_two_task_import(
     canonical_two_task_fixture: CanonicalFixture, tmp_path: Path
 ) -> ValidatedDatasetImport:
@@ -800,6 +983,18 @@ async def canonical_publication_count(session: AsyncSession) -> int:
         await session.scalar(
             sa.select(sa.func.count()).select_from(CanonicalDatasetPublication)
         )
+    ) or 0
+
+
+async def private_app_count(session: AsyncSession) -> int:
+    """Every private app row, whoever wrote it.
+
+    Unfiltered for the same reason `imported_task_count` is: a refusal
+    assertion scoped to the identity under test would pass against a publisher
+    that registered the app under some other identity.
+    """
+    return (
+        await session.scalar(sa.select(sa.func.count()).select_from(DatasetPrivateApp))
     ) or 0
 
 
@@ -952,6 +1147,7 @@ async def insert_reviewed_component(
     org: str = "fixture",
     superseded: bool = False,
     app_id: UUID | None = None,
+    app_version: str | None = None,
     component_name: str | None = None,
     component_version: str | None = None,
 ) -> ReviewedComponent:
@@ -962,12 +1158,18 @@ async def insert_reviewed_component(
     the authoring selector requires and what this preflight has to agree with.
     `component_name` and `component_version` override exactly that binding, so
     a test can seed the divergence 113's selector rejects.
+
+    `app_version` moves *both* halves off the manifest's version at once, which
+    is a different seed entirely: the binding stays coherent and the catalog
+    simply governs this slug at some other version. That is the shadowing case
+    -- the name is owned, the manifest's version is not published under it.
     """
+    version = app_version if app_version is not None else record.version
     if app_id is None:
         app = CatalogApp(
             slug=record.slug,
             name=record.definition.name,
-            version=record.version,
+            version=version,
             source_repo_url=record.definition.source_repo_url,
             source_commit=record.definition.source_commit,
             license=record.definition.license_expression,
@@ -983,7 +1185,7 @@ async def insert_reviewed_component(
         kind=ComponentKind.CATALOG_APP,
         org=org,
         name=component_name if component_name is not None else record.slug,
-        version=component_version if component_version is not None else record.version,
+        version=component_version if component_version is not None else version,
         digest=digest if digest is not None else record.component.digest,
         publisher_id=admin_user_id,
         app_id=app_id,
@@ -1009,8 +1211,6 @@ async def seed_component_case(
     record = validated.components[0].record
     approved = SecurityReviewState.APPROVED
     submitted = SecurityReviewState.SUBMITTED
-    if case == "unknown":
-        return
     if case == "app_unapproved":
         await insert_reviewed_component(
             session,
