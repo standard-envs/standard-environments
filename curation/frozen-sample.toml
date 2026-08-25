@@ -1,0 +1,244 @@
+# The frozen 20-item sample -- ticket 116 M4, exit criterion 116-E2.
+#
+# Twenty `dataset/task` identities chosen from structural attributes before any
+# task outcome was known (no RNG; the inventory's own selection, recorded at
+# `planning/DATASET_HARBOR_INVENTORY_ANSWERS.md:266-323`). They are the
+# cross-corpus parser and schema preflight: twenty different corpora, twenty
+# different shapes, one curator. **No member may be silently replaced.**
+#
+# Each block carries the member's identity, the subset it landed in, the
+# curation refusal code frozen against it if it refuses, and a one-line reason
+# citing the fact that put it there.
+# `services/api/tests/test_harbor_dataset_sample.py` asserts all of it back
+# against the mount.
+#
+# THIS IS NOT A CURATION FILE. It has no `[harbor]`, `[provenance]`, or
+# `[apps]`, and the curator does not read it. Commit `ebfbf58`, "honour only
+# Harbor's own dataset descriptors", removed curation files from this branch
+# entirely: `curate_dataset` now derives every manifest record from
+# `tasks/dataset.toml` and emits `apps = []`, so there is nothing left for a
+# human to declare. The file keeps its `curation/` home because the plan and
+# task 10's acceptance name that path; the directory has no other contents.
+#
+# `--limit 1` IS THE SELECTOR. Every one of the twenty is the first `[[tasks]]`
+# entry of its dataset's descriptor, which is what makes a single member
+# reproducible with no per-task selector anywhere in production code:
+#
+#     ge-ingest dataset-curate /Volumes/datasets/harbor-datasets/<dataset> \
+#       --out <envelope> --limit 1
+#
+# `test_every_frozen_member_is_the_first_entry_of_its_descriptor` is what
+# notices if a corpus refresh ever reorders one.
+#
+# ---------------------------------------------------------------------------
+# THE SPLIT, AND WHY IT IS NOT THE PLAN'S
+#
+# The plan proposed twelve `publishable` and eight `expected_refusal`, inferred
+# from the design packet's "role in conformance" column -- the members it
+# describes as *blocked*, *errored*, or *in progress*. Running the real curator
+# over all twenty on 2026-08-25 gives **19 publishable, 1 expected_refusal**.
+# Nothing was dropped and nothing was substituted; every row records what was
+# observed.
+#
+# Two independent reasons, and it is worth keeping them apart.
+#
+# **First, "blocked" and "in progress" were never claims about convertibility.**
+# They describe a benchmark's authoring state upstream, or the outcome of trials
+# run against it. The curator reads a strict Harbor tree. Six members the plan
+# expected to refuse -- aa-omniscience, ale, fortress-adversarial, officeqa,
+# researchrubrics, aa-briefcase-lite -- convert without a complaint, and the
+# three with no `solution/` directory (handbook, ale, enterpriseops) are only
+# *recorded* as such: nothing in the pipeline requires one.
+#
+# **Second, the refusal that did exist was abolished mid-milestone.** An earlier
+# pass of this task, run on 2026-08-25 against commit `56e46a1`, measured five
+# `app_uncurated` refusals -- apex-accounting, gdpval, aa-briefcase-lite,
+# enterpriseops, mcp-atlas, each declaring MCP servers whose V1 AppDefinitions
+# nobody had established -- and one `unsupported_app_definition` at publication
+# time for apex-agents, whose five stateful vendored servers declared no
+# `seed_data_digest`. `ebfbf58` removed the concept those six refusals were
+# about. An MCP server is not something Harbor has a concept of, so the servers
+# now travel as the bytes they are, inside the task trees that carry them, and
+# there is no declaration left to be incomplete.
+#
+# What survives is one member and one real defect in the corpus, below.
+#
+# ---------------------------------------------------------------------------
+# THE ONE REFUSAL
+#
+# `handbook` is the only member the curator will not convert, and it is not a
+# gap in anybody's metadata. `tasks/dataset.toml` names the member
+# `handbook/finance-meridian-partners-158b9045`, with hyphens; the tree on disk
+# is `tasks/finance_meridian_partners_158b9045`, with underscores. All 65
+# members of that corpus are the same way. `bundle_path` comes from the
+# descriptor name -- it has to, because the descriptor is the only thing that
+# fixes ordinal order -- so the curator opens a directory that is not there.
+#
+# The frozen sample therefore carries both spellings: `task` is the directory
+# and `descriptor_task_id` is the descriptor. That is what lets it assert the
+# member is still present on the mount *and* still its descriptor's first
+# entry, while pinning the refusal the mismatch causes.
+#
+# ---------------------------------------------------------------------------
+
+[[members]]
+# S1 -- ordinary separate-Docker; errored corpus
+key = "aa-omniscience/1"
+dataset = "aa-omniscience"
+task = "1"
+subset = "publishable"
+reason = "Curates clean: task_total=1, failure_total=0, 9 files into 8 objects, 11,704 logical bytes over 11,687 unique (probe 2026-08-25)."
+
+[[members]]
+# S3 -- shared verifier; F2P/P2P ground truth
+key = "apex-swe/1-aws-s3-snapshots"
+dataset = "apex-swe"
+task = "1-aws-s3-snapshots"
+subset = "publishable"
+reason = "Curates clean: task_total=1, failure_total=0, 129 files into 117 objects, 13,396,600 logical bytes over 13,288,733 unique (probe 2026-08-25)."
+
+[[members]]
+# S4 -- stateless MCP; shared; blocked
+key = "handbook/finance_meridian_partners_158b9045"
+dataset = "handbook"
+task = "finance_meridian_partners_158b9045"
+descriptor_task_id = "finance-meridian-partners-158b9045"
+subset = "expected_refusal"
+expected_code = "path_forbidden"
+reason = "tasks/dataset.toml names handbook/finance-meridian-partners-158b9045 while the tree on disk is tasks/finance_meridian_partners_158b9045, so the descriptor resolves to no directory at all; all 65 members of the corpus are the same way (probe 2026-08-25). The census also found no solution/ directory."
+
+[[members]]
+# S5 -- seeded stateful MCP shape
+key = "apex-accounting/world-9-task-13"
+dataset = "apex-accounting"
+task = "world-9-task-13"
+subset = "publishable"
+reason = "Curates clean: task_total=1, failure_total=0, 102 files into 102 objects, 3,871,151 logical bytes over 3,871,151 unique (probe 2026-08-25). Its 6 declared MCP servers travel as the bytes under environment/, and the task record names no app."
+
+[[members]]
+# S6 -- criteria-heavy; large artifacts
+key = "gdpval/accountants-and-auditors-43dc9778"
+dataset = "gdpval"
+task = "accountants-and-auditors-43dc9778"
+subset = "publishable"
+reason = "Curates clean: task_total=1, failure_total=0, 36 files into 32 objects, 4,544,605 logical bytes over 3,412,569 unique (probe 2026-08-25). Its 6 declared MCP servers travel as bytes; 4.5 MB logical collapses to 3.4 MB unique."
+
+[[members]]
+# S7 -- signed/unusual weights
+key = "healthbench/theme-communication-020af6dd"
+dataset = "healthbench"
+task = "theme-communication-020af6dd"
+subset = "publishable"
+reason = "Curates clean: task_total=1, failure_total=0, 12 files into 12 objects, 24,686 logical bytes over 24,686 unique (probe 2026-08-25)."
+
+[[members]]
+# S8 -- ground truth; shared verifier
+key = "apex-swe-observability/0xpolygon-bor-1710"
+dataset = "apex-swe-observability"
+task = "0xpolygon-bor-1710"
+subset = "publishable"
+reason = "Curates clean: task_total=1, failure_total=0, 2,668 files into 2,584 objects, 111,843,070 logical bytes over 111,666,211 unique (probe 2026-08-25). The sample's widest tree, and the only one whose walk is measured in minutes rather than seconds."
+
+[[members]]
+# S9 -- errored/missing; blocked; large
+key = "ale/agriculture-env-crop-rotation-d02"
+dataset = "ale"
+task = "agriculture-env-crop-rotation-d02"
+subset = "publishable"
+reason = "Curates clean: task_total=1, failure_total=0, 22 files into 21 objects, 126,550,426 logical bytes over 126,550,426 unique (probe 2026-08-25). The census found no solution/ directory, which is recorded rather than acted on: nothing in the pipeline requires one. One file is 126.4 MB."
+
+[[members]]
+# S10 -- known conversion failure/in progress
+key = "aa-briefcase-lite/w1-t1"
+dataset = "aa-briefcase-lite"
+task = "w1-t1"
+subset = "publishable"
+reason = "Curates clean: task_total=1, failure_total=0, 166 files into 164 objects, 25,733,178 logical bytes over 25,607,479 unique (probe 2026-08-25). Its 6 declared MCP servers travel as bytes; the corpus has only 4 members."
+
+[[members]]
+# S11a -- smallest; offline ground truth
+key = "genebench-pro/carrier-cnv-pseudogene-residual-risk"
+dataset = "genebench-pro"
+task = "carrier-cnv-pseudogene-residual-risk"
+subset = "publishable"
+reason = "Curates clean: task_total=1, failure_total=0, 13 files into 13 objects, 205,716 logical bytes over 205,716 unique (probe 2026-08-25)."
+
+[[members]]
+# S11b -- median bundle; criteria-heavy
+key = "prbench/finance-accounting-financial-statement-analysis-0d3f1d80"
+dataset = "prbench"
+task = "finance-accounting-financial-statement-analysis-0d3f1d80"
+subset = "publishable"
+reason = "Curates clean: task_total=1, failure_total=0, 13 files into 13 objects, 161,862 logical bytes over 161,862 unique (probe 2026-08-25)."
+
+[[members]]
+# S11c -- largest bundle; stateful MCP target
+key = "apex-agents/128-jr-1"
+dataset = "apex-agents"
+task = "128-jr-1"
+subset = "publishable"
+reason = "Curates clean: task_total=1, failure_total=0, 136 files into 135 objects, 562,105,359 logical bytes over 561,996,077 unique (probe 2026-08-25). The sample's largest tree at 562.1 MB, and the corpus the full M4 pilot imports."
+
+[[members]]
+# S12 -- unusual FBX/MP4 artifacts
+key = "rli/3d-animations-for-earbud-product-004"
+dataset = "rli"
+task = "3d-animations-for-earbud-product-004"
+subset = "publishable"
+reason = "Curates clean: task_total=1, failure_total=0, 36 files into 28 objects, 60,789,828 logical bytes over 30,472,348 unique (probe 2026-08-25). The sample's only member whose own tree dedups hard: 60.8 MB logical over 30.5 MB unique."
+
+[[members]]
+# S13a -- in progress; all-penalty rubric
+key = "fortress-adversarial/0003-adv"
+dataset = "fortress-adversarial"
+task = "0003-adv"
+subset = "publishable"
+reason = "Curates clean: task_total=1, failure_total=0, 14 files into 13 objects, 29,822 logical bytes over 29,497 unique (probe 2026-08-25)."
+
+[[members]]
+# S13b -- in progress; deterministic scorer
+key = "officeqa/uid0001"
+dataset = "officeqa"
+task = "uid0001"
+subset = "publishable"
+reason = "Curates clean: task_total=1, failure_total=0, 10 files into 10 objects, 3,883,779 logical bytes over 3,883,779 unique (probe 2026-08-25)."
+
+[[members]]
+# S13c -- in progress; criteria-heavy
+key = "researchrubrics/ai-ml-6a605351"
+dataset = "researchrubrics"
+task = "ai-ml-6a605351"
+subset = "publishable"
+reason = "Curates clean: task_total=1, failure_total=0, 14 files into 13 objects, 36,215 logical bytes over 33,882 unique (probe 2026-08-25)."
+
+[[members]]
+# S14a -- canonical hybrid reference
+key = "scipredict-nbk/68af5550cbf934a01b45c68f"
+dataset = "scipredict-nbk"
+task = "68af5550cbf934a01b45c68f"
+subset = "publishable"
+reason = "Curates clean: task_total=1, failure_total=0, 13 files into 12 objects, 23,247 logical bytes over 22,868 unique (probe 2026-08-25)."
+
+[[members]]
+# S14b -- canonical deterministic reference
+key = "financemath/test-0"
+dataset = "financemath"
+task = "test-0"
+subset = "publishable"
+reason = "Curates clean: task_total=1, failure_total=0, 9 files into 9 objects, 7,124 logical bytes over 7,124 unique (probe 2026-08-25). The sample's smallest tree."
+
+[[members]]
+# S15a -- compose sidecars; seeded state; blocked
+key = "enterpriseops/calendar-0349e59e"
+dataset = "enterpriseops"
+task = "calendar-0349e59e"
+subset = "publishable"
+reason = "Curates clean: task_total=1, failure_total=0, 10 files into 10 objects, 41,546 logical bytes over 41,546 unique (probe 2026-08-25). The census found no solution/ directory, which is recorded rather than acted on."
+
+[[members]]
+# S15b -- 40-server proxy; c### ids
+key = "mcp-atlas/airtable-alchemy-brave-search-7b5b25a3"
+dataset = "mcp-atlas"
+task = "airtable-alchemy-brave-search-7b5b25a3"
+subset = "publishable"
+reason = "Curates clean: task_total=1, failure_total=0, 13 files into 13 objects, 35,586 logical bytes over 35,586 unique (probe 2026-08-25). Its atlas proxy declaration travels as bytes; the forty servers behind it are not the curator's business."

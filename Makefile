@@ -1,7 +1,7 @@
 # One full gate, run locally by the pre-push hook. CI intentionally runs only
 # `contracts lint`: fast checks from a clean Linux checkout that complement,
 # rather than duplicate, the native-Postgres/unit/browser gate.
-.PHONY: check contracts install-hooks test test-py test-web test-e2e test-docker lint lint-py type-py lint-web fmt
+.PHONY: check contracts install-hooks test test-py test-web test-e2e test-docker test-apex lint lint-py type-py lint-web fmt
 
 check: lint test
 
@@ -34,7 +34,7 @@ test: test-py test-web test-e2e
 lint: lint-py type-py lint-web
 
 test-py:
-	uv run pytest packages services cli -q -m "not docker"
+	uv run pytest packages services cli -q -m "not docker and not apex"
 
 # Web unit tests (vitest + Testing Library): the API seam, the module host's
 # projection and capability gating, layout validation, and the transcript
@@ -52,6 +52,12 @@ test-e2e: web/node_modules
 # Anything needing a real multi-gigabyte image. Never runs in CI.
 test-docker:
 	uv run pytest packages services cli -q -m docker
+
+# Ticket 116 M4's frozen sample and 116-E2. Needs the read-only Harbor dataset
+# export mounted at /Volumes/datasets/harbor-datasets, and creates two
+# databases of its own beside GE_API_TEST_DATABASE_URL. Never runs in CI.
+test-apex:
+	uv run pytest services/api/tests/test_harbor_dataset_sample.py -q -m apex
 
 lint-py:
 	uv run ruff check .
