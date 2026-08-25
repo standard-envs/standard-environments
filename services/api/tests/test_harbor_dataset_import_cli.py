@@ -326,6 +326,10 @@ def forbidden_legacy_call(*args: object, **kwargs: object) -> Any:
     raise AssertionError("canonical write reached the legacy ingest path")
 
 
+def must_not_read(*args: object, **kwargs: object) -> Any:
+    raise AssertionError("unauthorized attempt read reached the database")
+
+
 def canonical_write_args(user_id: str = "dev-admin") -> Any:
     return cli.build_parser().parse_args(
         [
@@ -551,6 +555,29 @@ async def test_dataset_attempts_reports_an_unknown_digest(
     assert capsys.readouterr().err.strip() == (
         f"no import attempts recorded for {MANIFEST_DIGEST}"
     )
+
+
+async def test_dataset_attempts_refuses_a_non_admin_before_the_session(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The read path is gated like the write path, and gated as early.
+
+    `dataset` refuses a non-admin before it constructs a pool or a bucket;
+    this refuses one before it opens a session, so an unauthorized read
+    reaches no row rather than reading rows and discarding them. Both stubs
+    fail loudly rather than returning empty, because "returned 2" is also what
+    a version that queried first and then refused would print.
+    """
+    for attribute in ("session_scope", "read_import_attempts"):
+        monkeypatch.setattr(cli, attribute, must_not_read)
+    args = cli.build_parser().parse_args(
+        ["dataset-attempts", MANIFEST_DIGEST, "--as-user", "dev-contributor"]
+    )
+
+    result = await cli._run_dataset_attempts(args)
+
+    assert result == 2
+    assert "admin" in capsys.readouterr().err.lower()
 
 
 async def test_dataset_attempts_takes_no_path_and_no_ingest_flags() -> None:

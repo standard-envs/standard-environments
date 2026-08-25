@@ -10,6 +10,11 @@ from collections.abc import Sequence
 
 import sqlalchemy as sa
 from alembic import op
+# Imported by name rather than reached through `sa.dialects.postgresql`:
+# that attribute resolves only because something earlier in alembic's own
+# import chain happens to have imported the subpackage, which makes this
+# migration's correctness a property of an unrelated module's imports.
+from sqlalchemy.dialects import postgresql
 
 revision: str = "116b1c2d3e4f"
 down_revision: str | None = "116a1b2c3d4e"
@@ -54,11 +59,11 @@ def upgrade() -> None:
         sa.Column("license_expression", sa.Text(), nullable=False),
         sa.Column("transport", sa.Text(), nullable=False),
         sa.Column("command", sa.Text()),
-        sa.Column("args", sa.dialects.postgresql.ARRAY(sa.Text()), nullable=False),
+        sa.Column("args", postgresql.ARRAY(sa.Text()), nullable=False),
         sa.Column("url", sa.Text()),
         sa.Column("image_ref", sa.Text()),
         sa.Column(
-            "install_lines", sa.dialects.postgresql.ARRAY(sa.Text()), nullable=False
+            "install_lines", postgresql.ARRAY(sa.Text()), nullable=False
         ),
         sa.Column("is_stateful", sa.Boolean(), nullable=False),
         sa.Column("seed_data_digest", sa.Text()),
@@ -235,7 +240,7 @@ def upgrade() -> None:
         sa.Column("private_app_total", sa.Integer(), nullable=False),
         sa.Column(
             "diagnostics",
-            sa.dialects.postgresql.JSONB(),
+            postgresql.JSONB(),
             nullable=False,
             server_default=sa.text("'[]'::jsonb"),
         ),

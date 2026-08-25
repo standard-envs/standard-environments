@@ -26,6 +26,7 @@ whose receipt was never written is the one answer 116-C5 exists to prevent.
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 
 import pytest
 import sqlalchemy as sa
@@ -69,6 +70,7 @@ from harbor_dataset_test_support import terminal_case as terminal_case
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api import cli
+from ge_api.db.tables.canonical_datasets import ImportAttempt
 from ge_api.services.harbor_dataset_import import ValidatedDatasetImport
 from ge_api.services.harbor_dataset_publish import read_import_attempts
 
@@ -439,3 +441,52 @@ async def test_an_importer_stage_refusal_through_the_cli_leaves_a_receipt(
     assert attempts[0].diagnostics[0]["record_identity"] == "manifest"
     assert attempts[0].dataset_id is None
     assert attempts[0].created_by == users["admin"]
+
+
+async def test_a_refusal_decided_before_the_hash_files_no_receipt(
+    session: AsyncSession,
+    users: dict[str, str],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The other half of the receipt contract: a refusal with no manifest.
+
+    `path_forbidden` is decided by `open_root`, before a single byte has been
+    hashed, so the report carries no manifest digest at all -- and the
+    commonest operator mistake, a wrong path, is exactly this case. There is
+    nothing to file a receipt *under*: `import_attempts.manifest_digest` is
+    NOT NULL and CHECK-constrained to `sha256:<64 hex>`, which is the schema
+    saying a receipt is a statement about a manifest. Recording one anyway
+    turns a refusal the operator should read into an `IntegrityError` the CLI
+    does not catch.
+
+    So the assertion is a conjunction, not a choice: the operator still gets
+    `refused` and the diagnostic on the way out, *and* the durable log stays
+    empty. Counting every row in the table rather than the rows for one
+    digest, because the digest under test is the empty string -- a query keyed
+    on it would pass against a writer that filed the receipt under something
+    else.
+    """
+    monkeypatch.setattr(cli, "session_scope", session_scope_for(session))
+    monkeypatch.setattr(cli, "build_object_storage", lambda settings: valid_storage())
+    before = await session.scalar(sa.select(sa.func.count()).select_from(ImportAttempt))
+    args = cli.build_parser().parse_args(
+        [
+            "dataset",
+            str(tmp_path / "no-such-dataset"),
+            "--expected-digest",
+            f"sha256:{'0' * 64}",
+            "--as-user",
+            users["admin"],
+        ]
+    )
+
+    result = await cli._run_dataset(args)
+
+    assert result == 2
+    printed = capsys.readouterr().out.splitlines()
+    assert printed[0].split()[0] == "refused"
+    assert printed[1].split()[0] == "path_forbidden"
+    after = await session.scalar(sa.select(sa.func.count()).select_from(ImportAttempt))
+    assert (before, after) == (0, 0)

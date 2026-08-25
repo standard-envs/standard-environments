@@ -672,6 +672,32 @@ def _record_attempt(
     )
 
 
+def _attempt_identity(row: ImportAttempt) -> DatasetIdentity | None:
+    """The four-part identity a recorded attempt observed, or `None`.
+
+    Asserted rather than defaulted. `identity_all_or_nothing` makes a row with
+    some identity components set and others NULL unrepresentable, so the three
+    `is not None` checks here can only fail if that CHECK has stopped holding.
+    Defaulting the missing halves to `""` -- which is what this did -- would
+    hand the caller an identity tuple no manifest could produce, silently, at
+    the one surface whose job is to be readable *instead of* the report the
+    process no longer has. A plausible-looking answer is the worse failure
+    mode: an absent identity reads as absent, an empty version reads as a
+    version.
+    """
+    if row.dataset_name is None:
+        return None
+    assert row.dataset_version is not None
+    assert row.source_revision_kind is not None
+    assert row.source_revision_value is not None
+    return (
+        row.dataset_name,
+        row.dataset_version,
+        row.source_revision_kind,
+        row.source_revision_value,
+    )
+
+
 async def read_import_attempts(
     session: AsyncSession, manifest_digest: str
 ) -> tuple[ImportAttemptRecord, ...]:
@@ -697,16 +723,7 @@ async def read_import_attempts(
             manifest_digest=row.manifest_digest,
             status=row.status,
             format_version=row.format_version,
-            dataset_identity=(
-                None
-                if row.dataset_name is None
-                else (
-                    row.dataset_name,
-                    row.dataset_version or "",
-                    row.source_revision_kind or "",
-                    row.source_revision_value or "",
-                )
-            ),
+            dataset_identity=_attempt_identity(row),
             dataset_id=row.dataset_id,
             task_total=row.task_total,
             app_total=row.app_total,

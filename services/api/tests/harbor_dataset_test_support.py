@@ -2341,6 +2341,15 @@ def create_second_database(migrated_database: str, *, suffix: str, purpose: str)
     repeated run against the same name appends -- harmless, because every
     identity written into either carries a UUID no other run will claim.
 
+    **Operator note: these are never cleaned up by the suite.** Each distinct
+    `GE_API_TEST_DATABASE_URL` these files run against leaves a permanent
+    `<db>_races` and `<db>_durable` behind it, and repo rule 10 gives every
+    agent its own run database -- so a wave of agents leaves two orphans
+    apiece. They are safe to drop between waves, out of band:
+    `psql -Atc "SELECT datname FROM pg_database WHERE datname LIKE
+    'ge_test_%\\_races' OR datname LIKE 'ge_test_%\\_durable'"` lists them.
+    Dropping one mid-run is not safe, for the reason above.
+
     `CREATE DATABASE` cannot run inside a transaction, hence the autocommit
     connection to `postgres`. The migration runs the real alembic scripts, so
     the result is the schema at head -- deferred triggers included -- rather

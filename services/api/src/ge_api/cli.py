@@ -37,6 +37,7 @@ import asyncio
 import json
 import logging
 import math
+import re
 import sys
 from pathlib import Path
 from uuid import UUID
@@ -137,6 +138,14 @@ DEFAULT_OWNER = "dev-admin"
 #: found `gate` unusable for the R24 setup, since a user holding both an
 #: Anthropic and a Codex subscription makes auto-selection ambiguous by
 #: construction and the fix is a flag, not a stack trace.
+#: The shape `import_attempts.manifest_digest` accepts, restated here because
+#: the CLI has to answer "is there a manifest to file this receipt under?"
+#: before it asks Postgres. Kept identical to
+#: `ck_import_attempts_manifest_digest_format` in the M3 migration on purpose:
+#: a looser test here would hand the column a value it rejects, and a stricter
+#: one would drop a receipt the schema would have taken.
+_MANIFEST_DIGEST_RE = re.compile(r"^sha256:[a-f0-9]{64}$")
+
 CREDENTIAL_ERRORS = (
     CredentialRolesConflict,
     CredentialSelectionAmbiguous,
@@ -281,6 +290,15 @@ def build_parser() -> argparse.ArgumentParser:
     attempts.add_argument(
         "manifest_digest",
         help="The sha256:<hex> digest of the canonical manifest to look up.",
+    )
+    # The one flag from `common` this parser does want. Reading the durable
+    # receipts is an operator action over the same rows `dataset` writes, and
+    # `dataset` answers "is this an admin?" before it opens anything -- so this
+    # takes the same argument and asks the same question.
+    attempts.add_argument(
+        "--as-user",
+        default=DEFAULT_OWNER,
+        help=f"user_id to authorize the read as (default: {DEFAULT_OWNER}).",
     )
 
     # The operator's half of ticket 010. `POST /tasks/{id}/gate` is the same
@@ -842,18 +860,35 @@ async def _run_dataset(args: argparse.Namespace) -> int:
             args.expected_digest,
             dry_run=args.dry_run,
         )
-        if recorder is not None and not recorder.publish_reached:
-            # A refusal the importer decided on its own -- a digest mismatch,
-            # an unsupported format version, a manifest that fails schema
-            # validation, a bundle that leaves its root. Terminal all the
-            # same, and the ones an operator is most likely to hit, so they
-            # get the same durable receipt a publication refusal gets
-            # (116-C5). Recorded here rather than in M1 because M1 is the code
-            # a dry run runs and must stay session-free; this branch is the
-            # only place that knows the run was a write. Nothing is recorded
-            # for a report that reached `publish`, which has already written
-            # its own row, and nothing at all for an exception -- an import
-            # that raised is a retry, not an outcome.
+        # A refusal the importer decided on its own -- a digest mismatch,
+        # an unsupported format version, a manifest that fails schema
+        # validation. Terminal all the same, and the ones an operator is
+        # most likely to hit, so they get the same durable receipt a
+        # publication refusal gets (116-C5). Recorded here rather than in
+        # M1 because M1 is the code a dry run runs and must stay
+        # session-free; this branch is the only place that knows the run
+        # was a write. Nothing is recorded for a report that reached
+        # `publish`, which has already written its own row, and nothing at
+        # all for an exception -- an import that raised is a retry, not an
+        # outcome.
+        #
+        # And nothing for a refusal decided *before* the manifest could be
+        # hashed -- a path that does not open, a manifest over the size
+        # limit, the job timeout firing during either. Those carry no
+        # manifest digest, so there is no manifest identity to file a
+        # receipt under, which is exactly what the column's NOT NULL and
+        # its `sha256:<64 hex>` CHECK say. `record_terminal` is
+        # deliberately fail-closed, so handing it one of these raises
+        # instead of refusing, and the commonest operator mistake there is
+        # -- a wrong path -- would reach the terminal as an unhandled
+        # `IntegrityError` rather than as `refused`. The three importer
+        # refusals above are all decided after the hash and keep their
+        # receipts unchanged.
+        if (
+            recorder is not None
+            and not recorder.publish_reached
+            and _MANIFEST_DIGEST_RE.match(canonical_report.manifest_digest)
+        ):
             await recorder.record_terminal(canonical_report)
         print(
             f"{canonical_report.status} {canonical_report.manifest_digest} "
@@ -906,11 +941,23 @@ async def _run_dataset_attempts(args: argparse.Namespace) -> int:
     the query (116-E1). One line per attempt, oldest first, so a replay reads
     as an event after the publication rather than as a correction to it.
 
-    No admin check, and none is owed: this reads rows an admin already wrote
-    and returns nothing a `ge-ingest` operator could not read straight out of
-    Postgres. Requiring one here would be theatre over a binary that already
-    takes `--as-user` on trust.
+    Admin-only, matching the write path. The earlier reasoning here was that
+    the read returns nothing a `ge-ingest` operator could not get out of
+    Postgres by hand, which is true and is not the point: `dataset` refuses a
+    non-admin (`:801`) and this is the only `ge-ingest` verb over canonical
+    dataset state with no identity at all. An asymmetry that has to be
+    argued for in a docstring is one a later reader takes for an oversight and
+    copies. The gate is answered before the session opens, like the write
+    path's, so an unauthorized read reaches neither a pool nor a row.
     """
+    identity: IdentityProvider = DevHeaderIdentity()
+    authenticated = await identity.principal_for(args.as_user)
+    if authenticated is None or authenticated.role is not Role.ADMIN:
+        print(
+            "reading canonical import attempts requires an admin identity",
+            file=sys.stderr,
+        )
+        return 2
     async with session_scope() as session:
         attempts = await read_import_attempts(session, args.manifest_digest)
     if not attempts:
