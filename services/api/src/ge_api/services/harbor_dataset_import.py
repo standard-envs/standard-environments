@@ -914,7 +914,7 @@ class HarborDatasetImporter:
                                 record=record, snapshot=object_snapshot
                             )
                         )
-                report = await self._publisher.publish(
+                return await self._publisher.publish(
                     ValidatedDatasetImport(
                         manifest=manifest,
                         manifest_bytes=raw,
@@ -924,13 +924,6 @@ class HarborDatasetImporter:
                         objects=tuple(validated_objects),
                     )
                 )
-                # The publisher has returned successfully, which by contract means
-                # it already consumed whatever snapshot content it needed inside
-                # `publish`. Ownership of the private snapshot root passes to the
-                # publisher's result at that point, so the importer no longer
-                # fail-closes it here.
-                snapshot_root = None
-                return report
         except _Refusal as exc:
             status: Any = exc.status
             diagnostic = ImportDiagnostic(

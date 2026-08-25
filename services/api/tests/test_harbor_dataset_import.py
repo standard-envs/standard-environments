@@ -607,11 +607,25 @@ async def test_publisher_receives_one_typed_validated_dataset_import(
     tmp_path: Path,
 ) -> None:
     root = _copy_dataset(tmp_path)
-    captured: list[object] = []
+    snapshot_parent = tmp_path / "snapshots"
+    snapshot_parent.mkdir()
+    captured: dict[str, object] = {}
 
     class CapturingPublisher:
         async def publish(self, validated: object) -> object:
-            captured.append(validated)
+            # The importer fail-closes the private snapshot root as soon as
+            # `publish` returns, on every path, so a publisher must consume
+            # whatever it needs from the snapshot synchronously in here.
+            captured["validated"] = validated
+            captured["manifest_bytes"] = validated.manifest_bytes
+            captured["manifest_digest"] = validated.manifest_digest
+            captured["task_ordinals"] = [
+                item.record.ordinal for item in validated.tasks
+            ]
+            captured["task_snapshot_name"] = validated.tasks[0].snapshot.name
+            captured["components"] = validated.components
+            captured["object_kinds"] = [item.record.kind for item in validated.objects]
+            captured["object_bytes"] = validated.objects[0].snapshot.read_bytes()
             return harbor_dataset_module().ImportReport(
                 "accepted",
                 MANIFEST_DIGEST,
@@ -633,24 +647,24 @@ async def test_publisher_receives_one_typed_validated_dataset_import(
         reader=module.LocalManifestReader(),
         publisher=CapturingPublisher(),
         limits=module.ImportLimits(),
+        snapshot_parent=snapshot_parent,
     )
     report = await importer.import_harbor_dataset(
         module.ManifestLocation(root=root), MANIFEST_DIGEST
     )
 
-    validated = captured[0]
     assert report.status == "accepted"
-    assert isinstance(validated, module.ValidatedDatasetImport)
-    assert validated.manifest_bytes == (root / MANIFEST_NAME).read_bytes()
-    assert validated.manifest_digest == MANIFEST_DIGEST
-    assert [item.record.ordinal for item in validated.tasks] == [0]
-    assert validated.tasks[0].snapshot.name == "minimal-no-app"
-    assert validated.components == ()
-    assert [item.record.kind for item in validated.objects] == ["evidence"]
-    assert (
-        validated.objects[0].snapshot.read_bytes()
-        == _object_path(root, EVIDENCE_DIGEST).read_bytes()
-    )
+    assert isinstance(captured["validated"], module.ValidatedDatasetImport)
+    assert captured["manifest_bytes"] == (root / MANIFEST_NAME).read_bytes()
+    assert captured["manifest_digest"] == MANIFEST_DIGEST
+    assert captured["task_ordinals"] == [0]
+    assert captured["task_snapshot_name"] == "minimal-no-app"
+    assert captured["components"] == ()
+    assert captured["object_kinds"] == ["evidence"]
+    assert captured["object_bytes"] == _object_path(root, EVIDENCE_DIGEST).read_bytes()
+    # The importer fail-closes the private snapshot root on every exit path,
+    # including a successful publish.
+    assert list(snapshot_parent.iterdir()) == []
 
 
 @pytest.mark.parametrize(
