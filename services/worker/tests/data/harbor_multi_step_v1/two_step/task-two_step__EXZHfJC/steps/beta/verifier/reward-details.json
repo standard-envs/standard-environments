@@ -1,0 +1,57 @@
+{
+  "accuracy": {
+    "score": 0.0,
+    "criteria": [
+      {
+        "id": "shared-local-criterion",
+        "name": "shared_local_criterion",
+        "value": 0.0,
+        "raw": "no",
+        "weight": 3.0,
+        "description": "The beta accuracy dimension scores the shared local id.",
+        "reasoning": "steady deterministic judgment"
+      }
+    ],
+    "kind": "llm",
+    "judge": {
+      "model": "openai/gpt-5-nano",
+      "reasoning_effort": "medium",
+      "timeout": 10,
+      "files": [],
+      "atif_trajectory": null,
+      "reference": null,
+      "mode": "batched"
+    },
+    "judge_output": "{\"score\":\"no\",\"reasoning\":\"steady deterministic judgment\"}",
+    "status": "scored",
+    "attempts": 1
+  },
+  "clarity": {
+    "score": 1.0,
+    "criteria": [
+      {
+        "id": "shared-local-criterion",
+        "name": "shared_local_criterion",
+        "value": 1.0,
+        "raw": "no",
+        "weight": 3.0,
+        "description": "The beta clarity dimension scores the shared local id.",
+        "reasoning": "steady deterministic judgment",
+        "negate": true
+      }
+    ],
+    "kind": "llm",
+    "judge": {
+      "model": "openai/gpt-5-nano",
+      "reasoning_effort": "medium",
+      "timeout": 10,
+      "files": [],
+      "atif_trajectory": null,
+      "reference": null,
+      "mode": "batched"
+    },
+    "judge_output": "{\"score\":\"no\",\"reasoning\":\"steady deterministic judgment\"}",
+    "status": "scored",
+    "attempts": 1
+  }
+}

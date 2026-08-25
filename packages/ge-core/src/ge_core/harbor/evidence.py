@@ -914,14 +914,20 @@ class _ObservationRotationCore:
 
     def _result_lock_identity_reason(
         self, output_dir: Path, observation: dict[str, object]
-    ) -> EvidenceInvalidReason | None:
+    ) -> tuple[EvidenceInvalidReason | None, bytes | None]:
+        """Pin result/lock identity and hand back the verified result bytes.
+
+        The bytes are returned so topology classification reads exactly what
+        END hashed rather than re-opening the path for a second, unpinned read.
+        """
         trial_name = observation.get("trial_name")
         if (
             not isinstance(trial_name, str)
             or not trial_name
             or Path(trial_name).name != trial_name
         ):
-            return "observation_failed"
+            return "observation_failed", None
+        verified_result: bytes | None = None
         for name, digest_field, mismatch_reason in (
             ("result.json", "result_sha256", "result_identity_mismatch"),
             ("lock.json", "lock_sha256", "lock_identity_mismatch"),
@@ -934,7 +940,7 @@ class _ObservationRotationCore:
                     character not in "0123456789abcdef" for character in expected_digest
                 )
             ):
-                return "observation_failed"
+                return "observation_failed", None
             path = output_dir / trial_name / name
             try:
                 before = self._ops.lstat(path)
@@ -943,11 +949,11 @@ class _ObservationRotationCore:
                     or before.st_nlink != 1
                     or before.st_size > _MAX_ARTIFACT_BYTES
                 ):
-                    return cast(EvidenceInvalidReason, mismatch_reason)
+                    return cast(EvidenceInvalidReason, mismatch_reason), None
                 payload = self._ops.read_bytes(path)
                 after = self._ops.lstat(path)
             except OSError:
-                return cast(EvidenceInvalidReason, mismatch_reason)
+                return cast(EvidenceInvalidReason, mismatch_reason), None
             if (
                 _stat_identity(before) != _stat_identity(after)
                 or len(payload) != before.st_size
@@ -955,8 +961,27 @@ class _ObservationRotationCore:
                     hashlib.sha256(payload).hexdigest(), expected_digest
                 )
             ):
-                return cast(EvidenceInvalidReason, mismatch_reason)
-        return None
+                return cast(EvidenceInvalidReason, mismatch_reason), None
+            if name == "result.json":
+                verified_result = payload
+        return None, verified_result
+
+    def _observed_artifact_reason(
+        self, output_dir: Path, state_dir: Path, observation: dict[str, object]
+    ) -> tuple[EvidenceInvalidReason | None, bytes | None]:
+        """Check one trial's END-observed artifacts against the shared key.
+
+        Single entry point for the END artifact contract, so every classification
+        that leaves admission reaches it the same way. The key read is shared and
+        therefore happens once per batch.
+        """
+        try:
+            key = self._read_shared_bytes(state_dir / "hmac.key")
+        except OSError:
+            key = b""
+        if len(key) < 32:
+            return "observation_failed", None
+        return self._artifact_mutation_reason(output_dir, observation, key), key
 
     def _artifact_mutation_reason(
         self,
@@ -1222,14 +1247,43 @@ class _ObservationRotationCore:
 
         identity_refused = False
         for trial_id, observation in tuple(admissible.items()):
-            identity_reason = self._result_lock_identity_reason(output_dir, observation)
-            if identity_reason is None:
-                continue
-            identity_refused = True
-            classified[trial_id] = FilesystemEvidence(
-                "invalid", identity_reason, False, receipt_digest
+            identity_reason, verified_result = self._result_lock_identity_reason(
+                output_dir, observation
             )
-            del admissible[trial_id]
+            if identity_reason is not None:
+                identity_refused = True
+                classified[trial_id] = FilesystemEvidence(
+                    "invalid", identity_reason, False, receipt_digest
+                )
+                del admissible[trial_id]
+                continue
+            if _declares_multi_step_scopes(verified_result):
+                # END observes one verifier scope per trial. A multi-step trial
+                # keeps its sidecars under steps/{name}/verifier, which that
+                # scope never covers, so attesting the run would certify bytes
+                # nobody hashed. The compatibility projection is its permanent
+                # classification, and removing it here is what keeps the
+                # topology off the branch trust activation reads.
+                #
+                # Leaving admission must not lose the END artifact contract.
+                # Whatever END did observe for this trial is still checked
+                # first: the compatibility projection claims no provenance, but
+                # it is never a place a detected post-END mutation can hide.
+                artifact_reason = (
+                    None
+                    if observation.get("artifacts") == []
+                    else self._observed_artifact_reason(
+                        output_dir, state_dir, observation
+                    )[0]
+                )
+                classified[trial_id] = (
+                    FilesystemEvidence("legacy_unverified", None, True)
+                    if artifact_reason is None
+                    else FilesystemEvidence(
+                        "invalid", artifact_reason, False, receipt_digest
+                    )
+                )
+                del admissible[trial_id]
 
         if publish_receipt and admissible and not identity_refused:
             assert receipt_payload is not None
@@ -1248,20 +1302,9 @@ class _ObservationRotationCore:
                 )
                 return classified
 
-        key: bytes | None = None
         for trial_id, observation in admissible.items():
-            if key is None:
-                try:
-                    key = self._read_shared_bytes(state_dir / "hmac.key")
-                except OSError:
-                    key = b""
-            if len(key) < 32:
-                classified[trial_id] = FilesystemEvidence(
-                    "invalid", "observation_failed", False, receipt_digest
-                )
-                continue
-            mutation_reason = self._artifact_mutation_reason(
-                output_dir, observation, key
+            mutation_reason, key = self._observed_artifact_reason(
+                output_dir, state_dir, observation
             )
             if mutation_reason is not None:
                 classified[trial_id] = FilesystemEvidence(
@@ -1521,6 +1564,23 @@ def _stat_identity(value: os.stat_result) -> tuple[int, int, int, int, int, int,
         value.st_mtime_ns,
         value.st_ctime_ns,
     )
+
+
+def _declares_multi_step_scopes(verified_result: bytes | None) -> bool:
+    """Whether identity-pinned trial bytes declare Harbor's per-step layout.
+
+    Only a positive declaration diverts a run to the compatibility projection.
+    Bytes that do not parse as an object stay on the single-scope path they
+    already take: the trusted reader drops an unparseable trial result before
+    any authority is persisted, so nothing downstream consumes them either way.
+    """
+    if verified_result is None:
+        return False
+    try:
+        document = json.loads(verified_result)
+    except (UnicodeError, ValueError, RecursionError):
+        return False
+    return isinstance(document, Mapping) and bool(document.get("step_results"))
 
 
 def _discover_local_state(

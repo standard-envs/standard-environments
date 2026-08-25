@@ -1,0 +1,11 @@
+{
+    "task": {
+        "path": "/Users/djb/Projects/general-environments/.worktrees/devin-p1-106-r5a/services/worker/tests/data/ge-p1-106-r5a-capture-run-0rhu4npw/task-two_step"
+    },
+    "trial_name": "task-two_step__EXZHfJC",
+    "trials_dir": "/Users/djb/Projects/general-environments/.worktrees/devin-p1-106-r5a/services/worker/tests/data/ge-p1-106-r5a-capture-run-0rhu4npw/jobs-two_step/ticket-106-two_step",
+    "agent": {
+        "name": "nop"
+    },
+    "job_id": "67271da1-4a18-4bed-8a44-db4554a14bfe"
+}
