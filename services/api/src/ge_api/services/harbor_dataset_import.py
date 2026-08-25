@@ -1053,6 +1053,9 @@ def _validate_manifest(manifest: HarborDatasetManifestV1, limits: ImportLimits) 
         raise _Refusal("manifest_schema_invalid")
     for app in manifest.apps:
         _relative_parts(app.component.path, limits)
+        if app.component.path in paths:
+            raise _Refusal("manifest_schema_invalid")
+        paths.add(app.component.path)
         layer = objects.get(app.component.layer_manifest_digest)
         resources = app.component.resources
         if (
@@ -1083,6 +1086,12 @@ def _validate_manifest(manifest: HarborDatasetManifestV1, limits: ImportLimits) 
         or declared_bytes > limits.max_job_bytes
     ):
         raise _Refusal("resource_limit")
+    ordered_paths = sorted(paths)
+    if any(
+        child.startswith(f"{parent}/")
+        for parent, child in zip(ordered_paths, ordered_paths[1:], strict=False)
+    ):
+        raise _Refusal("manifest_schema_invalid")
 
 
 def _validate_task_snapshot(

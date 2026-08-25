@@ -644,6 +644,19 @@ async def test_bundle_paths_reject_traversal_absolute_and_alias_spellings(
     _assert_terminal(report, "refused", "path_forbidden")
 
 
+async def test_bundle_paths_must_be_prefix_disjoint(tmp_path: Path) -> None:
+    root = _copy_dataset(tmp_path)
+    document = _manifest(root)
+    _append_second_task_declaration(document)
+    document["tasks"][1]["harbor_name"] = "fixture/nested"
+    document["tasks"][1]["bundle_path"] = "tasks/minimal-no-app/nested"
+    digest = _write_manifest(root, document)
+
+    report = await _run(root, expected_digest=digest)
+
+    _assert_terminal(report, "refused", "manifest_schema_invalid")
+
+
 async def test_manifest_symlink_is_refused(tmp_path: Path) -> None:
     root = _copy_dataset(tmp_path)
     manifest = root / MANIFEST_NAME
@@ -913,6 +926,21 @@ def _add_valid_app(root: Path, document: dict[str, Any]) -> dict[str, Any]:
     )
     document["objects"].sort(key=lambda item: item["digest"])
     return app
+
+
+async def test_snapshot_paths_must_be_prefix_disjoint_across_tasks_and_apps(
+    tmp_path: Path,
+) -> None:
+    root = _copy_dataset(tmp_path)
+    document = _manifest(root)
+    _add_valid_app(root, document)
+    document["tasks"][0]["harbor_name"] = "fixture/components"
+    document["tasks"][0]["bundle_path"] = "components"
+    digest = _write_manifest(root, document)
+
+    report = await _run(root, expected_digest=digest)
+
+    _assert_terminal(report, "refused", "manifest_schema_invalid")
 
 
 @pytest.mark.parametrize("forbidden_key", ["value", "secret", "token", "default"])
