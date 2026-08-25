@@ -234,7 +234,7 @@ async def test_r4a_unsupported_invalid_reason_is_quarantined(session, users) -> 
 async def test_r4a_agent_preseeded_evidence_is_not_authoritative(
     session, users, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The agent's own claims never decide what the platform believes.
+    """Agent-mounted sidecars are never authoritative, and never trusted.
 
     This capture is forged twice over: the trial result carries a hand-written
     ``_ge_evidence_authority: host_attested`` and a ``_ge_evidence_reason`` no
@@ -242,21 +242,13 @@ async def test_r4a_agent_preseeded_evidence_is_not_authoritative(
     error dimension the agent wrote. Both forgeries are applied *before* the
     reference stager runs, so END's hashes cover them.
 
-    What that separates, and what this test now pins, is which of the two the
-    classifier can see:
-
-    - The mapping's ``_ge_*`` fields are never authority. The persisted
-      projection is rebuilt from the classifier alone, so the agent-invented
-      reason is absent, and the read-only reader -- which claims no Harbor
-      identity and therefore cannot activate -- refuses the run outright despite
-      the result document asking to be trusted.
-    - The sidecar *contents* are indistinguishable. Once END has hashed bytes in
-      a state the platform can attest, nothing in that state says who wrote
-      them. What keeps agent-written bytes out of an attested verifier directory
-      is the shim's rotation and agent-absence proof (R8/R11), which runs inside
-      the launched Harbor and leaves no positive receipt behind; the reference
-      stager fabricates an END observation over whatever tree it is handed and
-      so cannot represent it. That gap is recorded rather than papered over.
+    Neither survives, and the second is why this rung stays load-bearing after
+    R4b activated trust. A verifier directory the agent could write into is
+    exactly a directory rotation did not isolate, so this capture is staged
+    without a rotation receipt -- and without one the platform cannot confirm
+    that the bytes END hashed were written where the graded agent could not
+    reach them. The run holds ``invalid/verifier_isolation_unproven``, its
+    sidecars stay blocked, and not one forged row reaches the database.
     """
     monkeypatch.setattr(
         harbor_evidence._RealOps,  # noqa: SLF001 - reference-stage absence proof
@@ -328,6 +320,10 @@ async def test_r4a_agent_preseeded_evidence_is_not_authoritative(
         destination=destination,
         binding=binding,
         hmac_key=bytes(range(32)),
+        # A verifier directory the agent wrote into is, by definition, one
+        # rotation did not isolate. Staging the rotation record here would be
+        # staging a fact that is false about this capture.
+        rotated_verifier=False,
     )
 
     staged_details = json.loads(
@@ -384,10 +380,9 @@ async def test_r4a_agent_preseeded_evidence_is_not_authoritative(
             )
         )
     )
-    # The reader that claims no Harbor identity cannot activate, so it refuses
-    # this run even though the result document asks to be trusted. This is the
-    # discriminator that survives activation: if the mapping's `_ge_*` fields
-    # decided anything, this would not be `invalid`.
+    # The read-only reader claims no Harbor identity and so cannot activate
+    # either. Both refusals must name the same thing, because both are the same
+    # missing fact: nothing proves the verifier was isolated from the agent.
     [read_only] = _read_trial_results(staged.output_dir).candidates
     observed = {
         "read_only_authority": read_only.evidence.authority,
@@ -396,7 +391,7 @@ async def test_r4a_agent_preseeded_evidence_is_not_authoritative(
         "forged_error_persisted": FORGED_ERROR_DIMENSION in reward_dimensions,
         "reward_dimensions": reward_dimensions,
         "authority": trial.harbor_payload.get(AUTHORITY_KEY),
-        "agent_claimed_reason_survived": AUTHORITY_REASON_KEY in trial.harbor_payload,
+        "authority_reason": trial.harbor_payload.get(AUTHORITY_REASON_KEY),
         "agent_claim_survived": "_ge_agent_claim" in trial.harbor_payload,
         "raw_ge_projection": {
             key: value
@@ -407,18 +402,14 @@ async def test_r4a_agent_preseeded_evidence_is_not_authoritative(
     assert observed == {
         "read_only_authority": "invalid",
         "read_only_reason": "verifier_isolation_unproven",
-        # END hashed the forged sidecars, and the classifier has no way to know
-        # they were not the verifier's. See this test's docstring: the defence
-        # is R8/R11 inside the launched run, not the reader.
-        "forged_criterion_persisted": True,
-        "forged_error_persisted": True,
-        "reward_dimensions": {
-            "quality",
-            "real_zero",
-            FORGED_ERROR_DIMENSION,
-        },
-        "authority": "host_attested",
-        "agent_claimed_reason_survived": False,
+        "forged_criterion_persisted": False,
+        "forged_error_persisted": False,
+        "reward_dimensions": {"quality", "real_zero"},
+        "authority": "invalid",
+        "authority_reason": "verifier_isolation_unproven",
         "agent_claim_survived": False,
-        "raw_ge_projection": {AUTHORITY_KEY: "host_attested"},
+        "raw_ge_projection": {
+            AUTHORITY_KEY: "invalid",
+            AUTHORITY_REASON_KEY: "verifier_isolation_unproven",
+        },
     }

@@ -232,6 +232,22 @@ for result_path in sorted(output.glob("*/result.json")):
         "lock_sha256": digest(result_path.parent / "lock.json"),
         "artifacts": artifacts,
     }})
+    # What the shim writes on the rotation success path. This executable stands
+    # in for a launched Harbor that rotated the verifier scope before grading.
+    verifier_dir = output / trial_name / "verifier"
+    if verifier_dir.is_dir():
+        verifier_identity = verifier_dir.stat()
+        write_private(
+            state / ("rotation-status-" + trial["id"] + ".json"),
+            canonical({{
+                "format": "ge-harbor-verifier-rotation-v1",
+                "trial_id": trial["id"],
+                "trial_name": trial_name,
+                "quarantine_name": "verifier-quarantine-" + trial["id"],
+                "verifier_device": verifier_identity.st_dev,
+                "verifier_inode": verifier_identity.st_ino,
+            }}),
+        )
 journal = {{
     "format": "ge-reference-harbor-envelope-v1",
     "binding_sha256": digest(state / "run-binding.json"),

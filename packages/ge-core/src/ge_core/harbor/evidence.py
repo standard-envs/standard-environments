@@ -110,6 +110,11 @@ _GC_MAX_REMOVALS = 64
 _GC_MAX_SECONDS = 0.05
 _GC_MAX_STATE_ENTRIES = 4 * _MAX_TRIALS + 8
 _QUARANTINE_PREFIX = "verifier-quarantine-"
+#: The shim's positive record that one trial's verifier scope was replaced with
+#: a freshly created directory before the verifier ran. Written only on the
+#: rotation success path; every failure path writes an invalid status instead.
+_ROTATION_STATUS_PREFIX = "rotation-status-"
+_ROTATION_FORMAT = "ge-harbor-verifier-rotation-v1"
 _MAX_RESERVED_FIELD_DEPTH = 128
 #: Runner-owned state files whose privacy the classifier revalidates. Both are
 #: written 0600, single-link and owner-only at launch; either losing that after
@@ -1288,6 +1293,7 @@ class _ObservationRotationCore:
 
         identity_refused = False
         confirmed_topology: set[UUID] = set()
+        confirmed_rotation: set[UUID] = set()
         for trial_id, observation in tuple(admissible.items()):
             identity_reason, pinned = self._result_lock_identity_reason(
                 output_dir, observation
@@ -1334,6 +1340,11 @@ class _ObservationRotationCore:
                 continue
             if _confirms_supported_topology(pinned):
                 confirmed_topology.add(trial_id)
+            observed_name = observation.get("trial_name")
+            if isinstance(observed_name, str) and _confirms_rotation(
+                state_dir, output_dir, trial_id, observed_name
+            ):
+                confirmed_rotation.add(trial_id)
 
         # A validated proof is enough to classify from; publication is what the
         # terminal caller additionally owes, so it is what that caller must
@@ -1382,7 +1393,11 @@ class _ObservationRotationCore:
                 classified[trial_id] = FilesystemEvidence(
                     "invalid", mutation_reason, False, receipt_digest
                 )
-            elif job_attestable and trial_id in confirmed_topology:
+            elif (
+                job_attestable
+                and trial_id in confirmed_topology
+                and trial_id in confirmed_rotation
+            ):
                 # The one accepting branch in this module. Reaching it means the
                 # whole conjunction above held together for this scope, so the
                 # END-hashed sidecars may finally be believed.
@@ -1746,6 +1761,57 @@ def _confirms_supported_topology(pinned: _PinnedTrialBytes) -> bool:
     return (
         isinstance(environment, Mapping)
         and environment.get("type") == _SUPPORTED_ENVIRONMENT_TYPE
+    )
+
+
+def _confirms_rotation(
+    state_dir: Path, output_dir: Path, trial_id: UUID, trial_name: str
+) -> bool:
+    """Whether the shim recorded rotating *this* verifier scope, and it still matches.
+
+    Rotation is what separates bytes the verifier wrote from bytes the graded
+    agent could have written: the shim moves the pre-verifier tree to a bounded
+    quarantine and installs a freshly created directory in its place before the
+    verifier starts. Everything downstream -- the END hashes, the receipt, the
+    criterion rows -- means nothing without it, because an output tree the agent
+    had already written into hashes exactly as cleanly as one it never touched.
+
+    Before this rung the classifier inferred rotation from the absence of a
+    failure status, which is the "not diverted implies attest" shape the topology
+    gate is explicitly forbidden to use. It is worse here than there: a topology
+    that declares nothing is at least visible in the pinned bytes, whereas an
+    unrotated scope leaves no trace at all.
+
+    So the check is positive on both halves. The receipt must exist as an
+    owner-only ``0600`` single-link regular file inside the state directory --
+    the same channel, and the same privacy predicate, as every other status --
+    and it must still describe the directory the reader is about to believe.
+    Comparing ``(st_dev, st_ino)`` is what makes it a statement about this
+    verifier scope rather than about some directory that once stood there: a
+    scope swapped for another after rotation has a different inode and stops
+    matching, while the artifact mutations R10a covers happen *inside* the
+    directory and correctly leave this check alone to reach their exact reasons.
+    """
+    path = state_dir / f"{_ROTATION_STATUS_PREFIX}{trial_id}.json"
+    verifier = output_dir / trial_name / "verifier"
+    try:
+        if not path.exists() or path.is_symlink():
+            return False
+        _require_private_state_file(path)
+        document = json.loads(path.read_bytes())
+        if verifier.is_symlink():
+            return False
+        identity = verifier.lstat()
+    except (OSError, UnicodeError, ValueError):
+        return False
+    return (
+        isinstance(document, Mapping)
+        and document.get("format") == _ROTATION_FORMAT
+        and document.get("trial_id") == str(trial_id)
+        and document.get("trial_name") == trial_name
+        and stat.S_ISDIR(identity.st_mode)
+        and (document.get("verifier_device"), document.get("verifier_inode"))
+        == (identity.st_dev, identity.st_ino)
     )
 
 

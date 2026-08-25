@@ -19,10 +19,11 @@ Three things are proved here, all through callers that already exist:
 
 3.  Activation is a conjunction, not a fall-through. Each predicate is negated
     one at a time -- the Harbor job identity is left unasserted, each private
-    state file loses its owner-only mode, the state directory loses its, and
-    each of the three topology axes stops being *declared* rather than being
-    declared wrong -- and every single negation puts the run back on
-    ``invalid/verifier_isolation_unproven``.
+    state file loses its owner-only mode, the state directory loses its, the
+    verifier scope's rotation stops being recorded or stops describing the
+    directory END hashed, and each of the three topology axes stops being
+    *declared* rather than being declared wrong -- and every single negation
+    puts the run back on ``invalid/verifier_isolation_unproven``.
 
 4.  Trust has one decision point, and only classifier-produced evidence can
     reach it: the manual ingest path R18 has not written yet cannot request it,
@@ -49,6 +50,7 @@ at this head instead.
 from __future__ import annotations
 
 import ast
+import errno
 import inspect as inspect_module
 import json
 import os
@@ -65,7 +67,13 @@ from test_harbor_preactivation_boundary import (
     _persisted,
     _terminal_job,
 )
+from test_harbor_rotation_faults import (
+    _HookJob,
+    _private_plugin_state,
+    _verification_event,
+)
 
+import ge_core.harbor_plugin_shim as shim
 from ge_api.services.results import _evidence_projection, _TrialEvidence
 from ge_core.harbor import evidence as harbor_evidence
 from ge_core.harbor.evidence import FilesystemEvidence, inspect_completed_run
@@ -160,6 +168,9 @@ async def test_r4b_untampered_control_produces_one_host_attested_receipt(
 #: and fail every row below it.
 NEGATIONS = (
     "harbor_job_identity_not_asserted",
+    "rotation_not_recorded",
+    "rotation_receipt_mode_widened",
+    "rotation_receipt_names_another_scope",
     "hmac_key_mode_widened",
     "run_binding_mode_widened",
     "state_dir_mode_widened",
@@ -169,7 +180,13 @@ NEGATIONS = (
 )
 
 
-def _stage_control(destination: Path, capture: Path, platform_job_id: UUID):
+def _stage_control(
+    destination: Path,
+    capture: Path,
+    platform_job_id: UUID,
+    *,
+    rotated_verifier: bool = True,
+):
     output = destination / "output"
     output.mkdir(parents=True)
     identity = output.stat()
@@ -185,6 +202,7 @@ def _stage_control(destination: Path, capture: Path, platform_job_id: UUID):
             launch_nonce=uuid4(),
         ),
         hmac_key=HMAC_KEY,
+        rotated_verifier=rotated_verifier,
     )
 
 
@@ -205,6 +223,11 @@ def _apply_pre_stage_negation(capture: Path, negation: str | None) -> None:
         (trial / "lock.json").write_text(json.dumps(lock) + "\n")
 
 
+def _rotation_receipt(state: Path) -> Path:
+    [path] = state.glob("rotation-status-*.json")
+    return path
+
+
 def _apply_post_stage_negation(state: Path, negation: str | None) -> None:
     """Take one private-state guarantee away after staging wrote it."""
     if negation == "hmac_key_mode_widened":
@@ -213,6 +236,20 @@ def _apply_post_stage_negation(state: Path, negation: str | None) -> None:
         os.chmod(state / "run-binding.json", 0o644)
     elif negation == "state_dir_mode_widened":
         os.chmod(state, 0o755)
+    elif negation == "rotation_receipt_mode_widened":
+        os.chmod(_rotation_receipt(state), 0o644)
+    elif negation == "rotation_receipt_names_another_scope":
+        # Same-inode rewrite: the receipt stays a private file of this run and
+        # keeps its own identity, but stops describing the directory END hashed.
+        # This is what a receipt lifted from another rotation would look like.
+        receipt = _rotation_receipt(state)
+        before = receipt.lstat().st_ino
+        document = json.loads(receipt.read_bytes())
+        document["verifier_inode"] = document["verifier_inode"] + 1
+        with receipt.open("r+b") as stream:
+            stream.write((json.dumps(document, sort_keys=True) + "\n").encode())
+            stream.truncate()
+        assert receipt.lstat().st_ino == before
 
 
 def _classify(tmp_path: Path, negation: str | None) -> FilesystemEvidence:
@@ -223,7 +260,12 @@ def _classify(tmp_path: Path, negation: str | None) -> FilesystemEvidence:
 
     platform_job_id = uuid4()
     destination = tmp_path / f"{label}-stage"
-    staged = _stage_control(destination, capture, platform_job_id)
+    staged = _stage_control(
+        destination,
+        capture,
+        platform_job_id,
+        rotated_verifier=negation != "rotation_not_recorded",
+    )
     _apply_post_stage_negation(destination / "platform-state", negation)
 
     harbor_job_id = UUID(json.loads((capture / "result.json").read_text())["id"])
@@ -412,3 +454,102 @@ def test_r4b_publication_that_yields_no_digest_cannot_attest(
         trial_ids=(trial_id,),
     )
     assert classified == {trial_id: FilesystemEvidence("invalid", PLACEHOLDER, False)}
+
+
+# --------------------------------------------------------------------------
+# 6. the shim end of the rotation receipt
+# --------------------------------------------------------------------------
+
+
+async def test_r4b_rotation_success_records_the_freshly_installed_scope(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The shim's record names the directory rotation installed, not the agent's.
+
+    This drives the real registered Harbor verification hook over a real tree,
+    so what is asserted is the artifact a launched run actually leaves behind.
+    The inode comparison is the point: the agent-written directory and the
+    directory the verifier runs in are two different objects, and the receipt
+    must name the second one.
+    """
+    harbor_output = tmp_path / "harbor-output"
+    harbor_output.mkdir()
+    trial_id = UUID("11111111-2222-4333-8444-555555555555")
+    event, verifier_dir, agent_bytes = _verification_event(
+        harbor_output, trial_name="user-controlled-alpha", trial_id=trial_id
+    )
+    agent_scope_inode = verifier_dir.stat().st_ino
+
+    state_path = tmp_path / "host-state"
+    _private_plugin_state(state_path)
+    plugin = shim.PlatformEvidencePlugin(state_path=str(state_path.resolve()))
+    job = _HookJob()
+    await plugin.on_job_start(job)
+    [callback] = job.verification_callbacks
+    await callback(event)
+    await plugin.on_job_end(None)
+
+    receipt = state_path / f"rotation-status-{trial_id}.json"
+    metadata = receipt.lstat()
+    assert stat.S_ISREG(metadata.st_mode)
+    assert stat.S_IMODE(metadata.st_mode) == 0o600
+    assert metadata.st_nlink == 1
+    assert metadata.st_uid == os.geteuid()
+
+    rotated_inode = verifier_dir.stat().st_ino
+    assert rotated_inode != agent_scope_inode
+    assert json.loads(receipt.read_bytes()) == {
+        "format": "ge-harbor-verifier-rotation-v1",
+        "trial_id": str(trial_id),
+        "trial_name": "user-controlled-alpha",
+        "quarantine_name": f"verifier-quarantine-{trial_id}",
+        "verifier_device": verifier_dir.stat().st_dev,
+        "verifier_inode": rotated_inode,
+    }
+    # The agent's bytes are in the quarantine, not in the scope the receipt names.
+    quarantine = state_path / f"verifier-quarantine-{trial_id}"
+    assert (quarantine / "reward-details.json").read_bytes() == agent_bytes
+    assert list(verifier_dir.iterdir()) == []
+    assert not (state_path / f"isolation-status-{trial_id}.json").exists()
+
+
+async def test_r4b_rotation_failure_records_no_receipt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A rollback keeps R8's exact reason and leaves nothing to attest on.
+
+    R8 already pins what a failed rotation does. What matters here is only the
+    new artifact: the success record must be absent, because the run this models
+    is one where the verifier scope was never replaced.
+    """
+    harbor_output = tmp_path / "harbor-output"
+    harbor_output.mkdir()
+    trial_id = UUID("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee")
+    event, verifier_dir, agent_bytes = _verification_event(
+        harbor_output, trial_name="user-controlled-beta", trial_id=trial_id
+    )
+    state_path = tmp_path / "host-state"
+    _private_plugin_state(state_path)
+    plugin = shim.PlatformEvidencePlugin(state_path=str(state_path.resolve()))
+    job = _HookJob()
+    await plugin.on_job_start(job)
+    [callback] = job.verification_callbacks
+
+    real_rename = shim.os.rename
+    replacement = state_path / f"verifier-replacement-{trial_id}"
+
+    def failing_rename(source, destination, *args, **kwargs):
+        if Path(source) == replacement:
+            raise OSError(errno.ENOSPC, "scripted replacement installation failure")
+        return real_rename(source, destination, *args, **kwargs)
+
+    monkeypatch.setattr(shim.os, "rename", failing_rename)
+    await callback(event)
+    await plugin.on_job_end(None)
+
+    assert not (state_path / f"rotation-status-{trial_id}.json").exists()
+    assert json.loads(
+        (state_path / f"isolation-status-{trial_id}.json").read_bytes()
+    ) == {"authority": "invalid", "reason": "verifier_isolation_unproven"}
+    # R8's rollback contract is unchanged: the usable path is restored.
+    assert (verifier_dir / "reward-details.json").read_bytes() == agent_bytes
