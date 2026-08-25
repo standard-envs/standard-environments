@@ -102,6 +102,12 @@ class ImportReport:
     task_total: int
     app_total: int
     diagnostics: tuple[ImportDiagnostic, ...]
+    #: How many of `app_total` were registered privately rather than bound to
+    #: a reviewed catalog component. Defaulted so M1, which never reaches the
+    #: catalog, keeps reporting the same shape it always has -- a manifest it
+    #: validates has zero private apps because it has made no such decision,
+    #: not because none were found.
+    private_app_total: int = 0
 
 
 class _ClosedModel(BaseModel):

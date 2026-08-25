@@ -35,13 +35,22 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
+    Base,
     CanonicalDatasetComponent,
+    CanonicalDatasetPrivateComponent,
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
     CatalogApp,
+    CatalogAppCredential,
+    CatalogAppDomain,
+    CatalogAppTool,
     Dataset,
     DatasetPrivateApp,
+    DatasetPrivateAppCredential,
+    DatasetPrivateAppTool,
     DraftRevision,
+    ImportAttempt,
+    McpIntake,
     RegistryComponent,
     TaskDraft,
 )
@@ -1130,6 +1139,163 @@ async def read_canonical_projection(
 
 
 @dataclass(frozen=True, slots=True)
+class PrivateProjection:
+    """The private aggregate one published dataset left behind.
+
+    Rows rather than ORM instances, and read through Core selects over the
+    mapped tables the way `snapshot_publication_rows` is, so every column the
+    publication wrote -- server defaults and `created_at` included -- is part
+    of what a test compares against. Reading the same rows through the ORM
+    would silently narrow the comparison to the attributes the test thought
+    to name.
+    """
+
+    apps: tuple[Any, ...]
+    tools: tuple[Any, ...]
+    credentials: tuple[Any, ...]
+    components: tuple[Any, ...]
+
+
+async def read_private_projection(
+    session: AsyncSession, dataset_id: UUID
+) -> PrivateProjection:
+    apps = (
+        await session.execute(
+            sa.select(DatasetPrivateApp.__table__)
+            .where(DatasetPrivateApp.dataset_id == dataset_id)
+            .order_by(DatasetPrivateApp.app_identity)
+        )
+    ).all()
+    if not apps:
+        raise AssertionError(f"no private app rows for {dataset_id}")
+    tools = (
+        await session.execute(
+            sa.select(DatasetPrivateAppTool.__table__)
+            .where(DatasetPrivateAppTool.dataset_id == dataset_id)
+            .order_by(DatasetPrivateAppTool.app_identity, DatasetPrivateAppTool.name)
+        )
+    ).all()
+    credentials = (
+        await session.execute(
+            sa.select(DatasetPrivateAppCredential.__table__)
+            .where(DatasetPrivateAppCredential.dataset_id == dataset_id)
+            .order_by(
+                DatasetPrivateAppCredential.app_identity,
+                DatasetPrivateAppCredential.env_var,
+            )
+        )
+    ).all()
+    components = (
+        await session.execute(
+            sa.select(CanonicalDatasetPrivateComponent.__table__)
+            .where(CanonicalDatasetPrivateComponent.dataset_id == dataset_id)
+            .order_by(CanonicalDatasetPrivateComponent.app_identity)
+        )
+    ).all()
+    return PrivateProjection(
+        apps=tuple(apps),
+        tools=tuple(tools),
+        credentials=tuple(credentials),
+        components=tuple(components),
+    )
+
+
+#: Every table through which a shared-catalog reader can see an app. The
+#: census is over whole tables rather than over rows matching the private
+#: slug, because a publisher that wrote the app under some other name would
+#: satisfy a slug-scoped assertion and fail this one.
+_SHARED_CATALOG_TABLES: tuple[type[Base], ...] = (
+    CatalogApp,
+    CatalogAppTool,
+    CatalogAppCredential,
+    CatalogAppDomain,
+    RegistryComponent,
+    McpIntake,
+)
+
+
+async def shared_catalog_row_counts(session: AsyncSession) -> dict[str, int]:
+    """One row count per shared-catalog table, as a whole-census comparison."""
+    return {
+        table.__tablename__: (
+            await session.scalar(sa.select(sa.func.count()).select_from(table))
+        )
+        or 0
+        for table in _SHARED_CATALOG_TABLES
+    }
+
+
+#: Exactly what M1's `_credential_guard` treats as a secret: the PEM headers
+#: its `BEGIN [A-Z0-9 ]*PRIVATE KEY` pattern matches, plus the canary M1's own
+#: tests configure. Restated rather than inferred so the two guards agree on
+#: what a leak looks like -- a value M1 refuses at the door is a value no
+#: column downstream of it may hold either.
+CREDENTIAL_CANARIES: tuple[str, ...] = (
+    "BEGIN PRIVATE KEY",
+    "BEGIN RSA PRIVATE KEY",
+    "BEGIN DSA PRIVATE KEY",
+    "BEGIN EC PRIVATE KEY",
+    "BEGIN OPENSSH PRIVATE KEY",
+    "TICKET116_SECRET_CANARY_VALUE",
+)
+
+#: Every table a publication writes that could carry free text or a JSON
+#: payload out of the manifest. `import_attempts` is here even though M3 task
+#: 6 owns the writing of it: the sweep is over what the publication left
+#: behind, and a diagnostic blob is exactly the kind of place a value reaches
+#: by accident.
+_SCANNED_PUBLICATION_TABLES: tuple[type[Base], ...] = (
+    DatasetPrivateApp,
+    DatasetPrivateAppTool,
+    DatasetPrivateAppCredential,
+    CanonicalDatasetPublication,
+    CanonicalDatasetTask,
+    Dataset,
+    ImportAttempt,
+)
+
+
+def _scannable_columns(table: sa.Table) -> list[sa.Column[Any]]:
+    """Every column of `table` whose value can carry manifest text.
+
+    Text, JSON, and arrays of either -- Postgres `JSONB` included, because it
+    is a `sa.JSON` subclass. A digest or a timestamp cannot hold a smuggled
+    value, so scanning them would only make the sweep slower and its failures
+    harder to read.
+    """
+    columns: list[sa.Column[Any]] = []
+    for column in table.columns:
+        candidate = column.type
+        if isinstance(candidate, sa.ARRAY):
+            candidate = candidate.item_type
+        if isinstance(candidate, sa.String | sa.JSON):
+            columns.append(column)
+    return columns
+
+
+async def scan_publication_text_for(
+    session: AsyncSession, needles: tuple[str, ...]
+) -> list[str]:
+    """Name every `table.column` holding any of `needles`, or return nothing.
+
+    Casts each column to text rather than reading it typed, so an array and a
+    JSON payload are swept by the same code that sweeps a plain column -- a
+    value hidden one level inside `harbor_payload` or `diagnostics` is still
+    a value this finds.
+    """
+    leaked: set[str] = set()
+    for table in _SCANNED_PUBLICATION_TABLES:
+        for column in _scannable_columns(table.__table__):
+            values = await session.scalars(
+                sa.select(sa.cast(column, sa.Text)).where(column.is_not(None))
+            )
+            for value in values:
+                if any(needle in value for needle in needles):
+                    leaked.add(f"{table.__tablename__}.{column.name}")
+    return sorted(leaked)
+
+
+@dataclass(frozen=True, slots=True)
 class ReviewedComponent:
     app_id: UUID
     component_id: UUID
@@ -1488,6 +1654,33 @@ async def reviewed_canonical_component(
         session,
         users["admin"],
         canonical_app_import.components[0].record,
+        app_state=SecurityReviewState.APPROVED,
+        component_state=SecurityReviewState.APPROVED,
+    )
+
+
+@pytest.fixture
+async def reviewed_private_fixture_catalog(
+    session: AsyncSession,
+    users: dict[str, str],
+    canonical_private_app_import: ValidatedDatasetImport,
+) -> None:
+    """The catalog state the two-app fixture publishes against.
+
+    Exactly one approved app -- `secret-app` -- and deliberately nothing at
+    all for `private-app`. Seeding the second one would take the private
+    branch out of the test: the publisher asks the catalog whether it owns the
+    slug, and an owned slug is the reviewed path.
+    """
+    reviewed = next(
+        item.record
+        for item in canonical_private_app_import.components
+        if item.record.slug == COMPONENT_SLUG
+    )
+    await insert_reviewed_component(
+        session,
+        users["admin"],
+        reviewed,
         app_state=SecurityReviewState.APPROVED,
         component_state=SecurityReviewState.APPROVED,
     )

@@ -9,12 +9,14 @@ already published the thing review exists to gate.
 from __future__ import annotations
 
 import pytest
+import sqlalchemy as sa
 
 # The fixtures are re-exported in the redundant-alias form (`x as x`) so a
 # test parameter of the same name does not read as a redefinition of the
 # import it is meant to resolve against.
 from harbor_dataset_test_support import (
     COMPONENT_SLUG,
+    CREDENTIAL_CANARIES,
     PRIVATE_SLUG,
     RecordingStorage,
     canonical_publication_count,
@@ -23,9 +25,12 @@ from harbor_dataset_test_support import (
     private_app_count,
     publisher_for_session,
     read_canonical_projection,
+    read_private_projection,
     revise_private_app,
+    scan_publication_text_for,
     seed_component_case,
     seed_conflicting_task,
+    shared_catalog_row_counts,
     valid_storage,
 )
 from harbor_dataset_test_support import canonical_app_fixture as canonical_app_fixture
@@ -38,8 +43,12 @@ from harbor_dataset_test_support import (
 from harbor_dataset_test_support import (
     canonical_private_app_import as canonical_private_app_import,
 )
+from harbor_dataset_test_support import (
+    reviewed_private_fixture_catalog as reviewed_private_fixture_catalog,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.tables import CatalogApp, DatasetPrivateAppCredential
 from ge_api.services.harbor_dataset_import import ValidatedDatasetImport
 from ge_api.services.harbor_dataset_publish import PublicationRefused
 from ge_core.models.catalog import SecurityReviewState
@@ -293,3 +302,187 @@ async def test_conflicting_private_app_identity_is_refused(
     assert caught.value.code == "unsupported_app_definition"
     assert storage.calls == []
     assert await private_app_count(session) == 0
+
+
+async def test_unknown_app_auto_registers_private_and_dataset_bound(
+    session: AsyncSession,
+    users: dict[str, str],
+    canonical_private_app_import: ValidatedDatasetImport,
+    reviewed_private_fixture_catalog: None,
+) -> None:
+    storage = valid_storage()
+    publisher = publisher_for_session(session, users["admin"], storage=storage)
+
+    report = await publisher.publish(canonical_private_app_import)
+
+    assert report.status == "accepted"
+    assert report.app_total == 2
+    assert report.private_app_total == 1
+    projection = await read_canonical_projection(
+        session, report.dataset_identity, storage
+    )
+    private = await read_private_projection(session, projection.publication.dataset_id)
+    record = next(
+        item.record
+        for item in canonical_private_app_import.components
+        if item.record.slug == PRIVATE_SLUG
+    )
+    assert [item.app_identity for item in private.apps] == [PRIVATE_SLUG]
+    assert private.apps[0].dataset_id == projection.publication.dataset_id
+    assert private.apps[0].component_digest == record.component.digest
+    assert private.apps[0].layer_manifest_digest == (
+        record.component.layer_manifest_digest
+    )
+    assert [item.app_identity for item in private.components] == [PRIVATE_SLUG]
+    assert [item.app_identity for item in projection.components] == [COMPONENT_SLUG]
+    assert projection.tasks[0].app_identities == sorted([COMPONENT_SLUG, PRIVATE_SLUG])
+
+
+async def test_unknown_app_cannot_set_shared_visibility(
+    session: AsyncSession,
+    users: dict[str, str],
+    canonical_private_app_import: ValidatedDatasetImport,
+    reviewed_private_fixture_catalog: None,
+) -> None:
+    """The private app leaves no trace anywhere a catalog reader looks.
+
+    Counted rather than filtered: an assertion that the private slug is
+    absent from `catalog_apps` would still pass against a publisher that
+    wrote it under a different slug. Comparing the whole shared-catalog row
+    census before and after leaves nowhere for a stray write to hide.
+    """
+    before = await shared_catalog_row_counts(session)
+    publisher = publisher_for_session(session, users["admin"])
+
+    report = await publisher.publish(canonical_private_app_import)
+
+    assert report.status == "accepted"
+    assert await shared_catalog_row_counts(session) == before
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(CatalogApp)
+            .where(CatalogApp.slug == PRIVATE_SLUG)
+        )
+    ) == 0
+
+
+async def test_private_app_records_tools_credentials_state_and_dump_contract(
+    session: AsyncSession,
+    users: dict[str, str],
+    canonical_private_app_import: ValidatedDatasetImport,
+    reviewed_private_fixture_catalog: None,
+) -> None:
+    storage = valid_storage()
+    publisher = publisher_for_session(session, users["admin"], storage=storage)
+
+    report = await publisher.publish(canonical_private_app_import)
+
+    projection = await read_canonical_projection(
+        session, report.dataset_identity, storage
+    )
+    private = await read_private_projection(session, projection.publication.dataset_id)
+    definition = next(
+        item.record.definition
+        for item in canonical_private_app_import.components
+        if item.record.slug == PRIVATE_SLUG
+    )
+    row = private.apps[0]
+    assert row.transport == definition.transport
+    assert row.command == definition.command
+    assert row.args == definition.args
+    assert row.install_lines == definition.install_lines
+    assert row.image_ref == definition.image_ref
+    assert row.source_repo_url == definition.source_repo_url
+    assert row.source_commit == definition.source_commit
+    assert row.license_expression == definition.license_expression
+    assert row.is_stateful is True
+    assert row.seed_data_digest == definition.seed_data_digest
+    assert row.state_dump_command == definition.state_dump_command
+    assert row.state_dump_path == definition.state_dump_path
+    assert [(item.name, item.is_destructive) for item in private.tools] == [
+        (tool.name, tool.is_destructive)
+        for tool in sorted(definition.tools, key=lambda value: value.name)
+    ]
+    assert [
+        (item.env_var, item.required, item.third_party_api)
+        for item in private.credentials
+    ] == [
+        (item.env_var, item.required, item.third_party_api)
+        for item in sorted(definition.credentials, key=lambda value: value.env_var)
+    ]
+
+
+async def test_credential_values_are_never_imported(
+    session: AsyncSession,
+    users: dict[str, str],
+    canonical_private_app_import: ValidatedDatasetImport,
+    reviewed_private_fixture_catalog: None,
+) -> None:
+    """Names and requirements land; there is no column for anything else.
+
+    Two independent proofs, because either alone is weak: the credential
+    table's column set has no value-shaped column at all, and a full-text
+    sweep of every text and JSON column the publication wrote finds no
+    canary. The first says a value cannot be stored; the second says none
+    leaked into a diagnostic, a payload, or a provenance blob on the way.
+    """
+    publisher = publisher_for_session(session, users["admin"])
+
+    report = await publisher.publish(canonical_private_app_import)
+
+    assert report.status == "accepted"
+    assert {
+        column.name for column in DatasetPrivateAppCredential.__table__.columns
+    } == {
+        "dataset_id",
+        "app_identity",
+        "env_var",
+        "description",
+        "required",
+        "third_party_api",
+    }
+    leaked = await scan_publication_text_for(session, CREDENTIAL_CANARIES)
+    assert leaked == []
+
+
+async def test_the_credential_sweep_reaches_the_rows_it_claims_to_cover(
+    session: AsyncSession,
+    users: dict[str, str],
+    canonical_private_app_import: ValidatedDatasetImport,
+    reviewed_private_fixture_catalog: None,
+) -> None:
+    """The canary scan's own claim, checked against a string that is there.
+
+    Without this, `test_credential_values_are_never_imported` would pass just
+    as happily against a sweep that read no rows at all -- an empty result is
+    the same answer whether nothing leaked or nothing was looked at. Searching
+    for values the publication genuinely wrote proves the sweep reaches the
+    private aggregate, and that a real leak would have a name to report.
+
+    The JSON column is checked separately from the text ones because it is a
+    different mechanism: `harbor_payload` is where a value would sit nested
+    inside a document rather than in a column of its own, which is exactly
+    the hiding place a column-typed reader would walk straight past.
+    """
+    definition = next(
+        item.record.definition
+        for item in canonical_private_app_import.components
+        if item.record.slug == PRIVATE_SLUG
+    )
+    publisher = publisher_for_session(session, users["admin"])
+
+    report = await publisher.publish(canonical_private_app_import)
+
+    assert report.status == "accepted"
+    assert "dataset_private_apps.name" in await scan_publication_text_for(
+        session, (definition.name,)
+    )
+    assert "dataset_private_app_credentials.env_var" in (
+        await scan_publication_text_for(
+            session, tuple(item.env_var for item in definition.credentials)
+        )
+    )
+    assert "datasets.harbor_payload" in await scan_publication_text_for(
+        session, (canonical_private_app_import.manifest.dataset.name,)
+    )

@@ -87,10 +87,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
     CanonicalDatasetComponent,
+    CanonicalDatasetPrivateComponent,
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
     CatalogApp,
     Dataset,
+    DatasetPrivateApp,
+    DatasetPrivateAppCredential,
+    DatasetPrivateAppTool,
     RegistryComponent,
 )
 from ge_api.db.tables import Task as TaskRow
@@ -184,6 +188,12 @@ class PublicationRefused(RuntimeError):
     record the diagnostic is about. Both are carried on the exception rather
     than derived from `code` so a caller never has to maintain a second table
     mapping one to the other.
+
+    `detail` is the one place a refusal may say something the code alone does
+    not, and it is only ever set from values this module derived -- a field
+    name, never a field value. `unsupported_app_definition` in particular is
+    raised from four unrelated states, and a curator who has to guess which
+    one has to re-run the import to find out.
     """
 
     def __init__(
@@ -192,10 +202,12 @@ class PublicationRefused(RuntimeError):
         *,
         status: Literal["refused", "unsupported"] = "refused",
         kind: Literal["dataset", "task", "app", "storage", "database"] = "dataset",
+        detail: str | None = None,
     ) -> None:
         self.code = code
         self.status = status
         self.kind = kind
+        self.detail = detail
         super().__init__(code)
 
 
@@ -271,9 +283,16 @@ async def _resolve_app_locked(
         .limit(1)
     )
     if not catalog_owns_slug:
-        if private_app_completeness_gap(record, declared_digests) is not None:
+        gap = private_app_completeness_gap(record, declared_digests)
+        if gap is not None:
+            # The gap is a field *name*, which is the whole reason it is safe
+            # to put in a report: it says which declaration to fix without
+            # echoing any value the manifest carried.
             raise PublicationRefused(
-                "unsupported_app_definition", status="unsupported", kind="app"
+                "unsupported_app_definition",
+                status="unsupported",
+                kind="app",
+                detail=f"incomplete private app definition: {gap}",
             )
         return PrivateAppPlan(record=record)
     candidates = (
@@ -433,6 +452,106 @@ def _require_receipt(actual: str, expected: str) -> None:
         raise PublicationRefused("publication_conflict", kind="storage")
 
 
+async def _write_private_apps(
+    session: AsyncSession,
+    dataset_id: UUID,
+    plans: tuple[PrivateAppPlan, ...],
+    uploaded_by_identity: dict[str, UploadedComponent],
+    created_by: str,
+) -> None:
+    """Project each unknown app exactly as the manifest declared it.
+
+    Every value is copied, none is derived: `is_destructive` in particular is
+    imported as stated and never inferred from a tool's name, because a guess
+    that happened to be right would still have skipped the review M3 ruling 3
+    requires. The layer digest comes from the upload receipt rather than the
+    manifest, so what the row promises is what storage confirmed.
+
+    Nothing here has a visibility to set. These tables carry no scope column
+    and no foreign key into the shared catalog, so an import cannot publish
+    into `catalog_apps` by filling a field in wrong -- the only place these
+    rows are reachable from is the one dataset that owns them.
+
+    Credentials are written by name, requirement, and third-party flag. There
+    is no column for a value and this loop has nothing to put in one: M1's
+    `AppCredential` closes the model at the other end of the seam, so a value
+    has nowhere to be between the manifest and the row.
+    """
+    for plan in plans:
+        record = plan.record
+        definition = record.definition
+        session.add(
+            DatasetPrivateApp(
+                dataset_id=dataset_id,
+                app_identity=record.identity,
+                app_slug=record.slug,
+                app_version=record.version,
+                component_path=record.component.path,
+                component_digest=record.component.digest,
+                layer_manifest_digest=uploaded_by_identity[
+                    record.identity
+                ].layer_manifest_digest,
+                name=definition.name,
+                description=definition.description,
+                source_repo_url=definition.source_repo_url,
+                source_commit=definition.source_commit,
+                license_expression=definition.license_expression,
+                transport=definition.transport,
+                command=definition.command,
+                args=list(definition.args),
+                url=definition.url,
+                image_ref=definition.image_ref,
+                install_lines=list(definition.install_lines),
+                is_stateful=definition.is_stateful,
+                seed_data_digest=definition.seed_data_digest,
+                state_dump_command=definition.state_dump_command,
+                state_dump_path=definition.state_dump_path,
+                created_by=created_by,
+            )
+        )
+    # Flushed before the children and the binding: neither declares an ORM
+    # relationship to the app, so the unit of work has only table-level
+    # foreign keys to sort by -- the same ordering hazard M2 hit between the
+    # publication and its components.
+    await session.flush()
+    for plan in plans:
+        record = plan.record
+        for tool in record.definition.tools:
+            session.add(
+                DatasetPrivateAppTool(
+                    dataset_id=dataset_id,
+                    app_identity=record.identity,
+                    name=tool.name,
+                    description=tool.description,
+                    is_destructive=tool.is_destructive,
+                )
+            )
+        for credential in record.definition.credentials:
+            session.add(
+                DatasetPrivateAppCredential(
+                    dataset_id=dataset_id,
+                    app_identity=record.identity,
+                    env_var=credential.env_var,
+                    description=credential.description,
+                    required=credential.required,
+                    third_party_api=credential.third_party_api,
+                )
+            )
+        session.add(
+            CanonicalDatasetPrivateComponent(
+                dataset_id=dataset_id,
+                app_identity=record.identity,
+                app_slug=record.slug,
+                app_version=record.version,
+                component_digest=record.component.digest,
+                layer_manifest_digest=uploaded_by_identity[
+                    record.identity
+                ].layer_manifest_digest,
+            )
+        )
+    await session.flush()
+
+
 class PostgresDatasetPublisher:
     """Publishes a validated canonical dataset into Postgres and CAS.
 
@@ -560,8 +679,8 @@ class PostgresDatasetPublisher:
         session: AsyncSession,
         validated: ValidatedDatasetImport,
         uploaded: UploadedDataset,
-        resolved: tuple[ResolvedComponent, ...],
-    ) -> None:
+        precheck: PublicationPrecheck,
+    ) -> UUID:
         """Write the whole publication, or none of it.
 
         Order is forced by the foreign keys, not chosen: task rows exist before
@@ -576,7 +695,20 @@ class PostgresDatasetPublisher:
         deferred membership and component-binding triggers here rather than at
         commit. Same rows either way; the difference is that a violation
         surfaces inside the publisher, where it can be attributed, instead of
-        out of whatever statement happens to end the transaction.
+        out of whatever statement happens to end the transaction. With M3 that
+        now covers the two binding triggers as well: the disjointness of the
+        reviewed and private component tables, and the rule that every app
+        identity a task names binds exactly one of them.
+
+        Takes the whole `PublicationPrecheck` rather than its reviewed half
+        because the two halves are one decision. Handing this method only the
+        `ResolvedComponent`s and expecting it to infer the rest from
+        `validated.components` is what produced the `KeyError` on the first
+        unknown app: whatever the classification decided has to arrive here
+        intact rather than be re-derived.
+
+        Returns the `dataset_id` it created, which is the only durable handle
+        to this publication and the value an attempt row records against it.
         """
         manifest = validated.manifest
         results: list[IngestResult] = []
@@ -638,9 +770,15 @@ class PostgresDatasetPublisher:
         # emitting the component INSERT first -- a foreign-key violation on a
         # row order that is otherwise entirely correct.
         await session.flush()
-        resolved_by_identity = {item.app_identity: item for item in resolved}
         uploaded_by_identity = {item.app_identity: item for item in uploaded.components}
+        resolved_by_identity = {item.app_identity: item for item in precheck.components}
         for item in validated.components:
+            # An app the classification planned privately is absent here by
+            # design, not by omission: it binds through `_write_private_apps`
+            # below, and reaching into this map for it is precisely the bug
+            # that made the first two-app publication raise `KeyError`.
+            if item.record.identity not in resolved_by_identity:
+                continue
             component = resolved_by_identity[item.record.identity]
             uploaded_component = uploaded_by_identity[item.record.identity]
             session.add(
@@ -654,6 +792,17 @@ class PostgresDatasetPublisher:
                     layer_manifest_digest=uploaded_component.layer_manifest_digest,
                 )
             )
+        # Written before the memberships, so every row a task's
+        # `app_identities` will be checked against exists before the
+        # membership that references it.
+        await session.flush()
+        await _write_private_apps(
+            session,
+            dataset.dataset_id,
+            precheck.private_apps,
+            uploaded_by_identity,
+            self._principal.user_id,
+        )
         for member, result in zip(validated.tasks, results, strict=True):
             record = member.record
             session.add(
@@ -676,12 +825,14 @@ class PostgresDatasetPublisher:
             )
         await session.flush()
         await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
+        return dataset.dataset_id
 
     def _report(
         self,
         validated: ValidatedDatasetImport,
         status: Literal["accepted", "duplicate", "refused", "unsupported"],
         diagnostic: ImportDiagnostic | None = None,
+        private_app_total: int = 0,
     ) -> ImportReport:
         dataset = validated.manifest.dataset
         revision = dataset.source_revision
@@ -698,6 +849,7 @@ class PostgresDatasetPublisher:
             task_total=len(validated.tasks),
             app_total=len(validated.components),
             diagnostics=() if diagnostic is None else (diagnostic,),
+            private_app_total=private_app_total,
         )
 
     async def publish(self, validated: ValidatedDatasetImport) -> ImportReport:
@@ -716,25 +868,34 @@ class PostgresDatasetPublisher:
         second transaction, which is why a failure anywhere in it leaves no
         publication at all -- only content-addressed bytes in CAS, which the
         retry would write again identically.
+
+        That re-run is what stands between a race and a silent private
+        registration. An app whose reviewed component landed in the catalog
+        between the two phases is classified again here, under this
+        transaction's locks, and comes back as the reviewed binding or as the
+        conflict its state deserves. The plan the preflight handed back is
+        never the plan that gets written.
         """
         try:
             initial = await self.precheck(validated)
             if initial.duplicate:
-                return self._report(validated, "duplicate")
+                return self._report(
+                    validated, "duplicate", private_app_total=len(initial.private_apps)
+                )
             uploaded = await self.upload(validated, initial)
             await self._require_declared_objects_present(validated)
-            duplicate = False
+            final: PublicationPrecheck
             async with self._session_scope() as session:
                 await session.execute(sa.text("SET LOCAL lock_timeout = '30s'"))
                 await _lock_publication_identities(session, validated)
                 final = await _classify_locked(session, validated)
-                if final.duplicate:
-                    duplicate = True
-                else:
-                    await self._publish_locked(
-                        session, validated, uploaded, final.components
-                    )
-            return self._report(validated, "duplicate" if duplicate else "accepted")
+                if not final.duplicate:
+                    await self._publish_locked(session, validated, uploaded, final)
+            return self._report(
+                validated,
+                "duplicate" if final.duplicate else "accepted",
+                private_app_total=len(final.private_apps),
+            )
         except asyncio.CancelledError:
             raise
         except PublicationRefused as exc:
@@ -745,6 +906,6 @@ class PostgresDatasetPublisher:
                     code=exc.code,
                     record_kind=exc.kind,
                     record_identity=exc.kind,
-                    detail=f"dataset publication refused: {exc.code}",
+                    detail=exc.detail or f"dataset publication refused: {exc.code}",
                 ),
             )
