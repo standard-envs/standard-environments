@@ -916,3 +916,136 @@ async def test_invalid_digest_fails_before_any_google_operation() -> None:
 
     assert bucket.remote_calls == []
     assert bucket.signed_calls == []
+
+
+# ---------------------------------------------------------------------------
+# Ticket 116 M4: a duplicate put must cost a metadata stat, not a download.
+#
+# Measured on the APEX corpus: 169.5 GB of logical content in 11.3 GB of
+# distinct objects, a 15x ratio. Under the download-to-verify path every one of
+# those duplicates is a failed upload *plus* a full GET, so publishing the
+# corpus would pull roughly 158 GB back out of the bucket to re-verify bytes
+# the run is holding on local disk. These tests pin the cost, not just the
+# correctness: an adapter that is right and downloads anyway still fails here.
+
+
+async def test_a_duplicate_put_is_verified_from_metadata_without_downloading(
+    tmp_path: Path,
+) -> None:
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    bucket.precondition_error = _precondition()
+    storage = gcs_storage(client, BUCKET)
+    source = tmp_path / "duplicate.bin"
+    source.write_bytes(b"the same bytes, offered twice")
+    digest = digest_of(source.read_bytes())
+
+    first = await storage.put_file(source, expected_digest=digest)
+    second = await storage.put_file(source, expected_digest=digest)
+
+    assert second == first
+    assert len(bucket.upload_calls) == 2
+    assert bucket.download_to_filename_calls == 0
+    assert bucket.download_as_bytes_calls == 0
+    assert bucket.bytes_for(digest) == source.read_bytes()
+
+
+async def test_a_duplicate_put_of_bytes_is_verified_from_metadata_too() -> None:
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    bucket.precondition_error = _precondition()
+    storage = gcs_storage(client, BUCKET)
+    payload = b"manifest bytes, offered twice"
+
+    first = await storage.put_bytes(payload)
+    second = await storage.put_bytes(payload)
+
+    assert second == first
+    assert bucket.download_to_filename_calls == 0
+    assert bucket.download_as_bytes_calls == 0
+
+
+async def test_a_duplicate_put_still_refuses_content_that_is_not_its_digest(
+    tmp_path: Path,
+) -> None:
+    """The precheck may not be cheaper by being weaker.
+
+    Someone else's object sitting under our key with different content has to
+    be refused exactly as loudly as before -- and still without a download,
+    because `md5Hash` already answers the question.
+    """
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    bucket.precondition_error = _precondition()
+    storage = gcs_storage(client, BUCKET)
+    source = tmp_path / "addressed.bin"
+    source.write_bytes(b"addressed bytes")
+    digest = digest_of(source.read_bytes())
+    # Same length, different content: a size check alone would wave this
+    # through, which is why the precheck compares the hash and not the size.
+    bucket.race_before_create[key_for(digest)] = b"corrupted bytes"
+
+    with pytest.raises(ValueError, match="digest|sha256|integrity|conflict|content"):
+        await storage.put_file(source, expected_digest=digest)
+
+    assert bucket.bytes_for(digest) == b"corrupted bytes"
+    assert bucket.download_to_filename_calls == 0
+    assert bucket.download_as_bytes_calls == 0
+
+
+async def test_a_duplicate_put_falls_back_to_download_when_md5_is_absent(
+    tmp_path: Path,
+) -> None:
+    """Composite objects carry no `md5Hash`, and must still be verified.
+
+    The precheck is an optimisation over a correctness guarantee, so when the
+    metadata cannot answer the question the adapter has to go and read the
+    bytes rather than assume.
+    """
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    bucket.precondition_error = _precondition()
+    storage = gcs_storage(client, BUCKET)
+    source = tmp_path / "composite.bin"
+    source.write_bytes(b"assembled by compose")
+    digest = digest_of(source.read_bytes())
+
+    await storage.put_file(source, expected_digest=digest)
+    bucket.objects[key_for(digest)].md5_suppressed = True
+    await storage.put_file(source, expected_digest=digest)
+
+    assert bucket.download_to_filename_calls == 1
+
+
+async def test_publishing_n_fold_duplication_downloads_nothing(
+    tmp_path: Path,
+) -> None:
+    """The corpus-shaped case, at the shape that made it matter.
+
+    Twelve task trees over three distinct files is the same 15x sharing the
+    APEX corpus has. Every put after the first is a duplicate, and the whole
+    publication has to come in at zero object downloads -- that is the
+    difference between an 11 GB upload and an 11 GB upload plus 158 GB of
+    egress.
+    """
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    bucket.precondition_error = _precondition()
+    storage = gcs_storage(client, BUCKET)
+    shared = {
+        "world.txt": b"world content shared by every task\n",
+        "tools.json": b'{"shared": true}\n',
+        "readme.md": b"# shared\n",
+    }
+    for index in range(12):
+        tree = tmp_path / f"task-{index:02d}"
+        tree.mkdir()
+        for name, payload in shared.items():
+            (tree / name).write_bytes(payload)
+        await storage.put_dir_layered(tree)
+
+    distinct = {digest_of(payload) for payload in shared.values()}
+    assert len(distinct) == 3
+    assert all(bucket.bytes_for(digest) for digest in distinct)
+    assert bucket.download_to_filename_calls == 0
+    assert bucket.download_as_bytes_calls == 0

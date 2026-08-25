@@ -659,7 +659,19 @@ def _walk(
         try:
             path_stat = os.stat(name, dir_fd=source_fd, follow_symlinks=False)
         except OSError as exc:
-            raise CurationRefused("member_replaced", display) from exc
+            # A name the directory listing returned and the lookup will not
+            # resolve is not a name that was *replaced*, and calling it that
+            # sends whoever reads the refusal hunting for a corpus mutating
+            # under the walk. Measured on the real APEX export over SMB: 117
+            # files across 37 members whose names carry combining diacritics
+            # return ENOENT here, because the macOS client passes the server's
+            # NFD bytes through `readdir` and normalizes to NFC before putting
+            # a name on the wire. The errno is what tells that apart from a
+            # permission problem or a disappearing mount, so it travels.
+            raise CurationRefused(
+                "member_unreadable",
+                f"{display}: {exc.strerror} (errno {exc.errno})",
+            ) from exc
         if stat.S_ISDIR(path_stat.st_mode):
             child = target / name
             child.mkdir(mode=_DIR_MODE)

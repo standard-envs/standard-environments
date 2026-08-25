@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import gzip
 import hashlib
 import os
@@ -92,6 +93,32 @@ def _digest_file(path: Path) -> tuple[str, int]:
             hasher.update(chunk)
             size += len(chunk)
     return f"sha256:{hasher.hexdigest()}", size
+
+
+def _md5_of(data: bytes) -> str:
+    """The base64 MD5 GCS reports as an object's `md5Hash`."""
+    return base64.b64encode(hashlib.md5(data).digest()).decode("ascii")
+
+
+def _digest_and_md5_file(path: Path) -> tuple[str, int, str]:
+    """One pass, both hashes: our address and the one the provider publishes.
+
+    Read together rather than in two passes because the caller needs both to
+    settle a duplicate put and the file may be gigabytes.
+    """
+    sha = hashlib.sha256()
+    md5 = hashlib.md5()
+    size = 0
+    with path.open("rb") as handle:
+        while chunk := handle.read(1024 * 1024):
+            sha.update(chunk)
+            md5.update(chunk)
+            size += len(chunk)
+    return (
+        f"sha256:{sha.hexdigest()}",
+        size,
+        base64.b64encode(md5.digest()).decode("ascii"),
+    )
 
 
 def _copy_and_digest(source: Path, target: Path) -> tuple[str, int]:
@@ -293,6 +320,35 @@ class GcsStorage:
             await asyncio.to_thread(target.unlink, missing_ok=True)
             raise
 
+    async def _settle_from_metadata(
+        self, blob: Any, digest: str, size: int, expected_md5: str
+    ) -> bool:
+        """Decide a duplicate put from object metadata, without reading bytes.
+
+        Returns True when the provider's own record of the object proves it is
+        the content we were about to upload, and False when the metadata
+        cannot answer -- which is the caller's cue to fall back to reading the
+        object. A mismatch is never "cannot answer": it raises, because an
+        object of the wrong size or the wrong hash sitting under our key is
+        exactly the corruption the content address exists to catch, and finding
+        it cheaply must not make it quieter.
+
+        `md5Hash` is absent only for objects the compose API assembled, which
+        this adapter never creates. The fallback is there because "the provider
+        did not tell us" and "the provider told us it matches" are different
+        answers, and only one of them is a verification.
+        """
+        await self._reload(blob, digest)
+        provider_size = blob.size
+        if provider_size is None or int(provider_size) != size:
+            raise ValueError(f"existing object conflicts with digest {digest}")
+        provider_md5 = getattr(blob, "md5_hash", None)
+        if not provider_md5:
+            return False
+        if provider_md5 != expected_md5:
+            raise ValueError(f"existing object conflicts with digest {digest}")
+        return True
+
     async def _upload_bytes(
         self, digest: str, data: bytes, content_type: str | None
     ) -> bool:
@@ -307,6 +363,11 @@ class GcsStorage:
                 retry=None,
             )
         except PreconditionFailed as exc:
+            settled = await self._settle_from_metadata(
+                blob, digest, len(data), _md5_of(data)
+            )
+            if settled:
+                return False
             existing = await self._read_bytes(digest)
             if existing != data:
                 raise ValueError(
@@ -332,7 +393,22 @@ class GcsStorage:
                 timeout=_TIMEOUT,
                 retry=None,
             )
-        except PreconditionFailed:
+        except PreconditionFailed as exc:
+            # The object is already there. Ask the provider what it holds
+            # rather than fetching it: on a corpus that dedups 15x, downloading
+            # every duplicate to re-verify bytes we are holding on local disk
+            # is the difference between an 11 GB upload and an 11 GB upload
+            # plus 158 GB of egress. One pass over `source` gives both the
+            # address we claim and the hash the provider publishes, so this
+            # also keeps the "staged source changed" check the download path
+            # made.
+            source_digest, source_size, source_md5 = await asyncio.to_thread(
+                _digest_and_md5_file, source
+            )
+            if (source_digest, source_size) != (digest, size):
+                raise ValueError(f"staged source changed for {digest}") from exc
+            if await self._settle_from_metadata(blob, digest, size, source_md5):
+                return False
             fd, name = tempfile.mkstemp()
             os.close(fd)
             existing = Path(name)

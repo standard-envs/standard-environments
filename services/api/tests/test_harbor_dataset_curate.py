@@ -415,6 +415,44 @@ def test_a_stale_declared_digest_is_recorded_as_evidence_not_refused(
     assert evidence["bundle_digest"] == task.bundle_digest
 
 
+def test_a_listed_name_that_will_not_resolve_says_so_with_its_errno(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A name `readdir` returned and `stat` refuses is not a replacement.
+
+    The walk collects every name in a directory and only then stats them, so a
+    name can be listed and still fail to resolve. Until this test that was
+    reported as `member_replaced`, which sends the reader hunting for a source
+    tree mutating under the walk. It cost twenty minutes of exactly that on the
+    real APEX export, where 117 files across 37 members return ENOENT because
+    the macOS SMB client passes the server's NFD bytes through `readdir` and
+    normalizes them to NFC before putting a name on the wire.
+
+    The errno is the part that earns its keep: ENOENT, EACCES and EIO are three
+    different problems with three different answers, and the code alone cannot
+    tell them apart.
+    """
+    source = tmp_path / "source"
+    out = tmp_path / "envelope"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"w\n")
+    doomed = source / "tasks/alpha/instruction.md"
+
+    def vanish() -> None:
+        # `environment` sorts before `instruction.md`, so the task root's names
+        # are already collected when this runs and the walk will still try to
+        # stat a file that is no longer there.
+        doomed.unlink()
+
+    hook_absorb(monkeypatch, relative="environment/world.bin", action=vanish)
+
+    with pytest.raises(CurationRefused) as caught:
+        curate_dataset(source, out)
+
+    assert caught.value.code == "member_unreadable"
+    assert caught.value.detail.startswith("tasks/alpha/instruction.md: ")
+    assert f"errno {errno.ENOENT}" in caught.value.detail
+
+
 def test_a_file_replaced_between_the_stat_and_the_open_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
