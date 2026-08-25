@@ -1,5 +1,5 @@
-# apex-agents: the eleven MCP servers the corpus declares, as far as anyone has
-# been able to state them. Read curation/README.md before editing this file.
+# apex-agents: the eleven MCP servers the corpus declares. Read
+# curation/README.md before editing this file.
 #
 # Every APEX task declares its MCP servers with exactly four fields -- name,
 # transport, command, args -- across 4,376 declarations, 11 distinct servers,
@@ -8,39 +8,48 @@
 # an empty value here is a statement that nobody has found the answer yet: the
 # curator refuses the dataset and names the field. It never fills one in.
 #
-# WHAT IS STILL MISSING, for all eleven:
-#   source_repo_url     nothing under environment/mcps/* is a git checkout, no
-#                       .source.json exists, and no README names a repository
-#                       for the servers themselves (the one URL they do carry,
-#                       github.com/Mercor-Intelligence/archipelago, is the
-#                       harness they run under, not their source).
-#   source_commit       portfolio.toml records
-#                       source_revision = "92c86856cf1b11f9833a8a076b3a45a63afa3929"
-#                       for the whole apex-agents portfolio. That is a portfolio
-#                       revision, not a per-server commit, and M3 ruling 3 says
-#                       a declared commit is used as-is -- so promoting it to
-#                       eleven app commits would publish an unverifiable claim
-#                       eleven times. A human decides whether it is the right
-#                       value; the curator will not decide for them.
-#   license_expression  no LICENSE file exists anywhere under apex-agents, and
-#                       no pyproject.toml carries a license field. The plan
-#                       records the *dataset* as CC-BY-4.0; the servers' own
-#                       licensing is a separate question nobody has answered.
-#   install_lines       the servers are baked into apex-agents-env:0.2.0 and
-#                       nothing records how. Note that an empty list is a legal
-#                       answer here ("nothing to install") -- the key is left
-#                       out rather than emptied, because omission is what the
-#                       curator reads as "not yet stated".
-#   state_dump_*        for the three stateful servers, state_dump_path is the
-#                       STATE_LOCATION the runtime shim exports, and
-#                       state_dump_command is unknown: the corpus seeds
-#                       /.apps_data/ and never reads it back out.
-#   reviewed_by/_at     every tool below carries review = "pending". The
-#                       is_destructive values are an agent's PROPOSAL read off
-#                       the server source; M3 ruling 3 keeps the verdict manual,
-#                       so the principal confirms each one, flips its review to
-#                       "confirmed", and signs the app with reviewed_by /
-#                       reviewed_at before publication.
+# ORIGIN. All eleven are `vendored`: they ship inside the dataset under
+# `environment/mcps/` rather than being published from a git repository by a
+# user. Per the principal's ruling of 2026-08-25 a vendored app's provenance is
+# the release that vendored it and its identity is the component tree digest
+# the curator computes, so it owes no upstream commit and its destructive-flag
+# proposals are recorded rather than gating the envelope. A `user_published`
+# MCP -- the kind a user adds from a repo -- owes the full four source fields
+# and a signed review, unchanged.
+#
+# WHERE EACH FIELD COMES FROM. `environment/agent/Dockerfile` is the record for
+# most of them, and it is worth quoting because an earlier pass over this
+# corpus missed it and concluded the provenance was unrecorded:
+#
+#     # The MCP servers under mcps/ are vendored from archipelago (Apache-2.0):
+#     # https://github.com/Mercor-Intelligence/archipelago
+#
+# That single comment supplies `source_repo_url` and `license_expression` for
+# all eleven. The `RUN cd /app/mcp_servers/<tree> && uv sync --all-extras`
+# lines below it supply `install_lines`, transcribed per server. The image's
+# shared prerequisites are installed once for the image rather than per app --
+# debian:trixie-slim, python3.13, uv, gcc, LibreOffice (Calc, Writer, Impress),
+# Chromium, poppler, nodejs -- so they are stated here once instead of being
+# repeated eleven times.
+#
+# `source_commit` is absent for all eleven and that is the recorded truth:
+# nothing in the corpus names the archipelago revision the trees were taken
+# from. The curator publishes git's null object id rather than borrowing
+# `portfolio.toml`'s release revision, which would resolve to a real and wrong
+# tree. `component.digest` -- computed by the curator over the tree it actually
+# shipped -- is the identity that matters, and `source_tree_digest` may pin it
+# here once a run has reported one.
+#
+# STATE. `environment/runtime/apex-mcp` gives `STATE_LOCATION` to three servers
+# (chat, edgar_sec, fmp) and an `APP_*_DATA_ROOT` under the same `/.apps_data`
+# to two more (mail, calendar). All five keep state across a trial, so all five
+# are `is_stateful = true`; the six that root at `/filesystem` do not, because
+# `/filesystem` is the world the task grades, collected as the task artifact.
+# The dump command for all five is `/usr/local/bin/apex-collect`, the corpus's
+# own `[[verifier.collect]]` hook, which archives `/.apps_data` wholesale. It
+# is coarser than one app's path -- it dumps every app at once -- and it is
+# what the corpus actually runs, so it is what is recorded (M3 ruling 3 repeats
+# the shared value per app rather than reopening V1).
 #
 # TOOL SURFACE, and why it is not the one the directory listing suggests.
 # Eight of the eleven servers register EITHER individual tools OR consolidated
@@ -51,14 +60,29 @@
 # gets the default branch: the meta-tools. The tools below are that branch --
 # 36 tools in total. The individual branch would be 100+ (fmp alone registers
 # 179), and enumerating it here would describe a server this corpus never runs.
+# Note that `calendar_server/main.py:3-5` documents the opposite default; the
+# code at `main.py:40` reads `os.getenv("USE_INDIVIDUAL_TOOLS", "")`, and the
+# code is what runs.
+#
+# Every `is_destructive` below is an agent's PROPOSAL read off the server
+# source, carrying `review = "pending"` and a one-line rationale. M3 ruling 3
+# keeps the verdict manual: the principal confirms each one, flips its review
+# to "confirmed", and signs the app with reviewed_by / reviewed_at. For these
+# vendored apps that signature is not a gate -- the proposals travel with the
+# envelope either way -- so confirming them is a review of what was published,
+# not a precondition for publishing it.
 #
 # Sources, all read on 2026-08-25 from /Volumes/datasets/harbor-datasets/apex-agents:
+#   source repo + license  environment/agent/Dockerfile (the comment above)
+#   install lines          environment/agent/Dockerfile RUN steps, per tree
 #   tool names + actions   environment/mcps/<tree>/mcp_servers/<server>/main.py
 #                          and .../tools/_meta_tools.py
 #   descriptions           the FastMCP `instructions` / ServerConfig.description
 #                          each server passes at construction
 #   component_path         the one mcp_servers/<server> directory in each tree
 #   is_stateful            environment/runtime/apex-mcp
+#   state_dump_command     environment/runtime/apex-collect, declared by every
+#                          task.toml as [[verifier.collect]]
 #   credentials            environment/mcps/{edgar_sec,fmp}/.env.example
 #   version                [environment].docker_image = "apex-agents-env:0.2.0"
 
@@ -76,7 +100,8 @@ license_expression = "UNKNOWN"
 license_source = ""
 source_digest = ""
 notices = [
-  "No LICENSE file exists anywhere under the apex-agents corpus; no pyproject.toml under environment/mcps/* declares a license.",
+  "The MCP servers under environment/mcps are vendored from archipelago (Apache-2.0): https://github.com/Mercor-Intelligence/archipelago -- environment/agent/Dockerfile.",
+  "No LICENSE file exists anywhere under the apex-agents corpus; the license above is the one that Dockerfile comment records for the vendored servers.",
   "generate.sh regenerates the tasks from a mirrored Hugging Face release of mercor/apex-agents; the mirror path is not a URL the corpus records.",
 ]
 
@@ -86,14 +111,16 @@ notices = [
 identity = "apex-calendar-server"
 slug = "apex-calendar-server"
 version = "0.2.0"
+origin = "vendored"
 component_path = "environment/mcps/calendar"
 description = "Calendar event management using iCalendar (.ics) in a sandboxed directory. Create, read, update, delete, and list events; supports recurrence, attendees, reminders, and time zones. No external calendar APIs."
-source_repo_url = ""
+source_repo_url = "https://github.com/Mercor-Intelligence/archipelago"
 source_commit = ""
-license_expression = ""
-is_stateful = false
-state_dump_command = ""
-state_dump_path = ""
+license_expression = "Apache-2.0"
+install_lines = ["cd /app/mcp_servers/calendar && uv sync --all-extras"]
+is_stateful = true
+state_dump_command = "/usr/local/bin/apex-collect"
+state_dump_path = "/.apps_data/calendar"
 credentials = []
 
 [[apps.calendar_server.tools]]
@@ -116,13 +143,15 @@ review = "pending"
 identity = "apex-chat-server"
 slug = "apex-chat-server"
 version = "0.2.0"
+origin = "vendored"
 component_path = "environment/mcps/chat"
 description = "Mattermost/Slack-like messaging: channels, threaded replies, emoji reactions. Post messages, reply in threads, browse channel history, add reactions, soft-delete posts. Data stored in JSON under a configurable root; no external chat APIs."
-source_repo_url = ""
+source_repo_url = "https://github.com/Mercor-Intelligence/archipelago"
 source_commit = ""
-license_expression = ""
+license_expression = "Apache-2.0"
+install_lines = ["cd /app/mcp_servers/chat && uv sync --all-extras"]
 is_stateful = true
-state_dump_command = ""
+state_dump_command = "/usr/local/bin/apex-collect"
 state_dump_path = "/.apps_data/chat"
 credentials = []
 
@@ -146,11 +175,25 @@ review = "pending"
 identity = "apex-code-execution-server"
 slug = "apex-code-execution-server"
 version = "0.2.0"
+origin = "vendored"
 component_path = "environment/mcps/code"
 description = "Sandboxed execution of shell commands and Python in a persistent directory (SANDBOX_ROOT=/filesystem). Run scripts, create/modify/delete files, install packages; configurable command timeout."
-source_repo_url = ""
+source_repo_url = "https://github.com/Mercor-Intelligence/archipelago"
 source_commit = ""
-license_expression = ""
+license_expression = "Apache-2.0"
+install_lines = [
+  "cd /app/mcp_servers/code",
+  "mkdir -p /app/lib",
+  "gcc -shared -fPIC -O2 -o /app/lib/sandbox_fs.so mcp_servers/code_execution_server/sandbox_fs.c -ldl -lpthread",
+  "chmod 755 /app/lib/sandbox_fs.so",
+  "rm -f /usr/lib/python3*/EXTERNALLY-MANAGED",
+  "ln -sf /usr/bin/pip3 /usr/local/bin/pip",
+  "uv sync --all-extras",
+  "uv export --no-dev --no-hashes > /tmp/req.txt",
+  "grep -v '^-e ' /tmp/req.txt | grep -v '^mercor-rls-code-execution' | grep -v '^Resolved ' | grep -v '^pip=' > /tmp/req.filtered.txt",
+  "python3 -m pip install --break-system-packages -q --no-deps -r /tmp/req.filtered.txt",
+  "rm -f /tmp/req.txt /tmp/req.filtered.txt",
+]
 is_stateful = false
 state_dump_command = ""
 state_dump_path = ""
@@ -169,11 +212,13 @@ review = "pending"
 identity = "apex-docs-server"
 slug = "apex-docs-server"
 version = "0.2.0"
+origin = "vendored"
 component_path = "environment/mcps/documents"
 description = "Word (.docx) documents in a sandboxed directory. Create, read, and edit documents; apply formatting; add or extract images; stable element identifiers for precise edits."
-source_repo_url = ""
+source_repo_url = "https://github.com/Mercor-Intelligence/archipelago"
 source_commit = ""
-license_expression = ""
+license_expression = "Apache-2.0"
+install_lines = ["cd /app/mcp_servers/documents && uv sync --all-extras"]
 is_stateful = false
 state_dump_command = ""
 state_dump_path = ""
@@ -199,13 +244,15 @@ review = "pending"
 identity = "apex-edgar-sec"
 slug = "apex-edgar-sec"
 version = "0.2.0"
+origin = "vendored"
 component_path = "environment/mcps/edgar_sec"
 description = "Access SEC EDGAR for public company filings, XBRL financial data, and document text. Covers all U.S. public companies. Offline by default in APEX, against a seeded copy under STATE_LOCATION."
-source_repo_url = ""
+source_repo_url = "https://github.com/Mercor-Intelligence/archipelago"
 source_commit = ""
-license_expression = ""
+license_expression = "Apache-2.0"
+install_lines = ["cd /app/mcp_servers/edgar_sec && STATE_LOCATION=/.apps_data/edgar_sec uv sync --all-extras"]
 is_stateful = true
-state_dump_command = ""
+state_dump_command = "/usr/local/bin/apex-collect"
 state_dump_path = "/.apps_data/edgar_sec"
 
 [[apps.edgar_sec.tools]]
@@ -255,11 +302,13 @@ third_party_api = true
 identity = "apex-filesystem-server"
 slug = "apex-filesystem-server"
 version = "0.2.0"
+origin = "vendored"
 component_path = "environment/mcps/filesystem"
 description = "Read-only access to a sandboxed directory (APP_FS_ROOT=/filesystem). List and search files, read text or image files, get file or directory metadata, and get a directory tree. No create, modify, or delete."
-source_repo_url = ""
+source_repo_url = "https://github.com/Mercor-Intelligence/archipelago"
 source_commit = ""
-license_expression = ""
+license_expression = "Apache-2.0"
+install_lines = ["cd /app/mcp_servers/filesystem && uv sync --all-extras"]
 is_stateful = false
 state_dump_command = ""
 state_dump_path = ""
@@ -317,13 +366,15 @@ review = "pending"
 identity = "apex-fmp-server"
 slug = "apex-fmp-server"
 version = "0.2.0"
+origin = "vendored"
 component_path = "environment/mcps/fmp"
 description = "Financial Modeling Prep market data over ten meta-tools: estimates, quotes, company profiles, financial statements, market movers, ETFs, news, congressional trading, and technical indicators. Offline by default in APEX against a seeded SQLite database."
-source_repo_url = ""
+source_repo_url = "https://github.com/Mercor-Intelligence/archipelago"
 source_commit = ""
-license_expression = ""
+license_expression = "Apache-2.0"
+install_lines = ["cd /app/mcp_servers/fmp && STATE_LOCATION=/.apps_data/fmp uv sync --all-extras"]
 is_stateful = true
-state_dump_command = ""
+state_dump_command = "/usr/local/bin/apex-collect"
 state_dump_path = "/.apps_data/fmp"
 
 [[apps.fmp_server.tools]]
@@ -426,14 +477,16 @@ third_party_api = false
 identity = "apex-mail-server"
 slug = "apex-mail-server"
 version = "0.2.0"
+origin = "vendored"
 component_path = "environment/mcps/mail"
 description = "Email stored in mbox format in a sandboxed directory. Send, read, list, search, reply, reply-all, and forward; threading via In-Reply-To/References. No external SMTP/IMAP."
-source_repo_url = ""
+source_repo_url = "https://github.com/Mercor-Intelligence/archipelago"
 source_commit = ""
-license_expression = ""
-is_stateful = false
-state_dump_command = ""
-state_dump_path = ""
+license_expression = "Apache-2.0"
+install_lines = ["cd /app/mcp_servers/mail && uv sync --all-extras"]
+is_stateful = true
+state_dump_command = "/usr/local/bin/apex-collect"
+state_dump_path = "/.apps_data/mail"
 credentials = []
 
 [[apps.mail_server.tools]]
@@ -456,11 +509,13 @@ review = "pending"
 identity = "apex-pdf-server"
 slug = "apex-pdf-server"
 version = "0.2.0"
+origin = "vendored"
 component_path = "environment/mcps/pdfs"
 description = "PDF processing in a sandboxed directory: extract text and images, search text, render pages as images, and create PDFs from structured blocks."
-source_repo_url = ""
+source_repo_url = "https://github.com/Mercor-Intelligence/archipelago"
 source_commit = ""
-license_expression = ""
+license_expression = "Apache-2.0"
+install_lines = ["cd /app/mcp_servers/pdfs && uv sync --all-extras"]
 is_stateful = false
 state_dump_command = ""
 state_dump_path = ""
@@ -486,11 +541,13 @@ review = "pending"
 identity = "apex-sheets-server"
 slug = "apex-sheets-server"
 version = "0.2.0"
+origin = "vendored"
 component_path = "environment/mcps/spreadsheets"
 description = "Excel (.xlsx) spreadsheets in a sandboxed directory. Create workbooks, read/write cells, manage sheets, formulas, and charts; read CSV from the same root."
-source_repo_url = ""
+source_repo_url = "https://github.com/Mercor-Intelligence/archipelago"
 source_commit = ""
-license_expression = ""
+license_expression = "Apache-2.0"
+install_lines = ["cd /app/mcp_servers/spreadsheets && uv sync --all-extras"]
 is_stateful = false
 state_dump_command = ""
 state_dump_path = ""
@@ -516,11 +573,13 @@ review = "pending"
 identity = "apex-slides-server"
 slug = "apex-slides-server"
 version = "0.2.0"
+origin = "vendored"
 component_path = "environment/mcps/presentations"
 description = "PowerPoint (.pptx) presentations in a sandboxed directory. Create decks, add/edit/delete slides, insert charts and tables, read content, extract images."
-source_repo_url = ""
+source_repo_url = "https://github.com/Mercor-Intelligence/archipelago"
 source_commit = ""
-license_expression = ""
+license_expression = "Apache-2.0"
+install_lines = ["cd /app/mcp_servers/presentations && uv sync --all-extras"]
 is_stateful = false
 state_dump_command = ""
 state_dump_path = ""

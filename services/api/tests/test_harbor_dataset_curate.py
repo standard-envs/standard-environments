@@ -40,6 +40,7 @@ from ge_api.services.harbor_dataset_import import (
     ManifestLocation,
     RejectingDatasetPublisher,
 )
+from ge_api.services.image_spec import directory_digest
 from ge_core.layer_manifest import LayerManifestError, tree_entries, tree_resources
 from ge_core.ports.identity import Principal, Role
 
@@ -660,7 +661,7 @@ def test_the_logical_byte_budget_for_the_whole_job_carries_across_tasks(
 def test_a_path_longer_than_the_byte_budget_is_refused(tmp_path: Path) -> None:
     """Path length is a limit the reader applies, so the writer applies it too.
 
-    Twenty bytes clears `tasks/dataset.toml` (19) and `tasks/abc/task.toml`
+    Twenty bytes clears `tasks/dataset.toml` (18) and `tasks/abc/task.toml`
     (19), which the app pre-pass reads before the walk starts, and clears every
     task-relative path in the fixture except `environment/world.bin`, which is
     twenty-one -- so the refusal is the walk's, not either descriptor read's.
@@ -898,9 +899,26 @@ def test_declared_tools_without_a_recorded_manual_review_are_refused() -> None:
 def test_a_credential_value_key_is_refused_without_echoing_the_value(
     tmp_path: Path,
 ) -> None:
+    # Everything but the credential is complete, so `value` is the only error
+    # the refusal can be carrying: a fixture missing [harbor] and [provenance]
+    # passes the "value" assertion off unrelated errors.
     raw = """
+    [harbor]
+    version = "0.21.0"
+    source_commit = ""
+    [provenance]
+    upstream = "urn:ge:test:ticket116:credentials"
+    license_expression = "UNKNOWN"
+    license_source = ""
+    source_digest = ""
+    notices = []
     [apps.fmp_server]
+    identity = "fixture-fmp-server"
+    slug = "fixture-fmp-server"
+    version = "1.0.0"
+    origin = "vendored"
     component_path = "environment/mcps/fmp"
+    is_stateful = false
     [[apps.fmp_server.credentials]]
     env_var = "FMP_API_KEY"
     description = "Financial Modeling Prep key"
@@ -915,7 +933,7 @@ def test_a_credential_value_key_is_refused_without_echoing_the_value(
         read_curation_file(path)
 
     message = str(caught.value)
-    assert "value" in message
+    assert "apps.fmp_server.credentials.0.value" in message
     assert "sk-live-do-not-store-this" not in message
 
 
@@ -1027,14 +1045,14 @@ def test_a_stateful_declaration_contradicting_the_runtime_shim_is_refused(
 #: setting neither USE_INDIVIDUAL_TOOLS nor GUI_ENABLED, and the state location
 #: is the `STATE_LOCATION` that shim exports.
 APEX_SERVERS = {
-    "calendar_server": ("environment/mcps/calendar", 2, 0, None),
+    "calendar_server": ("environment/mcps/calendar", 2, 0, "/.apps_data/calendar"),
     "chat_server": ("environment/mcps/chat", 2, 0, "/.apps_data/chat"),
     "code_execution_server": ("environment/mcps/code", 1, 0, None),
     "docs_server": ("environment/mcps/documents", 2, 0, None),
     "edgar_sec": ("environment/mcps/edgar_sec", 5, 1, "/.apps_data/edgar_sec"),
     "filesystem_server": ("environment/mcps/filesystem", 6, 0, None),
     "fmp_server": ("environment/mcps/fmp", 10, 4, "/.apps_data/fmp"),
-    "mail_server": ("environment/mcps/mail", 2, 0, None),
+    "mail_server": ("environment/mcps/mail", 2, 0, "/.apps_data/mail"),
     "pdf_server": ("environment/mcps/pdfs", 2, 0, None),
     "sheets_server": ("environment/mcps/spreadsheets", 2, 0, None),
     "slides_server": ("environment/mcps/presentations", 2, 0, None),
@@ -1052,6 +1070,11 @@ def test_the_apex_curation_file_states_every_declared_server() -> None:
     credential names, and its state location -- all measured off the mount on
     2026-08-25. A file that drifts from the corpus fails here rather than
     during a 169.50 GB curation run.
+
+    Five state locations, not three: `apex-mcp` gives `chat`, `edgar_sec` and
+    `fmp` a `STATE_LOCATION` and gives `mail` and `calendar` an
+    `APP_*_DATA_ROOT` under the same `/.apps_data`. All five keep state across
+    a trial and all five owe a dump contract.
     """
     curation = read_curation_file(APEX_CURATION)
 
@@ -1068,29 +1091,46 @@ def test_the_apex_curation_file_states_every_declared_server() -> None:
     assert observed == APEX_SERVERS
 
 
-def test_every_apex_app_refuses_until_a_human_records_its_source() -> None:
-    """Refusal is the acceptance for an app nobody has sourced yet.
+def test_every_apex_app_is_complete_from_recorded_facts() -> None:
+    """Eleven vendored apps, and not one invented value.
 
-    No `.git`, no `.source.json`, no LICENSE, and no install record exists
-    anywhere under `environment/mcps/*`. Eleven entries therefore say so by
-    being empty, and each one refuses on the first field a human has to go and
-    find. Publishing them would mean inventing eleven provenances.
+    `environment/agent/Dockerfile` states in one comment that the trees under
+    `mcps/` are vendored from archipelago under Apache-2.0, and its `RUN`
+    steps are the install lines. An earlier pass over this corpus read the
+    READMEs, the pyprojects, `portfolio.toml` and `task-index.json`, missed
+    that file, and concluded all eleven had to be refused -- which is why this
+    test names the source of each value rather than only its shape.
+
+    `source_commit` stays empty on purpose. Nothing records which archipelago
+    revision was vendored, so the curator publishes git's null object id
+    rather than borrowing a release revision that would resolve to a real and
+    wrong tree.
     """
     curation = read_curation_file(APEX_CURATION)
 
-    gaps = {name: curation_gap(app) for name, app in curation.apps.items()}
-
-    assert {name: gap.field for name, gap in gaps.items() if gap} == dict.fromkeys(
-        APEX_SERVERS, "source_repo_url"
-    )
+    assert {name: curation_gap(app) for name, app in curation.apps.items()} == {
+        name: None for name in APEX_SERVERS
+    }
+    assert {app.origin for app in curation.apps.values()} == {"vendored"}
+    assert {app.source_repo_url for app in curation.apps.values()} == {
+        "https://github.com/Mercor-Intelligence/archipelago"
+    }
+    assert {app.license_expression for app in curation.apps.values()} == {"Apache-2.0"}
+    assert not any(app.source_commit for app in curation.apps.values())
+    assert {
+        app.state_dump_command for app in curation.apps.values() if app.is_stateful
+    } == {"/usr/local/bin/apex-collect"}
+    assert all(app.install_lines for app in curation.apps.values())
 
 
 def test_every_apex_destructive_flag_is_an_unconfirmed_proposal() -> None:
     """M3 ruling 3, in the file rather than in a promise.
 
     The flags below were proposed by reading each server's tool registration
-    and action enum; the principal confirms them before publication. Until
-    then every one carries `review = "pending"` and no app is signed.
+    and action enum; the principal confirms them. Every one carries
+    `review = "pending"` and no app is signed -- which for a vendored app is
+    allowed rather than blocking, so this test is what keeps the proposals
+    honest once the gate has stopped enforcing them.
     """
     curation = read_curation_file(APEX_CURATION)
     tools = [
@@ -1401,3 +1441,390 @@ def test_limit_takes_the_first_n_members_in_descriptor_order(tmp_path: Path) -> 
         "alpha",
     ]
     assert [task.ordinal for task in envelope.manifest.tasks] == [0, 1]
+
+
+# --- Round 2: origin, the gates' end-to-end tests, and app records -----------
+
+
+def test_an_incomplete_entry_refuses_the_dataset_and_names_the_field(
+    tmp_path: Path,
+) -> None:
+    """The gate the milestone depends on, exercised through the curator.
+
+    `curation_gap` had unit coverage and the two lines wiring it into
+    `curate_dataset` had none, so deleting them left the suite green. The
+    detail is asserted, not just the code: an operator fixing eleven apps one
+    field at a time is reading exactly that string.
+    """
+    source = tmp_path / "source"
+    write_strict_harbor_tree(
+        source, tasks=("alpha",), shared_payload=b"w\n", servers=("calendar_server",)
+    )
+    curation = curation_file_for(("calendar_server",), omit="source_repo_url")
+
+    with pytest.raises(CurationRefused) as caught:
+        curate_dataset(source, curation, tmp_path / "envelope")
+
+    assert caught.value.code == "app_incomplete"
+    assert "calendar_server.source_repo_url" in caught.value.detail
+
+
+@pytest.mark.parametrize("missing_field", ["state_dump_command", "state_dump_path"])
+def test_a_stateful_app_owes_a_dump_contract(missing_field: str) -> None:
+    """V1 refuses `is_stateful` without a dump contract; so does the curator.
+
+    Reaching M1 with the gap is the same refusal a milestone later, and the
+    corpus is where the answer is: `apex-collect` archives `/.apps_data`, and
+    the shim names each server's directory under it.
+    """
+    curation = curation_file_for(("chat_server",), is_stateful=True, omit=missing_field)
+
+    gap = curation_gap(curation.apps["chat_server"])
+
+    assert gap is not None
+    assert gap.field == missing_field
+
+
+def test_a_stateful_declaration_agreeing_with_the_shim_is_accepted(
+    tmp_path: Path,
+) -> None:
+    """The positive half of the cross-check, which had no test."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(
+        source,
+        tasks=("alpha",),
+        shared_payload=b"w\n",
+        servers=("chat_server",),
+        runtime_state_locations={"chat_server": "/.apps_data/chat"},
+    )
+    curation = curation_file_for(("chat_server",), is_stateful=True)
+
+    envelope = curate_dataset(source, curation, tmp_path / "envelope")
+
+    assert [app.definition.is_stateful for app in envelope.manifest.apps] == [True]
+
+
+def test_a_server_the_shim_says_nothing_about_may_be_declared_stateful(
+    tmp_path: Path,
+) -> None:
+    """Silence is not a claim, and the check runs one way only.
+
+    The shim gives `mail_server` `APP_MAIL_DATA_ROOT=/.apps_data/mail` and no
+    `STATE_LOCATION`. Reading that absence as "not stateful" let the corpus
+    override a human toward the laxer value -- and toward exemption from the
+    dump contract, which is the requirement statefulness exists to trigger.
+    """
+    source = tmp_path / "source"
+    write_strict_harbor_tree(
+        source,
+        tasks=("alpha",),
+        shared_payload=b"w\n",
+        servers=("mail_server",),
+        runtime_state_locations={},
+    )
+    curation = curation_file_for(("mail_server",), is_stateful=True)
+
+    envelope = curate_dataset(source, curation, tmp_path / "envelope")
+
+    assert [app.definition.state_dump_path for app in envelope.manifest.apps] == [
+        "/state"
+    ]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a 0000 file anyway")
+def test_an_unreadable_runtime_shim_refuses_instead_of_skipping_the_check(
+    tmp_path: Path,
+) -> None:
+    """A check that can no-op without complaining stops running (rule 6).
+
+    `_Refusal` was caught wholesale, so a shim that was too big, unreadable,
+    or replaced mid-read disabled the statefulness cross-check with no
+    diagnostic anywhere. Absent is the only silence that is allowed.
+    """
+    source = tmp_path / "source"
+    write_strict_harbor_tree(
+        source,
+        tasks=("alpha",),
+        shared_payload=b"w\n",
+        servers=("chat_server",),
+        runtime_state_locations={"chat_server": "/.apps_data/chat"},
+    )
+    (source / "environment/runtime/apex-mcp").chmod(0o000)
+
+    with pytest.raises(CurationRefused) as caught:
+        curate_dataset(
+            source, curation_file_for(("chat_server",)), tmp_path / "envelope"
+        )
+
+    assert caught.value.code == "app_state_unreadable"
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a 0000 directory anyway")
+def test_an_unreadable_component_directory_is_not_reported_as_missing(
+    tmp_path: Path,
+) -> None:
+    """A permission refusal diagnosed as "the directory is not there" sends an
+    operator to fix a mapping that was right all along."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(
+        source, tasks=("alpha",), shared_payload=b"w\n", servers=("calendar_server",)
+    )
+    (source / "environment/mcps/calendar_server").chmod(0o000)
+    try:
+        with pytest.raises(CurationRefused) as caught:
+            curate_dataset(
+                source,
+                curation_file_for(("calendar_server",)),
+                tmp_path / "envelope",
+            )
+    finally:
+        (source / "environment/mcps/calendar_server").chmod(0o755)
+
+    assert caught.value.code == "app_component_unreadable"
+
+
+def test_a_non_https_source_repo_url_says_so_rather_than_nothing_stated() -> None:
+    curation = curation_file_for(("calendar_server",))
+    stated = curation.apps["calendar_server"].model_copy(
+        update={"source_repo_url": "git@github.com:example/app.git"}
+    )
+
+    gap = curation_gap(stated)
+
+    assert gap is not None
+    assert gap.field == "source_repo_url"
+    assert "https" in gap.reason
+    assert "git@github.com:example/app.git" not in gap.reason
+
+
+def test_a_review_without_a_date_is_incomplete() -> None:
+    """The README and the file both say confirming means signing with both."""
+    curation = curation_file_for(("calendar_server",), tools=("delete_file",))
+    unsigned = curation.apps["calendar_server"].model_copy(update={"reviewed_at": ""})
+
+    gap = curation_gap(unsigned)
+
+    assert gap is not None
+    assert gap.field == "tools_reviewed_by"
+
+
+# --- origin: vendored apps carry the dataset's provenance -------------------
+
+
+def test_a_vendored_app_needs_no_upstream_commit(tmp_path: Path) -> None:
+    """Principal ruling, 2026-08-25.
+
+    The four source fields exist for MCPs a user publishes from a git repo.
+    APEX's eleven ship inside the dataset at `environment/mcps/`, so their
+    provenance is the release that vendored them and their identity is the
+    component tree digest the curator computes. Requiring a commit nobody
+    recorded would refuse eleven apps to protect a field that does not apply.
+    """
+    curation = curation_file_for(
+        ("calendar_server",), origin="vendored", omit="source_commit"
+    )
+
+    assert curation_gap(curation.apps["calendar_server"]) is None
+
+
+def test_a_user_published_app_still_needs_its_commit() -> None:
+    """The other half of the ruling: the gate is unchanged where it applies."""
+    curation = curation_file_for(("calendar_server",), omit="source_commit")
+
+    gap = curation_gap(curation.apps["calendar_server"])
+
+    assert gap is not None
+    assert gap.field == "source_commit"
+
+
+def test_a_vendored_app_keeps_its_destructive_proposals_pending() -> None:
+    """Recorded, not blocking. The principal confirms before publication; a
+    vendored app is not held out of the envelope while that happens."""
+    curation = curation_file_for(
+        ("filesystem_server",),
+        origin="vendored",
+        tools=("delete_file",),
+        reviewed_by=None,
+    )
+
+    assert curation_gap(curation.apps["filesystem_server"]) is None
+
+
+def test_a_vendored_stateful_app_still_owes_a_dump_command() -> None:
+    curation = curation_file_for(
+        ("chat_server",), origin="vendored", is_stateful=True, omit="state_dump_command"
+    )
+
+    gap = curation_gap(curation.apps["chat_server"])
+
+    assert gap is not None
+    assert gap.field == "state_dump_command"
+
+
+def test_a_vendored_app_publishes_the_null_commit_rather_than_a_guess(
+    tmp_path: Path,
+) -> None:
+    """V1 requires a 40-character commit and the corpus records none.
+
+    Git's own null object id is the one 40-character value that cannot be
+    mistaken for a revision: `git checkout 000...0` fails loudly instead of
+    landing on the wrong tree. The byte-exact identity is `component.digest`,
+    which the curator computes from the tree it actually shipped.
+    """
+    source = tmp_path / "source"
+    write_strict_harbor_tree(
+        source, tasks=("alpha",), shared_payload=b"w\n", servers=("calendar_server",)
+    )
+    curation = curation_file_for(
+        ("calendar_server",), origin="vendored", omit="source_commit"
+    )
+
+    envelope = curate_dataset(source, curation, tmp_path / "envelope")
+
+    assert [app.definition.source_commit for app in envelope.manifest.apps] == [
+        "0" * 40
+    ]
+
+
+# --- app records ------------------------------------------------------------
+
+
+def test_a_declared_server_becomes_an_app_record_over_its_component_tree(
+    tmp_path: Path,
+) -> None:
+    """The component tree travels with the envelope, hashed the way M1 hashes
+    it -- `directory_digest`, not `harbor_content_digest`: a component tree is
+    not a Harbor bundle and the importer re-derives the former."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(
+        source, tasks=("alpha",), shared_payload=b"w\n", servers=("calendar_server",)
+    )
+
+    envelope = curate_dataset(
+        source, curation_file_for(("calendar_server",)), tmp_path / "envelope"
+    )
+
+    assert len(envelope.manifest.apps) == 1
+    app = envelope.manifest.apps[0]
+    assert app.identity == "fixture-calendar-server"
+    assert app.component.path == "components/fixture-calendar-server"
+    assert app.component.kind == "catalog_app"
+    assert app.component.digest == directory_digest(
+        tmp_path / "envelope/components/fixture-calendar-server"
+    )
+    assert app.definition.transport == "stdio"
+    assert app.definition.command == "/usr/local/bin/apex-mcp"
+    assert app.definition.args == ["calendar_server"]
+    assert app.definition.image_ref == "fixture-env:1.0.0"
+
+
+def test_every_task_names_the_apps_it_declares(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    write_strict_harbor_tree(
+        source,
+        tasks=("alpha", "beta"),
+        shared_payload=b"w\n",
+        servers=("chat_server", "calendar_server"),
+    )
+
+    envelope = curate_dataset(
+        source,
+        curation_file_for(("chat_server", "calendar_server")),
+        tmp_path / "envelope",
+    )
+
+    identities = [app.identity for app in envelope.manifest.apps]
+    assert identities == sorted(identities)
+    for task in envelope.manifest.tasks:
+        assert task.app_identities == sorted(identities)
+
+
+def test_two_runs_with_apps_emit_byte_identical_manifests(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    write_strict_harbor_tree(
+        source,
+        tasks=("zulu", "alpha"),
+        shared_payload=b"w\n",
+        servers=("chat_server", "calendar_server"),
+    )
+    curation = curation_file_for(("chat_server", "calendar_server"))
+
+    first = curate_dataset(source, curation, tmp_path / "first")
+    second = curate_dataset(source, curation, tmp_path / "second")
+
+    assert (tmp_path / "first/harbor-dataset-manifest.v1.json").read_bytes() == (
+        tmp_path / "second/harbor-dataset-manifest.v1.json"
+    ).read_bytes()
+    assert first.manifest_digest == second.manifest_digest
+
+
+def test_a_server_declared_twice_with_different_arguments_is_refused(
+    tmp_path: Path,
+) -> None:
+    """One app, one definition. Two tasks disagreeing about how to start the
+    same server is a corpus fact the curator cannot average."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(
+        source, tasks=("alpha", "beta"), shared_payload=b"w\n", servers=("chat_server",)
+    )
+    toml = source / "tasks/beta/task.toml"
+    toml.write_text(toml.read_text().replace('args = ["chat_server"]', 'args = ["-x"]'))
+
+    with pytest.raises(CurationRefused) as caught:
+        curate_dataset(
+            source, curation_file_for(("chat_server",)), tmp_path / "envelope"
+        )
+
+    assert caught.value.code == "app_declaration_conflict"
+
+
+def test_a_declared_tree_digest_that_disagrees_with_the_tree_is_refused(
+    tmp_path: Path,
+) -> None:
+    """A pinned digest is a receipt; a receipt that does not match is the
+    whole reason to write one down."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(
+        source, tasks=("alpha",), shared_payload=b"w\n", servers=("calendar_server",)
+    )
+    curation = curation_file_for(("calendar_server",), origin="vendored")
+    pinned = curation.model_copy(
+        update={
+            "apps": {
+                "calendar_server": curation.apps["calendar_server"].model_copy(
+                    update={"source_tree_digest": f"sha256:{'0' * 64}"}
+                )
+            }
+        }
+    )
+
+    with pytest.raises(CurationRefused) as caught:
+        curate_dataset(source, pinned, tmp_path / "envelope")
+
+    assert caught.value.code == "app_tree_digest_mismatch"
+
+
+def test_two_declared_apps_sharing_a_slug_are_refused(tmp_path: Path) -> None:
+    """Two components at one envelope path, and `_validate_manifest` refuses
+    duplicate identities. Catching it here names the two servers."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(
+        source,
+        tasks=("alpha",),
+        shared_payload=b"w\n",
+        servers=("chat_server", "calendar_server"),
+    )
+    curation = curation_file_for(("chat_server", "calendar_server"))
+    collided = curation.model_copy(
+        update={
+            "apps": {
+                name: app.model_copy(update={"slug": "same", "identity": "same"})
+                for name, app in curation.apps.items()
+            }
+        }
+    )
+
+    with pytest.raises(CurationRefused) as caught:
+        curate_dataset(source, collided, tmp_path / "envelope")
+
+    assert caught.value.code == "app_identity_collision"

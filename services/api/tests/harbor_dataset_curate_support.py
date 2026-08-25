@@ -21,7 +21,7 @@ from __future__ import annotations
 import os
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pytest
 
@@ -152,7 +152,11 @@ def write_strict_harbor_tree(
     tasks_root.mkdir(parents=True)
     for server in servers:
         tree = (server_trees or {}).get(server, server)
-        (root / f"environment/mcps/{tree}/mcp_servers/{server}").mkdir(parents=True)
+        package = root / f"environment/mcps/{tree}/mcp_servers/{server}"
+        package.mkdir(parents=True)
+        # One real file, so the component tree the curator walks has bytes to
+        # hash and its `directory_digest` is not the empty-tree constant.
+        (package / "main.py").write_bytes(f"# {server}\n".encode())
     if runtime_state_locations is not None:
         _write_runtime_shim(root, servers, runtime_state_locations)
     for name in tasks:
@@ -195,6 +199,7 @@ def curation_file_for(
     servers: Sequence[str] = (),
     *,
     omit: str | None = None,
+    origin: Literal["vendored", "user_published"] = "user_published",
     tools: Sequence[str] = (),
     reviewed_by: str | None = "fixture-reviewer",
     component_path: str | None = None,
@@ -208,6 +213,10 @@ def curation_file_for(
     empties a single field, `reviewed_by=None` withholds the manual
     destructive-tool review, and `component_path` states a mapping the source
     tree does not have.
+
+    `origin` defaults to `user_published`, which is the strict half of the
+    gate: a fixture that defaulted to `vendored` would make every existing
+    refusal test pass for the wrong reason.
     """
     curated_tools = [
         CuratedTool(
@@ -224,6 +233,8 @@ def curation_file_for(
         "source_commit": "b" * 40,
         "license_expression": "MIT",
         "install_lines": ["pip install fixture-app==1.0.0"],
+        "state_dump_command": "tar -cf - -C /state ." if is_stateful else "",
+        "state_dump_path": "/state" if is_stateful else "",
     }
     if omit is not None:
         values[omit] = None if omit == "install_lines" else ""
@@ -241,12 +252,11 @@ def curation_file_for(
                 identity=f"fixture-{server}".replace("_", "-"),
                 slug=f"fixture-{server}".replace("_", "-"),
                 version="1.0.0",
+                origin=origin,
                 component_path=component_path or f"environment/mcps/{server}",
                 description=None,
                 is_stateful=is_stateful,
                 seed_data_digest=None,
-                state_dump_command="tar -cf - -C /state ." if is_stateful else "",
-                state_dump_path="/state" if is_stateful else "",
                 tools=curated_tools,
                 credentials=[],
                 reviewed_by=reviewed_by or "",
