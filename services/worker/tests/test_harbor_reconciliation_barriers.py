@@ -401,7 +401,13 @@ async def test_r14a_untampered_real_ops_worker_control_has_no_fault_selector(
         trial.harbor_payload.get(AUTHORITY_REASON_KEY),
     ) in {
         ("host_attested", None),
+        # `_provider_absence_reason` probes the agent session first and the
+        # verifier session second, so either can be the one that fires on a
+        # host where Docker answers. Listing only the agent reason made this
+        # control flake on the second case; the omission predates R4b and is
+        # fixed here because R4b rewrote these lines.
         ("invalid", "agent_session_absence_unproven"),
+        ("invalid", "verifier_session_absence_unproven"),
         ("invalid", "verifier_isolation_unproven"),
     }
 

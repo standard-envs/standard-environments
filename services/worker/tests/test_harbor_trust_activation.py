@@ -328,13 +328,23 @@ def test_r4b_exactly_one_production_site_emits_host_attested() -> None:
     assert enclosing == ["inspect_batch"]
 
 
-def test_r4b_manual_ingest_cannot_request_host_attested() -> None:
-    """Nothing but classifier-produced evidence can persist the trusted state.
+def test_r4b_the_evidence_projection_is_closed() -> None:
+    """The projection admits exactly two shapes, and invents neither.
 
-    The manual ``RunBinding`` import path is R18 and is not written yet. Until
-    it is, an ingest that supplies no classifier evidence at all must project
-    the compatibility authority, and an attested projection must carry no
-    reason -- the two ways a second path could otherwise smuggle trust in.
+    Renamed from ``..._manual_ingest_cannot_request_host_attested``, which
+    claimed more than it proves: the projection *accepts* attested evidence by
+    design -- that is how classifier output reaches the database -- so no
+    behavioural test here can show that a second caller is impossible. That
+    property is "no second construction site exists", which only a structural
+    guard can express, and
+    ``services/api/tests/test_r4b_trust_ingest_boundary.py`` is where it now
+    lives.
+
+    What is checkable here is that the projection is closed at both ends. An
+    ingest supplying no classifier evidence at all -- the manual ``RunBinding``
+    path R18 has not written yet -- projects the compatibility authority. An
+    attested projection carrying a reason is a contradiction and quarantines
+    rather than persisting a trusted authority nobody can account for.
     """
     assert _evidence_projection(_TrialEvidence()) == {
         AUTHORITY_KEY: "legacy_unverified"
