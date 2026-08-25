@@ -1991,7 +1991,21 @@ def lock_recorder(session: AsyncSession) -> Iterator[LockRecorder]:
     scalar = session.scalar
 
     def note(statement: Any, args: tuple[Any, ...], kwargs: dict[str, Any]) -> None:
-        if "pg_advisory_xact_lock" not in str(statement):
+        # `str()` on a Core construct compiles it, and compilation is a
+        # thing that can raise -- `UnsupportedCompilationError` is the
+        # documented case, for an element with no visitor on the default
+        # dialect. Precautionary rather than a fix for an observed failure:
+        # five probes (`on_conflict_do_nothing`, JSONB `path_exists`,
+        # `aggregate_order_by`, a `@@` operator, a custom `ColumnClause`) all
+        # rendered fine, so nothing in this suite raises today. It is kept
+        # because the cost is a `try` and the failure it prevents is the
+        # worst kind: an observer crashing the session it only meant to
+        # watch, surfacing as a failure of whatever the publisher was doing.
+        try:
+            rendered = str(statement)
+        except Exception:
+            return
+        if "pg_advisory_xact_lock" not in rendered:
             return
         # `session.scalars` forwards its parameters as the `params` keyword
         # while `session.execute` is called positionally, so both spellings

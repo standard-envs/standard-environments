@@ -101,6 +101,7 @@ from ge_api.db.tables import (
     CanonicalDatasetTask,
     Dataset,
     ImportAttempt,
+    ValidityGateResult,
 )
 from ge_api.db.tables import Task as TaskRow
 from ge_api.services import harbor_dataset_publish as publisher_module
@@ -1929,23 +1930,29 @@ def test_publication_modules_import_without_source_adapter() -> None:
 # a claim, and the rows and the storage call log are the evidence for it.
 
 
-#: Every table a publication writes a row into, M3's five included. The
-#: census is whole-table rather than scoped to the import's own identity for
-#: the same reason `imported_task_count` is: a rollback assertion restricted
-#: to the identity under test would pass against a publisher that wrote the
-#: right rows under the wrong one.
-#: Every table a publication writes a row into. The M3 half is spliced in
-#: from the support module's own list rather than restated, so this census and
-#: `snapshot_private_rows` cannot drift into covering different sets.
+#: Every table a publication writes a row into. Counted whole-table rather
+#: than scoped to the import's own identity for the same reason
+#: `imported_task_count` is: a rollback assertion restricted to the identity
+#: under test would pass against a publisher that wrote the right rows under
+#: the wrong one. The M3 half is spliced in from the support module's own
+#: list rather than restated, so this census and `snapshot_private_rows`
+#: cannot drift into covering different sets.
 #:
 #: **The rule**, pinned by `test_the_row_census_is_derived_from_the_schema`:
-#: the census is `canonical_dataset_publications` plus every table
-#: transitively reachable from it by foreign key, plus the two rows a
-#: publication *creates but does not own* -- the legacy `datasets` row whose
-#: primary key it shares, and the global `tasks` rows `index_prepared_bundle`
-#: writes and the membership merely points at. Neither of those two is a
-#: child of the publication, so no closure can find them and both have to be
-#: named; everything else is derived, which is why adding a table under the
+#: `canonical_dataset_publications` plus every table transitively reachable
+#: from it by foreign key, plus the three rows a publication *creates but
+#: does not own*:
+#:
+#: * `datasets` -- the legacy row whose primary key the publication shares,
+#:   and therefore its parent rather than its child;
+#: * `tasks` -- minted by `index_prepared_bundle`, which the membership only
+#:   points at;
+#: * `validity_gate_results` -- written by `_write_gate` on every indexed
+#:   bundle, keyed on `tasks` rather than on anything canonical, so it hangs
+#:   off a *sibling* of the publication and no downward closure can reach it.
+#:
+#: None of the three is a child of the publication, so each has to be named;
+#: everything else is derived, which is why adding a table under the
 #: publication and forgetting this line fails a test instead of quietly
 #: shrinking every rollback proof in the file.
 _PUBLICATION_ROW_TABLES: tuple[type[Any], ...] = (
@@ -1954,6 +1961,7 @@ _PUBLICATION_ROW_TABLES: tuple[type[Any], ...] = (
     CanonicalDatasetTask,
     CanonicalDatasetComponent,
     TaskRow,
+    ValidityGateResult,
     *PRIVATE_AGGREGATE_TABLES,
     ImportAttempt,
 )
@@ -1968,13 +1976,22 @@ async def _row_totals(session: AsyncSession) -> dict[str, int]:
     owned by no test, and the one that broke when committed rows first
     appeared in this suite.
 
-    M3 widened it from the two M2 tables to seven. A publication now writes a
-    private app, its tools, its credentials, its component binding, and its
-    durable attempt, and a rollback proof that counted only publications and
-    tasks would have said "nothing survived" while four of those five sat
-    there. `import_attempts` is in the census for the same reason and with
-    the same meaning as the rest: on a path that *raised*, nothing is a
-    terminal outcome and no receipt may exist either.
+    The tables counted are whatever `_PUBLICATION_ROW_TABLES` holds, and that
+    tuple is not complete by construction -- it is complete *by rule*, and the
+    rule is the one stated beside it and enforced against `Base.metadata` by
+    `test_the_row_census_is_derived_from_the_schema`: the publication's
+    foreign-key closure plus the parent and siblings it writes but does not
+    own. Saying so matters, because "every table a publication touches" is a
+    claim no reading of this function can check and the pin is the only thing
+    standing behind it.
+
+    M2 counted two tables. M3's private app, its tools, its credentials, its
+    component binding, and its durable attempt would all have survived a
+    rollback proof that still counted only publications and tasks, and the
+    same was already true of the membership, the component binding, the
+    legacy `datasets` row, and the validity-gate row. `import_attempts` is in
+    the census with the same meaning as the rest: on a path that *raised*,
+    nothing is a terminal outcome and no receipt may exist either.
     """
     return {
         table.__tablename__: (
@@ -2413,12 +2430,14 @@ def test_the_row_census_is_derived_from_the_schema() -> None:
         _transitively_under("dataset_private_apps")
     )
 
-    #: Written by the publication, owned by something older than it. The
-    #: legacy `datasets` row is the publication's own parent -- they share a
-    #: primary key -- and `tasks` rows are minted by `index_prepared_bundle`
-    #: and merely pointed at by the membership, so both are upstream of every
-    #: closure and neither can be derived.
-    created_but_not_owned = {"datasets", "tasks"}
+    #: Written by the publication, owned by something older than it.
+    #: `datasets` is the publication's own parent -- they share a primary
+    #: key. `tasks` rows are minted by `index_prepared_bundle` and merely
+    #: pointed at by the membership. `validity_gate_results` is written by
+    #: `_write_gate` on every indexed bundle and keyed on `tasks`, so it
+    #: hangs off a sibling rather than off the publication. All three are
+    #: outside any downward closure and none can be derived.
+    created_but_not_owned = {"datasets", "tasks", "validity_gate_results"}
     assert {table.__tablename__ for table in _PUBLICATION_ROW_TABLES} == (
         _transitively_under("canonical_dataset_publications") | created_but_not_owned
     )
@@ -2658,6 +2677,10 @@ async def test_cancelled_private_publication_leaves_no_row_in_any_table(
     assert parked["canonical_dataset_private_components"] == (
         before["canonical_dataset_private_components"] + 1
     )
+    # The one census entry no closure can derive, observed rather than
+    # assumed: `_write_gate` runs per indexed bundle, this fixture has one
+    # task, and the row is inside the publication transaction like the rest.
+    assert parked["validity_gate_results"] == before["validity_gate_results"] + 1
     assert await _row_totals(session) == before
 
 
