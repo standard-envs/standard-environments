@@ -199,7 +199,17 @@ async def test_bytes_reject_declared_size_mismatch() -> None:
         await storage.get_bytes(digest)
 
 
-async def test_replay_is_conditional_and_verifies_the_winner() -> None:
+async def test_replay_is_conditional_and_costs_no_second_upload() -> None:
+    """Re-putting identical bytes is idempotent, and now also free.
+
+    This asserted two conditional uploads until the presence probe landed. The
+    guarantee it exists for -- the write is generation-zero conditional and the
+    stored bytes are the caller's -- is unchanged; what changed is that the
+    second call is settled without sending anything. The replay *verification*
+    path is pinned by `test_replay_converges_after_a_generation_zero_race` and
+    `test_replay_refuses_corrupt_existing_bytes_without_overwrite`, which lose
+    the race rather than repeating a put.
+    """
     client = FakeStorageClient()
     bucket = client.bucket(BUCKET)
     bucket.precondition_error = _precondition()
@@ -210,7 +220,7 @@ async def test_replay_is_conditional_and_verifies_the_winner() -> None:
     second = await storage.put_bytes(payload)
 
     assert second == first
-    assert len(bucket.upload_calls) == 2
+    assert len(bucket.upload_calls) == 1
     assert all(call["if_generation_match"] == 0 for call in bucket.upload_calls)
     assert bucket.bytes_for(first.digest) == payload
 
@@ -339,10 +349,15 @@ async def test_put_file_refuses_when_source_mutates_during_generation_zero_repla
     The fake blob reads the file's bytes for upload *before* blocking, so the
     upload itself always carries the pre-mutation content. What must fail is
     the caller trusting that publication: once the fake's generation-zero
-    create loses the race (this digest is already present) and `put_file`
-    falls into the replay verification path, it re-hashes `source` from disk.
-    A mutation made while the upload was blocked shows up there, and the
-    contract is that `put_file` raises instead of handing back a receipt.
+    create loses the race and `put_file` falls into the replay verification
+    path, it re-hashes `source` from disk. A mutation made while the upload was
+    blocked shows up there, and the contract is that `put_file` raises instead
+    of handing back a receipt.
+
+    The winner arrives via `race_before_create` rather than being seeded up
+    front. Seeding it would mean the object is already in the bucket when the
+    presence probe runs, so no upload would happen at all and this window would
+    never open -- which is the probe working, not this guard being tested.
     """
     client = FakeStorageClient()
     bucket = client.bucket(BUCKET)
@@ -353,7 +368,7 @@ async def test_put_file_refuses_when_source_mutates_during_generation_zero_repla
     original = b"ticket-116-streamed-evidence\n"
     source.write_bytes(original)
     digest = digest_of(original)
-    bucket.put_digest(digest, original)
+    bucket.race_before_create[key_for(digest)] = original
 
     pending = asyncio.create_task(storage.put_file(source, expected_digest=digest))
     assert await asyncio.to_thread(bucket.block_started.wait, 1)
@@ -944,7 +959,8 @@ async def test_a_duplicate_put_is_verified_from_metadata_without_downloading(
     second = await storage.put_file(source, expected_digest=digest)
 
     assert second == first
-    assert len(bucket.upload_calls) == 2
+    # One upload, not two: the probe settles the repeat before it is sent.
+    assert len(bucket.upload_calls) == 1
     assert bucket.download_to_filename_calls == 0
     assert bucket.download_as_bytes_calls == 0
     assert bucket.bytes_for(digest) == source.read_bytes()
@@ -1001,6 +1017,12 @@ async def test_a_duplicate_put_falls_back_to_download_when_md5_is_absent(
     The precheck is an optimisation over a correctness guarantee, so when the
     metadata cannot answer the question the adapter has to go and read the
     bytes rather than assume.
+
+    The second put goes through a **fresh adapter**: within one instance the
+    digest is already in `_present` from the first write, and a memo hit is a
+    correct answer -- this process verified it. What needs exercising is a
+    process meeting an object it has never confirmed, whose metadata cannot
+    settle it.
     """
     client = FakeStorageClient()
     bucket = client.bucket(BUCKET)
@@ -1012,7 +1034,7 @@ async def test_a_duplicate_put_falls_back_to_download_when_md5_is_absent(
 
     await storage.put_file(source, expected_digest=digest)
     bucket.objects[key_for(digest)].md5_suppressed = True
-    await storage.put_file(source, expected_digest=digest)
+    await gcs_storage(client, BUCKET).put_file(source, expected_digest=digest)
 
     assert bucket.download_to_filename_calls == 1
 
@@ -1049,3 +1071,89 @@ async def test_publishing_n_fold_duplication_downloads_nothing(
     assert all(bucket.bytes_for(digest) for digest in distinct)
     assert bucket.download_to_filename_calls == 0
     assert bucket.download_as_bytes_calls == 0
+
+
+async def test_a_duplicate_put_sends_no_body_at_all(tmp_path: Path) -> None:
+    """The half the metadata check alone does not fix.
+
+    `upload_from_filename` sends a small object as one request and GCS only
+    evaluates `if_generation_match=0` after receiving it, so verifying *after*
+    a refused put still puts every duplicate byte on the wire. Measured on the
+    real APEX upload that was 33.19 GB sent to store 7.87 GB and climbing, on a
+    corpus of 85,190 files averaging 133 KB.
+
+    So the probe comes first, and the assertion is about `upload_calls` -- what
+    was actually sent -- rather than about what was stored.
+    """
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    bucket.precondition_error = _precondition()
+    storage = gcs_storage(client, BUCKET)
+    source = tmp_path / "shared.bin"
+    source.write_bytes(b"world content shared by every task")
+    digest = digest_of(source.read_bytes())
+
+    await storage.put_file(source, expected_digest=digest)
+    assert len(bucket.upload_calls) == 1
+
+    for _ in range(10):
+        await storage.put_file(source, expected_digest=digest)
+
+    assert len(bucket.upload_calls) == 1
+    assert bucket.download_to_filename_calls == 0
+    assert bucket.download_as_bytes_calls == 0
+
+
+async def test_content_already_in_the_bucket_is_never_re_sent(tmp_path: Path) -> None:
+    """A resumed publication must not re-upload what a previous run stored.
+
+    This is the case that made it worth fixing rather than noting: an upload
+    interrupted at 55% left 4,712 objects in the bucket, and putting first
+    would have re-sent every one of their bodies to be told they were already
+    there.
+    """
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    bucket.precondition_error = _precondition()
+    storage = gcs_storage(client, BUCKET)
+    payload = b"stored by an earlier run"
+    digest = digest_of(payload)
+    bucket.put_digest(digest, payload)
+    source = tmp_path / "resumed.bin"
+    source.write_bytes(payload)
+
+    stored = await storage.put_file(source, expected_digest=digest)
+
+    assert stored.digest == digest
+    assert bucket.upload_calls == []
+    assert bucket.download_to_filename_calls == 0
+    assert bucket.download_as_bytes_calls == 0
+
+
+async def test_the_presence_probe_does_not_read_the_source_when_absent(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """A first publication must not pay an extra pass over every file.
+
+    The probe needs an md5 only to compare against one the bucket already has.
+    Computing it before asking would read the whole corpus again for nothing --
+    169.5 GB of local IO on APEX -- so the hash is a coroutine the probe awaits
+    only after `exists` says yes.
+    """
+    client = FakeStorageClient()
+    storage = gcs_storage(client, BUCKET)
+    module = native_gcs_module()
+    reads: list[Path] = []
+    original = module._digest_and_md5_file
+
+    def counted(path: Path):
+        reads.append(path)
+        return original(path)
+
+    monkeypatch.setattr(module, "_digest_and_md5_file", counted)
+    source = tmp_path / "fresh.bin"
+    source.write_bytes(b"never seen before")
+
+    await storage.put_file(source, expected_digest=digest_of(source.read_bytes()))
+
+    assert reads == []

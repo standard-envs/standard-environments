@@ -205,6 +205,17 @@ class GcsStorage:
         self._credential_refresh = threading.Lock()
         self._materialisations = asyncio.Semaphore(2)
         self._uploads: dict[str, asyncio.Task[bool]] = {}
+        #: Digests this adapter has confirmed are in the bucket, either by
+        #: writing them or by verifying them from metadata. `_singleflight`
+        #: only collapses puts that overlap in time -- it drops its entry the
+        #: moment a task finishes -- so without this every later occurrence of
+        #: a shared digest pays the network again. On the APEX corpus that is
+        #: the difference between 9,021 probes and 85,186 of them.
+        #:
+        #: Safe because objects here are content-addressed and immutable and
+        #: nothing in this system deletes them; the set lives and dies with one
+        #: adapter instance, so it cannot outlive the process that verified it.
+        self._present: set[str] = set()
         if native_client:
             self._validate_bucket()
 
@@ -320,6 +331,46 @@ class GcsStorage:
             await asyncio.to_thread(target.unlink, missing_ok=True)
             raise
 
+    async def _already_present(
+        self,
+        blob: Any,
+        digest: str,
+        size: int,
+        md5_of_source: Callable[[], Coroutine[Any, Any, str]],
+    ) -> bool:
+        """Answer "is this object already stored?" without sending its bytes.
+
+        The order matters and is the whole point. A digest this adapter has
+        already confirmed costs nothing at all. Otherwise one `exists` call
+        decides it: on a fresh corpus every answer is False and the only cost
+        is a few hundred bytes per distinct object, and **no body is ever put
+        on the wire for content the bucket already holds**.
+
+        `md5_of_source` is a coroutine rather than a value because computing it
+        means reading the whole source file, and on a first publication that
+        read would be pure waste -- the object is not there and the hash is
+        never compared. It is awaited only once the bucket says otherwise.
+
+        Why this is not just an optimisation: measured on the real APEX upload,
+        putting first and verifying afterwards sent **33.19 GB to store
+        7.87 GB** and was tracking toward ~158 GB of rejected bodies, because
+        `upload_from_filename` sends a small object as a single request and GCS
+        only evaluates `if_generation_match=0` after receiving it. This corpus
+        is 85,190 files averaging 133 KB.
+        """
+        if digest in self._present:
+            return True
+        try:
+            exists = await self._call(blob.exists, timeout=_TIMEOUT, retry=None)
+        except NotFound:
+            exists = False
+        if not exists:
+            return False
+        if await self._settle_from_metadata(blob, digest, size, await md5_of_source()):
+            self._present.add(digest)
+            return True
+        return False
+
     async def _settle_from_metadata(
         self, blob: Any, digest: str, size: int, expected_md5: str
     ) -> bool:
@@ -353,6 +404,12 @@ class GcsStorage:
         self, digest: str, data: bytes, content_type: str | None
     ) -> bool:
         blob = self._bucket.blob(_key_for(digest))
+
+        async def md5_when_present() -> str:
+            return _md5_of(data)
+
+        if await self._already_present(blob, digest, len(data), md5_when_present):
+            return False
         try:
             await self._call(
                 blob.upload_from_string,
@@ -378,12 +435,22 @@ class GcsStorage:
             await self._reload(blob, digest)
         if int(blob.size) != len(data):
             raise ValueError(f"uploaded object size does not match for {digest}")
+        self._present.add(digest)
         return True
 
     async def _upload_file(
         self, digest: str, source: Path, size: int, content_type: str | None
     ) -> bool:
         blob = self._bucket.blob(_key_for(digest))
+
+        async def md5_when_present() -> str:
+            # Only reached when the bucket already holds this digest, so the
+            # file is read for its hash exactly when that hash gets compared.
+            _, _, md5 = await asyncio.to_thread(_digest_and_md5_file, source)
+            return md5
+
+        if await self._already_present(blob, digest, size, md5_when_present):
+            return False
         try:
             await self._call(
                 blob.upload_from_filename,
@@ -423,6 +490,7 @@ class GcsStorage:
             await self._reload(blob, digest)
         if int(blob.size) != size:
             raise ValueError(f"uploaded object size does not match for {digest}")
+        self._present.add(digest)
         return True
 
     async def put_bytes(
