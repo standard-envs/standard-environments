@@ -358,3 +358,129 @@ def test_r6a_shim_resolves_the_verifier_mode_per_step() -> None:
         "shared_verifier": False,
         "non_docker": False,
     }
+
+
+# The fail-closed matrix. Each entry mutates one identity-pinned field of the
+# supported control and records the disposition it lands on TODAY, before trust
+# exists. `legacy_unverified` means the bytes positively declared an unsupported
+# topology; `invalid` means they declared nothing the platform could act on and
+# the run stayed fail-closed on the pre-activation path.
+#
+# The two are not interchangeable once R4b activates trust. `invalid` is the
+# classification R4b converts into `host_attested`, so every row below that says
+# `invalid` is a case R4b must refuse by *positively confirming* the supported
+# topology rather than by observing that the divert did not fire. This table
+# exists so that distinction cannot be lost silently.
+DIVERTED = "legacy_unverified"
+FAIL_CLOSED = "invalid/verifier_isolation_unproven"
+
+# `stageable` marks a mutation the reference stager can still stage: it derives
+# trial name and id by parsing the trial result, so the two cases that destroy
+# that document are pinned at the predicate only.
+FAIL_CLOSED_MATRIX = {
+    "result_unparseable": (FAIL_CLOSED, False),
+    "result_not_an_object": (FAIL_CLOSED, False),
+    "result_omits_step_results": (FAIL_CLOSED, True),
+    "result_omits_verifier_environment_mode": (FAIL_CLOSED, True),
+    "result_malformed_mode_value": (DIVERTED, True),
+    "lock_unparseable": (FAIL_CLOSED, True),
+    "lock_omits_environment": (FAIL_CLOSED, True),
+    "lock_environment_without_type": (DIVERTED, True),
+}
+
+
+def _mutated_documents(case: str) -> tuple[bytes, bytes]:
+    """Apply one matrix mutation to the supported control's pinned documents."""
+    trial = _trial_dir(SUPPORTED_CONTROL)
+    result = json.loads((trial / "result.json").read_text())
+    lock = json.loads((trial / "lock.json").read_text())
+    result_bytes: bytes | None = None
+    lock_bytes: bytes | None = None
+
+    if case == "result_unparseable":
+        result_bytes = b"{not json at all"
+    elif case == "result_not_an_object":
+        result_bytes = b"[]"
+    elif case == "result_omits_step_results":
+        result.pop("step_results", None)
+    elif case == "result_omits_verifier_environment_mode":
+        result.pop("verifier_environment_mode", None)
+    elif case == "result_malformed_mode_value":
+        result["verifier_environment_mode"] = {"mode": "separate"}
+    elif case == "lock_unparseable":
+        lock_bytes = b"{not json at all"
+    elif case == "lock_omits_environment":
+        lock.pop("environment", None)
+    elif case == "lock_environment_without_type":
+        lock["environment"].pop("type", None)
+    else:  # pragma: no cover - the table and this mapping move together
+        raise AssertionError(f"unmapped matrix case: {case}")
+
+    if result_bytes is None:
+        result_bytes = (json.dumps(result) + "\n").encode()
+    if lock_bytes is None:
+        lock_bytes = (json.dumps(lock) + "\n").encode()
+    return result_bytes, lock_bytes
+
+
+@pytest.mark.parametrize("case", sorted(FAIL_CLOSED_MATRIX))
+def test_r6a_topology_divert_fail_closed_matrix(case: str) -> None:
+    """Pin which absent or unreadable field diverts and which stays fail-closed."""
+    expected, _ = FAIL_CLOSED_MATRIX[case]
+    result_bytes, lock_bytes = _mutated_documents(case)
+
+    diverted = harbor_evidence._declares_unsupported_topology(  # noqa: SLF001
+        harbor_evidence._PinnedTrialBytes(result_bytes, lock_bytes)  # noqa: SLF001
+    )
+
+    assert (DIVERTED if diverted else FAIL_CLOSED) == expected
+
+
+def test_r6a_fail_closed_matrix_holds_through_the_public_caller(
+    tmp_path: Path,
+) -> None:
+    """Every stageable matrix row lands on that disposition through the caller.
+
+    The predicate table above is only meaningful if its verdict really is the
+    run's disposition, so each mutation is applied to the captured bytes
+    *before* reference staging -- the stager then pins the mutated documents,
+    identity checks pass, and classification reads exactly what END hashed.
+    """
+    trial_result = json.loads(
+        (_trial_dir(SUPPORTED_CONTROL) / "result.json").read_text()
+    )
+    trial_id = UUID(trial_result["id"])
+    harbor_job_id = UUID(
+        (json.loads((SUPPORTED_CONTROL / "result.json").read_text()))["id"]
+    )
+
+    observed = {}
+    for case, (_expected, stageable) in sorted(FAIL_CLOSED_MATRIX.items()):
+        if not stageable:
+            continue
+        capture = tmp_path / f"{case}-capture"
+        shutil.copytree(SUPPORTED_CONTROL, capture)
+        trial = _trial_dir(capture)
+        result_bytes, lock_bytes = _mutated_documents(case)
+        (trial / "result.json").write_bytes(result_bytes)
+        (trial / "lock.json").write_bytes(lock_bytes)
+
+        platform_job_id = uuid4()
+        staged = _stage(capture, tmp_path / f"{case}-stage", platform_job_id)
+        evidence = inspect_completed_run(
+            staged.output_dir,
+            expected_platform_job_id=platform_job_id,
+            expected_harbor_job_id=harbor_job_id,
+            trial_id=trial_id,
+        )
+        observed[case] = (
+            evidence.authority
+            if evidence.reason is None
+            else f"{evidence.authority}/{evidence.reason}"
+        )
+
+    assert observed == {
+        case: expected
+        for case, (expected, stageable) in FAIL_CLOSED_MATRIX.items()
+        if stageable
+    }

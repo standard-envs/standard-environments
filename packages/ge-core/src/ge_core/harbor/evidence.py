@@ -1604,12 +1604,30 @@ def _declares_unsupported_topology(pinned: _PinnedTrialBytes) -> bool:
     """Whether identity-pinned trial bytes declare a topology A1a cannot verify.
 
     Only a positive declaration diverts a run to the compatibility projection.
-    Bytes that do not parse as an object, or that omit the field being read,
-    stay on the single-scope path they already take: the trusted reader drops an
-    unparseable trial result before any authority is persisted, and a topology
-    the platform cannot confirm must fail closed on the `invalid` path rather
-    than be reclassified as compatible. R4b's activation gate is what turns the
-    remaining path into a positive check.
+    Bytes that do not parse as an object never declare anything, so a trial whose
+    result or lock is unreadable stays on the single-scope `invalid` path it
+    already takes: the trusted reader drops an unparseable trial result before
+    any authority is persisted, and a topology the platform cannot confirm must
+    fail closed rather than be reclassified as compatible.
+
+    Absence of a *field* is read in opposite directions in the two documents,
+    because the two documents omit fields for opposite reasons:
+
+    - In the result, `verifier_environment_mode` absent means this Harbor did not
+      record a mode at all. That is not a claim about the topology, so it does
+      not divert and the run stays `invalid`.
+    - In the lock, a present `environment` whose `type` is absent means Harbor
+      resolved the environment to an out-of-tree provider and wrote
+      `import_path` instead. That *is* the declaration that this is not the
+      supported provider, so it diverts. An entirely absent `environment`
+      section is again no claim, and does not divert.
+
+    Both defaults are conservative in the same direction today, because nothing
+    can be trusted before R4b. They stop being equivalent the moment trust
+    activates: R4b's gate must require *positive confirmation* of the supported
+    topology, never merely "was not diverted here", or the two absence cases
+    above become activation-eligible. `test_criterion_topology.py` pins this
+    matrix so that change cannot happen silently.
     """
     result = _pinned_document(pinned.result)
     if result is not None:
