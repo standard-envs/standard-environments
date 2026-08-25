@@ -1,0 +1,486 @@
+/**
+ * The corpus-browsing seam: datasets, their tasks, and one task's contents.
+ *
+ * Same conventions as `client.ts` and `authoring-client.ts` — zod at the wire,
+ * snake→camel at the boundary, `X-Dev-User`, an `AbortSignal` on every read.
+ *
+ * Three of the endpoints this file names **do not exist yet** (see
+ * `.superpowers/ui-survey.md` §3). They are written here against the shape the
+ * design proposes so that the pages are real code rather than a mock, and so
+ * that landing the routes is a server-side change only.
+ *
+ * The rule for a proposed endpoint, and the reason the stub stays honest: a
+ * response meaning *this route does not exist* (404, 405, 501) resolves to
+ * `undefined`, and the page renders an `UnavailablePanel` naming it. Every
+ * other failure — 403, 500, a malformed body — throws. A permissions bug and a
+ * network failure must never be disguised as a missing feature.
+ */
+
+import { z } from "zod";
+
+import type { CriteriaSet, TaskState } from "@/contracts";
+
+import { criteriaWireSchema, gateWireSchema, mapCriteria } from "./authoring-client";
+import { taskPageWireSchema, taskReadWireSchema } from "./client";
+
+const API_BASE_URL = (
+  process.env.NEXT_PUBLIC_GE_API_URL ?? "http://localhost:8000"
+).replace(/\/$/, "");
+
+/**
+ * The id of the row synthesised from the task index when `GET /datasets` is
+ * absent. Deliberately not a UUID, so it can never collide with a real
+ * publication id once the endpoint lands.
+ */
+export const DERIVED_CORPUS_ID = "benchmark";
+
+/** Rows published by a canonical dataset import all carry this provenance. */
+const BENCHMARK_PROVENANCE = "benchmark_reference";
+
+const ROUTE_ABSENT = new Set([404, 405, 501]);
+
+export class DatasetRequestError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+    this.name = "DatasetRequestError";
+  }
+}
+
+function errorDetail(payload: unknown, status: number): string {
+  if (payload && typeof payload === "object" && "detail" in payload) {
+    const { detail } = payload;
+    if (typeof detail === "string") return detail;
+  }
+  return `Dataset request failed with HTTP ${status}`;
+}
+
+async function datasetJson(
+  path: string,
+  devUserId: string,
+  signal?: AbortSignal,
+): Promise<unknown> {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    method: "GET",
+    headers: { "X-Dev-User": devUserId },
+    signal,
+  });
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new DatasetRequestError(
+      errorDetail(payload, response.status),
+      response.status,
+    );
+  }
+  return payload;
+}
+
+/**
+ * A read against a route that may not be deployed.
+ *
+ * While the route is absent, a 404 for "no such dataset" and a 404 for "no such
+ * route" are the same response, and this collapses both to "unavailable". That
+ * is the safe direction: it never claims a dataset is missing when what is
+ * missing is the endpoint.
+ */
+async function proposedJson(
+  path: string,
+  devUserId: string,
+  signal?: AbortSignal,
+): Promise<unknown | undefined> {
+  try {
+    return await datasetJson(path, devUserId, signal);
+  } catch (error) {
+    if (error instanceof DatasetRequestError && ROUTE_ABSENT.has(error.status)) {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
+/* ── datasets ─────────────────────────────────────────────────────────── */
+
+export interface DatasetSummary {
+  readonly id: string;
+  readonly org: string;
+  readonly name: string;
+  readonly version: string | null;
+  readonly taskCount: number;
+  readonly licenseExpression: string | null;
+  readonly sourceRevision: string | null;
+  /** True when this row was synthesised from the task index, not published. */
+  readonly derived: boolean;
+}
+
+export interface DatasetProvenance {
+  readonly sourceUpstream: string;
+  readonly sourceRevisionKind: string;
+  readonly sourceRevisionValue: string;
+  readonly sourceDigest: string | null;
+  readonly converterName: string;
+  readonly converterVersion: string;
+  readonly harborVersion: string;
+  readonly licenseExpression: string;
+  readonly licenseSource: string | null;
+  readonly notices: readonly string[];
+  readonly createdAt: string;
+}
+
+export interface DatasetDetail extends DatasetSummary {
+  readonly provenance: DatasetProvenance;
+}
+
+const datasetWireSchema = z.object({
+  dataset_id: z.string().min(1),
+  org: z.string().min(1),
+  name: z.string().min(1),
+  version: z.string().nullable(),
+  task_count: z.number().int().nonnegative(),
+  license_expression: z.string().nullable(),
+  source_revision_value: z.string().nullable(),
+});
+
+const datasetPageWireSchema = z.object({
+  items: z.array(datasetWireSchema),
+  total: z.number().int().nonnegative(),
+});
+
+const datasetDetailWireSchema = datasetWireSchema.extend({
+  source_upstream: z.string().min(1),
+  source_revision_kind: z.string().min(1),
+  source_revision_value: z.string().min(1),
+  source_digest: z.string().nullable(),
+  converter_name: z.string().min(1),
+  converter_version: z.string().min(1),
+  harbor_version: z.string().min(1),
+  license_expression: z.string().min(1),
+  license_source: z.string().nullable(),
+  notices: z.array(z.string()),
+  created_at: z.string().datetime({ offset: true }),
+});
+
+function datasetFromWire(wire: z.infer<typeof datasetWireSchema>): DatasetSummary {
+  return {
+    id: wire.dataset_id,
+    org: wire.org,
+    name: wire.name,
+    version: wire.version,
+    taskCount: wire.task_count,
+    licenseExpression: wire.license_expression,
+    sourceRevision: wire.source_revision_value,
+    derived: false,
+  };
+}
+
+/**
+ * Every dataset the caller may see.
+ *
+ * Falls back to one derived row for the benchmark corpus while `GET /datasets`
+ * is absent, so the surface is real against the published corpus today and
+ * needs no edit when the endpoint lands.
+ */
+export async function fetchDatasets(
+  devUserId: string,
+  signal?: AbortSignal,
+): Promise<readonly DatasetSummary[]> {
+  const payload = await proposedJson("/datasets", devUserId, signal);
+  if (payload !== undefined) {
+    return datasetPageWireSchema.parse(payload).items.map(datasetFromWire);
+  }
+
+  const corpus = await fetchCorpusTaskPage(devUserId, { limit: 1 }, signal);
+  if (corpus.total === 0) return [];
+  return [
+    {
+      id: DERIVED_CORPUS_ID,
+      org: corpus.items[0]?.org ?? "—",
+      name: "benchmark corpus",
+      version: null,
+      taskCount: corpus.total,
+      licenseExpression: null,
+      sourceRevision: null,
+      derived: true,
+    },
+  ];
+}
+
+/** One publication's provenance, or `undefined` while the route is absent. */
+export async function fetchDataset(
+  datasetId: string,
+  devUserId: string,
+  signal?: AbortSignal,
+): Promise<DatasetDetail | undefined> {
+  if (datasetId === DERIVED_CORPUS_ID) return undefined;
+  const payload = await proposedJson(
+    `/datasets/${encodeURIComponent(datasetId)}`,
+    devUserId,
+    signal,
+  );
+  if (payload === undefined) return undefined;
+  const wire = datasetDetailWireSchema.parse(payload);
+  return {
+    ...datasetFromWire(wire),
+    provenance: {
+      sourceUpstream: wire.source_upstream,
+      sourceRevisionKind: wire.source_revision_kind,
+      sourceRevisionValue: wire.source_revision_value,
+      sourceDigest: wire.source_digest,
+      converterName: wire.converter_name,
+      converterVersion: wire.converter_version,
+      harborVersion: wire.harbor_version,
+      licenseExpression: wire.license_expression,
+      licenseSource: wire.license_source,
+      notices: wire.notices,
+      createdAt: wire.created_at,
+    },
+  };
+}
+
+/* ── the corpus task list ─────────────────────────────────────────────── */
+
+export interface CorpusTask {
+  readonly id: string;
+  readonly org: string;
+  readonly name: string;
+  readonly title: string;
+  readonly domain: string;
+  readonly difficulty: string | null;
+  readonly state: TaskState;
+  readonly version: number;
+  readonly digest: string;
+  readonly tags: readonly string[];
+  readonly appSlugs: readonly string[];
+  readonly createdAt: string;
+}
+
+export interface CorpusTaskPage {
+  readonly items: readonly CorpusTask[];
+  readonly total: number;
+  readonly limit: number;
+  readonly offset: number;
+}
+
+export interface CorpusQuery {
+  readonly q?: string;
+  readonly domain?: string;
+  readonly limit?: number;
+  readonly offset?: number;
+}
+
+function corpusTaskFromWire(
+  wire: z.infer<typeof taskReadWireSchema>,
+): CorpusTask {
+  return {
+    id: wire.task_id,
+    org: wire.org,
+    name: wire.name,
+    title: wire.title,
+    domain: wire.domain,
+    difficulty: wire.difficulty,
+    state: wire.state,
+    version: wire.version,
+    digest: wire.digest,
+    tags: wire.tags,
+    appSlugs: wire.app_slugs,
+    createdAt: wire.created_at,
+  };
+}
+
+/**
+ * One page of the canonical corpus.
+ *
+ * `provenance=benchmark_reference` is the filter that names it: every task a
+ * canonical dataset import publishes carries that provenance, and those rows
+ * are visible to every principal. Search and domain are the server's own
+ * filters, so the `total` beside them stays truthful — a client-side filter
+ * that disagreed with the count would be worse than no filter.
+ */
+export async function fetchCorpusTaskPage(
+  devUserId: string,
+  query: CorpusQuery = {},
+  signal?: AbortSignal,
+): Promise<CorpusTaskPage> {
+  const limit = query.limit ?? 50;
+  const offset = query.offset ?? 0;
+  const params = new URLSearchParams({
+    provenance: BENCHMARK_PROVENANCE,
+    limit: String(limit),
+    offset: String(offset),
+  });
+  if (query.q) params.set("q", query.q);
+  if (query.domain) params.set("domain", query.domain);
+
+  const wire = taskPageWireSchema.parse(
+    await datasetJson(`/tasks?${params.toString()}`, devUserId, signal),
+  );
+  if (wire.offset !== offset || wire.limit !== limit) {
+    throw new Error("Corpus page does not match the requested window");
+  }
+  return {
+    items: wire.items.map(corpusTaskFromWire),
+    total: wire.total,
+    limit: wire.limit,
+    offset: wire.offset,
+  };
+}
+
+/* ── one task's contents ──────────────────────────────────────────────── */
+
+export interface ManifestEntry {
+  readonly path: string;
+  readonly directory: boolean;
+  readonly sizeBytes: number | null;
+  readonly digest: string | null;
+  /** `0644` or `0755`; null when the server does not promote it. */
+  readonly mode: string | null;
+}
+
+const manifestEntryWireSchema = z.object({
+  path: z.string().min(1),
+  directory: z.boolean(),
+  size_bytes: z.number().int().nonnegative().nullable(),
+  digest: z.string().nullable(),
+  mode: z.string().nullable().default(null),
+});
+
+const manifestWireSchema = z.object({
+  entries: z.array(manifestEntryWireSchema),
+  total: z.number().int().nonnegative(),
+});
+
+/**
+ * The task's layer manifest — paths, sizes, modes, digests.
+ *
+ * Nothing is downloaded to render it: a task's contents are fully described by
+ * the manifest, which is the whole reason browsing 480 tasks is cheap.
+ *
+ * `undefined` while `GET /tasks/{id}/tree` is absent. The draft analogue
+ * (`GET /authoring/drafts/{id}/tree`) is exactly this shape minus `mode`.
+ */
+export async function fetchTaskManifest(
+  taskId: string,
+  devUserId: string,
+  signal?: AbortSignal,
+): Promise<readonly ManifestEntry[] | undefined> {
+  const payload = await proposedJson(
+    `/tasks/${encodeURIComponent(taskId)}/tree?limit=1000`,
+    devUserId,
+    signal,
+  );
+  if (payload === undefined) return undefined;
+  return manifestWireSchema.parse(payload).entries.map((entry) => ({
+    path: entry.path,
+    directory: entry.directory,
+    sizeBytes: entry.size_bytes,
+    digest: entry.digest,
+    mode: entry.mode,
+  }));
+}
+
+export interface TaskGate {
+  readonly outcome: string;
+  readonly passed: boolean;
+  readonly nopReward: number | null;
+  readonly oracleReward: number | null;
+  readonly canaryPresent: boolean;
+  readonly schemaValid: boolean;
+  readonly qualityCheckPassed: boolean;
+  readonly checkedAt: string | null;
+}
+
+export interface TaskInspection {
+  readonly id: string;
+  readonly org: string;
+  readonly name: string;
+  readonly version: number;
+  readonly title: string;
+  readonly summary: string | null;
+  readonly domain: string;
+  readonly difficulty: string | null;
+  readonly state: TaskState;
+  readonly tags: readonly string[];
+  readonly appSlugs: readonly string[];
+  readonly digest: string;
+  readonly archiveDigest: string | null;
+  readonly contributorId: string;
+  readonly createdAt: string;
+  readonly instruction: string;
+  readonly taskToml: string;
+  readonly criteria: CriteriaSet;
+  readonly gate: TaskGate | null;
+  /** Presigned object-storage URL for the bundle archive, from the API. */
+  readonly bundleUrl: string | null;
+  readonly canEdit: boolean;
+}
+
+const taskDetailWireSchema = taskReadWireSchema.extend({
+  bundle_url: z.string().nullable().default(null),
+});
+
+const taskWorkspaceWireSchema = z.object({
+  validity_gate: gateWireSchema.nullable().default(null),
+  instruction: z.string(),
+  task_toml: z.string(),
+  criteria: criteriaWireSchema.omit({ revision_id: true }),
+  can_edit: z.boolean(),
+});
+
+/**
+ * Everything the read-only task page shows, in two parallel reads.
+ *
+ * Both are reads. This deliberately does not go through
+ * `loadAuthoringWorkspace`, which `POST`s a draft and is gated by `may_edit` —
+ * that call 404s for anyone browsing a benchmark task they do not own, which is
+ * every user this surface exists for.
+ */
+export async function fetchTaskInspection(
+  taskId: string,
+  devUserId: string,
+  signal?: AbortSignal,
+): Promise<TaskInspection> {
+  const encoded = encodeURIComponent(taskId);
+  const [detailPayload, workspacePayload] = await Promise.all([
+    datasetJson(`/tasks/${encoded}`, devUserId, signal),
+    datasetJson(`/authoring/tasks/${encoded}/workspace`, devUserId, signal),
+  ]);
+  const detail = taskDetailWireSchema.parse(detailPayload);
+  const workspace = taskWorkspaceWireSchema.parse(workspacePayload);
+  const gate = workspace.validity_gate;
+
+  return {
+    id: detail.task_id,
+    org: detail.org,
+    name: detail.name,
+    version: detail.version,
+    title: detail.title,
+    summary: detail.summary,
+    domain: detail.domain,
+    difficulty: detail.difficulty,
+    state: detail.state,
+    tags: detail.tags,
+    appSlugs: detail.app_slugs,
+    digest: detail.digest,
+    archiveDigest: detail.archive_digest,
+    contributorId: detail.contributor_id,
+    createdAt: detail.created_at,
+    instruction: workspace.instruction,
+    taskToml: workspace.task_toml,
+    criteria: mapCriteria(workspace.criteria),
+    gate: gate
+      ? {
+          outcome: gate.outcome,
+          passed: gate.passed,
+          nopReward: gate.nop_reward,
+          oracleReward: gate.oracle_reward,
+          canaryPresent: gate.canary_present,
+          schemaValid: gate.schema_valid,
+          qualityCheckPassed: gate.quality_check_passed,
+          checkedAt: gate.checked_at,
+        }
+      : null,
+    bundleUrl: detail.bundle_url,
+    canEdit: workspace.can_edit,
+  };
+}
