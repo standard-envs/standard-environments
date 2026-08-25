@@ -724,7 +724,14 @@ async def ingest_job_result(
 
 
 def _evidence_projection(evidence: _TrialEvidence) -> dict[str, str]:
-    """Return the only authority states this pre-activation rung can persist."""
+    """Return the closed set of authority states ingest is allowed to persist."""
+    if evidence.authority == "host_attested":
+        # Attestation is the absence of any refusal, so a reason alongside it is
+        # a contradiction rather than extra detail: quarantine the trial instead
+        # of persisting a trusted authority nobody can account for.
+        if evidence.reason is not None:
+            raise ValueError("unsupported attested evidence reason")
+        return {_EVIDENCE_AUTHORITY: "host_attested"}
     if evidence.authority == "absent":
         if evidence.reason != "trial_cancelled":
             raise ValueError("unsupported absent evidence reason")
@@ -915,10 +922,13 @@ async def ingest_trial_result(
     # would replace a second colliding key with a synthetic field name and
     # silently defeat that guard. `_ingest_rewards` scrubs every dimension
     # before persistence and stores no other trial content.
-    # Every preactivation invalid state is aggregate-only. Keep this guard at
-    # ingestion as well as the filesystem reader so a typed internal candidate
-    # cannot accidentally carry sidecars across the authority boundary.
-    sidecars_allowed = evidence.authority == "legacy_unverified"
+    # Every invalid state is aggregate-only, and both readable states carry
+    # their sidecars: the compatibility projection because it claims no
+    # provenance for them, and `host_attested` because the receipt is precisely
+    # what makes the END-hashed sidecars believable. Keep this guard at ingestion
+    # as well as the filesystem reader so a typed internal candidate cannot
+    # accidentally carry sidecars across the authority boundary.
+    sidecars_allowed = evidence.authority in ("host_attested", "legacy_unverified")
     if evidence.authority == "absent":
         # Cancellation owns the scope even if Harbor or a partial writer left a
         # numeric aggregate, error document, or criterion document behind.

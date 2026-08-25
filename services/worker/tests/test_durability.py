@@ -172,9 +172,33 @@ class BlockingTrialWatcher(TrialWatcher):
         self.retired.append(Path(output_dir))
 
 
-async def _drain_live_previews(service: JobService) -> None:
+async def _drain_live_previews(service: JobService, *, timeout: float = 10.0) -> None:
+    """Await every live-preview task, bounded.
+
+    The service drops a finished task from ``_preview_tasks`` in a done-callback
+    that deliberately skips when the job's slot was already replaced by a newer
+    task.  A task that finished but was never popped therefore made the old
+    ``while _preview_tasks: gather(...)`` loop spin forever at full CPU, and it
+    hung the full gate three times in one day.  Draining removes finished tasks
+    itself and fails with the offending job ids instead of hanging.
+    """
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
     while service._preview_tasks:
-        await asyncio.gather(*tuple(service._preview_tasks.values()))
+        pending = {
+            job_id: t for job_id, t in service._preview_tasks.items() if not t.done()
+        }
+        for job_id, task in list(service._preview_tasks.items()):
+            if task.done() and service._preview_tasks.get(job_id) is task:
+                service._preview_tasks.pop(job_id, None)
+        if not pending:
+            continue
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            raise TimeoutError(
+                f"live preview tasks did not drain: {sorted(map(str, pending))}"
+            )
+        await asyncio.wait(tuple(pending.values()), timeout=remaining)
 
 
 class RefusingMeter:

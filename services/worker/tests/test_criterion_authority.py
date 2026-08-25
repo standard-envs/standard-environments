@@ -234,7 +234,22 @@ async def test_r4a_unsupported_invalid_reason_is_quarantined(session, users) -> 
 async def test_r4a_agent_preseeded_evidence_is_not_authoritative(
     session, users, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The existing terminal caller must not trust agent-mounted sidecars."""
+    """Agent-mounted sidecars are never authoritative, and never trusted.
+
+    This capture is forged twice over: the trial result carries a hand-written
+    ``_ge_evidence_authority: host_attested`` and a ``_ge_evidence_reason`` no
+    production path can emit, and the verifier sidecars carry a criterion and an
+    error dimension the agent wrote. Both forgeries are applied *before* the
+    reference stager runs, so END's hashes cover them.
+
+    Neither survives, and the second is why this rung stays load-bearing after
+    R4b activated trust. A verifier directory the agent could write into is
+    exactly a directory rotation did not isolate, so this capture is staged
+    without a rotation receipt -- and without one the platform cannot confirm
+    that the bytes END hashed were written where the graded agent could not
+    reach them. The run holds ``invalid/verifier_isolation_unproven``, its
+    sidecars stay blocked, and not one forged row reaches the database.
+    """
     monkeypatch.setattr(
         harbor_evidence._RealOps,  # noqa: SLF001 - reference-stage absence proof
         "provider_session_state",
@@ -305,6 +320,10 @@ async def test_r4a_agent_preseeded_evidence_is_not_authoritative(
         destination=destination,
         binding=binding,
         hmac_key=bytes(range(32)),
+        # A verifier directory the agent wrote into is, by definition, one
+        # rotation did not isolate. Staging the rotation record here would be
+        # staging a fact that is false about this capture.
+        rotated_verifier=False,
     )
 
     staged_details = json.loads(
@@ -361,29 +380,36 @@ async def test_r4a_agent_preseeded_evidence_is_not_authoritative(
             )
         )
     )
+    # The read-only reader claims no Harbor identity and so cannot activate
+    # either. Both refusals must name the same thing, because both are the same
+    # missing fact: nothing proves the verifier was isolated from the agent.
+    [read_only] = _read_trial_results(staged.output_dir).candidates
     observed = {
+        "read_only_authority": read_only.evidence.authority,
+        "read_only_reason": read_only.evidence.reason,
         "forged_criterion_persisted": FORGED_CRITERION_ID in criterion_ids,
         "forged_error_persisted": FORGED_ERROR_DIMENSION in reward_dimensions,
         "reward_dimensions": reward_dimensions,
         "authority": trial.harbor_payload.get(AUTHORITY_KEY),
         "authority_reason": trial.harbor_payload.get(AUTHORITY_REASON_KEY),
+        "agent_claim_survived": "_ge_agent_claim" in trial.harbor_payload,
         "raw_ge_projection": {
             key: value
             for key, value in trial.harbor_payload.items()
             if key.startswith("_ge_")
         },
-        "host_attested_present": "host_attested"
-        in json.dumps(trial.harbor_payload, sort_keys=True),
     }
     assert observed == {
+        "read_only_authority": "invalid",
+        "read_only_reason": "verifier_isolation_unproven",
         "forged_criterion_persisted": False,
         "forged_error_persisted": False,
         "reward_dimensions": {"quality", "real_zero"},
         "authority": "invalid",
         "authority_reason": "verifier_isolation_unproven",
+        "agent_claim_survived": False,
         "raw_ge_projection": {
             AUTHORITY_KEY: "invalid",
             AUTHORITY_REASON_KEY: "verifier_isolation_unproven",
         },
-        "host_attested_present": False,
     }
