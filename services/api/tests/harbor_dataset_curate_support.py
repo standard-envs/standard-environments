@@ -201,7 +201,6 @@ def curation_file_for(
     omit: str | None = None,
     origin: Literal["vendored", "user_published"] = "user_published",
     tools: Sequence[str] = (),
-    reviewed_by: str | None = "fixture-reviewer",
     component_path: str | None = None,
     is_stateful: bool = False,
 ) -> CurationFile:
@@ -210,24 +209,14 @@ def curation_file_for(
     Harbor's version and the dataset's provenance are statements a human makes
     about the corpus; nothing on disk records either. Every app in `servers` is
     complete by default, so a test asking about one gap gets one gap: `omit`
-    empties a single field, `reviewed_by=None` withholds the manual
-    destructive-tool review, and `component_path` states a mapping the source
+    empties a single field and `component_path` states a mapping the source
     tree does not have.
 
     `origin` defaults to `user_published`, which is the strict half of the
     gate: a fixture that defaulted to `vendored` would make every existing
     refusal test pass for the wrong reason.
     """
-    curated_tools = [
-        CuratedTool(
-            name=tool,
-            description=None,
-            is_destructive=False,
-            rationale="fixture tool",
-            review="confirmed" if reviewed_by else "pending",
-        )
-        for tool in tools
-    ]
+    curated_tools = [CuratedTool(name=tool, description=None) for tool in tools]
     values: dict[str, Any] = {
         "source_repo_url": "https://example.invalid/fixture-app.git",
         "source_commit": "b" * 40,
@@ -259,8 +248,6 @@ def curation_file_for(
                 seed_data_digest=None,
                 tools=curated_tools,
                 credentials=[],
-                reviewed_by=reviewed_by or "",
-                reviewed_at="2026-08-25" if reviewed_by else "",
                 **values,
             )
             for server in servers

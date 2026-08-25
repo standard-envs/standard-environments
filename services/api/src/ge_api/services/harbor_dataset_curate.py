@@ -183,19 +183,19 @@ class _CuratedModel(BaseModel):
 
 
 class CuratedTool(_CuratedModel):
-    """One tool a human read the server source for.
+    """A tool's name, and nothing that judges it.
 
-    `is_destructive` is a *proposal* until `review` says otherwise (M3 ruling
-    3: the destructive review stays manual). `rationale` is what the reviewer
-    read, in one line, so the principal confirming the flag is confirming an
-    argument rather than a boolean.
+    Principal ruling, 2026-08-25: the platform does not label, gate, or alter
+    how a task's tools work, in any shape or form. The destructive flag, its
+    per-tool review state, and the rationale that argued for it are gone from
+    curation, and so is the app-level signature that existed only to sign them
+    off. What is left is descriptive metadata -- the names a task's server
+    exposes, so a catalog can say what an app is, not what the platform thinks
+    of it.
     """
 
     name: str
     description: str | None = None
-    is_destructive: bool
-    rationale: str = ""
-    review: Literal["pending", "confirmed"] = "pending"
 
 
 class CuratedCredential(_CuratedModel):
@@ -224,8 +224,8 @@ class CuratedApp(_CuratedModel):
 
     `origin` decides which provenance an app owes (principal ruling,
     2026-08-25). `user_published` is an MCP somebody adds from a git repo, and
-    it owes the full four -- repository, commit, license, install lines -- plus
-    a signed destructive-tool review. `vendored` is an app that ships inside
+    it owes the full four -- repository, commit, license, install lines.
+    `vendored` is an app that ships inside
     the dataset, as APEX's eleven do under `environment/mcps/`: its provenance
     is the release that vendored it, its identity is `source_tree_digest` over
     the tree the curator actually shipped, and no upstream commit exists to
@@ -251,8 +251,6 @@ class CuratedApp(_CuratedModel):
     state_dump_path: str = ""
     tools: list[CuratedTool] | None = None
     credentials: list[CuratedCredential] | None = None
-    reviewed_by: str = ""
-    reviewed_at: str = ""
 
 
 class CurationFile(BaseModel):
@@ -340,11 +338,13 @@ def curation_gap(app: CuratedApp) -> CurationGap | None:
     state "no tools" by omission.
 
     What an app owes depends on `origin`. A `user_published` MCP owes the four
-    source fields and a signed review; a `vendored` one owes neither an
-    upstream commit nor a signature, because its provenance is the dataset
-    release and its destructive proposals are recorded for a principal to
-    confirm rather than gating the envelope. No value is ever supplied here --
-    an origin changes which questions are asked, never what the answers are.
+    source fields; a `vendored` one owes no upstream commit, because its
+    provenance is the dataset release. No value is ever supplied here -- an
+    origin changes which questions are asked, never what the answers are.
+
+    Nothing here asks about a tool beyond its name. Whether a tool is
+    destructive is not the platform's to decide, so there is no gate that
+    could hold an app for an unreviewed one.
     """
     for field in ("identity", "slug", "version", "component_path"):
         if not getattr(app, field):
@@ -393,19 +393,6 @@ def curation_gap(app: CuratedApp) -> CurationGap | None:
         for field in ("state_dump_command", "state_dump_path"):
             if not getattr(app, field):
                 return CurationGap(field, "a stateful app needs a dump contract")
-    if (
-        app.origin == "user_published"
-        and app.tools
-        and (
-            not app.reviewed_by
-            or not app.reviewed_at
-            or any(tool.review != "confirmed" for tool in app.tools)
-        )
-    ):
-        return CurationGap(
-            "tools_reviewed_by",
-            "the destructive-tool review is manual and is not signed and dated",
-        )
     return None
 
 
@@ -1527,10 +1514,14 @@ def _curate_app(
                 image_ref=declaration.image_ref,
                 install_lines=list(app.install_lines or ()),
                 tools=[
+                    # V1's `AppTool` still requires the key, and curation no
+                    # longer forms an opinion to put in it: `false` here is the
+                    # field's zero value rather than a verdict that the tool is
+                    # safe. When V1 next opens, the field should go.
                     AppTool(
                         name=tool.name,
                         description=tool.description,
-                        is_destructive=tool.is_destructive,
+                        is_destructive=False,
                     )
                     for tool in sorted(app.tools or (), key=lambda item: item.name)
                 ],

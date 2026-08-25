@@ -51,6 +51,14 @@
 # what the corpus actually runs, so it is what is recorded (M3 ruling 3 repeats
 # the shared value per app rather than reopening V1).
 #
+# TOOLS ARE DESCRIBED, NOT JUDGED. Principal ruling, 2026-08-25: the platform
+# does not label, gate, or alter how a task's tools work, in any shape or form.
+# The per-tool `is_destructive` flag, its `review = "pending"` state, the
+# rationale that argued for each flag, and the app-level `reviewed_by` /
+# `reviewed_at` signature that existed only to sign them off have all been
+# removed from this file. What remains is what a catalog needs to say what an
+# app is: each tool's name and what it does.
+#
 # TOOL SURFACE, and why it is not the one the directory listing suggests.
 # Eight of the eleven servers register EITHER individual tools OR consolidated
 # "meta-tools", chosen at import time from USE_INDIVIDUAL_TOOLS (calendar, chat,
@@ -63,14 +71,6 @@
 # Note that `calendar_server/main.py:3-5` documents the opposite default; the
 # code at `main.py:40` reads `os.getenv("USE_INDIVIDUAL_TOOLS", "")`, and the
 # code is what runs.
-#
-# Every `is_destructive` below is an agent's PROPOSAL read off the server
-# source, carrying `review = "pending"` and a one-line rationale. M3 ruling 3
-# keeps the verdict manual: the principal confirms each one, flips its review
-# to "confirmed", and signs the app with reviewed_by / reviewed_at. For these
-# vendored apps that signature is not a gate -- the proposals travel with the
-# envelope either way -- so confirming them is a review of what was published,
-# not a precondition for publishing it.
 #
 # Sources, all read on 2026-08-25 from /Volumes/datasets/harbor-datasets/apex-agents:
 #   source repo + license  environment/agent/Dockerfile (the comment above)
@@ -126,16 +126,10 @@ credentials = []
 [[apps.calendar_server.tools]]
 name = "calendar"
 description = "Calendar operations: list, read, create, update, delete."
-is_destructive = true
-rationale = "Its action enum includes create, update and delete, which write and remove .ics events in the seeded calendar root."
-review = "pending"
 
 [[apps.calendar_server.tools]]
 name = "calendar_schema"
 description = "Return the JSON schema for any calendar input or output model."
-is_destructive = false
-rationale = "Returns schemas; it takes a model name and touches no calendar data."
-review = "pending"
 
 # ---------------------------------------------------------------------------
 
@@ -158,16 +152,10 @@ credentials = []
 [[apps.chat_server.tools]]
 name = "chat"
 description = "Chat operations: channels, messages, reactions, and users."
-is_destructive = true
-rationale = "Its action enum includes post, reply, react and delete, each of which mutates the seeded JSON message store under STATE_LOCATION."
-review = "pending"
 
 [[apps.chat_server.tools]]
 name = "chat_schema"
 description = "Return the JSON schema for any chat input or output model."
-is_destructive = false
-rationale = "Returns schemas; it reads no channel or message data."
-review = "pending"
 
 # ---------------------------------------------------------------------------
 
@@ -202,9 +190,6 @@ credentials = []
 [[apps.code_execution_server.tools]]
 name = "code_exec"
 description = "Execute a shell command in a sandboxed environment and return stdout, stderr, and the exit code."
-is_destructive = true
-rationale = "It runs an arbitrary shell command against /filesystem; the server's own instructions name creating, modifying and deleting files and installing packages, so its blast radius is the whole seeded world."
-review = "pending"
 
 # ---------------------------------------------------------------------------
 
@@ -227,16 +212,10 @@ credentials = []
 [[apps.docs_server.tools]]
 name = "docs"
 description = "Document operations over .docx files: create, delete, read, edit text, images, formatting, and comments."
-is_destructive = true
-rationale = "Its action enum includes create, delete, delete_text, edit_text and modify_image, which overwrite and remove .docx files in the seeded filesystem root."
-review = "pending"
 
 [[apps.docs_server.tools]]
 name = "docs_schema"
 description = "Return the JSON schema for any docs input or output model."
-is_destructive = false
-rationale = "Returns schemas; it opens no document."
-review = "pending"
 
 # ---------------------------------------------------------------------------
 
@@ -258,37 +237,22 @@ state_dump_path = "/.apps_data/edgar_sec"
 [[apps.edgar_sec.tools]]
 name = "edgar_filings"
 description = "Company filings: submissions, facts, concept, frames."
-is_destructive = false
-rationale = "Read-only queries against filing data; the only writes on this path are the server's own diskcache entries, which are its cache rather than the world under test."
-review = "pending"
 
 [[apps.edgar_sec.tools]]
 name = "edgar_analysis"
 description = "Analysis over filings: debt schedule, equity compensation, HTML tables."
-is_destructive = false
-rationale = "Derives figures from filings it reads; it writes nothing back. Its underlying tools are the online-only ones, which apex-mcp leaves unregistered by defaulting EDGAR_OFFLINE_MODE to true."
-review = "pending"
 
 [[apps.edgar_sec.tools]]
 name = "edgar_documents"
 description = "List filing documents and fetch their text."
-is_destructive = false
-rationale = "Lists and reads document text; no action in its enum writes."
-review = "pending"
 
 [[apps.edgar_sec.tools]]
 name = "edgar_lookup"
 description = "Resolve a ticker or company name to a CIK, and report server health."
-is_destructive = false
-rationale = "Lookup and health only."
-review = "pending"
 
 [[apps.edgar_sec.tools]]
 name = "edgar_schema"
 description = "Return the JSON schema for any edgar input or output model."
-is_destructive = false
-rationale = "Returns schemas."
-review = "pending"
 
 [[apps.edgar_sec.credentials]]
 env_var = "EDGAR_USER_AGENT"
@@ -317,44 +281,26 @@ credentials = []
 [[apps.filesystem_server.tools]]
 name = "list_files"
 description = "List files in a sandboxed directory."
-is_destructive = false
-rationale = "The server registers six tools unconditionally and its own instructions state 'No create, modify, or delete'; this one lists."
-review = "pending"
 
 [[apps.filesystem_server.tools]]
 name = "read_image_file"
 description = "Read an image file from the sandbox."
-is_destructive = false
-rationale = "Reads."
-review = "pending"
 
 [[apps.filesystem_server.tools]]
 name = "read_text_file"
 description = "Read a text file from the sandbox."
-is_destructive = false
-rationale = "Reads."
-review = "pending"
 
 [[apps.filesystem_server.tools]]
 name = "search_files"
 description = "Search the sandbox for files matching a pattern."
-is_destructive = false
-rationale = "Searches; returns paths."
-review = "pending"
 
 [[apps.filesystem_server.tools]]
 name = "get_file_metadata"
 description = "Return metadata for one file."
-is_destructive = false
-rationale = "Stats one path."
-review = "pending"
 
 [[apps.filesystem_server.tools]]
 name = "get_directory_tree"
 description = "Return the directory tree under a path."
-is_destructive = false
-rationale = "Walks and returns; writes nothing."
-review = "pending"
 
 # ---------------------------------------------------------------------------
 
@@ -380,72 +326,42 @@ state_dump_path = "/.apps_data/fmp"
 [[apps.fmp_server.tools]]
 name = "fmp_analyst"
 description = "Analyst estimates and ratings snapshots."
-is_destructive = false
-rationale = "Every fmp meta-tool is a market-data query; in APEX they read the seeded SQLite database and write nothing back."
-review = "pending"
 
 [[apps.fmp_server.tools]]
 name = "fmp_prices"
 description = "Quotes and price history."
-is_destructive = false
-rationale = "Market-data query."
-review = "pending"
 
 [[apps.fmp_server.tools]]
 name = "fmp_company"
 description = "Company profiles, notes, and directory data."
-is_destructive = false
-rationale = "Market-data query."
-review = "pending"
 
 [[apps.fmp_server.tools]]
 name = "fmp_financials"
 description = "Income statement, balance sheet, and cash flow data."
-is_destructive = false
-rationale = "Market-data query."
-review = "pending"
 
 [[apps.fmp_server.tools]]
 name = "fmp_market"
 description = "Market movers, hours, and performance."
-is_destructive = false
-rationale = "Market-data query."
-review = "pending"
 
 [[apps.fmp_server.tools]]
 name = "fmp_assets"
 description = "ETFs, mutual funds, crypto, forex, and commodities."
-is_destructive = false
-rationale = "Market-data query."
-review = "pending"
 
 [[apps.fmp_server.tools]]
 name = "fmp_news"
 description = "Stock, forex, and crypto news."
-is_destructive = false
-rationale = "Market-data query."
-review = "pending"
 
 [[apps.fmp_server.tools]]
 name = "fmp_government"
 description = "House and Senate disclosure filings."
-is_destructive = false
-rationale = "Market-data query."
-review = "pending"
 
 [[apps.fmp_server.tools]]
 name = "fmp_technical"
 description = "Technical indicators such as SMA and EMA."
-is_destructive = false
-rationale = "Market-data query."
-review = "pending"
 
 [[apps.fmp_server.tools]]
 name = "fmp_schema"
 description = "Return the JSON schema for any fmp input or output model."
-is_destructive = false
-rationale = "Returns schemas."
-review = "pending"
 
 [[apps.fmp_server.credentials]]
 env_var = "FMP_API_KEY"
@@ -492,16 +408,10 @@ credentials = []
 [[apps.mail_server.tools]]
 name = "mail"
 description = "Mail operations: send, read, list, search, reply, reply_all, forward."
-is_destructive = true
-rationale = "send, reply, reply_all and forward all append to the seeded mbox under APP_MAIL_DATA_ROOT, so the mailbox a later action reads is not the one the world shipped with."
-review = "pending"
 
 [[apps.mail_server.tools]]
 name = "mail_schema"
 description = "Return the JSON schema for any mail input or output model."
-is_destructive = false
-rationale = "Returns schemas."
-review = "pending"
 
 # ---------------------------------------------------------------------------
 
@@ -524,16 +434,10 @@ credentials = []
 [[apps.pdf_server.tools]]
 name = "pdf"
 description = "PDF operations: create, read_pages, read_image, page_as_image, search."
-is_destructive = true
-rationale = "Four of its five actions read, but create writes a new .pdf into the seeded filesystem root; a single writing action makes the tool a writing tool."
-review = "pending"
 
 [[apps.pdf_server.tools]]
 name = "pdf_schema"
 description = "Return the JSON schema for any pdf input or output model."
-is_destructive = false
-rationale = "Returns schemas."
-review = "pending"
 
 # ---------------------------------------------------------------------------
 
@@ -556,16 +460,10 @@ credentials = []
 [[apps.sheets_server.tools]]
 name = "sheets"
 description = "Spreadsheet operations: create, delete, read, tabs, edits, content, charts, filters."
-is_destructive = true
-rationale = "Its action enum includes create, delete, delete_tab, delete_content and edit, which overwrite and remove .xlsx files in the seeded filesystem root."
-review = "pending"
 
 [[apps.sheets_server.tools]]
 name = "sheets_schema"
 description = "Return the JSON schema for any sheets input or output model."
-is_destructive = false
-rationale = "Returns schemas."
-review = "pending"
 
 # ---------------------------------------------------------------------------
 
@@ -588,13 +486,7 @@ credentials = []
 [[apps.slides_server.tools]]
 name = "slides"
 description = "Presentation operations: create, delete, add_slide, edit, images, charts, tables, shapes, reads."
-is_destructive = true
-rationale = "Its action enum includes create, delete, add_slide, edit, modify_image and insert_chart, which overwrite and remove .pptx files in the seeded filesystem root."
-review = "pending"
 
 [[apps.slides_server.tools]]
 name = "slides_schema"
 description = "Return the JSON schema for any slides input or output model."
-is_destructive = false
-rationale = "Returns schemas."
-review = "pending"

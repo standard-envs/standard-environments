@@ -26,6 +26,8 @@ from harbor_dataset_curate_support import (
 
 from ge_api.services.harbor_dataset_curate import (
     _DIR_MODE,
+    CuratedApp,
+    CuratedTool,
     CurationRefused,
     curate_dataset,
     curation_gap,
@@ -881,22 +883,6 @@ def test_an_empty_tools_list_is_complete() -> None:
     assert curation_gap(curation.apps["calendar_server"]) is None
 
 
-def test_declared_tools_without_a_recorded_manual_review_are_refused() -> None:
-    """M3 ruling 3: destructive-tool review stays manual even while private.
-
-    Nothing in this corpus marks any tool destructive, and no heuristic here
-    may. The gate is on a human having reviewed, not on the verdict.
-    """
-    curation = curation_file_for(
-        ("filesystem_server",), tools=("delete_file",), reviewed_by=None
-    )
-
-    gap = curation_gap(curation.apps["filesystem_server"])
-
-    assert gap is not None
-    assert gap.field == "tools_reviewed_by"
-
-
 def test_a_credential_value_key_is_refused_without_echoing_the_value(
     tmp_path: Path,
 ) -> None:
@@ -1122,36 +1108,6 @@ def test_every_apex_app_is_complete_from_recorded_facts() -> None:
         app.state_dump_command for app in curation.apps.values() if app.is_stateful
     } == {"/usr/local/bin/apex-collect"}
     assert all(app.install_lines for app in curation.apps.values())
-
-
-def test_every_apex_destructive_flag_is_an_unconfirmed_proposal() -> None:
-    """M3 ruling 3, in the file rather than in a promise.
-
-    The flags below were proposed by reading each server's tool registration
-    and action enum; the principal confirms them. Every one carries
-    `review = "pending"` and no app is signed -- which for a vendored app is
-    allowed rather than blocking, so this test is what keeps the proposals
-    honest once the gate has stopped enforcing them.
-    """
-    curation = read_curation_file(APEX_CURATION)
-    tools = [
-        (name, tool) for name, app in curation.apps.items() for tool in app.tools or ()
-    ]
-
-    assert len(tools) == 36
-    assert all(tool.review == "pending" for _, tool in tools)
-    assert all(tool.rationale for _, tool in tools)
-    assert not any(app.reviewed_by or app.reviewed_at for app in curation.apps.values())
-    assert {name for name, tool in tools if tool.is_destructive} == {
-        "calendar_server",
-        "chat_server",
-        "code_execution_server",
-        "docs_server",
-        "mail_server",
-        "pdf_server",
-        "sheets_server",
-        "slides_server",
-    }
 
 
 def test_no_apex_credential_entry_carries_anything_but_a_name() -> None:
@@ -1598,17 +1554,6 @@ def test_a_non_https_source_repo_url_says_so_rather_than_nothing_stated() -> Non
     assert "git@github.com:example/app.git" not in gap.reason
 
 
-def test_a_review_without_a_date_is_incomplete() -> None:
-    """The README and the file both say confirming means signing with both."""
-    curation = curation_file_for(("calendar_server",), tools=("delete_file",))
-    unsigned = curation.apps["calendar_server"].model_copy(update={"reviewed_at": ""})
-
-    gap = curation_gap(unsigned)
-
-    assert gap is not None
-    assert gap.field == "tools_reviewed_by"
-
-
 # --- origin: vendored apps carry the dataset's provenance -------------------
 
 
@@ -1636,19 +1581,6 @@ def test_a_user_published_app_still_needs_its_commit() -> None:
 
     assert gap is not None
     assert gap.field == "source_commit"
-
-
-def test_a_vendored_app_keeps_its_destructive_proposals_pending() -> None:
-    """Recorded, not blocking. The principal confirms before publication; a
-    vendored app is not held out of the envelope while that happens."""
-    curation = curation_file_for(
-        ("filesystem_server",),
-        origin="vendored",
-        tools=("delete_file",),
-        reviewed_by=None,
-    )
-
-    assert curation_gap(curation.apps["filesystem_server"]) is None
 
 
 def test_a_vendored_stateful_app_still_owes_a_dump_command() -> None:
@@ -1925,3 +1857,22 @@ def test_a_resource_limit_names_the_same_file_in_any_directory_order(
 
     assert forward.value.code == backward.value.code == "resource_limit"
     assert forward.value.detail == backward.value.detail
+
+
+def test_curation_carries_no_judgement_about_a_tool() -> None:
+    """Principal ruling, 2026-08-25.
+
+    The platform does not label, gate, or alter how a task's tools work. A
+    curated tool is a name and a description; the flag, the per-tool review
+    state, the rationale that argued for it, and the app-level signature that
+    existed only to sign it off are gone. This is the test that notices if one
+    of them comes back.
+    """
+    assert set(CuratedTool.model_fields) == {"name", "description"}
+    assert not {"reviewed_by", "reviewed_at"} & set(CuratedApp.model_fields)
+
+    curation = read_curation_file(APEX_CURATION)
+    tools = [tool for app in curation.apps.values() for tool in app.tools or ()]
+
+    assert len(tools) == 36
+    assert all(tool.name and tool.description for tool in tools)
