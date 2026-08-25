@@ -582,7 +582,6 @@ class P1109Harness:
                     hide_password=False
                 ),
                 "GE_DATA_DIR": str(self.storage_root),
-                "GE_API_S3_ENDPOINT_URL": "",
                 "GE_API_CORS_ORIGINS": json.dumps(
                     [f"http://127.0.0.1:{self.next_port}"]
                 ),

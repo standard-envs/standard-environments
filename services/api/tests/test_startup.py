@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
+import ge_core.adapters.factory as storage_factory
 from ge_api.main import create_app, lifespan
 from ge_api.settings import ApiSettings
 from ge_api.testing import configure_test_database_url
@@ -21,13 +22,52 @@ async def test_api_only_process_starts_without_harbor(
     )
     get_settings.cache_clear()
     try:
-        app = create_app(ApiSettings(s3_endpoint_url=None))
+        app = create_app(ApiSettings())
         async with lifespan(app):
             assert isinstance(app.state.services.runner, LocalHarborRunner)
     finally:
         # Do not leak a Settings object pointing at tmp_path into a later test
         # when collection order or randomization changes.
         get_settings.cache_clear()
+
+
+async def test_api_process_starts_with_configured_gcs_storage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    constructed: list[tuple[str, dict[str, object]]] = []
+
+    class RecordingGcsStorage:
+        def __init__(self, bucket: str, **kwargs: object) -> None:
+            constructed.append((bucket, kwargs))
+
+    monkeypatch.setenv("GE_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("GE_STORAGE__BACKEND", "gcs")
+    monkeypatch.setenv("GE_STORAGE__BUCKET", "ticket-119-cas")
+    monkeypatch.setenv("GE_STORAGE__PROJECT", "ticket-119-project")
+    monkeypatch.setenv(
+        "GE_STORAGE__SIGNING_SERVICE_ACCOUNT",
+        "storage-signer@example.iam.gserviceaccount.com",
+    )
+    monkeypatch.setattr(storage_factory, "GcsStorage", RecordingGcsStorage)
+    get_settings.cache_clear()
+    try:
+        app = create_app(ApiSettings())
+        async with lifespan(app):
+            assert isinstance(app.state.services.storage, RecordingGcsStorage)
+    finally:
+        get_settings.cache_clear()
+
+    assert constructed == [
+        (
+            "ticket-119-cas",
+            {
+                "project": "ticket-119-project",
+                "signing_service_account": (
+                    "storage-signer@example.iam.gserviceaccount.com"
+                ),
+            },
+        )
+    ]
 
 
 def test_test_database_configuration_invalidates_preimported_settings(

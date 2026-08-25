@@ -200,7 +200,7 @@ async def get_task(
     # the bucket stop being public without touching this response. Addressed by
     # `archive_digest`: `digest` is Harbor's content hash, which names no object.
     detail.bundle_url = (
-        storage.url_for(task.archive_digest) if task.archive_digest else None
+        await storage.url_for(task.archive_digest) if task.archive_digest else None
     )
     return detail
 

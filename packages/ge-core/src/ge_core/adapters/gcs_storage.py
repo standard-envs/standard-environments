@@ -1,0 +1,610 @@
+from __future__ import annotations
+
+import asyncio
+import gzip
+import hashlib
+import os
+import shutil
+import stat
+import tarfile
+import tempfile
+import threading
+import time
+from collections.abc import AsyncIterator, Callable, Coroutine
+from contextlib import suppress
+from datetime import timedelta
+from pathlib import Path
+from typing import IO, Any, TypeVar, cast
+
+import google.auth
+from google.api_core.exceptions import (
+    BadGateway,
+    DeadlineExceeded,
+    GatewayTimeout,
+    InternalServerError,
+    NotFound,
+    PreconditionFailed,
+    ServiceUnavailable,
+    TooManyRequests,
+)
+from google.auth.credentials import Credentials
+from google.auth.exceptions import RefreshError
+from google.auth.transport.requests import Request
+from google.cloud import storage
+
+from ge_core.adapters.local_storage import LocalFileStorage, _HashingWriter
+from ge_core.layer_manifest import (
+    CONTENT_TYPE,
+    EXECUTABLE_MODE,
+    REGULAR_MODE,
+    LayerEntry,
+    decode_layer_manifest,
+    digest_bytes,
+    encode_layer_manifest,
+)
+from ge_core.ports.storage import StoredObject, enforce_materialisation_logical_size
+
+_TIMEOUT = 30.0
+_MAX_ATTEMPTS = 4
+_TRANSIENT = (
+    BadGateway,
+    DeadlineExceeded,
+    GatewayTimeout,
+    InternalServerError,
+    ServiceUnavailable,
+    TooManyRequests,
+)
+_T = TypeVar("_T")
+
+
+def _key_for(digest: str) -> str:
+    algorithm, separator, hexdigest = digest.partition(":")
+    if (
+        separator != ":"
+        or algorithm != "sha256"
+        or len(hexdigest) != 64
+        or any(character not in "0123456789abcdef" for character in hexdigest)
+    ):
+        raise ValueError(f"expected 'sha256:<64 hex>', got {digest!r}")
+    return f"sha256/{hexdigest[:2]}/{hexdigest[2:4]}/{hexdigest}"
+
+
+def _key_prefix_for(prefix: str) -> str:
+    digest_prefix = "sha256:"
+    if digest_prefix.startswith(prefix):
+        hexdigest_prefix = ""
+    elif prefix.startswith(digest_prefix):
+        hexdigest_prefix = prefix.removeprefix(digest_prefix)
+    else:
+        hexdigest_prefix = prefix
+    if len(hexdigest_prefix) <= 2:
+        return f"sha256/{hexdigest_prefix}"
+    if len(hexdigest_prefix) <= 4:
+        return f"sha256/{hexdigest_prefix[:2]}/{hexdigest_prefix[2:]}"
+    return f"sha256/{hexdigest_prefix[:2]}/{hexdigest_prefix[2:4]}/{hexdigest_prefix}"
+
+
+def _digest_file(path: Path) -> tuple[str, int]:
+    hasher = hashlib.sha256()
+    size = 0
+    with path.open("rb") as handle:
+        while chunk := handle.read(1024 * 1024):
+            hasher.update(chunk)
+            size += len(chunk)
+    return f"sha256:{hasher.hexdigest()}", size
+
+
+def _copy_and_digest(source: Path, target: Path) -> tuple[str, int]:
+    hasher = hashlib.sha256()
+    size = 0
+    with source.open("rb") as incoming, target.open("wb") as outgoing:
+        while chunk := incoming.read(1024 * 1024):
+            outgoing.write(chunk)
+            hasher.update(chunk)
+            size += len(chunk)
+    return f"sha256:{hasher.hexdigest()}", size
+
+
+def _clear_target(target: Path, remove_root: bool) -> None:
+    if not target.exists() or target.is_symlink():
+        return
+    for child in target.iterdir():
+        if child.is_dir() and not child.is_symlink():
+            shutil.rmtree(child)
+        else:
+            child.unlink(missing_ok=True)
+    if remove_root:
+        target.rmdir()
+
+
+def _validate_materialisation_target(target: Path) -> bool:
+    if target.is_symlink() or (target.exists() and not target.is_dir()):
+        raise ValueError("materialisation target must be a non-symlink directory")
+    if target.exists() and any(target.iterdir()):
+        raise ValueError("materialisation target must be empty")
+    return not target.exists()
+
+
+def _create_materialisation_target(target: Path) -> None:
+    target.mkdir(parents=True, exist_ok=True)
+
+
+def _prepare_layer_entry(target: Path, entry: LayerEntry) -> tuple[Path, Path] | None:
+    output = target.joinpath(*entry.path.split("/"))
+    if entry.directory:
+        output.mkdir(parents=True, exist_ok=True)
+        return None
+    output.parent.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(dir=output.parent, suffix=".tmp")
+    os.close(fd)
+    return Path(name), output
+
+
+def _publish_layer_entry(staged: Path, output: Path, mode: int) -> None:
+    os.replace(staged, output)
+    output.chmod(mode)
+
+
+class GcsStorage:
+    def __init__(
+        self,
+        bucket: str,
+        *,
+        project: str,
+        client: storage.Client | None = None,
+        credentials: Credentials | None = None,
+        signing_service_account: str | None = None,
+        max_concurrency: int = 16,
+    ) -> None:
+        if not bucket.strip():
+            raise ValueError("GCS bucket must be nonempty")
+        if not project.strip():
+            raise ValueError("GCS project must be nonempty")
+        if max_concurrency < 1:
+            raise ValueError("max_concurrency must be positive")
+        native_client = client is None
+        if native_client:
+            credentials, _ = google.auth.default(
+                scopes=("https://www.googleapis.com/auth/cloud-platform",),
+                quota_project_id=project,
+            )
+            client = storage.Client(credentials=credentials, project=project)
+        assert client is not None
+        self._client = client
+        self._credentials = credentials
+        self._signing_service_account = signing_service_account
+        self._bucket = self._client.bucket(bucket)
+        self._operations = asyncio.Semaphore(max_concurrency)
+        self._credential_refresh = threading.Lock()
+        self._materialisations = asyncio.Semaphore(2)
+        self._uploads: dict[str, asyncio.Task[bool]] = {}
+        if native_client:
+            self._validate_bucket()
+
+    def _validate_bucket(self) -> None:
+        for attempt in range(_MAX_ATTEMPTS):
+            try:
+                blobs = self._client.list_blobs(
+                    self._bucket,
+                    max_results=1,
+                    page_size=1,
+                    timeout=_TIMEOUT,
+                    retry=None,
+                )
+                next(iter(blobs), None)
+                return
+            except NotFound as exc:
+                raise FileNotFoundError(f"no GCS bucket {self._bucket.name}") from exc
+            except _TRANSIENT:
+                if attempt + 1 == _MAX_ATTEMPTS:
+                    raise
+                time.sleep(0.05 * (2**attempt))
+
+    async def _call(
+        self, function: Callable[..., _T], /, *args: Any, **kwargs: Any
+    ) -> _T:
+        for attempt in range(_MAX_ATTEMPTS):
+            try:
+                async with self._operations:
+                    return await asyncio.to_thread(function, *args, **kwargs)
+            except _TRANSIENT:
+                if attempt + 1 == _MAX_ATTEMPTS:
+                    raise
+                await asyncio.sleep(0.05 * (2**attempt))
+        raise AssertionError("unreachable retry state")
+
+    async def _finish_on_cancel(self, operation: Coroutine[Any, Any, _T]) -> _T:
+        task = asyncio.create_task(operation)
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            with suppress(BaseException):
+                await task
+            raise
+
+    def _discard_upload(self, digest: str, task: asyncio.Task[bool]) -> None:
+        if self._uploads.get(digest) is task:
+            self._uploads.pop(digest, None)
+
+    async def _singleflight(
+        self, digest: str, operation: Callable[[], Coroutine[Any, Any, bool]]
+    ) -> tuple[bool, bool]:
+        task = self._uploads.get(digest)
+        leader = task is None
+        if task is None:
+            task = asyncio.create_task(operation())
+            self._uploads[digest] = task
+
+            def discard(completed: asyncio.Task[bool]) -> None:
+                self._discard_upload(digest, completed)
+                if not completed.cancelled():
+                    completed.exception()
+
+            task.add_done_callback(discard)
+        return await asyncio.shield(task), leader
+
+    async def _reload(self, blob: Any, digest: str) -> int:
+        try:
+            await self._call(blob.reload, timeout=_TIMEOUT, retry=None)
+        except (NotFound, FileNotFoundError) as exc:
+            raise FileNotFoundError(f"no object for {digest}") from exc
+        if blob.size is None:
+            raise ValueError(f"object size is unavailable for {digest}")
+        return int(blob.size)
+
+    async def _read_bytes(self, digest: str) -> bytes:
+        blob = self._bucket.blob(_key_for(digest))
+        provider_size = await self._reload(blob, digest)
+        try:
+            data = await self._call(
+                blob.download_as_bytes, timeout=_TIMEOUT, retry=None
+            )
+        except (NotFound, FileNotFoundError) as exc:
+            raise FileNotFoundError(f"no object for {digest}") from exc
+        if len(data) != provider_size:
+            raise ValueError(
+                f"object size does not match provider metadata for {digest}"
+            )
+        if digest_bytes(data) != digest:
+            raise ValueError(f"object content does not match digest {digest}")
+        return data
+
+    async def _download_file(
+        self, digest: str, target: Path, *, expected_size: int | None = None
+    ) -> int:
+        blob = self._bucket.blob(_key_for(digest))
+        provider_size = await self._reload(blob, digest)
+        if expected_size is not None and provider_size != expected_size:
+            raise ValueError(f"layer blob size does not match manifest for {digest}")
+        try:
+            await self._call(
+                blob.download_to_filename,
+                str(target),
+                timeout=_TIMEOUT,
+                retry=None,
+            )
+            actual_digest, actual_size = await asyncio.to_thread(_digest_file, target)
+            if actual_size != provider_size or actual_digest != digest:
+                raise ValueError(
+                    f"downloaded blob does not match content address {digest}"
+                )
+            return actual_size
+        except BaseException:
+            await asyncio.to_thread(target.unlink, missing_ok=True)
+            raise
+
+    async def _upload_bytes(
+        self, digest: str, data: bytes, content_type: str | None
+    ) -> bool:
+        blob = self._bucket.blob(_key_for(digest))
+        try:
+            await self._call(
+                blob.upload_from_string,
+                data,
+                content_type=content_type,
+                if_generation_match=0,
+                timeout=_TIMEOUT,
+                retry=None,
+            )
+        except PreconditionFailed as exc:
+            existing = await self._read_bytes(digest)
+            if existing != data:
+                raise ValueError(
+                    f"existing object conflicts with digest {digest}"
+                ) from exc
+            return False
+        if blob.size is None:
+            await self._reload(blob, digest)
+        if int(blob.size) != len(data):
+            raise ValueError(f"uploaded object size does not match for {digest}")
+        return True
+
+    async def _upload_file(
+        self, digest: str, source: Path, size: int, content_type: str | None
+    ) -> bool:
+        blob = self._bucket.blob(_key_for(digest))
+        try:
+            await self._call(
+                blob.upload_from_filename,
+                str(source),
+                content_type=content_type,
+                if_generation_match=0,
+                timeout=_TIMEOUT,
+                retry=None,
+            )
+        except PreconditionFailed:
+            fd, name = tempfile.mkstemp()
+            os.close(fd)
+            existing = Path(name)
+            try:
+                await self._download_file(digest, existing, expected_size=size)
+                if await asyncio.to_thread(_digest_file, source) != (digest, size):
+                    raise ValueError(f"staged source changed for {digest}")
+            finally:
+                existing.unlink(missing_ok=True)
+            return False
+        if blob.size is None:
+            await self._reload(blob, digest)
+        if int(blob.size) != size:
+            raise ValueError(f"uploaded object size does not match for {digest}")
+        return True
+
+    async def put_bytes(
+        self, data: bytes, *, content_type: str | None = None
+    ) -> StoredObject:
+        digest = digest_bytes(data)
+        await self._singleflight(
+            digest, lambda: self._upload_bytes(digest, data, content_type)
+        )
+        return StoredObject(
+            digest=digest, size_bytes=len(data), content_type=content_type
+        )
+
+    async def _put_staged_file(
+        self,
+        digest: str,
+        source: Path,
+        size: int,
+        content_type: str | None = None,
+    ) -> tuple[StoredObject, bool]:
+        created, leader = await self._singleflight(
+            digest, lambda: self._upload_file(digest, source, size, content_type)
+        )
+        return (
+            StoredObject(digest=digest, size_bytes=size, content_type=content_type),
+            created and leader,
+        )
+
+    async def put_dir(self, source: Path) -> StoredObject:
+        source = Path(source)
+        if not source.is_dir():
+            raise NotADirectoryError(source)
+        fd, name = tempfile.mkstemp(suffix=".tar.gz")
+        os.close(fd)
+        staged = Path(name)
+        try:
+            await asyncio.to_thread(self._pack_archive, source, staged)
+            digest, size = await asyncio.to_thread(_digest_file, staged)
+            stored, _created = await self._put_staged_file(
+                digest, staged, size, "application/gzip"
+            )
+            return stored
+        finally:
+            staged.unlink(missing_ok=True)
+
+    @staticmethod
+    def _pack_archive(source: Path, target: Path) -> None:
+        with target.open("wb") as handle:
+            writer = _HashingWriter(handle)
+            LocalFileStorage._pack_dir_into(source, cast("IO[bytes]", writer))
+
+    async def put_dir_layered(self, source: Path) -> StoredObject:
+        source = Path(source).resolve()
+        if not source.is_dir():
+            raise NotADirectoryError(source)
+        entries: list[LayerEntry] = []
+        stored_bytes = 0
+        uploaded: dict[str, StoredObject] = {}
+        for path in sorted(source.rglob("*"), key=lambda item: item.as_posix()):
+            if path.is_symlink() or not (path.is_file() or path.is_dir()):
+                raise ValueError(f"layered directories require regular paths: {path}")
+            relative = path.relative_to(source).as_posix()
+            if path.is_dir():
+                entries.append(LayerEntry(path=relative, directory=True))
+                continue
+            digest, size = await asyncio.to_thread(_digest_file, path)
+            stored = uploaded.get(digest)
+            if stored is None:
+                fd, name = tempfile.mkstemp()
+                os.close(fd)
+                staged = Path(name)
+                try:
+                    staged_digest, staged_size = await asyncio.to_thread(
+                        _copy_and_digest, path, staged
+                    )
+                    if (staged_digest, staged_size) != (digest, size):
+                        raise ValueError(f"source changed while layering: {path}")
+                    stored, created = await self._put_staged_file(digest, staged, size)
+                    if created:
+                        stored_bytes += size
+                    uploaded[digest] = stored
+                finally:
+                    staged.unlink(missing_ok=True)
+            mode = (
+                EXECUTABLE_MODE
+                if stat.S_IMODE(path.stat().st_mode) & 0o111
+                else REGULAR_MODE
+            )
+            entries.append(
+                LayerEntry(
+                    path=relative,
+                    digest=digest,
+                    size=size,
+                    mode=mode,
+                )
+            )
+        manifest = encode_layer_manifest(entries)
+        stored_manifest = await self.put_bytes(manifest, content_type=CONTENT_TYPE)
+        return StoredObject(
+            digest=stored_manifest.digest,
+            size_bytes=stored_bytes,
+            content_type=CONTENT_TYPE,
+        )
+
+    async def materialise_dir(self, digest: str, target: Path) -> None:
+        async with self._materialisations:
+            await self._materialise_dir(digest, target)
+
+    async def _materialise_dir(self, digest: str, target: Path) -> None:
+        raw = await self._read_bytes(digest)
+        entries = decode_layer_manifest(raw)
+        enforce_materialisation_logical_size(entry.size or 0 for entry in entries)
+        target = Path(target)
+        remove_root = await self._finish_on_cancel(
+            asyncio.to_thread(_validate_materialisation_target, target)
+        )
+        try:
+            await self._finish_on_cancel(
+                asyncio.to_thread(_create_materialisation_target, target)
+            )
+            for entry in entries:
+                prepared = await self._finish_on_cancel(
+                    asyncio.to_thread(_prepare_layer_entry, target, entry)
+                )
+                if prepared is None:
+                    continue
+                staged, output = prepared
+                assert entry.digest is not None and entry.size is not None
+                await self._finish_on_cancel(
+                    self._download_file(entry.digest, staged, expected_size=entry.size)
+                )
+                await self._finish_on_cancel(
+                    asyncio.to_thread(
+                        _publish_layer_entry,
+                        staged,
+                        output,
+                        entry.mode or REGULAR_MODE,
+                    )
+                )
+        except BaseException:
+            await asyncio.to_thread(_clear_target, target, remove_root)
+            raise
+
+    async def get_bytes(self, digest: str) -> bytes:
+        return await self._read_bytes(digest)
+
+    async def extract_dir(self, digest: str, target: Path) -> None:
+        async with self._materialisations:
+            await self._extract_dir(digest, Path(target))
+
+    async def _extract_dir(self, digest: str, target: Path) -> None:
+        if target.is_symlink() or (target.exists() and not target.is_dir()):
+            raise ValueError("materialisation target must be a non-symlink directory")
+        if target.exists() and any(target.iterdir()):
+            raise ValueError("materialisation target must be empty")
+        remove_root = not target.exists()
+        fd, name = tempfile.mkstemp(suffix=".tar.gz")
+        os.close(fd)
+        staged = Path(name)
+        try:
+            await self._finish_on_cancel(self._download_file(digest, staged))
+            target.mkdir(parents=True, exist_ok=True)
+            await self._finish_on_cancel(
+                asyncio.to_thread(self._extract_archive_file, staged, target)
+            )
+        except BaseException:
+            await asyncio.to_thread(_clear_target, target, remove_root)
+            raise
+        finally:
+            staged.unlink(missing_ok=True)
+
+    @staticmethod
+    def _extract_archive_file(source: Path, target: Path) -> None:
+        with (
+            source.open("rb") as raw,
+            gzip.GzipFile(fileobj=raw, mode="rb") as compressed,
+            tarfile.open(fileobj=compressed, mode="r|") as archive,
+        ):
+            archive.extractall(path=target, filter="data")
+
+    async def exists(self, digest: str) -> bool:
+        blob = self._bucket.blob(_key_for(digest))
+        try:
+            return bool(await self._call(blob.exists, timeout=_TIMEOUT, retry=None))
+        except NotFound:
+            return False
+
+    def _list_page(
+        self, provider_prefix: str, page_token: str | None
+    ) -> tuple[list[Any], str | None]:
+        iterator = self._client.list_blobs(
+            self._bucket,
+            prefix=provider_prefix,
+            page_size=100,
+            page_token=page_token,
+            timeout=_TIMEOUT,
+            retry=None,
+        )
+        page = next(iter(iterator.pages), None)
+        if page is None:
+            return [], None
+        return list(page), cast("str | None", iterator.next_page_token)
+
+    async def iter_digests(self, prefix: str = "") -> AsyncIterator[str]:
+        provider_prefix = _key_prefix_for(prefix)
+        page_token: str | None = None
+        while True:
+            page, next_page_token = await self._call(
+                self._list_page, provider_prefix, page_token
+            )
+            for blob in page:
+                hexdigest = blob.name.rsplit("/", 1)[-1]
+                digest = f"sha256:{hexdigest}"
+                _key_for(digest)
+                if digest.startswith(prefix) or hexdigest.startswith(prefix):
+                    yield digest
+            if next_page_token is None:
+                return
+            page_token = next_page_token
+
+    @staticmethod
+    def _generate_signed_url(
+        blob: Any,
+        credentials: Credentials,
+        refresh_lock: Any,
+        signing_service_account: str,
+        expires_seconds: int,
+    ) -> str:
+        with refresh_lock:
+            if not credentials.valid:
+                credentials.refresh(Request())
+            access_token = credentials.token
+        if not isinstance(access_token, str) or not access_token:
+            raise RefreshError("ADC credentials did not provide an access token")
+        return str(
+            blob.generate_signed_url(
+                version="v4",
+                expiration=timedelta(seconds=expires_seconds),
+                method="GET",
+                service_account_email=signing_service_account,
+                access_token=access_token,
+            )
+        )
+
+    async def url_for(self, digest: str, *, expires_seconds: int = 900) -> str:
+        blob = self._bucket.blob(_key_for(digest))
+        signing_service_account = self._signing_service_account
+        if not (signing_service_account or "").strip():
+            raise ValueError("GCS signed URLs require signing_service_account")
+        credentials = self._credentials
+        if credentials is None:
+            raise RefreshError("GCS signed URLs require ADC credentials")
+        ttl = max(1, min(900, expires_seconds))
+        return await self._call(
+            self._generate_signed_url,
+            blob,
+            credentials,
+            self._credential_refresh,
+            signing_service_account,
+            ttl,
+        )

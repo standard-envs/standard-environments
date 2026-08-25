@@ -8,11 +8,19 @@ digests are comparable across the two systems without translation.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterable
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
 from pydantic import BaseModel
+
+MAX_MATERIALISATION_LOGICAL_SIZE_BYTES = 256 * 1024**3
+
+
+def enforce_materialisation_logical_size(sizes: Iterable[int]) -> None:
+    """Apply the storage-port limit before any layer blob is materialised."""
+    if sum(sizes) > MAX_MATERIALISATION_LOGICAL_SIZE_BYTES:
+        raise ValueError("layered directory exceeds 256 GiB logical size")
 
 
 class StoredObject(BaseModel):
@@ -61,7 +69,9 @@ class ObjectStorage(Protocol):
 
         Must round-trip: `archive_dir(materialised)` equals the archive of the
         original, byte for byte. Without that, what a buyer receives depends on
-        how we happened to store it.
+        how we happened to store it. Implementations reject manifests whose
+        declared logical file size exceeds
+        `MAX_MATERIALISATION_LOGICAL_SIZE_BYTES` before materialising any layer.
         """
         ...
 
@@ -75,8 +85,9 @@ class ObjectStorage(Protocol):
 
     def iter_digests(self, prefix: str = "") -> AsyncIterator[str]: ...
 
-    def url_for(self, digest: str, *, expires_seconds: int = 3600) -> str:
+    async def url_for(self, digest: str, *, expires_seconds: int = 900) -> str:
         """A retrieval URL. Local impl returns a file:// path; GCS returns a
-        signed URL. Anything user-facing must go through this, never a raw path.
+        signed URL capped at 15 minutes. Anything user-facing must go through
+        this, never a raw path.
         """
         ...

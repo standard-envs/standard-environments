@@ -27,7 +27,7 @@ from functools import lru_cache
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -92,6 +92,20 @@ class StorageSettings(BaseModel):
     #: so moving `data_dir` moves everything with it.
     root: Path | None = None
     bucket: str | None = None  # GCS only
+    project: str | None = None
+    signing_service_account: str | None = None
+
+    @model_validator(mode="after")
+    def gcs_requires_bucket_project_and_signer(self) -> StorageSettings:
+        if self.backend is not StorageBackend.GCS:
+            return self
+        if not (self.bucket or "").strip():
+            raise ValueError("GCS storage requires a nonempty bucket")
+        if not (self.project or "").strip():
+            raise ValueError("GCS storage requires a nonempty project")
+        if not (self.signing_service_account or "").strip():
+            raise ValueError("GCS storage requires signing_service_account")
+        return self
 
 
 class IdentitySettings(BaseModel):

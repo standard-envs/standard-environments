@@ -26,6 +26,7 @@ from __future__ import annotations
 import os
 import shutil
 from collections.abc import AsyncIterator, Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -217,19 +218,17 @@ def api_app(session: AsyncSession, bundle_storage):
     dependency commits per request, which would end the test's outer
     transaction and leak rows into the next test.
     """
-    from ge_api.deps import get_object_storage, get_session
+    from ge_api.deps import get_session
     from ge_api.main import create_app
     from ge_core.adapters.factory import build_services
 
     app = create_app()
-    app.state.services = build_services()
-    app.state.bundle_storage = bundle_storage
+    app.state.services = replace(build_services(), storage=bundle_storage)
 
     async def _session_override() -> AsyncIterator[AsyncSession]:
         yield session
 
     app.dependency_overrides[get_session] = _session_override
-    app.dependency_overrides[get_object_storage] = lambda: bundle_storage
     return app
 
 

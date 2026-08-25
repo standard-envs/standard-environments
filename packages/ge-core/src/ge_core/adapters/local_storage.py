@@ -43,7 +43,7 @@ from ge_core.layer_manifest import (
     digest_bytes,
     encode_layer_manifest,
 )
-from ge_core.ports.storage import StoredObject
+from ge_core.ports.storage import StoredObject, enforce_materialisation_logical_size
 
 _ALGO = "sha256"
 _FANOUT = (2, 4)  # <hex[0:2]>/<hex[2:4]>/<hex>
@@ -379,27 +379,42 @@ class LocalFileStorage:
         if digest_bytes(raw) != digest:
             raise ValueError("layer manifest does not match its content address")
         entries = decode_layer_manifest(raw)
+        enforce_materialisation_logical_size(entry.size or 0 for entry in entries)
         target = Path(target)
         if target.is_symlink() or (target.exists() and not target.is_dir()):
             raise ValueError("materialisation target must be a directory")
         if target.exists() and any(target.iterdir()):
             raise ValueError("materialisation target must be empty")
+        remove_root = not target.exists()
         target.mkdir(parents=True, exist_ok=True)
-        for entry in entries:
-            out = target.joinpath(*entry.path.split("/"))
-            if entry.directory:
-                out.mkdir(parents=True, exist_ok=True)
-                continue
-            out.parent.mkdir(parents=True, exist_ok=True)
-            assert entry.digest is not None and entry.size is not None
-            blob = self._path_for(entry.digest)
-            if not blob.is_file():
-                raise FileNotFoundError(f"no object for {entry.digest}")
-            shutil.copyfile(blob, out)
-            if out.stat().st_size != entry.size or _sha256_file(out) != entry.digest:
-                out.unlink(missing_ok=True)
-                raise ValueError(f"layer blob does not match {entry.path!r}")
-            out.chmod(entry.mode or REGULAR_MODE)
+        try:
+            for entry in entries:
+                out = target.joinpath(*entry.path.split("/"))
+                if entry.directory:
+                    out.mkdir(parents=True, exist_ok=True)
+                    continue
+                out.parent.mkdir(parents=True, exist_ok=True)
+                assert entry.digest is not None and entry.size is not None
+                blob = self._path_for(entry.digest)
+                if not blob.is_file():
+                    raise FileNotFoundError(f"no object for {entry.digest}")
+                shutil.copyfile(blob, out)
+                if (
+                    out.stat().st_size != entry.size
+                    or _sha256_file(out) != entry.digest
+                ):
+                    out.unlink(missing_ok=True)
+                    raise ValueError(f"layer blob does not match {entry.path!r}")
+                out.chmod(entry.mode or REGULAR_MODE)
+        except BaseException:
+            for child in target.iterdir():
+                if child.is_dir() and not child.is_symlink():
+                    shutil.rmtree(child)
+                else:
+                    child.unlink(missing_ok=True)
+            if remove_root:
+                target.rmdir()
+            raise
 
     async def materialise_dir(self, digest: str, target: Path) -> None:
         await asyncio.to_thread(self._materialise_sync, digest, target)
@@ -444,7 +459,7 @@ class LocalFileStorage:
             if digest.startswith(prefix) or path.name.startswith(prefix):
                 yield digest
 
-    def url_for(self, digest: str, *, expires_seconds: int = 3600) -> str:
+    async def url_for(self, digest: str, *, expires_seconds: int = 900) -> str:
         """A `file://` URL. `expires_seconds` is ignored locally -- there is
         nothing to sign, and pretending otherwise would let a caller believe a
         local URL expires."""

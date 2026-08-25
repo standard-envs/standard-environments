@@ -31,7 +31,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.session import get_sessionmaker
 from ge_api.settings import ApiSettings, get_api_settings
-from ge_api.storage import S3ObjectStorage
 from ge_core.adapters.factory import Services, build_services
 from ge_core.config import Settings, get_settings
 from ge_core.ports.identity import Capability, Principal, Role
@@ -72,38 +71,7 @@ def get_services(request: Request) -> Services:
 
 
 def get_object_storage(request: Request) -> ObjectStorage:
-    """Bundle storage: MinIO/GCS when configured, `ge_core`'s local store
-    otherwise.
-
-    The switch is one level up from `GE_STORAGE__BACKEND` because `ge_core`
-    ships no S3 adapter to select. When one lands, this collapses into
-    `get_services().storage` and the setting moves back down where it belongs.
-    """
-    storage = getattr(request.app.state, "bundle_storage", None)
-    if storage is not None:
-        return storage
     return get_services(request).storage
-
-
-def build_bundle_storage(
-    api_settings: ApiSettings, services: Services
-) -> ObjectStorage:
-    """Choose the bundle store at startup. Called once, from the lifespan."""
-    if not api_settings.s3_endpoint_url:
-        return services.storage
-    storage = S3ObjectStorage(
-        api_settings.bundle_bucket,
-        endpoint_url=api_settings.s3_endpoint_url,
-        access_key=api_settings.s3_access_key,
-        secret_key=api_settings.s3_secret_key,
-        region=api_settings.s3_region,
-    )
-    storage.ensure_bucket()
-    # The legacy S3 adapter predates layered bundle storage and therefore does
-    # not yet implement the two layer-only methods on ObjectStorage. Its
-    # configured call sites still use tar archives; P4 owns closing that cloud
-    # adapter gap before S3 can become the default bundle backend.
-    return storage  # type: ignore[return-value]
 
 
 async def get_current_user(

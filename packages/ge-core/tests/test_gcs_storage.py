@@ -1,0 +1,845 @@
+from __future__ import annotations
+
+import asyncio
+import datetime as dt
+import math
+import sys
+import tarfile
+import threading
+from pathlib import Path
+
+import pytest
+from gcs_test_support import (
+    FakeStorageClient,
+    digest_of,
+    finite_timeouts,
+    gcs_storage,
+    google_exception,
+    key_for,
+    native_gcs_module,
+)
+from google.auth.exceptions import RefreshError
+from pydantic import ValidationError
+
+import ge_core.adapters.factory as storage_factory
+from ge_core.adapters.factory import build_object_storage
+from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.config import Settings, StorageBackend
+from ge_core.layer_manifest import LayerEntry
+
+BUCKET = "ticket-119-cas"
+PROJECT = "ticket-119-project"
+SIGNING_ACCOUNT = "storage-signer@example.iam.gserviceaccount.com"
+
+
+class AdcLikeCredentials:
+    def __init__(
+        self, *, valid: bool, refreshed_token: str | None = "refreshed-access-token"
+    ) -> None:
+        self.valid = valid
+        self.token = "existing-token" if valid else None
+        self.refreshed_token = refreshed_token
+        self.refresh_requests: list[object] = []
+        self.refresh_thread_ids: list[int] = []
+
+    def refresh(self, request: object) -> None:
+        self.refresh_requests.append(request)
+        self.refresh_thread_ids.append(threading.get_ident())
+        self.token = self.refreshed_token
+        self.valid = True
+
+
+class BlockingRefreshCredentials(AdcLikeCredentials):
+    def __init__(self) -> None:
+        super().__init__(valid=False)
+        self.refresh_started = threading.Event()
+        self.refresh_release = threading.Event()
+
+    def refresh(self, request: object) -> None:
+        self.refresh_requests.append(request)
+        self.refresh_thread_ids.append(threading.get_ident())
+        self.refresh_started.set()
+        if not self.refresh_release.wait(timeout=2):
+            raise TimeoutError("credential refresh was never released")
+        self.token = self.refreshed_token
+        self.valid = True
+
+
+def test_dynamic_import_helper_converts_only_the_expected_missing_module(
+    monkeypatch,
+) -> None:
+    def missing_adapter(_name: str):
+        raise ModuleNotFoundError(
+            "missing wished-for adapter", name="ge_core.adapters.gcs_storage"
+        )
+
+    support = sys.modules["gcs_test_support"]
+    monkeypatch.setattr(support.importlib, "import_module", missing_adapter)
+    with pytest.raises(pytest.fail.Exception, match="native GCS adapter is missing"):
+        native_gcs_module()
+
+    def missing_dependency(_name: str):
+        raise ModuleNotFoundError("missing dependency", name="google.cloud")
+
+    monkeypatch.setattr(support.importlib, "import_module", missing_dependency)
+    with pytest.raises(ModuleNotFoundError) as caught:
+        native_gcs_module()
+    assert caught.value.name == "google.cloud"
+
+
+def _precondition() -> Exception:
+    native_gcs_module()
+    return google_exception("PreconditionFailed", "generation zero lost")
+
+
+def test_factory_selects_native_gcs_with_the_configured_bucket(monkeypatch) -> None:
+    constructed: list[tuple[str, dict[str, object]]] = []
+
+    class RecordingGcsStorage:
+        def __init__(self, bucket: str, **kwargs: object) -> None:
+            constructed.append((bucket, kwargs))
+
+    monkeypatch.setattr(
+        storage_factory, "GcsStorage", RecordingGcsStorage, raising=False
+    )
+    settings = Settings(
+        storage={
+            "backend": "gcs",
+            "bucket": BUCKET,
+            "project": PROJECT,
+            "signing_service_account": SIGNING_ACCOUNT,
+        }
+    )
+
+    selected = build_object_storage(settings)
+
+    assert isinstance(selected, RecordingGcsStorage)
+    assert constructed == [
+        (
+            BUCKET,
+            {"project": PROJECT, "signing_service_account": SIGNING_ACCOUNT},
+        )
+    ]
+    assert set(StorageBackend) == {StorageBackend.LOCAL, StorageBackend.GCS}
+
+
+@pytest.mark.parametrize("bucket", [None, ""])
+def test_factory_rejects_gcs_without_a_bucket(bucket: str | None) -> None:
+    with pytest.raises((ValidationError, ValueError), match="bucket"):
+        settings = Settings(
+            storage={
+                "backend": "gcs",
+                "bucket": bucket,
+                "project": PROJECT,
+                "signing_service_account": SIGNING_ACCOUNT,
+            }
+        )
+        build_object_storage(settings)
+
+
+@pytest.mark.parametrize("project", [None, "", "   "])
+def test_factory_rejects_gcs_without_a_nonempty_project(
+    project: str | None,
+) -> None:
+    with pytest.raises(ValidationError, match="project"):
+        Settings(
+            storage={
+                "backend": "gcs",
+                "bucket": BUCKET,
+                "project": project,
+                "signing_service_account": SIGNING_ACCOUNT,
+            }
+        )
+
+
+@pytest.mark.parametrize("signer", [None, ""])
+def test_factory_rejects_gcs_without_a_signing_service_account(
+    signer: str | None,
+) -> None:
+    with pytest.raises(ValidationError, match="signing_service_account"):
+        Settings(
+            storage={
+                "backend": "gcs",
+                "bucket": BUCKET,
+                "project": PROJECT,
+                "signing_service_account": signer,
+            }
+        )
+
+
+async def test_bytes_use_digest_key_generation_zero_and_verify_reads() -> None:
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    bucket.precondition_error = _precondition()
+    storage = gcs_storage(client, BUCKET)
+    payload = b"native google storage bytes"
+
+    stored = await storage.put_bytes(payload, content_type="application/octet-stream")
+
+    assert stored.digest == digest_of(payload)
+    assert stored.size_bytes == len(payload)
+    assert bucket.upload_calls[0]["key"] == key_for(stored.digest)
+    assert bucket.upload_calls[0]["if_generation_match"] == 0
+    assert await storage.get_bytes(stored.digest) == payload
+
+    bucket.objects[key_for(stored.digest)].data = b"corrupt"
+    with pytest.raises(ValueError, match="digest|sha256|integrity|content"):
+        await storage.get_bytes(stored.digest)
+
+
+async def test_bytes_reject_declared_size_mismatch() -> None:
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    storage = gcs_storage(client, BUCKET)
+    payload = b"size checked"
+    digest = digest_of(payload)
+    bucket.put_digest(digest, payload, size_override=len(payload) + 1)
+
+    with pytest.raises(ValueError, match="size|integrity|content"):
+        await storage.get_bytes(digest)
+
+
+async def test_replay_is_conditional_and_verifies_the_winner() -> None:
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    bucket.precondition_error = _precondition()
+    storage = gcs_storage(client, BUCKET)
+    payload = b"idempotent replay"
+
+    first = await storage.put_bytes(payload)
+    second = await storage.put_bytes(payload)
+
+    assert second == first
+    assert len(bucket.upload_calls) == 2
+    assert all(call["if_generation_match"] == 0 for call in bucket.upload_calls)
+    assert bucket.bytes_for(first.digest) == payload
+
+
+async def test_replay_converges_after_a_generation_zero_race() -> None:
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    bucket.precondition_error = _precondition()
+    storage = gcs_storage(client, BUCKET)
+    payload = b"same bytes from another process"
+    digest = digest_of(payload)
+    bucket.race_before_create[key_for(digest)] = payload
+
+    stored = await storage.put_bytes(payload)
+
+    assert stored.digest == digest
+    assert bucket.bytes_for(digest) == payload
+    assert len(bucket.upload_calls) == 1
+
+
+async def test_replay_refuses_corrupt_existing_bytes_without_overwrite() -> None:
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    bucket.precondition_error = _precondition()
+    storage = gcs_storage(client, BUCKET)
+    payload = b"addressed bytes"
+    digest = digest_of(payload)
+    corrupt = b"different bytes under the requested digest"
+    bucket.race_before_create[key_for(digest)] = corrupt
+
+    with pytest.raises(ValueError, match="digest|sha256|integrity|conflict|content"):
+        await storage.put_bytes(payload)
+
+    assert bucket.bytes_for(digest) == corrupt
+    assert len(bucket.upload_calls) == 1
+
+
+async def test_replay_is_singleflight_per_digest() -> None:
+    client = FakeStorageClient(delay_seconds=0.02)
+    bucket = client.bucket(BUCKET)
+    bucket.precondition_error = _precondition()
+    storage = gcs_storage(client, BUCKET)
+    payload = b"one process one upload"
+
+    results = await asyncio.gather(*(storage.put_bytes(payload) for _ in range(20)))
+
+    assert {item.digest for item in results} == {digest_of(payload)}
+    assert len(bucket.upload_calls) == 1
+
+
+async def test_remote_operations_are_bounded_to_sixteen() -> None:
+    client = FakeStorageClient(delay_seconds=0.02)
+    bucket = client.bucket(BUCKET)
+    storage = gcs_storage(client, BUCKET)
+
+    await asyncio.gather(
+        *(storage.put_bytes(f"blob-{index}".encode()) for index in range(48))
+    )
+
+    assert 1 < bucket.max_active_operations <= 16
+
+
+async def test_retries_are_bounded_and_every_call_has_a_finite_timeout() -> None:
+    native_gcs_module()
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    bucket.failures["upload"] = [
+        google_exception("ServiceUnavailable", "transient one"),
+        google_exception("ServiceUnavailable", "transient two"),
+    ]
+    storage = gcs_storage(client, BUCKET)
+
+    stored = await storage.put_bytes(b"eventually stored")
+
+    assert stored.digest == digest_of(b"eventually stored")
+    assert len(bucket.upload_calls) == 3
+    assert len(finite_timeouts(bucket)) >= len(bucket.remote_calls)
+    for _operation, kwargs in bucket.remote_calls:
+        timeout = kwargs.get("timeout")
+        assert timeout is not None
+        values = timeout if isinstance(timeout, tuple) else (timeout,)
+        assert all(math.isfinite(float(value)) and float(value) > 0 for value in values)
+
+    failing_client = FakeStorageClient()
+    failing_bucket = failing_client.bucket(BUCKET)
+    failing_bucket.failures["upload"] = [
+        google_exception("ServiceUnavailable", f"persistent {index}")
+        for index in range(10)
+    ]
+    failing_storage = gcs_storage(failing_client, BUCKET)
+    with pytest.raises(Exception, match="persistent"):
+        await failing_storage.put_bytes(b"never acknowledged")
+    assert 1 < len(failing_bucket.upload_calls) <= 4
+
+
+async def test_cancellation_withholds_ack_and_exact_retry_verifies_completion() -> None:
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    bucket.precondition_error = _precondition()
+    bucket.block_uploads = True
+    storage = gcs_storage(client, BUCKET)
+    payload = b"safe after caller cancellation"
+    digest = digest_of(payload)
+
+    pending = asyncio.create_task(storage.put_bytes(payload))
+    assert await asyncio.to_thread(bucket.block_started.wait, 1)
+    pending.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await pending
+
+    bucket.block_release.set()
+    assert await asyncio.to_thread(bucket.upload_complete.wait, 5)
+    assert bucket.bytes_for(digest) == payload
+
+    bucket.block_uploads = False
+    replay = await storage.put_bytes(payload)
+    assert replay.digest == digest
+    assert bucket.bytes_for(digest) == payload
+
+
+async def test_pagination_fetches_one_provider_page_at_a_time() -> None:
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    storage = gcs_storage(client, BUCKET)
+    expected: list[str] = []
+    for index in range(1001):
+        payload = f"listed-{index:04d}".encode()
+        digest = digest_of(payload)
+        expected.append(digest)
+        bucket.put_digest(digest, payload)
+
+    iterator = storage.iter_digests()
+    first = await anext(iterator)
+
+    assert first in expected
+    assert bucket.pages_requested == 1
+
+    listed = [first]
+    listed.extend([digest async for digest in iterator])
+    assert set(listed) == set(expected)
+    assert bucket.pages_requested == 11
+
+
+async def test_pagination_retries_a_transient_page_fetch_without_truncation() -> None:
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    expected: list[str] = []
+    for index in range(201):
+        payload = f"retry-listed-{index:04d}".encode()
+        digest = digest_of(payload)
+        expected.append(digest)
+        bucket.put_digest(digest, payload)
+    bucket.list_page_failures["opaque-page:100"] = [
+        google_exception("ServiceUnavailable", "transient page fetch")
+    ]
+    storage = gcs_storage(client, BUCKET)
+
+    listed = [digest async for digest in storage.iter_digests()]
+
+    assert listed == sorted(expected, key=key_for)
+    assert bucket.pages_requested == 4
+
+
+async def test_pagination_raises_when_transient_page_retries_are_exhausted() -> None:
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    for index in range(201):
+        payload = f"persistently-failing-list-{index:04d}".encode()
+        bucket.put_digest(digest_of(payload), payload)
+    failures = [
+        google_exception("ServiceUnavailable", f"persistent page fetch {attempt}")
+        for attempt in range(4)
+    ]
+    bucket.list_page_failures["opaque-page:100"] = failures.copy()
+    storage = gcs_storage(client, BUCKET)
+
+    with pytest.raises(type(failures[0]), match="persistent page fetch 3"):
+        _ = [digest async for digest in storage.iter_digests()]
+
+    assert bucket.pages_requested == 5
+
+
+@pytest.mark.parametrize("caller_prefix", ["abc", "sha256:abc"])
+async def test_digest_prefix_is_pushed_to_lazy_retried_pages_with_opaque_tokens(
+    caller_prefix: str,
+) -> None:
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    matching = [f"sha256:abc{index:061x}" for index in range(101)]
+    outside_prefix = "sha256:" + "abd" + "2" * 61
+    for digest in [*matching, outside_prefix]:
+        bucket.put_digest(digest, digest.encode())
+    bucket.list_page_failures["opaque-page:100"] = [
+        google_exception("ServiceUnavailable", "retry narrowed page")
+    ]
+    storage = gcs_storage(client, BUCKET)
+
+    iterator = storage.iter_digests(caller_prefix)
+    assert await anext(iterator) == matching[0]
+    assert bucket.pages_requested == 1
+
+    assert [digest async for digest in iterator] == matching[1:]
+    assert bucket.pages_requested == 3
+    assert [call["prefix"] for call in bucket.list_calls] == [
+        "sha256/ab/c",
+        "sha256/ab/c",
+        "sha256/ab/c",
+    ]
+    assert [call["page_token"] for call in bucket.list_calls] == [
+        None,
+        "opaque-page:100",
+        "opaque-page:100",
+    ]
+
+
+def _ttl_seconds(expiration: dt.timedelta | dt.datetime | int | float) -> int:
+    if isinstance(expiration, dt.timedelta):
+        return int(expiration.total_seconds())
+    if isinstance(expiration, dt.datetime):
+        return int((expiration - dt.datetime.now(expiration.tzinfo)).total_seconds())
+    return int(expiration)
+
+
+@pytest.mark.parametrize(
+    ("requested", "expected"),
+    [(None, 900), (-10, 1), (0, 1), (1, 1), (900, 900), (901, 900)],
+)
+async def test_signed_urls_clamp_ttl_and_target_only_the_digest(
+    requested: int | None, expected: int
+) -> None:
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    credentials = AdcLikeCredentials(valid=True)
+    storage = native_gcs_module().GcsStorage(
+        BUCKET,
+        project=PROJECT,
+        client=client,
+        credentials=credentials,
+        signing_service_account=SIGNING_ACCOUNT,
+    )
+    digest = digest_of(b"private object")
+    bucket.put_digest(digest, b"private object")
+    caller_thread = threading.get_ident()
+
+    url = (
+        await storage.url_for(digest)
+        if requested is None
+        else await storage.url_for(digest, expires_seconds=requested)
+    )
+
+    call = bucket.signed_calls[-1]
+    assert call["key"] == key_for(digest)
+    assert call["method"] == "GET"
+    assert call["version"] == "v4"
+    assert call["service_account_email"] == SIGNING_ACCOUNT
+    assert call["access_token"] == "existing-token"
+    assert _ttl_seconds(call["expiration"]) == expected
+    assert bucket.signed_thread_ids[-1] != caller_thread
+    assert key_for(digest) in url
+
+
+async def test_signed_urls_refresh_keyless_adc_credentials() -> None:
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    credentials = AdcLikeCredentials(valid=False)
+    storage = native_gcs_module().GcsStorage(
+        BUCKET,
+        project=PROJECT,
+        client=client,
+        credentials=credentials,
+        signing_service_account=SIGNING_ACCOUNT,
+    )
+    digest = digest_of(b"refresh before signing")
+    bucket.put_digest(digest, b"refresh before signing")
+    caller_thread = threading.get_ident()
+
+    await storage.url_for(digest, expires_seconds=901)
+
+    assert len(credentials.refresh_requests) == 1
+    assert credentials.refresh_requests[0].__class__.__name__ == "Request"
+    assert credentials.refresh_thread_ids[0] != caller_thread
+    assert bucket.signed_thread_ids[-1] != caller_thread
+    call = bucket.signed_calls[-1]
+    assert call["service_account_email"] == SIGNING_ACCOUNT
+    assert call["access_token"] == "refreshed-access-token"
+    assert call["key"] == key_for(digest)
+    assert call["version"] == "v4"
+    assert call["method"] == "GET"
+    assert _ttl_seconds(call["expiration"]) == 900
+    assert "private_key" not in call
+    assert "credentials" not in call
+    assert not hasattr(credentials, "signer")
+
+
+async def test_simultaneous_signed_urls_share_one_credential_refresh() -> None:
+    client = FakeStorageClient()
+    credentials = BlockingRefreshCredentials()
+    storage = native_gcs_module().GcsStorage(
+        BUCKET,
+        project=PROJECT,
+        client=client,
+        credentials=credentials,
+        signing_service_account=SIGNING_ACCOUNT,
+    )
+    digest = digest_of(b"simultaneous signing")
+    pending = [asyncio.create_task(storage.url_for(digest)) for _ in range(8)]
+
+    assert await asyncio.to_thread(credentials.refresh_started.wait, 1)
+    await asyncio.sleep(0.1)
+    refreshes_while_blocked = len(credentials.refresh_requests)
+    credentials.refresh_release.set()
+    urls = await asyncio.gather(*pending)
+
+    assert refreshes_while_blocked == 1
+    assert len(credentials.refresh_requests) == 1
+    assert len(urls) == 8
+    assert len(client.bucket(BUCKET).signed_calls) == 8
+
+
+async def test_signed_url_refresh_and_iam_signing_do_not_block_the_event_loop() -> None:
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    bucket.block_signing = True
+    credentials = AdcLikeCredentials(valid=False)
+    storage = native_gcs_module().GcsStorage(
+        BUCKET,
+        project=PROJECT,
+        client=client,
+        credentials=credentials,
+        signing_service_account=SIGNING_ACCOUNT,
+    )
+    digest = digest_of(b"nonblocking signing")
+
+    pending = asyncio.create_task(storage.url_for(digest))
+    try:
+        assert await asyncio.to_thread(bucket.signing_started.wait, 1)
+        assert not pending.done()
+    finally:
+        bucket.signing_release.set()
+
+    assert key_for(digest) in await pending
+
+
+async def test_signed_url_fails_typed_when_signing_configuration_is_missing() -> None:
+    storage = native_gcs_module().GcsStorage(
+        BUCKET, project=PROJECT, client=FakeStorageClient()
+    )
+
+    with pytest.raises(ValueError, match="signing_service_account"):
+        await storage.url_for(digest_of(b"missing signing configuration"))
+
+
+async def test_signed_url_fails_typed_when_adc_refresh_produces_no_token() -> None:
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    credentials = AdcLikeCredentials(valid=False, refreshed_token=None)
+    storage = native_gcs_module().GcsStorage(
+        BUCKET,
+        project=PROJECT,
+        client=client,
+        credentials=credentials,
+        signing_service_account=SIGNING_ACCOUNT,
+    )
+
+    with pytest.raises(RefreshError, match="access token"):
+        await storage.url_for(digest_of(b"tokenless ADC"))
+
+    assert bucket.signed_calls == []
+
+
+def test_native_client_uses_configured_project_for_adc_quota_and_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = native_gcs_module()
+    credentials = AdcLikeCredentials(valid=True)
+    client = FakeStorageClient()
+    default_calls: list[dict[str, object]] = []
+    client_calls: list[dict[str, object]] = []
+
+    def auth_default(**kwargs):
+        default_calls.append(kwargs)
+        return credentials, "ambient-project-must-not-be-used"
+
+    monkeypatch.setattr(module.google.auth, "default", auth_default)
+
+    def client_factory(**kwargs):
+        client_calls.append(kwargs)
+        return client
+
+    monkeypatch.setattr(module.storage, "Client", client_factory)
+
+    module.GcsStorage(
+        BUCKET,
+        project=PROJECT,
+        signing_service_account=SIGNING_ACCOUNT,
+    )
+
+    assert default_calls == [
+        {
+            "scopes": ("https://www.googleapis.com/auth/cloud-platform",),
+            "quota_project_id": PROJECT,
+        }
+    ]
+    assert client_calls == [{"credentials": credentials, "project": PROJECT}]
+
+
+async def test_spec_review_extract_streams_verified_archive_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    storage = gcs_storage(client, BUCKET)
+    source = tmp_path / "archive-source"
+    source.mkdir()
+    (source / "payload.txt").write_bytes(b"streamed archive\n")
+    archive = LocalFileStorage.archive_dir(source)
+    stored = await storage.put_bytes(archive)
+
+    async def whole_archive_read(_digest: str) -> bytes:
+        pytest.fail("extract_dir called _read_bytes")
+
+    monkeypatch.setattr(storage, "_read_bytes", whole_archive_read)
+    target = tmp_path / "archive-target"
+    await storage.extract_dir(stored.digest, target)
+
+    assert (target / "payload.txt").read_bytes() == b"streamed archive\n"
+    assert bucket.download_as_bytes_calls == 0
+    assert bucket.download_to_filename_calls == 1
+
+
+async def test_spec_review_extract_cleans_corrupt_archive(tmp_path: Path) -> None:
+    client = FakeStorageClient()
+    storage = gcs_storage(client, BUCKET)
+    stored = await storage.put_bytes(b"not a gzip tar archive")
+    target = tmp_path / "corrupt-archive-target"
+
+    with pytest.raises((OSError, tarfile.TarError)):
+        await storage.extract_dir(stored.digest, target)
+
+    assert not target.exists()
+
+
+async def test_spec_review_extract_cleans_partial_target_on_cancellation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = FakeStorageClient()
+    storage = gcs_storage(client, BUCKET)
+    source = tmp_path / "cancel-source"
+    source.mkdir()
+    (source / "payload.txt").write_bytes(b"payload\n")
+    stored = await storage.put_bytes(LocalFileStorage.archive_dir(source))
+    started = threading.Event()
+    release = threading.Event()
+    complete = threading.Event()
+
+    def blocking_extractall(
+        _archive,
+        path: str | Path = ".",
+        members=None,
+        *,
+        numeric_owner: bool = False,
+        filter=None,
+    ) -> None:
+        del members, numeric_owner, filter
+        target = Path(path)
+        target.mkdir(parents=True, exist_ok=True)
+        (target / "partial.txt").write_bytes(b"partial")
+        started.set()
+        try:
+            if not release.wait(timeout=5):
+                raise TimeoutError("test extraction was never released")
+        finally:
+            complete.set()
+
+    monkeypatch.setattr(tarfile.TarFile, "extractall", blocking_extractall)
+    target = tmp_path / "cancel-target"
+    pending = asyncio.create_task(storage.extract_dir(stored.digest, target))
+    assert await asyncio.to_thread(started.wait, 5)
+    pending.cancel()
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await pending
+    assert await asyncio.to_thread(complete.wait, 5)
+    await asyncio.sleep(0)
+
+    assert not target.exists()
+
+
+async def test_materialisation_filesystem_work_does_not_block_event_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = native_gcs_module()
+    storage = gcs_storage(FakeStorageClient(), BUCKET)
+    source = tmp_path / "layer-source"
+    source.mkdir()
+    (source / "empty").mkdir()
+    (source / "payload.txt").write_bytes(b"layered\n")
+    layered = await storage.put_dir_layered(source)
+    caller_thread = threading.get_ident()
+    thread_ids: dict[str, list[int]] = {
+        "validate_target": [],
+        "create_target": [],
+        "prepare_entry": [],
+        "publish_entry": [],
+    }
+
+    validate_target = module._validate_materialisation_target
+    create_target = module._create_materialisation_target
+    prepare_entry = module._prepare_layer_entry
+    publish_entry = module._publish_layer_entry
+
+    def tracked_validate_target(target: Path) -> bool:
+        thread_ids["validate_target"].append(threading.get_ident())
+        return validate_target(target)
+
+    def tracked_create_target(target: Path) -> None:
+        thread_ids["create_target"].append(threading.get_ident())
+        create_target(target)
+
+    def tracked_prepare_entry(
+        target: Path, entry: LayerEntry
+    ) -> tuple[Path, Path] | None:
+        thread_ids["prepare_entry"].append(threading.get_ident())
+        return prepare_entry(target, entry)
+
+    def tracked_publish_entry(staged: Path, output: Path, mode: int) -> None:
+        thread_ids["publish_entry"].append(threading.get_ident())
+        publish_entry(staged, output, mode)
+
+    monkeypatch.setattr(
+        module, "_validate_materialisation_target", tracked_validate_target
+    )
+    monkeypatch.setattr(module, "_create_materialisation_target", tracked_create_target)
+    monkeypatch.setattr(module, "_prepare_layer_entry", tracked_prepare_entry)
+    monkeypatch.setattr(module, "_publish_layer_entry", tracked_publish_entry)
+
+    target = tmp_path / "layer-target"
+    await storage.materialise_dir(layered.digest, target)
+
+    assert (target / "payload.txt").read_bytes() == b"layered\n"
+    assert (target / "empty").is_dir()
+    assert all(thread_ids.values())
+    assert all(
+        thread_id != caller_thread
+        for operation_threads in thread_ids.values()
+        for thread_id in operation_threads
+    )
+
+
+@pytest.mark.parametrize(
+    "operation_name",
+    [
+        "_validate_materialisation_target",
+        "_create_materialisation_target",
+        "_prepare_layer_entry",
+        "_publish_layer_entry",
+    ],
+)
+async def test_materialisation_cancellation_waits_for_filesystem_work_before_cleanup(
+    operation_name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = native_gcs_module()
+    storage = gcs_storage(FakeStorageClient(), BUCKET)
+    source = tmp_path / f"cancel-source-{operation_name}"
+    source.mkdir()
+    (source / "payload.txt").write_bytes(b"layered\n")
+    layered = await storage.put_dir_layered(source)
+    operation = getattr(module, operation_name)
+    started = threading.Event()
+    release = threading.Event()
+
+    def blocking_operation(*args, **kwargs):
+        result = operation(*args, **kwargs)
+        started.set()
+        if not release.wait(timeout=5):
+            raise TimeoutError("test filesystem operation was never released")
+        return result
+
+    monkeypatch.setattr(module, operation_name, blocking_operation)
+    target = tmp_path / f"cancel-target-{operation_name}"
+    pending = asyncio.create_task(storage.materialise_dir(layered.digest, target))
+    assert await asyncio.to_thread(started.wait, 5)
+
+    pending.cancel()
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await pending
+
+    assert not target.exists()
+
+
+async def test_spec_review_materialisations_are_bounded_to_two(
+    tmp_path: Path,
+) -> None:
+    client = FakeStorageClient(delay_seconds=0.02)
+    bucket = client.bucket(BUCKET)
+    bucket.precondition_error = _precondition()
+    storage = gcs_storage(client, BUCKET)
+    layered_source = tmp_path / "layered-source"
+    layered_source.mkdir()
+    (layered_source / "payload.txt").write_bytes(b"layered\n")
+    layered = await storage.put_dir_layered(layered_source)
+    archive_source = tmp_path / "archive-concurrency-source"
+    archive_source.mkdir()
+    (archive_source / "payload.txt").write_bytes(b"archive\n")
+    archive = await storage.put_dir(archive_source)
+    bucket.max_active_operations = 0
+
+    await asyncio.gather(
+        *(
+            storage.materialise_dir(layered.digest, tmp_path / f"layered-{index}")
+            for index in range(3)
+        ),
+        *(
+            storage.extract_dir(archive.digest, tmp_path / f"archive-{index}")
+            for index in range(3)
+        ),
+    )
+
+    assert bucket.max_active_operations == 2
+
+
+async def test_invalid_digest_fails_before_any_google_operation() -> None:
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    storage = gcs_storage(client, BUCKET)
+
+    with pytest.raises(ValueError, match="sha256|digest"):
+        await storage.url_for("md5:deadbeef")
+
+    assert bucket.remote_calls == []
+    assert bucket.signed_calls == []
