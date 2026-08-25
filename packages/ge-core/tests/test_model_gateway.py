@@ -466,3 +466,149 @@ def test_provider_response_item_cap_is_retained() -> None:
     schema = _ProviderResponse.model_json_schema()
 
     assert schema["properties"]["data"]["maxItems"] == 2048
+
+
+_PRECISION_FIXTURE = Path(__file__).with_name("openrouter_catalog_precision.json")
+
+
+def _precision_payload() -> dict:
+    """Provider prices carrying more fractional digits than the port allows."""
+    return json.loads(_PRECISION_FIXTURE.read_text())
+
+
+def _fractional_digits(value: Decimal) -> int:
+    return max(0, -value.as_tuple().exponent)
+
+
+def _by_id(catalog) -> dict:
+    return {model.provider_model_id: model for model in catalog.models}
+
+
+async def test_over_precise_provider_prices_are_quantized_to_the_bound() -> None:
+    module = _gateway_module()
+
+    catalog = await _list_models(json.dumps(_precision_payload()).encode())
+
+    assert catalog.freshness is module.CatalogFreshness.FRESH
+    assert [model.provider_model_id for model in catalog.models] == [
+        "example/billing-max-precision",
+        "example/gemini-precision",
+        "example/over-precise-prompt",
+    ]
+    models = _by_id(catalog)
+    gemini = models["example/gemini-precision"]
+    over_precise = models["example/over-precise-prompt"]
+    # 0.0000000833333333333333 (22 digits) rounded up at the 18th.
+    assert gemini.price.input_cache_write_usd_per_token == Decimal(
+        "0.000000083333333334"
+    )
+    # 0.00000012345678901234 (20 digits) rounded up at the 18th.
+    assert over_precise.price.input_usd_per_token == Decimal("0.000000123456789013")
+    assert all(
+        _fractional_digits(charge) <= 18
+        for model in catalog.models
+        for charge in model.price.applicable_charges
+    )
+
+
+async def test_quantization_rounds_up_so_estimates_never_undercount() -> None:
+    payload = _precision_payload()
+    raw_cache_write = Decimal(payload["data"][0]["pricing"]["input_cache_write"])
+    raw_prompt = Decimal(payload["data"][1]["pricing"]["prompt"])
+
+    catalog = await _list_models(json.dumps(payload).encode())
+
+    models = _by_id(catalog)
+    gemini = models["example/gemini-precision"]
+    over_precise = models["example/over-precise-prompt"]
+    stored_cache_write = gemini.price.input_cache_write_usd_per_token
+    assert stored_cache_write is not None
+    assert stored_cache_write > raw_cache_write
+    assert stored_cache_write - raw_cache_write < Decimal("1e-18")
+    assert over_precise.price.input_usd_per_token > raw_prompt
+    assert over_precise.price.input_usd_per_token - raw_prompt < Decimal("1e-18")
+
+
+async def test_prices_already_within_the_bound_keep_their_exact_scale() -> None:
+    catalog = await _list_models(json.dumps(_precision_payload()).encode())
+
+    gemini = _by_id(catalog)["example/gemini-precision"]
+    assert gemini.price.input_usd_per_token == Decimal("0.0000003")
+    assert gemini.price.output_usd_per_token == Decimal("0.0000025")
+    assert _fractional_digits(gemini.price.input_usd_per_token) == 7
+    assert _fractional_digits(gemini.price.output_usd_per_token) == 7
+    assert gemini.price.input_cache_read_usd_per_token == Decimal("0.000000075")
+
+
+async def test_in_bound_billing_prices_pass_through_byte_identical() -> None:
+    """A price the port already accepts must survive quantization untouched.
+
+    Not just numerically equal -- the same digits and the same exponent. `==`
+    is blind here: an unconditionally quantized `0.000000000300` still compares
+    equal while rendering as `3.00000000E-10` instead of `3.00E-10`. If a
+    provider ever pushes a billing price past 18 digits, that has to land as a
+    deliberate edit to this test, not as money silently rounded.
+
+    Compared against `Decimal(raw)` rather than the JSON literal: Python renders
+    a Decimal below 1e-6 in scientific notation, so `str(Decimal("0.000000000075"))`
+    is `7.5E-11` -- a property of Decimal's repr, not of anything we do to it.
+    """
+    payload = _precision_payload()
+    billing = next(
+        item
+        for item in payload["data"]
+        if item["id"] == "example/billing-max-precision"
+    )
+    raw_prompt = billing["pricing"]["prompt"]
+    raw_completion = billing["pricing"]["completion"]
+    assert _fractional_digits(Decimal(raw_prompt)) == 12  # current live maximum
+    assert _fractional_digits(Decimal(raw_completion)) == 12
+
+    catalog = await _list_models(json.dumps(payload).encode())
+
+    price = _by_id(catalog)["example/billing-max-precision"].price
+    assert price.input_usd_per_token == Decimal(raw_prompt)
+    assert price.output_usd_per_token == Decimal(raw_completion)
+    assert str(price.input_usd_per_token) == str(Decimal(raw_prompt))
+    assert str(price.output_usd_per_token) == str(Decimal(raw_completion))
+    assert price.input_usd_per_token.as_tuple() == Decimal(raw_prompt).as_tuple()
+    assert price.output_usd_per_token.as_tuple() == Decimal(raw_completion).as_tuple()
+    assert _fractional_digits(price.input_usd_per_token) == 12
+    assert _fractional_digits(price.output_usd_per_token) == 12
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("prompt", "abc"),
+        ("prompt", "-0.000001"),
+        ("prompt", "NaN"),
+        ("prompt", "Infinity"),
+        ("completion", ""),
+        ("input_cache_write", "-0.0000000000000000001"),
+        ("input_cache_write", "not-a-price"),
+    ],
+)
+async def test_unparseable_or_negative_prices_still_fail_closed(
+    field: str, value: str
+) -> None:
+    module = _gateway_module()
+    payload = _precision_payload()
+    payload["data"][0]["pricing"][field] = value
+
+    catalog = await _list_models(json.dumps(payload).encode())
+
+    assert catalog.freshness is module.CatalogFreshness.UNAVAILABLE
+    assert catalog.reason is module.CatalogUnavailableReason.INVALID_RESPONSE
+    assert catalog.models == ()
+
+
+def test_port_price_invariant_is_unchanged() -> None:
+    module = _gateway_module()
+
+    with pytest.raises(ValueError, match="at most 18 fractional digits"):
+        module.ModelPrice(
+            input_usd_per_token=Decimal("0.0000000833333333333333"),
+            output_usd_per_token=Decimal("0"),
+            observed_at=datetime(2026, 8, 25, tzinfo=UTC),
+        )

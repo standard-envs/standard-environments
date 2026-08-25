@@ -11,9 +11,9 @@ from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_CEILING, Decimal
 from email.utils import parsedate_to_datetime
-from typing import Annotated, Any, Protocol
+from typing import Annotated, Any, Protocol, cast
 from urllib.parse import urlsplit, urlunsplit
 from uuid import uuid4
 
@@ -220,33 +220,46 @@ def _bounded(value: object, depth: int = 0) -> None:
             _bounded(item, depth + 1)
 
 
+_QUANTUM = Decimal(1).scaleb(-18)
+
+
+def _rate(raw: str) -> Decimal:
+    """Parse one provider price and hold it to the port's 18-digit bound.
+
+    Providers have started publishing rates with more precision than
+    `ModelPrice` accepts (Gemini quotes `input_cache_write` to 22 fractional
+    digits), and one such rate used to discard the whole catalog. Round up:
+    the error is under 1e-18 USD per token and never under-counts an estimate.
+    Anything unparseable, non-finite, or negative still raises, so the row --
+    and with it the catalog -- fails closed.
+    """
+    value = Decimal(raw)
+    if not value.is_finite() or value < 0:
+        raise ValueError("provider price must be finite and nonnegative")
+    exponent = cast(int, value.as_tuple().exponent)
+    if max(0, -exponent) <= 18:
+        return value
+    return value.quantize(_QUANTUM, rounding=ROUND_CEILING)
+
+
+def _optional_rate(values: Mapping[str, Any], key: str) -> Decimal | None:
+    raw = values[key]
+    return _rate(raw) if raw else None
+
+
 def _price(item: _Pricing, observed_at: datetime) -> ModelPrice:
     values = item.model_dump()
     try:
         return ModelPrice(
-            input_usd_per_token=Decimal(item.prompt),
-            output_usd_per_token=Decimal(item.completion),
+            input_usd_per_token=_rate(item.prompt),
+            output_usd_per_token=_rate(item.completion),
             observed_at=observed_at,
-            request_usd=Decimal(values["request"]) if values["request"] else None,
-            image_usd=Decimal(values["image"]) if values["image"] else None,
-            web_search_usd=(
-                Decimal(values["web_search"]) if values["web_search"] else None
-            ),
-            internal_reasoning_usd=(
-                Decimal(values["internal_reasoning"])
-                if values["internal_reasoning"]
-                else None
-            ),
-            input_cache_read_usd_per_token=(
-                Decimal(values["input_cache_read"])
-                if values["input_cache_read"]
-                else None
-            ),
-            input_cache_write_usd_per_token=(
-                Decimal(values["input_cache_write"])
-                if values["input_cache_write"]
-                else None
-            ),
+            request_usd=_optional_rate(values, "request"),
+            image_usd=_optional_rate(values, "image"),
+            web_search_usd=_optional_rate(values, "web_search"),
+            internal_reasoning_usd=_optional_rate(values, "internal_reasoning"),
+            input_cache_read_usd_per_token=_optional_rate(values, "input_cache_read"),
+            input_cache_write_usd_per_token=_optional_rate(values, "input_cache_write"),
         )
     except (ValueError, ArithmeticError) as exc:
         raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE) from exc
