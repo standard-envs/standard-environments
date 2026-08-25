@@ -26,7 +26,9 @@ from ge_api.services.harbor_dataset_curate import (
     _DIR_MODE,
     CurationRefused,
     curate_dataset,
+    curation_gap,
     digest_bytes,
+    read_curation_file,
     write_manifest,
     write_object,
 )
@@ -657,12 +659,16 @@ def test_the_logical_byte_budget_for_the_whole_job_carries_across_tasks(
 def test_a_path_longer_than_the_byte_budget_is_refused(tmp_path: Path) -> None:
     """Path length is a limit the reader applies, so the writer applies it too.
 
-    Twenty bytes clears `tasks/dataset.toml` and every task-relative path in
-    the fixture except `environment/world.bin`, which is twenty-one -- so the
-    refusal is the walk's, not the descriptor read's.
+    Twenty bytes clears `tasks/dataset.toml` (19) and `tasks/abc/task.toml`
+    (19), which the app pre-pass reads before the walk starts, and clears every
+    task-relative path in the fixture except `environment/world.bin`, which is
+    twenty-one -- so the refusal is the walk's, not either descriptor read's.
+    The three-character task name is what keeps those two apart: at `alpha` the
+    pre-pass path is also twenty-one and refuses first, with the same code
+    against a different file.
     """
     source = tmp_path / "source"
-    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"w\n")
+    write_strict_harbor_tree(source, tasks=("abc",), shared_payload=b"w\n")
 
     with pytest.raises(CurationRefused) as caught:
         curate_dataset(
@@ -673,7 +679,7 @@ def test_a_path_longer_than_the_byte_budget_is_refused(tmp_path: Path) -> None:
         )
 
     assert caught.value.code == "resource_limit"
-    assert "tasks/alpha/environment/world.bin" in str(caught.value)
+    assert "tasks/abc/environment/world.bin" in str(caught.value)
 
 
 def test_a_read_that_outlasts_the_file_timeout_is_refused(
@@ -816,3 +822,314 @@ def test_every_directory_in_the_envelope_carries_the_same_mode(
     assert set(modes.values()) == {_DIR_MODE}, modes
     assert modes["."] == _DIR_MODE
     assert any(name.startswith("objects/sha256/") for name in modes)
+
+
+def test_a_declared_server_with_no_curation_entry_refuses_the_dataset(
+    tmp_path: Path,
+) -> None:
+    """Refuse rather than synthesize.
+
+    The corpus declares four MCP fields and nothing else. An app the curator
+    was not told about cannot be completed from what is on disk, and emitting
+    a task bound to a half-app would hand the importer a proposal M3's gate
+    would refuse anyway -- one milestone later, with a worse diagnostic.
+    """
+    source = tmp_path / "source"
+    write_strict_harbor_tree(
+        source, tasks=("alpha",), shared_payload=b"w\n", servers=("calendar_server",)
+    )
+
+    with pytest.raises(CurationRefused) as caught:
+        curate_dataset(source, curation_file_for(()), tmp_path / "envelope")
+
+    assert "calendar_server" in str(caught.value)
+    assert "alpha" in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    "missing_field",
+    [
+        "source_repo_url",
+        "source_commit",
+        "license_expression",
+        "install_lines",
+    ],
+)
+def test_an_incomplete_curation_entry_names_the_exact_missing_field(
+    tmp_path: Path, missing_field: str
+) -> None:
+    curation = curation_file_for(("calendar_server",), omit=missing_field)
+
+    gap = curation_gap(curation.apps["calendar_server"])
+
+    assert gap is not None
+    assert gap.field == missing_field
+
+
+def test_an_empty_tools_list_is_complete() -> None:
+    """Principal ruling, carried from M3.
+
+    A resources-only MCP server has a reviewable surface of zero, not an
+    unreviewable one. V1's closed AppDefinition already requires the key to
+    be present, so "no tools" is a stated fact.
+    """
+    curation = curation_file_for(("calendar_server",), tools=())
+
+    assert curation_gap(curation.apps["calendar_server"]) is None
+
+
+def test_declared_tools_without_a_recorded_manual_review_are_refused() -> None:
+    """M3 ruling 3: destructive-tool review stays manual even while private.
+
+    Nothing in this corpus marks any tool destructive, and no heuristic here
+    may. The gate is on a human having reviewed, not on the verdict.
+    """
+    curation = curation_file_for(
+        ("filesystem_server",), tools=("delete_file",), reviewed_by=None
+    )
+
+    gap = curation_gap(curation.apps["filesystem_server"])
+
+    assert gap is not None
+    assert gap.field == "tools_reviewed_by"
+
+
+def test_a_credential_value_key_is_refused_without_echoing_the_value(
+    tmp_path: Path,
+) -> None:
+    raw = """
+    [apps.fmp_server]
+    component_path = "environment/mcps/fmp"
+    [[apps.fmp_server.credentials]]
+    env_var = "FMP_API_KEY"
+    description = "Financial Modeling Prep key"
+    required = false
+    third_party_api = true
+    value = "sk-live-do-not-store-this"
+    """
+    path = tmp_path / "bad.curation.toml"
+    path.write_text(raw)
+
+    with pytest.raises(CurationRefused) as caught:
+        read_curation_file(path)
+
+    message = str(caught.value)
+    assert "value" in message
+    assert "sk-live-do-not-store-this" not in message
+
+
+def test_a_component_path_without_a_matching_server_directory_is_refused(
+    tmp_path: Path,
+) -> None:
+    """The one mapping the corpus can check, it checks.
+
+    Every mcps/<tree> holds exactly one mcp_servers/<server_name> directory
+    matching a declared name -- except fmp, which also holds an undeclared
+    auth_server. So a human states the mapping and the machine verifies it,
+    which is what makes the ambiguous case safe.
+    """
+    source = tmp_path / "source"
+    write_strict_harbor_tree(
+        source, tasks=("alpha",), shared_payload=b"w\n", servers=("calendar_server",)
+    )
+    curation = curation_file_for(
+        ("calendar_server",), component_path="environment/mcps/nowhere"
+    )
+
+    with pytest.raises(CurationRefused) as caught:
+        curate_dataset(source, curation, tmp_path / "envelope")
+
+    assert "environment/mcps/nowhere" in str(caught.value)
+
+
+def test_a_tree_holding_a_second_undeclared_server_is_accepted_as_stated(
+    tmp_path: Path,
+) -> None:
+    """The `fmp` shape, which is the reason the mapping is stated at all.
+
+    `environment/mcps/fmp` holds `mcp_servers/fmp_server` and an undeclared
+    `mcp_servers/auth_server`, and the tree is named for neither. A curator
+    deriving the mapping would have to pick one of the two for the app that
+    carries the API key; one that verifies a stated mapping does not have to
+    pick anything.
+    """
+    source = tmp_path / "source"
+    write_strict_harbor_tree(
+        source,
+        tasks=("alpha",),
+        shared_payload=b"w\n",
+        servers=("fmp_server",),
+        server_trees={"fmp_server": "fmp"},
+    )
+    (source / "environment/mcps/fmp/mcp_servers/auth_server").mkdir()
+    curation = curation_file_for(("fmp_server",), component_path="environment/mcps/fmp")
+
+    envelope = curate_dataset(source, curation, tmp_path / "envelope")
+
+    assert [task.source_task_id for task in envelope.manifest.tasks] == ["alpha"]
+
+
+def test_a_mapping_naming_the_sibling_server_s_tree_is_refused(
+    tmp_path: Path,
+) -> None:
+    """`auth_server` is a real directory; it is not this app's directory."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(
+        source,
+        tasks=("alpha",),
+        shared_payload=b"w\n",
+        servers=("fmp_server",),
+        server_trees={"fmp_server": "fmp"},
+    )
+    (source / "environment/mcps/fmp/mcp_servers/auth_server").mkdir()
+    curation = curation_file_for(
+        ("fmp_server",), component_path="environment/mcps/fmp/mcp_servers/auth_server"
+    )
+
+    with pytest.raises(CurationRefused) as caught:
+        curate_dataset(source, curation, tmp_path / "envelope")
+
+    assert caught.value.code == "app_component_missing"
+
+
+def test_a_stateful_declaration_contradicting_the_runtime_shim_is_refused(
+    tmp_path: Path,
+) -> None:
+    """`environment/runtime/apex-mcp` exports HAS_STATE/STATE_LOCATION.
+
+    is_stateful is not declared in task.toml, but it is not free-form either.
+    Where the corpus says something, a curation file that says the opposite
+    is a mistake worth catching at curation time.
+    """
+    source = tmp_path / "source"
+    write_strict_harbor_tree(
+        source,
+        tasks=("alpha",),
+        shared_payload=b"w\n",
+        servers=("chat_server",),
+        runtime_state_locations={"chat_server": "/.apps_data/chat"},
+    )
+    curation = curation_file_for(("chat_server",), is_stateful=False)
+
+    with pytest.raises(CurationRefused) as caught:
+        curate_dataset(source, curation, tmp_path / "envelope")
+
+    assert "chat_server" in str(caught.value)
+    assert "is_stateful" in str(caught.value)
+
+
+#: `curation/apex-agents.curation.toml` as the mount records it, restated here
+#: so a test can check the file without reading 169.50 GB of SMB export. Every
+#: row is an observed fact: the tree is the one directory under
+#: `environment/mcps/` holding `mcp_servers/<server>`, the tool count is the
+#: default meta-tool registration `environment/runtime/apex-mcp` produces by
+#: setting neither USE_INDIVIDUAL_TOOLS nor GUI_ENABLED, and the state location
+#: is the `STATE_LOCATION` that shim exports.
+APEX_SERVERS = {
+    "calendar_server": ("environment/mcps/calendar", 2, 0, None),
+    "chat_server": ("environment/mcps/chat", 2, 0, "/.apps_data/chat"),
+    "code_execution_server": ("environment/mcps/code", 1, 0, None),
+    "docs_server": ("environment/mcps/documents", 2, 0, None),
+    "edgar_sec": ("environment/mcps/edgar_sec", 5, 1, "/.apps_data/edgar_sec"),
+    "filesystem_server": ("environment/mcps/filesystem", 6, 0, None),
+    "fmp_server": ("environment/mcps/fmp", 10, 4, "/.apps_data/fmp"),
+    "mail_server": ("environment/mcps/mail", 2, 0, None),
+    "pdf_server": ("environment/mcps/pdfs", 2, 0, None),
+    "sheets_server": ("environment/mcps/spreadsheets", 2, 0, None),
+    "slides_server": ("environment/mcps/presentations", 2, 0, None),
+}
+
+APEX_CURATION = (
+    Path(__file__).resolve().parents[3] / "curation/apex-agents.curation.toml"
+)
+
+
+def test_the_apex_curation_file_states_every_declared_server() -> None:
+    """The shipped file is data, and data with no test is data that rots.
+
+    Eleven servers, the tree each one maps to, its default tool surface, its
+    credential names, and its state location -- all measured off the mount on
+    2026-08-25. A file that drifts from the corpus fails here rather than
+    during a 169.50 GB curation run.
+    """
+    curation = read_curation_file(APEX_CURATION)
+
+    observed = {
+        name: (
+            app.component_path,
+            len(app.tools or ()),
+            len(app.credentials or ()),
+            app.state_dump_path or None,
+        )
+        for name, app in curation.apps.items()
+    }
+
+    assert observed == APEX_SERVERS
+
+
+def test_every_apex_app_refuses_until_a_human_records_its_source() -> None:
+    """Refusal is the acceptance for an app nobody has sourced yet.
+
+    No `.git`, no `.source.json`, no LICENSE, and no install record exists
+    anywhere under `environment/mcps/*`. Eleven entries therefore say so by
+    being empty, and each one refuses on the first field a human has to go and
+    find. Publishing them would mean inventing eleven provenances.
+    """
+    curation = read_curation_file(APEX_CURATION)
+
+    gaps = {name: curation_gap(app) for name, app in curation.apps.items()}
+
+    assert {name: gap.field for name, gap in gaps.items() if gap} == dict.fromkeys(
+        APEX_SERVERS, "source_repo_url"
+    )
+
+
+def test_every_apex_destructive_flag_is_an_unconfirmed_proposal() -> None:
+    """M3 ruling 3, in the file rather than in a promise.
+
+    The flags below were proposed by reading each server's tool registration
+    and action enum; the principal confirms them before publication. Until
+    then every one carries `review = "pending"` and no app is signed.
+    """
+    curation = read_curation_file(APEX_CURATION)
+    tools = [
+        (name, tool) for name, app in curation.apps.items() for tool in app.tools or ()
+    ]
+
+    assert len(tools) == 36
+    assert all(tool.review == "pending" for _, tool in tools)
+    assert all(tool.rationale for _, tool in tools)
+    assert not any(app.reviewed_by or app.reviewed_at for app in curation.apps.values())
+    assert {name for name, tool in tools if tool.is_destructive} == {
+        "calendar_server",
+        "chat_server",
+        "code_execution_server",
+        "docs_server",
+        "mail_server",
+        "pdf_server",
+        "sheets_server",
+        "slides_server",
+    }
+
+
+def test_no_apex_credential_entry_carries_anything_but_a_name() -> None:
+    """A curation file lives in git; the schema is what keeps secrets out."""
+    curation = read_curation_file(APEX_CURATION)
+
+    credentials = [
+        credential
+        for app in curation.apps.values()
+        for credential in app.credentials or ()
+    ]
+
+    assert {credential.env_var for credential in credentials} == {
+        "EDGAR_USER_AGENT",
+        "FMP_API_KEY",
+        "FMP_DATABASE_URL",
+        "FMP_OFFLINE_MODE",
+        "FMP_LOG_LEVEL",
+    }
+    assert {
+        credential.env_var for credential in credentials if credential.third_party_api
+    } == {"EDGAR_USER_AGENT", "FMP_API_KEY"}
+    assert not any(credential.required for credential in credentials)

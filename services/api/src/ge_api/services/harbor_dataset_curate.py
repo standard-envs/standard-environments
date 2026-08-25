@@ -31,6 +31,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import os
+import re
 import shutil
 import stat
 import time
@@ -88,12 +89,18 @@ from ge_core.layer_manifest import (
 
 __all__ = [
     "MANIFEST_NAME",
+    "CuratedApp",
+    "CuratedCredential",
     "CuratedEnvelope",
+    "CuratedTool",
     "CurationFile",
+    "CurationGap",
     "CurationMetrics",
     "CurationRefused",
     "curate_dataset",
+    "curation_gap",
     "digest_bytes",
+    "read_curation_file",
     "write_manifest",
     "write_object",
 ]
@@ -134,18 +141,218 @@ class CurationRefused(Exception):
         super().__init__(f"{code}: {detail}")
 
 
+class _CuratedModel(BaseModel):
+    """Closed, strict, frozen: the three properties that make a file auditable.
+
+    `extra="forbid"` is the one that earns its keep. A curation file is edited
+    by hand next to a secret store, and a `value = "sk-live-..."` beside a
+    credential's `env_var` is the mistake this whole shape exists to make
+    impossible -- the key is rejected rather than carried, and
+    `read_curation_file` reports the key without echoing what was in it.
+    """
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+
+class CuratedTool(_CuratedModel):
+    """One tool a human read the server source for.
+
+    `is_destructive` is a *proposal* until `review` says otherwise (M3 ruling
+    3: the destructive review stays manual). `rationale` is what the reviewer
+    read, in one line, so the principal confirming the flag is confirming an
+    argument rather than a boolean.
+    """
+
+    name: str
+    description: str | None = None
+    is_destructive: bool
+    rationale: str = ""
+    review: Literal["pending", "confirmed"] = "pending"
+
+
+class CuratedCredential(_CuratedModel):
+    """A credential's *name*. There is nowhere here to put its value."""
+
+    env_var: str
+    description: str | None = None
+    required: bool
+    third_party_api: bool
+
+
+class CuratedApp(_CuratedModel):
+    """One unknown app, as far as a human was able to state it.
+
+    Every field a strict Harbor tree cannot supply is here, and each one
+    defaults to the value that means "nobody has said" -- `""` for a string,
+    `None` for a list. That is deliberate: the default is a refusal, not a
+    guess. `curation_gap` turns it into the field's own name, so the operator
+    is told what to go and find out rather than being handed an envelope whose
+    provenance was invented for them.
+
+    `component_path` is the human's half of the server-to-source-tree mapping.
+    It is stated rather than derived because `environment/mcps/fmp` holds both
+    `fmp_server` and an undeclared `auth_server`; `curate_dataset` verifies the
+    stated path really does contain `mcp_servers/<server name>`.
+    """
+
+    identity: str
+    slug: str
+    version: str
+    component_path: str
+    description: str | None = None
+    source_repo_url: str = ""
+    source_commit: str = ""
+    license_expression: str = ""
+    install_lines: list[str] | None = None
+    is_stateful: bool
+    seed_data_digest: str | None = None
+    state_dump_command: str = ""
+    state_dump_path: str = ""
+    tools: list[CuratedTool] | None = None
+    credentials: list[CuratedCredential] | None = None
+    reviewed_by: str = ""
+    reviewed_at: str = ""
+
+
 class CurationFile(BaseModel):
     """The declarations a strict Harbor tree does not carry.
 
-    Both members are the manifest's own record types rather than parallel
-    shapes, so a curation file that parses is a curation file whose values the
-    manifest can hold -- the validation happens once, where the human wrote it.
+    `harbor` and `provenance` are the manifest's own record types rather than
+    parallel shapes, so a curation file that parses is a curation file whose
+    values the manifest can hold -- the validation happens once, where the
+    human wrote it. Neither has a default: a dataset whose provenance nobody
+    stated is exactly the case this file exists to refuse.
+
+    `apps` is keyed by the server name as `[[environment.mcp_servers]]`
+    declares it, because that name is the only join the corpus offers.
     """
 
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
     harbor: HarborRecord
     provenance: ProvenanceRecord
+    apps: dict[str, CuratedApp] = {}
+
+
+@dataclass(frozen=True, slots=True)
+class CurationGap:
+    """The first thing missing from one app, and why that is not enough."""
+
+    field: str
+    reason: str
+
+
+#: A git commit, spelled the way V1's `AppDefinition.source_commit` spells it.
+#: Declared commits are used as-is (M3 ruling 3) -- nothing here resolves a tag,
+#: a branch, or a short hash against a remote -- so the shape is all that can be
+#: checked, and checking it here beats discovering it at publication time.
+_COMMIT = re.compile(r"^[0-9a-f]{40}$")
+
+#: `environment/runtime/apex-mcp`, the bash shim Harbor's four-field MCP
+#: declaration forces the corpus to carry: `[[environment.mcp_servers]]` has no
+#: `cwd` and no `env`, so per-server environment lives in a `case` arm here. An
+#: arm exporting STATE_LOCATION or HAS_STATE is the corpus stating that server
+#: keeps state across a trial, which is the only thing on disk that speaks to
+#: `is_stateful` at all.
+STATE_SHIM = PurePosixPath("environment/runtime/apex-mcp")
+
+_SHIM_ARM = re.compile(
+    r"^[ \t]*(?P<name>[A-Za-z0-9_]+)\)(?P<body>.*?);;", re.DOTALL | re.M
+)
+
+
+def curation_gap(app: CuratedApp) -> CurationGap | None:
+    """The first field a human still has to fill in, or `None` if there is none.
+
+    The order is fixed rather than incidental. A curator run over 480 tasks
+    reports one gap, and an operator fixing gaps one at a time needs the same
+    input to name the same field every time -- a set iteration order that
+    reshuffles between runs turns "fix the thing it named" into a guessing
+    game.
+
+    Absence is the only signal, and it is spelled twice: `""` for a string,
+    `None` for a list. The distinction matters for `install_lines` and `tools`,
+    where the empty list is a real answer -- APEX's servers are baked into the
+    image and a resources-only server has no tools -- and `None` means nobody
+    has looked yet. A file cannot state "no tools" by omission.
+    """
+    for field in ("identity", "slug", "version", "component_path"):
+        if not getattr(app, field):
+            return CurationGap(field, "not stated in the curation file")
+    if not app.source_repo_url.startswith("https://"):
+        return CurationGap("source_repo_url", "no https source repository is recorded")
+    if not _COMMIT.match(app.source_commit):
+        return CurationGap("source_commit", "no 40-character source commit is recorded")
+    if not app.license_expression:
+        return CurationGap("license_expression", "no license expression is recorded")
+    if app.install_lines is None:
+        return CurationGap(
+            "install_lines", "not stated; an empty list states that there are none"
+        )
+    if app.tools is None:
+        return CurationGap("tools", "the tool surface has not been enumerated")
+    if app.credentials is None:
+        return CurationGap(
+            "credentials", "the credential surface has not been enumerated"
+        )
+    if app.is_stateful:
+        for field in ("state_dump_command", "state_dump_path"):
+            if not getattr(app, field):
+                return CurationGap(field, "a stateful app needs a dump contract")
+    if app.tools and (
+        not app.reviewed_by or any(tool.review != "confirmed" for tool in app.tools)
+    ):
+        return CurationGap(
+            "tools_reviewed_by",
+            "the destructive-tool review is manual and has not been recorded",
+        )
+    return None
+
+
+def _validation_detail(exc: ValidationError) -> str:
+    """Name the offending keys without repeating what was in them.
+
+    `str(ValidationError)` renders `input_value=...` for every error. For a
+    curation file that means one pasted credential is copied into the refusal
+    message, the operator's terminal, and whatever log caught the exception --
+    which is a worse outcome than the mistake that caused it. Only `loc` and
+    `msg` are read here, and neither carries the input.
+    """
+    return "; ".join(
+        f"{'.'.join(str(part) for part in error['loc'])}: {error['msg']}"
+        for error in exc.errors(include_url=False)
+    )
+
+
+#: The manifest fields that are genuinely nullable in V1, per table. TOML has no
+#: null literal, so a file has to spell "absent" some other way, and the rest of
+#: a curation file already spells "nobody stated this" as `""`. Only these three
+#: are normalised, and only inside these two tables: an empty string anywhere
+#: else keeps meaning what it means everywhere else, which is a refusal.
+_NULLABLE = {
+    "harbor": ("source_commit",),
+    "provenance": ("license_source", "source_digest"),
+}
+
+
+def read_curation_file(path: Path | str) -> CurationFile:
+    """Parse a curation file into the closed models the manifest can hold."""
+    source = Path(path)
+    try:
+        document = tomllib.loads(source.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+        raise CurationRefused("curation_file_unreadable", f"{source}: {exc}") from exc
+    for table, fields in _NULLABLE.items():
+        values = document.get(table)
+        if not isinstance(values, dict):
+            continue
+        for field in fields:
+            if values.get(field) == "":
+                values[field] = None
+    try:
+        return CurationFile.model_validate(document)
+    except ValidationError as exc:
+        raise CurationRefused("curation_file_invalid", _validation_detail(exc)) from exc
 
 
 @dataclass(frozen=True, slots=True)
@@ -540,6 +747,140 @@ def _dataset_record(raw: bytes) -> tuple[DatasetRecord, tuple[_Member, ...]]:
     return record, tuple(parsed)
 
 
+def _declared_servers(
+    reader: LocalManifestReader,
+    root_fd: int,
+    members: Sequence[_Member],
+    limits: ImportLimits,
+) -> dict[str, str]:
+    """Every MCP server the corpus declares, and the first task that declares it.
+
+    Read before the walk, deliberately. The 4,376 declarations across 480
+    `task.toml` files are a few megabytes; the trees beside them are 169.50 GB.
+    An app nobody curated is the same refusal either way, and finding out first
+    is the difference between a second and two hours of SMB reads.
+
+    The task name travels with the name because "calendar_server is uncurated"
+    is not actionable on its own -- an operator needs one task to open.
+    """
+    declared: dict[str, str] = {}
+    for member in members:
+        source_task_id = member.name.rsplit("/", 1)[-1]
+        path = PurePosixPath(f"tasks/{source_task_id}/task.toml")
+        display = path.as_posix()
+        with _refusals(display):
+            raw = reader.read_manifest(root_fd, path, limits)
+        try:
+            document = tomllib.loads(raw.decode("utf-8"))
+        except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
+            raise CurationRefused(
+                "unsupported_source_shape", f"{display}: {exc}"
+            ) from exc
+        environment = document.get("environment")
+        servers = (
+            environment.get("mcp_servers") if isinstance(environment, dict) else None
+        )
+        for server in servers if isinstance(servers, list) else []:
+            name = server.get("name") if isinstance(server, dict) else None
+            if not isinstance(name, str) or not name:
+                raise CurationRefused(
+                    "unsupported_source_shape",
+                    f"{display}: an [[environment.mcp_servers]] entry has no name",
+                )
+            declared.setdefault(name, source_task_id)
+    return declared
+
+
+def _shim_state(
+    reader: LocalManifestReader, root_fd: int, limits: ImportLimits
+) -> dict[str, bool]:
+    """Per-server statefulness as `environment/runtime/apex-mcp` states it.
+
+    A dataset without the shim yields an empty mapping and no cross-check,
+    because silence is not a claim. Where the shim does name a server, its
+    verdict is a recorded fact about the corpus and a curation file disagreeing
+    with it is a mistake worth catching before publication rather than after.
+    """
+    try:
+        raw = reader.read_manifest(root_fd, STATE_SHIM, limits)
+    except _Refusal:
+        return {}
+    text = raw.decode("utf-8", errors="replace")
+    return {
+        match.group("name"): "STATE_LOCATION" in match.group("body")
+        or "HAS_STATE" in match.group("body")
+        for match in _SHIM_ARM.finditer(text)
+    }
+
+
+def _check_component(
+    reader: LocalManifestReader,
+    root_fd: int,
+    name: str,
+    app: CuratedApp,
+    limits: ImportLimits,
+) -> None:
+    """Verify the human's server-to-source-tree mapping against the tree.
+
+    Ten of the eleven APEX trees hold exactly one `mcp_servers/<name>`, so the
+    mapping looks derivable -- and `environment/mcps/fmp` holds `fmp_server`
+    *and* an undeclared `auth_server`, so deriving it means picking one of two
+    at random for the app that carries the API key. A human states it and the
+    machine checks it, which is the only arrangement where the ambiguous case
+    is safe.
+    """
+    try:
+        parts = _relative_parts(f"{app.component_path}/mcp_servers/{name}", limits)
+        os.close(reader._open_directory(root_fd, parts))
+    except _Refusal as exc:
+        raise CurationRefused(
+            "app_component_missing",
+            f"{name}: {app.component_path} holds no mcp_servers/{name}",
+        ) from exc
+
+
+def _check_apps(
+    reader: LocalManifestReader,
+    root_fd: int,
+    curation: CurationFile,
+    declared: Mapping[str, str],
+    limits: ImportLimits,
+) -> None:
+    """Refuse, rather than synthesize, for every server the corpus declares.
+
+    Three separate gates, and each one exists because the alternative is a
+    fiction: an app with no entry cannot be completed from anything on disk; an
+    entry with a gap would produce an `AppDefinition` M3's completeness gate
+    refuses one milestone later with a worse diagnostic; and an entry whose
+    stated mapping or statefulness contradicts the corpus is a human error the
+    corpus can catch on the human's behalf.
+
+    Apps curated but never declared are ignored on purpose. A curation file
+    that covers more than one dataset is an ordinary thing to want, and an
+    unused entry harms nothing.
+    """
+    shim = _shim_state(reader, root_fd, limits)
+    for name in sorted(declared):
+        app = curation.apps.get(name)
+        if app is None:
+            raise CurationRefused(
+                "app_uncurated",
+                f"{name} is declared by task {declared[name]} "
+                f"and has no entry in the curation file",
+            )
+        gap = curation_gap(app)
+        if gap is not None:
+            raise CurationRefused("app_incomplete", f"{name}.{gap.field}: {gap.reason}")
+        _check_component(reader, root_fd, name, app, limits)
+        observed = shim.get(name)
+        if observed is not None and observed != app.is_stateful:
+            raise CurationRefused(
+                "app_state_contradicted",
+                f"{name}: curation declares is_stateful = {app.is_stateful}, "
+                f"{STATE_SHIM.as_posix()} declares {observed}",
+            )
+
+
 def _walk(
     store: _ObjectStore,
     source_fd: int,
@@ -810,6 +1151,8 @@ def curate_dataset(
                     "resource_limit",
                     f"{len(members)} members exceeds max_tasks {limits.max_tasks}",
                 )
+            declared = _declared_servers(reader, root_fd, members, limits)
+            _check_apps(reader, root_fd, curation, declared, limits)
             _make_directory(root, root / "tasks")
             tasks: list[TaskRecord] = []
             entries: dict[str, tuple[LayerEntry, ...]] = {}
