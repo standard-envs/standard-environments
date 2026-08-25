@@ -168,9 +168,9 @@ async def test_direct_openrouter_route_binds_exact_matrix_snapshot_and_runtime()
     credential = _credential_ref()
     selection = module.ModelSelection(
         targets=(
-            module.ModelTarget("aider", "openai/gpt-4.1"),
-            module.ModelTarget("aider", "openai/gpt-4.1"),
-            module.ModelTarget("goose", "openai/gpt-4.1"),
+            module.ModelTarget("grok-build", "openai/gpt-4.1"),
+            module.ModelTarget("grok-build", "openai/gpt-4.1"),
+            module.ModelTarget("deerflow", "openai/gpt-4.1"),
         ),
         attempts=2,
         token_bound=100_000,
@@ -183,8 +183,8 @@ async def test_direct_openrouter_route_binds_exact_matrix_snapshot_and_runtime()
     )
 
     assert [(target.harness, target.provider_model_id) for target in route.targets] == [
-        ("aider", "openai/gpt-4.1"),
-        ("goose", "openai/gpt-4.1"),
+        ("grok-build", "openai/gpt-4.1"),
+        ("deerflow", "openai/gpt-4.1"),
     ]
     assert route.gateway_kind is module.GatewayKind.DIRECT_OPENROUTER
     assert route.provider is CredentialProvider.OPENROUTER
@@ -221,7 +221,7 @@ async def test_direct_openrouter_route_checks_remaining_balance() -> None:
     with pytest.raises(SpendRefused, match=r"remaining balance of \$0.20"):
         await gateway.prepare_run(
             module.ModelSelection(
-                targets=(module.ModelTarget("aider", "openai/gpt-4.1"),),
+                targets=(module.ModelTarget("grok-build", "openai/gpt-4.1"),),
                 attempts=1,
                 token_bound=100_000,
             ),
@@ -246,7 +246,7 @@ async def test_direct_finish_rates_snapshot_without_provider_call() -> None:
     )
     route = await gateway.prepare_run(
         module.ModelSelection(
-            targets=(module.ModelTarget("aider", "openai/gpt-4.1"),),
+            targets=(module.ModelTarget("grok-build", "openai/gpt-4.1"),),
             attempts=1,
             token_bound=100_000,
         ),
@@ -612,3 +612,89 @@ def test_port_price_invariant_is_unchanged() -> None:
             output_usd_per_token=Decimal("0"),
             observed_at=datetime(2026, 8, 25, tzinfo=UTC),
         )
+
+
+def test_gateway_enqueue_agrees_with_the_pinned_harness_support_table() -> None:
+    """What the roster offers and what the gateway enqueues must be one answer.
+
+    They were two, and they went exactly inverted.  The roster derives from the
+    pinned per-harness table (provider gate plus key-path reachability); the
+    gateway kept the superseded declarative probe, which returns False for any
+    agent declaring no ``MODEL_CONNECTION``.  So the workbench offered
+    ``grok-build`` and ``deerflow`` and then refused to submit them, while it
+    would still have enqueued ``goose``, whose ``run()`` raises
+    ``Unsupported provider: openrouter``.
+    """
+    import os
+
+    os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] = "true"
+    from harbor.agents.factory import AgentFactory
+
+    from ge_core.adapters.direct_openrouter_gateway import _harbor_compatible
+    from ge_core.harbor.provider_support import (
+        PINNED_HARNESS_PROVIDER_SUPPORT,
+        harness_accepts_provider,
+        harness_key_path_is_reachable,
+    )
+
+    assert set(PINNED_HARNESS_PROVIDER_SUPPORT) == {
+        name.value for name in AgentFactory._AGENT_MAP
+    }
+
+    disagreements = []
+    for harness in sorted(PINNED_HARNESS_PROVIDER_SUPPORT):
+        offered = harness_accepts_provider(
+            harness, "openrouter"
+        ) and harness_key_path_is_reachable(harness)
+        enqueued = _harbor_compatible(harness, "openrouter/stealth/ox-alpha")
+        if offered != enqueued:
+            disagreements.append(
+                f"{harness}: roster offers {offered}, gateway enqueues {enqueued}"
+            )
+    assert not disagreements, "roster and gateway disagree:\n" + "\n".join(
+        disagreements
+    )
+
+    # The four the acceptance run measured, stated positively so a future
+    # regression names them rather than only reporting a count.
+    for harness in ("grok-build", "deerflow", "trae-agent"):
+        assert _harbor_compatible(harness, "openrouter/stealth/ox-alpha"), harness
+    assert not _harbor_compatible("goose", "openrouter/stealth/ox-alpha")
+    assert not _harbor_compatible("kimi-cli", "openrouter/stealth/ox-alpha")
+    assert not _harbor_compatible("not-a-harbor-agent", "openrouter/stealth/ox-alpha")
+
+
+async def test_enqueue_refuses_an_unroutable_harness_with_the_exact_message() -> None:
+    """The refusal names the harness and the model, and refuses before spend.
+
+    `goose` passes the declarative probe and dies in `run()` with
+    `Unsupported provider: openrouter`; the table is what catches it here,
+    before a route is minted or a catalog is fetched.
+    """
+    module = _gateway_module()
+    from ge_core.adapters.direct_openrouter_gateway import DirectOpenRouterGateway
+    from ge_core.ports.meter import SpendCeiling
+
+    transport = _Transport()
+    gateway = DirectOpenRouterGateway(
+        secret_store=_SecretStore(),
+        base_url="https://openrouter.example/api/v1",
+        transport=transport,
+        resolver=_Resolver(),
+        clock=lambda: datetime(2026, 8, 23, tzinfo=UTC),
+    )
+
+    with pytest.raises(
+        ValueError,
+        match=r"^Harbor cannot route OpenRouter target goose/openai/gpt-4\.1$",
+    ):
+        await gateway.prepare_run(
+            module.ModelSelection(
+                targets=(module.ModelTarget("goose", "openai/gpt-4.1"),),
+                attempts=1,
+                token_bound=100_000,
+            ),
+            _credential_ref(),
+            SpendCeiling(user_id="contributor", max_job_usd=10),
+        )
+    assert transport.calls == 0, "a refused target must not fetch the catalog"

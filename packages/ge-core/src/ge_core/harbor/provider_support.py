@@ -27,6 +27,13 @@ re-extracts every row from the installed package source and the suite asserts
 equality.  A Harbor bump therefore fails loudly here instead of silently
 answering from a stale measurement.
 
+It lives in ``ge_core`` because both halves of the platform have to give the
+same answer and only one of them can import the other: the API roster decides
+what to *offer* and ``DirectOpenRouterGateway`` decides what to *enqueue*.
+When those were two predicates they went exactly inverted on ten harnesses --
+the workbench offered ``grok-build`` and then refused to submit it, while the
+gateway would still have enqueued ``goose``.
+
 Fail closed on both axes: an agent whose gate or whose key path cannot be
 determined statically gets no provider-selectable model.  Under-offering a
 harness is a visible gap; over-offering one spends a launch on a guaranteed
