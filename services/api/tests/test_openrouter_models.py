@@ -264,7 +264,9 @@ async def test_fresh_cache_survives_outage_then_expires_visible_unavailable() ->
 @pytest.mark.parametrize(
     ("body", "expected"),
     [
-        (b'{"data": [], "extra": true}', "invalid_response"),
+        # Top-level additive keys (`links`, `total_count`) are tolerated now; a
+        # `data` that is not a list of models is still malformed.
+        (b'{"data": {"openai/gpt-4.1": {}}}', "invalid_response"),
         (b'{"data": [], "data": []}', "invalid_response"),
         (b"x" * (2 * 1024 * 1024 + 1), "response_too_large"),
     ],

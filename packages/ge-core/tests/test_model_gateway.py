@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import importlib
+import json
 from datetime import UTC, datetime
 from decimal import Decimal
+from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
@@ -283,3 +285,184 @@ def test_model_selection_bounds_complete_matrix(
     )
     with pytest.raises(ValueError):
         module.ModelSelection(targets=targets, attempts=attempts, token_bound=100_000)
+
+
+_EVOLVED_FIXTURE = Path(__file__).with_name("openrouter_catalog_evolved.json")
+
+
+def _evolved_payload() -> dict:
+    """Today's OpenRouter response shape, sanitized: invented ids and prices."""
+    return json.loads(_EVOLVED_FIXTURE.read_text())
+
+
+class _BodyTransport:
+    def __init__(self, body: bytes) -> None:
+        self.body = body
+        self.calls = 0
+
+    async def get(self, *_args, **_kwargs):
+        from ge_core.adapters.direct_openrouter_gateway import HttpResponse
+
+        self.calls += 1
+        return HttpResponse(200, {}, self.body)
+
+
+async def _list_models(body: bytes):
+    module = _gateway_module()
+    from ge_core.adapters.direct_openrouter_gateway import DirectOpenRouterGateway
+
+    gateway = DirectOpenRouterGateway(
+        secret_store=_SecretStore(),
+        base_url="https://openrouter.example/api/v1",
+        transport=_BodyTransport(body),
+        resolver=_Resolver(),
+        clock=lambda: datetime(2026, 8, 23, tzinfo=UTC),
+    )
+    return await gateway.list_models(
+        _credential_ref(), module.FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+
+
+async def test_evolved_provider_payload_still_yields_a_fresh_catalog() -> None:
+    module = _gateway_module()
+
+    catalog = await _list_models(json.dumps(_evolved_payload()).encode())
+
+    assert catalog.freshness is module.CatalogFreshness.FRESH
+    assert catalog.reason is None
+    assert [model.provider_model_id for model in catalog.models] == [
+        "example/flagship-4",
+        "example/reasoner-mini",
+        "example/voice-omni",
+    ]
+    flagship = catalog.models[0]
+    assert flagship.harbor_model_name == "openrouter/example/flagship-4"
+    assert flagship.display_name == "Example Flagship 4"
+    assert flagship.context_length == 1048576
+    assert flagship.input_modalities == ("text", "image")
+    assert flagship.price.input_usd_per_token == Decimal("0.000002")
+    assert flagship.price.output_usd_per_token == Decimal("0.000008")
+    assert flagship.price.input_cache_write_usd_per_token == Decimal("0.0000025")
+    assert catalog.truncated is False
+
+
+async def test_alias_and_meta_entries_are_excluded_from_the_catalog() -> None:
+    payload = _evolved_payload()
+    raw_ids = [item["id"] for item in payload["data"]]
+
+    catalog = await _list_models(json.dumps(payload).encode())
+
+    assert "~example/flagship-latest" in raw_ids
+    assert "openrouter/auto" in raw_ids
+    assert all(
+        not model.provider_model_id.startswith(("~", "openrouter/"))
+        for model in catalog.models
+    )
+    assert len(catalog.models) == len(raw_ids) - 2
+    assert catalog.provider_total == 3
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("hugging_face_id", ""),
+        ("canonical_slug", ""),
+        ("expiration_date", ""),
+    ],
+)
+async def test_empty_provider_strings_are_accepted(field: str, value: str) -> None:
+    module = _gateway_module()
+    payload = _evolved_payload()
+    payload["data"] = [payload["data"][0]]
+    payload["data"][0][field] = value
+
+    catalog = await _list_models(json.dumps(payload).encode())
+
+    assert catalog.freshness is module.CatalogFreshness.FRESH
+    assert [model.provider_model_id for model in catalog.models] == [
+        "example/flagship-4"
+    ]
+
+
+def _mutate(mutate) -> bytes:
+    payload = _evolved_payload()
+    mutate(payload)
+    return json.dumps(payload).encode()
+
+
+def _drop_prompt(payload: dict) -> None:
+    del payload["data"][0]["pricing"]["prompt"]
+
+
+def _non_numeric_price(payload: dict) -> None:
+    payload["data"][0]["pricing"]["prompt"] = "free"
+
+
+def _data_not_a_list(payload: dict) -> None:
+    payload["data"] = {"example/flagship-4": payload["data"][0]}
+
+
+def _duplicate_ids(payload: dict) -> None:
+    payload["data"] = [payload["data"][0], dict(payload["data"][0])]
+
+
+def _wrong_typed_context_length(payload: dict) -> None:
+    payload["data"][0]["context_length"] = "1048576"
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        _drop_prompt,
+        _non_numeric_price,
+        _data_not_a_list,
+        _duplicate_ids,
+        _wrong_typed_context_length,
+    ],
+)
+async def test_genuinely_malformed_payloads_still_fail_closed(mutate) -> None:
+    module = _gateway_module()
+
+    catalog = await _list_models(_mutate(mutate))
+
+    assert catalog.freshness is module.CatalogFreshness.UNAVAILABLE
+    assert catalog.reason is module.CatalogUnavailableReason.INVALID_RESPONSE
+    assert catalog.models == ()
+
+
+def _deeply_nested(payload: dict) -> None:
+    nested: object = "leaf"
+    for _ in range(40):
+        nested = {"benchmark": nested}
+    payload["data"][0]["benchmarks"] = nested
+
+
+def _oversized_ignored_string(payload: dict) -> None:
+    payload["data"][0]["knowledge_cutoff"] = "x" * 16_385
+
+
+@pytest.mark.parametrize("mutate", [_deeply_nested, _oversized_ignored_string])
+async def test_structural_bounds_still_trip_on_ignored_extras(mutate) -> None:
+    module = _gateway_module()
+
+    catalog = await _list_models(_mutate(mutate))
+
+    assert catalog.reason is module.CatalogUnavailableReason.INVALID_RESPONSE
+    assert catalog.models == ()
+
+
+async def test_oversized_body_is_refused_before_parsing() -> None:
+    module = _gateway_module()
+
+    catalog = await _list_models(b"x" * (2 * 1024 * 1024 + 1))
+
+    assert catalog.reason is module.CatalogUnavailableReason.RESPONSE_TOO_LARGE
+    assert catalog.models == ()
+
+
+def test_provider_response_item_cap_is_retained() -> None:
+    from ge_core.adapters.direct_openrouter_gateway import _ProviderResponse
+
+    schema = _ProviderResponse.model_json_schema()
+
+    assert schema["properties"]["data"]["maxItems"] == 2048
