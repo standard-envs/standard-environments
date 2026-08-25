@@ -19,6 +19,7 @@ from typing import Any
 from uuid import UUID
 
 FORMAT = "ge-reference-harbor-envelope-v1"
+ROTATION_FORMAT = "ge-harbor-verifier-rotation-v1"
 ALLOWLIST = ("reward.json", "reward-details.json", "reward-errors.json")
 
 
@@ -46,8 +47,17 @@ def stage_reference_run(
     destination: Path,
     binding: ReferenceRunBinding,
     hmac_key: bytes,
+    rotated_verifier: bool = True,
 ) -> ReferencePlatformHarborRun:
-    """Copy immutable Harbor bytes and add an independently serialized envelope."""
+    """Copy immutable Harbor bytes and add an independently serialized envelope.
+
+    ``rotated_verifier`` stages the shim's positive rotation record for every
+    trial whose observed scope exists, which is what a real launched run leaves
+    behind after the verifier directory has been replaced with a freshly created
+    one. Pass ``False`` to stage a capture whose verifier directory the graded
+    agent could still have written into -- an unrotated scope -- which is a
+    genuinely different platform state and not merely a missing file.
+    """
     if len(hmac_key) < 32:
         raise ValueError("reference HMAC key must contain at least 32 bytes")
     output = destination / "output"
@@ -81,6 +91,8 @@ def stage_reference_run(
     key_path = state / "hmac.key"
     _write_private(key_path, hmac_key)
 
+    if rotated_verifier:
+        _write_rotation_records(output, state)
     observations = _observations(output, hmac_key)
     journal_payload = {
         "format": FORMAT,
@@ -142,6 +154,43 @@ def hmac_test_vector() -> dict[str, str]:
         "payload_hex": payload.hex(),
         "hmac_sha256": _artifact_hmac(key, relative, identity, payload),
     }
+
+
+def _write_rotation_records(output: Path, state: Path) -> None:
+    """Stage what the shim writes when it rotates one trial's verifier scope.
+
+    The record names the device and inode of the directory standing at the
+    observed scope, because that is what the reader compares against later. A
+    trial with no root ``verifier`` directory -- a multi-step trial, whose scopes
+    live under ``steps/`` -- gets no record, which is correct: there is no
+    observed scope to have rotated.
+    """
+    result = json.loads((output / "result.json").read_text())
+    trials = result.get("trial_results", [])
+    if not trials:
+        trials = [
+            json.loads(path.read_text())
+            for path in sorted(output.glob("*/result.json"))
+        ]
+    for trial in trials:
+        trial_name = trial["trial_name"]
+        verifier = output / trial_name / "verifier"
+        if not verifier.is_dir() or verifier.is_symlink():
+            continue
+        identity = verifier.stat()
+        _write_private(
+            state / f"rotation-status-{trial['id']}.json",
+            _json_bytes(
+                {
+                    "format": ROTATION_FORMAT,
+                    "trial_id": str(trial["id"]),
+                    "trial_name": trial_name,
+                    "quarantine_name": f"verifier-quarantine-{trial['id']}",
+                    "verifier_device": identity.st_dev,
+                    "verifier_inode": identity.st_ino,
+                }
+            ),
+        )
 
 
 def _observations(output: Path, key: bytes) -> list[dict[str, Any]]:

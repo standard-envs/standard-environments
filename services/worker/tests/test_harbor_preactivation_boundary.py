@@ -4,11 +4,13 @@ This is the last rung before trust activation, so it is the rung that has to be
 able to say what the boundary *is* rather than what it is not.  Three things are
 proved here, all of them through callers that already exist:
 
-1.  The untampered control still cannot become trusted.  It runs the real worker
-    terminal path over a platform-owned host state and lands on exactly
-    ``invalid/verifier_isolation_unproven`` -- the single pre-activation
-    placeholder R4b later converts -- with no criterion rows, no sidecars and no
-    ``host_attested`` anywhere in what was persisted.
+1.  The untampered control is the baseline every tampered host state is measured
+    against.  It runs the real worker terminal path over a platform-owned host
+    state and is the only row here that reaches receipt publication.  When this
+    rung was written it landed on ``invalid/verifier_isolation_unproven``, the
+    single pre-activation placeholder; R4b has since converted exactly that
+    classification into ``host_attested``, which is what this rung's
+    carry-forward asked for and is the only assertion here that moved.
 
 2.  The HMAC key that every END observation is signed with never exists outside
     its owner-only state file.  The key is the whole scheme: an attacker who can
@@ -81,10 +83,9 @@ FIXTURE = Path(__file__).parent / "data/harbor_criterion_judged_v1/recovery"
 AUTHORITY_KEY = "_ge_evidence_authority"
 AUTHORITY_REASON_KEY = "_ge_evidence_reason"
 
-#: The one pre-activation placeholder. R4b converts exactly this classification
-#: into ``host_attested``, so every tampered host state below must be
-#: distinguishable from the control by something other than its authority --
-#: here, by whether the platform was willing to seal a receipt at all.
+#: The classification R4b converted into ``host_attested``. Every tampered host
+#: state below still holds it, which is what makes the control's conversion a
+#: conversion of one row rather than of the disposition it shared.
 PLACEHOLDER = "verifier_isolation_unproven"
 
 #: The reference stager's key. Thirty-two known bytes make "did these bytes
@@ -304,10 +305,18 @@ async def _persisted(session, job_id: UUID) -> dict[str, Any]:
 # --------------------------------------------------------------------------
 
 
-async def test_r24a_untampered_control_is_not_activation_eligible(
+async def test_r24a_untampered_control_is_the_activated_baseline(
     session, users, tmp_path: Path
 ) -> None:
-    """The complete valid control still refuses to become trusted evidence."""
+    """The complete valid control is the run every tampered state is measured against.
+
+    R4b flipped this from ``invalid/verifier_isolation_unproven`` to
+    ``host_attested``: the carry-forward this rung recorded was that activation
+    must convert exactly this classification and nothing adjacent to it. What
+    R24a itself claims is unchanged and is what the rest of this assertion still
+    pins -- the run is not relaunched, one trial is ingested, and the control is
+    the row that reaches receipt publication over a private receipt.
+    """
     job, host, runner, service = await _terminal_job(session, tmp_path)
 
     outcome = await service.poll(session, job)
@@ -319,14 +328,11 @@ async def test_r24a_untampered_control_is_not_activation_eligible(
     assert outcome.ingested.n_trials == 1
     assert outcome.ingested.quarantined == ()
     assert runner.submissions == []
-    assert persisted["authority"] == {
-        AUTHORITY_KEY: "invalid",
-        AUTHORITY_REASON_KEY: PLACEHOLDER,
-    }
-    # Sidecars stay blocked, so no criterion metadata can be believed yet.
-    assert persisted["criteria"] == []
+    assert persisted["authority"] == {AUTHORITY_KEY: "host_attested"}
+    # The receipt is what makes the END-hashed sidecars believable, so criterion
+    # metadata is persisted here and nowhere else in this file.
+    assert persisted["criteria"] != []
     assert persisted["rewards"] == {("quality", 0.25), ("real_zero", 0.0)}
-    assert "host_attested" not in persisted["serialized"]
     # The control is the only case that reaches receipt publication. Every
     # refusal below is distinguishable from it by exactly this fact.
     assert host.receipt.is_file()
@@ -370,14 +376,16 @@ def _key_representations(key: bytes) -> tuple[bytes, ...]:
 # 2. the host-state matrix -- real filesystem state only
 # --------------------------------------------------------------------------
 
-#: variant -> (exact invalid reason, may a receipt be sealed, did host-state
-#: discovery refuse the state directory outright).
+#: variant -> (exact invalid reason or ``None`` for the attested control, may a
+#: receipt be sealed, did host-state discovery refuse the state directory
+#: outright).
 #:
-#: The receipt column is the load-bearing one.  Before activation every row here
-#: is ``invalid``, so authority alone cannot separate a tampered host state from
-#: the control.  Whether the platform was willing to seal a receipt over the run
-#: can, and it must never be willing to do so over state whose privacy it did
-#: not verify.
+#: The receipt column is the load-bearing one.  When this matrix was written no
+#: row could be trusted, so authority alone could not separate a tampered host
+#: state from the control and only the receipt column could.  R4b has since
+#: activated the control, which sharpens rather than replaces that: the platform
+#: must never be willing to seal a receipt over state whose privacy it did not
+#: verify, and it must never attest one either.
 #:
 #: The discovery column names *where* each row was refused, which is what makes
 #: a row discriminate its own mutation rather than merely landing on a shared
@@ -387,8 +395,9 @@ def _key_representations(key: bytes) -> tuple[bytes, ...]:
 #: deleted/emptied rows that distinction is the whole point, because it is what
 #: separates "the privacy helper fired" from "the helper's deliberate
 #: absent-file skip was taken and the run still failed closed".
-HOST_STATE_VARIANTS: dict[str, tuple[str, bool, bool]] = {
-    "untampered_control": (PLACEHOLDER, True, False),
+HOST_STATE_VARIANTS: dict[str, tuple[str | None, bool, bool]] = {
+    # The one row that is not a refusal, and the only one R4b converted.
+    "untampered_control": (None, True, False),
     # -- the handoff itself
     "handoff_mode_widened": (PLACEHOLDER, False, True),
     "handoff_extra_hardlink": (PLACEHOLDER, False, True),
@@ -638,9 +647,10 @@ async def test_r24a_tampered_host_state_has_an_exact_invalid_reason(
     resolved_state, is_local = harbor_evidence._discover_local_state(  # noqa: SLF001
         host.output, job.job_id
     )
+    attested = expected_reason is None
     observed = {
         "authority": persisted["authority"],
-        "criteria": persisted["criteria"],
+        "criteria_present": bool(persisted["criteria"]),
         "receipt_sealed": host.receipt.exists() or host.receipt.is_symlink(),
         "receipt_temp": (host.state / ".receipt.json.tmp").exists(),
         "relaunched": bool(runner.submissions),
@@ -649,17 +659,18 @@ async def test_r24a_tampered_host_state_has_an_exact_invalid_reason(
         "discovery_refused": resolved_state is None,
     }
     assert observed == {
-        "authority": {
-            AUTHORITY_KEY: "invalid",
-            AUTHORITY_REASON_KEY: expected_reason,
-        },
-        # Sidecars are blocked for every one of these, so no criterion row may
-        # exist regardless of which refusal fired.
-        "criteria": [],
+        "authority": (
+            {AUTHORITY_KEY: "host_attested"}
+            if attested
+            else {AUTHORITY_KEY: "invalid", AUTHORITY_REASON_KEY: expected_reason}
+        ),
+        # Sidecars are blocked for every refusal, so no criterion row may exist
+        # regardless of which one fired. Only the attested control carries them.
+        "criteria_present": attested,
         "receipt_sealed": receipt_allowed,
         "receipt_temp": False,
         "relaunched": False,
-        "host_attested": False,
+        "host_attested": attested,
         # Every row is the runner-owned layout, so a refusal is always a real
         # refusal and never a silent fall-through to the compatibility path.
         "claims_runner_owned_layout": True,

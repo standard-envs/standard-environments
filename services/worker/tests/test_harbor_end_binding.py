@@ -260,7 +260,11 @@ def test_r13_resource_refusal_skips_only_its_artifacts_with_valid_receipt(
     )
 
     assert classified[resource_trial].reason == "verifier_resource_bounds_exceeded"
-    assert classified[receipt_trial].reason == "verifier_isolation_unproven"
+    # The sibling is untampered and R4b activated it: one refused scope does not
+    # take the batch down with it, which is the point of the assertion.
+    assert classified[receipt_trial] == harbor_evidence.FilesystemEvidence(
+        "host_attested", None, True
+    )
     assert receipt_calls == 1
     resource_artifacts = [
         path

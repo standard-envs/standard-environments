@@ -228,7 +228,7 @@
   "source_sha256": {
     "services/worker/tests/capture_criterion_fixture.py": "6c7080c20557d3cb175f3e52dc9fb5eb577276a57293f612a8c9f27cec19140d",
     "services/worker/tests/local_openai_judge.py": "612bdd74decfc0e87ed669d360e75d01366c2660182164092a245399092df104",
-    "services/worker/tests/reference_receipt_stager.py": "986aa292aace94e88d74941062059d80ac08f46276f692480f8617185f71562d",
+    "services/worker/tests/reference_receipt_stager.py": "f665f1b3f3db98752086bf2d5644bf37a2f9dbf61b70862e89b53c3789104996",
     "uv.lock": "570eab76d9b6921024067fd8160d82a33d38620f4e241b4bf934f43b10a67d2b"
   },
   "uv_lock_sha256": "570eab76d9b6921024067fd8160d82a33d38620f4e241b4bf934f43b10a67d2b",

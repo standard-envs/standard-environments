@@ -443,7 +443,19 @@ async def test_r17a_scrubber_drift_keeps_identical_direct_and_manual_replay_no_w
         output,
     )
     await session.commit()
-    assert not any(outcome.status == "failed" for outcome in manual_replay.outcomes)
+    # Manual job-directory ingest carries no `RunBinding` -- that is R18, and
+    # until it lands the manual path is explicitly incapable of reaching the
+    # trust seam R4b activated. So it can no longer reproduce this trial's
+    # projection and must conflict instead of matching. The half of the claim
+    # that still has to hold is the half that mattered: a replay it cannot
+    # reproduce writes nothing and overwrites nothing.
+    assert [(outcome.status, outcome.detail) for outcome in manual_replay.outcomes] == [
+        (
+            "failed",
+            "trial result quarantined after structural validation "
+            "(receipt_payload_conflict)",
+        )
+    ]
     after_manual = await _relational_snapshot(session, job.job_id, trial_id)
     assert after_manual == before
     serialized_after = json.dumps(after_manual, default=str, sort_keys=True)
@@ -589,11 +601,11 @@ async def test_r17a_conflict_preserves_canonical_and_relational_outcome(
     if mutation not in {"receipt_bytes", "receipt_payload"}:
         assert mutated_canonical == canonical
     assert after == before
-    assert before["trial_payload"][AUTHORITY_KEY] == "invalid"
-    assert before["trial_payload"][AUTHORITY_REASON_KEY] == (
-        "verifier_isolation_unproven"
-    )
-    assert "host_attested" not in json.dumps(after, default=str, sort_keys=True)
+    # The first ingest is the activated control -- which is what makes "the
+    # conflicting replay changed nothing" a claim about trusted state rather
+    # than about a run that had already refused.
+    assert before["trial_payload"][AUTHORITY_KEY] == "host_attested"
+    assert AUTHORITY_REASON_KEY not in before["trial_payload"]
     assert runner.submissions == []
     assert runner.collect_calls == 1
     assert job.attempts == attempts_before

@@ -720,8 +720,8 @@ async def test_r16a_worker_handoff_strips_reserved_artifacts_before_hmac_and_row
     assert RESERVED_SENTINEL not in receipt
     trial = await session.scalar(sa.select(Trial).where(Trial.job_id == job.job_id))
     assert trial is not None
-    assert trial.harbor_payload[AUTHORITY_KEY] == "invalid"
-    assert trial.harbor_payload[AUTHORITY_REASON_KEY] == "verifier_isolation_unproven"
+    assert trial.harbor_payload[AUTHORITY_KEY] == "host_attested"
+    assert AUTHORITY_REASON_KEY not in trial.harbor_payload
     assert trial.harbor_payload["user_extension"] == PRESERVED_VALUE
     assert trial.harbor_payload["config"]["user_extension"] == PRESERVED_VALUE
     _assert_no_reserved(
@@ -744,14 +744,34 @@ async def test_r16a_worker_handoff_strips_reserved_artifacts_before_hmac_and_row
             sa.select(TrialReward).where(TrialReward.trial_id == trial.trial_id)
         )
     }
-    assert criteria == []
+    # R4b activated this run, so the sanitized sidecars are now believed. That
+    # makes the reserved-field claim sharper rather than weaker: the criterion
+    # rows exist, and not one of them carries a reserved key, a forged id or the
+    # sentinel the fixture injected everywhere the stripper had to reach.
+    assert criteria != []
+    assert not any(
+        RESERVED_SENTINEL in str(value) or str(value).startswith("_ge_")
+        for row in criteria
+        for value in (
+            row.criterion_id,
+            row.criterion_name,
+            row.dimension,
+            row.raw,
+            row.reasoning,
+            row.description,
+        )
+        if value is not None
+    )
+    # The sanitized verifier error is believed for the same reason the criterion
+    # rows are, and it is the sanitized one: the reserved sibling the fixture put
+    # beside it never reaches a row.
     assert rewards == {
         ("quality", 0.25, "scored"),
         ("real_zero", 0.0, "scored"),
+        ("diagnostic", None, "errored"),
     }
     assert RESERVED_SENTINEL not in caplog.text
     assert RESERVED_SENTINEL not in json.dumps(trial.harbor_payload, sort_keys=True)
-    assert "host_attested" not in json.dumps(trial.harbor_payload, sort_keys=True)
 
 
 async def test_r16a_post_end_reserved_rewrite_keeps_r10_hmac_precedence(

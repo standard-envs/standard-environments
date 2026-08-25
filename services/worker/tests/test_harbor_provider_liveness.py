@@ -464,8 +464,11 @@ async def test_r11_async_result_ingest_keeps_event_loop_heartbeat_live(
         "provider_probes": Counter({AGENT_SESSION: 1, VERIFIER_SESSION: 1}),
         "artifact_reads": 3,
         "heartbeat_advanced_during_probe": True,
-        "authority": "invalid",
-        "reason": "verifier_isolation_unproven",
+        # R4b activated this control. The heartbeat claim is about the probe
+        # leaving the event loop, and it has to be proved on the path that
+        # actually publishes rather than on one that refused first.
+        "authority": "host_attested",
+        "reason": None,
     }
 
 
