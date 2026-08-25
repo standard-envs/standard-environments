@@ -17,7 +17,6 @@ part a test could get wrong -- are still M1's.
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 import shutil
 import tempfile
@@ -31,7 +30,6 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
-import rfc8785
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import (
@@ -64,6 +62,12 @@ from ge_api.db.tables import (
 )
 from ge_api.db.tables import Task as TaskRow
 from ge_api.services.bundles import harbor_content_digest
+from ge_api.services.harbor_dataset_curate import (
+    MANIFEST_NAME,
+    digest_bytes,
+    write_manifest,
+    write_object,
+)
 from ge_api.services.harbor_dataset_import import (
     AppRecord,
     HarborDatasetImporter,
@@ -86,12 +90,16 @@ from ge_api.services.harbor_dataset_publish import (
 from ge_api.services.image_spec import directory_digest
 from ge_api.services.ingest import ManifestEntry, dataset_content_hash
 from ge_core.adapters.local_storage import LocalFileStorage
-from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
+from ge_core.layer_manifest import (
+    LayerEntry,
+    encode_layer_manifest,
+    tree_entries,
+    tree_resources,
+)
 from ge_core.models.catalog import ComponentKind, McpTransport, SecurityReviewState
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.storage import ObjectStorage, StoredObject
 
-MANIFEST_NAME = "harbor-dataset-manifest.v1.json"
 SOURCE_DATASET_ROOT = Path(__file__).parent / "data/harbor-dataset-v1"
 COMPONENT_PATH = "components/secret-app"
 COMPONENT_SLUG = "secret-app"
@@ -107,68 +115,15 @@ class CanonicalFixture:
     manifest_digest: str
 
 
-def _sha256(data: bytes) -> str:
-    return f"sha256:{hashlib.sha256(data).hexdigest()}"
-
-
-def _write_object(root: Path, data: bytes) -> str:
-    digest = _sha256(data)
-    hexdigest = digest.removeprefix("sha256:")
-    target = root / "objects/sha256" / hexdigest[:2] / hexdigest[2:4] / hexdigest
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(data)
-    return digest
-
-
-def _tree_entries(root: Path) -> list[LayerEntry]:
-    """The layer entries `LocalManifestReader.snapshot_tree` would produce.
-
-    Same rule the reader applies: directories carry no metadata, files carry
-    content digest, size, and a mode normalised to 0644/0755 by the execute
-    bit alone.
-    """
-    entries: list[LayerEntry] = []
-    for path in sorted(root.rglob("*"), key=lambda item: item.relative_to(root)):
-        relative = path.relative_to(root).as_posix()
-        if path.is_dir():
-            entries.append(LayerEntry(path=relative, directory=True))
-            continue
-        payload = path.read_bytes()
-        entries.append(
-            LayerEntry(
-                path=relative,
-                digest=_sha256(payload),
-                size=len(payload),
-                mode=0o755 if path.stat().st_mode & 0o111 else 0o644,
-            )
-        )
-    return entries
-
-
-def _tree_resources(entries: list[LayerEntry]) -> dict[str, int]:
-    files = [entry for entry in entries if not entry.directory]
-    return {
-        "file_count": len(files),
-        "logical_bytes": sum(entry.size or 0 for entry in files),
-        "max_file_bytes": max((entry.size or 0 for entry in files), default=0),
-    }
-
-
 def _read_manifest(root: Path) -> dict[str, Any]:
     return json.loads((root / MANIFEST_NAME).read_bytes())
-
-
-def _write_manifest(root: Path, document: dict[str, Any]) -> str:
-    raw = rfc8785.dumps(document) + b"\n"
-    (root / MANIFEST_NAME).write_bytes(raw)
-    return _sha256(raw)
 
 
 def write_base_fixture(root: Path) -> CanonicalFixture:
     """The checked-in single-task, no-app dataset, copied somewhere writable."""
     shutil.copytree(SOURCE_DATASET_ROOT, root)
     raw = (root / MANIFEST_NAME).read_bytes()
-    return CanonicalFixture(root=root, manifest_digest=_sha256(raw))
+    return CanonicalFixture(root=root, manifest_digest=digest_bytes(raw))
 
 
 def write_acceptance_fixture(root: Path) -> CanonicalFixture:
@@ -181,7 +136,7 @@ def write_acceptance_fixture(root: Path) -> CanonicalFixture:
     component_root.mkdir(parents=True)
     payload = b"ticket116 reviewed component fixture\n"
     (component_root / "component.txt").write_bytes(payload)
-    blob_digest = _write_object(root, payload)
+    blob_digest = write_object(root, payload)
     layer_bytes = encode_layer_manifest(
         [
             LayerEntry(
@@ -192,7 +147,7 @@ def write_acceptance_fixture(root: Path) -> CanonicalFixture:
             )
         ]
     )
-    layer_digest = _write_object(root, layer_bytes)
+    layer_digest = write_object(root, layer_bytes)
     component_digest = directory_digest(component_root)
     app = {
         "component": {
@@ -248,9 +203,7 @@ def write_acceptance_fixture(root: Path) -> CanonicalFixture:
         ]
     )
     document["objects"].sort(key=lambda item: item["digest"])
-    raw = rfc8785.dumps(document) + b"\n"
-    manifest_path.write_bytes(raw)
-    return CanonicalFixture(root=root, manifest_digest=_sha256(raw))
+    return CanonicalFixture(root=root, manifest_digest=write_manifest(root, document))
 
 
 def _private_app_record(root: Path) -> dict[str, Any]:
@@ -260,20 +213,20 @@ def _private_app_record(root: Path) -> dict[str, Any]:
     payload = b"ticket116 private component fixture\n"
     (component_root / "server.py").write_bytes(payload)
     seed = b"ticket116 private seed world\n"
-    seed_digest = _write_object(root, seed)
-    entries = _tree_entries(component_root)
+    seed_digest = write_object(root, seed)
+    entries = tree_entries(component_root)
     for entry in entries:
         if entry.digest is not None:
-            _write_object(root, (component_root / entry.path).read_bytes())
+            write_object(root, (component_root / entry.path).read_bytes())
     layer_bytes = encode_layer_manifest(entries)
-    layer_digest = _write_object(root, layer_bytes)
+    layer_digest = write_object(root, layer_bytes)
     return {
         "component": {
             "digest": directory_digest(component_root),
             "kind": "catalog_app",
             "layer_manifest_digest": layer_digest,
             "path": PRIVATE_PATH,
-            "resources": _tree_resources(entries),
+            "resources": tree_resources(entries),
         },
         "definition": {
             "args": ["--serve"],
@@ -343,10 +296,10 @@ def write_private_app_fixture(root: Path) -> CanonicalFixture:
     )
     seen = {item["digest"] for item in document["objects"]}
     for path in sorted((root / "objects/sha256").rglob("*")):
-        if not path.is_file() or _sha256(path.read_bytes()) in seen:
+        if not path.is_file() or digest_bytes(path.read_bytes()) in seen:
             continue
         payload = path.read_bytes()
-        digest = _sha256(payload)
+        digest = digest_bytes(payload)
         seen.add(digest)
         document["objects"].append(
             {
@@ -365,7 +318,7 @@ def write_private_app_fixture(root: Path) -> CanonicalFixture:
             }
         )
     document["objects"].sort(key=lambda item: item["digest"])
-    return CanonicalFixture(root=root, manifest_digest=_write_manifest(root, document))
+    return CanonicalFixture(root=root, manifest_digest=write_manifest(root, document))
 
 
 def write_two_task_fixture(root: Path) -> CanonicalFixture:
@@ -387,10 +340,10 @@ def write_two_task_fixture(root: Path) -> CanonicalFixture:
         b'name = "fixture/minimal-no-app"', b'name = "fixture/minimal-no-app-2"'
     )
     task_toml.write_bytes(renamed)
-    renamed_digest = _write_object(root, renamed)
-    entries = _tree_entries(target_dir)
+    renamed_digest = write_object(root, renamed)
+    entries = tree_entries(target_dir)
     layer_bytes = encode_layer_manifest(entries)
-    layer_digest = _write_object(root, layer_bytes)
+    layer_digest = write_object(root, layer_bytes)
     second = dict(original)
     second["ordinal"] = 1
     second["source_task_id"] = "minimal-no-app-2"
@@ -398,7 +351,7 @@ def write_two_task_fixture(root: Path) -> CanonicalFixture:
     second["bundle_path"] = "tasks/minimal-no-app-2"
     second["bundle_digest"] = harbor_content_digest(target_dir)
     second["bundle_manifest_digest"] = layer_digest
-    second["resources"] = _tree_resources(entries)
+    second["resources"] = tree_resources(entries)
     document["tasks"] = [original, second]
     document["objects"].append(
         {
@@ -417,7 +370,7 @@ def write_two_task_fixture(root: Path) -> CanonicalFixture:
         }
     )
     document["objects"].sort(key=lambda item: item["digest"])
-    return CanonicalFixture(root=root, manifest_digest=_write_manifest(root, document))
+    return CanonicalFixture(root=root, manifest_digest=write_manifest(root, document))
 
 
 def write_redescribed_fixture(root: Path, description: str) -> CanonicalFixture:
@@ -431,7 +384,7 @@ def write_redescribed_fixture(root: Path, description: str) -> CanonicalFixture:
     write_base_fixture(root)
     document = _read_manifest(root)
     document["dataset"]["description"] = description
-    return CanonicalFixture(root=root, manifest_digest=_write_manifest(root, document))
+    return CanonicalFixture(root=root, manifest_digest=write_manifest(root, document))
 
 
 def write_unique_fixture(
@@ -472,16 +425,16 @@ def write_unique_fixture(
         f'name = "fixture/minimal-no-app-{suffix}"'.encode(),
     )
     task_toml.write_bytes(renamed)
-    renamed_digest = _write_object(root, renamed)
-    entries = _tree_entries(target_dir)
+    renamed_digest = write_object(root, renamed)
+    entries = tree_entries(target_dir)
     layer_bytes = encode_layer_manifest(entries)
-    layer_digest = _write_object(root, layer_bytes)
+    layer_digest = write_object(root, layer_bytes)
     task["source_task_id"] = f"minimal-no-app-{suffix}"
     task["harbor_name"] = f"fixture/minimal-no-app-{suffix}"
     task["bundle_path"] = f"tasks/minimal-no-app-{suffix}"
     task["bundle_digest"] = harbor_content_digest(target_dir)
     task["bundle_manifest_digest"] = layer_digest
-    task["resources"] = _tree_resources(entries)
+    task["resources"] = tree_resources(entries)
     document["dataset"]["name"] = f"fixture/ticket116-{suffix}"
     if description is not None:
         document["dataset"]["description"] = description
@@ -505,7 +458,7 @@ def write_unique_fixture(
         ]
     )
     document["objects"].sort(key=lambda item: item["digest"])
-    return CanonicalFixture(root=root, manifest_digest=_write_manifest(root, document))
+    return CanonicalFixture(root=root, manifest_digest=write_manifest(root, document))
 
 
 def write_renamed_private_app_fixture(root: Path, suffix: str) -> CanonicalFixture:
@@ -594,7 +547,7 @@ def _falsified(receipt: StoredObject) -> StoredObject:
     """The same receipt reporting a digest and a size nothing ever stored."""
     return receipt.model_copy(
         update={
-            "digest": _sha256(b"a receipt for bytes that were never written"),
+            "digest": digest_bytes(b"a receipt for bytes that were never written"),
             "size_bytes": receipt.size_bytes + 1,
         }
     )
@@ -963,7 +916,7 @@ async def validated_import(
 _PRIVATE_APP_DEGRADATIONS: dict[str, dict[str, Any]] = {
     "stateful_without_seed": {"seed_data_digest": None},
     "seed_digest_not_declared": {
-        "seed_data_digest": _sha256(b"seed bytes this dataset never carried")
+        "seed_data_digest": digest_bytes(b"seed bytes this dataset never carried")
     },
 }
 
@@ -1592,7 +1545,7 @@ async def insert_reviewed_binding_for(
         org="fixture",
         name=app_identity,
         version=PRIVATE_VERSION,
-        digest=_sha256(f"reviewed component tree for {app_identity}".encode()),
+        digest=digest_bytes(f"reviewed component tree for {app_identity}".encode()),
         publisher_id=admin_user_id,
         app_id=app.app_id,
         review_state=SecurityReviewState.APPROVED,
@@ -1607,7 +1560,7 @@ async def insert_reviewed_binding_for(
             app_version=PRIVATE_VERSION,
             component_id=component.component_id,
             component_digest=component.digest,
-            layer_manifest_digest=_sha256(
+            layer_manifest_digest=digest_bytes(
                 f"reviewed layer manifest for {app_identity}".encode()
             ),
         )
@@ -1707,7 +1660,7 @@ async def seed_component_case(
             record,
             app_state=approved,
             component_state=approved,
-            digest=_sha256(b"a tree that is not the declared component"),
+            digest=digest_bytes(b"a tree that is not the declared component"),
         )
         return
     # The last two are approved, current, and at the exact declared digest --
@@ -1818,7 +1771,7 @@ async def seed_conflicting_task(
     """Occupy the declared Harbor identity with bytes that are not the import's."""
     record = validated.tasks[0].record
     org, _, name = record.harbor_name.partition("/")
-    wrong = _sha256(f"conflicting-{conflict_field}-{uuid4()}".encode())
+    wrong = digest_bytes(f"conflicting-{conflict_field}-{uuid4()}".encode())
     if conflict_field == "bundle_digest":
         digest, archive_digest = wrong, record.bundle_manifest_digest
     elif conflict_field == "bundle_manifest_digest":

@@ -7,7 +7,7 @@ import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 VERSION = 3
 LEGACY_VERSION = 2
@@ -34,6 +34,41 @@ class LayerEntry:
 
 def digest_bytes(data: bytes) -> str:
     return f"sha256:{hashlib.sha256(data).hexdigest()}"
+
+
+def tree_entries(root: Path) -> list[LayerEntry]:
+    """The layer entries `LocalManifestReader.snapshot_tree` would produce.
+
+    Same rule the reader applies: directories carry no metadata, files carry
+    content digest, size, and a mode normalised to 0644/0755 by the execute
+    bit alone.
+    """
+    entries: list[LayerEntry] = []
+    for path in sorted(root.rglob("*"), key=lambda item: item.relative_to(root)):
+        relative = path.relative_to(root).as_posix()
+        if path.is_dir():
+            entries.append(LayerEntry(path=relative, directory=True))
+            continue
+        payload = path.read_bytes()
+        entries.append(
+            LayerEntry(
+                path=relative,
+                digest=digest_bytes(payload),
+                size=len(payload),
+                mode=EXECUTABLE_MODE if path.stat().st_mode & 0o111 else REGULAR_MODE,
+            )
+        )
+    return entries
+
+
+def tree_resources(entries: Sequence[LayerEntry]) -> dict[str, int]:
+    """The resource envelope the manifest records for one tree."""
+    files = [entry for entry in entries if not entry.directory]
+    return {
+        "file_count": len(files),
+        "logical_bytes": sum(entry.size or 0 for entry in files),
+        "max_file_bytes": max((entry.size or 0 for entry in files), default=0),
+    }
 
 
 def _path(raw: object) -> str:
