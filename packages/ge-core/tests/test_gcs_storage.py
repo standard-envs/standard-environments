@@ -25,7 +25,7 @@ import ge_core.adapters.factory as storage_factory
 from ge_core.adapters.factory import build_object_storage
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.config import Settings, StorageBackend
-from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
+from ge_core.layer_manifest import LayerEntry
 
 BUCKET = "ticket-119-cas"
 PROJECT = "ticket-119-project"
@@ -45,6 +45,22 @@ class AdcLikeCredentials:
     def refresh(self, request: object) -> None:
         self.refresh_requests.append(request)
         self.refresh_thread_ids.append(threading.get_ident())
+        self.token = self.refreshed_token
+        self.valid = True
+
+
+class BlockingRefreshCredentials(AdcLikeCredentials):
+    def __init__(self) -> None:
+        super().__init__(valid=False)
+        self.refresh_started = threading.Event()
+        self.refresh_release = threading.Event()
+
+    def refresh(self, request: object) -> None:
+        self.refresh_requests.append(request)
+        self.refresh_thread_ids.append(threading.get_ident())
+        self.refresh_started.set()
+        if not self.refresh_release.wait(timeout=2):
+            raise TimeoutError("credential refresh was never released")
         self.token = self.refreshed_token
         self.valid = True
 
@@ -347,7 +363,7 @@ async def test_pagination_retries_a_transient_page_fetch_without_truncation() ->
         digest = digest_of(payload)
         expected.append(digest)
         bucket.put_digest(digest, payload)
-    bucket.list_page_failures["100"] = [
+    bucket.list_page_failures["opaque-page:100"] = [
         google_exception("ServiceUnavailable", "transient page fetch")
     ]
     storage = gcs_storage(client, BUCKET)
@@ -368,13 +384,46 @@ async def test_pagination_raises_when_transient_page_retries_are_exhausted() -> 
         google_exception("ServiceUnavailable", f"persistent page fetch {attempt}")
         for attempt in range(4)
     ]
-    bucket.list_page_failures["100"] = failures.copy()
+    bucket.list_page_failures["opaque-page:100"] = failures.copy()
     storage = gcs_storage(client, BUCKET)
 
     with pytest.raises(type(failures[0]), match="persistent page fetch 3"):
         _ = [digest async for digest in storage.iter_digests()]
 
     assert bucket.pages_requested == 5
+
+
+@pytest.mark.parametrize("caller_prefix", ["abc", "sha256:abc"])
+async def test_digest_prefix_is_pushed_to_lazy_retried_pages_with_opaque_tokens(
+    caller_prefix: str,
+) -> None:
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    matching = [f"sha256:abc{index:061x}" for index in range(101)]
+    outside_prefix = "sha256:" + "abd" + "2" * 61
+    for digest in [*matching, outside_prefix]:
+        bucket.put_digest(digest, digest.encode())
+    bucket.list_page_failures["opaque-page:100"] = [
+        google_exception("ServiceUnavailable", "retry narrowed page")
+    ]
+    storage = gcs_storage(client, BUCKET)
+
+    iterator = storage.iter_digests(caller_prefix)
+    assert await anext(iterator) == matching[0]
+    assert bucket.pages_requested == 1
+
+    assert [digest async for digest in iterator] == matching[1:]
+    assert bucket.pages_requested == 3
+    assert [call["prefix"] for call in bucket.list_calls] == [
+        "sha256/ab/c",
+        "sha256/ab/c",
+        "sha256/ab/c",
+    ]
+    assert [call["page_token"] for call in bucket.list_calls] == [
+        None,
+        "opaque-page:100",
+        "opaque-page:100",
+    ]
 
 
 def _ttl_seconds(expiration: dt.timedelta | dt.datetime | int | float) -> int:
@@ -454,6 +503,31 @@ async def test_signed_urls_refresh_keyless_adc_credentials() -> None:
     assert "private_key" not in call
     assert "credentials" not in call
     assert not hasattr(credentials, "signer")
+
+
+async def test_simultaneous_signed_urls_share_one_credential_refresh() -> None:
+    client = FakeStorageClient()
+    credentials = BlockingRefreshCredentials()
+    storage = native_gcs_module().GcsStorage(
+        BUCKET,
+        project=PROJECT,
+        client=client,
+        credentials=credentials,
+        signing_service_account=SIGNING_ACCOUNT,
+    )
+    digest = digest_of(b"simultaneous signing")
+    pending = [asyncio.create_task(storage.url_for(digest)) for _ in range(8)]
+
+    assert await asyncio.to_thread(credentials.refresh_started.wait, 1)
+    await asyncio.sleep(0.1)
+    refreshes_while_blocked = len(credentials.refresh_requests)
+    credentials.refresh_release.set()
+    urls = await asyncio.gather(*pending)
+
+    assert refreshes_while_blocked == 1
+    assert len(credentials.refresh_requests) == 1
+    assert len(urls) == 8
+    assert len(client.bucket(BUCKET).signed_calls) == 8
 
 
 async def test_signed_url_refresh_and_iam_signing_do_not_block_the_event_loop() -> None:
@@ -757,33 +831,6 @@ async def test_spec_review_materialisations_are_bounded_to_two(
     )
 
     assert bucket.max_active_operations == 2
-
-
-async def test_spec_review_layered_logical_size_is_bounded_before_blob_download(
-    tmp_path: Path,
-) -> None:
-    client = FakeStorageClient()
-    bucket = client.bucket(BUCKET)
-    storage = gcs_storage(client, BUCKET)
-    half = 128 * 1024**3
-    manifest = encode_layer_manifest(
-        [
-            LayerEntry(path="first", digest="sha256:" + "1" * 64, size=half),
-            LayerEntry(path="second", digest="sha256:" + "2" * 64, size=half + 1),
-        ]
-    )
-    stored = await storage.put_bytes(manifest)
-    bucket.remote_calls.clear()
-    target = tmp_path / "oversized-target"
-
-    with pytest.raises(ValueError, match="256|logical|size"):
-        await storage.materialise_dir(stored.digest, target)
-
-    assert [operation for operation, _kwargs in bucket.remote_calls] == [
-        "reload",
-        "download_as_bytes",
-    ]
-    assert not target.exists()
 
 
 async def test_invalid_digest_fails_before_any_google_operation() -> None:

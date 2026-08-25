@@ -14,8 +14,12 @@ from gcs_test_support import (
 )
 
 from ge_core.adapters.local_storage import LocalFileStorage
-from ge_core.layer_manifest import decode_layer_manifest
-from ge_core.ports.storage import ObjectStorage
+from ge_core.layer_manifest import (
+    LayerEntry,
+    decode_layer_manifest,
+    encode_layer_manifest,
+)
+from ge_core.ports.storage import MAX_MATERIALISATION_LOGICAL_SIZE_BYTES, ObjectStorage
 
 
 @pytest.fixture(params=["local", "gcs"])
@@ -134,6 +138,36 @@ async def test_materialise_missing_and_corrupt_manifests_leaves_no_partial_targe
     with pytest.raises(ValueError, match="manifest|json|utf-8|canonical"):
         await storage.materialise_dir(malformed.digest, malformed_target)
     assert not malformed_target.exists()
+
+
+async def test_materialise_rejects_shared_logical_size_limit_without_large_data(
+    storage_case: str, tmp_path: Path
+) -> None:
+    storage, bucket = _storage(storage_case, tmp_path)
+    manifest = encode_layer_manifest(
+        [
+            LayerEntry(
+                path="within-limit",
+                digest="sha256:" + "1" * 64,
+                size=MAX_MATERIALISATION_LOGICAL_SIZE_BYTES,
+            ),
+            LayerEntry(path="one-byte-over", digest="sha256:" + "2" * 64, size=1),
+        ]
+    )
+    stored = await storage.put_bytes(manifest)
+    if bucket is not None:
+        bucket.remote_calls.clear()
+    target = tmp_path / "oversized-target"
+
+    with pytest.raises(ValueError, match="256|logical|size"):
+        await storage.materialise_dir(stored.digest, target)
+
+    assert not target.exists()
+    if bucket is not None:
+        assert [operation for operation, _kwargs in bucket.remote_calls] == [
+            "reload",
+            "download_as_bytes",
+        ]
 
 
 async def test_materialise_missing_layer_blob_removes_every_partial_file(

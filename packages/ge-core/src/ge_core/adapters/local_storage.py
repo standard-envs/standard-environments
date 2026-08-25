@@ -43,7 +43,7 @@ from ge_core.layer_manifest import (
     digest_bytes,
     encode_layer_manifest,
 )
-from ge_core.ports.storage import StoredObject
+from ge_core.ports.storage import StoredObject, enforce_materialisation_logical_size
 
 _ALGO = "sha256"
 _FANOUT = (2, 4)  # <hex[0:2]>/<hex[2:4]>/<hex>
@@ -379,6 +379,7 @@ class LocalFileStorage:
         if digest_bytes(raw) != digest:
             raise ValueError("layer manifest does not match its content address")
         entries = decode_layer_manifest(raw)
+        enforce_materialisation_logical_size(entry.size or 0 for entry in entries)
         target = Path(target)
         if target.is_symlink() or (target.exists() and not target.is_dir()):
             raise ValueError("materialisation target must be a directory")

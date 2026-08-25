@@ -8,6 +8,7 @@ import shutil
 import stat
 import tarfile
 import tempfile
+import threading
 import time
 from collections.abc import AsyncIterator, Callable, Coroutine
 from contextlib import suppress
@@ -41,11 +42,10 @@ from ge_core.layer_manifest import (
     digest_bytes,
     encode_layer_manifest,
 )
-from ge_core.ports.storage import StoredObject
+from ge_core.ports.storage import StoredObject, enforce_materialisation_logical_size
 
 _TIMEOUT = 30.0
 _MAX_ATTEMPTS = 4
-_MAX_LOGICAL_SIZE = 256 * 1024**3
 _TRANSIENT = (
     BadGateway,
     DeadlineExceeded,
@@ -67,6 +67,21 @@ def _key_for(digest: str) -> str:
     ):
         raise ValueError(f"expected 'sha256:<64 hex>', got {digest!r}")
     return f"sha256/{hexdigest[:2]}/{hexdigest[2:4]}/{hexdigest}"
+
+
+def _key_prefix_for(prefix: str) -> str:
+    digest_prefix = "sha256:"
+    if digest_prefix.startswith(prefix):
+        hexdigest_prefix = ""
+    elif prefix.startswith(digest_prefix):
+        hexdigest_prefix = prefix.removeprefix(digest_prefix)
+    else:
+        hexdigest_prefix = prefix
+    if len(hexdigest_prefix) <= 2:
+        return f"sha256/{hexdigest_prefix}"
+    if len(hexdigest_prefix) <= 4:
+        return f"sha256/{hexdigest_prefix[:2]}/{hexdigest_prefix[2:]}"
+    return f"sha256/{hexdigest_prefix[:2]}/{hexdigest_prefix[2:4]}/{hexdigest_prefix}"
 
 
 def _digest_file(path: Path) -> tuple[str, int]:
@@ -160,6 +175,7 @@ class GcsStorage:
         self._signing_service_account = signing_service_account
         self._bucket = self._client.bucket(bucket)
         self._operations = asyncio.Semaphore(max_concurrency)
+        self._credential_refresh = threading.Lock()
         self._materialisations = asyncio.Semaphore(2)
         self._uploads: dict[str, asyncio.Task[bool]] = {}
         if native_client:
@@ -442,9 +458,7 @@ class GcsStorage:
     async def _materialise_dir(self, digest: str, target: Path) -> None:
         raw = await self._read_bytes(digest)
         entries = decode_layer_manifest(raw)
-        logical_size = sum(entry.size or 0 for entry in entries)
-        if logical_size > _MAX_LOGICAL_SIZE:
-            raise ValueError("layered directory exceeds 256 GiB logical size")
+        enforce_materialisation_logical_size(entry.size or 0 for entry in entries)
         target = Path(target)
         remove_root = await self._finish_on_cancel(
             asyncio.to_thread(_validate_materialisation_target, target)
@@ -520,10 +534,12 @@ class GcsStorage:
         except NotFound:
             return False
 
-    def _list_page(self, page_token: str | None) -> tuple[list[Any], str | None]:
+    def _list_page(
+        self, provider_prefix: str, page_token: str | None
+    ) -> tuple[list[Any], str | None]:
         iterator = self._client.list_blobs(
             self._bucket,
-            prefix="sha256/",
+            prefix=provider_prefix,
             page_size=100,
             page_token=page_token,
             timeout=_TIMEOUT,
@@ -535,9 +551,12 @@ class GcsStorage:
         return list(page), cast("str | None", iterator.next_page_token)
 
     async def iter_digests(self, prefix: str = "") -> AsyncIterator[str]:
+        provider_prefix = _key_prefix_for(prefix)
         page_token: str | None = None
         while True:
-            page, next_page_token = await self._call(self._list_page, page_token)
+            page, next_page_token = await self._call(
+                self._list_page, provider_prefix, page_token
+            )
             for blob in page:
                 hexdigest = blob.name.rsplit("/", 1)[-1]
                 digest = f"sha256:{hexdigest}"
@@ -552,12 +571,14 @@ class GcsStorage:
     def _generate_signed_url(
         blob: Any,
         credentials: Credentials,
+        refresh_lock: Any,
         signing_service_account: str,
         expires_seconds: int,
     ) -> str:
-        if not credentials.valid:
-            credentials.refresh(Request())
-        access_token = credentials.token
+        with refresh_lock:
+            if not credentials.valid:
+                credentials.refresh(Request())
+            access_token = credentials.token
         if not isinstance(access_token, str) or not access_token:
             raise RefreshError("ADC credentials did not provide an access token")
         return str(
@@ -583,6 +604,7 @@ class GcsStorage:
             self._generate_signed_url,
             blob,
             credentials,
+            self._credential_refresh,
             signing_service_account,
             ttl,
         )

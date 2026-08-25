@@ -211,17 +211,32 @@ class FakePageIterator:
         self._kwargs = kwargs
         self.next_page_token = page_token
 
+    @staticmethod
+    def _offset(page_token: str | None) -> int:
+        if page_token is None:
+            return 0
+        marker, separator, offset = page_token.partition(":")
+        if marker != "opaque-page" or separator != ":":
+            raise AssertionError(
+                f"page token was not passed through opaquely: {page_token}"
+            )
+        return int(offset)
+
+    @staticmethod
+    def _page_token(offset: int) -> str:
+        return f"opaque-page:{offset}"
+
     @property
     def pages(self) -> Iterator[list[FakeBlob]]:
         names = sorted(
             name for name in self._bucket.objects if name.startswith(self._prefix)
         )
-        start = int(self.next_page_token or "0")
+        start = self._offset(self.next_page_token)
         for offset in range(start, len(names), self._page_size):
             self._bucket._enter_remote("list_page", self._kwargs)
             try:
                 self._bucket.pages_requested += 1
-                page_token = None if offset == 0 else str(offset)
+                page_token = None if offset == 0 else self._page_token(offset)
                 page_failures = self._bucket.list_page_failures.get(page_token, [])
                 failure = page_failures.pop(0) if page_failures else None
                 if failure is not None:
@@ -229,7 +244,7 @@ class FakePageIterator:
                 page = names[offset : offset + self._page_size]
                 next_offset = offset + self._page_size
                 self.next_page_token = (
-                    str(next_offset) if next_offset < len(names) else None
+                    self._page_token(next_offset) if next_offset < len(names) else None
                 )
             finally:
                 self._bucket._leave_remote()
@@ -247,6 +262,7 @@ class FakeBucket:
         self.page_size = 100
         self.objects: dict[str, FakeObject] = {}
         self.upload_calls: list[dict[str, Any]] = []
+        self.list_calls: list[dict[str, Any]] = []
         self.signed_calls: list[dict[str, Any]] = []
         self.signed_thread_ids: list[int] = []
         self.remote_calls: list[tuple[str, dict[str, Any]]] = []
@@ -280,6 +296,14 @@ class FakeBucket:
         page_token: str | None = None,
         **kwargs: Any,
     ) -> FakePageIterator:
+        self.list_calls.append(
+            {
+                "prefix": prefix,
+                "page_size": page_size,
+                "page_token": page_token,
+                **kwargs,
+            }
+        )
         return FakePageIterator(
             self,
             prefix=prefix,
