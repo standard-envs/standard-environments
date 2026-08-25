@@ -1,0 +1,85 @@
+{
+  "data": [
+    {
+      "id": "example/gemini-precision",
+      "canonical_slug": "example/gemini-precision",
+      "hugging_face_id": "",
+      "name": "Example Gemini Precision",
+      "created": 1750000000,
+      "description": "Sanitized fixture -- invented ids; prices carry the live digit counts.",
+      "context_length": 1048576,
+      "architecture": {
+        "modality": "text->text",
+        "tokenizer": "Example",
+        "instruct_type": null,
+        "input_modalities": ["text"],
+        "output_modalities": ["text"]
+      },
+      "pricing": {
+        "prompt": "0.0000003",
+        "completion": "0.0000025",
+        "request": "0",
+        "image": "0",
+        "input_cache_read": "0.000000075",
+        "input_cache_write": "0.0000000833333333333333",
+        "input_cache_write_1h": "0.000000125",
+        "overrides": {}
+      },
+      "supported_parameters": ["temperature", "tools"],
+      "supported_voices": null,
+      "knowledge_cutoff": "2025-06-01"
+    },
+    {
+      "id": "example/over-precise-prompt",
+      "canonical_slug": "example/over-precise-prompt",
+      "hugging_face_id": "",
+      "name": "Example Over Precise Prompt",
+      "created": 1750000001,
+      "description": "Sanitized fixture -- invented ids; prompt carries 20 fractional digits.",
+      "context_length": 262144,
+      "architecture": {
+        "modality": "text->text",
+        "tokenizer": "Example",
+        "instruct_type": null,
+        "input_modalities": ["text"],
+        "output_modalities": ["text"]
+      },
+      "pricing": {
+        "prompt": "0.00000012345678901234",
+        "completion": "0.000008",
+        "request": "0",
+        "image": "0",
+        "overrides": {}
+      },
+      "supported_parameters": ["temperature"],
+      "supported_voices": null
+    },
+    {
+      "id": "example/billing-max-precision",
+      "canonical_slug": "example/billing-max-precision",
+      "hugging_face_id": "",
+      "name": "Example Billing Max Precision",
+      "created": 1750000002,
+      "description": "Sanitized fixture -- billing prices at the current live maximum of 12 fractional digits.",
+      "context_length": 131072,
+      "architecture": {
+        "modality": "text->text",
+        "tokenizer": "Example",
+        "instruct_type": null,
+        "input_modalities": ["text"],
+        "output_modalities": ["text"]
+      },
+      "pricing": {
+        "prompt": "0.000000000075",
+        "completion": "0.000000000300",
+        "request": "0",
+        "image": "0",
+        "overrides": {}
+      },
+      "supported_parameters": ["temperature"],
+      "supported_voices": null
+    }
+  ],
+  "links": { "next": null },
+  "total_count": 3
+}
