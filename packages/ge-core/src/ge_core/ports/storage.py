@@ -44,6 +44,38 @@ class ObjectStorage(Protocol):
         self, data: bytes, *, content_type: str | None = None
     ) -> StoredObject: ...
 
+    async def put_file(
+        self,
+        source: Path,
+        *,
+        expected_digest: str,
+        content_type: str | None = None,
+    ) -> StoredObject:
+        """Stream one verified regular file into CAS at its expected SHA-256.
+
+        For a standalone inventory object, or a bundle prepared ahead of the
+        Postgres transaction that indexes it, the caller already knows the
+        digest it expects -- so this checks the source against it before
+        publication and again after, and never buys that check by holding the
+        whole file in memory. A digest that does not match is refused before
+        anything is written; a source that changes while the write is in
+        flight is refused too, so a caller never gets back a receipt for
+        content it did not actually stage.
+
+        **`source` must be a private, stable file the caller owns**: no other
+        writer may touch it for the duration of the call. Adapters stream
+        directly from it rather than from a copy, so the refusal above
+        protects the *caller* and not the store. On a generation-guarded
+        backend a same-size mutation that lands during a winning create leaves
+        an object whose bytes do not hash to the key it was written under --
+        immutable, never acknowledged, and with no deletion path, so that
+        digest is thereafter unusable in that bucket even for a later upload
+        of the true content. Callers that stage their own private copy (as
+        `put_dir` and `put_dir_layered` do internally) already satisfy this;
+        callers handing over a path another process can write do not.
+        """
+        ...
+
     async def put_dir(self, source: Path) -> StoredObject:
         """Archive a directory and store it. Returns the archive's digest."""
         ...

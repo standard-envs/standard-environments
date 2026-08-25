@@ -314,16 +314,41 @@ class HarborDatasetManifestV1(_ClosedModel):
     tasks: list[TaskRecord]
 
 
+@dataclass(frozen=True, slots=True)
+class ValidatedTaskSnapshot:
+    record: TaskRecord
+    snapshot: Path
+
+
+@dataclass(frozen=True, slots=True)
+class ValidatedComponentSnapshot:
+    record: AppRecord
+    snapshot: Path
+
+
+@dataclass(frozen=True, slots=True)
+class ValidatedObjectSnapshot:
+    record: ObjectRecord
+    snapshot: Path
+
+
+@dataclass(frozen=True, slots=True)
+class ValidatedDatasetImport:
+    manifest: HarborDatasetManifestV1
+    manifest_bytes: bytes
+    manifest_digest: str
+    tasks: tuple[ValidatedTaskSnapshot, ...]
+    components: tuple[ValidatedComponentSnapshot, ...]
+    objects: tuple[ValidatedObjectSnapshot, ...]
+
+
 class DatasetPublisher(Protocol):
-    async def publish(
-        self, manifest: HarborDatasetManifestV1, snapshots: tuple[Path, ...]
-    ) -> ImportReport: ...
+    async def publish(self, validated: ValidatedDatasetImport) -> ImportReport: ...
 
 
 class RejectingDatasetPublisher:
-    async def publish(
-        self, manifest: HarborDatasetManifestV1, snapshots: tuple[Path, ...]
-    ) -> ImportReport:
+    async def publish(self, validated: ValidatedDatasetImport) -> ImportReport:
+        del validated
         raise AssertionError("dataset publisher is unreachable during dry run")
 
 
@@ -395,6 +420,36 @@ class LocalManifestReader:
                 os.close(parent_fd)
         if actual_digest != record.digest or size != record.size_bytes:
             raise _Refusal("manifest_schema_invalid")
+
+    def snapshot_object(
+        self,
+        root_fd: int,
+        record: ObjectRecord,
+        object_root: Path,
+        limits: ImportLimits,
+        job: _JobCounters,
+    ) -> Path:
+        hexdigest = record.digest.removeprefix("sha256:")
+        parts = ("objects", "sha256", hexdigest[:2], hexdigest[2:4], hexdigest)
+        parent_fd = self._open_directory(root_fd, parts[:-1])
+        target = object_root / hexdigest
+        try:
+            path_stat = os.stat(parts[-1], dir_fd=parent_fd, follow_symlinks=False)
+            entry = self._copy_file(
+                parent_fd,
+                parts[-1],
+                target,
+                f"objects/{hexdigest}",
+                path_stat,
+                _JobCounters(),
+                job,
+                limits,
+            )
+        finally:
+            os.close(parent_fd)
+        if entry.digest != record.digest or entry.size != record.size_bytes:
+            raise _Refusal("member_replaced")
+        return target
 
     def snapshot_tree(
         self,
@@ -778,7 +833,10 @@ class HarborDatasetImporter:
                     lambda: _create_snapshot_root(self._snapshot_parent)
                 )
                 job = _JobCounters()
-                snapshots: list[Path] = []
+                validated_tasks: list[ValidatedTaskSnapshot] = []
+                validated_components: list[ValidatedComponentSnapshot] = []
+                validated_objects: list[ValidatedObjectSnapshot] = []
+                covered_digests: set[str] = set()
                 objects = {item.digest: item for item in manifest.objects}
                 for task in manifest.tasks:
                     snapshot = await _offload(
@@ -791,9 +849,17 @@ class HarborDatasetImporter:
                             job,
                         )
                     )
-                    snapshots.append(snapshot.path)
                     await _offload(
                         partial(_validate_task_snapshot, task, snapshot, objects)
+                    )
+                    validated_tasks.append(
+                        ValidatedTaskSnapshot(record=task, snapshot=snapshot.path)
+                    )
+                    covered_digests.add(task.bundle_manifest_digest)
+                    covered_digests.update(
+                        entry.digest
+                        for entry in snapshot.entries
+                        if entry.digest is not None
                     )
                 for app in manifest.apps:
                     snapshot = await _offload(
@@ -806,9 +872,17 @@ class HarborDatasetImporter:
                             job,
                         )
                     )
-                    snapshots.append(snapshot.path)
                     await _offload(
                         partial(_validate_component_snapshot, app, snapshot, objects)
+                    )
+                    validated_components.append(
+                        ValidatedComponentSnapshot(record=app, snapshot=snapshot.path)
+                    )
+                    covered_digests.add(app.component.layer_manifest_digest)
+                    covered_digests.update(
+                        entry.digest
+                        for entry in snapshot.entries
+                        if entry.digest is not None
                     )
                 if dry_run:
                     return ImportReport(
@@ -820,7 +894,36 @@ class HarborDatasetImporter:
                         app_total,
                         (),
                     )
-                return await self._publisher.publish(manifest, tuple(snapshots))
+                object_root = await _offload(
+                    lambda: Path(tempfile.mkdtemp(prefix="objects-", dir=snapshot_root))
+                )
+                for record in manifest.objects:
+                    if record.digest not in covered_digests:
+                        object_snapshot = await _offload(
+                            partial(
+                                self._reader.snapshot_object,
+                                root_fd,
+                                record,
+                                object_root,
+                                self._limits,
+                                job,
+                            )
+                        )
+                        validated_objects.append(
+                            ValidatedObjectSnapshot(
+                                record=record, snapshot=object_snapshot
+                            )
+                        )
+                return await self._publisher.publish(
+                    ValidatedDatasetImport(
+                        manifest=manifest,
+                        manifest_bytes=raw,
+                        manifest_digest=digest,
+                        tasks=tuple(validated_tasks),
+                        components=tuple(validated_components),
+                        objects=tuple(validated_objects),
+                    )
+                )
         except _Refusal as exc:
             status: Any = exc.status
             diagnostic = ImportDiagnostic(

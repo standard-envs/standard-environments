@@ -17,6 +17,7 @@ from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.layer_manifest import (
     LayerEntry,
     decode_layer_manifest,
+    digest_bytes,
     encode_layer_manifest,
 )
 from ge_core.ports.storage import MAX_MATERIALISATION_LOGICAL_SIZE_BYTES, ObjectStorage
@@ -67,6 +68,44 @@ def _files(root: Path) -> dict[str, bytes]:
         for path in root.rglob("*")
         if path.is_file()
     }
+
+
+async def test_put_file_streams_expected_digest_and_replays(
+    storage_case: str, tmp_path: Path
+) -> None:
+    storage, _bucket = _storage(storage_case, tmp_path)
+    source = tmp_path / "evidence.bin"
+    source.write_bytes(b"ticket-116-streamed-evidence\n")
+    expected = digest_bytes(source.read_bytes())
+
+    first = await storage.put_file(
+        source,
+        expected_digest=expected,
+        content_type="application/octet-stream",
+    )
+    replay = await storage.put_file(
+        source,
+        expected_digest=expected,
+        content_type="application/octet-stream",
+    )
+
+    assert first.digest == expected
+    assert first.size_bytes == source.stat().st_size
+    assert replay == first
+    assert await storage.get_bytes(expected) == source.read_bytes()
+
+
+async def test_put_file_refuses_wrong_expected_digest(
+    storage_case: str, tmp_path: Path
+) -> None:
+    storage, _bucket = _storage(storage_case, tmp_path)
+    source = tmp_path / "evidence.bin"
+    source.write_bytes(b"ticket-116-streamed-evidence\n")
+
+    with pytest.raises(ValueError, match="expected digest"):
+        await storage.put_file(source, expected_digest="sha256:" + "0" * 64)
+
+    assert [digest async for digest in storage.iter_digests()] == []
 
 
 async def test_bytes_and_archive_roundtrip_is_deterministic(

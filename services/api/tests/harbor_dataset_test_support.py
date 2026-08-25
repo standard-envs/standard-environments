@@ -1,0 +1,1293 @@
+"""Ticket 116 M2: shared fixtures for canonical dataset publication tests.
+
+Every `ValidatedDatasetImport` here comes out of the real
+`HarborDatasetImporter` running against a real on-disk dataset tree. None of
+them is hand-assembled, because a hand-built one would let a publisher test
+pass against records M1 would never have produced -- which is exactly the
+class of bug the preflight exists to catch.
+
+**Why the capturing publisher copies the snapshots.** The importer owns its
+snapshot root and removes it in a `finally`, so the paths inside the captured
+`ValidatedDatasetImport` are gone by the time the fixture returns. The
+publisher therefore relocates each snapshot into a directory the test owns and
+rebuilds the container around the *same* record objects. The records -- the
+part a test could get wrong -- are still M1's.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import shutil
+import tempfile
+import weakref
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+from uuid import UUID, uuid4
+
+import pytest
+import rfc8785
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import (
+    CanonicalDatasetComponent,
+    CanonicalDatasetPublication,
+    CanonicalDatasetTask,
+    CatalogApp,
+    Dataset,
+    DraftRevision,
+    RegistryComponent,
+    TaskDraft,
+)
+from ge_api.db.tables import Task as TaskRow
+from ge_api.services.bundles import harbor_content_digest
+from ge_api.services.harbor_dataset_import import (
+    AppRecord,
+    HarborDatasetImporter,
+    HarborDatasetManifestV1,
+    ImportLimits,
+    ImportReport,
+    LocalManifestReader,
+    ManifestLocation,
+    ValidatedComponentSnapshot,
+    ValidatedDatasetImport,
+    ValidatedObjectSnapshot,
+    ValidatedTaskSnapshot,
+)
+from ge_api.services.harbor_dataset_publish import (
+    PostgresDatasetPublisher,
+    SessionScope,
+)
+from ge_api.services.image_spec import directory_digest
+from ge_api.services.ingest import ManifestEntry, dataset_content_hash
+from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
+from ge_core.models.catalog import ComponentKind, McpTransport, SecurityReviewState
+from ge_core.ports.identity import Principal, Role
+from ge_core.ports.storage import ObjectStorage, StoredObject
+
+MANIFEST_NAME = "harbor-dataset-manifest.v1.json"
+SOURCE_DATASET_ROOT = Path(__file__).parent / "data/harbor-dataset-v1"
+COMPONENT_PATH = "components/secret-app"
+COMPONENT_SLUG = "secret-app"
+COMPONENT_VERSION = "1.0.0"
+
+
+@dataclass(frozen=True, slots=True)
+class CanonicalFixture:
+    root: Path
+    manifest_digest: str
+
+
+def _sha256(data: bytes) -> str:
+    return f"sha256:{hashlib.sha256(data).hexdigest()}"
+
+
+def _write_object(root: Path, data: bytes) -> str:
+    digest = _sha256(data)
+    hexdigest = digest.removeprefix("sha256:")
+    target = root / "objects/sha256" / hexdigest[:2] / hexdigest[2:4] / hexdigest
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(data)
+    return digest
+
+
+def _tree_entries(root: Path) -> list[LayerEntry]:
+    """The layer entries `LocalManifestReader.snapshot_tree` would produce.
+
+    Same rule the reader applies: directories carry no metadata, files carry
+    content digest, size, and a mode normalised to 0644/0755 by the execute
+    bit alone.
+    """
+    entries: list[LayerEntry] = []
+    for path in sorted(root.rglob("*"), key=lambda item: item.relative_to(root)):
+        relative = path.relative_to(root).as_posix()
+        if path.is_dir():
+            entries.append(LayerEntry(path=relative, directory=True))
+            continue
+        payload = path.read_bytes()
+        entries.append(
+            LayerEntry(
+                path=relative,
+                digest=_sha256(payload),
+                size=len(payload),
+                mode=0o755 if path.stat().st_mode & 0o111 else 0o644,
+            )
+        )
+    return entries
+
+
+def _tree_resources(entries: list[LayerEntry]) -> dict[str, int]:
+    files = [entry for entry in entries if not entry.directory]
+    return {
+        "file_count": len(files),
+        "logical_bytes": sum(entry.size or 0 for entry in files),
+        "max_file_bytes": max((entry.size or 0 for entry in files), default=0),
+    }
+
+
+def _read_manifest(root: Path) -> dict[str, Any]:
+    return json.loads((root / MANIFEST_NAME).read_bytes())
+
+
+def _write_manifest(root: Path, document: dict[str, Any]) -> str:
+    raw = rfc8785.dumps(document) + b"\n"
+    (root / MANIFEST_NAME).write_bytes(raw)
+    return _sha256(raw)
+
+
+def write_base_fixture(root: Path) -> CanonicalFixture:
+    """The checked-in single-task, no-app dataset, copied somewhere writable."""
+    shutil.copytree(SOURCE_DATASET_ROOT, root)
+    raw = (root / MANIFEST_NAME).read_bytes()
+    return CanonicalFixture(root=root, manifest_digest=_sha256(raw))
+
+
+def write_acceptance_fixture(root: Path) -> CanonicalFixture:
+    """The M1 fixture plus one exact reviewed component tree."""
+    source = Path(__file__).parent / "data/harbor-dataset-v1"
+    shutil.copytree(source, root)
+    manifest_path = root / MANIFEST_NAME
+    document = json.loads(manifest_path.read_bytes())
+    component_root = root / COMPONENT_PATH
+    component_root.mkdir(parents=True)
+    payload = b"ticket116 reviewed component fixture\n"
+    (component_root / "component.txt").write_bytes(payload)
+    blob_digest = _write_object(root, payload)
+    layer_bytes = encode_layer_manifest(
+        [
+            LayerEntry(
+                path="component.txt",
+                digest=blob_digest,
+                size=len(payload),
+                mode=0o644,
+            )
+        ]
+    )
+    layer_digest = _write_object(root, layer_bytes)
+    component_digest = directory_digest(component_root)
+    app = {
+        "component": {
+            "digest": component_digest,
+            "kind": "catalog_app",
+            "layer_manifest_digest": layer_digest,
+            "path": COMPONENT_PATH,
+            "resources": {
+                "file_count": 1,
+                "logical_bytes": len(payload),
+                "max_file_bytes": len(payload),
+            },
+        },
+        "definition": {
+            "args": ["serve"],
+            "command": "secret-app",
+            "credentials": [],
+            "description": "Ticket 116 reviewed app fixture",
+            "image_ref": None,
+            "install_lines": ["pip install secret-app==1.0.0"],
+            "is_stateful": False,
+            "license_expression": "MIT",
+            "name": "Secret App",
+            "seed_data_digest": None,
+            "source_commit": "1" * 40,
+            "source_repo_url": "https://example.invalid/secret-app.git",
+            "state_dump_command": None,
+            "state_dump_path": None,
+            "tools": [],
+            "transport": "stdio",
+            "url": None,
+        },
+        "identity": COMPONENT_SLUG,
+        "slug": COMPONENT_SLUG,
+        "version": COMPONENT_VERSION,
+    }
+    document["apps"] = [app]
+    document["tasks"][0]["app_identities"] = [app["identity"]]
+    document["objects"].extend(
+        [
+            {
+                "content_type": None,
+                "digest": blob_digest,
+                "kind": "blob",
+                "size_bytes": len(payload),
+            },
+            {
+                "content_type": "application/vnd.ge.layer-manifest+json",
+                "digest": layer_digest,
+                "kind": "layered_manifest",
+                "size_bytes": len(layer_bytes),
+            },
+        ]
+    )
+    document["objects"].sort(key=lambda item: item["digest"])
+    raw = rfc8785.dumps(document) + b"\n"
+    manifest_path.write_bytes(raw)
+    return CanonicalFixture(root=root, manifest_digest=_sha256(raw))
+
+
+def write_two_task_fixture(root: Path) -> CanonicalFixture:
+    """The M1 fixture with a second, genuinely distinct task bundle.
+
+    The copy differs only in `[task] name`, which is enough to make every
+    derived identity -- Harbor digest, layer manifest, and the `task.toml`
+    blob -- differ too, so ordinal 1 is a real member rather than the same
+    bytes counted twice.
+    """
+    write_base_fixture(root)
+    document = _read_manifest(root)
+    original = document["tasks"][0]
+    source_dir = root / original["bundle_path"]
+    target_dir = root / "tasks/minimal-no-app-2"
+    shutil.copytree(source_dir, target_dir)
+    task_toml = target_dir / "task.toml"
+    renamed = task_toml.read_bytes().replace(
+        b'name = "fixture/minimal-no-app"', b'name = "fixture/minimal-no-app-2"'
+    )
+    task_toml.write_bytes(renamed)
+    renamed_digest = _write_object(root, renamed)
+    entries = _tree_entries(target_dir)
+    layer_bytes = encode_layer_manifest(entries)
+    layer_digest = _write_object(root, layer_bytes)
+    second = dict(original)
+    second["ordinal"] = 1
+    second["source_task_id"] = "minimal-no-app-2"
+    second["harbor_name"] = "fixture/minimal-no-app-2"
+    second["bundle_path"] = "tasks/minimal-no-app-2"
+    second["bundle_digest"] = harbor_content_digest(target_dir)
+    second["bundle_manifest_digest"] = layer_digest
+    second["resources"] = _tree_resources(entries)
+    document["tasks"] = [original, second]
+    document["objects"].append(
+        {
+            "content_type": "application/vnd.ge.layer-manifest+json",
+            "digest": layer_digest,
+            "kind": "layered_manifest",
+            "size_bytes": len(layer_bytes),
+        }
+    )
+    document["objects"].append(
+        {
+            "content_type": None,
+            "digest": renamed_digest,
+            "kind": "blob",
+            "size_bytes": len(renamed),
+        }
+    )
+    document["objects"].sort(key=lambda item: item["digest"])
+    return CanonicalFixture(root=root, manifest_digest=_write_manifest(root, document))
+
+
+def write_redescribed_fixture(root: Path, description: str) -> CanonicalFixture:
+    """The base fixture with one field no identity reads changed.
+
+    New manifest bytes, so a new manifest digest, over the exact same
+    `(name, version, source_revision_kind, source_revision_value)`. That is
+    the only way to build the collision the canonical identity check exists
+    for: the same dataset claimed twice by two different conversions.
+    """
+    write_base_fixture(root)
+    document = _read_manifest(root)
+    document["dataset"]["description"] = description
+    return CanonicalFixture(root=root, manifest_digest=_write_manifest(root, document))
+
+
+def write_unique_fixture(
+    root: Path, suffix: str, *, description: str | None = None
+) -> CanonicalFixture:
+    """The base fixture rewritten to a dataset and task identity nobody owns.
+
+    Concurrency tests commit their rows and never delete them, so every run
+    needs identities no earlier run took. Renaming is not a string edit on the
+    manifest alone: `_validate_task_snapshot` re-derives the Harbor digest, the
+    layer manifest, and the topology from the bytes on disk and compares them
+    to what the manifest declares, so the bundle's own `task.toml` has to move
+    too and every digest it feeds has to be recomputed.
+
+    `description` changes the manifest bytes -- and so the manifest digest --
+    while leaving all four parts of the canonical identity alone, which is
+    exactly the shape of an identity conflict.
+    """
+    write_base_fixture(root)
+    document = _read_manifest(root)
+    task = document["tasks"][0]
+    target_dir = root / f"tasks/minimal-no-app-{suffix}"
+    (root / task["bundle_path"]).rename(target_dir)
+    task_toml = target_dir / "task.toml"
+    renamed = task_toml.read_bytes().replace(
+        b'name = "fixture/minimal-no-app"',
+        f'name = "fixture/minimal-no-app-{suffix}"'.encode(),
+    )
+    task_toml.write_bytes(renamed)
+    renamed_digest = _write_object(root, renamed)
+    entries = _tree_entries(target_dir)
+    layer_bytes = encode_layer_manifest(entries)
+    layer_digest = _write_object(root, layer_bytes)
+    task["source_task_id"] = f"minimal-no-app-{suffix}"
+    task["harbor_name"] = f"fixture/minimal-no-app-{suffix}"
+    task["bundle_path"] = f"tasks/minimal-no-app-{suffix}"
+    task["bundle_digest"] = harbor_content_digest(target_dir)
+    task["bundle_manifest_digest"] = layer_digest
+    task["resources"] = _tree_resources(entries)
+    document["dataset"]["name"] = f"fixture/ticket116-{suffix}"
+    if description is not None:
+        document["dataset"]["description"] = description
+    # The superseded task.toml blob and layer manifest stay declared and stay
+    # on disk: M1 reads and verifies every declared object, and an entry it
+    # could not find would be a fixture bug wearing a publisher bug's clothes.
+    document["objects"].extend(
+        [
+            {
+                "content_type": None,
+                "digest": renamed_digest,
+                "kind": "blob",
+                "size_bytes": len(renamed),
+            },
+            {
+                "content_type": "application/vnd.ge.layer-manifest+json",
+                "digest": layer_digest,
+                "kind": "layered_manifest",
+                "size_bytes": len(layer_bytes),
+            },
+        ]
+    )
+    document["objects"].sort(key=lambda item: item["digest"])
+    return CanonicalFixture(root=root, manifest_digest=_write_manifest(root, document))
+
+
+def admin_principal(user_id: str = "dev-admin") -> Principal:
+    return Principal(user_id=user_id, role=Role.ADMIN, display_name="Dev Admin")
+
+
+def valid_storage() -> ObjectStorage:
+    """A real local CAS in a throwaway directory that cleans itself up."""
+    root = Path(tempfile.mkdtemp(prefix="ge-p116-cas-"))
+    storage = LocalFileStorage(root / "blobs")
+    weakref.finalize(storage, shutil.rmtree, root, True)
+    return storage
+
+
+class RecordingStorage:
+    """Delegating `ObjectStorage` that records every write it is asked to do.
+
+    Only the writes: a test that asserts "nothing was uploaded" is asserting
+    about bytes entering CAS, and a read would be a false positive.
+    """
+
+    def __init__(self, inner: ObjectStorage) -> None:
+        self._inner = inner
+        self.calls: list[str] = []
+
+    async def put_bytes(
+        self, data: bytes, *, content_type: str | None = None
+    ) -> StoredObject:
+        self.calls.append("put_bytes")
+        return await self._inner.put_bytes(data, content_type=content_type)
+
+    async def put_file(
+        self,
+        source: Path,
+        *,
+        expected_digest: str,
+        content_type: str | None = None,
+    ) -> StoredObject:
+        self.calls.append("put_file")
+        return await self._inner.put_file(
+            source, expected_digest=expected_digest, content_type=content_type
+        )
+
+    async def put_dir(self, source: Path) -> StoredObject:
+        self.calls.append("put_dir")
+        return await self._inner.put_dir(source)
+
+    async def put_dir_layered(self, source: Path) -> StoredObject:
+        self.calls.append("put_dir_layered")
+        return await self._inner.put_dir_layered(source)
+
+    async def materialise_dir(self, digest: str, target: Path) -> None:
+        await self._inner.materialise_dir(digest, target)
+
+    async def get_bytes(self, digest: str) -> bytes:
+        return await self._inner.get_bytes(digest)
+
+    async def extract_dir(self, digest: str, target: Path) -> None:
+        await self._inner.extract_dir(digest, target)
+
+    async def exists(self, digest: str) -> bool:
+        return await self._inner.exists(digest)
+
+    def iter_digests(self, prefix: str = "") -> AsyncIterator[str]:
+        return self._inner.iter_digests(prefix)
+
+    async def url_for(self, digest: str, *, expires_seconds: int = 900) -> str:
+        return await self._inner.url_for(digest, expires_seconds=expires_seconds)
+
+
+def _falsified(receipt: StoredObject) -> StoredObject:
+    """The same receipt reporting a digest and a size nothing ever stored."""
+    return receipt.model_copy(
+        update={
+            "digest": _sha256(b"a receipt for bytes that were never written"),
+            "size_bytes": receipt.size_bytes + 1,
+        }
+    )
+
+
+class WrongReceiptStorage(RecordingStorage):
+    """Real CAS that lies in exactly one receipt.
+
+    The bytes still land; only the receipt the publisher reads back is
+    falsified. That is the failure a receipt check exists to catch, and it is
+    the one an adapter cannot catch for us -- a storage that simply refused the
+    write would be exercising `LocalFileStorage`'s own verification rather than
+    the publisher's.
+
+    `put_dir_layered` carries both task bundles and component trees, so the two
+    are told apart by where `relocate_snapshots` put the snapshot: task trees
+    live under `tasks/<index>/`, component trees under `components/<index>/`.
+    """
+
+    #: The `relocate_snapshots` layout, so an unexpected one raises a KeyError
+    #: here rather than quietly labelling a task tree a component.
+    _ROLES = {"tasks": "task", "components": "component"}
+
+    def __init__(self, receipt_kind: str) -> None:
+        super().__init__(valid_storage())
+        self._receipt_kind = receipt_kind
+
+    async def put_bytes(
+        self, data: bytes, *, content_type: str | None = None
+    ) -> StoredObject:
+        receipt = await super().put_bytes(data, content_type=content_type)
+        return _falsified(receipt) if self._receipt_kind == "manifest" else receipt
+
+    async def put_dir_layered(self, source: Path) -> StoredObject:
+        receipt = await super().put_dir_layered(source)
+        role = self._ROLES[source.parent.parent.name]
+        return _falsified(receipt) if self._receipt_kind == role else receipt
+
+    async def put_file(
+        self,
+        source: Path,
+        *,
+        expected_digest: str,
+        content_type: str | None = None,
+    ) -> StoredObject:
+        receipt = await super().put_file(
+            source, expected_digest=expected_digest, content_type=content_type
+        )
+        return _falsified(receipt) if self._receipt_kind == "object" else receipt
+
+
+class ForgetfulStorage(RecordingStorage):
+    """Real CAS that reports one declared digest missing after the upload.
+
+    Stands in for the case the presence check exists for: a manifest naming an
+    object no snapshot covered, so nothing ever put it in CAS. Faked by lying
+    about `exists` rather than by mutating the fixture manifest, because a
+    manifest with an uncovered object is refused by M1 long before the
+    publisher sees it -- and the publisher's own fail-closed step is what is
+    under test.
+    """
+
+    def __init__(self, absent_digest: str) -> None:
+        super().__init__(valid_storage())
+        self._absent_digest = absent_digest
+
+    async def exists(self, digest: str) -> bool:
+        if digest == self._absent_digest:
+            return False
+        return await super().exists(digest)
+
+
+class FailingStorage(RecordingStorage):
+    """Real CAS that raises the adapter's own error on the Nth write.
+
+    `fail_on_call` is 1-based over writes in the order the publisher issues
+    them, so a test can place the failure *after* some bytes are already in CAS
+    rather than only before the first one -- which is the case that would
+    expose a publisher writing rows as it goes.
+    """
+
+    def __init__(self, *, fail_on_call: int) -> None:
+        super().__init__(valid_storage())
+        self._fail_on_call = fail_on_call
+        self._writes = 0
+
+    def _next_write(self) -> None:
+        self._writes += 1
+        if self._writes == self._fail_on_call:
+            raise OSError("injected storage failure")
+
+    async def put_bytes(
+        self, data: bytes, *, content_type: str | None = None
+    ) -> StoredObject:
+        self._next_write()
+        return await super().put_bytes(data, content_type=content_type)
+
+    async def put_file(
+        self,
+        source: Path,
+        *,
+        expected_digest: str,
+        content_type: str | None = None,
+    ) -> StoredObject:
+        self._next_write()
+        return await super().put_file(
+            source, expected_digest=expected_digest, content_type=content_type
+        )
+
+    async def put_dir(self, source: Path) -> StoredObject:
+        self._next_write()
+        return await super().put_dir(source)
+
+    async def put_dir_layered(self, source: Path) -> StoredObject:
+        self._next_write()
+        return await super().put_dir_layered(source)
+
+
+class BlockingVerifiedStorage(RecordingStorage):
+    """Real CAS that parks on the Nth write until it is released.
+
+    The gate is taken *before* the inner write, so a caller cancelled while
+    parked never started that write at all -- which is what makes the
+    "only verified CAS survives" assertion about the publisher's ordering
+    rather than about how far through a file copy the interpreter happened to
+    be.
+
+    Every receipt handed back is checked against the store immediately:
+    `unverified_objects` is the set of digests the store issued a receipt for
+    and then could not produce. It is empty for a store behaving correctly,
+    which is the point -- a cancelled upload must leave CAS holding only bytes
+    that are retrievable at the address it reported.
+    """
+
+    def __init__(self, *, block_on_call: int) -> None:
+        super().__init__(valid_storage())
+        self._block_on_call = block_on_call
+        self._writes = 0
+        self.blocked = asyncio.Event()
+        self.release = asyncio.Event()
+        self.unverified_objects: set[str] = set()
+
+    async def _gate(self) -> None:
+        self._writes += 1
+        if self._writes == self._block_on_call:
+            self.blocked.set()
+            await self.release.wait()
+
+    async def _verify(self, receipt: StoredObject) -> StoredObject:
+        if not await self._inner.exists(receipt.digest):
+            self.unverified_objects.add(receipt.digest)
+        return receipt
+
+    async def put_bytes(
+        self, data: bytes, *, content_type: str | None = None
+    ) -> StoredObject:
+        await self._gate()
+        return await self._verify(
+            await super().put_bytes(data, content_type=content_type)
+        )
+
+    async def put_file(
+        self,
+        source: Path,
+        *,
+        expected_digest: str,
+        content_type: str | None = None,
+    ) -> StoredObject:
+        await self._gate()
+        return await self._verify(
+            await super().put_file(
+                source, expected_digest=expected_digest, content_type=content_type
+            )
+        )
+
+    async def put_dir(self, source: Path) -> StoredObject:
+        await self._gate()
+        return await self._verify(await super().put_dir(source))
+
+    async def put_dir_layered(self, source: Path) -> StoredObject:
+        await self._gate()
+        return await self._verify(await super().put_dir_layered(source))
+
+
+def session_scope_for(session: AsyncSession) -> SessionScope:
+    """A `SessionScope` over the suite's rolled-back test session.
+
+    A savepoint rather than a bare yield, because the publisher's atomicity
+    claim is about a boundary: production's `db.session.session_scope` commits
+    on success and rolls back on error, and a scope that did neither would let
+    a rollback test pass while every partial row it was meant to prove absent
+    was still sitting in the session. `begin_nested` gives exactly those two
+    edges inside the outer transaction the suite rolls back, so no commit here
+    ever escapes the test.
+    """
+
+    @asynccontextmanager
+    async def scope() -> AsyncIterator[AsyncSession]:
+        async with session.begin_nested():
+            yield session
+
+    return scope
+
+
+#: What a test names when it wants a publisher over one specific storage.
+PublisherFactory = Callable[[ObjectStorage], PostgresDatasetPublisher]
+
+
+def publisher_for_session(
+    session: AsyncSession,
+    admin_user_id: str,
+    *,
+    storage: ObjectStorage | None = None,
+) -> PostgresDatasetPublisher:
+    return PostgresDatasetPublisher(
+        principal=admin_principal(admin_user_id),
+        storage=storage if storage is not None else valid_storage(),
+        session_scope=session_scope_for(session),
+    )
+
+
+def _copy_tree(source: Path, destination: Path) -> Path:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(source, destination)
+    return destination
+
+
+def _copy_file(source: Path, destination: Path) -> Path:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source, destination)
+    return destination
+
+
+def relocate_snapshots(
+    validated: ValidatedDatasetImport, destination: Path
+) -> ValidatedDatasetImport:
+    """Move M1's snapshots somewhere the importer's cleanup will not reach."""
+    return ValidatedDatasetImport(
+        manifest=validated.manifest,
+        manifest_bytes=validated.manifest_bytes,
+        manifest_digest=validated.manifest_digest,
+        tasks=tuple(
+            ValidatedTaskSnapshot(
+                record=item.record,
+                snapshot=_copy_tree(
+                    item.snapshot,
+                    destination / "tasks" / str(index) / item.snapshot.name,
+                ),
+            )
+            for index, item in enumerate(validated.tasks)
+        ),
+        components=tuple(
+            ValidatedComponentSnapshot(
+                record=item.record,
+                snapshot=_copy_tree(
+                    item.snapshot,
+                    destination / "components" / str(index) / item.snapshot.name,
+                ),
+            )
+            for index, item in enumerate(validated.components)
+        ),
+        objects=tuple(
+            ValidatedObjectSnapshot(
+                record=item.record,
+                snapshot=_copy_file(
+                    item.snapshot,
+                    destination / "objects" / str(index) / item.snapshot.name,
+                ),
+            )
+            for index, item in enumerate(validated.objects)
+        ),
+    )
+
+
+class CapturingPublisher:
+    """Keeps the `ValidatedDatasetImport` M1 built and writes nothing."""
+
+    def __init__(self, destination: Path) -> None:
+        self._destination = destination
+        self.captured: ValidatedDatasetImport | None = None
+
+    async def publish(self, validated: ValidatedDatasetImport) -> ImportReport:
+        self.captured = relocate_snapshots(validated, self._destination)
+        return ImportReport(
+            "accepted",
+            validated.manifest_digest,
+            validated.manifest.format_version,
+            (
+                validated.manifest.dataset.name,
+                validated.manifest.dataset.version,
+                validated.manifest.dataset.source_revision.kind,
+                validated.manifest.dataset.source_revision.value,
+            ),
+            len(validated.tasks),
+            len(validated.components),
+            (),
+        )
+
+
+async def validated_import(
+    fixture: CanonicalFixture, keep: Path
+) -> ValidatedDatasetImport:
+    """Run the real importer over `fixture` and keep what it validated."""
+    publisher = CapturingPublisher(keep)
+    importer = HarborDatasetImporter(
+        principal=admin_principal(),
+        reader=LocalManifestReader(),
+        publisher=publisher,
+        limits=ImportLimits(),
+    )
+    report = await importer.import_harbor_dataset(
+        ManifestLocation(root=fixture.root), fixture.manifest_digest
+    )
+    if report.status != "accepted" or publisher.captured is None:
+        raise AssertionError(
+            f"fixture did not validate: {report.status} "
+            f"{[item.code for item in report.diagnostics]}"
+        )
+    return publisher.captured
+
+
+# -- pytest fixtures ---------------------------------------------------------
+
+
+@pytest.fixture
+def canonical_fixture(tmp_path: Path) -> CanonicalFixture:
+    return write_base_fixture(tmp_path / "dataset")
+
+
+@pytest.fixture
+def canonical_app_fixture(tmp_path: Path) -> CanonicalFixture:
+    return write_acceptance_fixture(tmp_path / "dataset-app")
+
+
+@pytest.fixture
+def canonical_two_task_fixture(tmp_path: Path) -> CanonicalFixture:
+    return write_two_task_fixture(tmp_path / "dataset-two-task")
+
+
+@pytest.fixture
+async def canonical_import(
+    canonical_fixture: CanonicalFixture, tmp_path: Path
+) -> ValidatedDatasetImport:
+    return await validated_import(canonical_fixture, tmp_path / "keep-base")
+
+
+@pytest.fixture
+async def canonical_app_import(
+    canonical_app_fixture: CanonicalFixture, tmp_path: Path
+) -> ValidatedDatasetImport:
+    return await validated_import(canonical_app_fixture, tmp_path / "keep-app")
+
+
+@pytest.fixture
+async def canonical_two_task_import(
+    canonical_two_task_fixture: CanonicalFixture, tmp_path: Path
+) -> ValidatedDatasetImport:
+    return await validated_import(canonical_two_task_fixture, tmp_path / "keep-two")
+
+
+# -- relational seeding ------------------------------------------------------
+
+
+async def canonical_publication_count(session: AsyncSession) -> int:
+    return (
+        await session.scalar(
+            sa.select(sa.func.count()).select_from(CanonicalDatasetPublication)
+        )
+    ) or 0
+
+
+async def imported_task_count(session: AsyncSession) -> int:
+    """Every indexed task row, whoever wrote it.
+
+    Deliberately unfiltered: a rollback assertion that counted only rows
+    matching the import's own names would pass against a publisher that
+    indexed the right tasks under the wrong identity.
+    """
+    return (await session.scalar(sa.select(sa.func.count()).select_from(TaskRow))) or 0
+
+
+async def _rows(session: AsyncSession, statement: sa.Select[Any]) -> tuple[Any, ...]:
+    return tuple(tuple(row) for row in (await session.execute(statement)).all())
+
+
+async def snapshot_publication_rows(
+    session: AsyncSession, identity: tuple[str, str, str, str] | None
+) -> dict[str, tuple[Any, ...]]:
+    """Every row one canonical identity owns, values and timestamps included.
+
+    Read through Core selects over the mapped tables rather than through the
+    ORM, so server-defaulted columns -- `created_at` above all -- are part of
+    what is compared. A replay that deleted and rewrote the same logical rows
+    would compare equal on the ORM attributes a test thought to name, and
+    unequal here, which is the difference the no-op claim is actually about.
+    """
+    assert identity is not None
+    name, version, revision_kind, revision_value = identity
+    publications = sa.select(CanonicalDatasetPublication.__table__).where(
+        CanonicalDatasetPublication.name == name,
+        CanonicalDatasetPublication.version == version,
+        CanonicalDatasetPublication.source_revision_kind == revision_kind,
+        CanonicalDatasetPublication.source_revision_value == revision_value,
+    )
+    dataset_ids = publications.with_only_columns(
+        CanonicalDatasetPublication.dataset_id
+    ).scalar_subquery()
+    members = sa.select(CanonicalDatasetTask.__table__).where(
+        CanonicalDatasetTask.dataset_id.in_(dataset_ids)
+    )
+    return {
+        "datasets": await _rows(
+            session,
+            sa.select(Dataset.__table__)
+            .where(Dataset.dataset_id.in_(dataset_ids))
+            .order_by(Dataset.dataset_id),
+        ),
+        "publications": await _rows(
+            session, publications.order_by(CanonicalDatasetPublication.dataset_id)
+        ),
+        "members": await _rows(session, members.order_by(CanonicalDatasetTask.ordinal)),
+        "components": await _rows(
+            session,
+            sa.select(CanonicalDatasetComponent.__table__)
+            .where(CanonicalDatasetComponent.dataset_id.in_(dataset_ids))
+            .order_by(CanonicalDatasetComponent.app_identity),
+        ),
+        "tasks": await _rows(
+            session,
+            sa.select(TaskRow.__table__)
+            .where(
+                TaskRow.task_id.in_(
+                    members.with_only_columns(
+                        CanonicalDatasetTask.task_id
+                    ).scalar_subquery()
+                )
+            )
+            .order_by(TaskRow.task_id),
+        ),
+    }
+
+
+@dataclass(frozen=True, slots=True)
+class CanonicalProjection:
+    """Everything one published dataset left behind, read back from Postgres.
+
+    `manifest` is decoded from the bytes CAS holds at the publication's
+    recorded `manifest_digest` -- not from the fixture on disk -- so a test
+    comparing rows against it is comparing them against what was actually
+    published rather than against the input it started from.
+    """
+
+    dataset: Dataset
+    publication: CanonicalDatasetPublication
+    tasks: tuple[CanonicalDatasetTask, ...]
+    components: tuple[CanonicalDatasetComponent, ...]
+    manifest: HarborDatasetManifestV1
+
+
+async def read_canonical_projection(
+    session: AsyncSession,
+    identity: tuple[str, str, str, str] | None,
+    storage: ObjectStorage,
+) -> CanonicalProjection:
+    assert identity is not None
+    name, version, revision_kind, revision_value = identity
+    publication = await session.scalar(
+        sa.select(CanonicalDatasetPublication).where(
+            CanonicalDatasetPublication.name == name,
+            CanonicalDatasetPublication.version == version,
+            CanonicalDatasetPublication.source_revision_kind == revision_kind,
+            CanonicalDatasetPublication.source_revision_value == revision_value,
+        )
+    )
+    if publication is None:
+        raise AssertionError(f"no canonical publication for {identity}")
+    dataset = await session.get(Dataset, publication.dataset_id)
+    assert dataset is not None
+    tasks = list(
+        await session.scalars(
+            sa.select(CanonicalDatasetTask)
+            .where(CanonicalDatasetTask.dataset_id == publication.dataset_id)
+            .order_by(CanonicalDatasetTask.ordinal)
+        )
+    )
+    components = list(
+        await session.scalars(
+            sa.select(CanonicalDatasetComponent)
+            .where(CanonicalDatasetComponent.dataset_id == publication.dataset_id)
+            .order_by(CanonicalDatasetComponent.app_identity)
+        )
+    )
+    raw = await storage.get_bytes(publication.manifest_digest)
+    return CanonicalProjection(
+        dataset=dataset,
+        publication=publication,
+        tasks=tuple(tasks),
+        components=tuple(components),
+        manifest=HarborDatasetManifestV1.model_validate_json(raw),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class ReviewedComponent:
+    app_id: UUID
+    component_id: UUID
+    digest: str
+
+
+async def insert_reviewed_component(
+    session: AsyncSession,
+    admin_user_id: str,
+    record: AppRecord,
+    *,
+    app_state: SecurityReviewState,
+    component_state: SecurityReviewState,
+    digest: str | None = None,
+    org: str = "fixture",
+    superseded: bool = False,
+    app_id: UUID | None = None,
+    component_name: str | None = None,
+    component_version: str | None = None,
+) -> ReviewedComponent:
+    """One catalog app plus one `catalog_app` component bound to it.
+
+    Mirrors the ticket-113 binding by default: the component's `name` is the
+    app's slug and its `version` is the app's version, because that is what
+    the authoring selector requires and what this preflight has to agree with.
+    `component_name` and `component_version` override exactly that binding, so
+    a test can seed the divergence 113's selector rejects.
+    """
+    if app_id is None:
+        app = CatalogApp(
+            slug=record.slug,
+            name=record.definition.name,
+            version=record.version,
+            source_repo_url=record.definition.source_repo_url,
+            source_commit=record.definition.source_commit,
+            license=record.definition.license_expression,
+            transport=McpTransport.STDIO,
+            command=record.definition.command,
+            review_state=app_state,
+            submitted_by=admin_user_id,
+        )
+        session.add(app)
+        await session.flush()
+        app_id = app.app_id
+    component = RegistryComponent(
+        kind=ComponentKind.CATALOG_APP,
+        org=org,
+        name=component_name if component_name is not None else record.slug,
+        version=component_version if component_version is not None else record.version,
+        digest=digest if digest is not None else record.component.digest,
+        publisher_id=admin_user_id,
+        app_id=app_id,
+        review_state=component_state,
+    )
+    session.add(component)
+    await session.flush()
+    if superseded:
+        component.superseded_by_component_id = component.component_id
+        await session.flush()
+    return ReviewedComponent(
+        app_id=app_id, component_id=component.component_id, digest=component.digest
+    )
+
+
+async def seed_component_case(
+    session: AsyncSession,
+    admin_user_id: str,
+    validated: ValidatedDatasetImport,
+    case: str,
+) -> None:
+    """Put the catalog into exactly one unsafe state for the declared app."""
+    record = validated.components[0].record
+    approved = SecurityReviewState.APPROVED
+    submitted = SecurityReviewState.SUBMITTED
+    if case == "unknown":
+        return
+    if case == "app_unapproved":
+        await insert_reviewed_component(
+            session,
+            admin_user_id,
+            record,
+            app_state=submitted,
+            component_state=approved,
+        )
+        return
+    if case == "component_unapproved":
+        await insert_reviewed_component(
+            session,
+            admin_user_id,
+            record,
+            app_state=approved,
+            component_state=submitted,
+        )
+        return
+    if case == "superseded":
+        await insert_reviewed_component(
+            session,
+            admin_user_id,
+            record,
+            app_state=approved,
+            component_state=approved,
+            superseded=True,
+        )
+        return
+    if case == "ambiguous":
+        first = await insert_reviewed_component(
+            session,
+            admin_user_id,
+            record,
+            app_state=approved,
+            component_state=approved,
+        )
+        await insert_reviewed_component(
+            session,
+            admin_user_id,
+            record,
+            app_state=approved,
+            component_state=approved,
+            org="fixture-mirror",
+            app_id=first.app_id,
+        )
+        return
+    if case == "digest_mismatch":
+        await insert_reviewed_component(
+            session,
+            admin_user_id,
+            record,
+            app_state=approved,
+            component_state=approved,
+            digest=_sha256(b"a tree that is not the declared component"),
+        )
+        return
+    # The last two are approved, current, and at the exact declared digest --
+    # only the component's own name or version diverges from the app's. That is
+    # precisely what ticket 113's selector refuses
+    # (`authoring.py` `_verified_selection_items`), so the preflight must
+    # refuse it too.
+    if case == "name_mismatch":
+        await insert_reviewed_component(
+            session,
+            admin_user_id,
+            record,
+            app_state=approved,
+            component_state=approved,
+            component_name=f"{record.slug}-renamed",
+        )
+        return
+    if case == "version_mismatch":
+        await insert_reviewed_component(
+            session,
+            admin_user_id,
+            record,
+            app_state=approved,
+            component_state=approved,
+            component_version=f"{record.version}-rebuilt",
+        )
+        return
+    raise AssertionError(case)
+
+
+async def seed_legacy_dataset(
+    session: AsyncSession, validated: ValidatedDatasetImport
+) -> Dataset:
+    """Occupy the legacy suite key `(name, version, content_hash)` first.
+
+    The row is built the way `services.ingest` builds one -- same
+    `dataset_content_hash` over the same manifest entries -- because the
+    collision under test is the real one: a suite already ingested through the
+    legacy path, or the same task set published at a different
+    `source_revision`. Nothing canonical points at it, which is exactly what
+    makes it invisible to a classifier that only reads
+    `canonical_dataset_publications`.
+    """
+    manifest = validated.manifest
+    dataset = Dataset(
+        name=manifest.dataset.name,
+        org=manifest.dataset.name.partition("/")[0],
+        version=manifest.dataset.version,
+        content_hash=dataset_content_hash(
+            ManifestEntry(item.record.harbor_name, item.record.bundle_digest)
+            for item in validated.tasks
+        ),
+        task_count=len(validated.tasks),
+        harbor_payload={},
+    )
+    session.add(dataset)
+    await session.flush()
+    return dataset
+
+
+async def seed_open_new_task_draft(
+    session: AsyncSession, contributor_id: str, validated: ValidatedDatasetImport
+) -> TaskDraft:
+    """Reserve the first task's Harbor identity with an unminted new-task draft.
+
+    A real draft plus its first revision, not a stub: `index_prepared_bundle`
+    decides by querying for a `TaskDraft` with no `base_task_id` whose
+    `current_revision_id` no `Task` was sealed from, so anything less would be
+    testing a shape rather than the condition.
+    """
+    org, _, name = validated.tasks[0].record.harbor_name.partition("/")
+    draft_id, revision_id = uuid4(), uuid4()
+    session.add(
+        TaskDraft(
+            draft_id=draft_id,
+            contributor_id=contributor_id,
+            org=org,
+            name=name,
+            base_task_id=None,
+            current_revision_id=revision_id,
+        )
+    )
+    session.add(
+        DraftRevision(
+            revision_id=revision_id,
+            draft_id=draft_id,
+            parent_revision_id=None,
+            sequence=1,
+            manifest_digest=validated.tasks[0].record.bundle_manifest_digest,
+            harbor_digest=validated.tasks[0].record.bundle_digest,
+            created_by=contributor_id,
+        )
+    )
+    await session.flush()
+    await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
+    await session.execute(sa.text("SET CONSTRAINTS ALL DEFERRED"))
+    draft = await session.get(TaskDraft, draft_id)
+    assert draft is not None
+    return draft
+
+
+async def seed_conflicting_task(
+    session: AsyncSession,
+    admin_user_id: str,
+    validated: ValidatedDatasetImport,
+    conflict_field: str,
+) -> None:
+    """Occupy the declared Harbor identity with bytes that are not the import's."""
+    record = validated.tasks[0].record
+    org, _, name = record.harbor_name.partition("/")
+    wrong = _sha256(f"conflicting-{conflict_field}-{uuid4()}".encode())
+    if conflict_field == "bundle_digest":
+        digest, archive_digest = wrong, record.bundle_manifest_digest
+    elif conflict_field == "bundle_manifest_digest":
+        digest, archive_digest = record.bundle_digest, wrong
+    else:
+        raise AssertionError(conflict_field)
+    session.add(
+        TaskRow(
+            org=org,
+            name=name,
+            version=1,
+            digest=digest,
+            archive_digest=archive_digest,
+            contributor_id=admin_user_id,
+            title="Conflicting canonical identity",
+            domain="test",
+        )
+    )
+    await session.flush()
+
+
+# -- publication fixtures ----------------------------------------------------
+
+
+@pytest.fixture
+def recording_storage() -> RecordingStorage:
+    return RecordingStorage(valid_storage())
+
+
+@pytest.fixture
+def canonical_storage(recording_storage: RecordingStorage) -> ObjectStorage:
+    """The one CAS a full end-to-end import writes to and is read back from.
+
+    The recording store rather than a bare one, and the *same* object the
+    `recording_storage` fixture hands out, so a test can hold the importer's
+    storage and its call log without wiring a second publisher: a replay that
+    claims to have uploaded nothing has to be asserted against the store the
+    import actually wrote through.
+    """
+    return recording_storage
+
+
+@pytest.fixture
+def canonical_root(canonical_fixture: CanonicalFixture) -> Path:
+    return canonical_fixture.root
+
+
+@pytest.fixture
+def canonical_location(canonical_fixture: CanonicalFixture) -> ManifestLocation:
+    return ManifestLocation(root=canonical_fixture.root)
+
+
+@pytest.fixture
+def manifest_digest(canonical_fixture: CanonicalFixture) -> str:
+    return canonical_fixture.manifest_digest
+
+
+@pytest.fixture
+def canonical_importer(
+    session: AsyncSession,
+    users: dict[str, str],
+    canonical_storage: ObjectStorage,
+) -> HarborDatasetImporter:
+    """The real M1 importer wired to the real M2 publisher.
+
+    Nothing between them is stubbed, so a test using this fixture exercises
+    exactly the path production takes: manifest validation, snapshotting,
+    preflight, upload, and the one publication transaction.
+    """
+    return HarborDatasetImporter(
+        principal=admin_principal(users["admin"]),
+        reader=LocalManifestReader(),
+        publisher=publisher_for_session(
+            session, users["admin"], storage=canonical_storage
+        ),
+        limits=ImportLimits(),
+    )
+
+
+@pytest.fixture
+def publisher_factory(session: AsyncSession, users: dict[str, str]) -> PublisherFactory:
+    """Build a publisher over the test session and one chosen storage."""
+
+    def build(storage: ObjectStorage) -> PostgresDatasetPublisher:
+        return publisher_for_session(session, users["admin"], storage=storage)
+
+    return build
+
+
+@pytest.fixture
+def publisher(
+    publisher_factory: PublisherFactory, recording_storage: RecordingStorage
+) -> PostgresDatasetPublisher:
+    return publisher_factory(recording_storage)
+
+
+@pytest.fixture
+async def reviewed_canonical_component(
+    session: AsyncSession,
+    users: dict[str, str],
+    canonical_app_import: ValidatedDatasetImport,
+) -> ReviewedComponent:
+    """The approved, current component `canonical_app_import` depends on.
+
+    Without it `precheck` refuses with `unsupported_app_definition` and no
+    upload test ever reaches the upload -- so every test that wants to exercise
+    what happens *after* a clean preflight has to seed this first.
+    """
+    return await insert_reviewed_component(
+        session,
+        users["admin"],
+        canonical_app_import.components[0].record,
+        app_state=SecurityReviewState.APPROVED,
+        component_state=SecurityReviewState.APPROVED,
+    )

@@ -19,6 +19,11 @@ from ge_api.db.tables.authoring import (
     DraftRevisionGateResult,
     TaskDraft,
 )
+from ge_api.db.tables.canonical_datasets import (
+    CanonicalDatasetComponent,
+    CanonicalDatasetPublication,
+    CanonicalDatasetTask,
+)
 from ge_api.db.tables.catalog import (
     CatalogApp,
     CatalogAppCredential,
@@ -110,6 +115,9 @@ __all__ = [
     "Base",
     "CalibrationPoint",
     "CalibrationSummary",
+    "CanonicalDatasetComponent",
+    "CanonicalDatasetPublication",
+    "CanonicalDatasetTask",
     "CatalogApp",
     "CatalogAppCredential",
     "CatalogAppDomain",

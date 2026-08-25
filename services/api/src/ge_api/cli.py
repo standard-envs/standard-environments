@@ -70,12 +70,14 @@ from ge_api.services.gate import (
     enqueue_gate_run_idempotent,
 )
 from ge_api.services.harbor_dataset_import import (
+    DatasetPublisher,
     HarborDatasetImporter,
     ImportLimits,
     LocalManifestReader,
     ManifestLocation,
     RejectingDatasetPublisher,
 )
+from ge_api.services.harbor_dataset_publish import PostgresDatasetPublisher
 from ge_api.services.image_compose import (
     DEFAULT_BUILD_TIMEOUT_SECONDS,
     DEFAULT_CATALOG_ROOT,
@@ -188,7 +190,8 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help=(
             "Validate a canonical harbor-dataset-manifest.v1.json against this "
-            "sha256 digest. M1 requires --dry-run."
+            "sha256 digest. Dry run validates without Postgres or "
+            "object-storage writes."
         ),
     )
     dataset.add_argument(
@@ -769,34 +772,65 @@ async def _ensure_user(session: AsyncSession, user_id: str) -> Principal:
 
 async def _run_dataset(args: argparse.Namespace) -> int:
     if args.expected_digest is not None:
-        if not args.dry_run:
-            print(
-                "canonical manifest import currently requires --dry-run",
-                file=sys.stderr,
-            )
-            return 2
+        # The canonical path shares nothing with the legacy one below but this
+        # function: no `--limit`, no `--commit-every`, no digest-drift override,
+        # no image resolution, no converter. A manifest that fails verification
+        # has no supported route into the index, and the drift flag exists for a
+        # path that reads no manifest at all -- offering it here would be
+        # advising an operator to launder a failed check.
         identity: IdentityProvider = DevHeaderIdentity()
-        principal = await identity.principal_for(args.as_user)
-        if principal is None or principal.role is not Role.ADMIN:
+        authenticated = await identity.principal_for(args.as_user)
+        if authenticated is None or authenticated.role is not Role.ADMIN:
             print(
                 "canonical manifest import requires an admin identity", file=sys.stderr
             )
             return 2
+        if args.dry_run:
+            # Nothing to connect to and nothing to write: a dry run that opened
+            # a pool or a bucket would make "verifies without writing" a claim
+            # about intent rather than about reach.
+            principal = authenticated
+            publisher: DatasetPublisher = RejectingDatasetPublisher()
+        else:
+            storage = build_object_storage(get_settings())
+            async with session_scope() as session:
+                principal = await _ensure_user(session, args.as_user)
+            # The header identity said admin; the database is what the
+            # publication is attributed to, and a stored role that disagrees
+            # with the header is the one that decides.
+            if not principal.is_admin:
+                print(
+                    "canonical manifest import requires an admin identity",
+                    file=sys.stderr,
+                )
+                return 2
+            # `session_scope` rather than the session above: the publisher's
+            # locks are `pg_advisory_xact_lock`, which only mean anything if it
+            # owns the transaction they are scoped to.
+            publisher = PostgresDatasetPublisher(
+                principal=principal,
+                storage=storage,
+                session_scope=session_scope,
+            )
         importer = HarborDatasetImporter(
             principal=principal,
             reader=LocalManifestReader(),
-            publisher=RejectingDatasetPublisher(),
+            publisher=publisher,
             limits=ImportLimits(),
         )
         canonical_report = await importer.import_harbor_dataset(
             ManifestLocation(root=args.path),
             args.expected_digest,
-            dry_run=True,
+            dry_run=args.dry_run,
         )
         print(f"{canonical_report.status} {canonical_report.manifest_digest}")
         for diagnostic in canonical_report.diagnostics:
             print(diagnostic.code, diagnostic.record_identity)
-        return 0 if canonical_report.status == "dry_run_valid" else 2
+        return (
+            0
+            if canonical_report.status in {"accepted", "duplicate", "dry_run_valid"}
+            else 2
+        )
     storage = build_object_storage(get_settings())
     async with session_scope() as session:
         principal = await _ensure_user(session, args.as_user)

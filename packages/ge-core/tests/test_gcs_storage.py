@@ -331,6 +331,79 @@ async def test_cancellation_withholds_ack_and_exact_retry_verifies_completion() 
     assert bucket.bytes_for(digest) == payload
 
 
+async def test_put_file_refuses_when_source_mutates_during_generation_zero_replay(
+    tmp_path: Path,
+) -> None:
+    """A source that changes mid-upload must never be trusted as published.
+
+    The fake blob reads the file's bytes for upload *before* blocking, so the
+    upload itself always carries the pre-mutation content. What must fail is
+    the caller trusting that publication: once the fake's generation-zero
+    create loses the race (this digest is already present) and `put_file`
+    falls into the replay verification path, it re-hashes `source` from disk.
+    A mutation made while the upload was blocked shows up there, and the
+    contract is that `put_file` raises instead of handing back a receipt.
+    """
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    bucket.precondition_error = _precondition()
+    bucket.block_uploads = True
+    storage = gcs_storage(client, BUCKET)
+    source = tmp_path / "evidence.bin"
+    original = b"ticket-116-streamed-evidence\n"
+    source.write_bytes(original)
+    digest = digest_of(original)
+    bucket.put_digest(digest, original)
+
+    pending = asyncio.create_task(storage.put_file(source, expected_digest=digest))
+    assert await asyncio.to_thread(bucket.block_started.wait, 1)
+    source.write_bytes(b"mutated while the upload was staged\n")
+    bucket.block_release.set()
+
+    with pytest.raises(ValueError, match="staged source changed"):
+        await pending
+
+    bucket.block_uploads = False
+
+
+async def test_put_file_refuses_when_source_mutates_during_a_winning_upload(
+    tmp_path: Path,
+) -> None:
+    """A same-size mutation during a *winning* create must be caught too.
+
+    The replay path (above) re-hashes `source` after downloading the winner,
+    but nothing else forces a rehash when generation-zero creation succeeds on
+    the first try -- `_upload_file`'s own post-upload check only compares
+    size, because it is verifying against its own already-hashed bytes. A
+    same-length mutation would sail past that size check, so this pins that
+    `put_file` rehashes `source` from disk once more after publishing and
+    refuses to hand back a receipt if it no longer matches.
+    """
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    bucket.block_uploads = True
+    storage = gcs_storage(client, BUCKET)
+    source = tmp_path / "evidence.bin"
+    original = b"ticket-116-streamed-evidence\n"
+    source.write_bytes(original)
+    digest = digest_of(original)
+
+    pending = asyncio.create_task(storage.put_file(source, expected_digest=digest))
+    assert await asyncio.to_thread(bucket.block_started.wait, 1)
+    mutated = b"ticket-116-streamed-EVIDENCE\n"
+    assert len(mutated) == len(original)
+    source.write_bytes(mutated)
+    bucket.block_release.set()
+
+    with pytest.raises(ValueError, match="staged source changed"):
+        await pending
+
+    bucket.block_uploads = False
+    # The mutated bytes did land in the bucket under the original digest --
+    # the point of the refusal is that the caller is never told so.
+    assert bucket.bytes_for(digest) == original
+
+
 async def test_pagination_fetches_one_provider_page_at_a_time() -> None:
     client = FakeStorageClient()
     bucket = client.bucket(BUCKET)

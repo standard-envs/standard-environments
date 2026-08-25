@@ -30,13 +30,76 @@ from ge_api.services.bundles import (
     collect_hashed_files,
     extract_upload,
     harbor_content_digest,
+    index_prepared_bundle,
     ingest_bundle,
     parse_bundle,
+    prepare_bundle,
 )
 from ge_api.testing import API_ROOT, SHARED_TASK_BUNDLE_DIR, as_user, write_bundle
+from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import Principal, Role
+from ge_core.ports.storage import ObjectStorage, StoredObject
 
 CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
+
+
+class RecordingStorage:
+    """Wraps a real `ObjectStorage`, recording which write methods are called.
+
+    `test_ingest_bundle_remains_the_compatible_composition` uses this to prove
+    `ingest_bundle` is *only* `prepare_bundle` followed by
+    `index_prepared_bundle` -- one storage write, not a second one hiding
+    somewhere in the composition.
+    """
+
+    def __init__(self, delegate: ObjectStorage) -> None:
+        self.delegate = delegate
+        self.calls: list[str] = []
+        self.receipts: list[StoredObject] = []
+
+    async def put_bytes(
+        self, data: bytes, *, content_type: str | None = None
+    ) -> StoredObject:
+        self.calls.append("put_bytes")
+        receipt = await self.delegate.put_bytes(data, content_type=content_type)
+        self.receipts.append(receipt)
+        return receipt
+
+    async def put_file(
+        self,
+        source: Path,
+        *,
+        expected_digest: str,
+        content_type: str | None = None,
+    ) -> StoredObject:
+        self.calls.append("put_file")
+        receipt = await self.delegate.put_file(
+            source,
+            expected_digest=expected_digest,
+            content_type=content_type,
+        )
+        self.receipts.append(receipt)
+        return receipt
+
+    async def put_dir(self, source: Path) -> StoredObject:
+        self.calls.append("put_dir")
+        receipt = await self.delegate.put_dir(source)
+        self.receipts.append(receipt)
+        return receipt
+
+    async def put_dir_layered(self, source: Path) -> StoredObject:
+        self.calls.append("put_dir_layered")
+        receipt = await self.delegate.put_dir_layered(source)
+        self.receipts.append(receipt)
+        return receipt
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self.delegate, name)
+
+
+@pytest.fixture
+def recording_storage(bundle_storage: ObjectStorage) -> RecordingStorage:
+    return RecordingStorage(bundle_storage)
 
 
 def test_parse_promotes_only_queryable_metadata(bundle_dir: Path) -> None:
@@ -173,6 +236,49 @@ async def test_changed_content_is_a_new_version(
 
     await session.refresh(first.task)
     assert first.task.superseded_by_task_id == second.task.task_id
+
+
+async def test_prepare_and_index_match_ingest_bundle_behavior(
+    session, bundle_storage, bundle_dir: Path, users
+) -> None:
+    """`prepare_bundle` + `index_prepared_bundle` is the same outcome as
+    `ingest_bundle` -- proof that the split moved code rather than
+    reimplementing it.
+    """
+    principal = Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR)
+
+    prepared = await prepare_bundle(bundle_storage, bundle_dir, layered=True)
+    split = await index_prepared_bundle(
+        session,
+        principal,
+        prepared,
+        provenance=TaskProvenance.BENCHMARK_REFERENCE,
+    )
+
+    assert prepared.digest == harbor_content_digest(bundle_dir)
+    assert prepared.archive_digest == split.archive_digest
+    assert split.task.digest == prepared.digest
+    assert split.task.provenance is TaskProvenance.BENCHMARK_REFERENCE
+    assert split.gate.task_id == split.task.task_id
+
+
+async def test_ingest_bundle_remains_the_compatible_composition(
+    session, recording_storage: RecordingStorage, bundle_dir: Path, users
+) -> None:
+    """`ingest_bundle` still does exactly one storage write and nothing else.
+
+    Guards against the split growing a second archive/materialise call once
+    `prepare_bundle` and `index_prepared_bundle` exist independently.
+    """
+    principal = Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR)
+
+    result = await ingest_bundle(
+        session, recording_storage, principal, bundle_dir, layered=True
+    )
+
+    assert recording_storage.calls == ["put_dir_layered"]
+    assert result.digest == harbor_content_digest(bundle_dir)
+    assert result.archive_digest == recording_storage.receipts[0].digest
 
 
 async def test_digest_ignores_packing_metadata(tmp_path: Path) -> None:

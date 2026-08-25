@@ -1659,6 +1659,20 @@ def test_exactly_one_alembic_head() -> None:
     )
 
 
+def test_canonical_dataset_migration_descends_from_ratified_head() -> None:
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    config = Config(str(API_ROOT / "alembic.ini"))
+    config.set_main_option("script_location", str(API_ROOT / "migrations"))
+    script = ScriptDirectory.from_config(config)
+    revision = script.get_revision("116a1b2c3d4e")
+
+    assert revision is not None
+    assert revision.down_revision == "118b1c2d3e4f"
+    assert script.get_heads() == ["116a1b2c3d4e"]
+
+
 def test_authoring_migration_header_matches_the_executable_graph() -> None:
     """108's human-readable ``Revises`` line must name Alembic's real parent."""
     from alembic.config import Config

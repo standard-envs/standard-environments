@@ -172,6 +172,61 @@ class LocalFileStorage:
     ) -> StoredObject:
         return await asyncio.to_thread(self._put_bytes_sync, data, content_type)
 
+    def _put_file_sync(
+        self, source: Path, expected_digest: str, content_type: str | None
+    ) -> StoredObject:
+        """Stream one regular file into CAS without holding it in memory.
+
+        The caller already knows the digest it expects -- a standalone
+        inventory object, or a bundle prepared ahead of the transaction that
+        indexes it -- so this checks *before* publication and copies through a
+        staging file, then rehashes that staged copy and checks again before
+        the atomic rename. The second check is what catches a source mutated
+        out from under a long-running copy; without it, a caller could get
+        back a receipt for content that no longer exists on disk.
+        """
+        source = Path(source)
+        digest = _sha256_file(source)
+        if digest != expected_digest:
+            raise ValueError(
+                f"expected digest {expected_digest!r} does not match "
+                f"computed digest {digest!r} for {source}"
+            )
+        target = self._path_for(digest)
+        if target.exists():
+            return StoredObject(
+                digest=digest,
+                size_bytes=target.stat().st_size,
+                content_type=content_type,
+            )
+        target.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(dir=target.parent, suffix=".tmp")
+        tmp_path = Path(tmp_name)
+        try:
+            with os.fdopen(fd, "wb") as stage, source.open("rb") as incoming:
+                shutil.copyfileobj(incoming, stage)
+            if _sha256_file(tmp_path) != digest:
+                raise ValueError(f"staged source changed for {digest}")
+            size_bytes = tmp_path.stat().st_size
+            os.replace(tmp_path, target)
+        except BaseException:
+            tmp_path.unlink(missing_ok=True)
+            raise
+        return StoredObject(
+            digest=digest, size_bytes=size_bytes, content_type=content_type
+        )
+
+    async def put_file(
+        self,
+        source: Path,
+        *,
+        expected_digest: str,
+        content_type: str | None = None,
+    ) -> StoredObject:
+        return await asyncio.to_thread(
+            self._put_file_sync, source, expected_digest, content_type
+        )
+
     @staticmethod
     def _pack_dir_into(source: Path, sink: IO[bytes]) -> None:
         """Write a reproducible tar.gz of *source* into *sink*.

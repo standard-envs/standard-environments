@@ -67,7 +67,7 @@ from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.harbor.scaffold import instruction_has_canary
 from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import Principal
-from ge_core.ports.storage import ObjectStorage
+from ge_core.ports.storage import ObjectStorage, StoredObject
 
 #: Our additive profile table in `task.toml`. SPEC 3.2 still writes it `[ng]`;
 #: ruling R30 settles it as `ge`, which `ge_core.models.task` and the `ge` CLI
@@ -401,20 +401,35 @@ class IngestResult:
     gate: ValidityGateResult
 
 
-async def ingest_bundle(
-    session: AsyncSession,
+@dataclass(frozen=True, slots=True)
+class PreparedBundle:
+    """A bundle whose (possibly multi-GB) upload has already finished.
+
+    Exists so `prepare_bundle`'s storage write -- the part whose latency
+    scales with bundle size -- can happen before the short, atomic Postgres
+    transaction that `index_prepared_bundle` runs. Splitting the two lets a
+    caller stage a large upload outside any transaction and only hold one open
+    for the fast indexing step.
+    """
+
+    metadata: BundleMetadata
+    #: Harbor's content digest -- the task's identity, and what trials join on.
+    digest: str
+    #: Where the bytes live in object storage.
+    stored: StoredObject
+
+    @property
+    def archive_digest(self) -> str:
+        return self.stored.digest
+
+
+async def prepare_bundle(
     storage: ObjectStorage,
-    principal: Principal,
     source_dir: Path,
     *,
     layered: bool = False,
-    forked_from_digest: str | None = None,
-    provenance: TaskProvenance | None = None,
-) -> IngestResult:
-    """Store a bundle and index one row per version.
-
-    Identity is Harbor's content digest; the archive digest is only an address.
-    See the module docstring for why conflating them breaks trial resolution.
+) -> PreparedBundle:
+    """Parse, hash, and store a bundle -- everything before indexing.
 
     `layered` selects per-file content-addressed storage (SPEC 12, D23) instead
     of one tarball per task. On the apex corpus that is 169.5 GB of logical
@@ -427,6 +442,30 @@ async def ingest_bundle(
     documented as an address rather than an identity, but a store holding a mix
     can only be read by something that knows which is which -- so the choice
     belongs to the caller that also owns the store.
+    """
+    metadata = parse_bundle(source_dir)
+    digest = harbor_content_digest(source_dir)
+    # Deterministic re-pack, so identical content lands on one blob.
+    stored = (
+        await storage.put_dir_layered(source_dir)
+        if layered
+        else await storage.put_dir(source_dir)
+    )
+    return PreparedBundle(metadata=metadata, digest=digest, stored=stored)
+
+
+async def index_prepared_bundle(
+    session: AsyncSession,
+    principal: Principal,
+    prepared: PreparedBundle,
+    *,
+    forked_from_digest: str | None = None,
+    provenance: TaskProvenance | None = None,
+) -> IngestResult:
+    """Index one already-stored bundle, one row per version.
+
+    Identity is Harbor's content digest; the archive digest is only an address.
+    See the module docstring for why conflating them breaks trial resolution.
 
     `forked_from_digest` and `provenance` are what `services.forks` needs and
     nothing else sets (SPEC 8.4g). Both are arguments rather than post-insert
@@ -437,8 +476,9 @@ async def ingest_bundle(
     default; a fork passes the parent's so forking a benchmark task can never
     quietly upgrade it into something listable (SPEC 8.6).
     """
-    metadata = parse_bundle(source_dir)
-    digest = harbor_content_digest(source_dir)
+    metadata = prepared.metadata
+    digest = prepared.digest
+    stored = prepared.stored
 
     await lock_task_identity(session, metadata.org, metadata.name)
 
@@ -469,13 +509,6 @@ async def ingest_bundle(
         raise TaskIdentityInAuthoring(
             f"task identity {metadata.qualified_name!r} has an open new-task draft"
         )
-
-    # Deterministic re-pack, so identical content lands on one blob.
-    stored = (
-        await storage.put_dir_layered(source_dir)
-        if layered
-        else await storage.put_dir(source_dir)
-    )
 
     existing = await session.scalar(sa.select(Task).where(Task.digest == digest))
     if existing is not None:
@@ -546,6 +579,35 @@ async def ingest_bundle(
         size_bytes=stored.size_bytes,
         created=True,
         gate=gate,
+    )
+
+
+async def ingest_bundle(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    source_dir: Path,
+    *,
+    layered: bool = False,
+    forked_from_digest: str | None = None,
+    provenance: TaskProvenance | None = None,
+) -> IngestResult:
+    """Store a bundle and index one row per version.
+
+    The compatible composition of `prepare_bundle` (store) and
+    `index_prepared_bundle` (index) -- kept as one call for every existing
+    caller that has no reason to split staging a large upload from the short
+    transaction that indexes it. See those two docstrings for what each half
+    actually does; `layered`, `forked_from_digest`, and `provenance` are
+    exactly their arguments of the same names.
+    """
+    prepared = await prepare_bundle(storage, source_dir, layered=layered)
+    return await index_prepared_bundle(
+        session,
+        principal,
+        prepared,
+        forked_from_digest=forked_from_digest,
+        provenance=provenance,
     )
 
 
