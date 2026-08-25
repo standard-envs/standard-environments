@@ -94,7 +94,14 @@ from harbor_dataset_test_support import (
 from harbor_dataset_test_support import snapshot_parent as snapshot_parent
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import CanonicalDatasetPublication, ImportAttempt
+from ge_api.db.tables import (
+    Base,
+    CanonicalDatasetComponent,
+    CanonicalDatasetPublication,
+    CanonicalDatasetTask,
+    Dataset,
+    ImportAttempt,
+)
 from ge_api.db.tables import Task as TaskRow
 from ge_api.services import harbor_dataset_publish as publisher_module
 from ge_api.services.bundles import IngestResult, harbor_content_digest, parse_bundle
@@ -1927,11 +1934,25 @@ def test_publication_modules_import_without_source_adapter() -> None:
 #: the same reason `imported_task_count` is: a rollback assertion restricted
 #: to the identity under test would pass against a publisher that wrote the
 #: right rows under the wrong one.
-#: The M3 half is spliced in from the support module's own list rather than
-#: restated, so this census and `snapshot_private_rows` cannot drift into
-#: covering different sets of tables.
+#: Every table a publication writes a row into. The M3 half is spliced in
+#: from the support module's own list rather than restated, so this census and
+#: `snapshot_private_rows` cannot drift into covering different sets.
+#:
+#: **The rule**, pinned by `test_the_row_census_is_derived_from_the_schema`:
+#: the census is `canonical_dataset_publications` plus every table
+#: transitively reachable from it by foreign key, plus the two rows a
+#: publication *creates but does not own* -- the legacy `datasets` row whose
+#: primary key it shares, and the global `tasks` rows `index_prepared_bundle`
+#: writes and the membership merely points at. Neither of those two is a
+#: child of the publication, so no closure can find them and both have to be
+#: named; everything else is derived, which is why adding a table under the
+#: publication and forgetting this line fails a test instead of quietly
+#: shrinking every rollback proof in the file.
 _PUBLICATION_ROW_TABLES: tuple[type[Any], ...] = (
+    Dataset,
     CanonicalDatasetPublication,
+    CanonicalDatasetTask,
+    CanonicalDatasetComponent,
     TaskRow,
     *PRIVATE_AGGREGATE_TABLES,
     ImportAttempt,
@@ -2338,6 +2359,77 @@ LEGACY_IDENTITY = (
 TASK_IDENTITY = "fixture/minimal-no-app"
 
 
+def _tables_referencing(target: str) -> set[str]:
+    """Every mapped table carrying a foreign key into `target`."""
+    return {
+        table.name
+        for table in Base.metadata.tables.values()
+        if any(key.column.table.name == target for key in table.foreign_keys)
+    }
+
+
+def _transitively_under(root: str) -> set[str]:
+    """`root` and everything reachable from it by following foreign keys down.
+
+    A closure rather than one hop: `dataset_private_app_tools` references the
+    private app, which references the publication, so a single-hop rule would
+    miss exactly the tables M3 added.
+    """
+    reached = {root}
+    frontier = [root]
+    while frontier:
+        for child in _tables_referencing(frontier.pop()) - reached:
+            reached.add(child)
+            frontier.append(child)
+    return reached
+
+
+def test_the_row_census_is_derived_from_the_schema() -> None:
+    """Both table lists are what the schema says, not what somebody typed.
+
+    `PRIVATE_AGGREGATE_TABLES` and `_PUBLICATION_ROW_TABLES` are hand-written
+    tuples, and a hand-written tuple is a thing a migration can silently
+    outgrow: add a sixth private table, forget these two lines, and every
+    rollback proof in this file quietly stops looking at it while still
+    passing. Nothing else in the suite would notice, because the assertions
+    those proofs make are equalities between two readings of the same census
+    -- a census with a hole compares equal to itself.
+
+    So the lists are pinned against `Base.metadata` here, by the two rules
+    they are meant to spell out:
+
+    * the **private aggregate** is `dataset_private_apps` plus every table
+      with a foreign key into it;
+    * the **census** is `canonical_dataset_publications` plus its transitive
+      foreign-key closure, plus `datasets` and `tasks` -- the two rows a
+      publication creates but does not own, which no closure downward from
+      the publication can reach and which therefore have to be named.
+
+    The exemptions are listed rather than computed on purpose. Each one is a
+    claim about *why* a table is outside a rule, and a reviewer should have
+    to see it change.
+    """
+    assert {table.__tablename__ for table in PRIVATE_AGGREGATE_TABLES} == (
+        _transitively_under("dataset_private_apps")
+    )
+
+    #: Written by the publication, owned by something older than it. The
+    #: legacy `datasets` row is the publication's own parent -- they share a
+    #: primary key -- and `tasks` rows are minted by `index_prepared_bundle`
+    #: and merely pointed at by the membership, so both are upstream of every
+    #: closure and neither can be derived.
+    created_but_not_owned = {"datasets", "tasks"}
+    assert {table.__tablename__ for table in _PUBLICATION_ROW_TABLES} == (
+        _transitively_under("canonical_dataset_publications") | created_but_not_owned
+    )
+
+    # And the two lists agree with each other: everything the private
+    # aggregate holds is something the census counts.
+    assert {table.__tablename__ for table in PRIVATE_AGGREGATE_TABLES} <= (
+        {table.__tablename__ for table in _PUBLICATION_ROW_TABLES}
+    )
+
+
 async def test_private_replay_changes_no_publication_row(
     canonical_private_app_importer: HarborDatasetImporter,
     private_location: ManifestLocation,
@@ -2577,6 +2669,15 @@ class ReattestingPublisher(PostgresDatasetPublisher):
     documents its re-classification as covering. Subclassed rather than
     monkeypatched so the interleaving sits at the phase boundary the claim is
     about rather than wherever a patch happened to bite.
+
+    **The approval is written on the suite's own session, not on an
+    independent connection**, so this models a reviewer whose work is already
+    visible to this transaction rather than one racing it on another backend.
+    That is the weaker of the two readings and the right one here: the claim
+    under test is that the publication transaction *re-asks* the catalog, and
+    an answer it could not yet see would prove nothing about whether it asked.
+    Contention between two real backends is `test_z_harbor_dataset_
+    concurrency.py`'s job and is proved there against committed rows.
     """
 
     def __init__(

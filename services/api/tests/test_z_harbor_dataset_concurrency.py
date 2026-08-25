@@ -30,6 +30,21 @@ genuinely inside the window the advisory locks exist to serialise. Without it
 the loser could start after the winner had already committed, which is a
 sequence rather than a race and would pass against a publisher with no locking
 at all.
+
+**One slug in this database is spoken for, permanently.** `race_catalog`
+commits an approved `catalog_apps` row for `secret-app` and nothing here ever
+deletes it, so from the first run onward this database is one in which the
+shared catalog *owns* that slug. `catalog_apps.slug` is globally unique, which
+makes that state both unavoidable and irreversible for the file: a later test
+wanting `secret-app` to be unknown to the catalog cannot get it by seeding
+differently, ordering itself earlier, or asking for a fresh fixture -- the row
+is already committed by the time it runs.
+
+So: **any future test here that needs a slug the catalog does not own must
+use a different slug**, and say which one and why. `private-app` is the
+already-unknown half of the two-app fixture and stays that way by the same
+rule -- nothing in this file may ever seed it into `catalog_apps`, because
+every private-registration proof below depends on the catalog not owning it.
 """
 
 from __future__ import annotations
@@ -308,6 +323,12 @@ async def race_catalog(
     publisher plans *both* apps privately -- which would still be accepted,
     and would silently turn every `private_app_total == 1` assertion below
     into a claim about a dataset with two private apps.
+
+    **This permanently claims `secret-app` in the race database.** Nothing
+    here deletes it and `catalog_apps.slug` is globally unique, so a future
+    test in this file that needs a catalog-unknown app must pick a *different*
+    slug -- there is no ordering or fixture arrangement that gets this one
+    back. See the module docstring.
     """
     workdir = Path(tempfile.mkdtemp(prefix="ge-p116-race-catalog-"))
     try:
@@ -413,7 +434,11 @@ async def conflicting_private_imports(
 def committed_private_app_count(
     race_engines: tuple[AsyncEngine, AsyncEngine],
 ) -> PrivateCounter:
-    """Private app rows visible on a connection neither racer ever used.
+    """Private app rows visible on a session neither racer ever used.
+
+    The engine is shared with the first racer; the session and its connection
+    are not. `race_engines` uses `NullPool`, so every session opens its own
+    backend and this count can only ever see committed rows.
 
     Scoped by the manifest digests of the publications under test rather than
     counted over the whole table: this database is never dropped and a
@@ -456,11 +481,14 @@ def _identity(validated: ValidatedDatasetImport) -> tuple[str, str, str, str]:
 def committed_identity_count(
     race_engines: tuple[AsyncEngine, AsyncEngine],
 ) -> Counter:
-    """Publications visible on a connection neither racer ever used.
+    """Publications visible on a session neither racer ever used.
 
     A count read through one of the racers' own sessions would see that
     session's uncommitted work; this one can only ever see what actually
-    committed.
+    committed. It shares an *engine* with the first racer, which is safe
+    because `race_engines` uses `NullPool`: every session opens its own
+    backend connection, so nothing is inherited from the racer that engine
+    also serves.
     """
     factory = async_sessionmaker(race_engines[0], expire_on_commit=False)
 

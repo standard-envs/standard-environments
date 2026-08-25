@@ -1185,6 +1185,16 @@ async def snapshot_publication_rows(
 #: publication. Named once so `snapshot_private_rows` and the row census in
 #: `test_harbor_dataset_import` cannot drift into covering different sets --
 #: a table missing from either is a table a rollback claim never checked.
+#:
+#: **The rule this list spells out**, pinned against `Base.metadata` by
+#: `test_the_row_census_is_derived_from_the_schema`: a table is part of the
+#: private aggregate when it *is* `dataset_private_apps` or carries a foreign
+#: key into it. That is what makes the set closed -- the two child surfaces
+#: reach the publication only through the app, and the private component
+#: binding carries keys into both -- and it is why a hand-written tuple is
+#: safe to read from: the schema decides, the test enforces, and a future
+#: private table added without touching this line fails that test rather
+#: than silently dropping out of every rollback proof.
 PRIVATE_AGGREGATE_TABLES: tuple[type[Base], ...] = (
     DatasetPrivateApp,
     DatasetPrivateAppTool,
@@ -1960,31 +1970,51 @@ class LockRecorder:
 def lock_recorder(session: AsyncSession) -> Iterator[LockRecorder]:
     """Record the advisory locks the publisher takes on the suite's session.
 
-    Wraps `session.execute` rather than reading `pg_locks`, because the claim
-    is about *order* and the catalog view only ever shows the set a
-    transaction currently holds. Both lock helpers -- this module's
-    `_advisory_lock` and `bundles.lock_task_identity` -- issue one
-    `pg_advisory_xact_lock` with exactly one bind parameter, so the parameter
-    value is the key, whichever of the two spellings the statement came from.
+    Wraps the session rather than reading `pg_locks`, because the claim is
+    about *order* and the catalog view only ever shows the set a transaction
+    currently holds. Both lock helpers -- this module's `_advisory_lock` and
+    `bundles.lock_task_identity` -- issue one `pg_advisory_xact_lock` with
+    exactly one bind parameter, so the parameter value is the key, whichever
+    of the two spellings the statement came from.
+
+    **Both `execute` and `scalar` are wrapped, and that is not belt-and-
+    braces.** `AsyncSession.scalars` routes through `AsyncSession.execute`,
+    so wrapping `execute` covers it; `AsyncSession.scalar` does not -- it
+    greenlet-spawns `sync_session.scalar` directly. A lock taken through
+    `session.scalar(...)` would therefore be *missing* from `keys`, and the
+    order assertion would pass while silently proving less than it claims.
+    Wrapping both closes that, and nothing is double-counted because the two
+    entry points do not call each other.
     """
     recorder = LockRecorder(keys=[])
     execute = session.execute
+    scalar = session.scalar
 
-    async def recording(statement: Any, *args: Any, **kwargs: Any) -> Any:
-        if "pg_advisory_xact_lock" in str(statement):
-            # `session.scalars` forwards its parameters as the `params`
-            # keyword while `session.execute` is called positionally, so the
-            # wrapper reads both rather than pinning one calling convention.
-            bound = args[0] if args else kwargs.get("params")
-            if isinstance(bound, dict):
-                recorder.keys.extend(str(value) for value in bound.values())
+    def note(statement: Any, args: tuple[Any, ...], kwargs: dict[str, Any]) -> None:
+        if "pg_advisory_xact_lock" not in str(statement):
+            return
+        # `session.scalars` forwards its parameters as the `params` keyword
+        # while `session.execute` is called positionally, so both spellings
+        # are read rather than pinning one calling convention.
+        bound = args[0] if args else kwargs.get("params")
+        if isinstance(bound, dict):
+            recorder.keys.extend(str(value) for value in bound.values())
+
+    async def recording_execute(statement: Any, *args: Any, **kwargs: Any) -> Any:
+        note(statement, args, kwargs)
         return await execute(statement, *args, **kwargs)
 
-    session.execute = recording  # type: ignore[method-assign]
+    async def recording_scalar(statement: Any, *args: Any, **kwargs: Any) -> Any:
+        note(statement, args, kwargs)
+        return await scalar(statement, *args, **kwargs)
+
+    session.execute = recording_execute  # type: ignore[method-assign]
+    session.scalar = recording_scalar  # type: ignore[method-assign]
     try:
         yield recorder
     finally:
         session.execute = execute  # type: ignore[method-assign]
+        session.scalar = scalar  # type: ignore[method-assign]
 
 
 @pytest.fixture
