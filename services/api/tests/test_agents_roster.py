@@ -1276,36 +1276,48 @@ async def test_pinned_provider_support_gates_the_openrouter_roster(
     assert response.status_code == 200, response.text
     by_name = {item["name"]: item for item in response.json()["items"]}
 
-    # kimi-cli configures OpenRouter explicitly (`_PROVIDER_CONFIG`) and
-    # declares no MODEL_CONNECTION, so only the pinned table can prove it.
-    assert by_name["kimi-cli"]["state"] == "available"
-    assert by_name["kimi-cli"]["reason"] is None
-    assert by_name["kimi-cli"]["credential_provider"] == "openrouter"
-    assert by_name["kimi-cli"]["credential_kinds"] == ["api_key"]
-    assert (
-        by_name["kimi-cli"]["satisfying_credential_id"]
-        == (created.json()["credential_id"])
-    )
-    assert by_name["kimi-cli"]["model_catalog"]["choices"] == [
-        "openrouter/stealth/ox-alpha"
-    ]
+    # Harnesses that accept openrouter AND resolve the key through a path the
+    # platform can populate -- Harbor's `extra_env`, reached via `_get_env` or
+    # a MODEL_CONNECTION. These are the only ones that can actually launch.
+    for harness in ("trae-agent", "grok-build", "deerflow"):
+        assert by_name[harness]["state"] == "available", harness
+        assert by_name[harness]["reason"] is None, harness
+        assert by_name[harness]["credential_provider"] == "openrouter", harness
+        assert by_name[harness]["credential_kinds"] == ["api_key"], harness
+        assert (
+            by_name[harness]["satisfying_credential_id"]
+            == (created.json()["credential_id"])
+        ), harness
+        assert by_name[harness]["model_catalog"]["choices"] == [
+            "openrouter/stealth/ox-alpha"
+        ], harness
 
-    # Harnesses whose run() hardcodes a provider set without openrouter.
+    # kimi-cli and hermes accept the provider and then read the key from the
+    # host process environment, which `_child_env` deliberately never
+    # populates. Accepting the provider is not enough to launch.
+    for harness in ("kimi-cli", "hermes"):
+        assert by_name[harness]["state"] == "unavailable", harness
+        assert by_name[harness]["model_catalog"]["choices"] == [], harness
+        assert by_name[harness]["satisfying_credential_id"] is None, harness
+        assert by_name[harness]["reason"] == (
+            f"Pinned Harbor 0.21.0 {harness} reads OPENROUTER_API_KEY from the "
+            "process environment, which the platform never populates; the "
+            "credential reaches Harbor only through the agent's configured env."
+        ), harness
+
+    # goose and aider hardcode a provider set in run(); opencode,
+    # mini-swe-agent and openhands have no static gate at all and fail closed.
     for harness in ("goose", "aider", "opencode", "mini-swe-agent", "openhands"):
         assert by_name[harness]["state"] == "unavailable", harness
         assert by_name[harness]["model_catalog"]["choices"] == [], harness
         assert by_name[harness]["satisfying_credential_id"] is None, harness
-    assert by_name["goose"]["reason"] == (
-        "Pinned Harbor 0.21.0 goose does not accept provider openrouter."
-    )
-    assert by_name["aider"]["reason"] == (
-        "Pinned Harbor 0.21.0 aider does not accept provider openrouter."
-    )
-
-    # The other harnesses whose run() genuinely accepts openrouter.
-    for harness in ("hermes", "grok-build", "deerflow", "trae-agent"):
-        assert by_name[harness]["state"] == "available", harness
-        assert by_name[harness]["credential_provider"] == "openrouter", harness
+    for harness in ("goose", "aider"):
+        assert by_name[harness]["reason"] == (
+            f"Pinned Harbor 0.21.0 {harness} does not accept provider "
+            "openrouter, and declares no supported credential provider of its "
+            "own; provider-selectable models are not offered until their "
+            "credential path can be proven."
+        ), harness
 
     # cline-cli reads OPENROUTER_API_KEY but parses `provider:model`, so a
     # Harbor `openrouter/<id>` route name can never reach its provider gate.
@@ -1329,16 +1341,21 @@ def test_pinned_provider_support_is_rederived_from_installed_harbor(
     from importlib.metadata import version as metadata_version
 
     from harbor.agents.factory import AgentFactory
+    from harbor.agents.model_connection import PROVIDERS
 
     from ge_api.adapters.harbor_provider_support import (
         HARBOR_PINNED_VERSION,
+        OPENROUTER_API_KEY_ENV,
         PINNED_HARNESS_PROVIDER_SUPPORT,
+        KeyResolution,
         harness_accepts_provider,
+        harness_key_path_is_reachable,
         rederive_harness_provider_support,
     )
 
     assert HARBOR_PINNED_VERSION == "0.21.0"
     assert metadata_version("harbor") == HARBOR_PINNED_VERSION
+    assert PROVIDERS["openrouter"].api_key_envs[0] == OPENROUTER_API_KEY_ENV
     assert set(PINNED_HARNESS_PROVIDER_SUPPORT) == {
         name.value for name in AgentFactory._AGENT_MAP
     }
@@ -1355,3 +1372,51 @@ def test_pinned_provider_support_is_rederived_from_installed_harbor(
     assert harness_accepts_provider("goose", "anthropic") is True
     assert harness_accepts_provider("goose", "openrouter") is False
     assert harness_accepts_provider("not-a-harbor-agent", "openrouter") is False
+
+    # Accepting the provider is one half. Our credential reaches Harbor only
+    # through the agent's configured env (`extra_env`); an agent that reads
+    # `os.environ` directly never sees it, so it cannot launch either.
+    by_resolution = {
+        name: row.key_resolution
+        for name, row in PINNED_HARNESS_PROVIDER_SUPPORT.items()
+    }
+    assert by_resolution["kimi-cli"] is KeyResolution.OS_ENVIRON
+    assert by_resolution["hermes"] is KeyResolution.OS_ENVIRON
+    assert by_resolution["deerflow"] is KeyResolution.HARBOR_ENV
+    assert by_resolution["grok-build"] is KeyResolution.HARBOR_ENV
+    assert by_resolution["trae-agent"] is KeyResolution.MODEL_CONNECTION
+    assert by_resolution["goose"] is KeyResolution.MODEL_CONNECTION
+    assert by_resolution["opencode"] is KeyResolution.UNDETERMINED
+    assert harness_key_path_is_reachable("deerflow") is True
+    assert harness_key_path_is_reachable("kimi-cli") is False
+    assert harness_key_path_is_reachable("not-a-harbor-agent") is False
+
+    launchable = {
+        name
+        for name in PINNED_HARNESS_PROVIDER_SUPPORT
+        if harness_accepts_provider(name, "openrouter")
+        and harness_key_path_is_reachable(name)
+    }
+    assert launchable == {"trae-agent", "grok-build", "deerflow"}
+
+
+def test_degraded_discovery_never_offers_an_openrouter_harness(monkeypatch) -> None:
+    """A roster Harbor could not confirm cannot promise a launch.
+
+    `_pinned_fallback_definitions` carries no MODEL_CONNECTION for any agent,
+    so the pinned table alone would decide -- in a process where Harbor is not
+    importable and nothing can launch at all.
+    """
+    monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "true")
+    from ge_api.adapters.harbor_roster import (
+        _pinned_fallback_definitions,
+        routes_openrouter_model,
+    )
+
+    fallback = _pinned_fallback_definitions()
+    assert {item.name for item in fallback} >= {"trae-agent", "grok-build", "deerflow"}
+    assert all(item.discovery_fallback for item in fallback)
+    assert not any(
+        routes_openrouter_model(item, "openrouter/stealth/ox-alpha")
+        for item in fallback
+    )

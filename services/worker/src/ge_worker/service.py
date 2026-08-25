@@ -188,8 +188,11 @@ def _route_target_for_trial(
     for any prefixed route.  Reassembling the provider-qualified name is what
     restores the join.
 
-    Both lookups are exact route-target keys.  The route stays the authority:
-    a trial whose provider disagrees with it matches neither and is refused.
+    Both lookups are exact route-target keys, never a substring or suffix.
+    For a prefixed target that makes the provider load-bearing: a trial
+    reporting a different one matches neither candidate and is refused.  For an
+    unprefixed target the raw fallback matches whatever provider is reported,
+    which is the pre-existing behaviour for routes Harbor never split.
     """
     candidates = []
     if model_provider:

@@ -12,15 +12,25 @@ OpenRouter (``kimi-cli``, ``hermes``, ``grok-build``, ``deerflow``) declare no
 ``MODEL_CONNECTION`` at all, so the declarative probe reports them unusable.
 
 This module is the missing half: one version-pinned table, measured by reading
-the installed ``harbor==0.21.0`` agents' provider gates.  It is a measurement,
-not an opinion, so ``rederive_harness_provider_support`` re-extracts every row
-from the installed package source and the suite asserts equality.  A Harbor
-bump therefore fails loudly here instead of silently answering from a stale
-measurement.
+the installed ``harbor==0.21.0`` agents' source.  Each row carries two
+independent properties, because a launch needs both and either one failing is
+equally fatal:
 
-Fail closed: an agent whose gate cannot be determined statically accepts no
-provider-selectable model.  Under-offering a harness is a visible gap; over-
-offering one spends a launch on a guaranteed ``ValueError``.
+1. **Which providers the agent's ``run()`` accepts** (``accepted_providers``).
+2. **Where the agent reads its provider API key from** (``key_resolution``) --
+   the half the declarative probe used to supply through ``resolved.api_key``.
+   ``hermes`` and ``kimi-cli`` accept OpenRouter and then read the key from the
+   host process ``os.environ``, which our credential channel never populates.
+
+It is a measurement, not an opinion, so ``rederive_harness_provider_support``
+re-extracts every row from the installed package source and the suite asserts
+equality.  A Harbor bump therefore fails loudly here instead of silently
+answering from a stale measurement.
+
+Fail closed on both axes: an agent whose gate or whose key path cannot be
+determined statically gets no provider-selectable model.  Under-offering a
+harness is a visible gap; over-offering one spends a launch on a guaranteed
+``ValueError``.
 """
 
 from __future__ import annotations
@@ -33,10 +43,13 @@ from pathlib import Path
 
 __all__ = [
     "HARBOR_PINNED_VERSION",
+    "OPENROUTER_API_KEY_ENV",
     "PINNED_HARNESS_PROVIDER_SUPPORT",
     "GateKind",
     "HarnessProviderSupport",
+    "KeyResolution",
     "harness_accepts_provider",
+    "harness_key_path_is_reachable",
     "rederive_harness_provider_support",
 ]
 
@@ -48,6 +61,11 @@ HARBOR_PINNED_VERSION = "0.21.0"
 #: Harbor's own model-name convention (``BaseAgent._parse_model_name``) and the
 #: only shape our immutable model routes mint.
 HARBOR_MODEL_NAME_SEPARATOR = "/"
+
+#: Harbor's canonical OpenRouter key name.  The re-derivation test pins this
+#: against ``harbor.agents.model_connection.PROVIDERS`` so a rename fails loudly
+#: rather than turning a reason string into a lie.
+OPENROUTER_API_KEY_ENV = "OPENROUTER_API_KEY"
 
 
 class GateKind(StrEnum):
@@ -64,6 +82,37 @@ class GateKind(StrEnum):
     PROVIDER_MAPPING_KEYS = "provider_mapping_keys"
     #: No static provider gate. Fail closed.
     UNDETERMINED = "undetermined"
+
+
+class KeyResolution(StrEnum):
+    """Where one agent reads its provider API key from.
+
+    ``BaseAgent._env_sources`` is ``(self._extra_env, os.environ)`` in that
+    order, and our credential lands in ``extra_env`` only: the API writes it
+    into the agent's Harbor config ``env`` (``ge_core.harbor_process``), which
+    ``AgentFactory`` passes as ``extra_env``, while ``local_runner._child_env``
+    deliberately keeps provider credentials out of the Harbor process
+    environment so a task cannot copy an agent token into its verifier.
+
+    An agent that reaches the key through ``_get_env``/``_resolve_env`` or its
+    ``MODEL_CONNECTION`` therefore sees ours.  One that reads ``os.environ``
+    directly never does, however well it supports the provider.
+    """
+
+    #: Reads ``access.api_key`` / ``access.env`` from its ``MODEL_CONNECTION``.
+    MODEL_CONNECTION = "model_connection"
+    #: Reads through ``BaseAgent._get_env`` / ``_resolve_env`` (extra_env first).
+    HARBOR_ENV = "harbor_env"
+    #: Reads ``os.environ`` directly, which the platform never populates.
+    OS_ENVIRON = "os_environ"
+    #: No key-resolving function identified. Fail closed.
+    UNDETERMINED = "undetermined"
+
+
+#: The two paths our credential channel can actually reach.
+PLATFORM_REACHABLE_KEY_RESOLUTIONS = frozenset(
+    {KeyResolution.MODEL_CONNECTION, KeyResolution.HARBOR_ENV}
+)
 
 
 @dataclass(frozen=True)
@@ -88,13 +137,19 @@ class HarnessProviderSupport:
     #: SHA-256 of the agent module source as pinned.
     source_sha256: str
     note: str
+    #: Function whose body resolves the provider API key, when one was found.
+    key_symbol: str | None = None
+    #: Measured from that function's body.
+    key_resolution: KeyResolution = KeyResolution.UNDETERMINED
 
 
 def harness_accepts_provider(harness: str, provider: str) -> bool:
     """Does pinned Harbor's ``harness`` actually run ``provider`` models?
 
     False for an unknown harness and for one whose gate could not be measured:
-    the caller is deciding whether to offer a paid launch.
+    the caller is deciding whether to offer a paid launch.  This answers the
+    provider gate only -- see ``harness_key_path_is_reachable`` for whether the
+    credential can reach the agent at all.
     """
     row = PINNED_HARNESS_PROVIDER_SUPPORT.get(harness)
     if row is None:
@@ -105,12 +160,25 @@ def harness_accepts_provider(harness: str, provider: str) -> bool:
     return provider in row.accepted_providers
 
 
+def harness_key_path_is_reachable(harness: str) -> bool:
+    """Can our credential channel deliver a provider key to this harness?
+
+    Accepting the provider and receiving the key are separate facts, and a
+    harness that fails the second dies at launch exactly as loudly as one that
+    fails the first.  Fail closed on unknown and unmeasured.
+    """
+    row = PINNED_HARNESS_PROVIDER_SUPPORT.get(harness)
+    if row is None:
+        return False
+    return row.key_resolution in PLATFORM_REACHABLE_KEY_RESOLUTIONS
+
+
 def rederive_harness_provider_support() -> dict[str, HarnessProviderSupport]:
     """Re-extract every row from the installed Harbor package source.
 
-    Returns rows structurally identical to the pinned table except for the two
-    measured fields (``accepted_providers`` and ``source_sha256``), so a plain
-    equality assert reports exactly what moved.
+    Returns rows structurally identical to the pinned table except for the
+    three measured fields (``accepted_providers``, ``key_resolution`` and
+    ``source_sha256``), so a plain equality assert reports exactly what moved.
     """
     rederived: dict[str, HarnessProviderSupport] = {}
     for harness, row in PINNED_HARNESS_PROVIDER_SUPPORT.items():
@@ -118,6 +186,7 @@ def rederive_harness_provider_support() -> dict[str, HarnessProviderSupport]:
         rederived[harness] = replace(
             row,
             accepted_providers=_derive_accepted_providers(row, source),
+            key_resolution=_derive_key_resolution(row, source),
             source_sha256=hashlib.sha256(source.encode("utf-8")).hexdigest(),
         )
     return rederived
@@ -153,18 +222,99 @@ def _derive_accepted_providers(
     tree = ast.parse(source)
     derived: frozenset[str] | None
     match row.gate_kind:
-        case GateKind.UNDETERMINED:
-            return frozenset()
         case GateKind.CONNECTION_DEFAULT_PROVIDER:
             derived = _connection_default_provider(tree)
         case GateKind.RUN_REJECTS_OUTSIDE_SET:
             derived = _run_rejection_set(tree)
         case GateKind.CLASS_PROVIDER_SET | GateKind.PROVIDER_MAPPING_KEYS:
-            assert row.gate_symbol is not None
-            derived = _string_members(_assigned_value(tree, row.gate_symbol))
+            derived = (
+                None
+                if row.gate_symbol is None
+                else _string_members(_assigned_value(tree, row.gate_symbol))
+            )
+        case _:
+            # GateKind.UNDETERMINED, and any kind a future Harbor introduces.
+            return frozenset()
     if derived is None:
         return frozenset()
     return derived | row.branch_providers
+
+
+def _derive_key_resolution(row: HarnessProviderSupport, source: str) -> KeyResolution:
+    """Classify how ``row.key_symbol`` obtains the provider API key.
+
+    Reads only that one function, because the mechanism an agent uses for an
+    unrelated variable says nothing about the key.  ``grok-build`` resolves
+    ``RUST_LOG`` through ``_get_env`` too; ``cline-cli`` calls ``os.environ``
+    in ``install``.  Neither is the question.
+    """
+    if row.key_symbol is None:
+        return KeyResolution.UNDETERMINED
+    if any(fragment not in source for fragment in row.evidence):
+        return KeyResolution.UNDETERMINED
+    function = _find_function(ast.parse(source), row.key_symbol)
+    if function is None:
+        return KeyResolution.UNDETERMINED
+
+    # Locals bound to `self.model_connection`, so `access.api_key` resolves.
+    # The direct `self.model_connection.env` form is matched by `_roots_at`.
+    aliases: set[str] = set()
+    for node in ast.walk(function):
+        if not isinstance(node, ast.Assign) or not _is_model_connection(node.value):
+            continue
+        for target in node.targets:
+            if isinstance(target, ast.Name):
+                aliases.add(target.id)
+
+    found: set[KeyResolution] = set()
+    for node in ast.walk(function):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in {"_get_env", "_resolve_env"}
+        ):
+            found.add(KeyResolution.HARBOR_ENV)
+        if isinstance(node, ast.Attribute):
+            if node.attr in {"api_key", "env"} and _roots_at(node.value, aliases):
+                found.add(KeyResolution.MODEL_CONNECTION)
+            if (
+                node.attr == "environ"
+                and isinstance(node.value, ast.Name)
+                and node.value.id == "os"
+            ):
+                found.add(KeyResolution.OS_ENVIRON)
+
+    # A reachable path anywhere in the key function is enough: `_resolve_env`
+    # consults `extra_env` before `os.environ`, so our credential still wins.
+    for candidate in (
+        KeyResolution.MODEL_CONNECTION,
+        KeyResolution.HARBOR_ENV,
+        KeyResolution.OS_ENVIRON,
+    ):
+        if candidate in found:
+            return candidate
+    return KeyResolution.UNDETERMINED
+
+
+def _is_model_connection(node: ast.expr) -> bool:
+    return isinstance(node, ast.Attribute) and node.attr == "model_connection"
+
+
+def _roots_at(node: ast.expr, aliases: set[str]) -> bool:
+    if isinstance(node, ast.Name):
+        return node.id in aliases
+    return _is_model_connection(node)
+
+
+def _find_function(
+    tree: ast.Module, name: str
+) -> ast.FunctionDef | ast.AsyncFunctionDef | None:
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and (
+            node.name == name
+        ):
+            return node
+    return None
 
 
 def _statements(tree: ast.Module):
@@ -264,6 +414,8 @@ def _row(
     branch: frozenset[str] = frozenset(),
     evidence: tuple[str, ...] = (),
     separator: str = HARBOR_MODEL_NAME_SEPARATOR,
+    key_symbol: str | None = None,
+    key_resolution: KeyResolution = KeyResolution.UNDETERMINED,
 ) -> HarnessProviderSupport:
     return HarnessProviderSupport(
         harness=harness,
@@ -276,6 +428,8 @@ def _row(
         model_name_separator=separator,
         source_sha256=sha256,
         note=note,
+        key_symbol=key_symbol,
+        key_resolution=key_resolution,
     )
 
 
@@ -330,6 +484,8 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 "never selects one."
             ),
             evidence=("MODEL_CONNECTION = ModelConnectionSpec(",),
+            key_symbol="run",
+            key_resolution=KeyResolution.MODEL_CONNECTION,
         ),
         _row(
             "copilot-cli",
@@ -347,6 +503,8 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "d507e19484d7e627c071f698a0751265534d749f3e23b92aa9202da85a0bf08f",
             "run() raises for any provider outside the inline set.",
             evidence=('raise ValueError(f"Unsupported provider: {provider}")',),
+            key_symbol="run",
+            key_resolution=KeyResolution.MODEL_CONNECTION,
         ),
         _row(
             "cline-cli",
@@ -371,6 +529,8 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             gate_symbol="PROVIDER_API_KEY_ENVS",
             evidence=('provider, model = self.model_name.split(":", 1)',),
             separator=":",
+            key_symbol="_resolve_api_key",
+            key_resolution=KeyResolution.HARBOR_ENV,
         ),
         _row(
             "codex",
@@ -383,6 +543,8 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 "never selects one."
             ),
             evidence=("MODEL_CONNECTION = ModelConnectionSpec(",),
+            key_symbol="run",
+            key_resolution=KeyResolution.MODEL_CONNECTION,
         ),
         _row(
             "cortex-code",
@@ -411,6 +573,8 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 "never selects one."
             ),
             evidence=("MODEL_CONNECTION = ModelConnectionSpec(",),
+            key_symbol="run",
+            key_resolution=KeyResolution.MODEL_CONNECTION,
         ),
         _row(
             "antigravity-cli",
@@ -444,6 +608,8 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "20d429a3a734cdf009010968cb524c11dd0b2d367cc3cc91dc79086422b890ac",
             "run() raises for any provider outside the inline set.",
             evidence=('raise ValueError(f"Unsupported provider: {provider}")',),
+            key_symbol="run",
+            key_resolution=KeyResolution.MODEL_CONNECTION,
         ),
         _row(
             "grok-build",
@@ -458,6 +624,8 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             ),
             gate_symbol="_PROVIDERS",
             evidence=("if provider in self._PROVIDERS and rest:",),
+            key_symbol="run",
+            key_resolution=KeyResolution.HARBOR_ENV,
         ),
         _row(
             "hermes",
@@ -486,6 +654,8 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 'env["OPENROUTER_API_KEY"] = openrouter_key',
                 "if provider in _NATIVE_PROVIDERS:",
             ),
+            key_symbol="run",
+            key_resolution=KeyResolution.OS_ENVIRON,
         ),
         _row(
             "kimi-code",
@@ -522,6 +692,8 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 "config_json = self._build_config_json(provider, model)",
                 "f\"Unsupported provider '{provider}' for kimi-cli. \"",
             ),
+            key_symbol="_resolve_api_key",
+            key_resolution=KeyResolution.OS_ENVIRON,
         ),
         _row(
             "langgraph",
@@ -547,6 +719,8 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             gate_symbol="_DIRECT_PROVIDERS",
             branch=frozenset({"openrouter"}),
             evidence=('if sep and provider == "openrouter":',),
+            key_symbol="run",
+            key_resolution=KeyResolution.HARBOR_ENV,
         ),
         _row(
             "mini-swe-agent",
@@ -597,6 +771,8 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             ("_validate_provider() raises for anything outside the class set."),
             gate_symbol="_SUPPORTED_PROVIDERS",
             evidence=("if provider not in cls._SUPPORTED_PROVIDERS:",),
+            key_symbol="run",
+            key_resolution=KeyResolution.HARBOR_ENV,
         ),
         _row(
             "openhands",
@@ -633,6 +809,8 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 "never selects one."
             ),
             evidence=("MODEL_CONNECTION = ModelConnectionSpec(",),
+            key_symbol="run",
+            key_resolution=KeyResolution.MODEL_CONNECTION,
         ),
         _row(
             "devin",
@@ -662,6 +840,8 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "run() raises for any provider absent from _PROVIDER_MAP.",
             gate_symbol="_PROVIDER_MAP",
             evidence=("if not trae_provider or access.provider != trae_provider:",),
+            key_symbol="run",
+            key_resolution=KeyResolution.MODEL_CONNECTION,
         ),
         _row(
             "computer-1",

@@ -15,6 +15,7 @@ from time import monotonic as _monotonic
 from ge_api.adapters.harbor_provider_support import (
     HARBOR_MODEL_NAME_SEPARATOR,
     harness_accepts_provider,
+    harness_key_path_is_reachable,
 )
 from ge_core.models.agent_roster import (
     HARBOR_0_21_NATIVE_AGENT_NAMES,
@@ -269,13 +270,23 @@ def routes_openrouter_model(
     An agent that declares no ``MODEL_CONNECTION`` has no declarative
     connection to interrogate: Harbor's own ``BaseAgent`` splits the
     ``provider/model`` prefix and the agent configures the provider itself, so
-    for those the prefix is the whole routing decision.
+    for those the prefix is the whole routing decision.  Dropping the
+    declarative probe there also drops the half of it that proved an API key
+    resolves, so the pinned table has to carry that proof instead -- hence the
+    reachability check below.
     """
     if definition.error is not None:
+        return False
+    if definition.discovery_fallback:
+        # A roster Harbor could not confirm cannot promise a launch: in this
+        # state nothing can run at all, and every fallback row carries no
+        # MODEL_CONNECTION, so the table alone would decide.
         return False
     if not harness_accepts_provider(
         definition.name, CredentialProvider.OPENROUTER.value
     ):
+        return False
+    if not harness_key_path_is_reachable(definition.name):
         return False
     if definition.model_connection is None:
         prefix = f"{CredentialProvider.OPENROUTER.value}{HARBOR_MODEL_NAME_SEPARATOR}"

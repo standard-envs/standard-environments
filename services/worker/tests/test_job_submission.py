@@ -797,3 +797,46 @@ async def test_reconciliation_matches_harbors_unprefixed_model_name(
     stored.model_provider = "openai"
     with pytest.raises(ValueError, match="does not match the immutable model route"):
         await service._reconcile_model_usage(session, job, RunStatus.SUCCEEDED)
+
+
+def test_route_target_matching_is_provider_wide_not_openrouter_specific() -> None:
+    """Harbor strips the prefix for every `provider/model` name, not just ours.
+
+    Only `GatewayKind.DIRECT_OPENROUTER` can be minted today, so no other
+    prefixed route reaches the DB-backed path -- pin the general behaviour
+    here instead of waiting for the second gateway to rediscover it.
+    """
+    from ge_worker.service import _route_target_for_trial
+
+    target = object()
+    targets = {("claude-code", "anthropic/claude-sonnet-5"): target}
+
+    assert (
+        _route_target_for_trial(
+            targets,  # type: ignore[arg-type]
+            agent_name="claude-code",
+            model_name="claude-sonnet-5",
+            model_provider="anthropic",
+        )
+        is target
+    )
+    assert (
+        _route_target_for_trial(
+            targets,  # type: ignore[arg-type]
+            agent_name="claude-code",
+            model_name="claude-sonnet-5",
+            model_provider="openai",
+        )
+        is None
+    )
+    # An unprefixed target is still keyed on exactly what the route persisted.
+    bare = object()
+    assert (
+        _route_target_for_trial(
+            {("codex", "gpt-5.4"): bare},  # type: ignore[dict-item]
+            agent_name="codex",
+            model_name="gpt-5.4",
+            model_provider="openai",
+        )
+        is bare
+    )
