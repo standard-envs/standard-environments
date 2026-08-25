@@ -4,7 +4,7 @@ Five claims, in the order they have to hold.
 
 The sample is **frozen**: twenty `dataset/task` identities chosen from
 structural attributes before any task outcome was known, recorded in
-`curation/frozen-sample.toml` with the subset each one landed in and why. No
+`samples/frozen-sample.toml` with the subset each one landed in and why. No
 member may be silently replaced, so the first test asserts every one of them is
 still on the mount, the second asserts every one is still its descriptor's
 first entry -- which is what `--limit 1` relies on to select it -- and the
@@ -87,11 +87,11 @@ HARBOR_DATASETS = Path(
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 #: The frozen sample itself, resolved from this file rather than from the
-#: working directory: `read_frozen_sample(Path("curation/frozen-sample.toml"))`
+#: working directory: `read_frozen_sample(Path("samples/frozen-sample.toml"))`
 #: is only correct when pytest happens to have been invoked from the repo root,
 #: and a sample that silently reads nothing is worse than one that cannot be
 #: found at all.
-FROZEN_SAMPLE = REPO_ROOT / "curation" / "frozen-sample.toml"
+FROZEN_SAMPLE = REPO_ROOT / "samples" / "frozen-sample.toml"
 
 #: Where curated envelopes land. Local disk, always: the mount is read-only and
 #: is the input, and after Task 6 nothing may read it at all.
@@ -155,7 +155,7 @@ class FrozenSample:
 
 
 def read_frozen_sample(path: Path | str) -> FrozenSample:
-    """Parse `curation/frozen-sample.toml` into members.
+    """Parse `samples/frozen-sample.toml` into members.
 
     Deliberately thin. The file is an index of identities and verdicts, not a
     curation file: since `ebfbf58` the curator derives every manifest record
