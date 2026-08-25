@@ -17,6 +17,7 @@ from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from types import ModuleType
 from typing import Any
+from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
@@ -25,24 +26,29 @@ import sqlalchemy as sa
 # same name does not read as a redefinition of the import it resolves against.
 from harbor_dataset_test_support import (
     COMPONENT_SLUG,
+    PRIVATE_AGGREGATE_TABLES,
     PRIVATE_SLUG,
     BlockingVerifiedStorage,
     CanonicalFixture,
     FailingStorage,
     ForgetfulStorage,
+    LockRecorder,
     PublisherFactory,
     RecordingStorage,
     ReviewedComponent,
     WrongReceiptStorage,
     admin_principal,
     canonical_publication_count,
+    import_attempt_rows,
     imported_task_count,
     insert_reviewed_component,
+    private_app_count,
     publisher_for_session,
     read_canonical_projection,
     seed_legacy_dataset,
     seed_open_new_task_draft,
     session_scope_for,
+    snapshot_private_rows,
     snapshot_publication_rows,
     valid_storage,
     write_redescribed_fixture,
@@ -59,6 +65,9 @@ from harbor_dataset_test_support import (
 from harbor_dataset_test_support import (
     canonical_private_app_import as canonical_private_app_import,
 )
+from harbor_dataset_test_support import (
+    canonical_private_app_importer as canonical_private_app_importer,
+)
 from harbor_dataset_test_support import canonical_root as canonical_root
 from harbor_dataset_test_support import canonical_storage as canonical_storage
 from harbor_dataset_test_support import (
@@ -67,18 +76,30 @@ from harbor_dataset_test_support import (
 from harbor_dataset_test_support import (
     canonical_two_task_import as canonical_two_task_import,
 )
+from harbor_dataset_test_support import lock_recorder as lock_recorder
 from harbor_dataset_test_support import manifest_digest as manifest_digest
+from harbor_dataset_test_support import private_location as private_location
+from harbor_dataset_test_support import (
+    private_manifest_digest as private_manifest_digest,
+)
 from harbor_dataset_test_support import publisher as publisher
 from harbor_dataset_test_support import publisher_factory as publisher_factory
 from harbor_dataset_test_support import recording_storage as recording_storage
 from harbor_dataset_test_support import (
     reviewed_canonical_component as reviewed_canonical_component,
 )
+from harbor_dataset_test_support import (
+    reviewed_private_fixture_catalog as reviewed_private_fixture_catalog,
+)
+from harbor_dataset_test_support import snapshot_parent as snapshot_parent
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.tables import CanonicalDatasetPublication, ImportAttempt
+from ge_api.db.tables import Task as TaskRow
 from ge_api.services import harbor_dataset_publish as publisher_module
 from ge_api.services.bundles import IngestResult, harbor_content_digest, parse_bundle
 from ge_api.services.harbor_dataset_import import (
+    AppRecord,
     DatasetIdentity,
     HarborDatasetImporter,
     ImportLimits,
@@ -88,8 +109,8 @@ from ge_api.services.harbor_dataset_import import (
 )
 from ge_api.services.harbor_dataset_publish import (
     PostgresDatasetPublisher,
+    PublicationPrecheck,
     PublicationRefused,
-    ResolvedComponent,
     UploadedDataset,
 )
 from ge_api.services.image_spec import directory_digest
@@ -1692,33 +1713,6 @@ async def test_manifest_task_component_upload_receipts_equal_declarations(
     assert uploaded.objects[0].digest == canonical_app_import.objects[0].record.digest
 
 
-@pytest.fixture
-async def reviewed_private_fixture_catalog(
-    session: AsyncSession,
-    users: dict[str, str],
-    canonical_private_app_import: ValidatedDatasetImport,
-) -> None:
-    """The one reviewed app in the private fixture, approved and current.
-
-    The fixture's other app is deliberately unknown to the catalog, so seeding
-    only this one is what makes the import reach `upload` with one reviewed
-    binding and one private plan. Seeding both would delete the mixture the
-    upload phase is being asked about.
-    """
-    reviewed = next(
-        item.record
-        for item in canonical_private_app_import.components
-        if item.record.slug == COMPONENT_SLUG
-    )
-    await insert_reviewed_component(
-        session,
-        users["admin"],
-        reviewed,
-        app_state=SecurityReviewState.APPROVED,
-        component_state=SecurityReviewState.APPROVED,
-    )
-
-
 async def test_upload_verifies_reviewed_and_private_component_receipts(
     session: AsyncSession,
     users: dict[str, str],
@@ -1928,21 +1922,46 @@ def test_publication_modules_import_without_source_adapter() -> None:
 # a claim, and the rows and the storage call log are the evidence for it.
 
 
-async def _row_totals(session: AsyncSession) -> tuple[int, int]:
-    """Every publication and every indexed task, whoever wrote them.
+#: Every table a publication writes a row into, M3's five included. The
+#: census is whole-table rather than scoped to the import's own identity for
+#: the same reason `imported_task_count` is: a rollback assertion restricted
+#: to the identity under test would pass against a publisher that wrote the
+#: right rows under the wrong one.
+#: The M3 half is spliced in from the support module's own list rather than
+#: restated, so this census and `snapshot_private_rows` cannot drift into
+#: covering different sets of tables.
+_PUBLICATION_ROW_TABLES: tuple[type[Any], ...] = (
+    CanonicalDatasetPublication,
+    TaskRow,
+    *PRIVATE_AGGREGATE_TABLES,
+    ImportAttempt,
+)
 
-    Unfiltered on purpose: a rollback assertion restricted to the import's own
-    identity would pass against a publisher that wrote the right rows under
-    the wrong one. Compared as a *delta* rather than against zero because the
-    claim is about what this operation left behind, and an absolute count
-    quietly also asserts that the whole database started empty -- a much
-    larger claim, owned by no test, and the one that broke when committed rows
-    first appeared in this suite.
+
+async def _row_totals(session: AsyncSession) -> dict[str, int]:
+    """One count per table a publication can leave a row in, whoever wrote it.
+
+    Compared as a *delta* rather than against zero because the claim is about
+    what this operation left behind, and an absolute count quietly also
+    asserts that the whole database started empty -- a much larger claim,
+    owned by no test, and the one that broke when committed rows first
+    appeared in this suite.
+
+    M3 widened it from the two M2 tables to seven. A publication now writes a
+    private app, its tools, its credentials, its component binding, and its
+    durable attempt, and a rollback proof that counted only publications and
+    tasks would have said "nothing survived" while four of those five sat
+    there. `import_attempts` is in the census for the same reason and with
+    the same meaning as the rest: on a path that *raised*, nothing is a
+    terminal outcome and no receipt may exist either.
     """
-    return (
-        await canonical_publication_count(session),
-        await imported_task_count(session),
-    )
+    return {
+        table.__tablename__: (
+            await session.scalar(sa.select(sa.func.count()).select_from(table))
+        )
+        or 0
+        for table in _PUBLICATION_ROW_TABLES
+    }
 
 
 class BlockingPublicationPublisher(PostgresDatasetPublisher):
@@ -1974,12 +1993,15 @@ class BlockingPublicationPublisher(PostgresDatasetPublisher):
         session: AsyncSession,
         validated: ValidatedDatasetImport,
         uploaded: UploadedDataset,
-        resolved: tuple[ResolvedComponent, ...],
-    ) -> None:
-        await super()._publish_locked(session, validated, uploaded, resolved)
+        precheck: PublicationPrecheck,
+    ) -> UUID:
+        dataset_id = await super()._publish_locked(
+            session, validated, uploaded, precheck
+        )
         self.open_at_flush = self.transaction_open()
         self.after_first_flush.set()
         await self.release.wait()
+        return dataset_id
 
     async def committed_rows(self) -> int:
         """Publications visible on this publisher's own session.
@@ -1999,13 +2021,6 @@ class BlockingPublicationPublisher(PostgresDatasetPublisher):
         snapshots were removed or after.
         """
         return self._session.in_nested_transaction()
-
-
-@pytest.fixture
-def snapshot_parent(tmp_path: Path) -> Path:
-    parent = tmp_path / "snapshots"
-    parent.mkdir()
-    return parent
 
 
 @pytest.fixture
@@ -2132,9 +2147,9 @@ async def test_post_upload_database_failure_leaves_zero_relational_publication(
         session: AsyncSession,
         validated: ValidatedDatasetImport,
         uploaded: UploadedDataset,
-        resolved: tuple[ResolvedComponent, ...],
+        precheck: PublicationPrecheck,
     ) -> None:
-        await real_publish_locked(publisher, session, validated, uploaded, resolved)
+        await real_publish_locked(publisher, session, validated, uploaded, precheck)
         raise sa.exc.SQLAlchemyError("injected post-upload database failure")
 
     monkeypatch.setattr(
@@ -2298,3 +2313,355 @@ async def test_both_lock_phases_bound_their_wait_at_thirty_seconds(
         "SET LOCAL lock_timeout = '30s'",
         "SET LOCAL lock_timeout = '30s'",
     ]
+
+
+# -- M3: every M2 invariant, re-proved with a private app in the dataset ------
+#
+# Each of these passed on the merged M2 base against a reviewed-only dataset.
+# They are re-asserted over a dataset that also registers a private app,
+# because that is the case M3 introduced and the one where a regression would
+# hide: the publication now writes four more tables and one durable receipt,
+# and "nothing survived" is a different claim once there is more to survive.
+
+#: The three lock keys the base fixture's identity produces, spelled the way
+#: `_lock_publication_identities` spells them. Literals rather than values
+#: re-derived from the manifest: a test that rebuilt the key with the same
+#: expression production uses would agree with a publisher that changed both.
+DATASET_IDENTITY = (
+    "fixture/ticket116-minimal:1.0.0:sha256:"
+    "38e55cd12418088f565b565776363c05646a8c8662590f1c3f507b947c53b5ea"
+)
+LEGACY_IDENTITY = (
+    "fixture/ticket116-minimal:1.0.0:sha256:"
+    "eb4e4b11b0298c8ce9a67d7b8afb5f8e47a027b72975494f16eafe603543e9eb"
+)
+TASK_IDENTITY = "fixture/minimal-no-app"
+
+
+async def test_private_replay_changes_no_publication_row(
+    canonical_private_app_importer: HarborDatasetImporter,
+    private_location: ManifestLocation,
+    private_manifest_digest: str,
+    session: AsyncSession,
+    recording_storage: RecordingStorage,
+) -> None:
+    """The second import of a two-app dataset writes nothing, anywhere.
+
+    M2 proved this over the publication tables. The private aggregate is
+    compared the same way and for the same reason -- values and `created_at`
+    included, so a publisher that deleted and rewrote the same logical rows
+    fails here rather than passing on a status -- and the storage call log is
+    compared as a sequence, because the duplicate short-circuit has to sit in
+    front of the upload rather than behind it.
+    """
+    first = await canonical_private_app_importer.import_harbor_dataset(
+        private_location, private_manifest_digest
+    )
+    before = await snapshot_publication_rows(session, first.dataset_identity)
+    private_before = await snapshot_private_rows(session, first.dataset_identity)
+    calls_before = tuple(recording_storage.calls)
+
+    replay = await canonical_private_app_importer.import_harbor_dataset(
+        private_location, private_manifest_digest
+    )
+
+    assert [first.status, replay.status] == ["accepted", "duplicate"]
+    assert first.private_app_total == 1
+    assert replay.private_app_total == 1
+    assert replay.dataset_identity == first.dataset_identity
+    assert replay.diagnostics == ()
+    assert await snapshot_publication_rows(session, first.dataset_identity) == before
+    assert (
+        await snapshot_private_rows(session, first.dataset_identity) == private_before
+    )
+    assert tuple(recording_storage.calls) == calls_before
+    assert calls_before != ()
+
+
+async def test_private_publication_rolls_back_whole_on_late_failure(
+    publisher_factory: PublisherFactory,
+    canonical_private_app_import: ValidatedDatasetImport,
+    reviewed_private_fixture_catalog: None,
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failure after the private rows are flushed leaves none of them.
+
+    The injection fires inside `_write_private_apps`, after its own flush, so
+    every private row exists in the transaction at the moment it raises. What
+    must be left is nothing: not the publication, not the indexed task, not
+    the private app -- and not a receipt, because an import that raised is a
+    retry rather than a terminal outcome.
+    """
+    real_write = publisher_module._write_private_apps
+
+    async def fail_after_private_flush(*args: object, **kwargs: object) -> None:
+        await real_write(*args, **kwargs)  # type: ignore[arg-type]
+        raise sa.exc.SQLAlchemyError("injected private-app failure")
+
+    monkeypatch.setattr(
+        publisher_module, "_write_private_apps", fail_after_private_flush
+    )
+    publisher = publisher_factory(valid_storage())
+
+    with pytest.raises(sa.exc.SQLAlchemyError, match="injected private-app failure"):
+        await publisher.publish(canonical_private_app_import)
+
+    assert await canonical_publication_count(session) == 0
+    assert await private_app_count(session) == 0
+    assert await imported_task_count(session) == 0
+    assert (
+        await import_attempt_rows(session, canonical_private_app_import.manifest_digest)
+        == ()
+    )
+
+
+async def test_private_import_cleans_up_its_snapshots(
+    canonical_private_app_importer: HarborDatasetImporter,
+    private_location: ManifestLocation,
+    private_manifest_digest: str,
+    snapshot_parent: Path,
+) -> None:
+    """M2's importer-owned cleanup, over a two-component dataset.
+
+    Two component trees are extracted rather than one, and the private one is
+    the tree no reviewed component ever claimed -- so a cleanup that walked
+    the resolved bindings instead of the snapshot root would leave exactly it
+    behind.
+    """
+    report = await canonical_private_app_importer.import_harbor_dataset(
+        private_location, private_manifest_digest
+    )
+
+    assert report.status == "accepted"
+    assert list(snapshot_parent.iterdir()) == []
+
+
+async def test_lock_order_is_unchanged_by_private_apps(
+    session: AsyncSession,
+    users: dict[str, str],
+    canonical_private_app_import: ValidatedDatasetImport,
+    reviewed_private_fixture_catalog: None,
+    lock_recorder: LockRecorder,
+) -> None:
+    """Private identities take the same component lock reviewed ones take.
+
+    No new key is introduced. `_lock_publication_identities` locks every
+    entry in `validated.components`, and that has always been every manifest
+    app -- so the deterministic order M2 established still holds with a
+    private app in the set, and there is no second ordering to interleave
+    with it. Proved by reading the keys rather than by argument, because "we
+    added no lock" is exactly the kind of claim that stays true in the prose
+    after it has stopped being true in the code.
+    """
+    publisher = publisher_for_session(session, users["admin"])
+
+    await publisher.precheck(canonical_private_app_import)
+
+    assert lock_recorder.keys == [
+        f"ge:dataset:{DATASET_IDENTITY}",
+        f"ge:legacy-dataset:{LEGACY_IDENTITY}",
+        f"ge:task:{TASK_IDENTITY}",
+        f"ge:component:{PRIVATE_SLUG}",
+        f"ge:component:{COMPONENT_SLUG}",
+    ]
+
+
+async def test_private_post_upload_failure_leaves_no_row_in_any_table(
+    publisher_factory: PublisherFactory,
+    canonical_private_app_import: ValidatedDatasetImport,
+    reviewed_private_fixture_catalog: None,
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """M2's post-upload rollback, now counted over all seven tables.
+
+    The injected failure fires after `_publish_locked` has written and
+    flushed everything -- the indexed task, the legacy projection, the
+    publication, both component bindings, the private app and its children --
+    which is the only place a partial publication could survive. What is
+    allowed to remain is the content-addressed bytes a retry would write
+    again at the same addresses, and no row in any table at all.
+    """
+    real_publish_locked = PostgresDatasetPublisher._publish_locked
+
+    async def fail_after_private_flush(
+        publisher: PostgresDatasetPublisher,
+        session: AsyncSession,
+        validated: ValidatedDatasetImport,
+        uploaded: UploadedDataset,
+        precheck: PublicationPrecheck,
+    ) -> None:
+        await real_publish_locked(publisher, session, validated, uploaded, precheck)
+        raise sa.exc.SQLAlchemyError("injected two-app database failure")
+
+    monkeypatch.setattr(
+        PostgresDatasetPublisher, "_publish_locked", fail_after_private_flush
+    )
+    storage = RecordingStorage(valid_storage())
+    publisher = publisher_factory(storage)
+    before = await _row_totals(session)
+
+    with pytest.raises(
+        sa.exc.SQLAlchemyError, match="injected two-app database failure"
+    ):
+        await publisher.publish(canonical_private_app_import)
+
+    # The manifest, the task bundle, both component trees, and the two
+    # standalone objects -- the two-app dataset's whole upload, in the fixed
+    # order `upload` documents.
+    assert storage.calls == [
+        "put_bytes",
+        "put_dir_layered",
+        "put_dir_layered",
+        "put_dir_layered",
+        "put_file",
+        "put_file",
+    ]
+    assert await storage.exists(canonical_private_app_import.manifest_digest)
+    for record in canonical_private_app_import.manifest.objects:
+        assert await storage.exists(record.digest)
+    assert await _row_totals(session) == before
+
+
+async def test_cancelled_private_publication_leaves_no_row_in_any_table(
+    session: AsyncSession,
+    users: dict[str, str],
+    canonical_private_app_import: ValidatedDatasetImport,
+    reviewed_private_fixture_catalog: None,
+) -> None:
+    """Cancelled with every private row flushed, the transaction leaves none.
+
+    The rows are asserted *present* while the publisher is parked, which is
+    what stops this passing vacuously: a publisher that never wrote a private
+    app would satisfy the after-count on its own. Then the caller is
+    cancelled at the worst moment there is -- everything written, the
+    deferred triggers already run, nothing committed -- and every table has
+    to come back to where it started, receipt included.
+    """
+    publisher = BlockingPublicationPublisher(
+        session=session, admin_user_id=users["admin"]
+    )
+    before = await _row_totals(session)
+    operation = asyncio.create_task(publisher.publish(canonical_private_app_import))
+    # Read while parked, released in a `finally`: a wrong reading here must
+    # fail the test, not park the suite behind a publisher still waiting on
+    # an event nobody is left to set.
+    try:
+        await asyncio.wait_for(publisher.after_first_flush.wait(), timeout=30)
+        parked = await _row_totals(session)
+    finally:
+        operation.cancel()
+        publisher.release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await operation
+
+    assert parked["dataset_private_apps"] == before["dataset_private_apps"] + 1
+    assert parked["dataset_private_app_tools"] == (
+        before["dataset_private_app_tools"] + 2
+    )
+    assert parked["dataset_private_app_credentials"] == (
+        before["dataset_private_app_credentials"] + 2
+    )
+    assert parked["canonical_dataset_private_components"] == (
+        before["canonical_dataset_private_components"] + 1
+    )
+    assert await _row_totals(session) == before
+
+
+class ReattestingPublisher(PostgresDatasetPublisher):
+    """The real publisher, with a reviewed component landing mid-flight.
+
+    The catalog row is inserted between the preflight and the publication
+    transaction -- inside `upload`, which is exactly the window `publish`
+    documents its re-classification as covering. Subclassed rather than
+    monkeypatched so the interleaving sits at the phase boundary the claim is
+    about rather than wherever a patch happened to bite.
+    """
+
+    def __init__(
+        self,
+        *,
+        session: AsyncSession,
+        admin_user_id: str,
+        record: AppRecord,
+        digest: str,
+    ) -> None:
+        super().__init__(
+            principal=admin_principal(admin_user_id),
+            storage=valid_storage(),
+            session_scope=session_scope_for(session),
+        )
+        self._session = session
+        self._admin_user_id = admin_user_id
+        self._record = record
+        self._digest = digest
+        #: What the preflight decided, kept so the test can prove the
+        #: interleaving was real: a run whose preflight had already seen the
+        #: reviewed component never exercised the re-classification at all.
+        self.planned_private: tuple[str, ...] = ()
+
+    async def upload(
+        self,
+        validated: ValidatedDatasetImport,
+        precheck: PublicationPrecheck,
+    ) -> UploadedDataset:
+        uploaded = await super().upload(validated, precheck)
+        self.planned_private = tuple(
+            plan.record.identity for plan in precheck.private_apps
+        )
+        await insert_reviewed_component(
+            self._session,
+            self._admin_user_id,
+            self._record,
+            app_state=SecurityReviewState.APPROVED,
+            component_state=SecurityReviewState.APPROVED,
+            digest=self._digest,
+        )
+        return uploaded
+
+
+async def test_reviewed_approval_between_precheck_and_publication_is_never_private(
+    session: AsyncSession,
+    users: dict[str, str],
+    canonical_private_app_import: ValidatedDatasetImport,
+    reviewed_private_fixture_catalog: None,
+) -> None:
+    """A slug the catalog takes mid-import stops being private, immediately.
+
+    The dangerous shape is the one where the preflight plans a private
+    registration, a reviewer approves that very slug while the bytes upload,
+    and the publication writes the plan it was handed -- an import routing
+    around a security review by winning a race. The publication transaction
+    re-classifies under its own locks, so the app comes back as the reviewed
+    binding or as the conflict its state deserves; here the approved
+    component carries a digest this manifest never declared, which is
+    `reviewed_component_conflict`.
+
+    What must not happen is a private row, and the refusal is durable: the
+    receipt is the only record an operator has of an import that ended
+    without publishing.
+    """
+    record = next(
+        item.record
+        for item in canonical_private_app_import.components
+        if item.record.slug == PRIVATE_SLUG
+    )
+    publisher = ReattestingPublisher(
+        session=session,
+        admin_user_id=users["admin"],
+        record=record,
+        digest=_sha256(b"a component tree the reviewer approved instead"),
+    )
+
+    report = await publisher.publish(canonical_private_app_import)
+
+    assert publisher.planned_private == (PRIVATE_SLUG,)
+    assert report.status == "refused"
+    assert [item.code for item in report.diagnostics] == ["reviewed_component_conflict"]
+    assert await private_app_count(session) == 0
+    assert await canonical_publication_count(session) == 0
+    attempts = await import_attempt_rows(
+        session, canonical_private_app_import.manifest_digest
+    )
+    assert [attempt.status for attempt in attempts] == ["refused"]

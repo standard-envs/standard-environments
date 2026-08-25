@@ -22,7 +22,7 @@ import json
 import shutil
 import tempfile
 import weakref
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -1180,6 +1180,47 @@ async def snapshot_publication_rows(
     }
 
 
+#: Every M3 table one publication owns, in the order a reader walks them:
+#: the app, its two child surfaces, then the binding that ties it to the
+#: publication. Named once so `snapshot_private_rows` and the row census in
+#: `test_harbor_dataset_import` cannot drift into covering different sets --
+#: a table missing from either is a table a rollback claim never checked.
+PRIVATE_AGGREGATE_TABLES: tuple[type[Base], ...] = (
+    DatasetPrivateApp,
+    DatasetPrivateAppTool,
+    DatasetPrivateAppCredential,
+    CanonicalDatasetPrivateComponent,
+)
+
+
+async def snapshot_private_rows(
+    session: AsyncSession, identity: tuple[str, str, str, str] | None
+) -> dict[str, tuple[Any, ...]]:
+    """Every private-aggregate row one canonical identity owns, values included.
+
+    `snapshot_publication_rows` for the M3 half, and read the same way: Core
+    selects over the mapped tables rather than the ORM, so `created_at` and
+    every server default are part of what a replay is compared against. A
+    publisher that deleted and rewrote the same logical private app would
+    compare equal on the attributes a test thought to name and unequal here.
+
+    Deliberately *not* including `import_attempts`. That table is an
+    append-only log and a replay is required to append a `duplicate` row to
+    it, so folding it in here would make "the replay changed nothing" a claim
+    that contradicts the receipt contract task 6 owns.
+    """
+    dataset_id = await dataset_id_for(session, identity)
+    return {
+        table.__tablename__: await _rows(
+            session,
+            sa.select(table.__table__)
+            .where(table.__table__.c.dataset_id == dataset_id)
+            .order_by(*table.__table__.primary_key),
+        )
+        for table in PRIVATE_AGGREGATE_TABLES
+    }
+
+
 @dataclass(frozen=True, slots=True)
 class CanonicalProjection:
     """Everything one published dataset left behind, read back from Postgres.
@@ -1848,6 +1889,105 @@ def canonical_importer(
 
 
 @pytest.fixture
+def snapshot_parent(tmp_path: Path) -> Path:
+    """The directory an importer under test is told to put its snapshots in.
+
+    Given to the importer explicitly so a test can assert the importer
+    *removed* them: the default root is chosen inside the importer and a test
+    that could not name it could only assert the tree it happens to know
+    about is gone, which is a weaker claim than "nothing was left behind".
+    """
+    parent = tmp_path / "snapshots"
+    parent.mkdir()
+    return parent
+
+
+@pytest.fixture
+def private_location(
+    canonical_private_app_fixture: CanonicalFixture,
+) -> ManifestLocation:
+    return ManifestLocation(root=canonical_private_app_fixture.root)
+
+
+@pytest.fixture
+def private_manifest_digest(canonical_private_app_fixture: CanonicalFixture) -> str:
+    return canonical_private_app_fixture.manifest_digest
+
+
+@pytest.fixture
+def canonical_private_app_importer(
+    session: AsyncSession,
+    users: dict[str, str],
+    canonical_storage: ObjectStorage,
+    snapshot_parent: Path,
+    reviewed_private_fixture_catalog: None,
+) -> HarborDatasetImporter:
+    """`canonical_importer` over the two-app dataset, catalog already seeded.
+
+    The same real importer wired to the same real publisher -- nothing
+    between them stubbed -- but pointed at the fixture that carries a private
+    app as well as a reviewed one, because that is the shape every M2
+    invariant has to be re-proved against.
+
+    Depends on `reviewed_private_fixture_catalog` rather than leaving it to
+    each test's parameter list: without the approved `secret-app` the
+    preflight refuses and no test using this importer ever reaches the
+    behaviour it is about, and a fixture that silently changes what is being
+    proved is worse than one that is verbose.
+
+    `snapshot_parent` is passed for the same reason the blocking importer
+    takes one: the cleanup claim is about a directory a test can look inside.
+    """
+    return HarborDatasetImporter(
+        principal=admin_principal(users["admin"]),
+        reader=LocalManifestReader(),
+        publisher=publisher_for_session(
+            session, users["admin"], storage=canonical_storage
+        ),
+        limits=ImportLimits(),
+        snapshot_parent=snapshot_parent,
+    )
+
+
+@dataclass(slots=True)
+class LockRecorder:
+    """Every advisory-lock key one session took, in the order it took them."""
+
+    keys: list[str]
+
+
+@pytest.fixture
+def lock_recorder(session: AsyncSession) -> Iterator[LockRecorder]:
+    """Record the advisory locks the publisher takes on the suite's session.
+
+    Wraps `session.execute` rather than reading `pg_locks`, because the claim
+    is about *order* and the catalog view only ever shows the set a
+    transaction currently holds. Both lock helpers -- this module's
+    `_advisory_lock` and `bundles.lock_task_identity` -- issue one
+    `pg_advisory_xact_lock` with exactly one bind parameter, so the parameter
+    value is the key, whichever of the two spellings the statement came from.
+    """
+    recorder = LockRecorder(keys=[])
+    execute = session.execute
+
+    async def recording(statement: Any, *args: Any, **kwargs: Any) -> Any:
+        if "pg_advisory_xact_lock" in str(statement):
+            # `session.scalars` forwards its parameters as the `params`
+            # keyword while `session.execute` is called positionally, so the
+            # wrapper reads both rather than pinning one calling convention.
+            bound = args[0] if args else kwargs.get("params")
+            if isinstance(bound, dict):
+                recorder.keys.extend(str(value) for value in bound.values())
+        return await execute(statement, *args, **kwargs)
+
+    session.execute = recording  # type: ignore[method-assign]
+    try:
+        yield recorder
+    finally:
+        session.execute = execute  # type: ignore[method-assign]
+
+
+@pytest.fixture
 def publisher_factory(session: AsyncSession, users: dict[str, str]) -> PublisherFactory:
     """Build a publisher over the test session and one chosen storage."""
 
@@ -2139,6 +2279,84 @@ def committed_session_scope(engine: AsyncEngine) -> SessionScope:
     return scope
 
 
+def create_second_database(migrated_database: str, *, suffix: str, purpose: str) -> str:
+    """Create and migrate a sibling of the run's database, and return its URL.
+
+    Two suites need one: `race_database`, where two real connections commit
+    rows that have to stay, and `durable_database`, where one publication has
+    to outlive the process that wrote it. Both wanted the same twenty lines --
+    derive the name, create it out of transaction, run the real alembic
+    scripts at it, convert exactly one Postgres failure into a skip -- and
+    keeping two copies meant a fix to one of them was a fix to neither. The
+    *reasons* each suite needs a second database differ and stay in the two
+    fixtures; the mechanics are here.
+
+    Created rather than reused, and never dropped: dropping would be the
+    suite erasing the evidence it just committed. The name derives from the
+    run's own database name, so a fresh run gets a fresh sibling and a
+    repeated run against the same name appends -- harmless, because every
+    identity written into either carries a UUID no other run will claim.
+
+    `CREATE DATABASE` cannot run inside a transaction, hence the autocommit
+    connection to `postgres`. The migration runs the real alembic scripts, so
+    the result is the schema at head -- deferred triggers included -- rather
+    than a `create_all` approximation a publisher would sail straight through.
+
+    The target is passed as `-x url=`, never as `sqlalchemy.url`:
+    `migrations/env.py` overwrites that option from
+    `get_api_settings().database_url` and documents `-x url=` as the one-off
+    override, so setting the option alone migrates the *suite's* database and
+    leaves this one empty -- which surfaces later as `relation "users" does
+    not exist` from the first insert.
+
+    **Postgres preconditions.** The role needs `CONNECT` on the maintenance
+    database `postgres` and the `CREATEDB` privilege, neither of which the
+    rest of the suite requires. CI never runs these files, so the first
+    person to meet the requirement is on a fresh machine, and a raw
+    `InsufficientPrivilege` there reads like a broken test rather than a
+    missing grant. Hence the skip, deliberately narrow: only SQLSTATE 42501
+    becomes one, and every other failure still raises.
+    """
+    from alembic import command
+    from alembic.config import Config
+
+    from ge_api.testing import API_ROOT
+
+    sync = sa.engine.make_url(migrated_database.replace("+asyncpg", "+psycopg"))
+    assert sync.database is not None
+    sibling = sync.set(database=f"{sync.database}_{suffix}")
+    admin = sa.create_engine(
+        sync.set(database="postgres"), isolation_level="AUTOCOMMIT"
+    )
+    try:
+        with admin.connect() as connection:
+            present = connection.scalar(
+                sa.text("SELECT 1 FROM pg_database WHERE datname = :name"),
+                {"name": sibling.database},
+            )
+            if not present:
+                connection.execute(sa.text(f'CREATE DATABASE "{sibling.database}"'))
+    except sa.exc.DBAPIError as exc:
+        if getattr(exc.orig, "sqlstate", None) != INSUFFICIENT_PRIVILEGE:
+            raise
+        pytest.skip(
+            f"{purpose} needs CONNECT on the `postgres` database and the "
+            f"CREATEDB privilege to create `{sibling.database}`; grant them "
+            "with `ALTER ROLE <role> CREATEDB` and re-run"
+        )
+    finally:
+        admin.dispose()
+    url = sibling.set(drivername="postgresql+asyncpg").render_as_string(
+        hide_password=False
+    )
+    config = Config(
+        str(API_ROOT / "alembic.ini"), cmd_opts=SimpleNamespace(x=[f"url={url}"])
+    )
+    config.set_main_option("script_location", str(API_ROOT / "migrations"))
+    command.upgrade(config, "head")
+    return url
+
+
 @pytest.fixture(scope="session")
 def durable_database(migrated_database: str) -> str:
     """A second migrated database, for rows that commit and are meant to stay.
@@ -2152,59 +2370,13 @@ def durable_database(migrated_database: str) -> str:
     this opens one too. Ordering cannot substitute: this file sorts long
     before `services/worker/tests` runs.
 
-    Created rather than reused, and never dropped -- dropping it would be the
-    suite erasing the one piece of evidence 116-C5 is about. Derived from the
-    run's own database name, so a fresh run gets a fresh one; a repeated run
-    against the same name appends, which is harmless because every
-    publication here carries a UUID suffix no other run will claim.
-
-    `CREATE DATABASE` cannot run inside a transaction, hence the autocommit
-    connection to `postgres`. The migration runs the real alembic scripts, so
-    this database is the schema at head -- deferred membership triggers
-    included -- rather than a `create_all` approximation the publisher would
-    sail straight through.
+    The mechanics -- creation, migration, and the one skip -- are
+    `create_second_database`'s, shared with the race suite so a fix to either
+    is a fix to both.
     """
-    from alembic import command
-    from alembic.config import Config
-
-    from ge_api.testing import API_ROOT
-
-    sync = sa.engine.make_url(migrated_database.replace("+asyncpg", "+psycopg"))
-    assert sync.database is not None
-    durable = sync.set(database=f"{sync.database}_durable")
-    admin = sa.create_engine(
-        sync.set(database="postgres"), isolation_level="AUTOCOMMIT"
+    return create_second_database(
+        migrated_database, suffix="durable", purpose="the durability proof"
     )
-    try:
-        with admin.connect() as connection:
-            present = connection.scalar(
-                sa.text("SELECT 1 FROM pg_database WHERE datname = :name"),
-                {"name": durable.database},
-            )
-            if not present:
-                connection.execute(sa.text(f'CREATE DATABASE "{durable.database}"'))
-    except sa.exc.DBAPIError as exc:
-        if getattr(exc.orig, "sqlstate", None) != INSUFFICIENT_PRIVILEGE:
-            raise
-        pytest.skip(
-            "the durability proof needs CONNECT on the `postgres` database and "
-            f"the CREATEDB privilege to create `{durable.database}`; grant them "
-            "with `ALTER ROLE <role> CREATEDB` and re-run"
-        )
-    finally:
-        admin.dispose()
-    url = durable.set(drivername="postgresql+asyncpg").render_as_string(
-        hide_password=False
-    )
-    # `-x url=` rather than `sqlalchemy.url`: `migrations/env.py` overwrites
-    # that option from settings, so setting it alone migrates the suite's
-    # database and leaves this one empty.
-    config = Config(
-        str(API_ROOT / "alembic.ini"), cmd_opts=SimpleNamespace(x=[f"url={url}"])
-    )
-    config.set_main_option("script_location", str(API_ROOT / "migrations"))
-    command.upgrade(config, "head")
-    return url
 
 
 class CommittedPublication:

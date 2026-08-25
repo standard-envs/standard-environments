@@ -35,18 +35,26 @@ at all.
 from __future__ import annotations
 
 import asyncio
+import shutil
+import tempfile
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
-from types import SimpleNamespace
+from typing import Protocol
 from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
 from harbor_dataset_test_support import (
+    COMPONENT_SLUG,
+    PRIVATE_SLUG,
     admin_principal,
+    create_second_database,
+    insert_reviewed_component,
     valid_storage,
     validated_import,
+    write_private_app_fixture,
+    write_renamed_private_app_fixture,
     write_unique_fixture,
 )
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -57,14 +65,21 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
-from ge_api.db.tables import CanonicalDatasetPublication, CanonicalDatasetTask, User
+from ge_api.db.tables import (
+    CanonicalDatasetPublication,
+    CanonicalDatasetTask,
+    CatalogApp,
+    DatasetPrivateApp,
+    User,
+)
 from ge_api.services.harbor_dataset_import import ValidatedDatasetImport
 from ge_api.services.harbor_dataset_publish import (
     PostgresDatasetPublisher,
-    ResolvedComponent,
+    PublicationPrecheck,
     SessionScope,
     UploadedDataset,
 )
+from ge_core.models.catalog import SecurityReviewState
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.storage import ObjectStorage
 
@@ -75,12 +90,21 @@ RACE_ADMIN_ID = "dev-race-admin"
 #: rather than fail it.
 RACE_TIMEOUT_SECONDS = 60.0
 
-#: `insufficient_privilege`. The one Postgres failure the race database's
-#: creation converts into a skip, because it is a missing grant on the
-#: machine rather than anything the branch changed.
-INSUFFICIENT_PRIVILEGE = "42501"
-
 Counter = Callable[[ValidatedDatasetImport], Awaitable[int]]
+
+
+class PrivateCounter(Protocol):
+    """What a test names when it wants private app rows counted.
+
+    A protocol rather than a `Callable` alias because the count is scoped by
+    keyword and `Callable` cannot express keyword-only parameters -- the
+    alias would have had to be `Callable[..., ...]`, which types the one
+    thing a caller can get wrong as `Any`.
+    """
+
+    async def __call__(
+        self, *, manifest_digests: tuple[str, ...], slug: str | None = None
+    ) -> int: ...
 
 
 def committed_session_scope(engine: AsyncEngine) -> SessionScope:
@@ -131,9 +155,9 @@ class BarrieredPublisher(PostgresDatasetPublisher):
     async def upload(
         self,
         validated: ValidatedDatasetImport,
-        resolved: tuple[ResolvedComponent, ...],
+        precheck: PublicationPrecheck,
     ) -> UploadedDataset:
-        uploaded = await super().upload(validated, resolved)
+        uploaded = await super().upload(validated, precheck)
         await self._barrier.wait()
         return uploaded
 
@@ -147,65 +171,16 @@ def race_database(migrated_database: str) -> str:
     against the same database keeps appending -- which is harmless, because
     every identity here carries a UUID nothing else will ever claim.
 
-    `CREATE DATABASE` cannot run inside a transaction, hence the autocommit
-    connection to `postgres`; the migration itself runs the real alembic
-    scripts, so this database is the schema at head rather than a hand-built
-    approximation of it.
-
-    The target is passed as `-x url=`, not as `sqlalchemy.url`. `migrations/
-    env.py` overwrites that option from `get_api_settings().database_url` and
-    documents `-x url=` as the one-off override, so setting the option alone
-    migrates the *suite's* database and leaves this one empty -- which then
-    surfaces as `relation "users" does not exist` from the first insert.
-
-    **Postgres preconditions.** The test role needs `CONNECT` on the
-    maintenance database `postgres` and the `CREATEDB` privilege, neither of
-    which the rest of the suite requires -- everything else runs inside a
-    database somebody already created. CI never runs this file (it runs
-    `make contracts lint` only), so the first person to meet the requirement
-    is on a fresh machine at pre-push, and a raw `InsufficientPrivilege` there
-    reads like a broken test rather than a missing grant. Hence the skip
-    below, which is deliberately narrow: only SQLSTATE 42501 becomes a skip,
-    and every other failure still raises.
+    The mechanics -- creating it out of transaction, migrating it with the
+    real alembic scripts, and converting only SQLSTATE 42501 into a skip --
+    are `create_second_database`'s, shared with the durability suite in
+    `harbor_dataset_test_support`. They were duplicated in both files until
+    M3 task 8, which meant a fix to one of the two copies was a fix to
+    neither.
     """
-    from alembic import command
-    from alembic.config import Config
-
-    from ge_api.testing import API_ROOT
-
-    sync = sa.engine.make_url(migrated_database.replace("+asyncpg", "+psycopg"))
-    assert sync.database is not None
-    race = sync.set(database=f"{sync.database}_races")
-    admin = sa.create_engine(
-        sync.set(database="postgres"), isolation_level="AUTOCOMMIT"
+    return create_second_database(
+        migrated_database, suffix="races", purpose="the race suite"
     )
-    try:
-        with admin.connect() as connection:
-            present = connection.scalar(
-                sa.text("SELECT 1 FROM pg_database WHERE datname = :name"),
-                {"name": race.database},
-            )
-            if not present:
-                connection.execute(sa.text(f'CREATE DATABASE "{race.database}"'))
-    except sa.exc.DBAPIError as exc:
-        if getattr(exc.orig, "sqlstate", None) != INSUFFICIENT_PRIVILEGE:
-            raise
-        pytest.skip(
-            "the race suite needs CONNECT on the `postgres` database and the "
-            f"CREATEDB privilege to create `{race.database}`; grant them with "
-            "`ALTER ROLE <role> CREATEDB` and re-run"
-        )
-    finally:
-        admin.dispose()
-    url = race.set(drivername="postgresql+asyncpg").render_as_string(
-        hide_password=False
-    )
-    config = Config(
-        str(API_ROOT / "alembic.ini"), cmd_opts=SimpleNamespace(x=[f"url={url}"])
-    )
-    config.set_main_option("script_location", str(API_ROOT / "migrations"))
-    command.upgrade(config, "head")
-    return url
 
 
 @pytest.fixture
@@ -316,6 +291,155 @@ async def conflicting_imports(
         await validated_import(first, tmp_path / "keep-first"),
         await validated_import(second, tmp_path / "keep-second"),
     )
+
+
+@pytest.fixture
+async def race_catalog(
+    race_engines: tuple[AsyncEngine, AsyncEngine], race_admin: str
+) -> None:
+    """The one approved app the two-app fixture's reviewed half needs.
+
+    Committed, and inserted only when this database does not already own the
+    slug: `catalog_apps.slug` is globally unique, so a second insert would
+    fail rather than be ignored, and a re-run against the same race database
+    has to find the catalog state it needs instead of colliding with it.
+
+    Without it `secret-app` is a slug the catalog does not own and the
+    publisher plans *both* apps privately -- which would still be accepted,
+    and would silently turn every `private_app_total == 1` assertion below
+    into a claim about a dataset with two private apps.
+    """
+    workdir = Path(tempfile.mkdtemp(prefix="ge-p116-race-catalog-"))
+    try:
+        fixture = write_renamed_private_app_fixture(workdir / "dataset", "catalog")
+        validated = await validated_import(fixture, workdir / "keep")
+        reviewed = next(
+            item.record
+            for item in validated.components
+            if item.record.slug == COMPONENT_SLUG
+        )
+        factory = async_sessionmaker(race_engines[0], expire_on_commit=False)
+        async with factory() as session:
+            owned = await session.scalar(
+                sa.select(CatalogApp.app_id).where(CatalogApp.slug == COMPONENT_SLUG)
+            )
+            if owned is None:
+                await insert_reviewed_component(
+                    session,
+                    race_admin,
+                    reviewed,
+                    app_state=SecurityReviewState.APPROVED,
+                    component_state=SecurityReviewState.APPROVED,
+                )
+            await session.commit()
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
+
+
+@pytest.fixture
+async def canonical_private_app_import(
+    tmp_path: Path, race_suffix: str, race_catalog: None
+) -> ValidatedDatasetImport:
+    """The two-app dataset, at an identity no earlier run committed.
+
+    Shadows the support module's fixture of the same name on purpose. That
+    one publishes at the checked-in `fixture/ticket116-minimal` identity,
+    which is exactly right inside the suite's rolled-back transaction and
+    exactly wrong here: these rows commit and stay, so a second run against
+    the same race database would meet its own predecessor and be refused for
+    `identity_conflict` instead of racing.
+    """
+    fixture = write_renamed_private_app_fixture(tmp_path / "private", race_suffix)
+    return await validated_import(fixture, tmp_path / "keep-private")
+
+
+@pytest.fixture
+async def disjoint_private_imports(
+    tmp_path: Path, race_catalog: None
+) -> tuple[ValidatedDatasetImport, ValidatedDatasetImport]:
+    """Two unrelated datasets that each declare the same private app.
+
+    Different dataset names and different task identities, so the only keys
+    they share are the two `ge:component:` locks -- which is the whole point.
+    116-D5 says a private slug may be registered by any number of datasets
+    because it is not in the shared catalog at all, and that claim is about
+    what two connections do at the same moment, so it is settled by a race
+    rather than by two sequential publications on one session.
+    """
+    first = write_renamed_private_app_fixture(
+        tmp_path / "disjoint-first", uuid4().hex[:12]
+    )
+    second = write_renamed_private_app_fixture(
+        tmp_path / "disjoint-second", uuid4().hex[:12]
+    )
+    assert first.manifest_digest != second.manifest_digest
+    return (
+        await validated_import(first, tmp_path / "keep-disjoint-first"),
+        await validated_import(second, tmp_path / "keep-disjoint-second"),
+    )
+
+
+@pytest.fixture
+async def conflicting_private_imports(
+    tmp_path: Path, race_suffix: str, race_catalog: None
+) -> tuple[ValidatedDatasetImport, ValidatedDatasetImport]:
+    """Two conversions of one two-app dataset, differing only in description.
+
+    The same collision `conflicting_imports` stages, with a private app in
+    the set: same four-part identity, different manifest bytes. A classifier
+    that mistook it for a duplicate would leave the identity pointing at
+    bytes it does not describe, and one that let both through would leave two
+    private aggregates under one identity.
+    """
+    first = write_unique_fixture(
+        tmp_path / "conflict-first",
+        race_suffix,
+        base=write_private_app_fixture,
+    )
+    second = write_unique_fixture(
+        tmp_path / "conflict-second",
+        race_suffix,
+        description="A second conversion of the same two-app revision.",
+        base=write_private_app_fixture,
+    )
+    assert first.manifest_digest != second.manifest_digest
+    return (
+        await validated_import(first, tmp_path / "keep-conflict-first"),
+        await validated_import(second, tmp_path / "keep-conflict-second"),
+    )
+
+
+@pytest.fixture
+def committed_private_app_count(
+    race_engines: tuple[AsyncEngine, AsyncEngine],
+) -> PrivateCounter:
+    """Private app rows visible on a connection neither racer ever used.
+
+    Scoped by the manifest digests of the publications under test rather than
+    counted over the whole table: this database is never dropped and a
+    repeated run appends, so a whole-table census of one slug would report
+    the sum of every run that ever raced here.
+    """
+    factory = async_sessionmaker(race_engines[0], expire_on_commit=False)
+
+    async def count(
+        *, manifest_digests: tuple[str, ...], slug: str | None = None
+    ) -> int:
+        statement = (
+            sa.select(sa.func.count())
+            .select_from(DatasetPrivateApp)
+            .join(
+                CanonicalDatasetPublication,
+                CanonicalDatasetPublication.dataset_id == DatasetPrivateApp.dataset_id,
+            )
+            .where(CanonicalDatasetPublication.manifest_digest.in_(manifest_digests))
+        )
+        if slug is not None:
+            statement = statement.where(DatasetPrivateApp.app_slug == slug)
+        async with factory() as session:
+            return (await session.scalar(statement)) or 0
+
+    return count
 
 
 def _identity(validated: ValidatedDatasetImport) -> tuple[str, str, str, str]:
@@ -446,4 +570,104 @@ async def test_concurrent_conflicting_imports_converge_to_accept_and_identity_co
     assert await committed_identity_count(conflicting_imports[0]) == 1
     assert await committed_membership_count(conflicting_imports[0]) == len(
         conflicting_imports[0].tasks
+    )
+
+
+async def test_concurrent_private_imports_of_two_datasets_both_accept(
+    concurrent_publishers: tuple[BarrieredPublisher, BarrieredPublisher],
+    disjoint_private_imports: tuple[ValidatedDatasetImport, ValidatedDatasetImport],
+    committed_private_app_count: PrivateCounter,
+) -> None:
+    """Two datasets, one private slug, no contention -- proved, not assumed.
+
+    The claim that justified adding no private-app lock is a claim about
+    concurrency, so it is settled by a race rather than by reasoning. Both
+    racers take `ge:component:private-app`, in the same position and the same
+    order as every other component key, so they serialise on it; what they
+    must not do is compete for it, and two acceptances are what says they did
+    not.
+    """
+    digests = tuple(item.manifest_digest for item in disjoint_private_imports)
+
+    async with asyncio.timeout(RACE_TIMEOUT_SECONDS):
+        reports = await asyncio.gather(
+            concurrent_publishers[0].publish(disjoint_private_imports[0]),
+            concurrent_publishers[1].publish(disjoint_private_imports[1]),
+        )
+
+    assert [report.status for report in reports] == ["accepted", "accepted"]
+    assert all(report.private_app_total == 1 for report in reports)
+    # Two rows for one slug across exactly these two publications. The
+    # aggregate's key is `(dataset_id, app_identity)`, so two is only
+    # reachable as one row in each -- there is no way for a single dataset to
+    # account for both.
+    assert (
+        await committed_private_app_count(manifest_digests=digests, slug=PRIVATE_SLUG)
+        == 2
+    )
+
+
+async def test_concurrent_identical_private_imports_accept_once(
+    concurrent_publishers: tuple[BarrieredPublisher, BarrieredPublisher],
+    canonical_private_app_import: ValidatedDatasetImport,
+    committed_private_app_count: PrivateCounter,
+    committed_identity_count: Counter,
+) -> None:
+    """One two-app dataset published twice at once: one row, not two.
+
+    M2 proved the loser reports `duplicate` for a dataset with no apps. The
+    private aggregate is the half that could quietly double: it is written
+    inside the publication transaction after the duplicate short-circuit has
+    already been passed once, so a publisher whose second classification
+    missed the winner would insert a second app under the same identity.
+    """
+    async with asyncio.timeout(RACE_TIMEOUT_SECONDS):
+        reports = await asyncio.gather(
+            concurrent_publishers[0].publish(canonical_private_app_import),
+            concurrent_publishers[1].publish(canonical_private_app_import),
+        )
+
+    assert sorted(report.status for report in reports) == ["accepted", "duplicate"]
+    assert all(report.diagnostics == () for report in reports)
+    # The duplicate counts the rows the publication it resolved to holds, so
+    # both reports say one -- which is the number the receipt records.
+    assert all(report.private_app_total == 1 for report in reports)
+    assert await committed_identity_count(canonical_private_app_import) == 1
+    assert (
+        await committed_private_app_count(
+            manifest_digests=(canonical_private_app_import.manifest_digest,)
+        )
+        == 1
+    )
+
+
+async def test_concurrent_conflicting_private_imports_accept_and_refuse(
+    concurrent_publishers: tuple[BarrieredPublisher, BarrieredPublisher],
+    conflicting_private_imports: tuple[ValidatedDatasetImport, ValidatedDatasetImport],
+    committed_private_app_count: PrivateCounter,
+    committed_identity_count: Counter,
+) -> None:
+    """Same identity, different bytes, private app present: one is refused.
+
+    The refusal has to happen before the private aggregate is written, not
+    after: a publisher that inserted the app and then hit the unique index on
+    the publication would roll back correctly and still have proved nothing,
+    while one that committed both would leave two private aggregates under a
+    single canonical identity with no way to say which the dataset means.
+    """
+    digests = tuple(item.manifest_digest for item in conflicting_private_imports)
+
+    async with asyncio.timeout(RACE_TIMEOUT_SECONDS):
+        reports = await asyncio.gather(
+            concurrent_publishers[0].publish(conflicting_private_imports[0]),
+            concurrent_publishers[1].publish(conflicting_private_imports[1]),
+        )
+
+    assert sorted(report.status for report in reports) == ["accepted", "refused"]
+    refused = next(report for report in reports if report.status == "refused")
+    assert [item.code for item in refused.diagnostics] == ["identity_conflict"]
+    assert await committed_identity_count(conflicting_private_imports[0]) == 1
+    assert (
+        await committed_private_app_count(manifest_digests=digests, slug=PRIVATE_SLUG)
+        == 1
     )
