@@ -208,7 +208,9 @@ class CanonicalDatasetPublication(Base):
     )
 
     dataset_id: Mapped[UUID] = mapped_column(
-        sa.Uuid, sa.ForeignKey("datasets.dataset_id", ondelete="RESTRICT"), primary_key=True
+        sa.Uuid,
+        sa.ForeignKey("datasets.dataset_id", ondelete="RESTRICT"),
+        primary_key=True,
     )
     name: Mapped[str] = mapped_column(sa.Text, nullable=False)
     version: Mapped[str] = mapped_column(sa.Text, nullable=False)
@@ -242,8 +244,12 @@ class CanonicalDatasetTask(Base):
             name="fk_canonical_dataset_task_exact",
             ondelete="RESTRICT",
         ),
-        sa.UniqueConstraint("dataset_id", "source_task_id", name="uq_canonical_task_source"),
-        sa.UniqueConstraint("dataset_id", "harbor_name", name="uq_canonical_task_harbor"),
+        sa.UniqueConstraint(
+            "dataset_id", "source_task_id", name="uq_canonical_task_source"
+        ),
+        sa.UniqueConstraint(
+            "dataset_id", "harbor_name", name="uq_canonical_task_harbor"
+        ),
         sa.UniqueConstraint("dataset_id", "bundle_path", name="uq_canonical_task_path"),
         sa.CheckConstraint("ordinal >= 0", name="canonical_task_ordinal_nonnegative"),
         sa.CheckConstraint(
@@ -251,7 +257,9 @@ class CanonicalDatasetTask(Base):
             "AND length(bundle_path) > 0",
             name="canonical_task_text_nonempty",
         ),
-        sa.CheckConstraint("step_count > 0 AND criterion_count >= 0", name="canonical_task_counts"),
+        sa.CheckConstraint(
+            "step_count > 0 AND criterion_count >= 0", name="canonical_task_counts"
+        ),
         sa.CheckConstraint(
             "verifier_environment_mode IN ('separate','shared')",
             name="verifier_environment_mode_closed",
@@ -422,12 +430,20 @@ async def test_distinct_dataset_versions_may_reuse_one_legacy_content_hash(
     session: AsyncSession,
 ) -> None:
     first = Dataset(
-        name="fixture/versioned", org="fixture", version="1",
-        content_hash="same", task_count=0, harbor_payload={},
+        name="fixture/versioned",
+        org="fixture",
+        version="1",
+        content_hash="same",
+        task_count=0,
+        harbor_payload={},
     )
     second = Dataset(
-        name="fixture/versioned", org="fixture", version="2",
-        content_hash="same", task_count=0, harbor_payload={},
+        name="fixture/versioned",
+        org="fixture",
+        version="2",
+        content_hash="same",
+        task_count=0,
+        harbor_payload={},
     )
     session.add_all([first, second])
     await session.flush()
@@ -634,7 +650,9 @@ async def test_ingest_bundle_remains_the_compatible_composition(
 ) -> None:
     principal = Principal(users["contributor"], Role.CONTRIBUTOR, "Contributor")
 
-    result = await ingest_bundle(session, recording_storage, principal, bundle_dir, layered=True)
+    result = await ingest_bundle(
+        session, recording_storage, principal, bundle_dir, layered=True
+    )
 
     assert recording_storage.calls == ["put_dir_layered"]
     assert result.digest == harbor_content_digest(bundle_dir)
@@ -839,7 +857,9 @@ git commit -m "feat(storage): stream verified files into CAS"
 Use a capturing publisher and non-dry-run import; assert task/component records cannot be confused by tuple position:
 
 ```python
-async def test_publisher_receives_one_typed_validated_dataset_import(tmp_path: Path) -> None:
+async def test_publisher_receives_one_typed_validated_dataset_import(
+    tmp_path: Path,
+) -> None:
     root = _copy_dataset(tmp_path)
     captured: list[object] = []
 
@@ -850,7 +870,12 @@ async def test_publisher_receives_one_typed_validated_dataset_import(tmp_path: P
                 "accepted",
                 MANIFEST_DIGEST,
                 "ge.harbor-dataset-manifest/v1",
-                ("fixture/ticket116-minimal", "1.0.0", "sha256", "38e55cd12418088f565b565776363c05646a8c8662590f1c3f507b947c53b5ea"),
+                (
+                    "fixture/ticket116-minimal",
+                    "1.0.0",
+                    "sha256",
+                    "38e55cd12418088f565b565776363c05646a8c8662590f1c3f507b947c53b5ea",
+                ),
                 1,
                 0,
                 (),
@@ -876,9 +901,13 @@ async def test_publisher_receives_one_typed_validated_dataset_import(tmp_path: P
     assert validated.tasks[0].snapshot.name == "minimal-no-app"
     assert validated.components == ()
     assert [item.record.kind for item in validated.objects] == ["evidence"]
-    assert validated.objects[0].snapshot.read_bytes() == (
-        root / "objects/sha256/2d/89/2d8968973950b9c4bc3ca7ddcd59427205499371d6c2613505c840b9e9858cdb"
-    ).read_bytes()
+    assert (
+        validated.objects[0].snapshot.read_bytes()
+        == (
+            root
+            / "objects/sha256/2d/89/2d8968973950b9c4bc3ca7ddcd59427205499371d6c2613505c840b9e9858cdb"
+        ).read_bytes()
+    )
 ```
 
 - [ ] **Step 2: Run the test to verify RED**
@@ -1221,7 +1250,9 @@ async def test_existing_task_identity_or_archive_conflict_refuses_before_upload(
     canonical_import: ValidatedDatasetImport,
     conflict_field: str,
 ) -> None:
-    await seed_conflicting_task(session, users["admin"], canonical_import, conflict_field)
+    await seed_conflicting_task(
+        session, users["admin"], canonical_import, conflict_field
+    )
     storage = RecordingStorage(valid_storage())
     publisher = publisher_for_session(session, users["admin"], storage=storage)
 
@@ -1262,7 +1293,12 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import CatalogApp, CanonicalDatasetPublication, RegistryComponent, Task
+from ge_api.db.tables import (
+    CatalogApp,
+    CanonicalDatasetPublication,
+    RegistryComponent,
+    Task,
+)
 from ge_api.services.bundles import lock_task_identity
 from ge_api.services.harbor_dataset_import import (
     ImportDiagnostic,
@@ -1424,9 +1460,7 @@ class PostgresDatasetPublisher:
         self._storage = storage
         self._session_scope = session_scope
 
-    async def precheck(
-        self, validated: ValidatedDatasetImport
-    ) -> PublicationPrecheck:
+    async def precheck(self, validated: ValidatedDatasetImport) -> PublicationPrecheck:
         async with self._session_scope() as session:
             await _lock_publication_identities(session, validated)
             return await _classify_locked(session, validated)
@@ -1476,9 +1510,17 @@ async def test_manifest_task_component_upload_receipts_equal_declarations(
         "put_dir_layered",
         "put_file",
     ]
-    assert uploaded.tasks[0].digest == canonical_app_import.tasks[0].record.bundle_digest
-    assert uploaded.tasks[0].archive_digest == canonical_app_import.tasks[0].record.bundle_manifest_digest
-    assert uploaded.components[0].layer_manifest_digest == canonical_app_import.components[0].record.component.layer_manifest_digest
+    assert (
+        uploaded.tasks[0].digest == canonical_app_import.tasks[0].record.bundle_digest
+    )
+    assert (
+        uploaded.tasks[0].archive_digest
+        == canonical_app_import.tasks[0].record.bundle_manifest_digest
+    )
+    assert (
+        uploaded.components[0].layer_manifest_digest
+        == canonical_app_import.components[0].record.component.layer_manifest_digest
+    )
     assert uploaded.objects[0].digest == canonical_app_import.objects[0].record.digest
 
 
@@ -1872,60 +1914,59 @@ async with self._session_scope() as session:
 Add `_report` and the first complete success/rollback orchestration below `_publish_locked`:
 
 ```python
-    def _report(
-        self,
-        validated: ValidatedDatasetImport,
-        status: Literal["accepted", "duplicate", "refused", "unsupported"],
-        diagnostic: ImportDiagnostic | None = None,
-    ) -> ImportReport:
-        dataset = validated.manifest.dataset
-        revision = dataset.source_revision
-        return ImportReport(
-            status=status,
-            manifest_digest=validated.manifest_digest,
-            format_version=validated.manifest.format_version,
-            dataset_identity=(
-                dataset.name,
-                dataset.version,
-                revision.kind,
-                revision.value,
-            ),
-            task_total=len(validated.tasks),
-            app_total=len(validated.components),
-            diagnostics=() if diagnostic is None else (diagnostic,),
-        )
+def _report(
+    self,
+    validated: ValidatedDatasetImport,
+    status: Literal["accepted", "duplicate", "refused", "unsupported"],
+    diagnostic: ImportDiagnostic | None = None,
+) -> ImportReport:
+    dataset = validated.manifest.dataset
+    revision = dataset.source_revision
+    return ImportReport(
+        status=status,
+        manifest_digest=validated.manifest_digest,
+        format_version=validated.manifest.format_version,
+        dataset_identity=(
+            dataset.name,
+            dataset.version,
+            revision.kind,
+            revision.value,
+        ),
+        task_total=len(validated.tasks),
+        app_total=len(validated.components),
+        diagnostics=() if diagnostic is None else (diagnostic,),
+    )
 
-    async def publish(self, validated: ValidatedDatasetImport) -> ImportReport:
-        try:
-            initial = await self.precheck(validated)
-            uploaded = await self.upload(validated, initial.components)
-            duplicate = False
-            async with self._session_scope() as session:
-                await session.execute(sa.text("SET LOCAL lock_timeout = '30s'"))
-                await _lock_publication_identities(session, validated)
-                final = await _classify_locked(session, validated)
-                if final.duplicate:
-                    duplicate = True
-                else:
-                    await self._publish_locked(
-                        session, validated, uploaded, final.components
-                    )
-            return self._report(
-                validated, "duplicate" if duplicate else "accepted"
-            )
-        except asyncio.CancelledError:
-            raise
-        except PublicationRefused as exc:
-            return self._report(
-                validated,
-                exc.status,
-                ImportDiagnostic(
-                    code=exc.code,
-                    record_kind=exc.kind,
-                    record_identity=exc.kind,
-                    detail=f"dataset publication refused: {exc.code}",
-                ),
-            )
+
+async def publish(self, validated: ValidatedDatasetImport) -> ImportReport:
+    try:
+        initial = await self.precheck(validated)
+        uploaded = await self.upload(validated, initial.components)
+        duplicate = False
+        async with self._session_scope() as session:
+            await session.execute(sa.text("SET LOCAL lock_timeout = '30s'"))
+            await _lock_publication_identities(session, validated)
+            final = await _classify_locked(session, validated)
+            if final.duplicate:
+                duplicate = True
+            else:
+                await self._publish_locked(
+                    session, validated, uploaded, final.components
+                )
+        return self._report(validated, "duplicate" if duplicate else "accepted")
+    except asyncio.CancelledError:
+        raise
+    except PublicationRefused as exc:
+        return self._report(
+            validated,
+            exc.status,
+            ImportDiagnostic(
+                code=exc.code,
+                record_kind=exc.kind,
+                record_identity=exc.kind,
+                detail=f"dataset publication refused: {exc.code}",
+            ),
+        )
 ```
 
 Exit the transaction context before returning, so a deferred constraint or commit failure rolls back before its SQLAlchemy exception propagates. This first orchestration intentionally does not short-circuit `initial.duplicate`; Task 7's replay RED proves why that early return is required. It re-raises `asyncio.CancelledError` unchanged.
@@ -2067,7 +2108,9 @@ async def test_post_upload_database_failure_leaves_zero_relational_publication(
     storage = valid_storage()
     publisher = publisher_factory(storage)
 
-    with pytest.raises(sa.exc.SQLAlchemyError, match="injected post-upload database failure"):
+    with pytest.raises(
+        sa.exc.SQLAlchemyError, match="injected post-upload database failure"
+    ):
         await publisher.publish(canonical_import)
 
     assert await committed_identity_count(canonical_import) == 0
@@ -2281,7 +2324,9 @@ if args.expected_digest is not None:
         async with session_scope() as session:
             principal = await _ensure_user(session, args.as_user)
         if not principal.is_admin:
-            print("canonical manifest import requires an admin identity", file=sys.stderr)
+            print(
+                "canonical manifest import requires an admin identity", file=sys.stderr
+            )
             return 2
         publisher = PostgresDatasetPublisher(
             principal=principal,
@@ -2302,11 +2347,16 @@ if args.expected_digest is not None:
     print(f"{canonical_report.status} {canonical_report.manifest_digest}")
     for diagnostic in canonical_report.diagnostics:
         print(diagnostic.code, diagnostic.record_identity)
-    return 0 if canonical_report.status in {
-        "accepted",
-        "duplicate",
-        "dry_run_valid",
-    } else 2
+    return (
+        0
+        if canonical_report.status
+        in {
+            "accepted",
+            "duplicate",
+            "dry_run_valid",
+        }
+        else 2
+    )
 ```
 
 Change parser help from `M1 requires --dry-run` to `Dry run validates without Postgres or object-storage writes.` Do not route canonical manifests through legacy `ingest_dataset`, `--limit`, `--commit-every`, digest-drift, image, or converter paths.
