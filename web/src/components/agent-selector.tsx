@@ -202,20 +202,24 @@ export function AgentSelector({
                   </select>
                 </>
               ) : null}
-              {targets.length > 1 ? (
-                <button
-                  type="button"
-                  className="font-mono text-[10px] text-faint hover:text-err"
-                  aria-label={`Remove ${target.harness} target`}
-                  onClick={() =>
-                    onTargetsChange(
-                      targets.filter((_item, itemIndex) => itemIndex !== index),
-                    )
-                  }
-                >
-                  remove
-                </button>
-              ) : null}
+              {/*
+                Every target is removable, the last one included. A target the
+                host derived rather than the contributor picked is otherwise
+                unclearable, and an empty list is a valid pre-submit state —
+                the run action refuses it with its own reason.
+              */}
+              <button
+                type="button"
+                className="font-mono text-[10px] text-faint hover:text-err"
+                aria-label={`Remove ${target.harness} target`}
+                onClick={() =>
+                  onTargetsChange(
+                    targets.filter((_item, itemIndex) => itemIndex !== index),
+                  )
+                }
+              >
+                remove
+              </button>
               {unavailableReason ? (
                 <span role="status" className="font-mono text-[10px] text-warn">
                   {unavailableReason}

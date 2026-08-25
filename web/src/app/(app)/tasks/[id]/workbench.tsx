@@ -31,8 +31,8 @@ export function Workbench({ taskId }: { taskId: string }) {
   const router = useRouter();
   const { capabilities, identity } = useIdentity();
   const [chosenTargets, setChosenTargets] = useState<
-    readonly RunTargetSelection[]
-  >([]);
+    readonly RunTargetSelection[] | null
+  >(null);
   const run = usePlatformRun(taskId, identity.userId);
   const activeTrial = run.job?.trialIds[0] ?? run.job?.liveTrialIds[0];
 
@@ -60,11 +60,11 @@ export function Workbench({ taskId }: { taskId: string }) {
   const agents = useAgentRoster(identity.userId);
   const roster = useMemo(() => agents.data ?? [], [agents.data]);
   const selectedTargets = useMemo(
-    () => selectAvailableTargets(roster, chosenTargets),
+    () => resolveRunTargets(roster, chosenTargets),
     [chosenTargets, roster],
   );
   const targetRefusal = useMemo(
-    () => runTargetRefusal(roster, chosenTargets),
+    () => resolveRunTargetRefusal(roster, chosenTargets),
     [chosenTargets, roster],
   );
   const selectedCredentialId = selectedTargets[0]?.credentialId;
@@ -272,11 +272,21 @@ export function selectAvailableTargets(
   chosenTargets: readonly RunTargetSelection[],
 ): readonly RunTargetSelection[] {
   if (chosenTargets.length === 0) {
+    /**
+     * Prefer a harness whose models come from the live server catalog. Every
+     * other selectable harness is refused the moment a live-catalog one joins
+     * it (ordered multi-harness runs require live server models), so deriving
+     * a runtime-default agent when a live one exists strands the contributor
+     * with an add-list where nothing is enabled.
+     */
+    let fallback: RunTargetSelection | null = null;
     for (const agent of roster) {
       const target = initialTarget(agent);
-      if (target) return [target];
+      if (!target) continue;
+      if (agent.modelCatalog.models) return [target];
+      fallback ??= target;
     }
-    return [];
+    return fallback ? [fallback] : [];
   }
   const credentials = new Set(
     chosenTargets.map((target) => target.credentialId ?? ""),
@@ -295,6 +305,32 @@ export function selectAvailableTargets(
   return chosenTargets.every((target) => targetIsCurrent(roster, target))
     ? chosenTargets
     : [];
+}
+
+const NO_TARGET_REFUSAL = "Select at least one harness to start a run.";
+
+/**
+ * `null` means the contributor has not touched the selector yet, so the roster
+ * derives a default for them. An empty array means they cleared it on purpose
+ * and it must stay cleared — re-deriving there would make the remove control a
+ * no-op, which is the dead end this distinction exists to prevent.
+ */
+export function resolveRunTargets(
+  roster: readonly AgentRosterEntry[],
+  chosenTargets: readonly RunTargetSelection[] | null,
+): readonly RunTargetSelection[] {
+  if (chosenTargets === null) return selectAvailableTargets(roster, []);
+  if (chosenTargets.length === 0) return [];
+  return selectAvailableTargets(roster, chosenTargets);
+}
+
+export function resolveRunTargetRefusal(
+  roster: readonly AgentRosterEntry[],
+  chosenTargets: readonly RunTargetSelection[] | null,
+): string | null {
+  if (chosenTargets === null) return null;
+  if (chosenTargets.length === 0) return NO_TARGET_REFUSAL;
+  return runTargetRefusal(roster, chosenTargets);
 }
 
 export function runTargetRefusal(
