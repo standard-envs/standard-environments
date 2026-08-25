@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from functools import lru_cache
 from time import monotonic as _monotonic
 
-from ge_api.adapters.harbor_provider_support import (
+from ge_core.harbor.provider_support import (
     HARBOR_MODEL_NAME_SEPARATOR,
     harness_accepts_provider,
     harness_key_path_is_reachable,
