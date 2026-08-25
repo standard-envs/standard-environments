@@ -132,11 +132,15 @@ async def insert_valid_canonical_projection(
     session.add(app)
     await session.flush()
 
+    # Ticket 113's binding, which the trigger also enforces: the component
+    # carries the app's own slug as its name and the app's version as its
+    # version. A fixture that drifted from that would be building an
+    # app-invalid projection and calling it valid.
     component = RegistryComponent(
         kind=ComponentKind.CATALOG_APP,
         org="fixture",
-        name="canonical-app-component",
-        version="1.0.0",
+        name=app.slug,
+        version=app.version,
         digest=_digest("component-tree"),
         publisher_id=admin_user_id,
         app_id=app.app_id,
@@ -381,6 +385,22 @@ async def apply_invalid_canonical_mutation(
             ),
             {"component_id": fixture.component_id},
         )
+    elif case == "component_name_drift":
+        await session.execute(
+            sa.text(
+                "UPDATE registry_components SET name = name || '-drift' "
+                "WHERE component_id = :component_id"
+            ),
+            {"component_id": fixture.component_id},
+        )
+    elif case == "component_version_drift":
+        await session.execute(
+            sa.text(
+                "UPDATE registry_components SET version = version || '-drift' "
+                "WHERE component_id = :component_id"
+            ),
+            {"component_id": fixture.component_id},
+        )
     elif case == "component_wrong_slug":
         await session.execute(
             sa.text(
@@ -407,6 +427,8 @@ async def apply_invalid_canonical_mutation(
         "component_digest_mismatch",
         "component_unapproved",
         "component_superseded",
+        "component_name_drift",
+        "component_version_drift",
         "component_wrong_slug",
     ],
 )
@@ -447,3 +469,4 @@ async def test_distinct_dataset_versions_may_reuse_one_legacy_content_hash(
     await session.flush()
 
     assert first.dataset_id != second.dataset_id
+

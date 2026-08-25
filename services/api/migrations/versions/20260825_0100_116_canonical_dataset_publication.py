@@ -308,6 +308,15 @@ def upgrade() -> None:
                AND app.review_state::text = 'approved'
                AND app.slug = NEW.app_slug
                AND app.version = NEW.app_version
+               -- Ticket 113's binding, not merely the foreign key: the
+               -- component names the app's slug and carries the app's
+               -- version. Without these two the raw-SQL backstop would admit
+               -- a binding no selector could ever produce -- the authoring
+               -- selector and the publisher's preflight both require them,
+               -- so a drifted component is one the application refuses and
+               -- only a direct INSERT could introduce.
+               AND component.name = NEW.app_slug
+               AND component.version = NEW.app_version
           ) THEN
             RAISE EXCEPTION
               'canonical component must bind one active approved catalog app'

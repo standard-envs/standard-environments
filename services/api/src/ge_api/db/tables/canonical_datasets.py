@@ -215,9 +215,12 @@ class CanonicalDatasetComponent(Base):
     `validate_canonical_component_binding()` re-checks this binding on every
     insert or update: the component must still be an approved, non-superseded
     `catalog_app` component of an approved app matching `app_slug`/
-    `app_version` exactly. Deferred, like the membership trigger, so a bulk
-    import can insert publication, tasks, and components in any order and be
-    validated once as a coherent whole.
+    `app_version` exactly, and must itself carry that slug as its `name` and
+    that version as its `version` -- ticket 113's binding, so the raw-SQL
+    backstop admits exactly what the authoring selector and the publisher's
+    preflight would pick and nothing wider. Deferred, like the membership
+    trigger, so a bulk import can insert publication, tasks, and components in
+    any order and be validated once as a coherent whole.
     """
 
     __tablename__ = "canonical_dataset_components"
