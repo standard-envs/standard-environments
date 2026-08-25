@@ -74,7 +74,6 @@ from ge_api.services.gate import (
 from ge_api.services.harbor_dataset_curate import (
     CurationRefused,
     curate_dataset,
-    read_curation_file,
 )
 from ge_api.services.harbor_dataset_import import (
     DatasetPublisher,
@@ -292,17 +291,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="Turn a strict Harbor dataset tree into a V1 canonical envelope.",
     )
     curate.add_argument("path", type=Path, help="Root of the strict Harbor tree.")
-    curate.add_argument(
-        "--curation",
-        type=Path,
-        required=True,
-        help=(
-            "The curation file: Harbor's version, the dataset's provenance, and "
-            "one [apps.<server>] table per MCP server the corpus declares. "
-            "Required because none of it is on disk, and refusing is the only "
-            "honest alternative to inventing it."
-        ),
-    )
     curate.add_argument(
         "--out", type=Path, required=True, help="Directory to write the envelope into."
     )
@@ -983,12 +971,11 @@ async def _run_dataset(args: argparse.Namespace) -> int:
 
 
 #: Exit codes for `dataset-curate`, which an operator's script reads to decide
-#: what to do next. 3 is "your turn" -- a curation file with a gap in it, the
-#: one outcome a human closes rather than a retry -- and it is separate from 4
-#: precisely so a script does not tell somebody to go and edit a field in a
-#: file that does not parse. 5 is the frozen-sample check.
+#: what to do next. 3 is gone with the curation file: there is no longer a
+#: class of refusal a human closes by editing a declaration, because there is
+#: no declaration -- every refusal is now about the tree on disk. 5 is the
+#: frozen-sample check.
 _CURATE_OK = 0
-_CURATE_CURATION_GAP = 3
 _CURATE_REFUSED = 4
 _CURATE_DIGEST_MISMATCH = 5
 
@@ -1006,13 +993,10 @@ def _run_dataset_curate(args: argparse.Namespace) -> int:
     over the real corpus holds one core busy for hours.
     """
     try:
-        curation = read_curation_file(args.curation)
-        envelope = curate_dataset(args.path, curation, args.out, limit=args.limit)
+        envelope = curate_dataset(args.path, args.out, limit=args.limit)
     except CurationRefused as exc:
         print(f"refused: {exc.code}: {exc.detail}", file=sys.stderr)
-        # `app_*` is the family of refusals a human closes by editing the
-        # curation file. Everything else is an input or an environment problem.
-        return _CURATE_CURATION_GAP if exc.code.startswith("app_") else _CURATE_REFUSED
+        return _CURATE_REFUSED
 
     metrics = envelope.metrics
     values: dict[str, object] = {

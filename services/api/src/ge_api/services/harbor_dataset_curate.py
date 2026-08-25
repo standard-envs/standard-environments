@@ -24,6 +24,17 @@ export holding the corpus reports `st_nlink == 1` for every one of those
 85,218 files even though the byte totals prove the sharing is real
 (`find tasks -type f -links +1` returns 0). A link-count implementation would
 upload 169.50 GB and report success.
+
+**Harbor's own descriptors are the only ones honoured.** `tasks/dataset.toml`
+and each member's `task.toml` say what a dataset is and what a task is; nothing
+else here declares anything. An earlier version of this module read a
+side-channel curation file that described each task's MCP servers as catalog
+apps, gated the whole dataset on those declarations being complete, and emitted
+them as `manifest.apps`. That is gone: an MCP server is not a thing Harbor has
+a concept of, so the servers travel as what they are -- bytes inside the task
+tree, walked, hashed and linked like every other file. `manifest.apps` and
+`task.app_identities` are therefore constant empty lists, which V1 requires the
+keys for and this curator has nothing to put in.
 """
 
 from __future__ import annotations
@@ -43,7 +54,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
 import rfc8785
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import ValidationError
 
 from ge_api.services.bundles import BundleError, harbor_content_digest, parse_bundle
 
@@ -55,11 +66,6 @@ from ge_api.services.bundles import BundleError, harbor_content_digest, parse_bu
 # arriving as a refusal in a different milestone.
 from ge_api.services.harbor_dataset_import import (
     MANIFEST_NAME,
-    AppComponent,
-    AppCredential,
-    AppDefinition,
-    AppRecord,
-    AppTool,
     ConversionFailure,
     ConversionRecord,
     ConverterRecord,
@@ -83,7 +89,6 @@ from ge_api.services.harbor_dataset_import import (
     _validate_manifest,
     _write_all,
 )
-from ge_api.services.image_spec import directory_digest
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
     EXECUTABLE_MODE,
@@ -97,19 +102,11 @@ from ge_core.layer_manifest import (
 
 __all__ = [
     "MANIFEST_NAME",
-    "CuratedApp",
-    "CuratedCredential",
     "CuratedEnvelope",
-    "CuratedTool",
-    "CurationFile",
-    "CurationGap",
     "CurationMetrics",
     "CurationRefused",
-    "VENDORED_SOURCE_COMMIT",
     "curate_dataset",
-    "curation_gap",
     "digest_bytes",
-    "read_curation_file",
     "write_manifest",
     "write_object",
 ]
@@ -119,6 +116,26 @@ __all__ = [
 #: in either record would be a claim about work that did not happen.
 CURATOR_NAME = "ge-harbor-dataset-curate"
 CURATOR_VERSION = "1.0.0"
+
+#: `HarborRecord.version` for every envelope this curator writes. It is the
+#: version this repository pins -- `harbor==0.21.0` in
+#: `packages/ge-core/pyproject.toml` -- and not something read off the machine:
+#: `importlib.metadata.version("harbor")` would put the build environment into
+#: the emitted document, and two machines curating one tree must emit one
+#: digest. Harbor's own `tasks/dataset.toml` records no version to read, so the
+#: pin is the only recorded source there is. It moves when the pin moves.
+HARBOR_VERSION = "0.21.0"
+
+#: `ConverterRecord.mapping_digest`. There is no mapping table any more: the
+#: conversion is a walk of the tree Harbor already describes, so the digest is
+#: taken over a document that says exactly that rather than over a file that
+#: used to hold per-app declarations.
+MAPPING_DIGEST = digest_bytes(
+    rfc8785.dumps(
+        {"converter": CURATOR_NAME, "mapping": "identity", "version": CURATOR_VERSION}
+    )
+    + b"\n"
+)
 
 #: Harbor's own dataset descriptor, and the only file the curator reads outside
 #: a task tree. Its `[[tasks]]` order is the ordinal order.
@@ -132,6 +149,15 @@ _STAGING = ".curate-staging"
 #: files only, so this changes no digest -- but two machines with different
 #: umasks should not produce envelopes that differ on disk.
 _DIR_MODE = 0o755
+
+#: A content digest, spelled the way V1's `Digest` spells it. `tasks/dataset.toml`
+#: declares one per member, and the *shape* is the only part of that declaration
+#: the curator enforces: a well-formed declaration that disagrees with the tree
+#: is recorded as `declared_digest_stale` evidence (every member of the real
+#: `apex-agents` mount is exactly that, because the worlds are unpacked into
+#: `environment/` after `harbor add` wrote the digests), while a declaration that
+#: is not a digest at all cannot describe any tree and is a conversion failure.
+_DECLARED_DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
 
 _ObjectKind = Literal["blob", "layered_manifest", "archive", "evidence", "diagnostic"]
 
@@ -154,9 +180,9 @@ class _Unconvertible(Exception):
     """One member could not be converted. The other 479 still can.
 
     The distinction `CurationRefused` cannot make. A refusal is about the run:
-    a curation file with a gap, a resource limit, a source tree moving under
-    the walk -- nothing downstream of it is trustworthy, so nothing downstream
-    of it happens. This is about one member: the corpus is what it is, the
+    a resource limit, a source tree moving under the walk, an envelope path
+    already occupied -- nothing downstream of it is trustworthy, so nothing
+    downstream of it happens. This is about one member: the corpus is what it is, the
     member is not convertible, and an envelope that silently dropped it would
     be indistinguishable from one whose converter has a bug. It becomes a
     `ConversionFailure` in the manifest with a category from V1's closed list
@@ -167,279 +193,6 @@ class _Unconvertible(Exception):
         self.category: FailureCategory = category
         self.detail = detail
         super().__init__(f"{category}: {detail}")
-
-
-class _CuratedModel(BaseModel):
-    """Closed, strict, frozen: the three properties that make a file auditable.
-
-    `extra="forbid"` is the one that earns its keep. A curation file is edited
-    by hand next to a secret store, and a `value = "sk-live-..."` beside a
-    credential's `env_var` is the mistake this whole shape exists to make
-    impossible -- the key is rejected rather than carried, and
-    `read_curation_file` reports the key without echoing what was in it.
-    """
-
-    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
-
-
-class CuratedTool(_CuratedModel):
-    """A tool's name, and nothing that judges it.
-
-    Principal ruling, 2026-08-25: the platform does not label, gate, or alter
-    how a task's tools work, in any shape or form. The destructive flag, its
-    per-tool review state, and the rationale that argued for it are gone from
-    curation, and so is the app-level signature that existed only to sign them
-    off. What is left is descriptive metadata -- the names a task's server
-    exposes, so a catalog can say what an app is, not what the platform thinks
-    of it.
-    """
-
-    name: str
-    description: str | None = None
-
-
-class CuratedCredential(_CuratedModel):
-    """A credential's *name*. There is nowhere here to put its value."""
-
-    env_var: str
-    description: str | None = None
-    required: bool
-    third_party_api: bool
-
-
-class CuratedApp(_CuratedModel):
-    """One unknown app, as far as a human was able to state it.
-
-    Every field a strict Harbor tree cannot supply is here, and each one
-    defaults to the value that means "nobody has said" -- `""` for a string,
-    `None` for a list. That is deliberate: the default is a refusal, not a
-    guess. `curation_gap` turns it into the field's own name, so the operator
-    is told what to go and find out rather than being handed an envelope whose
-    provenance was invented for them.
-
-    `component_path` is the human's half of the server-to-source-tree mapping.
-    It is stated rather than derived because `environment/mcps/fmp` holds both
-    `fmp_server` and an undeclared `auth_server`; `curate_dataset` verifies the
-    stated path really does contain `mcp_servers/<server name>`.
-
-    `origin` decides which provenance an app owes (principal ruling,
-    2026-08-25). `user_published` is an MCP somebody adds from a git repo, and
-    it owes the full four -- repository, commit, license, install lines.
-    `vendored` is an app that ships inside
-    the dataset, as APEX's eleven do under `environment/mcps/`: its provenance
-    is the release that vendored it, its identity is `source_tree_digest` over
-    the tree the curator actually shipped, and no upstream commit exists to
-    demand. Both still owe a dump contract when stateful, because that
-    requirement is about the app's behaviour rather than about where it came
-    from.
-    """
-
-    identity: str
-    slug: str
-    version: str
-    origin: Literal["vendored", "user_published"]
-    component_path: str
-    description: str | None = None
-    source_repo_url: str = ""
-    source_commit: str = ""
-    source_tree_digest: str = ""
-    license_expression: str = ""
-    install_lines: list[str] | None = None
-    is_stateful: bool
-    seed_data_digest: str | None = None
-    state_dump_command: str = ""
-    state_dump_path: str = ""
-    tools: list[CuratedTool] | None = None
-    credentials: list[CuratedCredential] | None = None
-
-
-class CurationFile(BaseModel):
-    """The declarations a strict Harbor tree does not carry.
-
-    `harbor` and `provenance` are the manifest's own record types rather than
-    parallel shapes, so a curation file that parses is a curation file whose
-    values the manifest can hold -- the validation happens once, where the
-    human wrote it. Neither has a default: a dataset whose provenance nobody
-    stated is exactly the case this file exists to refuse.
-
-    `apps` is keyed by the server name as `[[environment.mcp_servers]]`
-    declares it, because that name is the only join the corpus offers.
-    """
-
-    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
-
-    harbor: HarborRecord
-    provenance: ProvenanceRecord
-    apps: dict[str, CuratedApp] = {}
-
-
-@dataclass(frozen=True, slots=True)
-class CurationGap:
-    """The first thing missing from one app, and why that is not enough."""
-
-    field: str
-    reason: str
-
-
-#: A git commit, spelled the way V1's `AppDefinition.source_commit` spells it.
-#: Declared commits are used as-is (M3 ruling 3) -- nothing here resolves a tag,
-#: a branch, or a short hash against a remote -- so the shape is all that can be
-#: checked, and checking it here beats discovering it at publication time.
-_COMMIT = re.compile(r"^[0-9a-f]{40}$")
-
-#: A content digest, spelled the way V1's `Digest` spells it. `tasks/dataset.toml`
-#: declares one per member, and the *shape* is the only part of that declaration
-#: the curator enforces: a well-formed declaration that disagrees with the tree
-#: is recorded as `declared_digest_stale` evidence (every member of the real
-#: `apex-agents` mount is exactly that, because the worlds are unpacked into
-#: `environment/` after `harbor add` wrote the digests), while a declaration that
-#: is not a digest at all cannot describe any tree and is a conversion failure.
-_DECLARED_DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
-
-#: `environment/runtime/apex-mcp`, the bash shim Harbor's four-field MCP
-#: declaration forces the corpus to carry: `[[environment.mcp_servers]]` has no
-#: `cwd` and no `env`, so per-server environment lives in a `case` arm here. An
-#: arm exporting STATE_LOCATION or HAS_STATE is the corpus stating that server
-#: keeps state across a trial, which is the only thing on disk that speaks to
-#: `is_stateful` at all.
-STATE_SHIM = PurePosixPath("environment/runtime/apex-mcp")
-
-_SHIM_ARM = re.compile(
-    r"^[ \t]*(?P<name>[A-Za-z0-9_]+)\)(?P<body>.*?);;", re.DOTALL | re.M
-)
-
-_TREE_DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
-
-#: What a vendored app publishes as `AppDefinition.source_commit`. V1 requires
-#: forty hex characters and the corpus records no upstream commit for the trees
-#: it vendors -- `environment/agent/Dockerfile` names the repository and the
-#: license and stops there. Git's own null object id is the one value of that
-#: shape that cannot be mistaken for a revision: `git checkout 000...0` fails
-#: loudly rather than landing on the wrong tree, where a release revision
-#: borrowed from `portfolio.toml` would resolve to something real and wrong.
-#: The byte-exact identity lives in `AppComponent.digest`, which the curator
-#: computes from the tree it actually shipped.
-VENDORED_SOURCE_COMMIT = "0" * 40
-
-
-def curation_gap(app: CuratedApp) -> CurationGap | None:
-    """The first field a human still has to fill in, or `None` if there is none.
-
-    The order is fixed rather than incidental. A curator run over 480 tasks
-    reports one gap, and an operator fixing gaps one at a time needs the same
-    input to name the same field every time -- a set iteration order that
-    reshuffles between runs turns "fix the thing it named" into a guessing
-    game.
-
-    Absence is the only signal, and it is spelled twice: `""` for a string,
-    `None` for a list. The distinction matters for `install_lines` and `tools`,
-    where `None` means nobody has looked yet and the empty list is a stated
-    fact -- a resources-only server really does expose no tools. A file cannot
-    state "no tools" by omission.
-
-    What an app owes depends on `origin`. A `user_published` MCP owes the four
-    source fields; a `vendored` one owes no upstream commit, because its
-    provenance is the dataset release. No value is ever supplied here -- an
-    origin changes which questions are asked, never what the answers are.
-
-    Nothing here asks about a tool beyond its name. Whether a tool is
-    destructive is not the platform's to decide, so there is no gate that
-    could hold an app for an unreviewed one.
-    """
-    for field in ("identity", "slug", "version", "component_path"):
-        if not getattr(app, field):
-            return CurationGap(field, "not stated in the curation file")
-    if not app.source_repo_url:
-        return CurationGap("source_repo_url", "no source repository is recorded")
-    if not app.source_repo_url.startswith("https://"):
-        # The stated value is deliberately not echoed: an https URL can carry a
-        # token in its userinfo, and a refusal message travels further than the
-        # file does.
-        return CurationGap("source_repo_url", "the source repository must be https")
-    if app.source_commit and not _COMMIT.match(app.source_commit):
-        return CurationGap(
-            "source_commit", "must be 40 lowercase hex characters, or absent"
-        )
-    if app.origin == "user_published" and not app.source_commit:
-        return CurationGap("source_commit", "no 40-character source commit is recorded")
-    if app.source_tree_digest and not _TREE_DIGEST.match(app.source_tree_digest):
-        return CurationGap("source_tree_digest", "must be sha256:<64 hex>, or absent")
-    if not app.license_expression:
-        return CurationGap("license_expression", "no license expression is recorded")
-    if app.install_lines is None:
-        return CurationGap("install_lines", "not stated in the curation file")
-    if not app.install_lines:
-        # V1's completeness gate refuses an app with no install lines, so an
-        # empty list here would pass this gate and fail `_validate_manifest`
-        # with a diagnostic pointing at the manifest instead of at the file.
-        return CurationGap(
-            "install_lines",
-            "V1 requires at least one line; for a vendored app, the build step "
-            "that installs it into the image",
-        )
-    if app.tools is None:
-        return CurationGap("tools", "the tool surface has not been enumerated")
-    names = [tool.name for tool in app.tools]
-    if len(set(names)) != len(names):
-        return CurationGap("tools", "two tools share a name")
-    if app.credentials is None:
-        return CurationGap(
-            "credentials", "the credential surface has not been enumerated"
-        )
-    variables = [credential.env_var for credential in app.credentials]
-    if len(set(variables)) != len(variables):
-        return CurationGap("credentials", "two credentials share an env_var")
-    if app.is_stateful:
-        for field in ("state_dump_command", "state_dump_path"):
-            if not getattr(app, field):
-                return CurationGap(field, "a stateful app needs a dump contract")
-    return None
-
-
-def _validation_detail(exc: ValidationError) -> str:
-    """Name the offending keys without repeating what was in them.
-
-    `str(ValidationError)` renders `input_value=...` for every error. For a
-    curation file that means one pasted credential is copied into the refusal
-    message, the operator's terminal, and whatever log caught the exception --
-    which is a worse outcome than the mistake that caused it. Only `loc` and
-    `msg` are read here, and neither carries the input.
-    """
-    return "; ".join(
-        f"{'.'.join(str(part) for part in error['loc'])}: {error['msg']}"
-        for error in exc.errors(include_url=False)
-    )
-
-
-#: The manifest fields that are genuinely nullable in V1, per table. TOML has no
-#: null literal, so a file has to spell "absent" some other way, and the rest of
-#: a curation file already spells "nobody stated this" as `""`. Only these three
-#: are normalised, and only inside these two tables: an empty string anywhere
-#: else keeps meaning what it means everywhere else, which is a refusal.
-_NULLABLE = {
-    "harbor": ("source_commit",),
-    "provenance": ("license_source", "source_digest"),
-}
-
-
-def read_curation_file(path: Path | str) -> CurationFile:
-    """Parse a curation file into the closed models the manifest can hold."""
-    source = Path(path)
-    try:
-        document = tomllib.loads(source.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
-        raise CurationRefused("curation_file_unreadable", f"{source}: {exc}") from exc
-    for table, fields in _NULLABLE.items():
-        values = document.get(table)
-        if not isinstance(values, dict):
-            continue
-        for field in fields:
-            if values.get(field) == "":
-                values[field] = None
-    try:
-        return CurationFile.model_validate(document)
-    except ValidationError as exc:
-        raise CurationRefused("curation_file_invalid", _validation_detail(exc)) from exc
 
 
 @dataclass(frozen=True, slots=True)
@@ -876,256 +629,6 @@ def _dataset_record(raw: bytes) -> tuple[DatasetRecord, tuple[_Member, ...]]:
     return record, tuple(parsed)
 
 
-def _absent(root_fd: int, relative: str) -> bool:
-    """Whether `relative` is simply not there, as opposed to unreadable.
-
-    The reader answers `path_forbidden` to a missing file and to an
-    unreadable one alike, and the difference decides whether a check may be
-    skipped. Only ENOENT is silence; everything else is a corpus somebody
-    needs to look at.
-    """
-    try:
-        os.stat(relative, dir_fd=root_fd, follow_symlinks=False)
-    except FileNotFoundError:
-        return True
-    except OSError:
-        return False
-    return False
-
-
-@dataclass(frozen=True, slots=True)
-class _Declaration:
-    """One `[[environment.mcp_servers]]` entry, and where it was declared.
-
-    The four fields the corpus carries plus the image that holds the server,
-    which is the task's and not the entry's. `first_task` exists because
-    "calendar_server is uncurated" is not actionable on its own -- an operator
-    needs one task to open.
-    """
-
-    transport: Literal["stdio", "sse", "streamable-http"]
-    command: str | None
-    args: tuple[str, ...]
-    url: str | None
-    image_ref: str | None
-    first_task: str
-
-    @property
-    def runtime(self) -> tuple[Any, ...]:
-        return (self.transport, self.command, self.args, self.url, self.image_ref)
-
-
-def _transport(raw: object, display: str) -> Literal["stdio", "sse", "streamable-http"]:
-    """One of V1's three transports, or a refusal naming what was declared.
-
-    Not defaulted when absent. All 4,376 APEX declarations say `stdio`, and a
-    curator that filled it in for a corpus that did not would be guessing at
-    the one field that decides whether `command` or `url` is the endpoint.
-    """
-    if raw == "stdio":
-        return "stdio"
-    if raw == "sse":
-        return "sse"
-    if raw == "streamable-http":
-        return "streamable-http"
-    raise CurationRefused("unsupported_app_definition", f"{display}: transport {raw!r}")
-
-
-def _declared_servers(
-    reader: LocalManifestReader,
-    root_fd: int,
-    members: Sequence[_Member],
-    limits: ImportLimits,
-) -> tuple[dict[str, _Declaration], dict[str, tuple[str, ...]]]:
-    """Every MCP server the corpus declares, and which task declares which.
-
-    Read before the walk, deliberately. The 4,376 declarations across 480
-    `task.toml` files are a few megabytes; the trees beside them are 169.50 GB.
-    An app nobody curated is the same refusal either way, and finding out first
-    is the difference between a second and two hours of SMB reads.
-
-    A name declared twice with two different runtimes is refused rather than
-    resolved. V1 gives an app one definition, so a curator that picked the
-    first would publish one task's command as every task's, silently.
-    """
-    declared: dict[str, _Declaration] = {}
-    per_task: dict[str, tuple[str, ...]] = {}
-    for member in members:
-        source_task_id = member.name.rsplit("/", 1)[-1]
-        path = PurePosixPath(f"tasks/{source_task_id}/task.toml")
-        display = path.as_posix()
-        with _refusals(display):
-            raw = reader.read_manifest(root_fd, path, limits)
-        try:
-            document = tomllib.loads(raw.decode("utf-8"))
-        except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
-            raise CurationRefused(
-                "unsupported_source_shape", f"{display}: {exc}"
-            ) from exc
-        environment = document.get("environment")
-        environment = environment if isinstance(environment, dict) else {}
-        image = environment.get("docker_image")
-        servers = environment.get("mcp_servers")
-        names: list[str] = []
-        for server in servers if isinstance(servers, list) else []:
-            name = server.get("name") if isinstance(server, dict) else None
-            if not isinstance(name, str) or not name:
-                raise CurationRefused(
-                    "unsupported_source_shape",
-                    f"{display}: an [[environment.mcp_servers]] entry has no name",
-                )
-            args = server.get("args")
-            entry = _Declaration(
-                transport=_transport(server.get("transport"), f"{display}: {name}"),
-                command=server.get("command"),
-                args=tuple(str(item) for item in args)
-                if isinstance(args, list)
-                else (),
-                url=server.get("url"),
-                image_ref=image if isinstance(image, str) else None,
-                first_task=source_task_id,
-            )
-            existing = declared.setdefault(name, entry)
-            if existing.runtime != entry.runtime:
-                raise CurationRefused(
-                    "app_declaration_conflict",
-                    f"{name} is declared differently by {existing.first_task} "
-                    f"and {source_task_id}",
-                )
-            names.append(name)
-        per_task[source_task_id] = tuple(sorted(set(names)))
-    return declared, per_task
-
-
-def _shim_stateful(
-    reader: LocalManifestReader, root_fd: int, limits: ImportLimits
-) -> frozenset[str]:
-    """The servers `environment/runtime/apex-mcp` says keep state.
-
-    One direction, on purpose. An arm exporting `STATE_LOCATION` or
-    `HAS_STATE` is the corpus stating that server keeps state; an arm that
-    mentions neither states nothing, and reading that absence as "not
-    stateful" let the corpus override a human toward the *laxer* value --
-    toward exemption from the dump contract that statefulness exists to
-    trigger. It bites in the real corpus: `mail_server` gets
-    `APP_MAIL_DATA_ROOT=/.apps_data/mail` and `calendar_server` gets
-    `APP_CALENDAR_DATA_ROOT=/.apps_data/calendar`, both under the same
-    `/.apps_data` the three `STATE_LOCATION` servers use.
-
-    A dataset without the shim yields an empty set and no cross-check. A shim
-    that exists and cannot be read is a refusal: a check that can no-op
-    without complaining is a check that will eventually stop running.
-    """
-    try:
-        raw = reader.read_manifest(root_fd, STATE_SHIM, limits)
-    except _Refusal as exc:
-        if _absent(root_fd, STATE_SHIM.as_posix()):
-            return frozenset()
-        raise CurationRefused(
-            "app_state_unreadable", f"{STATE_SHIM.as_posix()}: {exc.code}"
-        ) from exc
-    text = raw.decode("utf-8", errors="replace")
-    return frozenset(
-        match.group("name")
-        for match in _SHIM_ARM.finditer(text)
-        if "STATE_LOCATION" in match.group("body") or "HAS_STATE" in match.group("body")
-    )
-
-
-def _check_component(
-    reader: LocalManifestReader,
-    root_fd: int,
-    name: str,
-    app: CuratedApp,
-    limits: ImportLimits,
-) -> None:
-    """Verify the human's server-to-source-tree mapping against the tree.
-
-    Ten of the eleven APEX trees hold exactly one `mcp_servers/<name>`, so the
-    mapping looks derivable -- and `environment/mcps/fmp` holds `fmp_server`
-    *and* an undeclared `auth_server`, so deriving it means picking one of two
-    at random for the app that carries the API key. A human states it and the
-    machine checks it, which is the only arrangement where the ambiguous case
-    is safe.
-
-    Missing and unreadable get different codes. Diagnosing a permission or
-    path-length refusal as "the directory is not there" sends an operator to
-    fix a mapping that was right all along.
-    """
-    relative = f"{app.component_path}/mcp_servers/{name}"
-    try:
-        parts = _relative_parts(relative, limits)
-    except _Refusal as exc:
-        raise CurationRefused(
-            "app_component_unreadable", f"{name}: {exc.code}"
-        ) from exc
-    try:
-        # `_open_directory` is private to the importer and has no public
-        # counterpart: `snapshot_tree` copies, and every other entry point
-        # wants a file. It is imported the same way the rest of this module's
-        # importer privates are -- one algorithm, one copy.
-        os.close(reader._open_directory(root_fd, parts))
-    except _Refusal as exc:
-        if _absent(root_fd, relative):
-            raise CurationRefused(
-                "app_component_missing",
-                f"{name}: {app.component_path} holds no mcp_servers/{name}",
-            ) from exc
-        raise CurationRefused(
-            "app_component_unreadable", f"{name}: {relative} ({exc.code})"
-        ) from exc
-
-
-def _check_apps(
-    reader: LocalManifestReader,
-    root_fd: int,
-    curation: CurationFile,
-    declared: Mapping[str, _Declaration],
-    limits: ImportLimits,
-) -> None:
-    """Refuse, rather than synthesize, for every server the corpus declares.
-
-    Five gates, and each one exists because the alternative is a fiction: an
-    app with no entry cannot be completed from anything on disk; an entry with
-    a gap would produce an `AppDefinition` M3's completeness gate refuses one
-    milestone later with a worse diagnostic; an entry whose stated mapping
-    does not exist points at the wrong tree; two apps sharing an identity are
-    one component path with two owners; and an entry declaring itself
-    stateless where the corpus says otherwise exempts itself from the dump
-    contract.
-
-    Apps curated but never declared are ignored on purpose. A curation file
-    that covers more than one dataset is an ordinary thing to want, and an
-    unused entry harms nothing.
-    """
-    stateful = _shim_stateful(reader, root_fd, limits)
-    owners: dict[str, str] = {}
-    for name in sorted(declared):
-        app = curation.apps.get(name)
-        if app is None:
-            raise CurationRefused(
-                "app_uncurated",
-                f"{name} is declared by task {declared[name].first_task} "
-                f"and has no entry in the curation file",
-            )
-        gap = curation_gap(app)
-        if gap is not None:
-            raise CurationRefused("app_incomplete", f"{name}.{gap.field}: {gap.reason}")
-        _check_component(reader, root_fd, name, app, limits)
-        for key in (app.identity, app.slug):
-            owner = owners.setdefault(key, name)
-            if owner != name:
-                raise CurationRefused(
-                    "app_identity_collision", f"{owner} and {name} both claim {key!r}"
-                )
-        if name in stateful and not app.is_stateful:
-            raise CurationRefused(
-                "app_state_contradicted",
-                f"{name}: curation declares is_stateful = false, "
-                f"{STATE_SHIM.as_posix()} gives it a state location",
-            )
-
-
 def _walk(
     store: _ObjectStore,
     source_fd: int,
@@ -1300,7 +803,6 @@ def _curate_task(
     out_root: Path,
     ordinal: int,
     member: _Member,
-    app_identities: Sequence[str],
     job: _Counters,
     limits: ImportLimits,
 ) -> tuple[TaskRecord, tuple[LayerEntry, ...]]:
@@ -1418,140 +920,16 @@ def _curate_task(
                 evidence_digest=evidence_digest,
             ),
             topology=topology,
-            app_identities=list(app_identities),
+            # Same constant-empty reason as `manifest.apps`.
+            app_identities=[],
         )
     except ValidationError as exc:
         raise CurationRefused("task_record_invalid", f"{bundle_path}: {exc}") from exc
     return record, tuple(entries)
 
 
-def _curate_app(
-    reader: LocalManifestReader,
-    root_fd: int,
-    store: _ObjectStore,
-    out_root: Path,
-    name: str,
-    app: CuratedApp,
-    declaration: _Declaration,
-    job: _Counters,
-    limits: ImportLimits,
-) -> tuple[AppRecord, tuple[LayerEntry, ...]]:
-    """Walk one app's component tree into the envelope and record it.
-
-    The component travels the same way a task tree does -- one walk, one hash
-    per file, hardlinked out of the shared object store -- because the eleven
-    APEX trees share their `packages/` vendor directories and a copying
-    implementation would store each one eleven times.
-
-    `AppComponent.digest` is `directory_digest`, not `harbor_content_digest`.
-    They share a rule and differ in scope: the latter knows `task.toml` and
-    `environment/`, and a component tree is not a bundle. M1 re-derives the
-    former in `_validate_component_snapshot`, so this is a format constant.
-    """
-    component_path = f"components/{app.slug}"
-    with _refusals(component_path):
-        _relative_parts(component_path, limits)
-    target = out_root / component_path
-    if target.exists():
-        raise CurationRefused("envelope_occupied", component_path)
-    _make_directory(out_root, target)
-    entries: list[LayerEntry] = []
-    counters = _Counters()
-    with _refusals(app.component_path):
-        source_fd = reader._open_directory(
-            root_fd, _relative_parts(app.component_path, limits)
-        )
-    try:
-        _walk(
-            store, source_fd, target, component_path, "", entries, counters, job, limits
-        )
-    finally:
-        os.close(source_fd)
-
-    try:
-        layer_bytes = encode_layer_manifest(entries)
-    except LayerManifestError as exc:
-        raise CurationRefused(
-            "layer_manifest_invalid", f"{component_path}: {exc}"
-        ) from exc
-    tree_digest = directory_digest(target)
-    if app.source_tree_digest and app.source_tree_digest != tree_digest:
-        # A pinned digest is a receipt, and a receipt that disagrees with the
-        # goods is the whole reason to write one down. For a vendored app it is
-        # also the only identity there is: no upstream commit exists to check
-        # instead.
-        raise CurationRefused(
-            "app_tree_digest_mismatch",
-            f"{name}: curation pins {app.source_tree_digest}, "
-            f"{app.component_path} digests to {tree_digest}",
-        )
-    layer_digest = write_object(out_root, layer_bytes)
-    store.record(layer_digest, len(layer_bytes), "layered_manifest", CONTENT_TYPE)
-    try:
-        record = AppRecord(
-            identity=app.identity,
-            slug=app.slug,
-            version=app.version,
-            component=AppComponent(
-                path=component_path,
-                digest=tree_digest,
-                layer_manifest_digest=layer_digest,
-                resources=TaskResources(**tree_resources(entries)),
-                kind="catalog_app",
-            ),
-            definition=AppDefinition(
-                name=name,
-                description=app.description,
-                source_repo_url=app.source_repo_url,
-                # Only a vendored app reaches the fallback: `curation_gap`
-                # refuses a user-published one that states no commit.
-                source_commit=app.source_commit or VENDORED_SOURCE_COMMIT,
-                license_expression=app.license_expression,
-                transport=declaration.transport,
-                command=declaration.command,
-                args=list(declaration.args),
-                url=declaration.url,
-                image_ref=declaration.image_ref,
-                install_lines=list(app.install_lines or ()),
-                tools=[
-                    # V1's `AppTool` still requires the key, and curation no
-                    # longer forms an opinion to put in it: `false` here is the
-                    # field's zero value rather than a verdict that the tool is
-                    # safe. When V1 next opens, the field should go.
-                    AppTool(
-                        name=tool.name,
-                        description=tool.description,
-                        is_destructive=False,
-                    )
-                    for tool in sorted(app.tools or (), key=lambda item: item.name)
-                ],
-                credentials=[
-                    AppCredential(
-                        env_var=credential.env_var,
-                        description=credential.description,
-                        required=credential.required,
-                        third_party_api=credential.third_party_api,
-                    )
-                    for credential in sorted(
-                        app.credentials or (), key=lambda item: item.env_var
-                    )
-                ],
-                is_stateful=app.is_stateful,
-                seed_data_digest=app.seed_data_digest,
-                state_dump_command=app.state_dump_command or None,
-                state_dump_path=app.state_dump_path or None,
-            ),
-        )
-    except ValidationError as exc:
-        raise CurationRefused(
-            "unsupported_app_definition", f"{name}: {_validation_detail(exc)}"
-        ) from exc
-    return record, tuple(entries)
-
-
 def curate_dataset(
     source_root: Path | str,
-    curation: CurationFile,
     out_root: Path | str,
     *,
     limits: ImportLimits | None = None,
@@ -1571,9 +949,9 @@ def curate_dataset(
 
     `limit` takes the first N members in the descriptor's own order, which is
     what makes a frozen sample reproducible: `--limit 5` twice is the same five
-    members with the same manifest digest on any machine. Everything else --
-    the dataset's source revision, the curation file's mapping digest -- still
-    describes the whole corpus, because that is what was declared.
+    members with the same manifest digest on any machine. The dataset's source
+    revision still describes the whole corpus, because it is the digest of the
+    descriptor rather than of the subset.
 
     The whole run is deterministic by construction, and the parts that make it
     so are each load-bearing: `objects` and `conversion_failures` are sorted,
@@ -1608,58 +986,23 @@ def curate_dataset(
                     "resource_limit",
                     f"{len(members)} members exceeds max_tasks {limits.max_tasks}",
                 )
-            declared, per_task = _declared_servers(reader, root_fd, members, limits)
-            _check_apps(reader, root_fd, curation, declared, limits)
             _make_directory(root, root / "tasks")
             tasks: list[TaskRecord] = []
             failures: list[ConversionFailure] = []
             entries: dict[str, tuple[LayerEntry, ...]] = {}
             for member in members:
-                source_task_id = member.name.rsplit("/", 1)[-1]
-                identities = sorted(
-                    curation.apps[name].identity
-                    for name in per_task.get(source_task_id, ())
-                )
                 try:
                     # `len(tasks)` rather than the loop index: `_validate_manifest`
                     # requires `task.ordinal == index`, so a failed member has to
                     # close the gap it leaves rather than reserve an ordinal.
                     record, layer = _curate_task(
-                        reader,
-                        root_fd,
-                        store,
-                        root,
-                        len(tasks),
-                        member,
-                        identities,
-                        job,
-                        limits,
+                        reader, root_fd, store, root, len(tasks), member, job, limits
                     )
                 except _Unconvertible as exc:
                     failures.append(_record_failure(store, root, member, exc))
                     continue
                 tasks.append(record)
                 entries[record.bundle_path] = layer
-            # Apps after tasks, in identity order, so two runs over one tree
-            # write the same objects in the same order. Every declared server
-            # gets a record even if the only task declaring it failed to
-            # convert: `_validate_manifest` requires each task's identities to
-            # be a subset of `apps`, never the reverse.
-            apps: list[AppRecord] = []
-            for name in sorted(declared, key=lambda item: curation.apps[item].identity):
-                app_record, app_layer = _curate_app(
-                    reader,
-                    root_fd,
-                    store,
-                    root,
-                    name,
-                    curation.apps[name],
-                    declared[name],
-                    job,
-                    limits,
-                )
-                apps.append(app_record)
-                entries[app_record.component.path] = app_layer
         finally:
             os.close(root_fd)
     except BaseException:
@@ -1672,36 +1015,41 @@ def curate_dataset(
     # importer computes its own coverage set. Anything outside it belongs to a
     # member that did not convert.
     referenced = {failure.diagnostic_digest for failure in failures}
-    for path in [record.bundle_path for record in tasks] + [
-        app.component.path for app in apps
-    ]:
-        referenced.update(
-            entry.digest for entry in entries[path] if entry.digest is not None
-        )
     for record in tasks:
         referenced.add(record.bundle_manifest_digest)
         referenced.add(record.validation.evidence_digest)
-    for app_record in apps:
-        referenced.add(app_record.component.layer_manifest_digest)
+        referenced.update(
+            entry.digest
+            for entry in entries[record.bundle_path]
+            if entry.digest is not None
+        )
     store.prune(referenced)
 
     try:
         manifest = HarborDatasetManifestV1(
-            apps=apps,
+            # V1 requires the key and this curator never fills it: an MCP
+            # server is not a thing Harbor has a concept of, so the servers
+            # travel as the bytes they are, inside the task trees that carry
+            # them. See the module docstring.
+            apps=[],
             conversion_failures=failures,
             converter=ConverterRecord(
                 name=CURATOR_NAME,
                 version=CURATOR_VERSION,
                 source_commit=None,
-                mapping_digest=digest_bytes(
-                    rfc8785.dumps(curation.model_dump(mode="json")) + b"\n"
-                ),
+                mapping_digest=MAPPING_DIGEST,
             ),
             dataset=dataset,
             format_version="ge.harbor-dataset-manifest/v1",
-            harbor=curation.harbor,
+            harbor=HarborRecord(version=HARBOR_VERSION, source_commit=None),
             objects=sorted(store.records.values(), key=lambda item: item.digest),
-            provenance=curation.provenance,
+            provenance=ProvenanceRecord(
+                upstream=f"urn:ge:harbor-dataset:{dataset.name}",
+                license_expression="UNKNOWN",
+                license_source=None,
+                source_digest=f"sha256:{dataset.source_revision.value}",
+                notices=[],
+            ),
             tasks=tasks,
         )
     except ValidationError as exc:

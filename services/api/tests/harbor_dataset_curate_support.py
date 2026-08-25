@@ -21,18 +21,14 @@ from __future__ import annotations
 import os
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 import pytest
 
 from ge_api.services.bundles import harbor_content_digest
 from ge_api.services.harbor_dataset_curate import (
-    CuratedApp,
-    CuratedTool,
-    CurationFile,
     _ObjectStore,
 )
-from ge_api.services.harbor_dataset_import import HarborRecord, ProvenanceRecord
 
 DATASET_ORG = "fixture"
 DATASET_NAME = f"{DATASET_ORG}/strict-harbor"
@@ -44,14 +40,8 @@ INSTRUCTION = b"Do the fixture thing, then stop.\n"
 TEST_SCRIPT = b"#!/bin/sh\nexit 0\n"
 
 
-def _task_toml(org: str, name: str, servers: Sequence[str] = ()) -> bytes:
-    """The smallest `task.toml` `parse_bundle` and `_topology` both accept.
-
-    `servers` writes the four fields APEX's 4,376 MCP declarations carry, and
-    only those four: `name`, `transport`, `command`, `args`. A fixture that
-    declared more would let a curator pass here by reading something the real
-    corpus does not have.
-    """
+def _task_toml(org: str, name: str) -> bytes:
+    """The smallest `task.toml` `parse_bundle` and `_topology` both accept."""
     lines = [
         'schema_version = "1.4"',
         "",
@@ -70,50 +60,7 @@ def _task_toml(org: str, name: str, servers: Sequence[str] = ()) -> bytes:
         "[environment]",
         'docker_image = "fixture-env:1.0.0"',
     ]
-    for server in servers:
-        lines.extend(
-            [
-                "",
-                "[[environment.mcp_servers]]",
-                f'name = "{server}"',
-                'transport = "stdio"',
-                'command = "/usr/local/bin/apex-mcp"',
-                f'args = ["{server}"]',
-            ]
-        )
     return ("\n".join(lines) + "\n").encode()
-
-
-def _write_runtime_shim(
-    root: Path, servers: Sequence[str], state_locations: Mapping[str, str]
-) -> None:
-    """The `case` arm shape `environment/runtime/apex-mcp` really has.
-
-    Harbor's MCP declaration carries no `cwd` and no `env`, so APEX supplies
-    both from a bash shim keyed on the server name. That shim is the only place
-    in the corpus that says anything about statefulness, which is why the
-    curator reads it and why the fixture writes the same shape rather than a
-    convenient one.
-    """
-    arms = []
-    for server in servers:
-        location = state_locations.get(server)
-        exports = (
-            f"export HAS_STATE=true STATE_LOCATION={location}"
-            if location
-            else f"export APP_{server.upper()}_DATA_ROOT=/filesystem"
-        )
-        arms.append(f"  {server})\n    {exports} ;;")
-    shim = root / "environment/runtime/apex-mcp"
-    shim.parent.mkdir(parents=True, exist_ok=True)
-    shim.write_text(
-        "#!/bin/bash\nset -euo pipefail\n\n"
-        'case "$SERVER" in\n'
-        + "\n".join(arms)
-        + '\n  *)\n    echo "apex-mcp: unknown server" >&2\n    exit 2 ;;\nesac\n',
-        encoding="utf-8",
-    )
-    shim.chmod(0o755)
 
 
 def write_strict_harbor_tree(
@@ -123,9 +70,6 @@ def write_strict_harbor_tree(
     shared_payload: bytes,
     org: str = DATASET_ORG,
     extra_files: Mapping[str, tuple[bytes, int]] | None = None,
-    servers: Sequence[str] = (),
-    server_trees: Mapping[str, str] | None = None,
-    runtime_state_locations: Mapping[str, str] | None = None,
 ) -> Path:
     """Write a strict Harbor dataset tree and return its root.
 
@@ -137,33 +81,14 @@ def write_strict_harbor_tree(
     written into every member before the member digests are taken. A test that
     adds a file afterwards is testing the declared-digest check instead of
     whatever it meant to test.
-
-    `servers` declares MCP servers in every member and writes the dataset-level
-    `environment/mcps/<tree>/mcp_servers/<server>` tree each one maps to, where
-    `server_trees` names the tree and the server's own name is the default. The
-    real corpus needs both spellings: ten of its trees are named for something
-    other than the server inside them, and `fmp` holds two servers.
-    `runtime_state_locations` gives the named servers a `STATE_LOCATION` in the
-    runtime shim; a server absent from it is one the shim says nothing about.
-    All of it lives outside `tasks/`, exactly as it does in the real corpus, so
-    none of it changes a member digest.
     """
     tasks_root = root / "tasks"
     tasks_root.mkdir(parents=True)
-    for server in servers:
-        tree = (server_trees or {}).get(server, server)
-        package = root / f"environment/mcps/{tree}/mcp_servers/{server}"
-        package.mkdir(parents=True)
-        # One real file, so the component tree the curator walks has bytes to
-        # hash and its `directory_digest` is not the empty-tree constant.
-        (package / "main.py").write_bytes(f"# {server}\n".encode())
-    if runtime_state_locations is not None:
-        _write_runtime_shim(root, servers, runtime_state_locations)
     for name in tasks:
         task_root = tasks_root / name
         (task_root / "tests").mkdir(parents=True)
         (task_root / "environment").mkdir()
-        (task_root / "task.toml").write_bytes(_task_toml(org, name, servers))
+        (task_root / "task.toml").write_bytes(_task_toml(org, name))
         (task_root / "instruction.md").write_bytes(INSTRUCTION)
         script = task_root / "tests/test.sh"
         script.write_bytes(TEST_SCRIPT)
@@ -193,66 +118,6 @@ def write_strict_harbor_tree(
         )
     (tasks_root / "dataset.toml").write_text("\n".join(lines), encoding="utf-8")
     return root
-
-
-def curation_file_for(
-    servers: Sequence[str] = (),
-    *,
-    omit: str | None = None,
-    origin: Literal["vendored", "user_published"] = "user_published",
-    tools: Sequence[str] = (),
-    component_path: str | None = None,
-    is_stateful: bool = False,
-) -> CurationFile:
-    """The declarations no strict Harbor tree carries, for one fixture dataset.
-
-    Harbor's version and the dataset's provenance are statements a human makes
-    about the corpus; nothing on disk records either. Every app in `servers` is
-    complete by default, so a test asking about one gap gets one gap: `omit`
-    empties a single field and `component_path` states a mapping the source
-    tree does not have.
-
-    `origin` defaults to `user_published`, which is the strict half of the
-    gate: a fixture that defaulted to `vendored` would make every existing
-    refusal test pass for the wrong reason.
-    """
-    curated_tools = [CuratedTool(name=tool, description=None) for tool in tools]
-    values: dict[str, Any] = {
-        "source_repo_url": "https://example.invalid/fixture-app.git",
-        "source_commit": "b" * 40,
-        "license_expression": "MIT",
-        "install_lines": ["pip install fixture-app==1.0.0"],
-        "state_dump_command": "tar -cf - -C /state ." if is_stateful else "",
-        "state_dump_path": "/state" if is_stateful else "",
-    }
-    if omit is not None:
-        values[omit] = None if omit == "install_lines" else ""
-    return CurationFile(
-        harbor=HarborRecord(version="0.1.0", source_commit=None),
-        provenance=ProvenanceRecord(
-            upstream="urn:ge:test:ticket116:strict-harbor",
-            license_expression="UNKNOWN",
-            license_source=None,
-            source_digest=None,
-            notices=[],
-        ),
-        apps={
-            server: CuratedApp(
-                identity=f"fixture-{server}".replace("_", "-"),
-                slug=f"fixture-{server}".replace("_", "-"),
-                version="1.0.0",
-                origin=origin,
-                component_path=component_path or f"environment/mcps/{server}",
-                description=None,
-                is_stateful=is_stateful,
-                seed_data_digest=None,
-                tools=curated_tools,
-                credentials=[],
-                **values,
-            )
-            for server in servers
-        },
-    )
 
 
 def hook_absorb(
@@ -350,35 +215,3 @@ def inflate_staged_reads(monkeypatch: pytest.MonkeyPatch, *, extra: int) -> None
 
     monkeypatch.setattr(_ObjectStore, "_stage", staged)
     monkeypatch.setattr(os, "read", read)
-
-
-#: The smallest curation file `read_curation_file` accepts. `[harbor]` and
-#: `[provenance]` have no defaults on purpose -- a dataset whose provenance
-#: nobody stated is the case the file exists to refuse -- so a fixture that
-#: writes only `[apps]` is refused before the curator sees the tree. TOML has
-#: no null literal; `""` is how the reader is told "absent" for the three
-#: fields V1 makes nullable.
-MINIMAL_CURATION_TOML = """\
-[harbor]
-version = "0.1.0"
-source_commit = ""
-
-[provenance]
-upstream = "urn:ge:test:ticket116:strict-harbor"
-license_expression = "UNKNOWN"
-license_source = ""
-source_digest = ""
-notices = []
-"""
-
-
-def write_curation_toml(path: Path) -> Path:
-    """Write the minimal on-disk curation file and return its path.
-
-    The CLI takes a path rather than a `CurationFile`, so the tests that go
-    through `main` need the file the operator would actually write. Nothing
-    here curates an app: a dataset that declares a server is meant to be
-    refused by these bytes, which is what the exit-code-3 test asserts.
-    """
-    path.write_text(MINIMAL_CURATION_TOML, encoding="utf-8")
-    return path

@@ -17,7 +17,6 @@ from pathlib import Path, PurePosixPath
 import pytest
 from harbor_dataset_curate_support import (
     TEST_SCRIPT,
-    curation_file_for,
     hook_absorb,
     inflate_staged_reads,
     reverse_scandir,
@@ -26,13 +25,9 @@ from harbor_dataset_curate_support import (
 
 from ge_api.services.harbor_dataset_curate import (
     _DIR_MODE,
-    CuratedApp,
-    CuratedTool,
     CurationRefused,
     curate_dataset,
-    curation_gap,
     digest_bytes,
-    read_curation_file,
     write_manifest,
     write_object,
 )
@@ -43,7 +38,6 @@ from ge_api.services.harbor_dataset_import import (
     ManifestLocation,
     RejectingDatasetPublisher,
 )
-from ge_api.services.image_spec import directory_digest
 from ge_core.layer_manifest import LayerManifestError, tree_entries, tree_resources
 from ge_core.ports.identity import Principal, Role
 
@@ -131,7 +125,7 @@ def test_shared_bytes_are_stored_once_and_hardlinked_into_every_task(
         source, tasks=("alpha", "beta", "gamma"), shared_payload=b"world bytes\n"
     )
 
-    envelope = curate_dataset(source, curation_file_for(()), out)
+    envelope = curate_dataset(source, out)
 
     payload_digest = digest_bytes(b"world bytes\n")
     hexdigest = payload_digest.removeprefix("sha256:")
@@ -165,7 +159,7 @@ def test_deduplication_never_consults_the_link_count(tmp_path: Path) -> None:
     for name in ("alpha", "beta"):
         assert (source / f"tasks/{name}/environment/world.bin").stat().st_nlink == 1
 
-    envelope = curate_dataset(source, curation_file_for(()), out)
+    envelope = curate_dataset(source, out)
 
     assert envelope.metrics.unique_bytes < envelope.metrics.logical_bytes
 
@@ -177,7 +171,7 @@ def test_ordinals_follow_dataset_toml_order_not_lexical_order(tmp_path: Path) ->
         source, tasks=("zulu", "alpha", "mike"), shared_payload=b"w\n"
     )
 
-    envelope = curate_dataset(source, curation_file_for(()), out)
+    envelope = curate_dataset(source, out)
     names = [task.harbor_name for task in envelope.manifest.tasks]
     ordinals = [task.ordinal for task in envelope.manifest.tasks]
 
@@ -192,7 +186,7 @@ def test_a_symlink_in_the_source_tree_is_refused(tmp_path: Path) -> None:
     (source / "tasks/alpha/environment/link").symlink_to("world.bin")
 
     with pytest.raises(CurationRefused) as caught:
-        curate_dataset(source, curation_file_for(()), out)
+        curate_dataset(source, out)
 
     assert "tasks/alpha/environment/link" in str(caught.value)
 
@@ -203,7 +197,7 @@ def test_the_emitted_tree_is_what_the_reader_expects(tmp_path: Path) -> None:
     out = tmp_path / "envelope"
     write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"w\n")
 
-    envelope = curate_dataset(source, curation_file_for(()), out)
+    envelope = curate_dataset(source, out)
 
     reader = LocalManifestReader()
     root_fd = reader.open_root(out)
@@ -229,7 +223,7 @@ def test_the_walk_emits_exactly_the_reader_s_layer_entries(tmp_path: Path) -> No
     out = tmp_path / "envelope"
     write_strict_harbor_tree(source, tasks=("alpha", "beta"), shared_payload=b"w\n")
 
-    envelope = curate_dataset(source, curation_file_for(()), out)
+    envelope = curate_dataset(source, out)
 
     for task in envelope.manifest.tasks:
         entries = envelope.entries[task.bundle_path]
@@ -254,7 +248,7 @@ def test_identical_bytes_at_two_modes_keep_both_modes(tmp_path: Path) -> None:
         extra_files={"environment/copy.sh": (TEST_SCRIPT, 0o644)},
     )
 
-    envelope = curate_dataset(source, curation_file_for(()), out)
+    envelope = curate_dataset(source, out)
 
     script = out / "tasks/alpha/tests/test.sh"
     copied = out / "tasks/alpha/environment/copy.sh"
@@ -279,9 +273,7 @@ def test_a_file_over_the_per_file_limit_is_refused(tmp_path: Path) -> None:
     write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"w" * 64)
 
     with pytest.raises(CurationRefused) as caught:
-        curate_dataset(
-            source, curation_file_for(()), out, limits=ImportLimits(max_file_bytes=8)
-        )
+        curate_dataset(source, out, limits=ImportLimits(max_file_bytes=8))
 
     assert "resource_limit" in str(caught.value)
 
@@ -292,9 +284,7 @@ def test_a_path_deeper_than_the_limit_is_refused(tmp_path: Path) -> None:
     write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"w\n")
 
     with pytest.raises(CurationRefused) as caught:
-        curate_dataset(
-            source, curation_file_for(()), out, limits=ImportLimits(max_path_depth=1)
-        )
+        curate_dataset(source, out, limits=ImportLimits(max_path_depth=1))
 
     assert "resource_limit" in str(caught.value)
 
@@ -359,7 +349,7 @@ async def test_the_curated_envelope_passes_the_importer_s_own_preflight(
         source, tasks=("zulu", "alpha"), shared_payload=b"shared world\n"
     )
 
-    envelope = curate_dataset(source, curation_file_for(()), out)
+    envelope = curate_dataset(source, out)
 
     importer = HarborDatasetImporter(
         principal=Principal(
@@ -410,7 +400,7 @@ def test_a_stale_declared_digest_is_recorded_as_evidence_not_refused(
         )
     )
 
-    envelope = curate_dataset(source, curation_file_for(()), out)
+    envelope = curate_dataset(source, out)
 
     task = envelope.manifest.tasks[0]
     assert task.bundle_digest != stale
@@ -454,7 +444,7 @@ def test_a_file_replaced_between_the_stat_and_the_open_is_refused(
     hook_absorb(monkeypatch, relative="environment/world.bin", action=substitute)
 
     with pytest.raises(CurationRefused) as caught:
-        curate_dataset(source, curation_file_for(()), out)
+        curate_dataset(source, out)
 
     assert caught.value.code == "member_replaced"
     assert caught.value.detail == "tasks/alpha/environment/world.bin"
@@ -482,7 +472,7 @@ def test_a_directory_swapped_under_the_walk_is_refused(
     hook_absorb(monkeypatch, relative="tests/test.sh", action=substitute, after=True)
 
     with pytest.raises(CurationRefused) as caught:
-        curate_dataset(source, curation_file_for(()), out)
+        curate_dataset(source, out)
 
     assert caught.value.code == "member_replaced"
     # The directory itself, not a file inside it: the file guard would name
@@ -511,7 +501,7 @@ def test_a_cross_device_link_is_refused_rather_than_silently_copied(
     monkeypatch.setattr(os, "link", cross_device)
 
     with pytest.raises(CurationRefused) as caught:
-        curate_dataset(source, curation_file_for(()), out)
+        curate_dataset(source, out)
 
     assert caught.value.code == "link_failed"
     assert "objects/sha256" in str(caught.value)
@@ -534,14 +524,12 @@ def test_the_in_loop_byte_cap_stops_a_file_whose_declared_size_was_a_lie(
 
     # Control: every file in the fixture is well under the cap, so the
     # pre-read check passes and curation succeeds.
-    curate_dataset(source, curation_file_for(()), tmp_path / "control", limits=limits)
+    curate_dataset(source, tmp_path / "control", limits=limits)
 
     inflate_staged_reads(monkeypatch, extra=8192)
 
     with pytest.raises(CurationRefused) as caught:
-        curate_dataset(
-            source, curation_file_for(()), tmp_path / "faulted", limits=limits
-        )
+        curate_dataset(source, tmp_path / "faulted", limits=limits)
 
     assert caught.value.code == "resource_limit"
 
@@ -554,7 +542,6 @@ def test_the_entry_budget_for_one_task_is_enforced(tmp_path: Path) -> None:
     with pytest.raises(CurationRefused) as caught:
         curate_dataset(
             source,
-            curation_file_for(()),
             tmp_path / "envelope",
             limits=ImportLimits(max_entries_per_task=3),
         )
@@ -577,7 +564,6 @@ def test_the_entry_budget_for_the_whole_job_carries_across_tasks(
     with pytest.raises(CurationRefused) as caught:
         curate_dataset(
             source,
-            curation_file_for(()),
             tmp_path / "envelope",
             limits=ImportLimits(max_entries_per_job=9),
         )
@@ -593,7 +579,6 @@ def test_the_file_budget_for_one_task_is_enforced(tmp_path: Path) -> None:
     with pytest.raises(CurationRefused) as caught:
         curate_dataset(
             source,
-            curation_file_for(()),
             tmp_path / "envelope",
             limits=ImportLimits(max_files_per_task=3),
         )
@@ -611,7 +596,6 @@ def test_the_file_budget_for_the_whole_job_carries_across_tasks(
     with pytest.raises(CurationRefused) as caught:
         curate_dataset(
             source,
-            curation_file_for(()),
             tmp_path / "envelope",
             limits=ImportLimits(max_files_per_job=6),
         )
@@ -628,7 +612,6 @@ def test_the_logical_byte_budget_for_one_task_is_enforced(tmp_path: Path) -> Non
     with pytest.raises(CurationRefused) as caught:
         curate_dataset(
             source,
-            curation_file_for(()),
             tmp_path / "envelope",
             limits=ImportLimits(max_task_bytes=10),
         )
@@ -647,12 +630,11 @@ def test_the_logical_byte_budget_for_the_whole_job_carries_across_tasks(
     """
     source = tmp_path / "source"
     write_strict_harbor_tree(source, tasks=("alpha", "beta"), shared_payload=b"w" * 64)
-    clean = curate_dataset(source, curation_file_for(()), tmp_path / "clean")
+    clean = curate_dataset(source, tmp_path / "clean")
 
     with pytest.raises(CurationRefused) as caught:
         curate_dataset(
             source,
-            curation_file_for(()),
             tmp_path / "envelope",
             limits=ImportLimits(max_job_bytes=clean.metrics.logical_bytes - 1),
         )
@@ -678,7 +660,6 @@ def test_a_path_longer_than_the_byte_budget_is_refused(tmp_path: Path) -> None:
     with pytest.raises(CurationRefused) as caught:
         curate_dataset(
             source,
-            curation_file_for(()),
             tmp_path / "envelope",
             limits=ImportLimits(max_path_bytes=20),
         )
@@ -703,7 +684,6 @@ def test_a_read_that_outlasts_the_file_timeout_is_refused(
     with pytest.raises(CurationRefused) as caught:
         curate_dataset(
             source,
-            curation_file_for(()),
             tmp_path / "envelope",
             limits=ImportLimits(
                 file_timeout_seconds=1.0, manifest_timeout_seconds=100_000.0
@@ -726,9 +706,7 @@ def test_more_members_than_the_task_budget_refuses_before_reading_any_bytes(
     write_strict_harbor_tree(source, tasks=("alpha", "beta"), shared_payload=b"w\n")
 
     with pytest.raises(CurationRefused) as caught:
-        curate_dataset(
-            source, curation_file_for(()), out, limits=ImportLimits(max_tasks=1)
-        )
+        curate_dataset(source, out, limits=ImportLimits(max_tasks=1))
 
     assert caught.value.code == "resource_limit"
     assert not (out / "tasks").exists()
@@ -742,7 +720,7 @@ def test_the_staging_directory_does_not_survive_a_refusal(tmp_path: Path) -> Non
     (source / "tasks/alpha/environment/link").symlink_to("world.bin")
 
     with pytest.raises(CurationRefused):
-        curate_dataset(source, curation_file_for(()), out)
+        curate_dataset(source, out)
 
     assert ".curate-staging" not in {item.name for item in out.iterdir()}
 
@@ -768,7 +746,7 @@ def test_a_staged_file_left_behind_by_a_clean_run_is_refused(
     hook_absorb(monkeypatch, relative="task.toml", action=leak, after=True)
 
     with pytest.raises(CurationRefused) as caught:
-        curate_dataset(source, curation_file_for(()), out)
+        curate_dataset(source, out)
 
     assert caught.value.code == "staging_leaked"
     assert "orphan" in str(caught.value)
@@ -794,7 +772,7 @@ def test_a_staging_leak_does_not_mask_the_refusal_that_caused_it(
     hook_absorb(monkeypatch, relative="task.toml", action=leak, after=True)
 
     with pytest.raises(CurationRefused) as caught:
-        curate_dataset(source, curation_file_for(()), out)
+        curate_dataset(source, out)
 
     assert caught.value.code == "path_forbidden"
     assert caught.value.detail == "tasks/beta/environment/link"
@@ -815,7 +793,7 @@ def test_every_directory_in_the_envelope_carries_the_same_mode(
 
     previous = os.umask(0o077)
     try:
-        curate_dataset(source, curation_file_for(()), out)
+        curate_dataset(source, out)
     finally:
         os.umask(previous)
 
@@ -827,310 +805,6 @@ def test_every_directory_in_the_envelope_carries_the_same_mode(
     assert set(modes.values()) == {_DIR_MODE}, modes
     assert modes["."] == _DIR_MODE
     assert any(name.startswith("objects/sha256/") for name in modes)
-
-
-def test_a_declared_server_with_no_curation_entry_refuses_the_dataset(
-    tmp_path: Path,
-) -> None:
-    """Refuse rather than synthesize.
-
-    The corpus declares four MCP fields and nothing else. An app the curator
-    was not told about cannot be completed from what is on disk, and emitting
-    a task bound to a half-app would hand the importer a proposal M3's gate
-    would refuse anyway -- one milestone later, with a worse diagnostic.
-    """
-    source = tmp_path / "source"
-    write_strict_harbor_tree(
-        source, tasks=("alpha",), shared_payload=b"w\n", servers=("calendar_server",)
-    )
-
-    with pytest.raises(CurationRefused) as caught:
-        curate_dataset(source, curation_file_for(()), tmp_path / "envelope")
-
-    assert "calendar_server" in str(caught.value)
-    assert "alpha" in str(caught.value)
-
-
-@pytest.mark.parametrize(
-    "missing_field",
-    [
-        "source_repo_url",
-        "source_commit",
-        "license_expression",
-        "install_lines",
-    ],
-)
-def test_an_incomplete_curation_entry_names_the_exact_missing_field(
-    tmp_path: Path, missing_field: str
-) -> None:
-    curation = curation_file_for(("calendar_server",), omit=missing_field)
-
-    gap = curation_gap(curation.apps["calendar_server"])
-
-    assert gap is not None
-    assert gap.field == missing_field
-
-
-def test_an_empty_tools_list_is_complete() -> None:
-    """Principal ruling, carried from M3.
-
-    A resources-only MCP server has a reviewable surface of zero, not an
-    unreviewable one. V1's closed AppDefinition already requires the key to
-    be present, so "no tools" is a stated fact.
-    """
-    curation = curation_file_for(("calendar_server",), tools=())
-
-    assert curation_gap(curation.apps["calendar_server"]) is None
-
-
-def test_a_credential_value_key_is_refused_without_echoing_the_value(
-    tmp_path: Path,
-) -> None:
-    # Everything but the credential is complete, so `value` is the only error
-    # the refusal can be carrying: a fixture missing [harbor] and [provenance]
-    # passes the "value" assertion off unrelated errors.
-    raw = """
-    [harbor]
-    version = "0.21.0"
-    source_commit = ""
-    [provenance]
-    upstream = "urn:ge:test:ticket116:credentials"
-    license_expression = "UNKNOWN"
-    license_source = ""
-    source_digest = ""
-    notices = []
-    [apps.fmp_server]
-    identity = "fixture-fmp-server"
-    slug = "fixture-fmp-server"
-    version = "1.0.0"
-    origin = "vendored"
-    component_path = "environment/mcps/fmp"
-    is_stateful = false
-    [[apps.fmp_server.credentials]]
-    env_var = "FMP_API_KEY"
-    description = "Financial Modeling Prep key"
-    required = false
-    third_party_api = true
-    value = "sk-live-do-not-store-this"
-    """
-    path = tmp_path / "bad.curation.toml"
-    path.write_text(raw)
-
-    with pytest.raises(CurationRefused) as caught:
-        read_curation_file(path)
-
-    message = str(caught.value)
-    assert "apps.fmp_server.credentials.0.value" in message
-    assert "sk-live-do-not-store-this" not in message
-
-
-def test_a_component_path_without_a_matching_server_directory_is_refused(
-    tmp_path: Path,
-) -> None:
-    """The one mapping the corpus can check, it checks.
-
-    Every mcps/<tree> holds exactly one mcp_servers/<server_name> directory
-    matching a declared name -- except fmp, which also holds an undeclared
-    auth_server. So a human states the mapping and the machine verifies it,
-    which is what makes the ambiguous case safe.
-    """
-    source = tmp_path / "source"
-    write_strict_harbor_tree(
-        source, tasks=("alpha",), shared_payload=b"w\n", servers=("calendar_server",)
-    )
-    curation = curation_file_for(
-        ("calendar_server",), component_path="environment/mcps/nowhere"
-    )
-
-    with pytest.raises(CurationRefused) as caught:
-        curate_dataset(source, curation, tmp_path / "envelope")
-
-    assert "environment/mcps/nowhere" in str(caught.value)
-
-
-def test_a_tree_holding_a_second_undeclared_server_is_accepted_as_stated(
-    tmp_path: Path,
-) -> None:
-    """The `fmp` shape, which is the reason the mapping is stated at all.
-
-    `environment/mcps/fmp` holds `mcp_servers/fmp_server` and an undeclared
-    `mcp_servers/auth_server`, and the tree is named for neither. A curator
-    deriving the mapping would have to pick one of the two for the app that
-    carries the API key; one that verifies a stated mapping does not have to
-    pick anything.
-    """
-    source = tmp_path / "source"
-    write_strict_harbor_tree(
-        source,
-        tasks=("alpha",),
-        shared_payload=b"w\n",
-        servers=("fmp_server",),
-        server_trees={"fmp_server": "fmp"},
-    )
-    (source / "environment/mcps/fmp/mcp_servers/auth_server").mkdir()
-    curation = curation_file_for(("fmp_server",), component_path="environment/mcps/fmp")
-
-    envelope = curate_dataset(source, curation, tmp_path / "envelope")
-
-    assert [task.source_task_id for task in envelope.manifest.tasks] == ["alpha"]
-
-
-def test_a_mapping_naming_the_sibling_server_s_tree_is_refused(
-    tmp_path: Path,
-) -> None:
-    """`auth_server` is a real directory; it is not this app's directory."""
-    source = tmp_path / "source"
-    write_strict_harbor_tree(
-        source,
-        tasks=("alpha",),
-        shared_payload=b"w\n",
-        servers=("fmp_server",),
-        server_trees={"fmp_server": "fmp"},
-    )
-    (source / "environment/mcps/fmp/mcp_servers/auth_server").mkdir()
-    curation = curation_file_for(
-        ("fmp_server",), component_path="environment/mcps/fmp/mcp_servers/auth_server"
-    )
-
-    with pytest.raises(CurationRefused) as caught:
-        curate_dataset(source, curation, tmp_path / "envelope")
-
-    assert caught.value.code == "app_component_missing"
-
-
-def test_a_stateful_declaration_contradicting_the_runtime_shim_is_refused(
-    tmp_path: Path,
-) -> None:
-    """`environment/runtime/apex-mcp` exports HAS_STATE/STATE_LOCATION.
-
-    is_stateful is not declared in task.toml, but it is not free-form either.
-    Where the corpus says something, a curation file that says the opposite
-    is a mistake worth catching at curation time.
-    """
-    source = tmp_path / "source"
-    write_strict_harbor_tree(
-        source,
-        tasks=("alpha",),
-        shared_payload=b"w\n",
-        servers=("chat_server",),
-        runtime_state_locations={"chat_server": "/.apps_data/chat"},
-    )
-    curation = curation_file_for(("chat_server",), is_stateful=False)
-
-    with pytest.raises(CurationRefused) as caught:
-        curate_dataset(source, curation, tmp_path / "envelope")
-
-    assert "chat_server" in str(caught.value)
-    assert "is_stateful" in str(caught.value)
-
-
-#: `curation/apex-agents.curation.toml` as the mount records it, restated here
-#: so a test can check the file without reading 169.50 GB of SMB export. Every
-#: row is an observed fact: the tree is the one directory under
-#: `environment/mcps/` holding `mcp_servers/<server>`, the tool count is the
-#: default meta-tool registration `environment/runtime/apex-mcp` produces by
-#: setting neither USE_INDIVIDUAL_TOOLS nor GUI_ENABLED, and the state location
-#: is the `STATE_LOCATION` that shim exports.
-APEX_SERVERS = {
-    "calendar_server": ("environment/mcps/calendar", 2, 0, "/.apps_data/calendar"),
-    "chat_server": ("environment/mcps/chat", 2, 0, "/.apps_data/chat"),
-    "code_execution_server": ("environment/mcps/code", 1, 0, None),
-    "docs_server": ("environment/mcps/documents", 2, 0, None),
-    "edgar_sec": ("environment/mcps/edgar_sec", 5, 1, "/.apps_data/edgar_sec"),
-    "filesystem_server": ("environment/mcps/filesystem", 6, 0, None),
-    "fmp_server": ("environment/mcps/fmp", 10, 4, "/.apps_data/fmp"),
-    "mail_server": ("environment/mcps/mail", 2, 0, "/.apps_data/mail"),
-    "pdf_server": ("environment/mcps/pdfs", 2, 0, None),
-    "sheets_server": ("environment/mcps/spreadsheets", 2, 0, None),
-    "slides_server": ("environment/mcps/presentations", 2, 0, None),
-}
-
-APEX_CURATION = (
-    Path(__file__).resolve().parents[3] / "curation/apex-agents.curation.toml"
-)
-
-
-def test_the_apex_curation_file_states_every_declared_server() -> None:
-    """The shipped file is data, and data with no test is data that rots.
-
-    Eleven servers, the tree each one maps to, its default tool surface, its
-    credential names, and its state location -- all measured off the mount on
-    2026-08-25. A file that drifts from the corpus fails here rather than
-    during a 169.50 GB curation run.
-
-    Five state locations, not three: `apex-mcp` gives `chat`, `edgar_sec` and
-    `fmp` a `STATE_LOCATION` and gives `mail` and `calendar` an
-    `APP_*_DATA_ROOT` under the same `/.apps_data`. All five keep state across
-    a trial and all five owe a dump contract.
-    """
-    curation = read_curation_file(APEX_CURATION)
-
-    observed = {
-        name: (
-            app.component_path,
-            len(app.tools or ()),
-            len(app.credentials or ()),
-            app.state_dump_path or None,
-        )
-        for name, app in curation.apps.items()
-    }
-
-    assert observed == APEX_SERVERS
-
-
-def test_every_apex_app_is_complete_from_recorded_facts() -> None:
-    """Eleven vendored apps, and not one invented value.
-
-    `environment/agent/Dockerfile` states in one comment that the trees under
-    `mcps/` are vendored from archipelago under Apache-2.0, and its `RUN`
-    steps are the install lines. An earlier pass over this corpus read the
-    READMEs, the pyprojects, `portfolio.toml` and `task-index.json`, missed
-    that file, and concluded all eleven had to be refused -- which is why this
-    test names the source of each value rather than only its shape.
-
-    `source_commit` stays empty on purpose. Nothing records which archipelago
-    revision was vendored, so the curator publishes git's null object id
-    rather than borrowing a release revision that would resolve to a real and
-    wrong tree.
-    """
-    curation = read_curation_file(APEX_CURATION)
-
-    assert {name: curation_gap(app) for name, app in curation.apps.items()} == {
-        name: None for name in APEX_SERVERS
-    }
-    assert {app.origin for app in curation.apps.values()} == {"vendored"}
-    assert {app.source_repo_url for app in curation.apps.values()} == {
-        "https://github.com/Mercor-Intelligence/archipelago"
-    }
-    assert {app.license_expression for app in curation.apps.values()} == {"Apache-2.0"}
-    assert not any(app.source_commit for app in curation.apps.values())
-    assert {
-        app.state_dump_command for app in curation.apps.values() if app.is_stateful
-    } == {"/usr/local/bin/apex-collect"}
-    assert all(app.install_lines for app in curation.apps.values())
-
-
-def test_no_apex_credential_entry_carries_anything_but_a_name() -> None:
-    """A curation file lives in git; the schema is what keeps secrets out."""
-    curation = read_curation_file(APEX_CURATION)
-
-    credentials = [
-        credential
-        for app in curation.apps.values()
-        for credential in app.credentials or ()
-    ]
-
-    assert {credential.env_var for credential in credentials} == {
-        "EDGAR_USER_AGENT",
-        "FMP_API_KEY",
-        "FMP_DATABASE_URL",
-        "FMP_OFFLINE_MODE",
-        "FMP_LOG_LEVEL",
-    }
-    assert {
-        credential.env_var for credential in credentials if credential.third_party_api
-    } == {"EDGAR_USER_AGENT", "FMP_API_KEY"}
-    assert not any(credential.required for credential in credentials)
 
 
 def test_two_runs_over_the_same_tree_emit_byte_identical_manifests(
@@ -1149,8 +823,8 @@ def test_two_runs_over_the_same_tree_emit_byte_identical_manifests(
         source, tasks=("zulu", "alpha", "mike"), shared_payload=b"w\n"
     )
 
-    first = curate_dataset(source, curation_file_for(()), tmp_path / "first")
-    second = curate_dataset(source, curation_file_for(()), tmp_path / "second")
+    first = curate_dataset(source, tmp_path / "first")
+    second = curate_dataset(source, tmp_path / "second")
 
     first_raw = (tmp_path / "first/harbor-dataset-manifest.v1.json").read_bytes()
     second_raw = (tmp_path / "second/harbor-dataset-manifest.v1.json").read_bytes()
@@ -1163,8 +837,8 @@ def test_two_runs_emit_the_same_object_inventory(tmp_path: Path) -> None:
     source = tmp_path / "source"
     write_strict_harbor_tree(source, tasks=("a", "b"), shared_payload=b"w\n")
 
-    curate_dataset(source, curation_file_for(()), tmp_path / "first")
-    curate_dataset(source, curation_file_for(()), tmp_path / "second")
+    curate_dataset(source, tmp_path / "first")
+    curate_dataset(source, tmp_path / "second")
 
     def inventory(root: Path) -> set[str]:
         objects = root / "objects"
@@ -1191,7 +865,7 @@ def test_an_unconvertible_member_becomes_a_conversion_failure_not_a_member(
     write_strict_harbor_tree(source, tasks=("good", "broken"), shared_payload=b"w\n")
     (source / "tasks/broken/instruction.md").unlink()
 
-    envelope = curate_dataset(source, curation_file_for(()), tmp_path / "envelope")
+    envelope = curate_dataset(source, tmp_path / "envelope")
 
     names = [task.harbor_name.rsplit("/", 1)[-1] for task in envelope.manifest.tasks]
     failures = {
@@ -1209,7 +883,7 @@ def test_conversion_failures_are_sorted_by_source_task_id(tmp_path: Path) -> Non
     for name in ("zed", "abe", "mid"):
         (source / f"tasks/{name}/instruction.md").unlink()
 
-    envelope = curate_dataset(source, curation_file_for(()), tmp_path / "envelope")
+    envelope = curate_dataset(source, tmp_path / "envelope")
     ids = [failure.source_task_id for failure in envelope.manifest.conversion_failures]
 
     assert ids == sorted(ids)
@@ -1235,7 +909,7 @@ def test_declared_dataset_toml_digest_mismatch_is_a_conversion_failure(
     toml = source / "tasks/dataset.toml"
     toml.write_text(toml.read_text().replace("sha256:", "sha256:00", 1))
 
-    envelope = curate_dataset(source, curation_file_for(()), tmp_path / "envelope")
+    envelope = curate_dataset(source, tmp_path / "envelope")
 
     assert envelope.manifest.tasks == []
     assert [f.category for f in envelope.manifest.conversion_failures] == [
@@ -1258,7 +932,7 @@ async def test_an_envelope_carrying_a_conversion_failure_still_passes_preflight(
     write_strict_harbor_tree(source, tasks=("good", "broken"), shared_payload=b"w\n")
     (source / "tasks/broken/instruction.md").unlink()
 
-    envelope = curate_dataset(source, curation_file_for(()), out)
+    envelope = curate_dataset(source, out)
 
     importer = HarborDatasetImporter(
         principal=Principal(
@@ -1300,7 +974,7 @@ def test_a_failed_member_leaves_no_object_behind_it(tmp_path: Path) -> None:
     (source / "tasks/broken/environment/world.bin").write_bytes(b"only broken has me\n")
     (source / "tasks/broken/instruction.md").unlink()
 
-    envelope = curate_dataset(source, curation_file_for(()), out)
+    envelope = curate_dataset(source, out)
 
     on_disk = {item.name for item in (out / "objects").rglob("*") if item.is_file()}
     declared = {
@@ -1330,7 +1004,7 @@ def test_a_failed_member_does_not_break_the_next_member_s_hardlinks(
     write_strict_harbor_tree(source, tasks=("abroken", "bgood"), shared_payload=b"w\n")
     (source / "tasks/abroken/instruction.md").unlink()
 
-    envelope = curate_dataset(source, curation_file_for(()), tmp_path / "envelope")
+    envelope = curate_dataset(source, tmp_path / "envelope")
 
     script = tmp_path / "envelope/tasks/bgood/tests/test.sh"
     assert [task.source_task_id for task in envelope.manifest.tasks] == ["bgood"]
@@ -1361,7 +1035,7 @@ def test_a_member_with_no_image_and_nothing_to_run_is_its_own_category(
     )
     shutil.rmtree(source / "tasks/bare/tests")
 
-    envelope = curate_dataset(source, curation_file_for(()), tmp_path / "envelope")
+    envelope = curate_dataset(source, tmp_path / "envelope")
 
     assert envelope.manifest.tasks == []
     assert [f.category for f in envelope.manifest.conversion_failures] == [
@@ -1377,7 +1051,7 @@ def test_a_docker_member_with_no_tests_directory_is_still_a_member(
     write_strict_harbor_tree(source, tasks=("imaged",), shared_payload=b"w\n")
     shutil.rmtree(source / "tasks/imaged/tests")
 
-    envelope = curate_dataset(source, curation_file_for(()), tmp_path / "envelope")
+    envelope = curate_dataset(source, tmp_path / "envelope")
 
     assert [task.source_task_id for task in envelope.manifest.tasks] == ["imaged"]
     assert envelope.manifest.conversion_failures == []
@@ -1389,9 +1063,7 @@ def test_limit_takes_the_first_n_members_in_descriptor_order(tmp_path: Path) -> 
         source, tasks=("zulu", "alpha", "mike"), shared_payload=b"w\n"
     )
 
-    envelope = curate_dataset(
-        source, curation_file_for(()), tmp_path / "envelope", limit=2
-    )
+    envelope = curate_dataset(source, tmp_path / "envelope", limit=2)
 
     assert [task.source_task_id for task in envelope.manifest.tasks] == [
         "zulu",
@@ -1403,364 +1075,10 @@ def test_limit_takes_the_first_n_members_in_descriptor_order(tmp_path: Path) -> 
 # --- Round 2: origin, the gates' end-to-end tests, and app records -----------
 
 
-def test_an_incomplete_entry_refuses_the_dataset_and_names_the_field(
-    tmp_path: Path,
-) -> None:
-    """The gate the milestone depends on, exercised through the curator.
-
-    `curation_gap` had unit coverage and the two lines wiring it into
-    `curate_dataset` had none, so deleting them left the suite green. The
-    detail is asserted, not just the code: an operator fixing eleven apps one
-    field at a time is reading exactly that string.
-    """
-    source = tmp_path / "source"
-    write_strict_harbor_tree(
-        source, tasks=("alpha",), shared_payload=b"w\n", servers=("calendar_server",)
-    )
-    curation = curation_file_for(("calendar_server",), omit="source_repo_url")
-
-    with pytest.raises(CurationRefused) as caught:
-        curate_dataset(source, curation, tmp_path / "envelope")
-
-    assert caught.value.code == "app_incomplete"
-    assert "calendar_server.source_repo_url" in caught.value.detail
-
-
-@pytest.mark.parametrize("missing_field", ["state_dump_command", "state_dump_path"])
-def test_a_stateful_app_owes_a_dump_contract(missing_field: str) -> None:
-    """V1 refuses `is_stateful` without a dump contract; so does the curator.
-
-    Reaching M1 with the gap is the same refusal a milestone later, and the
-    corpus is where the answer is: `apex-collect` archives `/.apps_data`, and
-    the shim names each server's directory under it.
-    """
-    curation = curation_file_for(("chat_server",), is_stateful=True, omit=missing_field)
-
-    gap = curation_gap(curation.apps["chat_server"])
-
-    assert gap is not None
-    assert gap.field == missing_field
-
-
-def test_a_stateful_declaration_agreeing_with_the_shim_is_accepted(
-    tmp_path: Path,
-) -> None:
-    """The positive half of the cross-check, which had no test."""
-    source = tmp_path / "source"
-    write_strict_harbor_tree(
-        source,
-        tasks=("alpha",),
-        shared_payload=b"w\n",
-        servers=("chat_server",),
-        runtime_state_locations={"chat_server": "/.apps_data/chat"},
-    )
-    curation = curation_file_for(("chat_server",), is_stateful=True)
-
-    envelope = curate_dataset(source, curation, tmp_path / "envelope")
-
-    assert [app.definition.is_stateful for app in envelope.manifest.apps] == [True]
-
-
-def test_a_server_the_shim_says_nothing_about_may_be_declared_stateful(
-    tmp_path: Path,
-) -> None:
-    """Silence is not a claim, and the check runs one way only.
-
-    The shim gives `mail_server` `APP_MAIL_DATA_ROOT=/.apps_data/mail` and no
-    `STATE_LOCATION`. Reading that absence as "not stateful" let the corpus
-    override a human toward the laxer value -- and toward exemption from the
-    dump contract, which is the requirement statefulness exists to trigger.
-    """
-    source = tmp_path / "source"
-    write_strict_harbor_tree(
-        source,
-        tasks=("alpha",),
-        shared_payload=b"w\n",
-        servers=("mail_server",),
-        runtime_state_locations={},
-    )
-    curation = curation_file_for(("mail_server",), is_stateful=True)
-
-    envelope = curate_dataset(source, curation, tmp_path / "envelope")
-
-    assert [app.definition.state_dump_path for app in envelope.manifest.apps] == [
-        "/state"
-    ]
-
-
-@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a 0000 file anyway")
-def test_an_unreadable_runtime_shim_refuses_instead_of_skipping_the_check(
-    tmp_path: Path,
-) -> None:
-    """A check that can no-op without complaining stops running (rule 6).
-
-    `_Refusal` was caught wholesale, so a shim that was too big, unreadable,
-    or replaced mid-read disabled the statefulness cross-check with no
-    diagnostic anywhere. Absent is the only silence that is allowed.
-    """
-    source = tmp_path / "source"
-    write_strict_harbor_tree(
-        source,
-        tasks=("alpha",),
-        shared_payload=b"w\n",
-        servers=("chat_server",),
-        runtime_state_locations={"chat_server": "/.apps_data/chat"},
-    )
-    (source / "environment/runtime/apex-mcp").chmod(0o000)
-
-    with pytest.raises(CurationRefused) as caught:
-        curate_dataset(
-            source, curation_file_for(("chat_server",)), tmp_path / "envelope"
-        )
-
-    assert caught.value.code == "app_state_unreadable"
-
-
-@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a 0000 directory anyway")
-def test_an_unreadable_component_directory_is_not_reported_as_missing(
-    tmp_path: Path,
-) -> None:
-    """A permission refusal diagnosed as "the directory is not there" sends an
-    operator to fix a mapping that was right all along."""
-    source = tmp_path / "source"
-    write_strict_harbor_tree(
-        source, tasks=("alpha",), shared_payload=b"w\n", servers=("calendar_server",)
-    )
-    (source / "environment/mcps/calendar_server").chmod(0o000)
-    try:
-        with pytest.raises(CurationRefused) as caught:
-            curate_dataset(
-                source,
-                curation_file_for(("calendar_server",)),
-                tmp_path / "envelope",
-            )
-    finally:
-        (source / "environment/mcps/calendar_server").chmod(0o755)
-
-    assert caught.value.code == "app_component_unreadable"
-
-
-def test_a_non_https_source_repo_url_says_so_rather_than_nothing_stated() -> None:
-    curation = curation_file_for(("calendar_server",))
-    stated = curation.apps["calendar_server"].model_copy(
-        update={"source_repo_url": "git@github.com:example/app.git"}
-    )
-
-    gap = curation_gap(stated)
-
-    assert gap is not None
-    assert gap.field == "source_repo_url"
-    assert "https" in gap.reason
-    assert "git@github.com:example/app.git" not in gap.reason
-
-
 # --- origin: vendored apps carry the dataset's provenance -------------------
 
 
-def test_a_vendored_app_needs_no_upstream_commit(tmp_path: Path) -> None:
-    """Principal ruling, 2026-08-25.
-
-    The four source fields exist for MCPs a user publishes from a git repo.
-    APEX's eleven ship inside the dataset at `environment/mcps/`, so their
-    provenance is the release that vendored them and their identity is the
-    component tree digest the curator computes. Requiring a commit nobody
-    recorded would refuse eleven apps to protect a field that does not apply.
-    """
-    curation = curation_file_for(
-        ("calendar_server",), origin="vendored", omit="source_commit"
-    )
-
-    assert curation_gap(curation.apps["calendar_server"]) is None
-
-
-def test_a_user_published_app_still_needs_its_commit() -> None:
-    """The other half of the ruling: the gate is unchanged where it applies."""
-    curation = curation_file_for(("calendar_server",), omit="source_commit")
-
-    gap = curation_gap(curation.apps["calendar_server"])
-
-    assert gap is not None
-    assert gap.field == "source_commit"
-
-
-def test_a_vendored_stateful_app_still_owes_a_dump_command() -> None:
-    curation = curation_file_for(
-        ("chat_server",), origin="vendored", is_stateful=True, omit="state_dump_command"
-    )
-
-    gap = curation_gap(curation.apps["chat_server"])
-
-    assert gap is not None
-    assert gap.field == "state_dump_command"
-
-
-def test_a_vendored_app_publishes_the_null_commit_rather_than_a_guess(
-    tmp_path: Path,
-) -> None:
-    """V1 requires a 40-character commit and the corpus records none.
-
-    Git's own null object id is the one 40-character value that cannot be
-    mistaken for a revision: `git checkout 000...0` fails loudly instead of
-    landing on the wrong tree. The byte-exact identity is `component.digest`,
-    which the curator computes from the tree it actually shipped.
-    """
-    source = tmp_path / "source"
-    write_strict_harbor_tree(
-        source, tasks=("alpha",), shared_payload=b"w\n", servers=("calendar_server",)
-    )
-    curation = curation_file_for(
-        ("calendar_server",), origin="vendored", omit="source_commit"
-    )
-
-    envelope = curate_dataset(source, curation, tmp_path / "envelope")
-
-    assert [app.definition.source_commit for app in envelope.manifest.apps] == [
-        "0" * 40
-    ]
-
-
 # --- app records ------------------------------------------------------------
-
-
-def test_a_declared_server_becomes_an_app_record_over_its_component_tree(
-    tmp_path: Path,
-) -> None:
-    """The component tree travels with the envelope, hashed the way M1 hashes
-    it -- `directory_digest`, not `harbor_content_digest`: a component tree is
-    not a Harbor bundle and the importer re-derives the former."""
-    source = tmp_path / "source"
-    write_strict_harbor_tree(
-        source, tasks=("alpha",), shared_payload=b"w\n", servers=("calendar_server",)
-    )
-
-    envelope = curate_dataset(
-        source, curation_file_for(("calendar_server",)), tmp_path / "envelope"
-    )
-
-    assert len(envelope.manifest.apps) == 1
-    app = envelope.manifest.apps[0]
-    assert app.identity == "fixture-calendar-server"
-    assert app.component.path == "components/fixture-calendar-server"
-    assert app.component.kind == "catalog_app"
-    assert app.component.digest == directory_digest(
-        tmp_path / "envelope/components/fixture-calendar-server"
-    )
-    assert app.definition.transport == "stdio"
-    assert app.definition.command == "/usr/local/bin/apex-mcp"
-    assert app.definition.args == ["calendar_server"]
-    assert app.definition.image_ref == "fixture-env:1.0.0"
-
-
-def test_every_task_names_the_apps_it_declares(tmp_path: Path) -> None:
-    source = tmp_path / "source"
-    write_strict_harbor_tree(
-        source,
-        tasks=("alpha", "beta"),
-        shared_payload=b"w\n",
-        servers=("chat_server", "calendar_server"),
-    )
-
-    envelope = curate_dataset(
-        source,
-        curation_file_for(("chat_server", "calendar_server")),
-        tmp_path / "envelope",
-    )
-
-    identities = [app.identity for app in envelope.manifest.apps]
-    assert identities == sorted(identities)
-    for task in envelope.manifest.tasks:
-        assert task.app_identities == sorted(identities)
-
-
-def test_two_runs_with_apps_emit_byte_identical_manifests(tmp_path: Path) -> None:
-    source = tmp_path / "source"
-    write_strict_harbor_tree(
-        source,
-        tasks=("zulu", "alpha"),
-        shared_payload=b"w\n",
-        servers=("chat_server", "calendar_server"),
-    )
-    curation = curation_file_for(("chat_server", "calendar_server"))
-
-    first = curate_dataset(source, curation, tmp_path / "first")
-    second = curate_dataset(source, curation, tmp_path / "second")
-
-    assert (tmp_path / "first/harbor-dataset-manifest.v1.json").read_bytes() == (
-        tmp_path / "second/harbor-dataset-manifest.v1.json"
-    ).read_bytes()
-    assert first.manifest_digest == second.manifest_digest
-
-
-def test_a_server_declared_twice_with_different_arguments_is_refused(
-    tmp_path: Path,
-) -> None:
-    """One app, one definition. Two tasks disagreeing about how to start the
-    same server is a corpus fact the curator cannot average."""
-    source = tmp_path / "source"
-    write_strict_harbor_tree(
-        source, tasks=("alpha", "beta"), shared_payload=b"w\n", servers=("chat_server",)
-    )
-    toml = source / "tasks/beta/task.toml"
-    toml.write_text(toml.read_text().replace('args = ["chat_server"]', 'args = ["-x"]'))
-
-    with pytest.raises(CurationRefused) as caught:
-        curate_dataset(
-            source, curation_file_for(("chat_server",)), tmp_path / "envelope"
-        )
-
-    assert caught.value.code == "app_declaration_conflict"
-
-
-def test_a_declared_tree_digest_that_disagrees_with_the_tree_is_refused(
-    tmp_path: Path,
-) -> None:
-    """A pinned digest is a receipt; a receipt that does not match is the
-    whole reason to write one down."""
-    source = tmp_path / "source"
-    write_strict_harbor_tree(
-        source, tasks=("alpha",), shared_payload=b"w\n", servers=("calendar_server",)
-    )
-    curation = curation_file_for(("calendar_server",), origin="vendored")
-    pinned = curation.model_copy(
-        update={
-            "apps": {
-                "calendar_server": curation.apps["calendar_server"].model_copy(
-                    update={"source_tree_digest": f"sha256:{'0' * 64}"}
-                )
-            }
-        }
-    )
-
-    with pytest.raises(CurationRefused) as caught:
-        curate_dataset(source, pinned, tmp_path / "envelope")
-
-    assert caught.value.code == "app_tree_digest_mismatch"
-
-
-def test_two_declared_apps_sharing_a_slug_are_refused(tmp_path: Path) -> None:
-    """Two components at one envelope path, and `_validate_manifest` refuses
-    duplicate identities. Catching it here names the two servers."""
-    source = tmp_path / "source"
-    write_strict_harbor_tree(
-        source,
-        tasks=("alpha",),
-        shared_payload=b"w\n",
-        servers=("chat_server", "calendar_server"),
-    )
-    curation = curation_file_for(("chat_server", "calendar_server"))
-    collided = curation.model_copy(
-        update={
-            "apps": {
-                name: app.model_copy(update={"slug": "same", "identity": "same"})
-                for name, app in curation.apps.items()
-            }
-        }
-    )
-
-    with pytest.raises(CurationRefused) as caught:
-        curate_dataset(source, collided, tmp_path / "envelope")
-
-    assert caught.value.code == "app_identity_collision"
 
 
 def test_the_object_inventory_is_ordered_by_digest(tmp_path: Path) -> None:
@@ -1772,19 +1090,16 @@ def test_the_object_inventory_is_ordered_by_digest(tmp_path: Path) -> None:
         source,
         tasks=("zulu", "alpha", "mike"),
         shared_payload=b"w\n",
-        servers=("chat_server", "calendar_server"),
         extra_files={
             "environment/one.bin": (b"one\n", 0o644),
             "environment/two.bin": (b"two\n", 0o644),
             "environment/three.sh": (b"#!/bin/sh\nexit 1\n", 0o755),
+            "environment/four.bin": (b"four\n", 0o644),
+            "environment/five.bin": (b"five\n", 0o644),
         },
     )
 
-    envelope = curate_dataset(
-        source,
-        curation_file_for(("chat_server", "calendar_server")),
-        tmp_path / "envelope",
-    )
+    envelope = curate_dataset(source, tmp_path / "envelope")
 
     digests = [item.digest for item in envelope.manifest.objects]
     assert len(digests) > 5
@@ -1805,17 +1120,16 @@ def test_reversing_every_directory_listing_changes_no_manifest_byte(
         source,
         tasks=("zulu", "alpha"),
         shared_payload=b"w\n",
-        servers=("chat_server", "calendar_server"),
         extra_files={
             "environment/one.bin": (b"one\n", 0o644),
             "environment/nested/two.bin": (b"two\n", 0o644),
+            "environment/nested/three.bin": (b"three\n", 0o644),
         },
     )
-    curation = curation_file_for(("chat_server", "calendar_server"))
-    forward = curate_dataset(source, curation, tmp_path / "forward")
+    forward = curate_dataset(source, tmp_path / "forward")
 
     reverse_scandir(monkeypatch)
-    reversed_run = curate_dataset(source, curation, tmp_path / "reversed")
+    reversed_run = curate_dataset(source, tmp_path / "reversed")
 
     assert (tmp_path / "forward/harbor-dataset-manifest.v1.json").read_bytes() == (
         tmp_path / "reversed/harbor-dataset-manifest.v1.json"
@@ -1846,33 +1160,10 @@ def test_a_resource_limit_names_the_same_file_in_any_directory_order(
     limits = ImportLimits(max_files_per_task=2)
 
     with pytest.raises(CurationRefused) as forward:
-        curate_dataset(
-            source, curation_file_for(()), tmp_path / "forward", limits=limits
-        )
+        curate_dataset(source, tmp_path / "forward", limits=limits)
     reverse_scandir(monkeypatch)
     with pytest.raises(CurationRefused) as backward:
-        curate_dataset(
-            source, curation_file_for(()), tmp_path / "reversed", limits=limits
-        )
+        curate_dataset(source, tmp_path / "reversed", limits=limits)
 
     assert forward.value.code == backward.value.code == "resource_limit"
     assert forward.value.detail == backward.value.detail
-
-
-def test_curation_carries_no_judgement_about_a_tool() -> None:
-    """Principal ruling, 2026-08-25.
-
-    The platform does not label, gate, or alter how a task's tools work. A
-    curated tool is a name and a description; the flag, the per-tool review
-    state, the rationale that argued for it, and the app-level signature that
-    existed only to sign it off are gone. This is the test that notices if one
-    of them comes back.
-    """
-    assert set(CuratedTool.model_fields) == {"name", "description"}
-    assert not {"reviewed_by", "reviewed_at"} & set(CuratedApp.model_fields)
-
-    curation = read_curation_file(APEX_CURATION)
-    tools = [tool for app in curation.apps.values() for tool in app.tools or ()]
-
-    assert len(tools) == 36
-    assert all(tool.name and tool.description for tool in tools)
