@@ -109,6 +109,19 @@ _MAX_RESERVED_FIELD_DEPTH = 128
 #: Runner-owned state files whose privacy the classifier revalidates. Both are
 #: written 0600, single-link and owner-only at launch; either losing that after
 #: Harbor exits means the evidence they authenticate cannot be believed.
+#:
+#: A file qualifies on one of two grounds: it carries a secret, or it is the
+#: anchor another document's identity is checked against. ``hmac.key`` is the
+#: first -- reading it forges an END observation, writing it retro-signs one.
+#: ``run-binding.json`` is the second -- it pins the launch nonce the rest of
+#: the state is bound to.
+#:
+#: ``end-observation.json``, ``child-exit.json`` and ``reference-envelope.json``
+#: are deliberately outside the tuple. They carry no secret, and their integrity
+#: is already pinned by digest comparison in ``_receipt_payload``, so tampering
+#: with them reaches an exact reason without a mode check. A later rung adding
+#: state should ask which of the two grounds a new file meets before extending
+#: this tuple.
 _PRIVATE_STATE_FILES = ("hmac.key", "run-binding.json")
 
 

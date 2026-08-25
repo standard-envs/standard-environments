@@ -370,39 +370,58 @@ def _key_representations(key: bytes) -> tuple[bytes, ...]:
 # 2. the host-state matrix -- real filesystem state only
 # --------------------------------------------------------------------------
 
-#: variant -> (exact invalid reason, whether a receipt may be sealed).
+#: variant -> (exact invalid reason, may a receipt be sealed, did host-state
+#: discovery refuse the state directory outright).
 #:
 #: The receipt column is the load-bearing one.  Before activation every row here
 #: is ``invalid``, so authority alone cannot separate a tampered host state from
 #: the control.  Whether the platform was willing to seal a receipt over the run
 #: can, and it must never be willing to do so over state whose privacy it did
 #: not verify.
-HOST_STATE_VARIANTS: dict[str, tuple[str, bool]] = {
-    "untampered_control": (PLACEHOLDER, True),
+#:
+#: The discovery column names *where* each row was refused, which is what makes
+#: a row discriminate its own mutation rather than merely landing on a shared
+#: disposition.  ``True`` means ``_discover_local_state`` returned no state
+#: directory at all, so nothing downstream ever ran.  ``False`` means discovery
+#: accepted the state and a later contract refused it -- and for the three
+#: deleted/emptied rows that distinction is the whole point, because it is what
+#: separates "the privacy helper fired" from "the helper's deliberate
+#: absent-file skip was taken and the run still failed closed".
+HOST_STATE_VARIANTS: dict[str, tuple[str, bool, bool]] = {
+    "untampered_control": (PLACEHOLDER, True, False),
     # -- the handoff itself
-    "handoff_mode_widened": (PLACEHOLDER, False),
-    "handoff_extra_hardlink": (PLACEHOLDER, False),
-    "handoff_same_inode_rewrite": (PLACEHOLDER, False),
+    "handoff_mode_widened": (PLACEHOLDER, False, True),
+    "handoff_extra_hardlink": (PLACEHOLDER, False, True),
+    # The handoff keeps its inode and its privacy, so discovery still resolves
+    # a directory -- just the attacker's one, which carries no envelope.
+    "handoff_same_inode_rewrite": (PLACEHOLDER, False, False),
     # -- the directories the handoff resolves through
-    "evidence_dir_mode_widened": (PLACEHOLDER, False),
-    "evidence_dir_symlink_swap": (PLACEHOLDER, False),
-    "state_dir_mode_widened": (PLACEHOLDER, False),
-    "state_dir_symlink_swap": (PLACEHOLDER, False),
-    "state_dir_replaced_same_device": (PLACEHOLDER, False),
-    "state_dir_replaced_cross_device": (PLACEHOLDER, False),
-    "state_dir_owner_mismatch": (PLACEHOLDER, False),
+    "evidence_dir_mode_widened": (PLACEHOLDER, False, True),
+    "evidence_dir_symlink_swap": (PLACEHOLDER, False, True),
+    "state_dir_mode_widened": (PLACEHOLDER, False, True),
+    "state_dir_symlink_swap": (PLACEHOLDER, False, True),
+    "state_dir_replaced_same_device": (PLACEHOLDER, False, True),
+    "state_dir_replaced_cross_device": (PLACEHOLDER, False, True),
+    "state_dir_owner_mismatch": (PLACEHOLDER, False, True),
     # -- the private files inside the state directory
-    "hmac_key_mode_widened": (PLACEHOLDER, False),
-    "hmac_key_extra_hardlink": (PLACEHOLDER, False),
-    "hmac_key_symlink_swap": (PLACEHOLDER, False),
-    "hmac_key_same_inode_rewrite": ("child_exit_unproven", False),
-    "run_binding_mode_widened": (PLACEHOLDER, False),
-    "end_observation_removed": ("observation_failed", False),
+    "hmac_key_mode_widened": (PLACEHOLDER, False, True),
+    "hmac_key_extra_hardlink": (PLACEHOLDER, False, True),
+    "hmac_key_symlink_swap": (PLACEHOLDER, False, True),
+    "hmac_key_truncated_empty": (PLACEHOLDER, False, True),
+    # Content, not privacy: the key stays a private single-link 0600 file, so
+    # the helper passes it and the envelope digest is what refuses.
+    "hmac_key_same_inode_rewrite": ("child_exit_unproven", False, False),
+    "run_binding_mode_widened": (PLACEHOLDER, False, True),
+    # The two deletions take the helper's absent-file skip. They must still
+    # fail closed downstream, and they do so for two different reasons.
+    "hmac_key_deleted": ("child_exit_unproven", False, False),
+    "run_binding_deleted": (PLACEHOLDER, False, False),
+    "end_observation_removed": ("observation_failed", False, False),
     # -- the END-observed artifacts themselves
-    "artifact_same_inode_rewrite": ("artifact_hmac_mismatch", True),
-    "artifact_replaced_new_inode": ("artifact_identity_mismatch", True),
-    "artifact_extra_hardlink": ("artifact_identity_mismatch", True),
-    "artifact_symlink_swap": ("artifact_identity_mismatch", True),
+    "artifact_same_inode_rewrite": ("artifact_hmac_mismatch", True, False),
+    "artifact_replaced_new_inode": ("artifact_identity_mismatch", True, False),
+    "artifact_extra_hardlink": ("artifact_identity_mismatch", True, False),
+    "artifact_symlink_swap": ("artifact_identity_mismatch", True, False),
 }
 
 
@@ -541,6 +560,29 @@ def _apply_host_state_variant(
             stream.truncate()
         assert host.hmac_key.lstat().st_ino == before
         return
+    if variant == "hmac_key_truncated_empty":
+        # Emptying the key is a privacy failure, not a content one: a zero-byte
+        # key is a key anyone can replace with their own.
+        with host.hmac_key.open("r+b") as stream:
+            stream.truncate(0)
+        assert host.hmac_key.lstat().st_size == 0
+        return
+    if variant == "hmac_key_deleted":
+        host.hmac_key.unlink()
+        assert not host.hmac_key.exists() and not host.hmac_key.is_symlink()
+        # The run binding is untouched, so the helper cannot be what refuses.
+        binding_metadata = (host.state / "run-binding.json").lstat()
+        assert stat.S_IMODE(binding_metadata.st_mode) == 0o600
+        assert binding_metadata.st_nlink == 1
+        return
+    if variant == "run_binding_deleted":
+        (host.state / "run-binding.json").unlink()
+        assert not (host.state / "run-binding.json").exists()
+        # The key is untouched, so the helper cannot be what refuses.
+        key_metadata = host.hmac_key.lstat()
+        assert stat.S_IMODE(key_metadata.st_mode) == 0o600
+        assert key_metadata.st_nlink == 1 and key_metadata.st_size >= 32
+        return
     if variant == "run_binding_mode_widened":
         os.chmod(host.state / "run-binding.json", 0o644)
         return
@@ -582,7 +624,7 @@ async def test_r24a_tampered_host_state_has_an_exact_invalid_reason(
     session, users, tmp_path: Path, variant: str
 ) -> None:
     """Every real host-state mutation lands on its exact disposition."""
-    expected_reason, receipt_allowed = HOST_STATE_VARIANTS[variant]
+    expected_reason, receipt_allowed, discovery_refused = HOST_STATE_VARIANTS[variant]
     job, host, runner, service = await _terminal_job(session, tmp_path)
     _apply_host_state_variant(variant, host, tmp_path)
 
@@ -590,6 +632,12 @@ async def test_r24a_tampered_host_state_has_an_exact_invalid_reason(
     await session.commit()
 
     persisted = await _persisted(session, job.job_id)
+    # Where the refusal happened, read back from the same on-disk state the
+    # caller classified. This is what makes each row discriminate its own
+    # mutation instead of merely sharing a disposition with its neighbours.
+    resolved_state, is_local = harbor_evidence._discover_local_state(  # noqa: SLF001
+        host.output, job.job_id
+    )
     observed = {
         "authority": persisted["authority"],
         "criteria": persisted["criteria"],
@@ -597,6 +645,8 @@ async def test_r24a_tampered_host_state_has_an_exact_invalid_reason(
         "receipt_temp": (host.state / ".receipt.json.tmp").exists(),
         "relaunched": bool(runner.submissions),
         "host_attested": "host_attested" in persisted["serialized"],
+        "claims_runner_owned_layout": is_local,
+        "discovery_refused": resolved_state is None,
     }
     assert observed == {
         "authority": {
@@ -610,6 +660,10 @@ async def test_r24a_tampered_host_state_has_an_exact_invalid_reason(
         "receipt_temp": False,
         "relaunched": False,
         "host_attested": False,
+        # Every row is the runner-owned layout, so a refusal is always a real
+        # refusal and never a silent fall-through to the compatibility path.
+        "claims_runner_owned_layout": True,
+        "discovery_refused": discovery_refused,
     }
     assert outcome.ingested is not None
     assert outcome.ingested.n_trials == 1
@@ -812,14 +866,63 @@ async def test_r24a_launched_boundary_advertises_no_fault_selector(
 #: `_FaultOps`, an errno a fixture wants raised -- and not ordinary words that
 #: happen to contain them (`default`, `setdefault`, `_inject_channels`).
 _FAULT_PATTERN = re.compile(
-    r"(?<![a-z0-9])(?:faultops|fault|enospc|erofs|read[-_]?only|fail[-_]?point)"
-    r"(?![a-z0-9])",
+    r"(?<![a-z0-9])(?:faultops|fault|enospc|erofs|read[-_]?only|fail[-_]?point)",
     re.IGNORECASE,
 )
 
 
 def _fault_vocabulary(text: str) -> list[str]:
     return sorted({match.group(0) for match in _FAULT_PATTERN.finditer(text)})
+
+
+#: The probe list this guard is calibrated against. A selector name is a hit
+#: however it is suffixed or separated; an ordinary word that merely ends in the
+#: same letters is not. The leading lookbehind is what does the work -- `default`
+#: fails it because `f` follows `e`, while `_FaultOps` and `GE_HARBOR_FAULT_POINT`
+#: pass it because `_` is not alphanumeric. There is deliberately no trailing
+#: boundary: a name that *starts* with a selector word is a selector name, so
+#: `faults`, `faulty` and `fault2` must all be caught.
+FAULT_PATTERN_PROBES: dict[str, bool] = {
+    # must stay clean -- ordinary vocabulary the production surface really uses
+    "default": False,
+    "setdefault": False,
+    "defaults": False,
+    "/tmp/ge-default": False,
+    "some-default-path": False,
+    "config.setdefault('env', {})": False,
+    "vault": False,
+    "_inject_channels": False,
+    # must be caught -- anything that could name a fault path
+    "fault": True,
+    "faults": True,
+    "faulty": True,
+    "fault2": True,
+    "_FaultOps": True,
+    "fault_ops": True,
+    "--fault-point": True,
+    "GE_HARBOR_FAULT_POINT": True,
+    "fail_point": True,
+    "fail-points": True,
+    "ENOSPC": True,
+    "EROFS": True,
+    "read_only": True,
+    "readonly": True,
+    "read-only-root": True,
+}
+
+
+@pytest.mark.parametrize("probe", sorted(FAULT_PATTERN_PROBES))
+def test_r24a_fault_pattern_catches_selectors_without_catching_defaults(
+    probe: str,
+) -> None:
+    """Pin the guard's own calibration, so sharpening it cannot silently blunt it.
+
+    The first version of this pattern used ``\\b``, which does not fire inside
+    ``GE_HARBOR_FAULT_POINT`` because ``_`` is a word character -- a mutation
+    walked straight past the guard. This table is the regression for that class
+    of miss in both directions.
+    """
+    assert bool(_fault_vocabulary(probe)) is FAULT_PATTERN_PROBES[probe]
 
 
 #: Every production module the preactivation boundary is built from.
