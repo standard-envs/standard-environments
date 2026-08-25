@@ -7,7 +7,8 @@ and attesting such a run would certify bytes nobody hashed.  Before trust
 activation this rung pins the alternative: the run is projected as exactly
 ``legacy_unverified``, its step-namespaced criterion rows survive intact even
 though one local criterion id appears in two dimensions, and the topology never
-reaches the branch that R4b turns into ``host_attested``.
+reaches the branch R4b has since turned into ``host_attested`` -- which the
+single-step control run beside it here now reaches.
 """
 
 from __future__ import annotations
@@ -246,11 +247,11 @@ async def test_r5a_two_step_platform_run_is_durably_legacy_unverified(
 def test_r5a_two_step_topology_is_not_activation_eligible(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Only a single-scope topology may hold the pre-activation placeholder.
+    """Only a single-scope topology may become trusted.
 
-    ``invalid/verifier_isolation_unproven`` on an otherwise valid platform run
-    is the one classification R4b converts into ``host_attested``.  A two-step
-    run must never carry it, so activation cannot reach this topology.
+    The single-step control is the run R4b activated. A two-step run must never
+    reach that branch, and after activation the difference between the two is a
+    difference in authority rather than in a reason string.
     """
     monkeypatch.setattr(
         harbor_evidence._RealOps,  # noqa: SLF001 - reference-stage absence proof
@@ -274,9 +275,7 @@ def test_r5a_two_step_topology_is_not_activation_eligible(
 
     assert observed == {
         "two_step": FilesystemEvidence("legacy_unverified", None, True),
-        "single_step": FilesystemEvidence(
-            "invalid", "verifier_isolation_unproven", False
-        ),
+        "single_step": FilesystemEvidence("host_attested", None, True),
     }
 
 
@@ -466,9 +465,7 @@ def test_r5a_mixed_batch_diverts_one_trial_and_still_publishes_for_the_survivor(
         "all_multi_step_receipt_published": (lone_state / "receipt.json").is_file(),
     }
     assert observed == {
-        "single_step": FilesystemEvidence(
-            "invalid", "verifier_isolation_unproven", False
-        ),
+        "single_step": FilesystemEvidence("host_attested", None, True),
         "two_step": FilesystemEvidence("legacy_unverified", None, True),
         "mixed_receipt_published": True,
         "all_multi_step_receipt_published": False,

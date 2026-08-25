@@ -116,6 +116,19 @@ def _expected_receipt(staged, binding: ReferenceRunBinding) -> bytes:
     )
 
 
+#: R4b activated the untampered control, so an untampered staged run that
+#: classifies without refusing is now exactly this. Wherever a test below used
+#: the pre-activation placeholder to mean "nothing refused", it asserts this
+#: instead -- and asserts the whole triple rather than only the reason, because
+#: after activation the authority is the part that carries the claim.
+#:
+#: ``_classify`` deliberately asserts no Harbor job id, so it still refuses: the
+#: activation gate requires that identity to be *claimed*, not merely to be
+#: absent from the reasons. That asymmetry is why the ``_classify`` assertions
+#: in this file are unchanged while the ``_reconcile`` ones moved.
+ATTESTED = FilesystemEvidence("host_attested", None, True)
+
+
 def _classify(staged, trial_id: UUID) -> FilesystemEvidence:
     return inspect_completed_run(
         staged.output_dir,
@@ -283,7 +296,7 @@ def test_r13_restart_after_proof_publishes_receipt_without_relaunch(
         "invalid", "verifier_isolation_unproven", False
     )
     assert not (state / "receipt.json").exists()
-    assert _reconcile(staged, trial_id).reason == "verifier_isolation_unproven"
+    assert _reconcile(staged, trial_id) == ATTESTED
     assert (state / "receipt.json").read_bytes() == _expected_receipt(staged, binding)
     assert not (state / ".receipt.json.tmp").exists()
 
@@ -320,7 +333,7 @@ def test_r13_supervisor_proof_schema_is_consumable(
     )
     _refresh_child_digest(state)
 
-    assert _reconcile(staged, trial_id).reason == "verifier_isolation_unproven"
+    assert _reconcile(staged, trial_id) == ATTESTED
     assert (state / "receipt.json").is_file()
 
 
@@ -378,7 +391,7 @@ def test_r13_restart_after_receipt_temp_finishes_atomic_publish(
         "invalid", "verifier_isolation_unproven", False
     )
     assert not (state / "receipt.json").exists()
-    assert _reconcile(staged, trial_id).reason == "verifier_isolation_unproven"
+    assert _reconcile(staged, trial_id) == ATTESTED
     assert (state / "receipt.json").read_bytes() == expected
     assert not temporary.exists()
     rejected = list(state.glob(".receipt.rejected-*"))
@@ -406,7 +419,7 @@ def test_r17a_restart_repairs_no_replace_publish_link_without_overwrite(
     assert receipt.stat().st_nlink == temporary.stat().st_nlink == 2
 
     evidence = _reconcile(staged, trial_id)
-    assert evidence.reason == "verifier_isolation_unproven"
+    assert (evidence.authority, evidence.reason) == ("host_attested", None)
     assert evidence.receipt_digest == hashlib.sha256(expected).hexdigest()
 
     assert receipt.read_bytes() == expected
@@ -435,7 +448,7 @@ def test_r13_published_receipt_settles_coexisting_temp_idempotently(
     staged, binding, trial_id = _stage(tmp_path, uuid4())
     state = staged.child_exit_path.parent
     expected = _expected_receipt(staged, binding)
-    assert _reconcile(staged, trial_id).reason == "verifier_isolation_unproven"
+    assert _reconcile(staged, trial_id) == ATTESTED
     receipt = state / "receipt.json"
     assert receipt.read_bytes() == expected
     temporary = state / ".receipt.json.tmp"
@@ -443,14 +456,23 @@ def test_r13_published_receipt_settles_coexisting_temp_idempotently(
     temporary.write_bytes(temp_payload)
     os.chmod(temporary, 0o600)
 
+    # Read-only inspection claims no Harbor identity, so it refuses either way
+    # and its reason is the pre-activation placeholder for the matching arm.
     expected_reason = (
         "verifier_isolation_unproven"
         if temp_state == "matching"
         else "receipt_temp_conflict"
     )
+    # Reconciliation does claim it, so the matching arm is the activated control
+    # and only the conflicting arm still refuses.
+    expected_reconciled = (
+        ATTESTED
+        if temp_state == "matching"
+        else FilesystemEvidence("invalid", "receipt_temp_conflict", False)
+    )
     assert _classify(staged, trial_id).reason == expected_reason
     assert temporary.exists()  # read-only inspection never settles receipt state
-    assert _reconcile(staged, trial_id).reason == expected_reason
+    assert _reconcile(staged, trial_id) == expected_reconciled
 
     assert receipt.read_bytes() == expected
     assert temporary.exists() is (temp_state == "conflicting")
@@ -458,7 +480,7 @@ def test_r13_published_receipt_settles_coexisting_temp_idempotently(
         assert temporary.read_bytes() == temp_payload
     assert not list(state.glob(".receipt.rejected-*"))
 
-    assert _reconcile(staged, trial_id).reason == expected_reason
+    assert _reconcile(staged, trial_id) == expected_reconciled
     assert receipt.read_bytes() == expected
     assert temporary.exists() is (temp_state == "conflicting")
 
@@ -473,11 +495,17 @@ def test_r13_published_receipt_without_temp_is_stable_across_state_mode_drift(
     )
     staged, _, trial_id = _stage(tmp_path, uuid4())
     state = staged.child_exit_path.parent
-    assert _reconcile(staged, trial_id).reason == "verifier_isolation_unproven"
+    assert _reconcile(staged, trial_id) == ATTESTED
     canonical = (state / "receipt.json").read_bytes()
     os.chmod(state, 0o750)
 
-    assert _reconcile(staged, trial_id).reason == "verifier_isolation_unproven"
+    # The published receipt is stable across the drift, but trust is not: a
+    # state directory that stopped being owner-only can no longer vouch for the
+    # key that signed the observations, so R4b's gate withholds attestation
+    # while R13's canonical bytes stay exactly as published.
+    assert _reconcile(staged, trial_id) == FilesystemEvidence(
+        "invalid", "verifier_isolation_unproven", False
+    )
     assert (state / "receipt.json").read_bytes() == canonical
     assert not (state / ".receipt.json.tmp").exists()
 
@@ -492,7 +520,7 @@ def test_r13_published_temp_fsync_failure_is_fail_closed(
     )
     staged, _, trial_id = _stage(tmp_path, uuid4())
     state = staged.child_exit_path.parent
-    assert _reconcile(staged, trial_id).reason == "verifier_isolation_unproven"
+    assert _reconcile(staged, trial_id) == ATTESTED
     canonical = (state / "receipt.json").read_bytes()
     temporary = state / ".receipt.json.tmp"
     temporary.write_bytes(canonical)
@@ -520,7 +548,7 @@ def test_r13_unsafe_fifo_temp_is_opened_nonblocking_and_quarantined(
     )
     staged, _, trial_id = _stage(tmp_path, uuid4())
     state = staged.child_exit_path.parent
-    assert _reconcile(staged, trial_id).reason == "verifier_isolation_unproven"
+    assert _reconcile(staged, trial_id) == ATTESTED
     canonical = (state / "receipt.json").read_bytes()
     temporary = state / ".receipt.json.tmp"
     os.mkfifo(temporary, 0o600)
@@ -533,7 +561,7 @@ def test_r13_unsafe_fifo_temp_is_opened_nonblocking_and_quarantined(
 
     monkeypatch.setattr(harbor_evidence.os, "open", require_nonblocking_temp)
 
-    assert _reconcile(staged, trial_id).reason == "verifier_isolation_unproven"
+    assert _reconcile(staged, trial_id) == ATTESTED
     assert (state / "receipt.json").read_bytes() == canonical
     assert not temporary.exists()
     [rejected] = state.glob(".receipt.rejected-*")
@@ -612,9 +640,12 @@ async def test_r13_local_runner_private_state_publishes_and_reuses_receipt(
     assert await _relational_counts(session) == counts
     trial = await session.scalar(sa.select(Trial).where(Trial.job_id == job.job_id))
     assert trial is not None
-    assert trial.harbor_payload[AUTHORITY_KEY] == "invalid"
-    assert trial.harbor_payload[AUTHORITY_REASON_KEY] == "verifier_isolation_unproven"
-    assert not list(
+    assert trial.harbor_payload[AUTHORITY_KEY] == "host_attested"
+    assert AUTHORITY_REASON_KEY not in trial.harbor_payload
+    # The activated run is the one whose sidecars may be believed, so the rows
+    # exist here -- and idempotent replay above already pinned that the second
+    # ingest neither added nor changed any of them.
+    assert list(
         await session.scalars(
             sa.select(TrialCriterionResult).where(
                 TrialCriterionResult.trial_id == trial.trial_id
@@ -833,7 +864,7 @@ async def test_r13_worker_persists_fail_closed_aggregate_without_sidecars(
 
 
 @pytest.mark.parametrize("restart_state", ["proof", "temp", "published"])
-async def test_r13_later_restart_ingests_once_without_relaunch_or_trust(
+async def test_r13_later_restart_ingests_once_without_relaunch(
     session,
     users,
     tmp_path: Path,
@@ -865,7 +896,7 @@ async def test_r13_later_restart_ingests_once_without_relaunch_or_trust(
         finally:
             os.close(descriptor)
     elif restart_state == "published":
-        assert _reconcile(staged, trial_id).reason == "verifier_isolation_unproven"
+        assert _reconcile(staged, trial_id) == ATTESTED
         assert (state / "receipt.json").read_bytes() == expected_receipt
     else:
         assert restart_state == "proof"
@@ -897,9 +928,11 @@ async def test_r13_later_restart_ingests_once_without_relaunch_or_trust(
 
     trial = await session.get(Trial, trial_id)
     assert trial is not None
-    assert trial.harbor_payload[AUTHORITY_KEY] == "invalid"
-    assert trial.harbor_payload[AUTHORITY_REASON_KEY] == "verifier_isolation_unproven"
-    assert "host_attested" not in json.dumps(trial.harbor_payload, sort_keys=True)
+    # Recovery converges on the same classification from every restart point,
+    # which after R4b is the activated one. What this rung owns is that it
+    # converges without relaunching and that replay changes no row.
+    assert trial.harbor_payload[AUTHORITY_KEY] == "host_attested"
+    assert AUTHORITY_REASON_KEY not in trial.harbor_payload
 
     counts_before = await _relational_counts(session)
     harbor_result: dict[str, Any] = json.loads(

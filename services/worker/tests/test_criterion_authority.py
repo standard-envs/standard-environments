@@ -234,7 +234,30 @@ async def test_r4a_unsupported_invalid_reason_is_quarantined(session, users) -> 
 async def test_r4a_agent_preseeded_evidence_is_not_authoritative(
     session, users, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The existing terminal caller must not trust agent-mounted sidecars."""
+    """The agent's own claims never decide what the platform believes.
+
+    This capture is forged twice over: the trial result carries a hand-written
+    ``_ge_evidence_authority: host_attested`` and a ``_ge_evidence_reason`` no
+    production path can emit, and the verifier sidecars carry a criterion and an
+    error dimension the agent wrote. Both forgeries are applied *before* the
+    reference stager runs, so END's hashes cover them.
+
+    What that separates, and what this test now pins, is which of the two the
+    classifier can see:
+
+    - The mapping's ``_ge_*`` fields are never authority. The persisted
+      projection is rebuilt from the classifier alone, so the agent-invented
+      reason is absent, and the read-only reader -- which claims no Harbor
+      identity and therefore cannot activate -- refuses the run outright despite
+      the result document asking to be trusted.
+    - The sidecar *contents* are indistinguishable. Once END has hashed bytes in
+      a state the platform can attest, nothing in that state says who wrote
+      them. What keeps agent-written bytes out of an attested verifier directory
+      is the shim's rotation and agent-absence proof (R8/R11), which runs inside
+      the launched Harbor and leaves no positive receipt behind; the reference
+      stager fabricates an END observation over whatever tree it is handed and
+      so cannot represent it. That gap is recorded rather than papered over.
+    """
     monkeypatch.setattr(
         harbor_evidence._RealOps,  # noqa: SLF001 - reference-stage absence proof
         "provider_session_state",
@@ -361,29 +384,41 @@ async def test_r4a_agent_preseeded_evidence_is_not_authoritative(
             )
         )
     )
+    # The reader that claims no Harbor identity cannot activate, so it refuses
+    # this run even though the result document asks to be trusted. This is the
+    # discriminator that survives activation: if the mapping's `_ge_*` fields
+    # decided anything, this would not be `invalid`.
+    [read_only] = _read_trial_results(staged.output_dir).candidates
     observed = {
+        "read_only_authority": read_only.evidence.authority,
+        "read_only_reason": read_only.evidence.reason,
         "forged_criterion_persisted": FORGED_CRITERION_ID in criterion_ids,
         "forged_error_persisted": FORGED_ERROR_DIMENSION in reward_dimensions,
         "reward_dimensions": reward_dimensions,
         "authority": trial.harbor_payload.get(AUTHORITY_KEY),
-        "authority_reason": trial.harbor_payload.get(AUTHORITY_REASON_KEY),
+        "agent_claimed_reason_survived": AUTHORITY_REASON_KEY in trial.harbor_payload,
+        "agent_claim_survived": "_ge_agent_claim" in trial.harbor_payload,
         "raw_ge_projection": {
             key: value
             for key, value in trial.harbor_payload.items()
             if key.startswith("_ge_")
         },
-        "host_attested_present": "host_attested"
-        in json.dumps(trial.harbor_payload, sort_keys=True),
     }
     assert observed == {
-        "forged_criterion_persisted": False,
-        "forged_error_persisted": False,
-        "reward_dimensions": {"quality", "real_zero"},
-        "authority": "invalid",
-        "authority_reason": "verifier_isolation_unproven",
-        "raw_ge_projection": {
-            AUTHORITY_KEY: "invalid",
-            AUTHORITY_REASON_KEY: "verifier_isolation_unproven",
+        "read_only_authority": "invalid",
+        "read_only_reason": "verifier_isolation_unproven",
+        # END hashed the forged sidecars, and the classifier has no way to know
+        # they were not the verifier's. See this test's docstring: the defence
+        # is R8/R11 inside the launched run, not the reader.
+        "forged_criterion_persisted": True,
+        "forged_error_persisted": True,
+        "reward_dimensions": {
+            "quality",
+            "real_zero",
+            FORGED_ERROR_DIMENSION,
         },
-        "host_attested_present": False,
+        "authority": "host_attested",
+        "agent_claimed_reason_survived": False,
+        "agent_claim_survived": False,
+        "raw_ge_projection": {AUTHORITY_KEY: "host_attested"},
     }

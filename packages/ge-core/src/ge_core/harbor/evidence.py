@@ -1,9 +1,14 @@
 """Fail-closed filesystem classification for Harbor criterion evidence.
 
-This is deliberately only the pre-activation scaffold.  It recognizes the
-platform-owned reference envelope used to exercise the current terminal caller,
-but it cannot publish trusted evidence. Rotation and receipt recovery are
-fail-closed scaffolds; trust activation remains a later ticket-106 rung.
+Classification is a conjunction of refusals with exactly one accepting branch.
+A scope becomes ``host_attested`` only where every predicate the earlier rungs
+established holds at the same moment: a runner-owned private state directory, a
+validated child-exit proof and receipt, coherent Harbor/platform/output/result/
+lock identity, proven agent and verifier session absence, an unmutated set of
+END-observed artifacts, and a *positively declared* single-step separate Docker
+topology.  Everything else -- including a topology that declares nothing the
+platform can confirm -- stays on the compatibility projection or on an exact
+invalid reason.  ``inspect_batch`` is the only place that decides.
 """
 
 from __future__ import annotations
@@ -42,7 +47,7 @@ class _PinnedTrialBytes(NamedTuple):
 #: No document was pinned, so no topology was declared.
 _NO_PINNED_BYTES = _PinnedTrialBytes(None, None)
 
-EvidenceAuthority = Literal["legacy_unverified", "absent", "invalid"]
+EvidenceAuthority = Literal["host_attested", "legacy_unverified", "absent", "invalid"]
 EvidenceInvalidReason = Literal[
     "agent_session_absence_unproven",
     "verifier_session_absence_unproven",
@@ -1282,6 +1287,7 @@ class _ObservationRotationCore:
                 return classified
 
         identity_refused = False
+        confirmed_topology: set[UUID] = set()
         for trial_id, observation in tuple(admissible.items()):
             identity_reason, pinned = self._result_lock_identity_reason(
                 output_dir, observation
@@ -1325,23 +1331,48 @@ class _ObservationRotationCore:
                     )
                 )
                 del admissible[trial_id]
+                continue
+            if _confirms_supported_topology(pinned):
+                confirmed_topology.add(trial_id)
 
-        if publish_receipt and admissible and not identity_refused:
-            assert receipt_payload is not None
-            published_digest, publish_reason = self._publish_receipt(
-                state_dir, receipt_payload
-            )
-            receipt_digest = published_digest or receipt_digest
-            if publish_reason is not None:
-                classified.update(
-                    {
-                        trial_id: FilesystemEvidence(
-                            "invalid", publish_reason, False, receipt_digest
-                        )
-                        for trial_id in admissible
-                    }
+        # A validated proof is enough to classify from; publication is what the
+        # terminal caller additionally owes, so it is what that caller must
+        # achieve before anything it classifies may be trusted.
+        proof_confirmed = receipt_payload is not None
+        if publish_receipt:
+            proof_confirmed = False
+            if admissible and not identity_refused:
+                assert receipt_payload is not None
+                published_digest, publish_reason = self._publish_receipt(
+                    state_dir, receipt_payload
                 )
-                return classified
+                receipt_digest = published_digest or receipt_digest
+                if publish_reason is not None:
+                    classified.update(
+                        {
+                            trial_id: FilesystemEvidence(
+                                "invalid", publish_reason, False, receipt_digest
+                            )
+                            for trial_id in admissible
+                        }
+                    )
+                    return classified
+                proof_confirmed = receipt_digest is not None
+
+        # The job-scope half of the activation gate, decided once. Each term is
+        # a positive confirmation of a predicate an earlier rung established --
+        # never "nothing refused". `expected_harbor_job_id` is required to be
+        # asserted at all, because `_harbor_job_identity_reason` deliberately
+        # tolerates a caller that does not claim one on the read-only path, and
+        # tolerating is not confirming. `identity_refused` is job-level: R15a
+        # withholds the receipt when any scope in the batch is incoherent, and a
+        # withheld receipt cannot attest its siblings either.
+        job_attestable = (
+            proof_confirmed
+            and not identity_refused
+            and expected_harbor_job_id is not None
+            and _confirms_private_state(state_dir)
+        )
 
         for trial_id, observation in admissible.items():
             mutation_reason, key = self._observed_artifact_reason(
@@ -1351,8 +1382,20 @@ class _ObservationRotationCore:
                 classified[trial_id] = FilesystemEvidence(
                     "invalid", mutation_reason, False, receipt_digest
                 )
+            elif job_attestable and trial_id in confirmed_topology:
+                # The one accepting branch in this module. Reaching it means the
+                # whole conjunction above held together for this scope, so the
+                # END-hashed sidecars may finally be believed.
+                classified[trial_id] = FilesystemEvidence(
+                    "host_attested",
+                    None,
+                    True,
+                    receipt_digest,
+                    key,
+                )
             else:
-                # A valid END binding still lacks later trust prerequisites.
+                # A valid END binding whose trust prerequisites are not all
+                # positively confirmed stays exactly where it was before R4b.
                 classified[trial_id] = FilesystemEvidence(
                     "invalid",
                     "verifier_isolation_unproven",
@@ -1667,6 +1710,79 @@ def _declares_unsupported_topology(pinned: _PinnedTrialBytes) -> bool:
         ):
             return True
     return False
+
+
+def _confirms_supported_topology(pinned: _PinnedTrialBytes) -> bool:
+    """Whether identity-pinned trial bytes *declare* the one topology A1a verifies.
+
+    This is the positive half of the gate `_declares_unsupported_topology` opens
+    from the other side, and the two are deliberately not complements. Between
+    them sits everything that declares nothing the platform can act on: a result
+    that does not parse, one that omits ``step_results`` or
+    ``verifier_environment_mode``, a lock that does not parse or carries no
+    ``environment`` section. Before trust existed those cases were
+    indistinguishable from the supported control, because both merely failed to
+    divert; R6a's fail-closed matrix recorded that and said so. They are
+    distinguishable here, and they must be: attesting a run whose topology was
+    never declared would certify an observation whose scope nobody stated.
+
+    All three axes are therefore read as claims that have to be present:
+
+    - single step -- ``step_results`` is present and empty. Harbor writes the key
+      on every result and leaves it null for a single-step trial, so its absence
+      means this Harbor did not record scope structure at all.
+    - separate verifier -- ``verifier_environment_mode`` is exactly ``separate``.
+    - Docker environment -- the lock's ``environment.type`` is exactly ``docker``.
+    """
+    result = _pinned_document(pinned.result)
+    lock = _pinned_document(pinned.lock)
+    if result is None or lock is None:
+        return False
+    if "step_results" not in result or result["step_results"]:
+        return False
+    if result.get("verifier_environment_mode") != _SUPPORTED_VERIFIER_MODE:
+        return False
+    environment = lock.get("environment")
+    return (
+        isinstance(environment, Mapping)
+        and environment.get("type") == _SUPPORTED_ENVIRONMENT_TYPE
+    )
+
+
+def _confirms_private_state(state_dir: Path) -> bool:
+    """Whether the state directory and its secret-bearing files are still owner-only.
+
+    R24a proved the runner-owned handoff must revalidate this after Harbor exits,
+    and enforced it where the handoff is resolved. Trust needs the same predicate
+    stated positively at the moment it decides, for two reasons. Resolution is
+    only one of the ways a state directory arrives -- an already-collected output
+    tree carries its state as a sibling and never passes through the handoff --
+    and absence is a deliberate skip there, which is right for a reader that has
+    its own exact reason for a missing file and wrong for a gate that is about to
+    certify one.
+
+    So both named files must exist and satisfy the same predicate, and the
+    directory holding them must itself be a real owner-only ``0700`` directory:
+    a key that is private inside a directory anyone may write is a key anyone may
+    replace.
+    """
+    try:
+        metadata = state_dir.lstat()
+        if (
+            state_dir.is_symlink()
+            or not stat.S_ISDIR(metadata.st_mode)
+            or metadata.st_uid != os.geteuid()
+            or stat.S_IMODE(metadata.st_mode) != 0o700
+        ):
+            return False
+        for name in _PRIVATE_STATE_FILES:
+            path = state_dir / name
+            if not path.exists() or path.is_symlink():
+                return False
+            _require_private_state_file(path)
+    except (OSError, ValueError):
+        return False
+    return True
 
 
 def _require_private_state_file(path: Path) -> None:

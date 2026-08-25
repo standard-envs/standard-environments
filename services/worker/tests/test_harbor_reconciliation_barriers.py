@@ -232,9 +232,12 @@ async def test_r14a_reconciliation_barriers_leave_event_loop_free_for_lease_work
     assert receipt.is_file()
     trial = await session.scalar(sa.select(Trial).where(Trial.job_id == job.job_id))
     assert trial is not None
-    assert trial.harbor_payload[AUTHORITY_KEY] == "invalid"
-    assert trial.harbor_payload[AUTHORITY_REASON_KEY] == "verifier_isolation_unproven"
-    assert "host_attested" not in json.dumps(trial.harbor_payload, sort_keys=True)
+    # R4b activated this control. What this test pins is the barrier ordering,
+    # not the authority -- but the authority has to be the activated one, because
+    # an ordering proved over a refused run would prove nothing about the path
+    # that actually publishes.
+    assert trial.harbor_payload[AUTHORITY_KEY] == "host_attested"
+    assert AUTHORITY_REASON_KEY not in trial.harbor_payload
     async with factory() as cleanup:
         await cleanup.execute(
             sa.delete(JobSubmission).where(JobSubmission.job_id == lease_probe_id)
@@ -319,7 +322,7 @@ async def test_r14a_cleanup_waits_for_durable_convergence_and_ack_waits_for_clea
                 )
                 durable_job = await observer.get(JobSubmission, job.job_id)
                 assert durable_trial is not None
-                assert durable_trial.harbor_payload[AUTHORITY_KEY] == "invalid"
+                assert durable_trial.harbor_payload[AUTHORITY_KEY] == "host_attested"
                 assert durable_job is not None
                 assert durable_job.status is RunStatus.RUNNING
             await asyncio.wait_for(_heartbeat_once(factory, job.job_id), timeout=1)
@@ -355,12 +358,19 @@ async def test_r14a_cleanup_waits_for_durable_convergence_and_ack_waits_for_clea
         await session.commit()
 
 
-async def test_r14a_untampered_real_ops_worker_control_has_no_fault_selector_or_trust(
+async def test_r14a_untampered_real_ops_worker_control_has_no_fault_selector(
     session: AsyncSession,
     users,
     tmp_path: Path,
 ) -> None:
-    """The existing worker caller internally constructs only production `_RealOps`."""
+    """The existing worker caller internally constructs only production `_RealOps`.
+
+    This control deliberately does not stub the provider probe, so whether Docker
+    can prove agent-session absence is a property of the host running the suite.
+    That gives it two legitimate outcomes now that R4b has activated trust -- the
+    attested one, or the exact liveness refusal -- and neither of them may expose
+    a way to select a fault path, which is what this test is about.
+    """
 
     job = await _leased_job(session, submitted_by="dev-contributor")
     attempts_before = job.attempts
@@ -386,12 +396,14 @@ async def test_r14a_untampered_real_ops_worker_control_has_no_fault_selector_or_
     assert not cleanup_state.exists()
     trial = await session.scalar(sa.select(Trial).where(Trial.job_id == job.job_id))
     assert trial is not None
-    assert trial.harbor_payload[AUTHORITY_KEY] == "invalid"
-    assert trial.harbor_payload[AUTHORITY_REASON_KEY] in {
-        "agent_session_absence_unproven",
-        "verifier_isolation_unproven",
+    assert (
+        trial.harbor_payload[AUTHORITY_KEY],
+        trial.harbor_payload.get(AUTHORITY_REASON_KEY),
+    ) in {
+        ("host_attested", None),
+        ("invalid", "agent_session_absence_unproven"),
+        ("invalid", "verifier_isolation_unproven"),
     }
-    assert "host_attested" not in json.dumps(trial.harbor_payload, sort_keys=True)
 
     public_parameters = inspect.signature(
         harbor_evidence.reconcile_completed_runs

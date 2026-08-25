@@ -9,9 +9,8 @@ in, so rotation and liveness have nothing to stand on.
 
 Neither is a reason to lose the merged reader.  Both remain projected as exactly
 ``legacy_unverified`` with their criterion namespacing intact, and -- the part
-that matters before trust activation -- neither may hold
-``invalid/verifier_isolation_unproven``, the single classification R4b converts
-into ``host_attested``.
+that matters -- neither may hold ``invalid/verifier_isolation_unproven``, the
+single classification R4b has since converted into ``host_attested``.
 
 The two captures vary one axis each from the supported control and are otherwise
 identical in shape, so a difference in outcome can only come from the axis under
@@ -159,7 +158,14 @@ def test_r6a_unbound_topology_namespaces_shared_criterion_ids(
 def test_r6a_unsupported_topologies_are_not_activation_eligible(
     tmp_path: Path,
 ) -> None:
-    """Only the supported topology may hold the pre-activation placeholder."""
+    """Only the supported topology may become trusted.
+
+    R4b converted the supported control's placeholder into ``host_attested``.
+    That is exactly what makes this assertion worth keeping: the two unsupported
+    axes now differ from the control in the way that matters rather than merely
+    in a reason string, and neither can reach trust from the compatibility
+    projection.
+    """
     observed = {}
     for label, capture_source in {
         "supported_control": SUPPORTED_CONTROL,
@@ -179,9 +185,7 @@ def test_r6a_unsupported_topologies_are_not_activation_eligible(
         )
 
     assert observed == {
-        "supported_control": FilesystemEvidence(
-            "invalid", "verifier_isolation_unproven", False
-        ),
+        "supported_control": FilesystemEvidence("host_attested", None, True),
         "shared_verifier": FilesystemEvidence("legacy_unverified", None, True),
         "non_docker": FilesystemEvidence("legacy_unverified", None, True),
     }
