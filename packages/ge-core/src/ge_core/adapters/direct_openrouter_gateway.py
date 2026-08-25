@@ -18,7 +18,7 @@ from urllib.parse import urlsplit, urlunsplit
 from uuid import uuid4
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
@@ -129,16 +129,19 @@ class _Failure(Exception):
         super().__init__(reason.value)
 
 
-class _Closed(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
+class _Tolerant(BaseModel):
+    """Strict on every field we consume; deaf to keys the provider adds later."""
+
+    model_config = ConfigDict(extra="ignore", strict=True)
 
 
 _Text = Annotated[str, Field(min_length=1, max_length=4096)]
+_OptionalText = Annotated[str, Field(max_length=4096)]
 _ShortText = Annotated[str, Field(min_length=1, max_length=300)]
 _Items16 = Annotated[list[_Text], Field(max_length=16)]
 
 
-class _Architecture(_Closed):
+class _Architecture(_Tolerant):
     modality: _Text
     tokenizer: _Text
     instruct_type: _Text | None
@@ -146,7 +149,7 @@ class _Architecture(_Closed):
     output_modalities: _Items16
 
 
-class _Pricing(_Closed):
+class _Pricing(_Tolerant):
     prompt: _Text
     completion: _Text
     request: _Text | None = None
@@ -158,21 +161,21 @@ class _Pricing(_Closed):
     discount: float | None = None
 
 
-class _TopProvider(_Closed):
+class _TopProvider(_Tolerant):
     context_length: int | None = None
     max_completion_tokens: int | None = None
     is_moderated: bool | None = None
 
 
-class _RequestLimits(_Closed):
+class _RequestLimits(_Tolerant):
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
 
 
-class _ProviderModel(_Closed):
+class _ProviderModel(_Tolerant):
     id: Annotated[str, Field(min_length=1, max_length=200)]
-    canonical_slug: _Text | None = None
-    hugging_face_id: _Text | None = None
+    canonical_slug: _OptionalText | None = None
+    hugging_face_id: _OptionalText | None = None
     name: _ShortText
     description: Annotated[str, Field(max_length=16384)]
     context_length: Annotated[int, Field(ge=1, le=100_000_000)]
@@ -180,13 +183,18 @@ class _ProviderModel(_Closed):
     pricing: _Pricing
     supported_parameters: Annotated[list[_Text], Field(max_length=64)]
     created: int | None = None
-    expiration_date: _Text | None = None
+    expiration_date: _OptionalText | None = None
     top_provider: _TopProvider | None = None
     per_request_limits: _RequestLimits | None = None
     default_parameters: dict[str, object] | None = None
 
+    @field_validator("canonical_slug", "hugging_face_id", "expiration_date")
+    @classmethod
+    def _blank_is_absent(cls, value: str | None) -> str | None:
+        return value or None
 
-class _ProviderResponse(_Closed):
+
+class _ProviderResponse(_Tolerant):
     data: Annotated[list[_ProviderModel], Field(max_length=2048)]
 
 
@@ -244,6 +252,15 @@ def _price(item: _Pricing, observed_at: datetime) -> ModelPrice:
         raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE) from exc
 
 
+def _catalog_eligible(model_id: str) -> bool:
+    """Meta (`openrouter/`) and alias (`~`) ids are not stable provider models."""
+    return (
+        model_id.isascii()
+        and not model_id.startswith("openrouter/")
+        and not model_id.startswith("~")
+    )
+
+
 def _normalize(
     body: bytes, credential: ModelCredentialRef, endpoint: str, observed_at: datetime
 ) -> ModelCatalog:
@@ -265,7 +282,7 @@ def _normalize(
                 price=_price(item.pricing, observed_at),
             )
             for item in response.data
-            if item.id.isascii() and not item.id.startswith("openrouter/")
+            if _catalog_eligible(item.id)
         ]
     except (
         ValueError,
@@ -275,7 +292,7 @@ def _normalize(
     ) as exc:
         raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE) from exc
     ids = [model.provider_model_id for model in models]
-    if len(models) != len(response.data) or len(ids) != len(set(ids)):
+    if len(ids) != len(set(ids)):
         raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
     models.sort(key=lambda model: model.provider_model_id)
     total = len(models)

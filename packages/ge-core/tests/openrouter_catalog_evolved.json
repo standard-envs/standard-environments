@@ -1,0 +1,179 @@
+{
+  "data": [
+    {
+      "id": "example/flagship-4",
+      "canonical_slug": "example/flagship-4",
+      "hugging_face_id": "",
+      "name": "Example Flagship 4",
+      "created": 1740000000,
+      "description": "Sanitized fixture entry -- invented ids and prices.",
+      "context_length": 1048576,
+      "architecture": {
+        "modality": "text+image->text",
+        "tokenizer": "Example",
+        "instruct_type": null,
+        "input_modalities": ["text", "image"],
+        "output_modalities": ["text"]
+      },
+      "pricing": {
+        "prompt": "0.000002",
+        "completion": "0.000008",
+        "request": "0",
+        "image": "0.000217",
+        "audio": "0",
+        "audio_output": "0",
+        "image_output": "0",
+        "web_search": "0",
+        "internal_reasoning": "0",
+        "input_cache_read": "0.0000005",
+        "input_cache_write": "0.0000025",
+        "input_cache_write_1h": "0.000004",
+        "input_audio_cache": "0",
+        "discount": 0,
+        "overrides": {
+          "example-provider": {
+            "prompt": "0.0000018",
+            "completion": "0.0000072"
+          }
+        }
+      },
+      "top_provider": {
+        "context_length": 1048576,
+        "max_completion_tokens": 32768,
+        "is_moderated": true
+      },
+      "per_request_limits": null,
+      "supported_parameters": ["tools", "temperature", "reasoning"],
+      "default_parameters": null,
+      "knowledge_cutoff": "2025-06-01",
+      "supported_voices": null,
+      "reasoning": { "supported": true, "effort_levels": ["low", "high"] },
+      "benchmarks": { "example_eval": 0.71 },
+      "links": { "self": "https://openrouter.example/models/example/flagship-4" }
+    },
+    {
+      "id": "~example/flagship-latest",
+      "alias_target": "example/flagship-4",
+      "canonical_slug": "example/flagship-latest",
+      "hugging_face_id": "",
+      "name": "Example Flagship (latest)",
+      "created": 1740000000,
+      "description": "Alias entry -- not a stable provider model id.",
+      "context_length": 1048576,
+      "architecture": {
+        "modality": "text+image->text",
+        "tokenizer": "Example",
+        "instruct_type": null,
+        "input_modalities": ["text", "image"],
+        "output_modalities": ["text"]
+      },
+      "pricing": {
+        "prompt": "0.000002",
+        "completion": "0.000008",
+        "request": "0",
+        "image": "0.000217",
+        "input_cache_write_1h": "0.000004",
+        "overrides": {}
+      },
+      "supported_parameters": ["tools", "temperature"],
+      "supported_voices": null,
+      "knowledge_cutoff": "2025-06-01"
+    },
+    {
+      "id": "openrouter/auto",
+      "canonical_slug": "",
+      "hugging_face_id": "",
+      "name": "Auto Router",
+      "created": 1700000000,
+      "description": "Meta routing entry -- excluded from the catalog.",
+      "context_length": 2000000,
+      "architecture": {
+        "modality": "text->text",
+        "tokenizer": "Router",
+        "instruct_type": null,
+        "input_modalities": ["text"],
+        "output_modalities": ["text"]
+      },
+      "pricing": {
+        "prompt": "-1",
+        "completion": "-1",
+        "request": "-1",
+        "image": "-1",
+        "overrides": {}
+      },
+      "supported_parameters": ["temperature"],
+      "supported_voices": null
+    },
+    {
+      "id": "example/reasoner-mini",
+      "canonical_slug": "example/reasoner-mini",
+      "hugging_face_id": "example-org/reasoner-mini",
+      "name": "Example Reasoner Mini",
+      "created": 1745000000,
+      "description": "Sanitized fixture entry -- invented ids and prices.",
+      "context_length": 262144,
+      "expiration_date": "",
+      "architecture": {
+        "modality": "text->text",
+        "tokenizer": "Example",
+        "instruct_type": "chatml",
+        "input_modalities": ["text"],
+        "output_modalities": ["text"]
+      },
+      "pricing": {
+        "prompt": "0.0000004",
+        "completion": "0.0000016",
+        "request": "0.001",
+        "image": "0",
+        "input_audio_cache": "0",
+        "audio": "0",
+        "overrides": {}
+      },
+      "top_provider": {
+        "context_length": 262144,
+        "max_completion_tokens": 65536,
+        "is_moderated": false
+      },
+      "supported_parameters": ["temperature", "reasoning"],
+      "reasoning": { "supported": true },
+      "supported_voices": null,
+      "benchmarks": {}
+    },
+    {
+      "id": "example/voice-omni",
+      "canonical_slug": "example/voice-omni",
+      "hugging_face_id": "",
+      "name": "Example Voice Omni",
+      "created": 1748000000,
+      "description": "Sanitized fixture entry -- invented ids and prices.",
+      "context_length": 131072,
+      "architecture": {
+        "modality": "text+audio->text+audio",
+        "tokenizer": "Example",
+        "instruct_type": null,
+        "input_modalities": ["text", "audio"],
+        "output_modalities": ["text", "audio"]
+      },
+      "pricing": {
+        "prompt": "0.0000025",
+        "completion": "0.00001",
+        "request": "0",
+        "image": "0",
+        "audio": "0.00004",
+        "audio_output": "0.00008",
+        "image_output": "0",
+        "input_audio_cache": "0.000002",
+        "input_cache_read": "0.00000025",
+        "input_cache_write": "0",
+        "input_cache_write_1h": "0.0000031",
+        "overrides": {}
+      },
+      "supported_parameters": ["temperature", "audio"],
+      "supported_voices": ["alloy", "verse"],
+      "knowledge_cutoff": "2025-09-01",
+      "links": { "self": "https://openrouter.example/models/example/voice-omni" }
+    }
+  ],
+  "links": { "next": null },
+  "total_count": 5
+}
