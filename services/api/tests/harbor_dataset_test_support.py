@@ -533,12 +533,16 @@ async def insert_reviewed_component(
     org: str = "fixture",
     superseded: bool = False,
     app_id: UUID | None = None,
+    component_name: str | None = None,
+    component_version: str | None = None,
 ) -> ReviewedComponent:
     """One catalog app plus one `catalog_app` component bound to it.
 
-    Mirrors the ticket-113 binding exactly: the component's `name` is the
+    Mirrors the ticket-113 binding by default: the component's `name` is the
     app's slug and its `version` is the app's version, because that is what
     the authoring selector requires and what this preflight has to agree with.
+    `component_name` and `component_version` override exactly that binding, so
+    a test can seed the divergence 113's selector rejects.
     """
     if app_id is None:
         app = CatalogApp(
@@ -559,8 +563,8 @@ async def insert_reviewed_component(
     component = RegistryComponent(
         kind=ComponentKind.CATALOG_APP,
         org=org,
-        name=record.slug,
-        version=record.version,
+        name=component_name if component_name is not None else record.slug,
+        version=component_version if component_version is not None else record.version,
         digest=digest if digest is not None else record.component.digest,
         publisher_id=admin_user_id,
         app_id=app_id,
@@ -642,6 +646,31 @@ async def seed_component_case(
             app_state=approved,
             component_state=approved,
             digest=_sha256(b"a tree that is not the declared component"),
+        )
+        return
+    # The last two are approved, current, and at the exact declared digest --
+    # only the component's own name or version diverges from the app's. That is
+    # precisely what ticket 113's selector refuses
+    # (`authoring.py` `_verified_selection_items`), so the preflight must
+    # refuse it too.
+    if case == "name_mismatch":
+        await insert_reviewed_component(
+            session,
+            admin_user_id,
+            record,
+            app_state=approved,
+            component_state=approved,
+            component_name=f"{record.slug}-renamed",
+        )
+        return
+    if case == "version_mismatch":
+        await insert_reviewed_component(
+            session,
+            admin_user_id,
+            record,
+            app_state=approved,
+            component_state=approved,
+            component_version=f"{record.version}-rebuilt",
         )
         return
     raise AssertionError(case)

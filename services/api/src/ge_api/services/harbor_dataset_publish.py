@@ -20,13 +20,19 @@ that uploaded a dataset's bytes and only then discovered its app was never
 reviewed has already published the thing review exists to gate, so every
 refusal below happens while the only cost paid is a few SELECTs.
 
-The component rule is deliberately the same predicate the
-`validate_canonical_component_binding()` constraint trigger enforces at commit
-(migration `20260825_0100_116`): approved app, approved `catalog_app`
-component, not superseded, matching slug and version, exact digest. A
-preflight that disagreed with the trigger would either refuse imports the
-schema accepts or accept imports the schema will reject at commit -- both of
-which turn a clear terminal state into a late, confusing failure.
+**The component rule is ticket 113's, not the trigger's.** The
+`validate_canonical_component_binding()` constraint trigger (migration
+`20260825_0100_116`) checks the app side -- approved app, approved
+`catalog_app` component, not superseded, matching `app_slug`/`app_version`,
+exact digest -- but says nothing about the component's *own* `name` and
+`version`. Ticket 113's authoring selector does check those
+(`routers/authoring.py`, `_verified_selection_items`: `component.app_id ==
+app.app_id and component.name == app.slug and component.version ==
+app.version`, exactly one match), and this preflight matches it. Being
+stricter than the trigger is the safe direction: a component whose name or
+version has drifted is one no selector would ever pick, and admitting it here
+would let a canonical import depend on an app definition authoring itself
+refuses to build.
 """
 
 from __future__ import annotations
@@ -156,7 +162,15 @@ async def _classify_locked(
             await session.execute(
                 sa.select(RegistryComponent, CatalogApp)
                 .join(CatalogApp, CatalogApp.app_id == RegistryComponent.app_id)
-                .where(CatalogApp.slug == app.slug, CatalogApp.version == app.version)
+                .where(
+                    CatalogApp.slug == app.slug,
+                    CatalogApp.version == app.version,
+                    # Ticket 113's binding: the component names the app's slug
+                    # and carries the app's version, not merely a foreign key
+                    # to it.
+                    RegistryComponent.name == app.slug,
+                    RegistryComponent.version == app.version,
+                )
             )
         ).all()
         active = [

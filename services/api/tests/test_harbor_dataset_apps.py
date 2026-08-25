@@ -63,6 +63,8 @@ async def test_known_app_resolves_by_reviewed_component_digest(
         ("superseded", "unsupported", "unsupported_app_definition"),
         ("ambiguous", "refused", "reviewed_component_conflict"),
         ("digest_mismatch", "refused", "reviewed_component_conflict"),
+        ("name_mismatch", "unsupported", "unsupported_app_definition"),
+        ("version_mismatch", "unsupported", "unsupported_app_definition"),
     ],
 )
 async def test_component_resolution_refuses_before_upload(
