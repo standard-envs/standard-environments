@@ -53,21 +53,21 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-if ! command -v python3 >/dev/null 2>&1; then
-  echo "pre-push: python3 is required to reserve an isolated Playwright port" >&2
-  exit 1
+# Scope the gate to what the push can break. Web unit tests and the web
+# type-check only run when the push touches web files; Playwright never runs
+# here (see Makefile: `make check-full`).
+upstream=$(git rev-parse --verify --quiet '@{upstream}' || git rev-parse --verify --quiet origin/main || true)
+if [ -n "$upstream" ]; then
+  base=$(git merge-base "$upstream" HEAD 2>/dev/null || echo "$upstream")
+  changed=$(git diff --name-only "$base" HEAD)
+else
+  changed=$(git ls-files)
 fi
-
-# Parallel worktrees must not silently reuse another branch's Next server.
-# Reserve an available loopback port for this invocation and require
-# Playwright to launch the checkout under test.
-if [ -z "${PLAYWRIGHT_PORT:-}" ]; then
-  PLAYWRIGHT_PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')
-  export PLAYWRIGHT_PORT
+gate_target=check-py
+if printf '%s\n' "$changed" | grep -qE '^(web/|Makefile$|\.githooks/)'; then
+  gate_target=check
 fi
-export PLAYWRIGHT_REUSE_EXISTING_SERVER=0
-
-echo "pre-push: running the full local verification gate (make contracts check; browser port $PLAYWRIGHT_PORT)"
+echo "pre-push: running the local verification gate (make contracts $gate_target)"
 if [ "$lock_backend" = shlock ]; then
   # Hand ownership to the process that actually runs the gate. The child waits
   # until its PID is atomically published, so killing this shell can never make
@@ -80,7 +80,7 @@ if [ "$lock_backend" = shlock ]; then
       kill -0 "$parent_pid" 2>/dev/null || exit 0
       sleep 0.05
     done
-    exec make contracts check
+    exec make contracts "$gate_target"
   ) &
   gate_pid=$!
   (umask 077 && printf '%s\n' "$gate_pid" >"$lock_owner_tmp")
@@ -88,5 +88,5 @@ if [ "$lock_backend" = shlock ]; then
   (umask 077 && : >"$gate_start")
   wait "$gate_pid"
 else
-  make contracts check
+  make contracts "$gate_target"
 fi
