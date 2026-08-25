@@ -61,6 +61,18 @@ class ObjectStorage(Protocol):
         anything is written; a source that changes while the write is in
         flight is refused too, so a caller never gets back a receipt for
         content it did not actually stage.
+
+        **`source` must be a private, stable file the caller owns**: no other
+        writer may touch it for the duration of the call. Adapters stream
+        directly from it rather than from a copy, so the refusal above
+        protects the *caller* and not the store. On a generation-guarded
+        backend a same-size mutation that lands during a winning create leaves
+        an object whose bytes do not hash to the key it was written under --
+        immutable, never acknowledged, and with no deletion path, so that
+        digest is thereafter unusable in that bucket even for a later upload
+        of the true content. Callers that stage their own private copy (as
+        `put_dir` and `put_dir_layered` do internally) already satisfy this;
+        callers handing over a path another process can write do not.
         """
         ...
 

@@ -75,6 +75,11 @@ RACE_ADMIN_ID = "dev-race-admin"
 #: rather than fail it.
 RACE_TIMEOUT_SECONDS = 60.0
 
+#: `insufficient_privilege`. The one Postgres failure the race database's
+#: creation converts into a skip, because it is a missing grant on the
+#: machine rather than anything the branch changed.
+INSUFFICIENT_PRIVILEGE = "42501"
+
 Counter = Callable[[ValidatedDatasetImport], Awaitable[int]]
 
 
@@ -152,6 +157,16 @@ def race_database(migrated_database: str) -> str:
     documents `-x url=` as the one-off override, so setting the option alone
     migrates the *suite's* database and leaves this one empty -- which then
     surfaces as `relation "users" does not exist` from the first insert.
+
+    **Postgres preconditions.** The test role needs `CONNECT` on the
+    maintenance database `postgres` and the `CREATEDB` privilege, neither of
+    which the rest of the suite requires -- everything else runs inside a
+    database somebody already created. CI never runs this file (it runs
+    `make contracts lint` only), so the first person to meet the requirement
+    is on a fresh machine at pre-push, and a raw `InsufficientPrivilege` there
+    reads like a broken test rather than a missing grant. Hence the skip
+    below, which is deliberately narrow: only SQLSTATE 42501 becomes a skip,
+    and every other failure still raises.
     """
     from alembic import command
     from alembic.config import Config
@@ -172,6 +187,14 @@ def race_database(migrated_database: str) -> str:
             )
             if not present:
                 connection.execute(sa.text(f'CREATE DATABASE "{race.database}"'))
+    except sa.exc.DBAPIError as exc:
+        if getattr(exc.orig, "sqlstate", None) != INSUFFICIENT_PRIVILEGE:
+            raise
+        pytest.skip(
+            "the race suite needs CONNECT on the `postgres` database and the "
+            f"CREATEDB privilege to create `{race.database}`; grant them with "
+            "`ALTER ROLE <role> CREATEDB` and re-run"
+        )
     finally:
         admin.dispose()
     url = race.set(drivername="postgresql+asyncpg").render_as_string(

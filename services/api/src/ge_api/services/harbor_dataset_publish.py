@@ -358,7 +358,17 @@ class PostgresDatasetPublisher:
         self._session_scope = session_scope
 
     async def precheck(self, validated: ValidatedDatasetImport) -> PublicationPrecheck:
+        """Classify this import under the publication's own locks, writing nothing.
+
+        The same `lock_timeout` as the publication transaction, and for the
+        same reason: this phase takes the identical dataset, legacy, task, and
+        component keys, so a concurrent publication holding them would park
+        `ge-ingest dataset` here indefinitely with no output and nothing to
+        distinguish a wait from a hang. A bounded wait surfaces as a driver
+        error the operator can retry.
+        """
         async with self._session_scope() as session:
+            await session.execute(sa.text("SET LOCAL lock_timeout = '30s'"))
             await _lock_publication_identities(session, validated)
             return await _classify_locked(session, validated)
 

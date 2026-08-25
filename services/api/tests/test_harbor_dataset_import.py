@@ -2187,3 +2187,38 @@ async def test_snapshot_cleanup_failure_does_not_report_accepted(
 
     monkeypatch.undo()
     assert await canonical_publication_count(session) == before + 1
+
+
+async def test_both_lock_phases_bound_their_wait_at_thirty_seconds(
+    publisher: PostgresDatasetPublisher,
+    canonical_import: ValidatedDatasetImport,
+    session: AsyncSession,
+) -> None:
+    """Both transactions that take the publication's locks bound the wait.
+
+    `test_publication_lock_timeout_escapes_publish_unconverted` proves a
+    timeout is emitted at all, but it proves it about a rewritten value -- the
+    production literal is exactly what that fixture replaces. So the literal
+    is asserted here instead, and once per phase: the preflight takes the same
+    dataset, legacy, task, and component keys as the publication transaction,
+    and an unbounded wait there is an operator staring at a `ge-ingest
+    dataset` that has printed nothing and may never return.
+    """
+    statements: list[str] = []
+    execute = session.execute
+
+    async def recording(statement: object, *args: object, **kwargs: object):
+        statements.append(str(statement))
+        return await execute(statement, *args, **kwargs)  # type: ignore[arg-type]
+
+    session.execute = recording  # type: ignore[method-assign, assignment]
+    try:
+        report = await publisher.publish(canonical_import)
+    finally:
+        session.execute = execute  # type: ignore[method-assign]
+
+    assert report.status == "accepted"
+    assert [item for item in statements if "lock_timeout" in item] == [
+        "SET LOCAL lock_timeout = '30s'",
+        "SET LOCAL lock_timeout = '30s'",
+    ]

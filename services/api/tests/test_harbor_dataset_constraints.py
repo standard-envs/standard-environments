@@ -470,3 +470,42 @@ async def test_distinct_dataset_versions_may_reuse_one_legacy_content_hash(
 
     assert first.dataset_id != second.dataset_id
 
+
+async def test_two_unversioned_legacy_datasets_may_not_share_one_content_hash(
+    session: AsyncSession,
+) -> None:
+    """The other half of the uniqueness change: `NULLS NOT DISTINCT`.
+
+    `uq_datasets_name_version_content_hash` widened the legacy key so distinct
+    canonical versions may reuse one Harbor suite hash. The permissive half is
+    pinned above; this is the half that can silently regress. Drop
+    `postgresql_nulls_not_distinct=True` and Postgres's default treatment of
+    NULL as distinct from every other NULL lets a second unversioned re-import
+    of the same corpus through -- the de-duplication legacy `ingest_dataset`
+    relies on, gone with no test failing anywhere.
+    """
+    first = Dataset(
+        name="fixture/unversioned",
+        org="fixture",
+        version=None,
+        content_hash=_digest("unversioned-content"),
+        task_count=0,
+        harbor_payload={},
+    )
+    session.add(first)
+    await session.flush()
+
+    second = Dataset(
+        name=first.name,
+        org="fixture",
+        version=None,
+        content_hash=first.content_hash,
+        task_count=0,
+        harbor_payload={},
+    )
+    with pytest.raises(sa.exc.IntegrityError) as caught:
+        async with session.begin_nested():
+            session.add(second)
+            await session.flush()
+
+    assert caught.value.orig.sqlstate == "23505"
