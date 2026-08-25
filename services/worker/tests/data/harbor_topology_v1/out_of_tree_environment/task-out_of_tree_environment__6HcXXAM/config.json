@@ -1,0 +1,14 @@
+{
+    "task": {
+        "path": "/Users/djb/Projects/general-environments/.worktrees/devin-p1-106-r6a/services/worker/tests/data/ge-p1-106-r6a-capture-run-zkqnz3d2/task-out_of_tree_environment"
+    },
+    "trial_name": "task-out_of_tree_environment__6HcXXAM",
+    "trials_dir": "/Users/djb/Projects/general-environments/.worktrees/devin-p1-106-r6a/services/worker/tests/data/ge-p1-106-r6a-capture-run-zkqnz3d2/jobs-out_of_tree_environment/ticket-106-out_of_tree_environment",
+    "agent": {
+        "name": "nop"
+    },
+    "environment": {
+        "import_path": "out_of_tree_environment:OutOfTreeEnvironment"
+    },
+    "job_id": "56b26e94-107a-455c-bc09-f7d6fa2a8c47"
+}

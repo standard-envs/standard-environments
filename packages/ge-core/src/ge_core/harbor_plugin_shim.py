@@ -386,9 +386,14 @@ def _agent_provider_session(event) -> str:
 def _is_supported(event) -> bool:
     lock = event.lock
     environment_type = getattr(lock.environment.type, "value", lock.environment.type)
-    verifier_mode = getattr(
-        lock.verifier.environment_mode, "value", lock.verifier.environment_mode
-    )
+    # Harbor resolves the verifier mode per step and records the result on the
+    # trial, leaving it None exactly when the mode is a per-step decision. The
+    # trial-level lock field is not a safe substitute: a stepped run writes its
+    # sidecars under steps/{name}/verifier, not the root scope this observer
+    # rotates, so a lock that happens to name a trial-level mode must not make
+    # such a run supported.
+    resolved_mode = event.result.verifier_environment_mode
+    verifier_mode = getattr(resolved_mode, "value", resolved_mode)
     return (
         environment_type == "docker"
         and verifier_mode == "separate"
