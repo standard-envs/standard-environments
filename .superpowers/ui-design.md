@@ -1,185 +1,175 @@
-# UI design — dataset → task browsing surface
+# UI design — the benchmark hierarchy
 
-Design follows the survey (`.superpowers/ui-survey.md`). Nothing here invents a
-design system: every token, primitive, and page-chrome measurement is lifted
-from `web/src/app/globals.css`, `web/src/components/ui/`, and the two pages that
-already exist at `/tasks` and `/tasks/[id]`. No new dependencies.
+Supersedes the first design pass. The principal's annotated-screenshot brief is
+the binding IA; where the earlier pass conflicts, the brief wins and the
+conflict is recorded in `.superpowers/ui-report.md`.
 
-## The product sentence
+Design follows the survey (`.superpowers/ui-survey.md`, §1–3 plus the addendum
+§4–6). Nothing here invents a design system: every token, primitive, and
+measurement is lifted from `web/src/app/globals.css`, `web/src/components/ui/`,
+and the pages that already exist at `/bench`, `/tasks`, and `/tasks/[id]`. No
+new dependencies.
 
-> "we should be able to map everything to gcs in the ui so its a list of tasks
-> you can click into and see things. you can also run it… they all need to be
-> listed"
+## The brief, verbatim
 
-Three obligations, in order: **list them all**, **click into one and see it**,
-**run it**. A task's contents are described by its manifest — paths, sizes,
-modes, digests — so seeing a task never downloads bytes.
+> Benchmarks by sector — top benchmarks or most popular are higher in each
+> sector. When you click into a benchmark you see all the tasks; when you click
+> into a task you can see what it is comprised of; for each task you can also
+> see each run and the traces from each run.
+
+Five levels. The existing Bench surface is the front door and its visual
+language is the one to extend.
 
 ## Information architecture
 
 ```
-/datasets                      Datasets index — one row per canonical publication
-  └ /datasets/[id]             Dataset detail — its N tasks, searchable, paginated
-      └ /tasks/[taskId]/inspect  Task detail — read-only: instruction, files, criteria
-          └ /tasks/[taskId]      Workbench — the existing authoring + run surface
+/benchmarks                     sectors, each listing its benchmarks, ranked
+  └ /benchmarks/[id]            one benchmark → all its tasks (?sector= filters)
+      └ /tasks/[taskId]/inspect task composition + that task's runs
+          └ /bench/[trialId]    the trajectory + diagnostics reader (existing)
+             /trials/[trialId]  the API-backed trial review (existing)
 ```
 
-Three new routes. `/tasks` (the flat contributor list) stays exactly as it is;
-this is a parallel, corpus-first way into the same rows.
+Three new routes; the two trace surfaces already exist and are **linked into,
+never rebuilt**. `/tasks` (the flat contributor list) is untouched.
 
-### Why a *new* task detail rather than reusing `/tasks/[id]`
+### Sector is a real column, not a taxonomy we invent
 
-`/tasks/[id]` is the contributor workbench. On mount it calls
-`loadAuthoringWorkspace()`, which does `POST /authoring/tasks/{id}/drafts` — a
-write, gated by `may_edit` (`services/authoring.py:536`). For a benchmark task
-that a browsing user does not own, that request 404s. So the existing task page
-is structurally unable to show the 480-task corpus to the people meant to browse
-it. `/tasks/[taskId]/inspect` is read-only by construction: `GET /tasks/{id}`
-plus `GET /authoring/tasks/{id}/workspace`, neither of which writes anything.
+`tasks.domain` is APEX's vertical — "Investment Banking" — promoted by
+`services/bundles.py:312` and filterable as `GET /tasks?domain=`. Nothing is
+invented client-side. Survey addendum §5 has the full chain.
 
-The two pages cross-link, so nothing is hidden from a contributor who owns the
-task.
+### What a sector groups, given one benchmark
 
-### Why the dataset id can be a non-UUID sentinel
+Today there is exactly one canonical publication (apex-agents) whose 480 tasks
+span many verticals. So a benchmark belongs to *every sector its tasks cover*,
+and the index reads:
 
-`GET /datasets` does not exist yet (survey §3). Rather than ship a page that can
-only error, `fetchDatasets()` calls the proposed endpoint and, when the route is
-absent (404/405/501), falls back to a single **derived** row describing the
-benchmark corpus, whose task count is the real `total` from
-`GET /tasks?provenance=benchmark_reference&limit=1`. That row's id is the
-sentinel `"benchmark"` — not a UUID, so it can never collide with a real
-publication id.
+```
+INVESTMENT BANKING                                        37 tasks
+  apex-agents                                    37 tasks · 1 benchmark
+MANAGEMENT CONSULTING                                     29 tasks
+  apex-agents                                             29 tasks
+```
 
-This is the switch, not the migration: when `/datasets` lands, the same function
-returns real rows, the derived row disappears, and no page changes.
+This is the correct generalisation, not a workaround: a second benchmark appears
+under whichever sectors its own tasks cover, and the ranking within a sector is
+by that benchmark's task count in that sector. It also makes the sector row
+useful immediately — clicking one lands on the benchmark pre-filtered to it.
 
-## Page 1 — `/datasets`
+### Ranking: "top or most popular"
 
-Header in the standard shape (`h-[37px] border-b border-border bg-panel px-3.5`,
-`.section-label` title, right-aligned `font-mono text-[11px] text-faint` count).
+Most-run is the ranking the brief asks for and **the API cannot serve it**:
+`GET /trials` is own-trials-only for non-admins (survey §6), so a browsing user
+cannot count runs. The index therefore ranks by task count within the sector,
+labels the column `tasks`, and states the ranking basis on screen. When trial
+visibility widens, the rank key changes and the layout does not.
 
-A table in the `/tasks` register (`text-[12.5px]`, `border-b border-border-soft`
-rows, `px-3.5 py-2.5` cells, `hover:bg-elev`):
+### Why the task detail is `/tasks/[id]/inspect` rather than a nested route
 
-| Dataset | Version | Tasks | Licence | Source revision |
-|---|---|---|---|---|
+One canonical URL per task, reachable from the benchmark table and from
+`/tasks`. It is also read-only by construction: `/tasks/[id]` is the authoring
+workbench, which `POST`s a draft gated by `may_edit` and 404s for anyone
+browsing a task they do not own — structurally unable to serve this hierarchy.
 
-The dataset cell links to `/datasets/[id]`. Derived rows carry a
-`Chip tone="warn"` reading `derived`, and the page shows one line naming the
-missing endpoint so nobody mistakes the fallback for provenance.
+## Page 1 — `/benchmarks`
 
-## Page 2 — `/datasets/[id]`
+Extends the Bench register: one `rounded-[var(--radius-lg)] border border-border
+bg-panel` section per sector, with a `bg-elev` header carrying the sector name
+and its task count, and a `ul` of benchmark rows beneath — the same shape
+`bench-index.tsx` uses for task → trials.
 
-The corpus browser. This is where "they all need to be listed" is discharged.
+- Header: `.section-label` "Benchmarks", right-aligned
+  `N sectors · M benchmarks · K tasks`.
+- Sector sections ordered by task count descending; benchmark rows within a
+  sector likewise.
+- Each benchmark row links to `/benchmarks/[id]?sector=<domain>`.
+- One line under the header states the ranking basis and names the gap:
+  ranked by task count, because run counts need trial visibility to widen.
 
-- **Header** — dataset name + version, a `Chip` per known provenance fact, and
-  `1–50 of 480` on the right, computed from the page window and `total`.
-- **Filter bar** — a search input bound to the API's `q`, and a domain input
-  bound to `domain`. Both are real server-side filters
-  (`routers/tasks.py:111-120`); neither filters client-side, so the count stays
-  truthful. Changing either resets the offset to 0.
-- **Task table** — 50 rows per page, `Previous page` / `Next page` buttons
-  disabled at the ends, exactly as `/tasks` does it.
+## Page 2 — `/benchmarks/[id]`
 
-| Task | Domain | Difficulty | Apps | Digest | Files |
-|---|---|---|---|---|---|
+The corpus browser, as built in the first pass, plus the sector dimension.
 
-  The task cell links to `/tasks/[taskId]/inspect`. `Digest` is truncated to 13
-  characters with the full value in `title=`, matching `workbench.tsx:114`.
-  `Files` is the run/inspect affordance column: an `Inspect` link and a `Run`
-  link into `/tasks/[taskId]`.
-- **Provenance panel** — licence expression, licence source, source upstream,
-  source revision, converter name/version, harbor version. Rendered when
-  `GET /datasets/{id}` answers; otherwise one clearly-labelled unavailable
-  panel naming the endpoint.
-
-Data comes from `GET /tasks?provenance=benchmark_reference&…` today. When
-`GET /datasets/{id}/tasks` lands, the membership call replaces the provenance
-filter and gains corpus `ordinal` ordering, `step_count`, `criterion_count`,
-`dimensions`, and `bundle_path` — the columns the table already has room for.
+- Header: `Benchmarks / org/name`, version chip, `derived` chip when the row is
+  synthesised, and `1–50 of 480` computed from the page window and `total`.
+- **Sector chip row**: every sector this benchmark covers, with counts, as
+  toggle chips. Selecting one sets the `domain` filter. Arriving with
+  `?sector=Investment%20Banking` pre-selects it, which is what the index links
+  to.
+- Search input bound to the API's `q`. Both filters are the *server's*, so the
+  count beside them stays truthful; a client-side filter that disagreed with
+  `total` would make the count a lie.
+- Task table, 50 per page: task, sector, difficulty, apps, digest, and an
+  Inspect / Run action pair.
+- Provenance panel (licence, upstream, revision, converter, Harbor version)
+  when `GET /datasets/{id}` answers; a labelled gap panel otherwise.
 
 ## Page 3 — `/tasks/[id]/inspect`
 
-Two panes under a header, mirroring `workbench.tsx`'s
-`grid-rows-[auto_1fr]` + `lg:grid-cols-[…_1px_…]` layout so the two pages feel
+Two panes under a header, mirroring `workbench.tsx`'s grid so the pages feel
 like one app.
 
-**Header** — `org / name`, `v{version}`, `StateChip`, a `Chip` for domain, a
-digest `Chip` truncated to 13 chars, then on the right: `Open in workbench`
-(link to `/tasks/[id]`) and a primary `Run` button. `Run` links to the workbench
-because that is where credential and agent selection already lives (ticket 104
-owns the eventual dedicated launch); it is disabled with an explanatory
-`title=` for read-only identities rather than hidden, so the affordance is
-visible and its unavailability is legible.
+**Left — what the task asks for**: instruction preview; environment derived
+from `task.toml` (image, network, resources) with the declared
+`[[environment.mcp_servers]]` as a name/transport/command table; app chips; the
+raw `task.toml` in a `<details>`.
 
-**Left pane — what the task asks for**
+**Right — what the task *is***: the manifest file tree (path, mode, size,
+digest, and a files/dirs/bytes footer, computed without downloading anything);
+the bundle's content digest, storage address, and presigned object-storage
+link; criteria; validity gate.
 
-1. `Instruction` — the `instruction` string from the workspace endpoint,
-   rendered as preformatted text, scrollable, clamped by its container.
-2. `Environment` — derived from `task_toml`: docker image, network mode, cpus,
-   memory, plus the declared `[[environment.mcp_servers]]` entries as a small
-   table of name / transport / command. APEX tasks do declare these
-   (`ge_adapter_apex/loader.py:203`), and they are the single most interesting
-   thing about a task that nothing in the UI shows today.
-3. `Apps` — `task.app_slugs` as chips.
-4. `task.toml` — the raw source in a collapsible `<details>`, because the
-   derived view is a reading aid and the source is the truth.
+**New: a Runs section**, the brief's fourth and fifth levels, in the Bench row
+language exactly — 42px score coloured ok/err with a dash for a void trial,
+`agent` over `model · N steps · N tool calls · duration`, an exception chip,
+right-aligned cost, and the whole row a link to its trace.
 
-**Right pane — what the task *is***
+Two sources, merged and labelled by provenance rather than silently blended:
 
-1. `Files` — the manifest tree: every entry's path, size, mode, and digest.
-   Directories render as a header row; files as monospace rows with a
-   right-aligned byte count and a truncated digest. A footer states
-   `N files · M directories · X.X MB`, computed from the manifest — never from a
-   download. When the tree endpoint is unavailable, one labelled panel names
-   `GET /tasks/{id}/tree` and the bundle's GCS link stays available beneath it.
-2. `Bundle` — `bundle_url` from `TaskDetail`, the presigned object-storage URL.
-   This is the "map everything to GCS" line: the page names the archive digest,
-   the storage address, and hands over a link to the bytes without fetching them.
-3. `Criteria` — the RewardKit criteria from the workspace endpoint: statement,
-   kind, weight, dimension.
-4. `Validity gate` — the recorded gate outcome, reusing the same vocabulary the
-   workbench footer uses.
+1. The **bundled corpus** (`web/src/data/real/`), matched on `taskId` or
+   `taskDigest`. These are real recorded runs whose rows link to
+   `/bench/[trialId]`, where the trajectory actually renders.
+2. **`GET /trials?task_id=`**, the caller's own runs, linking to
+   `/trials/[trialId]`.
 
-## Components
-
-- `web/src/components/file-tree.tsx` — renders `readonly ManifestEntry[]`. Pure,
-  props-in/DOM-out, no fetching, so it is trivially testable and reusable by the
-  draft surfaces later.
-- `web/src/components/unavailable-panel.tsx` — the one honest shape for "this
-  endpoint does not exist yet": a `Chip tone="warn"` reading `api gap`, the
-  method + path, and one sentence saying what would appear here. Used in three
-  places, which is why it is a component rather than three ad-hoc paragraphs.
+When both are empty the section says so *and* names why: trial listing is
+own-trials-only for non-admins, so an empty list is a visibility rule rather
+than an absence of runs. A spread chip (`all agents failed` / `agents split` /
+`all agents passed`) sits in the section header, reusing the reasoning that
+makes `bench-index.tsx` worth reading — those are different findings and naming
+one sends the reader to the trace asking the right question.
 
 ## Data layer
 
-New file `web/src/data/dataset-client.ts`, alongside `client.ts` and
-`authoring-client.ts` and following their conventions exactly: zod wire schemas,
-snake→camel at the boundary, `X-Dev-User`, `API_BASE_URL`, an `AbortSignal`
-parameter on every read.
+`web/src/data/dataset-client.ts`, following `client.ts` conventions: zod at the
+wire, snake→camel at the boundary, `X-Dev-User`, an `AbortSignal` on every read.
 
 | Function | Endpoint | Status |
 |---|---|---|
-| `fetchDatasets` | `GET /datasets` | **proposed**, falls back to derived |
-| `fetchDataset` | `GET /datasets/{id}` | **proposed**, resolves `null` when absent |
-| `fetchDatasetTaskPage` | `GET /tasks?provenance=benchmark_reference` | real |
+| `fetchDatasets` | `GET /datasets` | **proposed**, derived fallback |
+| `fetchDataset` | `GET /datasets/{id}` | **proposed**, `undefined` when absent |
+| `fetchSectorFacets` | `GET /tasks/facets?field=domain` | **proposed**, derived by paging |
+| `fetchCorpusTaskPage` | `GET /tasks?provenance=benchmark_reference` | real |
 | `fetchTaskInspection` | `GET /tasks/{id}` + `GET /authoring/tasks/{id}/workspace` | real |
-| `fetchTaskTree` | `GET /tasks/{id}/tree` | **proposed**, resolves `null` when absent |
+| `fetchTaskRuns` | `GET /trials?task_id=` + bundled corpus | real, visibility-capped |
+| `fetchTaskManifest` | `GET /tasks/{id}/tree` | **proposed**, `undefined` when absent |
 
-**The rule for a proposed endpoint**: a response that means *this route does not
-exist* (404, 405, 501) resolves to `null`, and the page renders an
-`UnavailablePanel`. Every other failure — 403, 500, a malformed body — throws,
-because a permissions bug and a network failure must not be disguised as a
-missing feature. That distinction is what keeps the stub honest.
+**The rule for a proposed endpoint**: a response meaning *this route does not
+exist* (404, 405, 501) resolves to `undefined` and the page renders an
+`UnavailablePanel` naming it. Every other failure — 403, 500, a malformed body
+— throws. A permissions bug must never be disguised as a missing feature.
 
-Hooks go in `web/src/data/hooks.ts` beside the existing ones, keyed through the
-central `queryKeys` object.
+**The derived sector fallback** pages `GET /tasks?provenance=benchmark_reference`
+at the server's `max_page_size` of 200 and tallies `domain`, capped at 10 pages
+and reporting `truncated` if it hits the cap. Three requests cover today's 480
+tasks. It is bounded, it is labelled on screen, and it disappears the moment a
+facet endpoint exists.
 
 ## Deliberately out of scope
 
-- Client-side full-text search over 480 tasks. The server has `q`; a second
-  search that disagrees with the count is worse than no search.
-- File *content* viewing. `GET /tasks/{id}/files/{path}` does not exist, and the
-  manifest is enough to see what a task contains.
-- A dedicated launch surface. Ticket 104 owns it; `Run` links to the workbench.
+- Rebuilding the trajectory reader. `/bench/[trial]` and `/trials/[id]` exist;
+  this hierarchy links into them.
+- Client-side full-text search. The server has `q`.
+- A dedicated launch surface — ticket 104 owns it; `Run` links to the workbench.
 - Any backend code. Every gap is reported, none is filled in this branch.

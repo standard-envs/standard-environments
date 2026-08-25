@@ -175,3 +175,98 @@ affordance should link there rather than duplicate credential/agent selection.
 
 None of these need new storage work — every field named above is already a
 column or already in the layer manifest.
+
+---
+
+# Survey addendum — the Bench hierarchy brief
+
+Added after the principal's annotated-screenshot brief (sectors → benchmarks →
+tasks → task composition + runs → traces). Everything below is new research
+prompted by that brief; §1–3 above stand unchanged.
+
+## 4. The existing Bench surface
+
+`web/src/app/(app)/bench/bench-index.tsx` (138 ln) and
+`bench/[trial]/bench-trial.tsx`. This is the visual language the brief says to
+extend, and it is worth naming precisely because the annotation points at it:
+
+- A `section` per task: `rounded-[var(--radius-lg)] border border-border bg-panel`,
+  with an `bg-elev` header carrying the monospace `org/name`, the validity-gate
+  chip, and a **spread chip** — `all agents failed` (err) / `agents split`
+  (accent) / `all agents passed` (ok), computed in `Spread()`.
+- A `ul` of trial rows beneath it. Each row: a 42px monospace score coloured
+  ok/err (and a **dash, never a zero**, for a void trial), then
+  `agent` over `model · N steps · N tool calls · duration`, an optional
+  exception chip, and a right-aligned cost.
+- The whole row is a `Link` to `/bench/{trialId}` — the trajectory reader.
+
+**It is fed by bundled static JSON, not the API.** `web/src/data/real/`
+(`manifest.json`, `verdicts.json`, `gates.json`, plus `public/trials/<id>.json`)
+holds 14 trials across 7 tasks, extracted by `scripts/extract-trials.mjs`.
+`RealTrialIndexEntry` carries `taskId`, `taskDigest`, `agent`, `model`,
+`reward`, `stepCount`, `toolCallCount`, `startedAt`/`finishedAt`, `costUsd`,
+`exceptionType` — exactly the Bench row.
+
+## 5. Where "sector" lives — it already exists, nothing to invent
+
+`tasks.domain` **is** the sector, and it is already a promoted column and
+already a server-side filter on `GET /tasks`.
+
+The chain, verified end to end:
+
+1. `packages/ge-adapter-apex/src/ge_adapter_apex/adapter.py:269` writes
+   `apex_domain` into each task's `[metadata]`, and
+   `loader.py:193-196` reads it back with the comment
+   *"`domain` is APEX's vertical (\"Investment Banking\"); `category` is the
+   coarser grouping. Both are promoted by the ingest, so both are read."*
+2. `packages/ge-adapter-apex/tests/test_loader.py:43,132` pins the value:
+   `domain = "Investment Banking"`.
+3. `services/api/src/ge_api/services/bundles.py:312` promotes it:
+   `domain=_first_str(metadata.get("domain"), metadata.get("category"),
+   profile.get("domain")) or "uncategorized"`.
+4. `routers/tasks.py:117` exposes it: `?domain=` is an exact-match filter.
+
+So a sector is `tasks.domain`, human-readable, one per task, filterable today.
+The slug also lands in `tasks.tags` — `adapter.py:242-246` builds
+`keywords = [slugify(domain), slugify(expected_output), "apex-agents"]`, and
+`bundles.py:317` reads `tags` from `metadata.tags` falling back to
+`[task] keywords`.
+
+**Two real gaps, neither requiring a taxonomy:**
+
+- The coarser `category` ("professional-services") is only a *fallback* for
+  `domain` and is **never promoted on its own**. If the principal wants a
+  two-level sector family (coarse category → vertical), the coarse level exists
+  in the bundle and not in the database.
+- There is **no facet endpoint**. Nothing returns the distinct set of domains
+  with counts, so rendering "benchmarks by sector" means either a new endpoint
+  or paging the corpus (480 tasks at `max_page_size = 200`, so 3 requests).
+
+## 6. Runs and traces — the level the API cannot serve yet
+
+`GET /trials` accepts exactly the filters this hierarchy needs — `task_id`,
+`task_name`, `agent_name`, `model_name`, `dataset_source`, `min_reward` —
+**but** `routers/trials.py:180` restricts every non-admin to their own trials:
+
+```python
+if not principal.is_admin:
+    conditions.append(Trial.submitted_by == principal.user_id)
+```
+
+with the standing comment *"Cached public trials for the task explorer
+(SPEC 8.5) will need a broader rule; the narrow one is the safe default."*
+That is precisely this brief's level 5. A browsing contributor asking "show me
+every run of this task" gets an empty page today, and the emptiness is a
+visibility rule rather than an absence of data.
+
+**Traces are thinner still.** Two surfaces read trajectories:
+
+- `/bench/[trial]` — real trajectory + diagnostics, but only for the 14
+  **bundled** trials, fetched from `public/trials/<id>.json`.
+- `/trials/[id]` — API-backed, and its transcript is deliberately **empty**:
+  `data/client.ts:630` states the trial API promotes run metadata and rewards
+  but not ATIF transcript steps, and that replaying demo steps under a real
+  UUID would manufacture evidence.
+
+So "the traces from each run" is real for the bundled corpus and unavailable
+for API trials until the trial API serves ATIF.
