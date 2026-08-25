@@ -1,0 +1,678 @@
+"""Ticket 116 M2: shared fixtures for canonical dataset publication tests.
+
+Every `ValidatedDatasetImport` here comes out of the real
+`HarborDatasetImporter` running against a real on-disk dataset tree. None of
+them is hand-assembled, because a hand-built one would let a publisher test
+pass against records M1 would never have produced -- which is exactly the
+class of bug the preflight exists to catch.
+
+**Why the capturing publisher copies the snapshots.** The importer owns its
+snapshot root and removes it in a `finally`, so the paths inside the captured
+`ValidatedDatasetImport` are gone by the time the fixture returns. The
+publisher therefore relocates each snapshot into a directory the test owns and
+rebuilds the container around the *same* record objects. The records -- the
+part a test could get wrong -- are still M1's.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import shutil
+import tempfile
+import weakref
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+from uuid import UUID, uuid4
+
+import pytest
+import rfc8785
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import CanonicalDatasetPublication, CatalogApp, RegistryComponent
+from ge_api.db.tables import Task as TaskRow
+from ge_api.services.bundles import harbor_content_digest
+from ge_api.services.harbor_dataset_import import (
+    AppRecord,
+    HarborDatasetImporter,
+    ImportLimits,
+    ImportReport,
+    LocalManifestReader,
+    ManifestLocation,
+    ValidatedComponentSnapshot,
+    ValidatedDatasetImport,
+    ValidatedObjectSnapshot,
+    ValidatedTaskSnapshot,
+)
+from ge_api.services.harbor_dataset_publish import (
+    PostgresDatasetPublisher,
+    SessionScope,
+)
+from ge_api.services.image_spec import directory_digest
+from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
+from ge_core.models.catalog import ComponentKind, McpTransport, SecurityReviewState
+from ge_core.ports.identity import Principal, Role
+from ge_core.ports.storage import ObjectStorage, StoredObject
+
+MANIFEST_NAME = "harbor-dataset-manifest.v1.json"
+SOURCE_DATASET_ROOT = Path(__file__).parent / "data/harbor-dataset-v1"
+COMPONENT_PATH = "components/secret-app"
+COMPONENT_SLUG = "secret-app"
+COMPONENT_VERSION = "1.0.0"
+
+
+@dataclass(frozen=True, slots=True)
+class CanonicalFixture:
+    root: Path
+    manifest_digest: str
+
+
+def _sha256(data: bytes) -> str:
+    return f"sha256:{hashlib.sha256(data).hexdigest()}"
+
+
+def _write_object(root: Path, data: bytes) -> str:
+    digest = _sha256(data)
+    hexdigest = digest.removeprefix("sha256:")
+    target = root / "objects/sha256" / hexdigest[:2] / hexdigest[2:4] / hexdigest
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(data)
+    return digest
+
+
+def _tree_entries(root: Path) -> list[LayerEntry]:
+    """The layer entries `LocalManifestReader.snapshot_tree` would produce.
+
+    Same rule the reader applies: directories carry no metadata, files carry
+    content digest, size, and a mode normalised to 0644/0755 by the execute
+    bit alone.
+    """
+    entries: list[LayerEntry] = []
+    for path in sorted(root.rglob("*"), key=lambda item: item.relative_to(root)):
+        relative = path.relative_to(root).as_posix()
+        if path.is_dir():
+            entries.append(LayerEntry(path=relative, directory=True))
+            continue
+        payload = path.read_bytes()
+        entries.append(
+            LayerEntry(
+                path=relative,
+                digest=_sha256(payload),
+                size=len(payload),
+                mode=0o755 if path.stat().st_mode & 0o111 else 0o644,
+            )
+        )
+    return entries
+
+
+def _tree_resources(entries: list[LayerEntry]) -> dict[str, int]:
+    files = [entry for entry in entries if not entry.directory]
+    return {
+        "file_count": len(files),
+        "logical_bytes": sum(entry.size or 0 for entry in files),
+        "max_file_bytes": max((entry.size or 0 for entry in files), default=0),
+    }
+
+
+def _read_manifest(root: Path) -> dict[str, Any]:
+    return json.loads((root / MANIFEST_NAME).read_bytes())
+
+
+def _write_manifest(root: Path, document: dict[str, Any]) -> str:
+    raw = rfc8785.dumps(document) + b"\n"
+    (root / MANIFEST_NAME).write_bytes(raw)
+    return _sha256(raw)
+
+
+def write_base_fixture(root: Path) -> CanonicalFixture:
+    """The checked-in single-task, no-app dataset, copied somewhere writable."""
+    shutil.copytree(SOURCE_DATASET_ROOT, root)
+    raw = (root / MANIFEST_NAME).read_bytes()
+    return CanonicalFixture(root=root, manifest_digest=_sha256(raw))
+
+
+def write_acceptance_fixture(root: Path) -> CanonicalFixture:
+    """The M1 fixture plus one exact reviewed component tree."""
+    source = Path(__file__).parent / "data/harbor-dataset-v1"
+    shutil.copytree(source, root)
+    manifest_path = root / MANIFEST_NAME
+    document = json.loads(manifest_path.read_bytes())
+    component_root = root / COMPONENT_PATH
+    component_root.mkdir(parents=True)
+    payload = b"ticket116 reviewed component fixture\n"
+    (component_root / "component.txt").write_bytes(payload)
+    blob_digest = _write_object(root, payload)
+    layer_bytes = encode_layer_manifest(
+        [
+            LayerEntry(
+                path="component.txt",
+                digest=blob_digest,
+                size=len(payload),
+                mode=0o644,
+            )
+        ]
+    )
+    layer_digest = _write_object(root, layer_bytes)
+    component_digest = directory_digest(component_root)
+    app = {
+        "component": {
+            "digest": component_digest,
+            "kind": "catalog_app",
+            "layer_manifest_digest": layer_digest,
+            "path": COMPONENT_PATH,
+            "resources": {
+                "file_count": 1,
+                "logical_bytes": len(payload),
+                "max_file_bytes": len(payload),
+            },
+        },
+        "definition": {
+            "args": ["serve"],
+            "command": "secret-app",
+            "credentials": [],
+            "description": "Ticket 116 reviewed app fixture",
+            "image_ref": None,
+            "install_lines": ["pip install secret-app==1.0.0"],
+            "is_stateful": False,
+            "license_expression": "MIT",
+            "name": "Secret App",
+            "seed_data_digest": None,
+            "source_commit": "1" * 40,
+            "source_repo_url": "https://example.invalid/secret-app.git",
+            "state_dump_command": None,
+            "state_dump_path": None,
+            "tools": [],
+            "transport": "stdio",
+            "url": None,
+        },
+        "identity": COMPONENT_SLUG,
+        "slug": COMPONENT_SLUG,
+        "version": COMPONENT_VERSION,
+    }
+    document["apps"] = [app]
+    document["tasks"][0]["app_identities"] = [app["identity"]]
+    document["objects"].extend(
+        [
+            {
+                "content_type": None,
+                "digest": blob_digest,
+                "kind": "blob",
+                "size_bytes": len(payload),
+            },
+            {
+                "content_type": "application/vnd.ge.layer-manifest+json",
+                "digest": layer_digest,
+                "kind": "layered_manifest",
+                "size_bytes": len(layer_bytes),
+            },
+        ]
+    )
+    document["objects"].sort(key=lambda item: item["digest"])
+    raw = rfc8785.dumps(document) + b"\n"
+    manifest_path.write_bytes(raw)
+    return CanonicalFixture(root=root, manifest_digest=_sha256(raw))
+
+
+def write_two_task_fixture(root: Path) -> CanonicalFixture:
+    """The M1 fixture with a second, genuinely distinct task bundle.
+
+    The copy differs only in `[task] name`, which is enough to make every
+    derived identity -- Harbor digest, layer manifest, and the `task.toml`
+    blob -- differ too, so ordinal 1 is a real member rather than the same
+    bytes counted twice.
+    """
+    write_base_fixture(root)
+    document = _read_manifest(root)
+    original = document["tasks"][0]
+    source_dir = root / original["bundle_path"]
+    target_dir = root / "tasks/minimal-no-app-2"
+    shutil.copytree(source_dir, target_dir)
+    task_toml = target_dir / "task.toml"
+    renamed = task_toml.read_bytes().replace(
+        b'name = "fixture/minimal-no-app"', b'name = "fixture/minimal-no-app-2"'
+    )
+    task_toml.write_bytes(renamed)
+    renamed_digest = _write_object(root, renamed)
+    entries = _tree_entries(target_dir)
+    layer_bytes = encode_layer_manifest(entries)
+    layer_digest = _write_object(root, layer_bytes)
+    second = dict(original)
+    second["ordinal"] = 1
+    second["source_task_id"] = "minimal-no-app-2"
+    second["harbor_name"] = "fixture/minimal-no-app-2"
+    second["bundle_path"] = "tasks/minimal-no-app-2"
+    second["bundle_digest"] = harbor_content_digest(target_dir)
+    second["bundle_manifest_digest"] = layer_digest
+    second["resources"] = _tree_resources(entries)
+    document["tasks"] = [original, second]
+    document["objects"].append(
+        {
+            "content_type": "application/vnd.ge.layer-manifest+json",
+            "digest": layer_digest,
+            "kind": "layered_manifest",
+            "size_bytes": len(layer_bytes),
+        }
+    )
+    document["objects"].append(
+        {
+            "content_type": None,
+            "digest": renamed_digest,
+            "kind": "blob",
+            "size_bytes": len(renamed),
+        }
+    )
+    document["objects"].sort(key=lambda item: item["digest"])
+    return CanonicalFixture(root=root, manifest_digest=_write_manifest(root, document))
+
+
+def admin_principal(user_id: str = "dev-admin") -> Principal:
+    return Principal(user_id=user_id, role=Role.ADMIN, display_name="Dev Admin")
+
+
+def valid_storage() -> ObjectStorage:
+    """A real local CAS in a throwaway directory that cleans itself up."""
+    root = Path(tempfile.mkdtemp(prefix="ge-p116-cas-"))
+    storage = LocalFileStorage(root / "blobs")
+    weakref.finalize(storage, shutil.rmtree, root, True)
+    return storage
+
+
+class RecordingStorage:
+    """Delegating `ObjectStorage` that records every write it is asked to do.
+
+    Only the writes: a test that asserts "nothing was uploaded" is asserting
+    about bytes entering CAS, and a read would be a false positive.
+    """
+
+    def __init__(self, inner: ObjectStorage) -> None:
+        self._inner = inner
+        self.calls: list[str] = []
+
+    async def put_bytes(
+        self, data: bytes, *, content_type: str | None = None
+    ) -> StoredObject:
+        self.calls.append("put_bytes")
+        return await self._inner.put_bytes(data, content_type=content_type)
+
+    async def put_file(
+        self,
+        source: Path,
+        *,
+        expected_digest: str,
+        content_type: str | None = None,
+    ) -> StoredObject:
+        self.calls.append("put_file")
+        return await self._inner.put_file(
+            source, expected_digest=expected_digest, content_type=content_type
+        )
+
+    async def put_dir(self, source: Path) -> StoredObject:
+        self.calls.append("put_dir")
+        return await self._inner.put_dir(source)
+
+    async def put_dir_layered(self, source: Path) -> StoredObject:
+        self.calls.append("put_dir_layered")
+        return await self._inner.put_dir_layered(source)
+
+    async def materialise_dir(self, digest: str, target: Path) -> None:
+        await self._inner.materialise_dir(digest, target)
+
+    async def get_bytes(self, digest: str) -> bytes:
+        return await self._inner.get_bytes(digest)
+
+    async def extract_dir(self, digest: str, target: Path) -> None:
+        await self._inner.extract_dir(digest, target)
+
+    async def exists(self, digest: str) -> bool:
+        return await self._inner.exists(digest)
+
+    def iter_digests(self, prefix: str = "") -> AsyncIterator[str]:
+        return self._inner.iter_digests(prefix)
+
+    async def url_for(self, digest: str, *, expires_seconds: int = 900) -> str:
+        return await self._inner.url_for(digest, expires_seconds=expires_seconds)
+
+
+def session_scope_for(session: AsyncSession) -> SessionScope:
+    """A `SessionScope` over the suite's rolled-back test session.
+
+    It deliberately does not commit: the fixture session lives inside an outer
+    transaction the suite rolls back, and a commit here would end it.
+    """
+
+    @asynccontextmanager
+    async def scope() -> AsyncIterator[AsyncSession]:
+        yield session
+
+    return scope
+
+
+def publisher_for_session(
+    session: AsyncSession,
+    admin_user_id: str,
+    *,
+    storage: ObjectStorage | None = None,
+) -> PostgresDatasetPublisher:
+    return PostgresDatasetPublisher(
+        principal=admin_principal(admin_user_id),
+        storage=storage if storage is not None else valid_storage(),
+        session_scope=session_scope_for(session),
+    )
+
+
+def _copy_tree(source: Path, destination: Path) -> Path:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(source, destination)
+    return destination
+
+
+def _copy_file(source: Path, destination: Path) -> Path:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source, destination)
+    return destination
+
+
+def relocate_snapshots(
+    validated: ValidatedDatasetImport, destination: Path
+) -> ValidatedDatasetImport:
+    """Move M1's snapshots somewhere the importer's cleanup will not reach."""
+    return ValidatedDatasetImport(
+        manifest=validated.manifest,
+        manifest_bytes=validated.manifest_bytes,
+        manifest_digest=validated.manifest_digest,
+        tasks=tuple(
+            ValidatedTaskSnapshot(
+                record=item.record,
+                snapshot=_copy_tree(
+                    item.snapshot,
+                    destination / "tasks" / str(index) / item.snapshot.name,
+                ),
+            )
+            for index, item in enumerate(validated.tasks)
+        ),
+        components=tuple(
+            ValidatedComponentSnapshot(
+                record=item.record,
+                snapshot=_copy_tree(
+                    item.snapshot,
+                    destination / "components" / str(index) / item.snapshot.name,
+                ),
+            )
+            for index, item in enumerate(validated.components)
+        ),
+        objects=tuple(
+            ValidatedObjectSnapshot(
+                record=item.record,
+                snapshot=_copy_file(
+                    item.snapshot,
+                    destination / "objects" / str(index) / item.snapshot.name,
+                ),
+            )
+            for index, item in enumerate(validated.objects)
+        ),
+    )
+
+
+class CapturingPublisher:
+    """Keeps the `ValidatedDatasetImport` M1 built and writes nothing."""
+
+    def __init__(self, destination: Path) -> None:
+        self._destination = destination
+        self.captured: ValidatedDatasetImport | None = None
+
+    async def publish(self, validated: ValidatedDatasetImport) -> ImportReport:
+        self.captured = relocate_snapshots(validated, self._destination)
+        return ImportReport(
+            "accepted",
+            validated.manifest_digest,
+            validated.manifest.format_version,
+            (
+                validated.manifest.dataset.name,
+                validated.manifest.dataset.version,
+                validated.manifest.dataset.source_revision.kind,
+                validated.manifest.dataset.source_revision.value,
+            ),
+            len(validated.tasks),
+            len(validated.components),
+            (),
+        )
+
+
+async def validated_import(
+    fixture: CanonicalFixture, keep: Path
+) -> ValidatedDatasetImport:
+    """Run the real importer over `fixture` and keep what it validated."""
+    publisher = CapturingPublisher(keep)
+    importer = HarborDatasetImporter(
+        principal=admin_principal(),
+        reader=LocalManifestReader(),
+        publisher=publisher,
+        limits=ImportLimits(),
+    )
+    report = await importer.import_harbor_dataset(
+        ManifestLocation(root=fixture.root), fixture.manifest_digest
+    )
+    if report.status != "accepted" or publisher.captured is None:
+        raise AssertionError(
+            f"fixture did not validate: {report.status} "
+            f"{[item.code for item in report.diagnostics]}"
+        )
+    return publisher.captured
+
+
+# -- pytest fixtures ---------------------------------------------------------
+
+
+@pytest.fixture
+def canonical_fixture(tmp_path: Path) -> CanonicalFixture:
+    return write_base_fixture(tmp_path / "dataset")
+
+
+@pytest.fixture
+def canonical_app_fixture(tmp_path: Path) -> CanonicalFixture:
+    return write_acceptance_fixture(tmp_path / "dataset-app")
+
+
+@pytest.fixture
+def canonical_two_task_fixture(tmp_path: Path) -> CanonicalFixture:
+    return write_two_task_fixture(tmp_path / "dataset-two-task")
+
+
+@pytest.fixture
+async def canonical_import(
+    canonical_fixture: CanonicalFixture, tmp_path: Path
+) -> ValidatedDatasetImport:
+    return await validated_import(canonical_fixture, tmp_path / "keep-base")
+
+
+@pytest.fixture
+async def canonical_app_import(
+    canonical_app_fixture: CanonicalFixture, tmp_path: Path
+) -> ValidatedDatasetImport:
+    return await validated_import(canonical_app_fixture, tmp_path / "keep-app")
+
+
+@pytest.fixture
+async def canonical_two_task_import(
+    canonical_two_task_fixture: CanonicalFixture, tmp_path: Path
+) -> ValidatedDatasetImport:
+    return await validated_import(canonical_two_task_fixture, tmp_path / "keep-two")
+
+
+# -- relational seeding ------------------------------------------------------
+
+
+async def canonical_publication_count(session: AsyncSession) -> int:
+    return (
+        await session.scalar(
+            sa.select(sa.func.count()).select_from(CanonicalDatasetPublication)
+        )
+    ) or 0
+
+
+@dataclass(frozen=True, slots=True)
+class ReviewedComponent:
+    app_id: UUID
+    component_id: UUID
+    digest: str
+
+
+async def insert_reviewed_component(
+    session: AsyncSession,
+    admin_user_id: str,
+    record: AppRecord,
+    *,
+    app_state: SecurityReviewState,
+    component_state: SecurityReviewState,
+    digest: str | None = None,
+    org: str = "fixture",
+    superseded: bool = False,
+    app_id: UUID | None = None,
+) -> ReviewedComponent:
+    """One catalog app plus one `catalog_app` component bound to it.
+
+    Mirrors the ticket-113 binding exactly: the component's `name` is the
+    app's slug and its `version` is the app's version, because that is what
+    the authoring selector requires and what this preflight has to agree with.
+    """
+    if app_id is None:
+        app = CatalogApp(
+            slug=record.slug,
+            name=record.definition.name,
+            version=record.version,
+            source_repo_url=record.definition.source_repo_url,
+            source_commit=record.definition.source_commit,
+            license=record.definition.license_expression,
+            transport=McpTransport.STDIO,
+            command=record.definition.command,
+            review_state=app_state,
+            submitted_by=admin_user_id,
+        )
+        session.add(app)
+        await session.flush()
+        app_id = app.app_id
+    component = RegistryComponent(
+        kind=ComponentKind.CATALOG_APP,
+        org=org,
+        name=record.slug,
+        version=record.version,
+        digest=digest if digest is not None else record.component.digest,
+        publisher_id=admin_user_id,
+        app_id=app_id,
+        review_state=component_state,
+    )
+    session.add(component)
+    await session.flush()
+    if superseded:
+        component.superseded_by_component_id = component.component_id
+        await session.flush()
+    return ReviewedComponent(
+        app_id=app_id, component_id=component.component_id, digest=component.digest
+    )
+
+
+async def seed_component_case(
+    session: AsyncSession,
+    admin_user_id: str,
+    validated: ValidatedDatasetImport,
+    case: str,
+) -> None:
+    """Put the catalog into exactly one unsafe state for the declared app."""
+    record = validated.components[0].record
+    approved = SecurityReviewState.APPROVED
+    submitted = SecurityReviewState.SUBMITTED
+    if case == "unknown":
+        return
+    if case == "app_unapproved":
+        await insert_reviewed_component(
+            session,
+            admin_user_id,
+            record,
+            app_state=submitted,
+            component_state=approved,
+        )
+        return
+    if case == "component_unapproved":
+        await insert_reviewed_component(
+            session,
+            admin_user_id,
+            record,
+            app_state=approved,
+            component_state=submitted,
+        )
+        return
+    if case == "superseded":
+        await insert_reviewed_component(
+            session,
+            admin_user_id,
+            record,
+            app_state=approved,
+            component_state=approved,
+            superseded=True,
+        )
+        return
+    if case == "ambiguous":
+        first = await insert_reviewed_component(
+            session,
+            admin_user_id,
+            record,
+            app_state=approved,
+            component_state=approved,
+        )
+        await insert_reviewed_component(
+            session,
+            admin_user_id,
+            record,
+            app_state=approved,
+            component_state=approved,
+            org="fixture-mirror",
+            app_id=first.app_id,
+        )
+        return
+    if case == "digest_mismatch":
+        await insert_reviewed_component(
+            session,
+            admin_user_id,
+            record,
+            app_state=approved,
+            component_state=approved,
+            digest=_sha256(b"a tree that is not the declared component"),
+        )
+        return
+    raise AssertionError(case)
+
+
+async def seed_conflicting_task(
+    session: AsyncSession,
+    admin_user_id: str,
+    validated: ValidatedDatasetImport,
+    conflict_field: str,
+) -> None:
+    """Occupy the declared Harbor identity with bytes that are not the import's."""
+    record = validated.tasks[0].record
+    org, _, name = record.harbor_name.partition("/")
+    wrong = _sha256(f"conflicting-{conflict_field}-{uuid4()}".encode())
+    if conflict_field == "bundle_digest":
+        digest, archive_digest = wrong, record.bundle_manifest_digest
+    elif conflict_field == "bundle_manifest_digest":
+        digest, archive_digest = record.bundle_digest, wrong
+    else:
+        raise AssertionError(conflict_field)
+    session.add(
+        TaskRow(
+            org=org,
+            name=name,
+            version=1,
+            digest=digest,
+            archive_digest=archive_digest,
+            contributor_id=admin_user_id,
+            title="Conflicting canonical identity",
+            domain="test",
+        )
+    )
+    await session.flush()
