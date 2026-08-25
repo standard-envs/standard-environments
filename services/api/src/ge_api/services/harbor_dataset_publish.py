@@ -1,4 +1,4 @@
-"""Ticket 116 M2: the preflight half of canonical dataset publication.
+"""Ticket 116 M2: the preflight and upload halves of canonical publication.
 
 M1 (`harbor_dataset_import`) proves a manifest describes the bytes on disk.
 This module answers the questions that need the database: is this exact
@@ -18,7 +18,17 @@ with this one.
 **The preflight writes nothing.** Not to storage, not to Postgres. An import
 that uploaded a dataset's bytes and only then discovered its app was never
 reviewed has already published the thing review exists to gate, so every
-refusal below happens while the only cost paid is a few SELECTs.
+refusal in `precheck` happens while the only cost paid is a few SELECTs.
+
+**Uploads come next, and still write no row.** `upload` puts the manifest,
+every task bundle, every component tree, and every standalone inventory object
+into CAS, then checks the store's receipt against what V1 declared -- so the
+publication transaction that follows can write digests storage has confirmed
+rather than digests a manifest asserted. A disagreement is a refusal
+(`publication_conflict`); an adapter failure propagates untouched. Either way
+nothing relational has happened yet, which is what makes both outcomes a retry
+rather than a cleanup. The writes are content-addressed, so the retry stores
+the same bytes at the same addresses.
 
 **The component rule is ticket 113's, not the trigger's.** The
 `validate_canonical_component_binding()` constraint trigger (migration
@@ -48,11 +58,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import CanonicalDatasetPublication, CatalogApp, RegistryComponent
 from ge_api.db.tables import Task as TaskRow
-from ge_api.services.bundles import lock_task_identity
+from ge_api.services.bundles import (
+    PreparedBundle,
+    lock_task_identity,
+    prepare_bundle,
+)
 from ge_api.services.harbor_dataset_import import ValidatedDatasetImport
 from ge_core.models.catalog import ComponentKind, SecurityReviewState
 from ge_core.ports.identity import Principal
-from ge_core.ports.storage import ObjectStorage
+from ge_core.ports.storage import ObjectStorage, StoredObject
 
 SessionScope = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 
@@ -206,6 +220,47 @@ async def _classify_locked(
     return PublicationPrecheck(duplicate=False, components=tuple(resolved))
 
 
+#: What the manifest object is stored as. A content type rather than a bare
+#: blob so a store browsed by hand says what the bytes are, and so a future
+#: reader can select manifests without consulting the relational side.
+MANIFEST_CONTENT_TYPE = "application/vnd.ge.harbor-dataset-manifest.v1+json"
+
+
+@dataclass(frozen=True, slots=True)
+class UploadedComponent:
+    """One resolved app whose component tree is now in CAS."""
+
+    resolved: ResolvedComponent
+    layer_manifest_digest: str
+
+
+@dataclass(frozen=True, slots=True)
+class UploadedDataset:
+    """Every receipt the publication transaction is allowed to write from.
+
+    Holding receipts rather than the declarations they were checked against is
+    deliberate: the transaction that follows writes what storage confirmed, so
+    a value that never survived a receipt check cannot reach a row.
+    """
+
+    tasks: tuple[PreparedBundle, ...]
+    components: tuple[UploadedComponent, ...]
+    objects: tuple[StoredObject, ...]
+
+
+def _require_receipt(actual: str, expected: str) -> None:
+    """Refuse when the store's receipt disagrees with the V1 declaration.
+
+    A disagreement is a conflict, not an outage: the bytes went somewhere, and
+    the address they landed at is not the one the manifest published. Treating
+    it as a refusal rather than letting it through is the difference between
+    an import that fails and a dataset whose rows point at content nobody
+    declared.
+    """
+    if actual != expected:
+        raise PublicationRefused("publication_conflict", kind="storage")
+
+
 class PostgresDatasetPublisher:
     """Publishes a validated canonical dataset into Postgres and CAS.
 
@@ -230,3 +285,66 @@ class PostgresDatasetPublisher:
         async with self._session_scope() as session:
             await _lock_publication_identities(session, validated)
             return await _classify_locked(session, validated)
+
+    async def upload(
+        self,
+        validated: ValidatedDatasetImport,
+        resolved: tuple[ResolvedComponent, ...],
+    ) -> UploadedDataset:
+        """Put every declared byte in CAS and check what the store says back.
+
+        Runs between `precheck` and the publication transaction, and writes
+        nothing relational. That ordering is what makes a storage failure
+        cheap: an adapter `OSError` or `TimeoutError` propagates from here with
+        no row to undo, and the content-addressed writes it already made are
+        the same bytes a retry would write again.
+
+        Order is fixed and observable -- manifest, tasks in manifest ordinal
+        order, components in app-identity order, standalone objects in digest
+        order -- so two runs of the same dataset issue the same calls, and a
+        test can assert on the sequence rather than on a set.
+        """
+        manifest_receipt = await self._storage.put_bytes(
+            validated.manifest_bytes,
+            content_type=MANIFEST_CONTENT_TYPE,
+        )
+        _require_receipt(manifest_receipt.digest, validated.manifest_digest)
+        if manifest_receipt.size_bytes != len(validated.manifest_bytes):
+            raise PublicationRefused("publication_conflict", kind="storage")
+        prepared_tasks: list[PreparedBundle] = []
+        for task in validated.tasks:
+            prepared = await prepare_bundle(self._storage, task.snapshot, layered=True)
+            _require_receipt(prepared.digest, task.record.bundle_digest)
+            _require_receipt(
+                prepared.archive_digest, task.record.bundle_manifest_digest
+            )
+            prepared_tasks.append(prepared)
+        resolved_by_identity = {item.app_identity: item for item in resolved}
+        uploaded_components: list[UploadedComponent] = []
+        for entry in sorted(
+            validated.components, key=lambda item: item.record.identity
+        ):
+            component_receipt = await self._storage.put_dir_layered(entry.snapshot)
+            _require_receipt(
+                component_receipt.digest, entry.record.component.layer_manifest_digest
+            )
+            uploaded_components.append(
+                UploadedComponent(
+                    resolved=resolved_by_identity[entry.record.identity],
+                    layer_manifest_digest=component_receipt.digest,
+                )
+            )
+        uploaded_objects: list[StoredObject] = []
+        for item in sorted(validated.objects, key=lambda value: value.record.digest):
+            object_receipt = await self._storage.put_file(
+                item.snapshot,
+                expected_digest=item.record.digest,
+                content_type=item.record.content_type,
+            )
+            _require_receipt(object_receipt.digest, item.record.digest)
+            if object_receipt.size_bytes != item.record.size_bytes:
+                raise PublicationRefused("publication_conflict", kind="storage")
+            uploaded_objects.append(object_receipt)
+        return UploadedDataset(
+            tuple(prepared_tasks), tuple(uploaded_components), tuple(uploaded_objects)
+        )

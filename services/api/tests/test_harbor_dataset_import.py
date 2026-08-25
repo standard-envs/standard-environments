@@ -17,7 +17,32 @@ from typing import Any
 
 import pytest
 
+# Re-exported in the redundant-alias form (`x as x`) so a test parameter of the
+# same name does not read as a redefinition of the import it resolves against.
+from harbor_dataset_test_support import (
+    FailingStorage,
+    PublisherFactory,
+    RecordingStorage,
+    ReviewedComponent,
+    WrongReceiptStorage,
+    canonical_publication_count,
+)
+from harbor_dataset_test_support import canonical_app_fixture as canonical_app_fixture
+from harbor_dataset_test_support import canonical_app_import as canonical_app_import
+from harbor_dataset_test_support import publisher as publisher
+from harbor_dataset_test_support import publisher_factory as publisher_factory
+from harbor_dataset_test_support import recording_storage as recording_storage
+from harbor_dataset_test_support import (
+    reviewed_canonical_component as reviewed_canonical_component,
+)
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from ge_api.services.bundles import harbor_content_digest, parse_bundle
+from ge_api.services.harbor_dataset_import import ValidatedDatasetImport
+from ge_api.services.harbor_dataset_publish import (
+    PostgresDatasetPublisher,
+    PublicationRefused,
+)
 from ge_api.services.image_spec import directory_digest
 from ge_core.layer_manifest import (
     LayerEntry,
@@ -1483,3 +1508,75 @@ async def test_cleanup_errors_are_not_silently_ignored(
 
     with pytest.raises(OSError, match="cleanup failed"):
         await _run(DATASET_ROOT, snapshot_parent=tmp_path)
+
+
+# -- M2 verified uploads ------------------------------------------------------
+#
+# Every assertion below is about the receipt storage hands back, not about the
+# bytes we sent. A publisher that trusted its own inputs would pass a digest
+# check it performed against itself; the only check worth making is that what
+# the store says it holds is what the manifest declared.
+
+
+async def test_manifest_task_component_upload_receipts_equal_declarations(
+    publisher: PostgresDatasetPublisher,
+    canonical_app_import: ValidatedDatasetImport,
+    recording_storage: RecordingStorage,
+    reviewed_canonical_component: ReviewedComponent,
+) -> None:
+    precheck = await publisher.precheck(canonical_app_import)
+    uploaded = await publisher.upload(canonical_app_import, precheck.components)
+
+    assert recording_storage.calls == [
+        "put_bytes",
+        "put_dir_layered",
+        "put_dir_layered",
+        "put_file",
+    ]
+    assert (
+        uploaded.tasks[0].digest == canonical_app_import.tasks[0].record.bundle_digest
+    )
+    assert (
+        uploaded.tasks[0].archive_digest
+        == canonical_app_import.tasks[0].record.bundle_manifest_digest
+    )
+    assert (
+        uploaded.components[0].layer_manifest_digest
+        == canonical_app_import.components[0].record.component.layer_manifest_digest
+    )
+    assert uploaded.objects[0].digest == canonical_app_import.objects[0].record.digest
+
+
+@pytest.mark.parametrize("receipt_kind", ["manifest", "task", "component", "object"])
+async def test_wrong_upload_receipt_refuses_before_relational_write(
+    publisher_factory: PublisherFactory,
+    canonical_app_import: ValidatedDatasetImport,
+    session: AsyncSession,
+    reviewed_canonical_component: ReviewedComponent,
+    receipt_kind: str,
+) -> None:
+    storage = WrongReceiptStorage(receipt_kind)
+    publisher = publisher_factory(storage)
+    precheck = await publisher.precheck(canonical_app_import)
+
+    with pytest.raises(PublicationRefused) as caught:
+        await publisher.upload(canonical_app_import, precheck.components)
+
+    assert caught.value.code == "publication_conflict"
+    assert caught.value.kind == "storage"
+    assert await canonical_publication_count(session) == 0
+
+
+async def test_storage_failure_propagates_with_zero_relational_publication(
+    publisher_factory: PublisherFactory,
+    canonical_app_import: ValidatedDatasetImport,
+    session: AsyncSession,
+    reviewed_canonical_component: ReviewedComponent,
+) -> None:
+    publisher = publisher_factory(FailingStorage(fail_on_call=2))
+    precheck = await publisher.precheck(canonical_app_import)
+
+    with pytest.raises(OSError, match="injected storage failure"):
+        await publisher.upload(canonical_app_import, precheck.components)
+
+    assert await canonical_publication_count(session) == 0

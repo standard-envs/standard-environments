@@ -21,7 +21,7 @@ import json
 import shutil
 import tempfile
 import weakref
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -338,6 +338,108 @@ class RecordingStorage:
         return await self._inner.url_for(digest, expires_seconds=expires_seconds)
 
 
+def _falsified(receipt: StoredObject) -> StoredObject:
+    """The same receipt reporting a digest and a size nothing ever stored."""
+    return receipt.model_copy(
+        update={
+            "digest": _sha256(b"a receipt for bytes that were never written"),
+            "size_bytes": receipt.size_bytes + 1,
+        }
+    )
+
+
+class WrongReceiptStorage(RecordingStorage):
+    """Real CAS that lies in exactly one receipt.
+
+    The bytes still land; only the receipt the publisher reads back is
+    falsified. That is the failure a receipt check exists to catch, and it is
+    the one an adapter cannot catch for us -- a storage that simply refused the
+    write would be exercising `LocalFileStorage`'s own verification rather than
+    the publisher's.
+
+    `put_dir_layered` carries both task bundles and component trees, so the two
+    are told apart by where `relocate_snapshots` put the snapshot: task trees
+    live under `tasks/<index>/`, component trees under `components/<index>/`.
+    """
+
+    #: The `relocate_snapshots` layout, so an unexpected one raises a KeyError
+    #: here rather than quietly labelling a task tree a component.
+    _ROLES = {"tasks": "task", "components": "component"}
+
+    def __init__(self, receipt_kind: str) -> None:
+        super().__init__(valid_storage())
+        self._receipt_kind = receipt_kind
+
+    async def put_bytes(
+        self, data: bytes, *, content_type: str | None = None
+    ) -> StoredObject:
+        receipt = await super().put_bytes(data, content_type=content_type)
+        return _falsified(receipt) if self._receipt_kind == "manifest" else receipt
+
+    async def put_dir_layered(self, source: Path) -> StoredObject:
+        receipt = await super().put_dir_layered(source)
+        role = self._ROLES[source.parent.parent.name]
+        return _falsified(receipt) if self._receipt_kind == role else receipt
+
+    async def put_file(
+        self,
+        source: Path,
+        *,
+        expected_digest: str,
+        content_type: str | None = None,
+    ) -> StoredObject:
+        receipt = await super().put_file(
+            source, expected_digest=expected_digest, content_type=content_type
+        )
+        return _falsified(receipt) if self._receipt_kind == "object" else receipt
+
+
+class FailingStorage(RecordingStorage):
+    """Real CAS that raises the adapter's own error on the Nth write.
+
+    `fail_on_call` is 1-based over writes in the order the publisher issues
+    them, so a test can place the failure *after* some bytes are already in CAS
+    rather than only before the first one -- which is the case that would
+    expose a publisher writing rows as it goes.
+    """
+
+    def __init__(self, *, fail_on_call: int) -> None:
+        super().__init__(valid_storage())
+        self._fail_on_call = fail_on_call
+        self._writes = 0
+
+    def _next_write(self) -> None:
+        self._writes += 1
+        if self._writes == self._fail_on_call:
+            raise OSError("injected storage failure")
+
+    async def put_bytes(
+        self, data: bytes, *, content_type: str | None = None
+    ) -> StoredObject:
+        self._next_write()
+        return await super().put_bytes(data, content_type=content_type)
+
+    async def put_file(
+        self,
+        source: Path,
+        *,
+        expected_digest: str,
+        content_type: str | None = None,
+    ) -> StoredObject:
+        self._next_write()
+        return await super().put_file(
+            source, expected_digest=expected_digest, content_type=content_type
+        )
+
+    async def put_dir(self, source: Path) -> StoredObject:
+        self._next_write()
+        return await super().put_dir(source)
+
+    async def put_dir_layered(self, source: Path) -> StoredObject:
+        self._next_write()
+        return await super().put_dir_layered(source)
+
+
 def session_scope_for(session: AsyncSession) -> SessionScope:
     """A `SessionScope` over the suite's rolled-back test session.
 
@@ -350,6 +452,10 @@ def session_scope_for(session: AsyncSession) -> SessionScope:
         yield session
 
     return scope
+
+
+#: What a test names when it wants a publisher over one specific storage.
+PublisherFactory = Callable[[ObjectStorage], PostgresDatasetPublisher]
 
 
 def publisher_for_session(
@@ -705,3 +811,49 @@ async def seed_conflicting_task(
         )
     )
     await session.flush()
+
+
+# -- publication fixtures ----------------------------------------------------
+
+
+@pytest.fixture
+def recording_storage() -> RecordingStorage:
+    return RecordingStorage(valid_storage())
+
+
+@pytest.fixture
+def publisher_factory(session: AsyncSession, users: dict[str, str]) -> PublisherFactory:
+    """Build a publisher over the test session and one chosen storage."""
+
+    def build(storage: ObjectStorage) -> PostgresDatasetPublisher:
+        return publisher_for_session(session, users["admin"], storage=storage)
+
+    return build
+
+
+@pytest.fixture
+def publisher(
+    publisher_factory: PublisherFactory, recording_storage: RecordingStorage
+) -> PostgresDatasetPublisher:
+    return publisher_factory(recording_storage)
+
+
+@pytest.fixture
+async def reviewed_canonical_component(
+    session: AsyncSession,
+    users: dict[str, str],
+    canonical_app_import: ValidatedDatasetImport,
+) -> ReviewedComponent:
+    """The approved, current component `canonical_app_import` depends on.
+
+    Without it `precheck` refuses with `unsupported_app_definition` and no
+    upload test ever reaches the upload -- so every test that wants to exercise
+    what happens *after* a clean preflight has to seed this first.
+    """
+    return await insert_reviewed_component(
+        session,
+        users["admin"],
+        canonical_app_import.components[0].record,
+        app_state=SecurityReviewState.APPROVED,
+        component_state=SecurityReviewState.APPROVED,
+    )
