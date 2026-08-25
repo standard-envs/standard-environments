@@ -16,6 +16,22 @@ export function formatUsd(usd: number): string {
   return usd < 0.01 ? `$${usd.toFixed(4)}` : `$${usd.toFixed(2)}`;
 }
 
+/**
+ * Byte counts as a manifest reports them. Binary units, because these are file
+ * sizes read off a layer manifest rather than transfer rates.
+ */
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let value = bytes / 1024;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${value.toFixed(value < 10 ? 1 : 0)} ${units[unit]}`;
+}
+
 export function formatRelative(iso: string, now = Date.now()): string {
   const diff = now - new Date(iso).getTime();
   const mins = Math.round(diff / 60_000);

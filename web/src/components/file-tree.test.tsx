@@ -1,0 +1,77 @@
+import { render, screen, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+
+import { FileTree } from "./file-tree";
+import type { ManifestEntry } from "@/data/dataset-client";
+
+const DIGEST = `sha256:${"c".repeat(64)}`;
+
+const ENTRIES: readonly ManifestEntry[] = [
+  {
+    path: "tests/run.py",
+    directory: false,
+    sizeBytes: 2048,
+    digest: DIGEST,
+    mode: "0755",
+  },
+  { path: "tests", directory: true, sizeBytes: null, digest: null, mode: null },
+  {
+    path: "task.toml",
+    directory: false,
+    sizeBytes: 512,
+    digest: DIGEST,
+    mode: "0644",
+  },
+];
+
+describe("FileTree", () => {
+  it("orders a directory before its contents and shows basenames", () => {
+    render(<FileTree entries={ENTRIES} />);
+
+    const paths = screen
+      .getAllByRole("row")
+      .slice(1)
+      .map((row) => within(row).getAllByRole("cell")[0]?.textContent);
+    expect(paths).toEqual(["·task.toml", "▸tests/", "·run.py"]);
+    // The full path stays reachable, so a nested basename is never ambiguous.
+    expect(screen.getByTitle("tests/run.py")).toBeInTheDocument();
+  });
+
+  it("summarises the tree from the manifest alone", () => {
+    render(<FileTree entries={ENTRIES} />);
+
+    expect(
+      screen.getByText("2 files · 1 directories · 2.5 KB"),
+    ).toBeInTheDocument();
+  });
+
+  it("renders mode and a truncated digest, with the full digest available", () => {
+    render(<FileTree entries={ENTRIES} />);
+
+    expect(screen.getByText("0755")).toBeInTheDocument();
+    expect(screen.getAllByTitle(DIGEST)).toHaveLength(2);
+    expect(screen.getAllByText("sha256:cccccc…")).toHaveLength(2);
+  });
+
+  it("draws a directory's missing size and digest as absent, never as zero", () => {
+    render(
+      <FileTree
+        entries={[
+          { path: "tests", directory: true, sizeBytes: null, digest: null, mode: null },
+        ]}
+      />,
+    );
+
+    const cells = within(screen.getAllByRole("row")[1]!).getAllByRole("cell");
+    expect(cells.slice(1).map((cell) => cell.textContent)).toEqual(["—", "—", "—"]);
+  });
+
+  it("says so when the manifest is empty rather than rendering a bare table", () => {
+    render(<FileTree entries={[]} />);
+
+    expect(
+      screen.getByText("The manifest describes no entries."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  });
+});
