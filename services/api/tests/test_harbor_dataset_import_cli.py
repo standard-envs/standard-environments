@@ -1,15 +1,18 @@
 from __future__ import annotations
 
 import importlib
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable, Coroutine, Sequence
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
 from typing import Any
+from uuid import uuid4
 
 import pytest
 
 from ge_api import cli
+from ge_api.services.harbor_dataset_publish import ImportAttemptRecord
 from ge_core.adapters.dev_identity import DevHeaderIdentity
 from ge_core.ports.identity import Principal, Role
 
@@ -188,11 +191,69 @@ def admin_report(status: str = "accepted") -> Any:
     )
 
 
+def recording_session_scope(reached: dict[str, Any]) -> Callable[[], Any]:
+    """`session_scope`'s shape, handing out a marker the caller can identify.
+
+    Module level and parameterised on `reached` rather than nested inside the
+    write-path stub, because the read path needs the same thing: a scope that
+    yields something without opening a connection. A second stub would be a
+    second answer to "what does the CLI get from `session_scope`", and the two
+    could drift apart without either test noticing.
+    """
+
+    @asynccontextmanager
+    async def scope() -> AsyncIterator[object]:
+        session = object()
+        reached["session"] = session
+        yield session
+
+    return scope
+
+
+def _attempt_record(status: str, **update: Any) -> ImportAttemptRecord:
+    """One projection shaped exactly like the row the publisher writes.
+
+    The real record type rather than a stand-in, so a field the printer reads
+    by name is one the reader genuinely produces -- a duck-typed stub would
+    keep printing after a rename that broke the CLI.
+    """
+    fields: dict[str, Any] = {
+        "attempt_id": uuid4(),
+        "manifest_digest": MANIFEST_DIGEST,
+        "status": status,
+        "format_version": "ge.harbor-dataset-manifest/v1",
+        "dataset_identity": ("apex-agents", "0.2.0", "git_commit", "0" * 40),
+        "dataset_id": uuid4(),
+        "task_total": 1,
+        "app_total": 2,
+        "private_app_total": 0,
+        "diagnostics": (),
+        "created_by": "dev-admin",
+        "created_at": datetime(2026, 8, 25, 9, 41, 37, tzinfo=UTC),
+    }
+    fields.update(update)
+    return ImportAttemptRecord(**fields)
+
+
+def _returning(
+    attempts: Sequence[ImportAttemptRecord],
+) -> Callable[[object, str], Coroutine[Any, Any, tuple[ImportAttemptRecord, ...]]]:
+    """A `read_import_attempts` stand-in with one fixed answer."""
+
+    async def read(
+        session: object, manifest_digest: str
+    ) -> tuple[ImportAttemptRecord, ...]:
+        return tuple(attempts)
+
+    return read
+
+
 def stub_canonical_write(
     monkeypatch: pytest.MonkeyPatch,
     reached: dict[str, Any],
     *,
     status: str = "accepted",
+    reaches_publisher: bool = True,
 ) -> None:
     """Replace only what a canonical write reaches past the storage factory.
 
@@ -202,18 +263,19 @@ def stub_canonical_write(
     through the same factory).
     """
 
-    @asynccontextmanager
-    async def recording_session_scope() -> AsyncIterator[object]:
-        session = object()
-        reached["session"] = session
-        yield session
-
     async def recording_ensure_user(session: object, user_id: str) -> Principal:
         reached["ensure_user_session"] = session
         reached["ensure_user_id"] = user_id
         return Principal(user_id=user_id, role=Role.ADMIN, display_name=user_id)
 
     class RecordingPublisher:
+        """`PostgresDatasetPublisher`'s two CLI-facing members, and no more.
+
+        `publish_reached` and `record_terminal` are the seam the write path
+        uses to make an importer-stage refusal durable, so a stub without them
+        would let the CLI pass against a publisher that cannot record one.
+        """
+
         def __init__(
             self,
             *,
@@ -224,11 +286,17 @@ def stub_canonical_write(
             reached["principal"] = principal
             reached["storage"] = storage
             reached["publisher_session_scope"] = session_scope
+            self.publish_reached = False
+
+        async def record_terminal(self, report: Any, dataset_id: object = None) -> Any:
+            reached.setdefault("recorded", []).append(report)
+            return report
 
     class SuccessfulImporter:
         def __init__(self, *args: object, **kwargs: object) -> None:
             reached["importer_args"] = args
             reached["importer_kwargs"] = kwargs
+            self.publisher = kwargs["publisher"]
 
         async def import_harbor_dataset(
             self,
@@ -240,9 +308,14 @@ def stub_canonical_write(
             reached["manifest_location"] = manifest_location
             reached["expected_digest"] = expected_digest
             reached["dry_run"] = dry_run
+            if reaches_publisher:
+                # What every status here except a pre-publication refusal
+                # means: the report came back *through* the publisher, which
+                # has already written its own row for it.
+                self.publisher.publish_reached = True
             return admin_report(status)
 
-    monkeypatch.setattr(cli, "session_scope", recording_session_scope)
+    monkeypatch.setattr(cli, "session_scope", recording_session_scope(reached))
     monkeypatch.setattr(cli, "_ensure_user", recording_ensure_user)
     monkeypatch.setattr(cli, "PostgresDatasetPublisher", RecordingPublisher)
     monkeypatch.setattr(cli, "HarborDatasetImporter", SuccessfulImporter)
@@ -251,6 +324,10 @@ def stub_canonical_write(
 
 def forbidden_legacy_call(*args: object, **kwargs: object) -> Any:
     raise AssertionError("canonical write reached the legacy ingest path")
+
+
+def must_not_read(*args: object, **kwargs: object) -> Any:
+    raise AssertionError("unauthorized attempt read reached the database")
 
 
 def canonical_write_args(user_id: str = "dev-admin") -> Any:
@@ -302,7 +379,7 @@ async def test_canonical_write_cli_uses_configured_storage_session_and_admin(
     assert reached["expected_digest"] == MANIFEST_DIGEST
     out = capsys.readouterr().out.splitlines()
     assert out == [
-        f"accepted {MANIFEST_DIGEST}",
+        f"accepted {MANIFEST_DIGEST} apps=0 private=0",
         "legacy_dataset_conflict apex-agents",
     ]
 
@@ -340,6 +417,86 @@ async def test_canonical_write_exit_code_follows_report_status(
     assert "digest-drift" not in capsys.readouterr().out
 
 
+async def test_canonical_write_records_a_refusal_the_publisher_never_saw(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A terminal report that never reached `publish` still gets a receipt.
+
+    M1 decides `manifest_digest_mismatch`, `unsupported_manifest_version`, and
+    `manifest_schema_invalid` before a publisher exists, and holds no session
+    to record them with -- it is the same code the dry run runs. The write
+    path owns the session scope, so it records them, and this is the only
+    place that distinction is visible: the report looks identical either way.
+    """
+    reached: dict[str, Any] = {}
+    monkeypatch.setattr(cli, "build_object_storage", lambda value: object())
+    monkeypatch.setattr(cli, "get_settings", lambda: object())
+    stub_canonical_write(
+        monkeypatch, reached, status="refused", reaches_publisher=False
+    )
+
+    result = await cli._run_dataset(canonical_write_args())
+
+    assert result == 2
+    assert [item.status for item in reached["recorded"]] == ["refused"]
+    assert reached["recorded"][0].manifest_digest == MANIFEST_DIGEST
+
+
+async def test_canonical_write_leaves_a_published_report_to_the_publisher(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One report, one row. The CLI does not file a second copy.
+
+    Every report `publish` returns is already durable before it returns, so a
+    write path that recorded unconditionally would double every accepted
+    import and every publication refusal -- and "how did this import end"
+    would stop having one answer.
+    """
+    reached: dict[str, Any] = {}
+    monkeypatch.setattr(cli, "build_object_storage", lambda value: object())
+    monkeypatch.setattr(cli, "get_settings", lambda: object())
+    stub_canonical_write(monkeypatch, reached, status="refused")
+
+    result = await cli._run_dataset(canonical_write_args())
+
+    assert result == 2
+    assert "recorded" not in reached
+
+
+async def test_canonical_dry_run_records_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A verification leaves no trace, including of its own refusals.
+
+    `--dry-run` never constructs a Postgres publisher at all, so there is
+    nothing to record through -- which is the property, not an accident of
+    ordering: a dry run that filed a receipt would be writing to the database
+    it promises not to touch.
+    """
+    module = harbor_dataset_module()
+    monkeypatch.setattr(
+        cli,
+        "RejectingDatasetPublisher",
+        module.RejectingDatasetPublisher,
+        raising=False,
+    )
+    for attribute in ("build_object_storage", "get_settings", "session_scope"):
+        monkeypatch.setattr(cli, attribute, forbidden_legacy_call)
+    args = cli.build_parser().parse_args(
+        [
+            "dataset",
+            str(DATASET_ROOT),
+            "--expected-digest",
+            f"sha256:{'0' * 64}",
+            "--dry-run",
+            "--as-user",
+            "dev-admin",
+        ]
+    )
+
+    assert await cli._run_dataset(args) == 2
+
+
 async def test_canonical_write_refuses_non_admin_before_storage_or_session(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -363,3 +520,74 @@ async def test_canonical_write_refuses_non_admin_before_storage_or_session(
 
     assert result == 2
     assert "admin" in capsys.readouterr().err.lower()
+
+
+async def test_dataset_attempts_prints_every_recorded_outcome(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    recorded = [
+        _attempt_record("accepted", private_app_total=1),
+        _attempt_record("duplicate", private_app_total=1),
+    ]
+    monkeypatch.setattr(cli, "session_scope", recording_session_scope({}))
+    monkeypatch.setattr(cli, "read_import_attempts", _returning(recorded))
+    args = cli.build_parser().parse_args(["dataset-attempts", MANIFEST_DIGEST])
+
+    result = await cli._run_dataset_attempts(args)
+
+    printed = capsys.readouterr().out.splitlines()
+    assert result == 0
+    assert len(printed) == 2
+    assert printed[0].split()[1:5] == ["accepted", "1", "2", "1"]
+    assert printed[1].split()[1] == "duplicate"
+
+
+async def test_dataset_attempts_reports_an_unknown_digest(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cli, "session_scope", recording_session_scope({}))
+    monkeypatch.setattr(cli, "read_import_attempts", _returning([]))
+    args = cli.build_parser().parse_args(["dataset-attempts", MANIFEST_DIGEST])
+
+    result = await cli._run_dataset_attempts(args)
+
+    assert result == 1
+    assert capsys.readouterr().err.strip() == (
+        f"no import attempts recorded for {MANIFEST_DIGEST}"
+    )
+
+
+async def test_dataset_attempts_refuses_a_non_admin_before_the_session(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The read path is gated like the write path, and gated as early.
+
+    `dataset` refuses a non-admin before it constructs a pool or a bucket;
+    this refuses one before it opens a session, so an unauthorized read
+    reaches no row rather than reading rows and discarding them. Both stubs
+    fail loudly rather than returning empty, because "returned 2" is also what
+    a version that queried first and then refused would print.
+    """
+    for attribute in ("session_scope", "read_import_attempts"):
+        monkeypatch.setattr(cli, attribute, must_not_read)
+    args = cli.build_parser().parse_args(
+        ["dataset-attempts", MANIFEST_DIGEST, "--as-user", "dev-contributor"]
+    )
+
+    result = await cli._run_dataset_attempts(args)
+
+    assert result == 2
+    assert "admin" in capsys.readouterr().err.lower()
+
+
+async def test_dataset_attempts_takes_no_path_and_no_ingest_flags() -> None:
+    """The read path shares no argument surface with the write path.
+
+    `dataset` inherits the common ingest parser -- `--limit`,
+    `--commit-every`, `--dry-run` -- and none of them mean anything to a
+    query. Accepting them would advertise options that silently do nothing.
+    """
+    parser = cli.build_parser()
+
+    with pytest.raises(SystemExit):
+        parser.parse_args(["dataset-attempts", MANIFEST_DIGEST, "--dry-run"])

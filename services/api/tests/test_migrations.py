@@ -1490,8 +1490,16 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
     test is the thing that makes "no jsonb in category B" a rule rather than an
     intention.
 
-    `job_submissions.harbor_job_config` is the single documented exception: it
-    is a Harbor `JobConfig` passed through untouched, never queried into.
+    Two documented exceptions, both the same shape -- a validated document we
+    store whole and never query into:
+
+    * `job_submissions.harbor_job_config` is a Harbor `JobConfig` passed
+      through untouched.
+    * `import_attempts.diagnostics` is the diagnostic list of one terminal
+      import report, kept verbatim so the receipt says what the caller was
+      actually told. Normalizing it would invent a schema for free-form
+      report text and still not be queried into; the `diagnostics_array`
+      CHECK is what keeps it an array rather than a god-object.
     """
     offenders = list(
         await session.execute(
@@ -1502,9 +1510,10 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
             )
         )
     )
-    assert offenders == [("job_submissions", "harbor_job_config")], (
-        f"unexpected jsonb in category B: {offenders}"
-    )
+    assert sorted(offenders) == [
+        ("import_attempts", "diagnostics"),
+        ("job_submissions", "harbor_job_config"),
+    ], f"unexpected jsonb in category B: {offenders}"
 
 
 async def test_trial_provenance_and_submission_target_schema_contract(session) -> None:
@@ -1670,7 +1679,24 @@ def test_canonical_dataset_migration_descends_from_ratified_head() -> None:
 
     assert revision is not None
     assert revision.down_revision == "118b1c2d3e4f"
-    assert script.get_heads() == ["116a1b2c3d4e"]
+    # No head assertion here any more: M3's `116b1c2d3e4f` now descends from
+    # this revision, so "M2 is the head" was true for exactly one milestone.
+    # The head is asserted once, against the newest migration, by
+    # `test_private_app_migration_descends_from_the_merged_m2_head`.
+
+
+def test_private_app_migration_descends_from_the_merged_m2_head() -> None:
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    config = Config(str(API_ROOT / "alembic.ini"))
+    config.set_main_option("script_location", str(API_ROOT / "migrations"))
+    scripts = ScriptDirectory.from_config(config)
+    revision = scripts.get_revision("116b1c2d3e4f")
+
+    assert revision is not None
+    assert revision.down_revision == "116a1b2c3d4e"
+    assert scripts.get_heads() == ["116b1c2d3e4f"]
 
 
 def test_authoring_migration_header_matches_the_executable_graph() -> None:

@@ -31,7 +31,7 @@ from datetime import datetime
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import PG_DIGEST_REGEX, Base, created_at, digest_check
@@ -258,3 +258,79 @@ class CanonicalDatasetComponent(Base):
     component_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
     component_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
     layer_manifest_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
+
+
+class ImportAttempt(Base):
+    """One append-only receipt per write-mode terminal import report.
+
+    Written in the publication transaction where there is one, so an accepted
+    dataset and the row saying it was accepted commit or roll back together.
+    A refusal reached before that transaction gets its own short one, because
+    the alternative is a terminal state nobody can read back.
+
+    Append-only in V1 and never rewritten by a replay: an exact replay appends
+    a second `duplicate` row rather than updating the first. The log is a
+    receipt, not a memoization cache -- the classification is re-derived from
+    `canonical_dataset_publications` every time. Retention belongs to ticket
+    110's state machine (M3 ruling 2); nothing here deletes.
+
+    `ondelete="RESTRICT"` on `dataset_id` is intentional: an attempt row pins
+    the publication it names, so a dataset cannot be deleted out from under
+    its own receipt. M2's downgrade already refuses while publications exist,
+    and retention is ticket 110's problem to solve for both.
+    """
+
+    __tablename__ = "import_attempts"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "status IN ('accepted','duplicate','refused','unsupported')",
+            name="status_closed",
+        ),
+        sa.CheckConstraint(
+            "dataset_id IS NULL OR status IN ('accepted','duplicate')",
+            name="dataset_only_when_published",
+        ),
+        sa.CheckConstraint(
+            "(dataset_name IS NULL AND dataset_version IS NULL "
+            "AND source_revision_kind IS NULL AND source_revision_value IS NULL) OR "
+            "(dataset_name IS NOT NULL AND dataset_version IS NOT NULL "
+            "AND source_revision_kind IS NOT NULL "
+            "AND source_revision_value IS NOT NULL)",
+            name="identity_all_or_nothing",
+        ),
+        sa.CheckConstraint(
+            "task_total >= 0 AND app_total >= 0 AND private_app_total >= 0 "
+            "AND private_app_total <= app_total",
+            name="totals_coherent",
+        ),
+        sa.CheckConstraint(
+            "jsonb_typeof(diagnostics) = 'array'", name="diagnostics_array"
+        ),
+        digest_check("manifest_digest"),
+        sa.Index("ix_import_attempts_manifest_digest", "manifest_digest"),
+    )
+
+    attempt_id: Mapped[UUID] = mapped_column(
+        sa.Uuid, primary_key=True, server_default=sa.func.gen_random_uuid()
+    )
+    manifest_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    status: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    format_version: Mapped[str | None] = mapped_column(sa.Text)
+    dataset_name: Mapped[str | None] = mapped_column(sa.Text)
+    dataset_version: Mapped[str | None] = mapped_column(sa.Text)
+    source_revision_kind: Mapped[str | None] = mapped_column(sa.Text)
+    source_revision_value: Mapped[str | None] = mapped_column(sa.Text)
+    dataset_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("canonical_dataset_publications.dataset_id", ondelete="RESTRICT"),
+    )
+    task_total: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    app_total: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    private_app_total: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    diagnostics: Mapped[list[dict[str, str]]] = mapped_column(
+        JSONB, nullable=False, server_default=sa.text("'[]'::jsonb")
+    )
+    created_by: Mapped[str] = mapped_column(
+        sa.Text, sa.ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False
+    )
+    created_at: Mapped[datetime] = created_at()
