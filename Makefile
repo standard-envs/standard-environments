@@ -44,7 +44,7 @@ test: test-py test-web
 lint: lint-py type-py lint-web
 
 test-py:
-	uv run pytest packages services cli -q -m "not docker"
+	uv run python scripts/suite_lock.py -- uv run pytest packages services cli -q -m "not docker and not apex"
 
 # Web unit tests (vitest + Testing Library): the API seam, the module host's
 # projection and capability gating, layout validation, and the transcript
