@@ -375,6 +375,48 @@ class GcsStorage:
             created and leader,
         )
 
+    async def put_file(
+        self,
+        source: Path,
+        *,
+        expected_digest: str,
+        content_type: str | None = None,
+    ) -> StoredObject:
+        """Stream one regular file into CAS without reading it whole.
+
+        `(digest, size)` come from a chunked, off-loop hash -- the same
+        `_digest_file` every other streaming path here uses -- and a mismatch
+        against the caller's `expected_digest` is refused before any upload
+        starts. Publication then goes through `_put_staged_file`, so
+        generation-zero conditional create and its replay/mutation check stay
+        the single authority on what actually reached the bucket.
+
+        `source` is caller-owned, unlike the private temp files `put_dir` and
+        `put_dir_layered` stage themselves -- nothing stops another process
+        from mutating it while the upload is in flight. The replay branch
+        already catches that (it re-hashes `source` after downloading the
+        winner). A same-size mutation during a *winning* generation-zero
+        create would not: `_upload_file`'s own post-upload check is size-only,
+        because the bytes it already verified came from its own staged copy.
+        So `put_file` re-hashes `source` from disk once more after publishing,
+        every time, and refuses to hand back a receipt if that no longer
+        matches what was staged -- the object may already be in the bucket
+        under this digest, but the caller never gets told it succeeded.
+        """
+        source = Path(source)
+        digest, size = await asyncio.to_thread(_digest_file, source)
+        if digest != expected_digest:
+            raise ValueError(
+                f"expected digest {expected_digest!r} does not match "
+                f"computed digest {digest!r} for {source}"
+            )
+        stored, _created = await self._put_staged_file(
+            digest, source, size, content_type
+        )
+        if await asyncio.to_thread(_digest_file, source) != (digest, size):
+            raise ValueError(f"staged source changed for {digest}")
+        return stored
+
     async def put_dir(self, source: Path) -> StoredObject:
         source = Path(source)
         if not source.is_dir():

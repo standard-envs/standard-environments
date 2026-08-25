@@ -368,6 +368,12 @@ class _FailingLayeredStorage:
         del data, content_type
         raise AssertionError("new draft should use put_dir_layered")
 
+    async def put_file(
+        self, source: Path, *, expected_digest: str, content_type: str | None = None
+    ):
+        del source, expected_digest, content_type
+        raise AssertionError("put_file is not expected in this test")
+
     async def materialise_dir(self, digest: str, target: Path) -> None:
         del digest, target
 

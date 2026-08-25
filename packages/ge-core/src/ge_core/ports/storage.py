@@ -44,6 +44,26 @@ class ObjectStorage(Protocol):
         self, data: bytes, *, content_type: str | None = None
     ) -> StoredObject: ...
 
+    async def put_file(
+        self,
+        source: Path,
+        *,
+        expected_digest: str,
+        content_type: str | None = None,
+    ) -> StoredObject:
+        """Stream one verified regular file into CAS at its expected SHA-256.
+
+        For a standalone inventory object, or a bundle prepared ahead of the
+        Postgres transaction that indexes it, the caller already knows the
+        digest it expects -- so this checks the source against it before
+        publication and again after, and never buys that check by holding the
+        whole file in memory. A digest that does not match is refused before
+        anything is written; a source that changes while the write is in
+        flight is refused too, so a caller never gets back a receipt for
+        content it did not actually stage.
+        """
+        ...
+
     async def put_dir(self, source: Path) -> StoredObject:
         """Archive a directory and store it. Returns the archive's digest."""
         ...

@@ -484,6 +484,16 @@ async def test_hidden_or_corrupt_parent_never_creates_a_fork_draft(
         async def put_dir_layered(self, source: Path):
             return await bundle_storage.put_dir_layered(source)
 
+        async def put_file(
+            self,
+            source: Path,
+            *,
+            expected_digest: str,
+            content_type: str | None = None,
+        ):
+            del source, expected_digest, content_type
+            raise AssertionError("put_file is not expected in this test")
+
         async def materialise_dir(self, digest: str, target: Path) -> None:
             await bundle_storage.materialise_dir(digest, target)
             (target / "instruction.md").write_text("corrupted after storage\n")
