@@ -6108,7 +6108,7 @@
         "type": "object"
       },
       "TrialDetail": {
-        "description": "A trial with its rewards and the full Harbor document.\n\n`harbor_payload` is exposed deliberately: it is the whole validated\n`TrialResult`, and a client that needs a field we did not promote should\nread it from here rather than wait for us to add a column.",
+        "description": "A trial with its rewards and, for the submitter, the Harbor document.\n\n`harbor_payload` is the whole validated `TrialResult`, so a client needing\na field we did not promote reads it here rather than waiting for a column.\nIt is **empty on a redacted trial**: the document embeds `trial_uri`,\n`config.trials_dir`, and the full agent configuration, and `trial_uri` is\nan absolute `file:///` path into the operator's home directory. Widening\nwho may read a benchmark's *results* is not a decision to publish the\nmachine those results were produced on.",
         "properties": {
           "agent_name": {
             "title": "Agent Name",
@@ -6255,6 +6255,11 @@
               }
             ],
             "title": "N Output Tokens"
+          },
+          "redacted": {
+            "default": false,
+            "title": "Redacted",
+            "type": "boolean"
           },
           "rewards": {
             "items": {
@@ -6528,6 +6533,11 @@
               }
             ],
             "title": "N Output Tokens"
+          },
+          "redacted": {
+            "default": false,
+            "title": "Redacted",
+            "type": "boolean"
           },
           "started_at": {
             "anyOf": [
@@ -12054,7 +12064,7 @@
     },
     "/trials": {
       "get": {
-        "description": "List trials, filtered.\n\nNon-admins see only trials they submitted. Cached public trials for the task\nexplorer (SPEC 8.5) will need a broader rule; the narrow one is the safe\ndefault to start from, since widening access later is easy and narrowing it\nafter people have linked to things is not.",
+        "description": "List trials, filtered.\n\nYou see trials you submitted, plus every trial of a `benchmark`-visible\ntask -- the broader rule this route's own comment anticipated for the task\nexplorer (SPEC 8.5). A benchmark whose runs nobody may read cannot be\nranked or compared, and ranking benchmarks by how often they have been run\nis the whole point of the explorer's index.\n\nTrials you did not submit come back **redacted**: `trial_uri` and\n`submitted_by` are null and `redacted` is true. Widening who may read a\nbenchmark's results is not a decision to publish the filesystem those\nresults were produced on -- see `services.trial_projection`.\n\nThe predicate is first and applies to the count as well as the page, for\nthe reason `services.visibility` gives: a total that disagrees with the\nrows tells the caller how much they are not being shown.",
         "operationId": "listTrials",
         "parameters": [
           {
@@ -12290,7 +12300,7 @@
     },
     "/trials/{trial_id}": {
       "get": {
-        "description": "One trial, its rewards, and the whole Harbor document.\n\nThe payload is returned in full rather than filtered. A client that needs a\nfield we did not promote should read it here rather than wait for a column,\nwhich is the practical benefit of storing the record whole.",
+        "description": "One trial, its rewards, and -- for its submitter -- the Harbor document.\n\nThe payload is returned in full to the person who ran the trial. A client\nthat needs a field we did not promote reads it here rather than waiting for\na column, which is the practical benefit of storing the record whole.\n\nOn a trial you did not submit, readable because its task is `benchmark`,\n`harbor_payload` is empty and `redacted` is true. The document embeds an\nabsolute `file:///` URI into the operator's home directory alongside the\nfull run configuration, and none of that is what makes a benchmark result\nmeaningful. **Rewards are returned either way** -- the scores are the point.",
         "operationId": "getTrial",
         "parameters": [
           {

@@ -1,0 +1,384 @@
+"""Gap 8: a benchmark task's trials are readable by everyone; yours stay yours.
+
+`routers/trials.py` restricted every non-admin to their own trials and said so
+in a standing comment -- *"Cached public trials for the task explorer (SPEC 8.5)
+will need a broader rule."* This is that rule. Without it no viewer can see
+anyone else's runs, which means no viewer can rank benchmarks by how often they
+have been run, which is the ranking the task explorer is for.
+
+Both directions are tested, because a widening that only ever widens is
+indistinguishable from deleting the rule: a stranger reads a benchmark task's
+trial, and still cannot read a private task's trial or an unattached one.
+
+The third axis is what a stranger reads, not just whether they read. `trial_uri`
+is an absolute `file:///` path into the operator's home directory -- verifiably
+so, the checked-in fixture at `tests/data/harbor_job_partial/.../result.json`
+reads `file:///Users/djb/Projects/datasets/jobs/...` -- and `harbor_payload`
+embeds that same URI plus the whole run configuration. Widening who may read a
+benchmark's *results* is not a decision to publish the machine they ran on.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from uuid import uuid4
+
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import Task, Trial, TrialReward
+from ge_api.testing import as_user
+from ge_core.models.market import CredentialSource
+from ge_core.models.review import ReviewState
+from ge_core.models.task import TaskProvenance, TaskVisibility
+
+RUNNER = "dev-contributor"
+#: The stranger. A contributor holding `can_review`, so if visibility leaked
+#: through the review capability this is the user who would see it.
+STRANGER = "dev-reviewer"
+ADMIN = "dev-admin"
+
+#: A path shaped exactly like the one the real ingest writes, so the redaction
+#: assertions are about the value production actually stores.
+LOCAL_URI = "file:///Users/djb/Projects/datasets/jobs/2026-08-25__run/trial-a"
+
+
+def _digest(seed: str) -> str:
+    return "sha256:" + hashlib.sha256(seed.encode()).hexdigest()
+
+
+async def _task(
+    session: AsyncSession,
+    *,
+    name: str,
+    visibility: TaskVisibility,
+    provenance: TaskProvenance,
+    contributor_id: str = RUNNER,
+    domain: str = "office",
+    difficulty: str | None = "medium",
+) -> Task:
+    task = Task(
+        org="acme",
+        name=name,
+        version=1,
+        digest=_digest(name),
+        contributor_id=contributor_id,
+        title=name.title(),
+        domain=domain,
+        difficulty=difficulty,
+        state=ReviewState.DRAFT,
+        provenance=provenance,
+    )
+    task.visibility = visibility
+    session.add(task)
+    await session.flush()
+    await session.refresh(task)
+    return task
+
+
+async def _trial(
+    session: AsyncSession,
+    *,
+    name: str,
+    task: Task | None,
+    submitted_by: str,
+    reward: float | None = 0.75,
+) -> Trial:
+    trial = Trial(
+        trial_id=uuid4(),
+        trial_name=name,
+        trial_uri=LOCAL_URI,
+        task_id=task.task_id if task is not None else None,
+        task_name=f"acme/{task.name}" if task is not None else "acme/unindexed",
+        task_digest=task.digest if task is not None else None,
+        agent_name="claude-code",
+        model_name="anthropic/claude-sonnet-5",
+        model_provider="anthropic",
+        cost_usd=1.25,
+        n_input_tokens=1000,
+        n_output_tokens=250,
+        submitted_by=submitted_by,
+        credential_source=CredentialSource.UNKNOWN,
+        harbor_payload={"trial_uri": LOCAL_URI, "config": {"trials_dir": "jobs/run"}},
+    )
+    session.add(trial)
+    await session.flush()
+    if reward is not None:
+        session.add(
+            TrialReward(
+                trial_id=trial.trial_id,
+                dimension="reward",
+                value=reward,
+                status="scored",
+                # `kind` is `errored`-only: `outcome_shape` requires it null on
+                # a scored row, because the kind names how a failure happened.
+                kind=None,
+            )
+        )
+        await session.flush()
+    return trial
+
+
+@pytest.fixture
+async def corpus(session: AsyncSession, users) -> dict[str, object]:
+    """One benchmark task and one private task, each with a trial by RUNNER.
+
+    Both trials belong to RUNNER, so every assertion about STRANGER is about
+    the task's visibility rather than about trial ownership -- which is the
+    only way to tell the new rule from the old one.
+    """
+    benchmark = await _task(
+        session,
+        name="benchmark-task",
+        visibility=TaskVisibility.BENCHMARK,
+        provenance=TaskProvenance.BENCHMARK_REFERENCE,
+    )
+    private = await _task(
+        session,
+        name="private-task",
+        visibility=TaskVisibility.PRIVATE,
+        provenance=TaskProvenance.CONTRIBUTED,
+    )
+    return {
+        "benchmark_task": benchmark,
+        "private_task": private,
+        "benchmark_trial": await _trial(
+            session, name="bench-run", task=benchmark, submitted_by=RUNNER
+        ),
+        "private_trial": await _trial(
+            session, name="private-run", task=private, submitted_by=RUNNER
+        ),
+        # `Trial.task_id` is nullable: a trial can run a bundle we never
+        # indexed. It has no task to inherit visibility from, so it must stay
+        # own-trials-only.
+        "orphan_trial": await _trial(
+            session, name="orphan-run", task=None, submitted_by=RUNNER
+        ),
+    }
+
+
+def _ids(page: dict) -> set[str]:
+    return {item["trial_id"] for item in page["items"]}
+
+
+# --------------------------------------------------------------------------
+# the widening
+# --------------------------------------------------------------------------
+
+
+async def test_stranger_reads_a_benchmark_tasks_trial(client, corpus) -> None:
+    """The direction the ruling adds."""
+    trial_id = str(corpus["benchmark_trial"].trial_id)
+    response = await client.get(f"/trials/{trial_id}", headers=as_user(STRANGER))
+    assert response.status_code == 200, response.text
+    assert response.json()["trial_id"] == trial_id
+
+
+async def test_stranger_sees_scores_costs_and_agent_metadata(client, corpus) -> None:
+    """Exactly what the ruling says is readable, asserted field by field.
+
+    These four are what make a benchmark result a result. If any of them were
+    redacted the endpoint would be widened in name only.
+    """
+    trial_id = str(corpus["benchmark_trial"].trial_id)
+    body = (await client.get(f"/trials/{trial_id}", headers=as_user(STRANGER))).json()
+
+    assert body["agent_name"] == "claude-code"
+    assert body["model_name"] == "anthropic/claude-sonnet-5"
+    assert body["model_provider"] == "anthropic"
+    assert body["cost_usd"] == 1.25
+    assert body["n_input_tokens"] == 1000
+    assert body["n_output_tokens"] == 250
+    assert [(r["dimension"], r["value"]) for r in body["rewards"]] == [("reward", 0.75)]
+
+
+async def test_benchmark_trial_appears_in_a_strangers_list(client, corpus) -> None:
+    """And in the count, not only in the rows.
+
+    A page filtered where the total is not renders "1-1 of 3" over one row,
+    which tells the caller precisely how much they are not being shown.
+    """
+    page = (await client.get("/trials", headers=as_user(STRANGER))).json()
+    assert page["total"] == 1
+    assert _ids(page) == {str(corpus["benchmark_trial"].trial_id)}
+
+
+async def test_task_id_filter_returns_a_strangers_benchmark_runs(
+    client, corpus
+) -> None:
+    """`?task_id=` is how the task explorer's Runs section asks the question."""
+    task_id = corpus["benchmark_task"].task_id
+    page = (
+        await client.get(f"/trials?task_id={task_id}", headers=as_user(STRANGER))
+    ).json()
+    assert page["total"] == 1
+    assert _ids(page) == {str(corpus["benchmark_trial"].trial_id)}
+
+
+# --------------------------------------------------------------------------
+# what did not widen
+# --------------------------------------------------------------------------
+
+
+async def test_private_tasks_trial_is_still_refused(client, corpus) -> None:
+    """404, not 403: a stranger must not learn the trial exists."""
+    trial_id = str(corpus["private_trial"].trial_id)
+    response = await client.get(f"/trials/{trial_id}", headers=as_user(STRANGER))
+    assert response.status_code == 404, response.text
+
+    page = (await client.get("/trials", headers=as_user(STRANGER))).json()
+    assert trial_id not in _ids(page)
+
+
+async def test_a_trial_with_no_task_is_still_own_only(client, corpus) -> None:
+    """`Trial.task_id` is nullable, and null inherits no visibility.
+
+    An `EXISTS` matches nothing for a null `task_id`, which is the safe
+    direction -- a join written as an outer one would have made every
+    unindexed trial public.
+    """
+    trial_id = str(corpus["orphan_trial"].trial_id)
+    assert (
+        await client.get(f"/trials/{trial_id}", headers=as_user(STRANGER))
+    ).status_code == 404
+    assert (
+        await client.get(f"/trials/{trial_id}", headers=as_user(RUNNER))
+    ).status_code == 200
+
+
+async def test_the_owner_still_sees_everything(client, corpus) -> None:
+    """The widening added a disjunct; it did not replace the original one."""
+    page = (await client.get("/trials", headers=as_user(RUNNER))).json()
+    assert page["total"] == 3
+    assert _ids(page) == {
+        str(corpus["benchmark_trial"].trial_id),
+        str(corpus["private_trial"].trial_id),
+        str(corpus["orphan_trial"].trial_id),
+    }
+
+
+async def test_rewards_route_follows_the_same_rule(client, corpus) -> None:
+    """`/trials/{id}/rewards` shares `_get_visible_trial`, so it moves together.
+
+    It reached the old rule through the same helper and would silently keep the
+    old one if the helper had been bypassed rather than changed.
+    """
+    benchmark = str(corpus["benchmark_trial"].trial_id)
+    private = str(corpus["private_trial"].trial_id)
+    assert (
+        await client.get(f"/trials/{benchmark}/rewards", headers=as_user(STRANGER))
+    ).status_code == 200
+    assert (
+        await client.get(f"/trials/{private}/rewards", headers=as_user(STRANGER))
+    ).status_code == 404
+
+
+# --------------------------------------------------------------------------
+# redaction -- what a stranger reads, not just whether
+# --------------------------------------------------------------------------
+
+
+async def test_a_strangers_view_withholds_the_operators_filesystem(
+    client, corpus
+) -> None:
+    """**The disclosure half of the ruling, decided narrowly.**
+
+    `trial_uri` is an absolute path into the machine that ran the trial and
+    `harbor_payload` embeds it alongside the full run config. Neither is part
+    of what makes a benchmark result meaningful, and the scrubber does not
+    touch them -- it masks credentials by shape, by design.
+    """
+    trial_id = str(corpus["benchmark_trial"].trial_id)
+    body = (await client.get(f"/trials/{trial_id}", headers=as_user(STRANGER))).json()
+
+    assert body["redacted"] is True
+    assert body["trial_uri"] is None
+    assert body["submitted_by"] is None
+    assert body["harbor_payload"] == {}
+    # The strongest form of the assertion: the operator's home directory must
+    # not appear anywhere in the response, under any field name. A field added
+    # later that reintroduces the path fails here without anyone remembering
+    # to extend REDACTED_FIELDS.
+    assert "/Users/" not in json.dumps(body)
+
+
+async def test_the_owner_still_gets_the_whole_document(client, corpus) -> None:
+    """Redaction is about the reader, not about the record.
+
+    Without this, "redact the payload" and "stop storing the payload" would
+    pass the same tests.
+    """
+    trial_id = str(corpus["benchmark_trial"].trial_id)
+    body = (await client.get(f"/trials/{trial_id}", headers=as_user(RUNNER))).json()
+
+    assert body["redacted"] is False
+    assert body["trial_uri"] == LOCAL_URI
+    assert body["submitted_by"] == RUNNER
+    assert body["harbor_payload"]["config"]["trials_dir"] == "jobs/run"
+
+
+async def test_admins_read_unredacted(client, corpus) -> None:
+    """An admin who cannot see where a trial ran cannot debug the run.
+
+    They already bypass every other read rule in `services.visibility`, so
+    carving them out here would be the inconsistency, not the rule.
+    """
+    trial_id = str(corpus["benchmark_trial"].trial_id)
+    body = (await client.get(f"/trials/{trial_id}", headers=as_user(ADMIN))).json()
+    assert body["redacted"] is False
+    assert body["trial_uri"] == LOCAL_URI
+
+
+async def test_the_list_redacts_too(client, corpus) -> None:
+    """The list and the detail must not disagree about what is public.
+
+    They are two call sites of one projection precisely so this cannot drift;
+    the test exists because "one of the two forgot" is the failure that would
+    otherwise ship silently.
+    """
+    page = (await client.get("/trials", headers=as_user(STRANGER))).json()
+    row = page["items"][0]
+    assert row["redacted"] is True
+    assert row["trial_uri"] is None
+    assert row["submitted_by"] is None
+    # And the promoted metrics survived redaction.
+    assert row["cost_usd"] == 1.25
+    assert row["agent_name"] == "claude-code"
+
+
+async def test_an_unknown_trial_is_404_for_everyone(client, corpus) -> None:
+    for who in (RUNNER, STRANGER, ADMIN):
+        assert (
+            await client.get(f"/trials/{uuid4()}", headers=as_user(who))
+        ).status_code == 404
+
+
+def test_the_redacted_field_list_is_stated_once() -> None:
+    """The list and detail routes read one constant, not two literals."""
+    from ge_api.services.trial_projection import REDACTED_FIELDS
+
+    assert set(REDACTED_FIELDS) == {"trial_uri", "submitted_by"}
+
+
+async def test_visibility_change_moves_trial_visibility_with_it(
+    client, session, corpus
+) -> None:
+    """The rule reads `tasks.visibility` live, rather than copying it.
+
+    Demoting a task from `benchmark` withdraws its trials in the same act.
+    A rule that snapshotted visibility onto the trial at ingest would pass
+    every other test here and fail this one.
+    """
+    task: Task = corpus["benchmark_task"]  # type: ignore[assignment]
+    trial_id = str(corpus["benchmark_trial"].trial_id)
+    assert (
+        await client.get(f"/trials/{trial_id}", headers=as_user(STRANGER))
+    ).status_code == 200
+
+    task.visibility = TaskVisibility.PRIVATE
+    await session.flush()
+
+    assert (
+        await client.get(f"/trials/{trial_id}", headers=as_user(STRANGER))
+    ).status_code == 404

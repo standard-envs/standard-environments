@@ -710,14 +710,26 @@ class TrialRead(ORMModel):
     cost_usd: float | None
     submitted_by: str | None
     artifacts_digest: str | None
+    #: True when this is the *public* view of someone else's trial, readable
+    #: because its task is `benchmark`-visible. `trial_uri`, `submitted_by`,
+    #: and `harbor_payload` are withheld on a redacted trial; see
+    #: `services.trial_projection`. Defaults to False so every pre-existing
+    #: construction keeps meaning "nothing was withheld" -- only the redacting
+    #: projection sets it, so a new call site cannot claim redaction it did not
+    #: perform.
+    redacted: bool = False
 
 
 class TrialDetail(TrialRead):
-    """A trial with its rewards and the full Harbor document.
+    """A trial with its rewards and, for the submitter, the Harbor document.
 
-    `harbor_payload` is exposed deliberately: it is the whole validated
-    `TrialResult`, and a client that needs a field we did not promote should
-    read it from here rather than wait for us to add a column.
+    `harbor_payload` is the whole validated `TrialResult`, so a client needing
+    a field we did not promote reads it here rather than waiting for a column.
+    It is **empty on a redacted trial**: the document embeds `trial_uri`,
+    `config.trials_dir`, and the full agent configuration, and `trial_uri` is
+    an absolute `file:///` path into the operator's home directory. Widening
+    who may read a benchmark's *results* is not a decision to publish the
+    machine those results were produced on.
     """
 
     rewards: list[TrialRewardRead] = Field(default_factory=list)

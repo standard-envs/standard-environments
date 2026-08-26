@@ -43,7 +43,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import Task, TaskShare
+from ge_api.db.tables import Task, TaskShare, Trial
 from ge_core.models.review import ReviewState
 from ge_core.models.task import NOT_USER_SETTABLE, SHARE_SCOPED, TaskVisibility
 from ge_core.ports.identity import Principal
@@ -92,6 +92,44 @@ def visible_to(principal: Principal) -> sa.ColumnElement[bool]:
         ),
     )
     return sa.or_(own, curated, published, shared)
+
+
+def trial_visible_to(principal: Principal) -> sa.ColumnElement[bool]:
+    """The `WHERE` clause that decides which trials *principal* may read.
+
+    Two disjuncts:
+
+    1. **Trials you submitted**, always. This was the whole rule until now, and
+       `routers/trials.py` said so in a standing comment: "Cached public trials
+       for the task explorer (SPEC 8.5) will need a broader rule; the narrow one
+       is the safe default to start from."
+    2. **Trials of a `benchmark` task.** The curated corpus is public by
+       construction (R25), and a benchmark whose runs nobody may see cannot be
+       ranked, compared, or trusted -- "how often has this been run and how did
+       it score" is the question the task explorer exists to answer.
+
+    An `EXISTS` on `tasks` rather than a join, for the reason the share clause
+    above gives: a join that matched more than once would multiply rows and
+    quietly break `count()`. `Trial.task_id` is nullable -- a trial can run a
+    bundle we never indexed -- and `EXISTS` handles that correctly by matching
+    nothing, which is the safe direction.
+
+    **This widens who may read a trial, not what a trial says.** A trial the
+    caller did not submit is projected through `public_trial_read`, which
+    withholds `trial_uri` and `harbor_payload`; both carry the operator's
+    absolute filesystem paths and the full run configuration, and neither is
+    part of what makes a benchmark result meaningful.
+    """
+    if principal.is_admin:
+        return sa.true()
+    own = Trial.submitted_by == principal.user_id
+    curated = sa.exists().where(
+        sa.and_(
+            Task.task_id == Trial.task_id,
+            Task.visibility == TaskVisibility.BENCHMARK,
+        )
+    )
+    return sa.or_(own, curated)
 
 
 async def may_edit(session: AsyncSession, task: Task, principal: Principal) -> bool:
