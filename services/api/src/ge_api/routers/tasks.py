@@ -92,7 +92,14 @@ async def list_tasks(
     visibility: Annotated[TaskVisibility | None, Query()] = None,
     dataset_id: Annotated[
         UUID | None,
-        Query(description="Only tasks published by this canonical dataset"),
+        Query(
+            description=(
+                "Only tasks published by this canonical dataset. Returns the "
+                "exact versions the publication pinned, including any later "
+                "superseded, so the result matches "
+                "GET /datasets/{dataset_id}/tasks."
+            )
+        ),
     ] = None,
     tag: Annotated[list[str] | None, Query(description="Repeatable; ANDed")] = None,
     app_slug: Annotated[
@@ -154,6 +161,9 @@ async def list_tasks(
         # two published datasets it returns their union under either name, with
         # no error to say so. Narrows, like every other filter here: it is
         # ANDed with `visible_to`, never a way around it.
+        #
+        # It does, however, turn off the hide-superseded default below --
+        # membership pins exact versions, so the dataset says what is in it.
         conditions.append(dataset_membership_filter(dataset_id))
     if tag:
         # `@>` (contains) rather than `&&` (overlaps): repeating ?tag= should
@@ -167,7 +177,19 @@ async def list_tasks(
         conditions.append(Task.profile_version == profile_version)
     if has_golden_trajectory is not None:
         conditions.append(Task.has_golden_trajectory.is_(has_golden_trajectory))
-    if not include_superseded:
+    if not include_superseded and dataset_id is None:
+        # `dataset_id is None` is the whole point of this clause's condition.
+        # A membership row pins an *exact* version -- `(task_id, task_digest)`
+        # -- so when the caller has named a dataset, the membership is the
+        # authority on what is in it and the catalog's hide-superseded default
+        # is simply the wrong question. Left in, a task version that authoring
+        # later superseded silently vanished from `?dataset_id=` while
+        # `/datasets/{id}/tasks` still listed it: two routes disagreeing about
+        # one dataset's own membership, with no error anywhere.
+        #
+        # A published dataset must never appear to shrink because someone
+        # forked one of its tasks and moved on. That is the same reason the
+        # FK is on the digest and not the id alone.
         conditions.append(Task.superseded_by_task_id.is_(None))
 
     where = sa.and_(*conditions) if conditions else sa.true()

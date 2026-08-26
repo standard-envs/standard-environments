@@ -597,3 +597,66 @@ async def test_dataset_filter_rejects_a_non_uuid(client) -> None:
     """422 rather than a silently ignored parameter."""
     response = await client.get("/tasks?dataset_id=not-a-uuid", headers=as_user(READER))
     assert response.status_code == 422, response.text
+
+
+async def test_dataset_filter_keeps_a_superseded_pinned_version(
+    client, session, users
+) -> None:
+    """**A published dataset must never appear to shrink.**
+
+    `GET /tasks` hides superseded versions by default, which is right for the
+    catalog -- a contributor with six iterations should appear once. It is
+    wrong the moment a dataset is named: membership pins an *exact* version
+    (`(task_id, task_digest)`), so when someone forks a corpus task and moves
+    on, that pinned version becomes superseded and the default silently
+    dropped it from `?dataset_id=` while `/datasets/{id}/tasks` still listed
+    it. Two routes, one dataset, different answers, no error anywhere.
+
+    The fixture is the minimum that reproduces it: one pinned member, then a
+    second version of the same task that supersedes it. Both routes must agree,
+    and the plain catalog list must still hide it -- otherwise the fix would
+    have been "stop hiding superseded tasks", which is a different and much
+    worse change.
+    """
+    dataset_id = await _publication(session, name="pinned", seed="p", task_count=1)
+    pinned = await _member(session, dataset_id, ordinal=0, seed="p")
+
+    successor = Task(
+        org=pinned.org,
+        name=pinned.name,
+        version=2,
+        digest=_digest("p-successor"),
+        archive_digest=_digest("p-successor-archive"),
+        contributor_id=CURATOR,
+        title="Task p0, revised",
+        domain="office",
+        state=ReviewState.DRAFT,
+        provenance=TaskProvenance.BENCHMARK_REFERENCE,
+    )
+    session.add(successor)
+    await session.flush()
+    pinned.superseded_by_task_id = successor.task_id
+    await session.flush()
+
+    membership = (
+        await client.get(f"/datasets/{dataset_id}/tasks", headers=as_user(READER))
+    ).json()
+    filtered = (
+        await client.get(f"/tasks?dataset_id={dataset_id}", headers=as_user(READER))
+    ).json()
+
+    assert [item["task"]["task_id"] for item in membership["items"]] == [
+        str(pinned.task_id)
+    ]
+    assert [item["task_id"] for item in filtered["items"]] == [str(pinned.task_id)], (
+        "the pinned version vanished from ?dataset_id= after being superseded; "
+        "the two routes now disagree about this dataset's membership"
+    )
+    assert filtered["total"] == membership["total"] == 1
+
+    # And the catalog default is untouched: the superseded version stays hidden
+    # when no dataset is named, and the successor is what a browser sees.
+    catalog = (await client.get("/tasks", headers=as_user(READER))).json()
+    catalog_ids = {item["task_id"] for item in catalog["items"]}
+    assert str(pinned.task_id) not in catalog_ids
+    assert str(successor.task_id) in catalog_ids

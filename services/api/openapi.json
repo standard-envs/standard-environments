@@ -10732,7 +10732,7 @@
             }
           },
           {
-            "description": "Only tasks published by this canonical dataset",
+            "description": "Only tasks published by this canonical dataset. Returns the exact versions the publication pinned, including any later superseded, so the result matches GET /datasets/{dataset_id}/tasks.",
             "in": "query",
             "name": "dataset_id",
             "required": false,
@@ -10746,7 +10746,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Only tasks published by this canonical dataset",
+              "description": "Only tasks published by this canonical dataset. Returns the exact versions the publication pinned, including any later superseded, so the result matches GET /datasets/{dataset_id}/tasks.",
               "title": "Dataset Id"
             }
           },
