@@ -7,3 +7,6 @@ __pycache__/
 .worktrees/
 .pnpm-store/
 .env
+
+# agent scratch — never tracked
+.superpowers/
