@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -161,8 +161,19 @@ describe("what the vault shows", () => {
   });
 
   it("hides the tier notice when a host turns it off", () => {
+    // Both directions, against a phrase the notice actually contains. This
+    // asserted the absence of "cannot be delivered" until that claim was
+    // removed from the copy -- at which point it passed whatever the flag
+    // did, and stopped testing the flag at all. The never-returns tests above
+    // are what keep the retired phrasing out; this one's only job is the
+    // config toggle, so it has to fail when the toggle stops working.
+    renderVault(fixtures.credentials, { showTierNotice: true });
+    expect(screen.getByText("meters compute")).toBeInTheDocument();
+
+    cleanup();
+
     renderVault(fixtures.credentials, { showTierNotice: false });
-    expect(screen.queryByText(/cannot be delivered/)).not.toBeInTheDocument();
+    expect(screen.queryByText("meters compute")).not.toBeInTheDocument();
   });
 });
 
