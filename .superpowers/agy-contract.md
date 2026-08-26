@@ -1,0 +1,238 @@
+# The `agy` contract, as measured from the patched Harbor
+
+Read-only Phase 1 output. Everything below was read out of
+`https://github.com/davidbzyk/harbor-patches` at
+`a0d8bd286d9541694fec0fb1e5e5da8969ace0c2` (head of
+`fix/antigravity-adapter-and-agy-judge`), not inferred.
+
+## What the fork actually is
+
+`harbor-patches` is a fork of Harbor whose `main` sits at upstream `f03db62f`
+and still declares `version = "0.21.0"` in `pyproject.toml`. The agy branch is
+**five commits ahead of that main**, and they touch exactly ten files:
+
+```
+packages/rewardkit/src/rewardkit/agents.py          +211   the agy judge backend
+packages/rewardkit/src/rewardkit/judges.py            +1   thread cwd into build_command
+packages/rewardkit/src/rewardkit/models.py           +24   criterion-name collision fix
+packages/rewardkit/src/rewardkit/reward.py           +72   criterion-name disambiguation
+src/harbor/agents/installed/antigravity_cli.py      ~952   the adapter, largely rewritten
++ 5 test files
+```
+
+Two facts that matter for the pin switch:
+
+1. `antigravity-cli` is **already a first-class upstream agent** —
+   `AgentName.ANTIGRAVITY_CLI = "antigravity-cli"`,
+   `harbor.agents.factory` maps it to
+   `harbor.agents.installed.antigravity_cli:AntigravityCli`. The patch rewrites
+   that adapter; it does not introduce it. So nothing in the platform needs a
+   new agent *name* — the roster already carries `antigravity-cli`.
+2. The fork is `0.21.0` with five commits on top, so digest conformance is
+   testing the same tree the current pin tests plus these five diffs, none of
+   which touch `harbor/tasks` or the digest algorithm. (Verified by the file
+   list above: the diff is confined to one agent adapter and rewardkit.)
+
+## Authentication — headless, but it needs a one-time human step
+
+**Not blocked.** There is a real headless path. It is a *token file*, not an
+env-var secret, and that distinction is the whole integration problem.
+
+`agy` has no API key and no service-account path. `antigravity_cli.py:216-231`
+states it plainly: interactive browser OAuth is the only way to *mint* a
+credential. But once a token file exists, agy refreshes access tokens off it
+headlessly, with no keyring — so the credential is provisioned once, out of
+band, and every run after that is non-interactive.
+
+### Minting the token (the human step)
+
+`src/harbor/agents/installed/antigravity_login.py` exists for exactly this:
+
+```
+uv run python -m harbor.agents.installed.antigravity_login
+```
+
+It runs agy's Google sign-in inside a throwaway `python:3.11-slim` Docker
+container. The container has no OS keyring, so agy falls back to writing a
+**plaintext** token file at `/root/.gemini/antigravity-cli/antigravity-oauth-token`,
+which the helper copies to the host (default
+`~/.gemini/antigravity-cli/antigravity-oauth-token`). It scrapes the
+`https://accounts.google.com/o/oauth2/auth?...` URL out of the agy TUI pane for
+the operator to open. This sidesteps the desktop case where agy stores the
+token in the OS keyring in an opaque format that cannot be extracted.
+
+One token file per Google account. The principal has several accounts ready, so
+this is N runs of the helper writing N files.
+
+### Consuming the token (the headless path)
+
+`AntigravityCli._resolve_auth_token_path` (`antigravity_cli.py:183-214`), read
+during `install()`:
+
+| Variable | Read via | Meaning |
+|---|---|---|
+| `AGY_AUTH_JSON_PATH` | `self._get_env` | path to the token file **on the Harbor host**; raises if not a file |
+| `AGY_FORCE_AUTH_JSON` | `self._get_env` (`parse_bool_env_value`) | use the host default `~/.gemini/antigravity-cli/antigravity-oauth-token` |
+| neither set | — | returns `None`: no seeding, run falls back to interactive sign-in and hangs |
+
+`_seed_oauth_token` then `environment.upload_file`s it to the container staging
+path `/tmp/.agy-auth.json`, `chown`s it to the agent user, moves it to
+`$HOME/.gemini/antigravity-cli/antigravity-oauth-token`, and `chmod 600`s it.
+`upload_file` is used deliberately so the credential never lands in Harbor's
+command logs. `run()`'s `finally` block `rm -f`s it again, because agy rewrites
+that file with a refreshed token mid-run and it would otherwise persist in a
+retained container (`delete=False`).
+
+**The integration consequence:** both variables are read through
+`BaseAgent._get_env`, whose sources are `(self._extra_env, os.environ)` — and
+our credential channel populates `extra_env` (`ge_core.harbor_process` →
+`AgentFactory`). So the env *plumbing* is reachable. But the value is a
+**host filesystem path**, so the platform has to materialise the token to a
+file on the runner and point `AGY_AUTH_JSON_PATH` at it. That is exactly the
+shape `CredentialProvider.OPENAI / OAUTH_SUBSCRIPTION` already has:
+`CODEX_AUTH_JSON` carries the blob, and the runner writes the file and sets
+`CODEX_AUTH_JSON_PATH` (see `credential.py`'s OpenAI-OAuth branch and its note
+about `CODEX_AUTH_JSON_PATH` being in `unset` precisely because an inherited
+value would win). `AGY_AUTH_JSON` / `AGY_AUTH_JSON_PATH` is the same pattern
+with the same hazard, and the judge-backend docstring
+(`rewardkit/agents.py:349-354`) names `CODEX_AUTH_JSON`'s convention as the
+model to copy.
+
+`AGY_FORCE_AUTH_JSON` is the hazardous twin: a truthy inherited value makes a
+run silently authenticate on the *operator's* token. It belongs in `unset`.
+
+## What the adapter injects into the container
+
+From `AntigravityCli.run()` (`antigravity_cli.py:768-928`):
+
+**Env passed to every `exec_as_agent`:**
+- `GEMINI_CLI_TRUST_WORKSPACE=true` — hardcoded; without it the CLI refuses to
+  honour `--yolo` in an untrusted workspace and reverts approval mode.
+- Passed through from the **host `os.environ`** if present (note: `os.environ`,
+  not `_get_env` — `extra_env` does *not* reach these):
+  `GEMINI_API_KEY`, `GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_CLOUD_PROJECT`,
+  `GOOGLE_CLOUD_LOCATION`, `GOOGLE_GENAI_USE_VERTEXAI`, `GOOGLE_API_KEY`.
+  None of these actually authenticate agy (it has no API-key path); they are
+  inherited for the underlying Gemini plumbing.
+
+**The command:**
+
+```
+$HOME/.local/bin/agy --dangerously-skip-permissions --add-dir "$(pwd)" \
+  --model <model> [--effort <low|medium|high>] [--sandbox] --print-timeout <dur> \
+  --input-format stream-json --output-format stream-json --print '' \
+  < /tmp/.agy-instruction.jsonl 2>&1 | stdbuf -oL tee /logs/agent/antigravity-cli.txt
+```
+
+Each piece is load-bearing and documented in the source:
+
+- `--add-dir "$(pwd)"` — agy ignores the process cwd and defaults its workspace
+  to `~/.gemini/antigravity-cli/scratch`. Without this, "create hello.txt"
+  lands in agy's scratch dir and every file-checking verifier fails.
+- **stdin stream-json instead of argv** — `--print`/`--prompt` takes the prompt
+  as a single argv value, which blows past `ARG_MAX` on long-context tasks
+  (observed failing at ~437KB with "Argument list too long"). agy has no plain
+  stdin mode, so the instruction is uploaded as one NDJSON line
+  `{"event":"user","message":{"content": ...}}` to `/tmp/.agy-instruction.jsonl`
+  and redirected in. `--print ''` still has to be present to satisfy the flag
+  parser; its content is ignored. The file is scrubbed in `finally`.
+- `--print-timeout` — `CliFlag` with `default="60m"`,
+  `env_fallback="AGY_PRINT_TIMEOUT"`, so it honours `--ae`/`--ak`. Validated
+  eagerly at construction against Go duration syntax
+  (`^(\d+(\.\d+)?(ns|us|µs|ms|s|m|h))+$`). agy's own default is 5m, which aborts
+  long tool turns with "timeout waiting for response".
+- `--sandbox` — the other `CliFlag`, a bool.
+
+**Also written before the run:**
+- Skills → `~/.gemini/config/skills/` (the old `~/.agy/antigravity-cli/skills/`
+  was never read).
+- MCP → `~/.gemini/config/mcp_config.json`, schema
+  `{"mcpServers": {name: {command,args,disabled}}}` for stdio,
+  `{name: {serverUrl,disabled}}` for http. Harbor's `sse` and `streamable-http`
+  both collapse onto agy's single http type.
+- A legacy `~/.agy/antigravity-cli/settings.json` model-alias block, which the
+  source itself says a live probe proved agy never reads. Kept harmlessly.
+
+**After the run:** the trajectory is recovered from
+`~/.gemini/antigravity-cli/brain/<session>/.system_generated/logs/transcript_full.jsonl`,
+correlating on the `conversation_id` from the stream-json result event, and
+converted to ATIF v1.7 (`SUPPORTS_ATIF = True`). Usage totals are parsed from
+the tee'd stream-json `result` event and costed through LiteLLM pricing —
+`None` on a pricing miss rather than a misleading `$0`.
+
+## Model routing
+
+`run()` enforces `provider/model_name` and then **discards the provider**:
+
+```python
+if not self.model_name or "/" not in self.model_name:
+    raise ValueError("Model name must be in the format provider/model_name")
+model = self.model_name.split("/")[-1]
+```
+
+So there is **no provider gate** — any prefix is accepted and thrown away, and
+`--model` gets the bare tail. The real routing constraints are on
+`reasoning_effort`, validated at construction
+(`_validate_reasoning_effort`, `antigravity_cli.py:128-156`):
+
+- valid values are exactly `low` / `medium` / `high` — agy rejects `minimal`
+  at arg-parse time, unlike the broader Gemini thinking-level vocabulary;
+- any `2.5` in the model name + a `reasoning_effort` → raises ("Gemini 2.5
+  models do not support reasoning_effort. Use a Gemini 3 model");
+- `medium` is **flash-only**: `medium` + a name without `flash` → raises.
+
+Which means the model routes are Gemini 3 family, and the effort axis splits
+pro (`low`/`high`) from flash (`low`/`medium`/`high`).
+
+## The rewardkit judge backend
+
+`rewardkit.agents.AntigravityCLI`, `name = "agy"`, `cli_name = "agy"`,
+registered alongside `claude-code` and `codex` via `register_agent`. So
+`get_agent("agy")` / `known_agents()` include it in the fork and not upstream.
+
+- **Install:** `curl -fsSL https://antigravity.google/cli/install.sh | bash`.
+- **Auth:** `ensure_installed()` is deliberately **not** overridden — there is
+  no `agy login` subcommand to drive headlessly, so credential provisioning is
+  the caller's job, exactly like `ClaudeCodeCLI`. The token must already sit at
+  `~/.gemini/antigravity-cli/antigravity-oauth-token` in the grading container.
+  The docstring names `test.sh` in the calling bundle as the right seeding
+  point, from `AGY_AUTH_JSON` (raw content) or `AGY_AUTH_JSON_PATH` (in-container
+  path). rewardkit has no `upload_file` channel of its own.
+- **Command:** `agy --dangerously-skip-permissions [--add-dir <abspath(cwd)>]
+  --output-format json --json-schema <tmpfile> [--effort <e>] --print <prompt+suffix>`.
+- **`--add-dir` is absolute and mandatory-when-known.** A live probe on
+  2026-08-25 proved `--add-dir "."` does *not* resolve against the OS cwd: agy
+  searched its own app-data dir and `~` first and only found the marker file by
+  shelling out `find /`, which worked solely because
+  `--dangerously-skip-permissions` gave it free shell. In a locked-down grading
+  container that becomes a judge that cannot read the evidence and returns a
+  plausible ungrounded score — the worst judge failure mode, because nothing
+  errors. This is why `judges.py` now threads `cwd` into `build_command`.
+- **`AGY_MODEL_EFFORT`** is the only env var this backend reads. Optional;
+  validated against `{low, medium, high}` and raises rather than passing an
+  invalid value into the subprocess. Never guessed, because `--effort` is
+  required for effort-tiered models and unsupported for others and that cannot
+  be inferred from a model name.
+- **Output:** `--output-format json` wraps the answer in
+  `{conversation_id, status, response, duration_seconds, num_turns,
+  structured_output, json_schema, usage}`. `parse_output` raises on
+  `status != SUCCESS` and otherwise unwraps `structured_output` — the same
+  envelope key `ClaudeCodeCLI` unwraps, coincidentally identical shape.
+- **MCP is unsupported and says so:** `_mcp_add_args` raises
+  `NotImplementedError` rather than guessing `agy mcp add`'s argument shape.
+- A `_REPLY_DISCIPLINE_SUFFIX` is appended to every prompt because live
+  analyze-work found agy models sometimes save artifact-style answers to their
+  own scratch dir instead of replying inline.
+
+## What the principal must produce
+
+Not a secret string — **one plaintext OAuth token file per Gemini account**,
+minted by running, on a machine with Docker and a browser:
+
+```
+uv run python -m harbor.agents.installed.antigravity_login \
+  --output ~/agy-tokens/<account-label>.token
+```
+
+Each file is the entire credential. Nothing else (no API key, no project id, no
+service account JSON) is needed or usable.
