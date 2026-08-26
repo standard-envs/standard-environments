@@ -12,7 +12,9 @@ temporal = "1.31.2"
 
 [tasks.dev]
 description = "API on :8000 (uvicorn --reload, logs/api-<date>.log)"
+shell = "bash -c"
 run = """
+set -o pipefail
 mkdir -p logs
 uv run uvicorn ge_api.main:app --host 127.0.0.1 --port 8000 --reload 2>&1 | tee -a "logs/api-$(date +%F).log"
 """
@@ -20,28 +22,36 @@ uv run uvicorn ge_api.main:app --host 127.0.0.1 --port 8000 --reload 2>&1 | tee 
 [tasks.web]
 description = "Next dev server on :3000 (logs/web-<date>.log)"
 dir = "web"
+shell = "bash -c"
 run = """
+set -o pipefail
 mkdir -p ../logs
 pnpm dev 2>&1 | tee -a "../logs/web-$(date +%F).log"
 """
 
 [tasks.worker]
 description = "Job worker — needed when running trials (logs/worker-<date>.log)"
+shell = "bash -c"
 run = """
+set -o pipefail
 mkdir -p logs
 uv run python -m ge_worker.main 2>&1 | tee -a "logs/worker-$(date +%F).log"
 """
 
 [tasks.temporal]
 description = "Temporal dev server on :7233, UI on :8233 (logs/temporal-<date>.log)"
+shell = "bash -c"
 run = """
+set -o pipefail
 mkdir -p logs
 temporal server start-dev --db-filename .temporal-dev.db 2>&1 | tee -a "logs/temporal-$(date +%F).log"
 """
 
 [tasks.orchestrator]
 description = "Temporal orchestrator worker (logs/orchestrator-<date>.log)"
+shell = "bash -c"
 run = """
+set -o pipefail
 mkdir -p logs
 uv run python -m ge_orchestrator.main 2>&1 | tee -a "logs/orchestrator-$(date +%F).log"
 """
