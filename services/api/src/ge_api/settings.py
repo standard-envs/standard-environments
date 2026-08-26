@@ -19,6 +19,7 @@ already has.
 from __future__ import annotations
 
 from functools import lru_cache
+from pathlib import Path
 from typing import Annotated
 
 from pydantic import BaseModel, Field, model_validator
@@ -118,6 +119,13 @@ class ApiSettings(BaseSettings):
     #: asks for. An unbounded list endpoint is a denial of service with good
     #: intentions.
     max_page_size: int = 200
+    #: Beast-local checkout roots. They are control-plane configuration, never
+    #: persisted in a definition, workflow argument, manifest, or API response.
+    dataset_catalog_root: Path = Path.home() / "HDD14TB/datasets/harbor-datasets"
+    dataset_converter_root: Path = (
+        Path.home() / "Projects/plugins/plugins/archipelago-to-harbor"
+    )
+    dataset_envelope_root: Path = Path.home() / "HDD14TB/envelopes"
     #: Model discovery is credential-path-specific. A model proven for an
     #: OpenAI API key must never be advertised for OpenAI OAuth (or another
     #: provider) merely because the agent name overlaps.

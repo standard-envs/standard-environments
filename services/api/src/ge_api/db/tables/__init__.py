@@ -39,6 +39,10 @@ from ge_api.db.tables.catalog import (
     TaskEnvironmentImage,
 )
 from ge_api.db.tables.credentials import UserCredential
+from ge_api.db.tables.dataset_pipelines import (
+    DatasetPipelineDefinition,
+    DatasetPipelineRun,
+)
 from ge_api.db.tables.dataset_private_apps import (
     CanonicalDatasetPrivateComponent,
     DatasetPrivateApp,
@@ -137,6 +141,8 @@ __all__ = [
     "DatasetPrivateApp",
     "DatasetPrivateAppCredential",
     "DatasetPrivateAppTool",
+    "DatasetPipelineDefinition",
+    "DatasetPipelineRun",
     "DraftRevision",
     "DraftRevisionGateResult",
     "DraftQualityCheckRun",

@@ -1681,8 +1681,7 @@ def test_canonical_dataset_migration_descends_from_ratified_head() -> None:
     assert revision.down_revision == "118b1c2d3e4f"
     # No head assertion here any more: M3's `116b1c2d3e4f` now descends from
     # this revision, so "M2 is the head" was true for exactly one milestone.
-    # The head is asserted once, against the newest migration, by
-    # `test_private_app_migration_descends_from_the_merged_m2_head`.
+    # The head is asserted once, against the newest migration below.
 
 
 def test_private_app_migration_descends_from_the_merged_m2_head() -> None:
@@ -1702,6 +1701,20 @@ def test_private_app_migration_descends_from_the_merged_m2_head() -> None:
     # `test_exactly_one_alembic_head` -- restating it here only produced a
     # second place to update.
     assert len(scripts.get_heads()) == 1
+
+
+def test_dataset_pipeline_migration_descends_from_private_dataset_apps() -> None:
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    config = Config(str(API_ROOT / "alembic.ini"))
+    config.set_main_option("script_location", str(API_ROOT / "migrations"))
+    scripts = ScriptDirectory.from_config(config)
+    revision = scripts.get_revision("117a1b2c3d4e")
+
+    assert revision is not None
+    assert revision.down_revision == "125b1c2d3e4f"
+    assert scripts.get_heads() == ["117a1b2c3d4e"]
 
 
 def test_authoring_migration_header_matches_the_executable_graph() -> None:

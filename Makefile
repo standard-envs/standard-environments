@@ -81,7 +81,7 @@ lint-py:
 	uv run ruff format --check .
 
 type-py:
-	uv run mypy packages/ge-core/src packages/ge-criteria/src packages/ge-adapter-apex/src services/api/src services/worker/src cli/src
+	uv run mypy packages/ge-core/src packages/ge-criteria/src packages/ge-adapter-apex/src services/api/src services/orchestrator/src services/worker/src cli/src
 
 lint-web: web/node_modules
 	cd web && pnpm type-check

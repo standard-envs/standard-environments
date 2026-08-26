@@ -23,6 +23,7 @@ dependencies = [
     # async buys nothing while making every op.execute harder to write.
     "psycopg[binary]==3.3.4",
     "rfc8785==0.1.4",
+    "temporalio==1.31.0",
 ]
 
 [project.scripts]

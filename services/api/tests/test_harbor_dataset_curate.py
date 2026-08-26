@@ -143,6 +143,43 @@ def test_shared_bytes_are_stored_once_and_hardlinked_into_every_task(
     assert envelope.metrics.logical_bytes > envelope.metrics.unique_bytes
 
 
+def test_logical_dataset_can_select_a_nondefault_catalog_tasks_directory(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha", "beta"), shared_payload=b"world\n")
+    (source / "tasks").rename(source / "tasks-plus_5_tools")
+
+    envelope = curate_dataset(
+        source,
+        tmp_path / "envelope",
+        source_tasks_path=PurePosixPath("tasks-plus_5_tools"),
+    )
+
+    assert [task.source_task_id for task in envelope.manifest.tasks] == [
+        "alpha",
+        "beta",
+    ]
+    assert all(
+        task.bundle_path.startswith("tasks/") for task in envelope.manifest.tasks
+    )
+
+
+def test_logical_dataset_wraps_private_path_refusals(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"world\n")
+
+    with pytest.raises(CurationRefused) as caught:
+        curate_dataset(
+            source,
+            tmp_path / "envelope",
+            source_tasks_path=PurePosixPath("tasks\\private"),
+        )
+
+    assert caught.value.code == "path_forbidden"
+    assert caught.value.detail == "tasks\\private"
+
+
 def test_deduplication_never_consults_the_link_count(tmp_path: Path) -> None:
     """`find -type f -links +1` returns 0 on the real SMB export.
 

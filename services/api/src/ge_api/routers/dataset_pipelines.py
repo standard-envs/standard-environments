@@ -1,0 +1,188 @@
+"""Admin control plane and read model for dataset publication workflows."""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+
+from ge_api.deps import Admin, ApiConfig, CurrentUser, DbSession
+from ge_api.schemas import (
+    DatasetCatalogSyncRead,
+    DatasetPipelineDefinitionRead,
+    DatasetPipelineRunRead,
+    Page,
+)
+from ge_api.services.dataset_catalog import (
+    CatalogCheckoutRefused,
+    load_catalog_snapshot,
+)
+from ge_api.services.dataset_pipelines import (
+    DatasetWorkflowClient,
+    PipelineBlocked,
+    PipelineCancellationDispatchFailed,
+    PipelineNotFound,
+    PipelineRunNotFound,
+    PipelineRunTerminal,
+    PipelineWorkflowDispatchFailed,
+    list_definitions,
+    list_runs,
+    replace_catalog_snapshot,
+    request_cancel,
+    start_run,
+)
+from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
+from ge_core.config import get_settings
+
+router = APIRouter(prefix="/dataset-pipelines", tags=["dataset-pipelines"])
+
+
+def get_dataset_workflow_client(request: Request) -> DatasetWorkflowClient:
+    configured = getattr(request.app.state, "dataset_workflow_client", None)
+    if configured is not None:
+        return configured
+    client = TemporalDatasetWorkflowClient(get_settings().temporal)
+    request.app.state.dataset_workflow_client = client
+    return client
+
+
+WorkflowClient = Annotated[DatasetWorkflowClient, Depends(get_dataset_workflow_client)]
+
+
+@router.post("/sync", response_model=DatasetCatalogSyncRead)
+async def sync_dataset_pipeline_catalog(
+    principal: Admin,
+    session: DbSession,
+    settings: ApiConfig,
+) -> DatasetCatalogSyncRead:
+    del principal
+    try:
+        snapshot = await asyncio.to_thread(
+            load_catalog_snapshot,
+            settings.dataset_catalog_root,
+            settings.dataset_converter_root,
+        )
+    except CatalogCheckoutRefused as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": exc.code, "detail": exc.detail},
+        ) from exc
+    report = await replace_catalog_snapshot(session, snapshot)
+    return DatasetCatalogSyncRead(
+        active=report.active,
+        blocked=report.blocked,
+        catalog_commit=snapshot.catalog_commit,
+        catalog_digest=snapshot.catalog_digest,
+        plugin_commit=snapshot.plugin_commit,
+    )
+
+
+@router.get("", response_model=Page[DatasetPipelineDefinitionRead])
+async def get_dataset_pipelines(
+    principal: CurrentUser,
+    session: DbSession,
+    settings: ApiConfig,
+    limit: Annotated[int, Query(ge=1)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> Page[DatasetPipelineDefinitionRead]:
+    del principal
+    limit = min(limit, settings.max_page_size)
+    rows, total = await list_definitions(session, limit=limit, offset=offset)
+    return Page(
+        items=[DatasetPipelineDefinitionRead.model_validate(row) for row in rows],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get("/runs", response_model=Page[DatasetPipelineRunRead])
+async def get_dataset_pipeline_runs(
+    principal: CurrentUser,
+    session: DbSession,
+    settings: ApiConfig,
+    limit: Annotated[int, Query(ge=1)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> Page[DatasetPipelineRunRead]:
+    del principal
+    limit = min(limit, settings.max_page_size)
+    rows, total = await list_runs(session, limit=limit, offset=offset)
+    return Page(
+        items=[DatasetPipelineRunRead.model_validate(row) for row in rows],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.post(
+    "/runs/{run_id}/cancel",
+    response_model=DatasetPipelineRunRead,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def cancel_dataset_pipeline_run(
+    principal: Admin,
+    session: DbSession,
+    workflow: WorkflowClient,
+    run_id: UUID,
+) -> DatasetPipelineRunRead:
+    del principal
+    try:
+        run = await request_cancel(session, workflow, run_id=run_id)
+    except PipelineRunNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "pipeline_run_not_found"},
+        ) from exc
+    except PipelineRunTerminal as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "pipeline_run_terminal", "status": exc.status},
+        ) from exc
+    except PipelineCancellationDispatchFailed as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"code": "cancellation_dispatch_failed"},
+        ) from exc
+    return DatasetPipelineRunRead.model_validate(run)
+
+
+@router.post(
+    "/{definition_id}/runs",
+    response_model=DatasetPipelineRunRead,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def create_dataset_pipeline_run(
+    principal: Admin,
+    session: DbSession,
+    workflow: WorkflowClient,
+    definition_id: UUID,
+) -> DatasetPipelineRunRead:
+    try:
+        run = await start_run(
+            session,
+            workflow,
+            definition_id=definition_id,
+            requested_by=principal.user_id,
+        )
+    except PipelineNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="dataset pipeline not found",
+        ) from exc
+    except PipelineBlocked as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "pipeline_blocked", "reasons": exc.reasons},
+        ) from exc
+    except PipelineWorkflowDispatchFailed as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"code": "workflow_dispatch_failed"},
+        ) from exc
+    return DatasetPipelineRunRead.model_validate(run)
+
+
+__all__ = ["router"]

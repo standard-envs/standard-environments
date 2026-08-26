@@ -1,0 +1,260 @@
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import datetime
+from pathlib import Path, PurePosixPath
+from types import SimpleNamespace
+
+import pytest
+from temporalio.exceptions import ApplicationError
+
+from ge_orchestrator.dataset_activities import (
+    DatasetActivities,
+    _contained,
+    _task_total,
+)
+from ge_orchestrator.dataset_workflow import (
+    DatasetCancellationInput,
+    DatasetWorkflowInput,
+)
+
+
+def test_worker_path_is_derived_below_configured_root(tmp_path) -> None:
+    root = tmp_path / "catalog"
+    root.mkdir()
+
+    assert _contained(root, PurePosixPath("portfolio/tasks")) == (
+        root / "portfolio/tasks"
+    )
+
+
+def test_worker_path_refuses_parent_escape(tmp_path) -> None:
+    with pytest.raises(ApplicationError) as caught:
+        _contained(tmp_path, PurePosixPath("../credential-store"))
+
+    assert caught.value.type == "catalog_path_forbidden"
+
+
+def test_task_inventory_reads_harbor_descriptor(tmp_path) -> None:
+    manifest = tmp_path / "dataset.toml"
+    manifest.write_text(
+        """
+[dataset]
+name = "example/data"
+version = "1.0.0"
+
+[[tasks]]
+name = "example/one"
+
+[[tasks]]
+name = "example/two"
+""".lstrip()
+    )
+
+    assert _task_total(manifest) == 2
+
+
+async def test_mark_cancelled_completes_projection_without_deleting_evidence(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    evidence = tmp_path / "run-envelope"
+    evidence.mkdir()
+    (evidence / "harbor-dataset-manifest.v1.json").write_text("{}")
+    activities = DatasetActivities()
+    updates: list[tuple[str, dict[str, object]]] = []
+
+    async def record_update(run_id: str, **values: object) -> None:
+        updates.append((run_id, values))
+
+    monkeypatch.setattr(activities, "_update", record_update)
+    await activities.mark_cancelled(DatasetCancellationInput(run_id="run-1"))
+
+    assert evidence.is_dir()
+    assert updates[0][0] == "run-1"
+    assert updates[0][1]["status"] == "cancelled"
+    assert updates[0][1]["stage"] == "complete"
+    assert isinstance(updates[0][1]["finished_at"], datetime)
+
+
+async def test_prepare_preserves_a_persisted_cancel_intent(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "dataset.toml").write_text(
+        "tasks = []\n[dataset]\nname = 'example'\nversion = '1'\n"
+    )
+    context = SimpleNamespace(
+        source_root=tmp_path,
+        source_tasks_path=PurePosixPath("."),
+        definition=SimpleNamespace(task_count=0),
+    )
+    activities = DatasetActivities()
+    updates: list[tuple[bool, dict[str, object]]] = []
+
+    async def load_context(request: DatasetWorkflowInput):
+        return context
+
+    async def record_update(
+        run_id: str,
+        *,
+        preserve_cancel_requested: bool = False,
+        **values: object,
+    ) -> None:
+        updates.append((preserve_cancel_requested, values))
+
+    monkeypatch.setattr(activities, "_context", load_context)
+    monkeypatch.setattr(activities, "_assert_revisions", lambda value: None)
+    monkeypatch.setattr(activities, "_update", record_update)
+
+    assert (
+        await activities.prepare(
+            DatasetWorkflowInput(run_id="run", definition_id="definition")
+        )
+        == 0
+    )
+    assert updates[0][0] is True
+    assert updates[0][1]["status"] == "running"
+
+
+async def test_curate_rechecks_checkout_before_reusing_a_complete_envelope(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    envelope = tmp_path / "envelope"
+    envelope.mkdir()
+    (envelope / "harbor-dataset-manifest.v1.json").write_text(
+        json.dumps({"tasks": [], "conversion_failures": []})
+    )
+    context = SimpleNamespace(envelope_root=envelope)
+    activities = DatasetActivities()
+
+    async def load_context(request: DatasetWorkflowInput):
+        return context
+
+    def refuse_drift(value: object) -> None:
+        raise ApplicationError(
+            "checkout_revision_drift",
+            type="checkout_revision_drift",
+            non_retryable=True,
+        )
+
+    monkeypatch.setattr(activities, "_context", load_context)
+    monkeypatch.setattr(activities, "_assert_revisions", refuse_drift)
+
+    with pytest.raises(ApplicationError) as caught:
+        await activities.curate(
+            DatasetWorkflowInput(run_id="run", definition_id="definition")
+        )
+
+    assert caught.value.type == "checkout_revision_drift"
+
+
+async def test_curate_reconciles_manifest_identity_when_resuming_an_envelope(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    envelope = tmp_path / "envelope"
+    envelope.mkdir()
+    raw = json.dumps(
+        {"tasks": [{"source_task_id": "one"}], "conversion_failures": []},
+        separators=(",", ":"),
+    ).encode()
+    (envelope / "harbor-dataset-manifest.v1.json").write_bytes(raw)
+    context = SimpleNamespace(envelope_root=envelope)
+    activities = DatasetActivities()
+    updates: list[dict[str, object]] = []
+
+    async def load_context(request: DatasetWorkflowInput):
+        return context
+
+    async def record_update(run_id: str, **values: object) -> None:
+        updates.append(values)
+
+    monkeypatch.setattr(activities, "_context", load_context)
+    monkeypatch.setattr(activities, "_assert_revisions", lambda value: None)
+    monkeypatch.setattr(activities, "_update", record_update)
+
+    result = await activities.curate(
+        DatasetWorkflowInput(run_id="run", definition_id="definition")
+    )
+
+    digest = f"sha256:{hashlib.sha256(raw).hexdigest()}"
+    assert result.manifest_digest == digest
+    assert updates == [
+        {
+            "stage": "curate",
+            "manifest_digest": digest,
+            "task_total": 1,
+            "failure_total": 0,
+        }
+    ]
+
+
+async def test_curate_retries_after_a_transient_partial_attempt(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    final_root = tmp_path / "envelopes" / "run-id"
+    context = SimpleNamespace(
+        source_root=tmp_path / "catalog",
+        source_tasks_path=PurePosixPath("tasks"),
+        envelope_root=final_root,
+    )
+    activities = DatasetActivities()
+    output_roots: list[Path] = []
+    updates: list[dict[str, object]] = []
+
+    async def load_context(request: DatasetWorkflowInput):
+        return context
+
+    async def record_update(run_id: str, **values: object) -> None:
+        updates.append(values)
+
+    def fail_then_succeed(source_root, out_root, *, source_tasks_path):
+        del source_root, source_tasks_path
+        output = Path(out_root)
+        output_roots.append(output)
+        output.mkdir(parents=True)
+        if len(output_roots) == 1:
+            (output / "partial-object").write_bytes(b"partial")
+            raise OSError("transient storage interruption")
+        (output / "harbor-dataset-manifest.v1.json").write_text("{}")
+        return SimpleNamespace(
+            manifest_digest="sha256:" + "a" * 64,
+            manifest=SimpleNamespace(tasks=[], conversion_failures=[]),
+            entries={},
+            metrics=SimpleNamespace(
+                logical_bytes=0,
+                unique_bytes=0,
+                dedup_ratio=1.0,
+                walk_seconds=0.0,
+            ),
+        )
+
+    monkeypatch.setattr(activities, "_context", load_context)
+    monkeypatch.setattr(activities, "_assert_revisions", lambda value: None)
+    monkeypatch.setattr(activities, "_update", record_update)
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.curate_dataset", fail_then_succeed
+    )
+    request = DatasetWorkflowInput(run_id="run-id", definition_id="definition-id")
+
+    with pytest.raises(OSError, match="transient storage interruption"):
+        await activities.curate(request)
+
+    assert not final_root.exists()
+
+    result = await activities.curate(request)
+
+    assert result.task_total == 0
+    assert final_root.joinpath("harbor-dataset-manifest.v1.json").is_file()
+    assert len(set(output_roots)) == 1
+    assert output_roots[0] != final_root
+    assert updates[-1]["stage"] == "curate"
+
+
+async def test_publish_refuses_a_run_without_a_curated_manifest() -> None:
+    activities = DatasetActivities()
+    context = SimpleNamespace(run=SimpleNamespace(manifest_digest=None))
+
+    with pytest.raises(ApplicationError) as caught:
+        await activities._publish_once(context)  # type: ignore[arg-type]
+
+    assert caught.value.type == "pipeline_manifest_missing"
