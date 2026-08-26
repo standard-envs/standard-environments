@@ -167,3 +167,42 @@ describe("expiryNote", () => {
     expect(expiryNote(inHours(-24 * 9), now)).toBe("expired 9 days ago");
   });
 });
+
+describe("a provider named after a prototype member", () => {
+  // `in` is true for every Object.prototype key, so these reported as known
+  // and then dereferenced a function that has no `secrets`.
+  const PROTOTYPE_NAMES = ["toString", "constructor", "valueOf", "hasOwnProperty"];
+
+  it("treats it as unknown rather than as a descriptor", () => {
+    for (const name of PROTOTYPE_NAMES) {
+      expect(providerLabel(name)).toBe(name);
+      expect(providerGlyph(name)).toBe(name.slice(0, 2).toUpperCase());
+    }
+  });
+
+  it("returns the paste fallback instead of throwing", () => {
+    for (const name of PROTOTYPE_NAMES) {
+      expect(() => secretDescriptor(name, "api_key")).not.toThrow();
+      expect(secretDescriptor(name, "api_key")).toEqual({
+        hint: "Paste the credential",
+        entry: "paste",
+      });
+    }
+  });
+
+  it("still offers it from the roster, under its own name", () => {
+    expect(
+      providerOptionsFromRoster([
+        {
+          name: "odd-harness",
+          state: "unavailable",
+          credentialProvider: "constructor",
+          credentialKinds: ["api_key"],
+          modelCatalog: { state: "unknown", choices: [] },
+        },
+      ]),
+    ).toEqual([
+      { provider: "constructor", label: "constructor", kinds: ["api_key"] },
+    ]);
+  });
+});

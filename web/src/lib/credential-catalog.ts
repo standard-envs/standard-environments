@@ -107,7 +107,10 @@ export const KIND_LABEL: Record<CredentialKind, string> = {
 function isKnown(
   provider: CredentialProvider,
 ): provider is KnownCredentialProvider {
-  return provider in PROVIDER_DESCRIPTORS;
+  // `in` walks the prototype chain, so a server provider named `toString` or
+  // `constructor` reported as known and then threw on `.secrets[kind]` --
+  // `Object.prototype.toString` has no `secrets`. Own properties only.
+  return Object.hasOwn(PROVIDER_DESCRIPTORS, provider);
 }
 
 /** A provider's display name — its own id when we ship no descriptor. */

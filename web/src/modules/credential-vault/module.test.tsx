@@ -310,7 +310,11 @@ describe("credential status on the row", () => {
       credential({
         id: "a",
         health: "expiring_soon",
-        expiresAt: new Date(Date.now() + 3 * 86_400_000).toISOString(),
+        // Three days PLUS an hour. Built from `Date.now()` here and floored
+        // against `Date.now()` again at render, an exact multiple lands a few
+        // milliseconds short and floors to 2 -- a ~50% flake, not a rounding
+        // opinion. The margin makes the boundary unambiguous.
+        expiresAt: new Date(Date.now() + 3 * 86_400_000 + 3_600_000).toISOString(),
       }),
     ]);
 
