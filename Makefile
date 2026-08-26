@@ -34,7 +34,7 @@ test: test-py test-web test-e2e
 lint: lint-py type-py lint-web
 
 test-py:
-	uv run pytest packages services cli -q -m "not docker and not apex"
+	uv run pytest packages services cli -q -m "not docker and not apex and not gcs"
 
 # Web unit tests (vitest + Testing Library): the API seam, the module host's
 # projection and capability gating, layout validation, and the transcript

@@ -907,7 +907,7 @@ class PostgresDatasetPublisher:
                 # fail-closed refusal becomes an unhandled error. Verified by
                 # `test_wrong_upload_receipt_refuses_before_relational_write`,
                 # which caught exactly that regression.
-                raise _first_publication_error(group_error) from None
+                raise _first_publication_error(group_error) from group_error
             uploaded_objects = [task.result() for task in tasks]
         return UploadedDataset(
             tuple(prepared_tasks), tuple(uploaded_components), tuple(uploaded_objects)

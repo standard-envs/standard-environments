@@ -733,7 +733,7 @@ class GcsStorage:
                         for _, path in pending
                     ]
             except BaseExceptionGroup as group_error:
-                raise _first_error(group_error) from None
+                raise _first_error(group_error) from group_error
             for (index, _path), task in zip(pending, tasks, strict=True):
                 entry, created_bytes = task.result()
                 slots[index] = entry

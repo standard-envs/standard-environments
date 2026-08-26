@@ -52,9 +52,11 @@ from ge_core.ports.storage import ObjectStorage
 
 pytestmark = pytest.mark.gcs
 
-#: Enough members to put the pool under real contention -- the default is 32
-#: objects in flight, so fifty tasks guarantee the semaphore is actually
-#: reached rather than trivially satisfied.
+#: What fifty 4-file members actually exercise at the real endpoint is the
+#: publisher's standalone-object TaskGroup -- 100 objects under the
+#: max_concurrency=16 bound. The per-task layered pool (bound 32) is never
+#: saturated here, because upload() walks tasks serially and each member holds
+#: only 4 files; a single ~64-file member would be needed to reach it.
 MEMBERS = 50
 
 ORG = "gcs-pool-acceptance"
