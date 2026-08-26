@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 
 import pytest
@@ -121,6 +121,68 @@ async def test_curate_reconciles_manifest_identity_when_resuming_an_envelope(
             "failure_total": 0,
         }
     ]
+
+
+async def test_curate_retries_after_a_transient_partial_attempt(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    final_root = tmp_path / "envelopes" / "run-id"
+    context = SimpleNamespace(
+        source_root=tmp_path / "catalog",
+        source_tasks_path=PurePosixPath("tasks"),
+        envelope_root=final_root,
+    )
+    activities = DatasetActivities()
+    output_roots: list[Path] = []
+    updates: list[dict[str, object]] = []
+
+    async def load_context(request: DatasetWorkflowInput):
+        return context
+
+    async def record_update(run_id: str, **values: object) -> None:
+        updates.append(values)
+
+    def fail_then_succeed(source_root, out_root, *, source_tasks_path):
+        del source_root, source_tasks_path
+        output = Path(out_root)
+        output_roots.append(output)
+        output.mkdir(parents=True)
+        if len(output_roots) == 1:
+            (output / "partial-object").write_bytes(b"partial")
+            raise OSError("transient storage interruption")
+        (output / "harbor-dataset-manifest.v1.json").write_text("{}")
+        return SimpleNamespace(
+            manifest_digest="sha256:" + "a" * 64,
+            manifest=SimpleNamespace(tasks=[], conversion_failures=[]),
+            entries={},
+            metrics=SimpleNamespace(
+                logical_bytes=0,
+                unique_bytes=0,
+                dedup_ratio=1.0,
+                walk_seconds=0.0,
+            ),
+        )
+
+    monkeypatch.setattr(activities, "_context", load_context)
+    monkeypatch.setattr(activities, "_assert_revisions", lambda value: None)
+    monkeypatch.setattr(activities, "_update", record_update)
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.curate_dataset", fail_then_succeed
+    )
+    request = DatasetWorkflowInput(run_id="run-id", definition_id="definition-id")
+
+    with pytest.raises(OSError, match="transient storage interruption"):
+        await activities.curate(request)
+
+    assert not final_root.exists()
+
+    result = await activities.curate(request)
+
+    assert result.task_total == 0
+    assert final_root.joinpath("harbor-dataset-manifest.v1.json").is_file()
+    assert len(set(output_roots)) == 1
+    assert output_roots[0] != final_root
+    assert updates[-1]["stage"] == "curate"
 
 
 async def test_publish_refuses_a_run_without_a_curated_manifest() -> None:

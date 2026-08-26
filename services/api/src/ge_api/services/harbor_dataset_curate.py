@@ -974,7 +974,8 @@ def curate_dataset(
         raise CurationRefused(
             "path_forbidden", f"source tasks path {source_tasks_path}"
         )
-    _relative_parts(source_tasks_path.as_posix(), limits)
+    with _refusals(source_tasks_path.as_posix()):
+        _relative_parts(source_tasks_path.as_posix(), limits)
     source_manifest_path = source_tasks_path / "dataset.toml"
     started = time.monotonic()
     source = Path(source_root)

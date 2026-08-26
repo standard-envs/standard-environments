@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
+import shutil
 import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -27,7 +29,11 @@ from ge_api.db.tables import (
     User,
 )
 from ge_api.services.dataset_catalog import CatalogCheckoutRefused, clean_git_revision
-from ge_api.services.harbor_dataset_curate import CurationRefused, curate_dataset
+from ge_api.services.harbor_dataset_curate import (
+    CuratedEnvelope,
+    CurationRefused,
+    curate_dataset,
+)
 from ge_api.services.harbor_dataset_import import (
     HarborDatasetImporter,
     ImportLimits,
@@ -59,6 +65,47 @@ class _Context:
     source_root: Path
     source_tasks_path: PurePosixPath
     envelope_root: Path
+
+
+def _curate_atomically(context: _Context) -> CuratedEnvelope:
+    """Build outside the final path so a retry never adopts partial output."""
+    final_root = context.envelope_root
+    attempt_root = final_root.with_name(f".{final_root.name}.curating")
+    if attempt_root.exists() or attempt_root.is_symlink():
+        if attempt_root.is_symlink() or not attempt_root.is_dir():
+            raise CurationRefused(
+                "incomplete_envelope_requires_operator", attempt_root.name
+            )
+        # This exact sibling is private to the UUID-named run. Ticket 124 owns
+        # completed envelope reclamation; an interrupted pre-promotion attempt
+        # is transaction scratch and must not poison Temporal's next attempt.
+        shutil.rmtree(attempt_root)
+    try:
+        envelope = curate_dataset(
+            context.source_root,
+            attempt_root,
+            source_tasks_path=context.source_tasks_path,
+        )
+        if final_root.exists() or final_root.is_symlink():
+            raise CurationRefused(
+                "incomplete_envelope_requires_operator", final_root.name
+            )
+        os.rename(attempt_root, final_root)
+    except BaseException:
+        if (
+            not attempt_root.is_symlink()
+            and attempt_root.exists()
+            and attempt_root.is_dir()
+        ):
+            shutil.rmtree(attempt_root)
+        raise
+    return CuratedEnvelope(
+        root=final_root,
+        manifest=envelope.manifest,
+        manifest_digest=envelope.manifest_digest,
+        entries=envelope.entries,
+        metrics=envelope.metrics,
+    )
 
 
 def _contained(root: Path, relative: PurePosixPath) -> Path:
@@ -241,12 +288,7 @@ class DatasetActivities:
                 non_retryable=True,
             )
         try:
-            envelope = await asyncio.to_thread(
-                curate_dataset,
-                context.source_root,
-                context.envelope_root,
-                source_tasks_path=context.source_tasks_path,
-            )
+            envelope = await asyncio.to_thread(_curate_atomically, context)
         except CurationRefused as exc:
             raise ApplicationError(exc.code, type=exc.code, non_retryable=True) from exc
         # Bind the finished envelope to the same clean revisions checked before

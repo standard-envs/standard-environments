@@ -165,6 +165,21 @@ def test_logical_dataset_can_select_a_nondefault_catalog_tasks_directory(
     )
 
 
+def test_logical_dataset_wraps_private_path_refusals(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"world\n")
+
+    with pytest.raises(CurationRefused) as caught:
+        curate_dataset(
+            source,
+            tmp_path / "envelope",
+            source_tasks_path=PurePosixPath("tasks\\private"),
+        )
+
+    assert caught.value.code == "path_forbidden"
+    assert caught.value.detail == "tasks\\private"
+
+
 def test_deduplication_never_consults_the_link_count(tmp_path: Path) -> None:
     """`find -type f -links +1` returns 0 on the real SMB export.
 
