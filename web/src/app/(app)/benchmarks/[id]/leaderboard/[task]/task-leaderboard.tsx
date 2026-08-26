@@ -36,7 +36,9 @@ export function TaskLeaderboard({
     }
   >();
   for (const trial of group?.trials ?? []) {
-    const entry = byModel.get(trial.model) ?? {
+    /* A trial can predate model attribution; it still ranks, just labelled. */
+    const model = trial.model ?? "(unattributed)";
+    const entry = byModel.get(model) ?? {
       best: -Infinity,
       bestTrialId: null,
       runs: 0,
@@ -50,7 +52,7 @@ export function TaskLeaderboard({
     entry.runs += 1;
     entry.agents.add(trial.agent);
     if ((trial.startedAt ?? "") > entry.last) entry.last = trial.startedAt ?? "";
-    byModel.set(trial.model, entry);
+    byModel.set(model, entry);
   }
   const ranked = [...byModel.entries()].sort(
     (a, b) => b[1].best - a[1].best || b[1].last.localeCompare(a[1].last),
