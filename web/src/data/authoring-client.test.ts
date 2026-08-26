@@ -97,6 +97,7 @@ function loadedWorkspace(): AuthoringWorkspace {
       updatedAt: "2026-08-21T12:00:00Z",
       apps: [],
       gate: [],
+      provenance: "contributed",
     },
     criteria: {
       aggregation: "weighted_mean",

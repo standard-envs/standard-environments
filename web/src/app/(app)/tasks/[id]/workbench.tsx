@@ -109,7 +109,7 @@ export function Workbench({ taskId }: { taskId: string }) {
         <span className="text-[13px] text-muted">{task.org}</span>
         <span className="text-faint">/</span>
         <b className="font-mono text-[12.5px] font-medium">{task.name}</b>
-        <StateChip state={task.state} />
+        <StateChip state={task.state} provenance={task.provenance} />
         <Chip>harbor {task.harborVersion}</Chip>
         <Chip title={task.digest}>{task.digest.slice(0, 13)}…</Chip>
         <div className="flex-1" />

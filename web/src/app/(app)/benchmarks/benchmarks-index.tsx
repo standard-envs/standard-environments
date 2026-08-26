@@ -4,34 +4,27 @@ import Link from "next/link";
 
 import { UnavailablePanel } from "@/components/unavailable-panel";
 import { Chip } from "@/components/ui/chip";
-import type { DatasetSummary, SectorFacet } from "@/data/dataset-client";
-import { useDatasets, useSectorFacets } from "@/data/hooks";
+import type { DatasetSummary } from "@/data/dataset-client";
+import { useDatasets } from "@/data/hooks";
 import { useIdentity } from "@/lib/identity";
 
 /**
- * Benchmarks by sector — the front door of the hierarchy.
+ * Benchmarks — the front door of the hierarchy. One card per BENCHMARK.
  *
- * A sector is `tasks.domain`: APEX's vertical ("Investment Banking"), promoted
- * by the ingest and filterable server-side. Nothing is invented client-side;
- * this counts a column that already exists.
- *
- * One benchmark's tasks span many sectors, so a benchmark appears under every
- * sector it covers, with the count of *its* tasks there. That generalises: a
- * second benchmark joins whichever sectors its own tasks cover.
- *
- * The section shape — a bordered panel, an `bg-elev` header, a list beneath —
- * is `bench-index.tsx`'s, deliberately, because that is the surface this
- * extends.
+ * This used to group by sector at the top level: every benchmark appeared
+ * once per sector its tasks covered, next to a *global* sector tally
+ * (`GET /tasks/facets?field=domain`) that had no idea which benchmark the row
+ * was under. Pairing a global count against a per-benchmark row is how
+ * "Investment Banking · 160" ended up next to a 14-task benchmark — the 160
+ * belonged to whichever benchmark actually owned that sector, not the one on
+ * screen. A sector breakdown is a fact about one benchmark, so it now lives
+ * one click away at `/benchmarks/[id]`, computed from that benchmark's own
+ * tasks only.
  */
 export function BenchmarksIndex() {
   const { identity } = useIdentity();
   const benchmarks = useDatasets(identity.userId);
-  const sectors = useSectorFacets(identity.userId);
   const derived = benchmarks.data?.some((row) => row.derived) ?? false;
-  const error = benchmarks.error ?? sectors.error;
-  // Bound once so both queries narrow together; TypeScript cannot follow the
-  // narrowing through two independent `.data` reads.
-  const facets = sectors.data;
   const rows = benchmarks.data;
 
   return (
@@ -41,64 +34,34 @@ export function BenchmarksIndex() {
         <Chip>SPEC §8.4a</Chip>
         <div className="flex-1" />
         <span className="font-mono text-[11px] text-faint">
-          {facets && rows
-            ? `${facets.items.length} sectors · ${rows.length} benchmarks · ${facets.total} tasks`
-            : "—"}
+          {rows ? `${rows.length} benchmarks` : "—"}
         </span>
       </header>
 
       <div className="mx-auto max-w-5xl p-4">
         <p className="max-w-2xl text-[13px] leading-relaxed text-muted">
-          Every published benchmark, grouped by the sector its tasks belong to.
-          Open a sector&apos;s benchmark to see all of its tasks; open a task to
-          see what it is comprised of and every run recorded against it.
+          Every published benchmark. Open one to see its sector breakdown and
+          every task in it; open a task to see what it is comprised of and
+          every run recorded against it.
         </p>
 
-        <p className="mt-2 max-w-2xl text-[12px] leading-relaxed text-faint">
-          {/* The brief asks for "top or most popular". Say what the ranking is
-              actually measuring rather than implying a popularity signal the
-              API cannot serve yet. */}
-          Ranked within each sector by task count. Run counts are not the rank
-          key yet: <code>GET /trials</code> lists only the caller&apos;s own
-          trials, so no viewer can count how often a benchmark has been run.
-        </p>
-
-        {error ? (
+        {benchmarks.error ? (
           <p role="alert" className="mt-5 font-mono text-[11.5px] text-err">
-            {error.message}
+            {benchmarks.error.message}
           </p>
-        ) : !facets || !rows ? (
+        ) : !rows ? (
           <p className="mt-5 font-mono text-[11.5px] text-faint">loading…</p>
-        ) : facets.items.length === 0 ? (
+        ) : rows.length === 0 ? (
           <p className="mt-5 font-mono text-[11.5px] text-faint">
             No published benchmarks are visible.
           </p>
         ) : (
-          <div className="mt-5 space-y-3">
-            {facets.items.map((sector) => (
-              <SectorSection
-                key={sector.sector}
-                sector={sector}
-                benchmarks={rows}
-              />
+          <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {rows.map((benchmark) => (
+              <BenchmarkCard key={benchmark.id} benchmark={benchmark} />
             ))}
           </div>
         )}
-
-        {facets?.truncated ? (
-          <p className="mt-3 font-mono text-[11px] text-warn">
-            Sector tally is partial — the corpus walk hit its page cap.
-          </p>
-        ) : null}
-
-        {facets?.derived ? (
-          <UnavailablePanel endpoint="GET /tasks/facets?field=domain">
-            Sectors above were tallied by walking the corpus rather than served
-            as facets. The values are exact — they are the same{" "}
-            <code>tasks.domain</code> the filter uses — but it costs one request
-            per 200 tasks.
-          </UnavailablePanel>
-        ) : null}
 
         {derived ? (
           <UnavailablePanel endpoint="GET /datasets">
@@ -112,54 +75,59 @@ export function BenchmarksIndex() {
   );
 }
 
-function SectorSection({
-  sector,
-  benchmarks,
-}: {
-  sector: SectorFacet;
-  benchmarks: readonly DatasetSummary[];
-}) {
-  return (
-    <section className="overflow-hidden rounded-[var(--radius-lg)] border border-border bg-panel">
-      <header className="flex flex-wrap items-center gap-2 border-b border-border-soft bg-elev px-3 py-2">
-        <h2 className="text-[12.5px] font-medium">{sector.sector}</h2>
-        <div className="flex-1" />
-        <span className="font-mono text-[11px] text-faint">
-          {sector.taskCount} tasks
-        </span>
-      </header>
+/**
+ * The live wire already qualifies `name` with its own org prefix — e.g.
+ * `org: "gair"`, `name: "gair/agencybench"` — so the pretty name is derived
+ * from the basename after the last `/`, never the whole qualified string
+ * (which would title-case to something like "Gair/agencybench").
+ *
+ * "apex-agents/apex-agents" -> "Apex Agents"; "gair/agencybench" (no `-`/`_`
+ * in the basename to split on) -> "Agencybench".
+ */
+function prettyBenchmarkName(name: string): string {
+  const basename = name.includes("/") ? name.slice(name.lastIndexOf("/") + 1) : name;
+  const words = basename.split(/[-_]+/).filter(Boolean);
+  if (words.length === 0) return basename;
+  return words.map((word) => word[0]!.toUpperCase() + word.slice(1)).join(" ");
+}
 
-      <ul>
-        {benchmarks.map((benchmark) => (
-          <li
-            key={benchmark.id}
-            className="border-b border-border-soft last:border-b-0"
-          >
-            <Link
-              href={`/benchmarks/${encodeURIComponent(benchmark.id)}?sector=${encodeURIComponent(sector.sector)}`}
-              className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2.5 hover:bg-elev"
-            >
-              <span className="min-w-0 flex-1">
-                <span className="block font-mono text-[12.5px] font-medium">
-                  <span className="text-faint">{benchmark.org}/</span>
-                  {benchmark.name}
-                </span>
-                <span className="block font-mono text-[10.5px] text-faint">
-                  {benchmark.version ? `v${benchmark.version} · ` : ""}
-                  {benchmark.taskCount} tasks in the benchmark
-                  {benchmark.licenseExpression
-                    ? ` · ${benchmark.licenseExpression}`
-                    : ""}
-                </span>
-              </span>
-              {benchmark.derived ? <Chip tone="warn">derived</Chip> : null}
-              <span className="shrink-0 font-mono text-[11px] text-muted">
-                {sector.taskCount} here
-              </span>
-            </Link>
-          </li>
-        ))}
-      </ul>
-    </section>
+/**
+ * The source/name slug line. `name` is shown as-is when it is already
+ * `org`-qualified (the live shape above) rather than prepending `org` a
+ * second time, which would read "gair/gair/agencybench".
+ */
+function slugLine(benchmark: DatasetSummary): string {
+  const qualified = benchmark.name.includes("/")
+    ? benchmark.name
+    : `${benchmark.org}/${benchmark.name}`;
+  return benchmark.version ? `${qualified} · v${benchmark.version}` : qualified;
+}
+
+function BenchmarkCard({ benchmark }: { benchmark: DatasetSummary }) {
+  return (
+    <Link
+      href={`/benchmarks/${encodeURIComponent(benchmark.id)}`}
+      className="flex flex-col gap-1.5 rounded-[var(--radius-lg)] border border-border bg-panel p-3.5 hover:bg-elev"
+    >
+      <div className="flex items-start justify-between gap-2">
+        <h2 className="text-[13.5px] font-medium">
+          {prettyBenchmarkName(benchmark.name)}
+        </h2>
+        {benchmark.derived ? <Chip tone="warn">derived</Chip> : null}
+      </div>
+
+      <span className="block font-mono text-[11px] text-faint">
+        {slugLine(benchmark)}
+      </span>
+
+      <span className="font-mono text-[11px] font-medium text-muted">
+        {benchmark.taskCount} tasks
+      </span>
+
+      {/* The wire schema (`DatasetRead`, services/api/src/ge_api/schemas.py)
+          has no description column yet, so this is a placeholder rather than
+          an invented value -- it disappears the moment the field exists. */}
+      <p className="text-[12px] italic text-faint">No description yet.</p>
+    </Link>
   );
 }

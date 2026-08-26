@@ -133,6 +133,7 @@ short memo.md explaining what caused each one to a non-accountant.`,
   state: "draft",
   harborVersion: "0.21.0",
   contributorId: "usr_dev",
+  provenance: "contributed",
   updatedAt: new Date(Date.now() - 42 * 60_000).toISOString(),
   apps: [
     { id: "filesystem", name: "Filesystem", image: "apps/filesystem:1.4", stateful: false },
@@ -375,6 +376,7 @@ export const taskList: readonly TaskSummary[] = [
     updatedAt: task.updatedAt,
     criteriaCount: criteria.criteria.length,
     lastScore: 0.75,
+    provenance: "contributed",
   },
   {
     id: "tsk_ar_aging_memo",
@@ -387,6 +389,7 @@ export const taskList: readonly TaskSummary[] = [
     updatedAt: new Date(Date.now() - 5 * 3600_000).toISOString(),
     criteriaCount: 7,
     lastScore: 1,
+    provenance: "contributed",
   },
   {
     id: "tsk_emr_intake",
@@ -399,6 +402,7 @@ export const taskList: readonly TaskSummary[] = [
     updatedAt: new Date(Date.now() - 26 * 3600_000).toISOString(),
     criteriaCount: 11,
     lastScore: 0.82,
+    provenance: "contributed",
   },
   {
     id: "tsk_pipeline_migration",
@@ -411,6 +415,7 @@ export const taskList: readonly TaskSummary[] = [
     updatedAt: new Date(Date.now() - 3 * 86400_000).toISOString(),
     criteriaCount: 14,
     lastScore: 0.93,
+    provenance: "contributed",
   },
   {
     id: "tsk_crm_dedupe",
@@ -423,5 +428,6 @@ export const taskList: readonly TaskSummary[] = [
     updatedAt: new Date(Date.now() - 8 * 3600_000).toISOString(),
     criteriaCount: 6,
     lastScore: 0.41,
+    provenance: "contributed",
   },
 ];

@@ -489,6 +489,7 @@ export async function fetchTaskList(
       updatedAt: task.created_at,
       criteriaCount: null,
       lastScore: null,
+      provenance: task.provenance,
     })),
   };
 }

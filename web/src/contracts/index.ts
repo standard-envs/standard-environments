@@ -253,6 +253,14 @@ export type TaskState =
   | "accepted"
   | "rejected";
 
+/**
+ * Where a task version came from. `"benchmark_reference"` is an imported
+ * publication row, never a viewer's own work — review state and author
+ * attribution both apply only to `"contributed"` tasks (SPEC §7, ticket
+ * fix/benchmarks-hierarchy).
+ */
+export type TaskProvenance = "contributed" | "benchmark_reference";
+
 /** One check in the validity gate (SPEC §3.4 — nop 0.0 / oracle 1.0). */
 export interface GateCheck {
   readonly id: string;
@@ -292,6 +300,7 @@ export interface Task {
   readonly updatedAt: string;
   readonly apps: readonly AppRef[];
   readonly gate: readonly GateCheck[];
+  readonly provenance: TaskProvenance;
 }
 
 export interface TaskSummary {
@@ -306,6 +315,7 @@ export interface TaskSummary {
   /** Absent until the task-list API publishes an authoritative count. */
   readonly criteriaCount: number | null;
   readonly lastScore: number | null;
+  readonly provenance: TaskProvenance;
 }
 
 export type ComparisonMeasurement =

@@ -81,6 +81,7 @@ export const queryKeys = {
       devUserId,
       query.q ?? "",
       query.domain ?? "",
+      query.datasetId ?? "",
       query.offset ?? 0,
       query.limit ?? 0,
     ] as const,
@@ -89,6 +90,8 @@ export const queryKeys = {
   taskManifest: (taskId: string, devUserId: string) =>
     ["task", taskId, devUserId, "manifest"] as const,
   sectorFacets: (devUserId: string) => ["sector-facets", devUserId] as const,
+  benchmarkSectorFacets: (datasetId: string, devUserId: string) =>
+    ["benchmark-sector-facets", datasetId, devUserId] as const,
   taskRuns: (taskId: string, devUserId: string) =>
     ["task", taskId, devUserId, "runs"] as const,
 };
@@ -364,6 +367,17 @@ export function useSectorFacets(devUserId: string) {
     // The derived path walks the whole corpus, so re-tallying it on every
     // navigation back to the index is real waste for a set that changes only
     // when a benchmark is published.
+    staleTime: 5 * 60_000,
+  });
+}
+
+export function useBenchmarkSectorFacets(datasetId: string, devUserId: string) {
+  return useQuery({
+    queryKey: queryKeys.benchmarkSectorFacets(datasetId, devUserId),
+    queryFn: ({ signal }) =>
+      datasetApi.fetchBenchmarkSectorFacets(datasetId, devUserId, signal),
+    // Same rationale as `useSectorFacets`: this always walks the benchmark's
+    // own membership, so it is worth holding onto between visits.
     staleTime: 5 * 60_000,
   });
 }
