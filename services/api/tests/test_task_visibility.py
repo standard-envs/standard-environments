@@ -25,6 +25,7 @@ anyone holding a digest, from a different file.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from uuid import uuid4
 
@@ -718,6 +719,10 @@ TASK_READ_ROUTES: dict[tuple[str, str], str] = {
         "GET",
         "/datasets/{dataset_id}/tasks",
     ): "visible_to in list_publication_tasks, on both the page and the count",
+    (
+        "PATCH",
+        "/tasks/{task_id}/visibility",
+    ): "_own_task applies visible_to before set_visibility, which is author-only",
     ("POST", "/bundles"): "ingest; the caller authored what comes back",
     ("GET", "/bundles/{digest}"): "visible_to in get_bundle",
     (
@@ -730,21 +735,55 @@ TASK_READ_ROUTES: dict[tuple[str, str], str] = {
 _TASK_BEARING = {TaskRead, TaskDetail, TaskWorkspaceRead, Page[TaskRead]}
 
 
+def _routes(routes) -> Iterator[object]:
+    """Flatten the route table, descending through included routers.
+
+    **Without this the canary saw nothing at all.** FastAPI wraps each
+    `include_router` in an `_IncludedRouter` that carries neither `path` nor
+    `response_model`, so iterating `app.routes` directly yielded twelve opaque
+    wrappers and zero endpoints -- and `found - declared` over an empty `found`
+    is empty for *any* app, including one with every read route unfiltered.
+    The test passed for twenty commits by examining nothing, which is precisely
+    the "a check that can no-op without complaining" failure the repo's rule 6
+    warns about.
+    """
+    for route in routes:
+        included = getattr(route, "original_router", None)
+        if included is not None:
+            yield from _routes(included.routes)
+        else:
+            yield route
+
+
+def _carries_task(model: object, seen: frozenset[object] = frozenset()) -> bool:
+    """Whether a response model hands a task row out, at any nesting depth.
+
+    Recursive rather than one level deep. `BundleIngestResponse` and
+    `SubmissionDetail` embed a `TaskRead` directly, but
+    `Page[DatasetTaskRead]` embeds one *inside* its item model -- a one-level
+    walk stops at `DatasetTaskRead` and reports no task, which would let a
+    dataset-shaped read route skip the ledger entirely.
+
+    `seen` guards the cycle a self-referencing model would otherwise create.
+    """
+    if model in _TASK_BEARING:
+        return True
+    if model in seen:
+        return False
+    seen = seen | {model}
+    for field in getattr(model, "model_fields", {}).values():
+        annotation = field.annotation
+        candidates = (annotation, *getattr(annotation, "__args__", ()))
+        if any(_carries_task(candidate, seen) for candidate in candidates):
+            return True
+    return False
+
+
 def _task_bearing_routes(app) -> set[tuple[str, str]]:
     found: set[tuple[str, str]] = set()
-    for route in app.routes:
+    for route in _routes(app.routes):
         model = getattr(route, "response_model", None)
-        if model is None:
-            continue
-        carries = model in _TASK_BEARING or any(
-            # `BundleIngestResponse` and `SubmissionDetail` embed a TaskRead
-            # rather than being one, so the check has to look inside.
-            field.annotation in _TASK_BEARING
-            or getattr(field.annotation, "__args__", ())
-            and any(arg in _TASK_BEARING for arg in field.annotation.__args__)
-            for field in getattr(model, "model_fields", {}).values()
-        )
-        if carries:
+        if model is not None and _carries_task(model):
             for method in route.methods - {"HEAD", "OPTIONS"}:
                 found.add((method, route.path))
     return found
@@ -770,6 +809,31 @@ def test_every_task_read_route_applies_visibility(api_app) -> None:
         f"`visible_to(principal)` to the query, then add a line saying so -- "
         f"or, if the route is correctly gated some other way, say that."
     )
+
+
+def test_the_canary_examines_real_routes(api_app) -> None:
+    """The canary's *own* liveness, because it silently stopped having any.
+
+    `found - declared` is empty when `found` is empty, so a route walker that
+    returns nothing makes the assertion above unconditionally true. That is
+    exactly what happened: FastAPI began wrapping `include_router` in an
+    `_IncludedRouter` with no `path`, and the canary quietly went from
+    examining eight routes to examining zero while still reporting green.
+
+    Asserting a floor rather than an exact count, so adding a task-returning
+    route does not fail this test -- the ledger above is what governs that.
+    Pinning the two most nested cases by name, because they are the ones a
+    shallower walk drops first: `Page[DatasetTaskRead]` carries its `TaskRead`
+    two levels down, and `/bundles/{digest}` lives outside `routers/tasks.py`.
+    """
+    found = _task_bearing_routes(api_app)
+    assert len(found) >= 8, (
+        f"the canary found only {len(found)} task-returning routes, which "
+        f"means it is examining the route table wrongly rather than that the "
+        f"routes are gone: {sorted(found)}"
+    )
+    assert ("GET", "/datasets/{dataset_id}/tasks") in found
+    assert ("GET", "/bundles/{digest}") in found
 
 
 async def test_canary_would_catch_an_unfiltered_route(session, users, client) -> None:
