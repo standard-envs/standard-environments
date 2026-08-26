@@ -18,7 +18,12 @@ import typer
 from ge_cli import _gate, _harbor, _profile
 from ge_cli._gate import LocalGate, RungResult
 from ge_cli._profile import Finding
-from ge_core.harbor.pin import PinUnreadable, pinned_harbor_version
+from ge_core.harbor.pin import (
+    PinUnreadable,
+    harbor_pin,
+    installed_harbor_commit,
+    pinned_harbor_version,
+)
 from ge_core.harbor.scaffold import build_task_scaffold, write_task_scaffold
 
 app = typer.Typer(
@@ -632,11 +637,33 @@ def doctor() -> None:
 
 
 def _check_harbor_version() -> Finding:
-    """`harbor`'s version on PATH, against the pin ge-core declares."""
+    """`harbor`'s version on PATH, against the pin ge-core declares.
+
+    Under a git pin (ticket 125) the version alone cannot answer "is this the
+    Harbor we conform to" -- the fork's `--version` still prints its upstream
+    base. So the commit is checked too, and both are reported: a matching
+    version over the wrong commit is exactly the silent drift this exists to
+    catch.
+    """
     try:
+        declared = harbor_pin()
         pin = pinned_harbor_version()
     except PinUnreadable as exc:
         return Finding("harbor", False, f"cannot read the pin: {exc}")
+
+    if declared.kind == "git":
+        try:
+            installed_commit = installed_harbor_commit()
+        except PinUnreadable as exc:
+            return Finding("harbor", False, f"cannot read the pin: {exc}")
+        if installed_commit != declared.commit:
+            return Finding(
+                "harbor",
+                False,
+                f"installed harbor is at {installed_commit or 'no recorded commit'}, "
+                f"but ge-core pins {declared.identity}; our task digest "
+                "reimplements Harbor's and drifts silently",
+            )
 
     path = shutil.which("harbor")
     if path is None:
@@ -651,7 +678,9 @@ def _check_harbor_version() -> Finding:
     # is the more common CLI convention and costs one line to tolerate.
     installed = installed.rsplit(" ", 1)[-1] if installed else ""
     if installed == pin:
-        return Finding("harbor", True, f"{installed} at {path} (matches the pin)")
+        return Finding(
+            "harbor", True, f"{installed} at {path} (matches {declared.identity})"
+        )
     return Finding(
         "harbor",
         False,

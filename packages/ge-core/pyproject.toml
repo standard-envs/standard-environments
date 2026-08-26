@@ -24,11 +24,28 @@ dependencies = [
 # trial's lock.json and trials stop resolving to tasks -- with no error. This
 # string is the single source of truth for the pin; the conformance test reads
 # it from this file rather than restating it (ticket 002).
-harbor = ["harbor==0.21.0"]
+#
+# Now a *git* pin at an exact 40-hex commit, which is a stricter pin than `==`,
+# not a looser one: a released version can be yanked and re-uploaded, a commit
+# cannot. It carries the two agy patches -- the rewritten `antigravity-cli`
+# adapter and rewardkit's `agy` judge backend -- that exist only in the fork
+# (ticket 125; contract measured in `.superpowers/agy-contract.md`). A branch or
+# tag here would be a range wearing a pin's clothing and `harbor_pin()` refuses
+# one by name.
+harbor = [
+    "harbor @ git+https://github.com/davidbzyk/harbor-patches@a0d8bd286d9541694fec0fb1e5e5da8969ace0c2",
+]
 
 [build-system]
 requires = ["hatchling==1.32.0"]
 build-backend = "hatchling.build"
+
+# The `harbor` extra is a PEP 508 direct reference (`harbor @ git+...@<sha>`),
+# which hatchling refuses to emit into `Requires-Dist` unless told to. Scoped to
+# this project's metadata only; it permits nothing that is not already written
+# above, and `harbor_pin()` is what enforces the pin's exactness.
+[tool.hatch.metadata]
+allow-direct-references = true
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/ge_core"]

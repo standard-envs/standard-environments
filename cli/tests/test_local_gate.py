@@ -862,11 +862,21 @@ def test_the_cli_classifies_exceptions_with_the_servers_taxonomy(thrown, code):
 
 
 def test_the_pin_is_read_from_ge_cores_own_metadata():
-    version = pinned_harbor_version()
+    """002's grep-uniqueness rule, restated for the git shape (ticket 125).
+
+    The invariant is that the pinned thing is written down in exactly one
+    place, not that it is spelled `harbor==`. What the metadata reports has to
+    appear verbatim in the pyproject either way.
+    """
+    from ge_core.harbor.pin import harbor_pin
+
+    pin = harbor_pin()
     declared = (
         Path(__file__).parents[2] / "packages" / "ge-core" / "pyproject.toml"
     ).read_text()
-    assert f'"harbor=={version}"' in declared
+    needle = f"harbor=={pin.version}" if pin.kind == "version" else pin.commit
+    assert needle is not None
+    assert declared.count(needle) == 1
 
 
 @pytest.mark.parametrize(

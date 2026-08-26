@@ -641,22 +641,25 @@ def test_gitignore_replaces_default_ignores(tmp_path: Path) -> None:
 # the operative word -- nothing raises.
 
 
-def _pinned_harbor_version() -> str:
+def _declared_harbor_pin():
     """The pin, read from where it is declared -- never restated here.
 
-    Two copies of a version string is one copy too many: the day someone bumps
-    the dependency, a hardcoded constant in a test keeps asserting the old
-    number and the drift check passes while drifting.
+    Two copies of a pin is one copy too many: the day someone bumps the
+    dependency, a hardcoded constant in a test keeps asserting the old value
+    and the drift check passes while drifting.
+
+    Reads the pyproject rather than installed metadata so this stays a check on
+    the *declaration*, and parses it with the same parser the runtime uses, so
+    "exact" means one thing in both places (ticket 125).
     """
     import tomllib
+
+    from ge_core.harbor.pin import HarborPin
 
     pyproject = API_ROOT.parents[1] / "packages" / "ge-core" / "pyproject.toml"
     extras = tomllib.loads(pyproject.read_text())["project"]["optional-dependencies"]
     (spec,) = extras["harbor"]
-    assert spec.startswith("harbor=="), (
-        f"harbor extra must be an exact pin, got {spec!r}"
-    )
-    return spec.removeprefix("harbor==")
+    return HarborPin.parse(spec)
 
 
 #: Guard on a *module the real Harbor owns*, never on the `harbor` name alone.
@@ -670,12 +673,33 @@ HARBOR_PACKAGER = "harbor.publisher.packager"
 
 
 def test_harbor_conformance_version_matches_the_pin() -> None:
+    """The Harbor under test is the Harbor we declared -- in either pin shape.
+
+    Version equality was the whole check while the pin was a version. It cannot
+    be under a git pin: the fork's `harbor.__version__` still reads its
+    upstream base, so comparing versions would pass while running an arbitrary
+    tree -- precisely the silent drift 002 exists to catch. PEP 610's
+    `direct_url.json` records the commit uv resolved, which is what the
+    declaration actually names.
+    """
     pytest.importorskip(HARBOR_PACKAGER, reason="harbor not installed")
     import harbor
 
-    assert harbor.__version__ == _pinned_harbor_version(), (
-        f"installed harbor {harbor.__version__} != pinned {_pinned_harbor_version()}; "
-        "a conformance check against an unpinned Harbor proves nothing"
+    from ge_core.harbor.pin import installed_harbor_commit
+
+    pin = _declared_harbor_pin()
+    if pin.kind == "version":
+        assert harbor.__version__ == pin.version, (
+            f"installed harbor {harbor.__version__} != pinned {pin.version}; "
+            "a conformance check against an unpinned Harbor proves nothing"
+        )
+        return
+
+    installed = installed_harbor_commit()
+    assert installed == pin.commit, (
+        f"installed harbor is at {installed}, but the pin declares "
+        f"{pin.identity}; a conformance check against an unpinned Harbor "
+        "proves nothing"
     )
 
 
