@@ -19,6 +19,16 @@ const always = () => true;
 export const NAV: readonly NavItem[] = [
   { href: "/tasks", label: "Tasks", visible: always },
   {
+    // The benchmark hierarchy: sectors -> benchmarks -> tasks -> runs ->
+    // traces. Visible to everyone: the benchmark corpus is
+    // readable by every principal (`services/visibility.py`), and browsing it
+    // is the point -- gating the entrance to rows the API already hands out
+    // would hide the surface without hiding the data.
+    href: "/benchmarks",
+    label: "Benchmarks",
+    visible: always,
+  },
+  {
     href: "/catalog",
     label: "Catalog",
     // Customer-visible, never public (VISION_RFC §6).

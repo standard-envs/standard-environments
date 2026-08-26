@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { cn, formatDuration, formatRelative, formatUsd } from "./utils";
+import { cn, formatBytes, formatDuration, formatRelative, formatUsd } from "./utils";
 
 /**
  * These four are load-bearing: the transcript viewer renders every step's
@@ -62,6 +62,24 @@ describe("formatUsd", () => {
     expect(formatUsd(0.01)).toBe("$0.01");
     expect(formatUsd(0.1842)).toBe("$0.18");
     expect(formatUsd(12.3456)).toBe("$12.35");
+  });
+});
+
+describe("formatBytes", () => {
+  it("keeps exact byte counts below a kibibyte", () => {
+    expect(formatBytes(0)).toBe("0 B");
+    expect(formatBytes(1023)).toBe("1023 B");
+  });
+
+  it("climbs binary units and drops the decimal past ten", () => {
+    expect(formatBytes(1024)).toBe("1.0 KB");
+    expect(formatBytes(20_480)).toBe("20 KB");
+    expect(formatBytes(5 * 1024 * 1024)).toBe("5.0 MB");
+    expect(formatBytes(3 * 1024 ** 4)).toBe("3.0 TB");
+  });
+
+  it("stops at the largest unit rather than inventing one", () => {
+    expect(formatBytes(4096 * 1024 ** 4)).toBe("4096 TB");
   });
 });
 

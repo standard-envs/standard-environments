@@ -1,0 +1,606 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import {
+  DERIVED_CORPUS_ID,
+  DatasetRequestError,
+  fetchCorpusTaskPage,
+  fetchDataset,
+  fetchDatasets,
+  fetchSectorFacets,
+  fetchTaskInspection,
+  fetchTaskManifest,
+  fetchTaskRuns,
+} from "./dataset-client";
+
+const CORPUS_TRIAL_ID = "5c0e2a91-7b3d-4d1e-9f2a-3c4b5d6e7f80";
+
+/**
+ * The bundled corpus, stubbed.
+ *
+ * The real `data/real` index holds Harbor trial *names*, not UUIDs, so a
+ * corpus id can never equal an API `trial_id` and the dedup branch is
+ * unreachable against it. Mocking is the only way to exercise the merge and
+ * the own-trials flag honestly.
+ */
+vi.mock("./real", () => ({
+  listTrials: () => [
+    {
+      id: "5c0e2a91-7b3d-4d1e-9f2a-3c4b5d6e7f80",
+      taskId: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+      taskDigest: null,
+      agent: "claude-code",
+      model: "claude-sonnet-5",
+      reward: 0,
+      stepCount: 16,
+      toolCallCount: 21,
+      startedAt: "2026-08-22T12:00:00Z",
+      finishedAt: "2026-08-22T12:02:08Z",
+      costUsd: 1.28,
+      exceptionType: null,
+    },
+  ],
+}));
+
+const TASK_ID = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
+/** A task the stubbed corpus holds no trial for. */
+const UNCOVERED_TASK_ID = "7db115b0-5575-4d8a-a6f1-dd2481988ceb";
+const DIGEST = `sha256:${"a".repeat(64)}`;
+const ARCHIVE = `sha256:${"b".repeat(64)}`;
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+function taskWire(overrides: Record<string, unknown> = {}) {
+  return {
+    task_id: TASK_ID,
+    org: "mercor",
+    name: "apex-0001",
+    version: 1,
+    digest: DIGEST,
+    archive_digest: ARCHIVE,
+    state: "accepted",
+    provenance: "benchmark_reference",
+    visibility: "benchmark",
+    contributor_id: "corpus",
+    forked_from_digest: null,
+    title: "Reconcile the Q3 ledger",
+    summary: null,
+    domain: "finance",
+    difficulty: "hard",
+    tags: ["ledger"],
+    profile_version: "1",
+    task_format_version: "1.0",
+    has_structured_prompt: true,
+    has_golden_trajectory: false,
+    app_slugs: ["sheets"],
+    created_at: "2026-08-21T12:00:00Z",
+    superseded_by_task_id: null,
+    ...overrides,
+  };
+}
+
+function taskPageWire(total: number, items = [taskWire()], limit = 50, offset = 0) {
+  return { items, total, limit, offset };
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("fetchDatasets", () => {
+  it("maps published datasets when GET /datasets answers", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        json({
+          items: [
+            {
+              dataset_id: "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11",
+              org: "mercor",
+              name: "apex-agents",
+              version: "1.0.0",
+              task_count: 480,
+              license_expression: "CC-BY-4.0",
+              source_revision_value: "abc1234",
+            },
+          ],
+          total: 1,
+        }),
+      ),
+    );
+
+    await expect(fetchDatasets("dev-contributor")).resolves.toEqual([
+      {
+        id: "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11",
+        org: "mercor",
+        name: "apex-agents",
+        version: "1.0.0",
+        taskCount: 480,
+        licenseExpression: "CC-BY-4.0",
+        sourceRevision: "abc1234",
+        derived: false,
+      },
+    ]);
+  });
+
+  it("derives one corpus row with the real task total while the route is absent", async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(json({ detail: "Not Found" }, 404))
+      .mockResolvedValueOnce(json(taskPageWire(480, [taskWire()], 1, 0)));
+    vi.stubGlobal("fetch", fetch);
+
+    const datasets = await fetchDatasets("dev-contributor");
+
+    expect(datasets).toEqual([
+      {
+        id: DERIVED_CORPUS_ID,
+        org: "mercor",
+        name: "benchmark corpus",
+        version: null,
+        taskCount: 480,
+        licenseExpression: null,
+        sourceRevision: null,
+        derived: true,
+      },
+    ]);
+    expect(fetch.mock.calls[1]?.[0]).toBe(
+      "http://localhost:8000/tasks?provenance=benchmark_reference&limit=1&offset=0",
+    );
+  });
+
+  it("returns nothing rather than an empty derived row when no corpus is published", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(json({ detail: "Not Found" }, 404))
+        .mockResolvedValueOnce(json(taskPageWire(0, [], 1, 0))),
+    );
+
+    await expect(fetchDatasets("dev-contributor")).resolves.toEqual([]);
+  });
+
+  it("propagates a permission failure instead of disguising it as a missing route", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(json({ detail: "forbidden" }, 403)),
+    );
+
+    await expect(fetchDatasets("dev-lab")).rejects.toBeInstanceOf(
+      DatasetRequestError,
+    );
+  });
+});
+
+describe("fetchDataset", () => {
+  it("never calls the server for the derived corpus id", async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+
+    await expect(fetchDataset(DERIVED_CORPUS_ID, "dev-contributor")).resolves.toBe(
+      undefined,
+    );
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("resolves undefined while the route is absent", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({}, 404)));
+
+    await expect(
+      fetchDataset("6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11", "dev-contributor"),
+    ).resolves.toBe(undefined);
+  });
+});
+
+describe("fetchCorpusTaskPage", () => {
+  it("sends search and domain as server filters and keeps the window", async () => {
+    const fetch = vi.fn().mockResolvedValue(json(taskPageWire(480)));
+    vi.stubGlobal("fetch", fetch);
+
+    const page = await fetchCorpusTaskPage("dev-contributor", {
+      q: "ledger",
+      domain: "finance",
+      offset: 0,
+      limit: 50,
+    });
+
+    expect(fetch).toHaveBeenCalledWith(
+      "http://localhost:8000/tasks?provenance=benchmark_reference&limit=50&offset=0&q=ledger&domain=finance",
+      { method: "GET", headers: { "X-Dev-User": "dev-contributor" }, signal: undefined },
+    );
+    expect(page.total).toBe(480);
+    expect(page.items[0]).toMatchObject({
+      id: TASK_ID,
+      difficulty: "hard",
+      tags: ["ledger"],
+      appSlugs: ["sheets"],
+      digest: DIGEST,
+    });
+  });
+
+  it("refuses a page that does not answer the requested window", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(json(taskPageWire(480, [taskWire()], 50, 50))),
+    );
+
+    await expect(
+      fetchCorpusTaskPage("dev-contributor", { offset: 0, limit: 50 }),
+    ).rejects.toThrow("Corpus page does not match the requested window");
+  });
+});
+
+describe("fetchTaskManifest", () => {
+  it("maps manifest entries including the mode the draft tree omits", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        json({
+          entries: [
+            { path: "tests", directory: true, size_bytes: null, digest: null },
+            {
+              path: "tests/run.py",
+              directory: false,
+              size_bytes: 2048,
+              digest: DIGEST,
+              mode: "0755",
+            },
+          ],
+          total: 2,
+        }),
+      ),
+    );
+
+    await expect(fetchTaskManifest(TASK_ID, "dev-contributor")).resolves.toEqual([
+      { path: "tests", directory: true, sizeBytes: null, digest: null, mode: null },
+      {
+        path: "tests/run.py",
+        directory: false,
+        sizeBytes: 2048,
+        digest: DIGEST,
+        mode: "0755",
+      },
+    ]);
+  });
+
+  it("resolves undefined while the tree route is absent", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({}, 404)));
+
+    await expect(fetchTaskManifest(TASK_ID, "dev-contributor")).resolves.toBe(
+      undefined,
+    );
+  });
+});
+
+describe("fetchTaskInspection", () => {
+  it("reads the task and its workspace without creating a draft", async () => {
+    const fetch = vi.fn().mockImplementation((url: string) =>
+      url.includes("/workspace")
+        ? Promise.resolve(
+            json({
+              task: taskWire(),
+              validity_gate: {
+                nop_reward: 0,
+                oracle_reward: 1,
+                nop_exceptions: 0,
+                oracle_exceptions: 0,
+                gate_error: null,
+                canary_present: true,
+                schema_valid: true,
+                quality_check_passed: true,
+                checked_at: "2026-08-22T12:00:00Z",
+                passed: true,
+                outcome: "passing",
+              },
+              instruction: "Reconcile the ledger.",
+              task_toml: '[environment]\ncpus = 2\n',
+              criteria: { aggregation: "weighted_mean", criteria: [] },
+              can_edit: false,
+            }),
+          )
+        : Promise.resolve(json({ ...taskWire(), bundle_url: "https://gcs/bundle" })),
+    );
+    vi.stubGlobal("fetch", fetch);
+
+    const inspection = await fetchTaskInspection(TASK_ID, "dev-lab");
+
+    expect(fetch.mock.calls.every((call) => call[1]?.method === "GET")).toBe(true);
+    expect(inspection).toMatchObject({
+      id: TASK_ID,
+      org: "mercor",
+      instruction: "Reconcile the ledger.",
+      bundleUrl: "https://gcs/bundle",
+      canEdit: false,
+      criteria: { aggregation: "weighted_mean", criteria: [] },
+      gate: { outcome: "passing", passed: true, nopReward: 0, oracleReward: 1 },
+    });
+  });
+
+  it("surfaces a null gate rather than inventing a passing one", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string) =>
+        url.includes("/workspace")
+          ? Promise.resolve(
+              json({
+                task: taskWire(),
+                validity_gate: null,
+                instruction: "",
+                task_toml: "",
+                criteria: { aggregation: "all_pass", criteria: [] },
+                can_edit: true,
+              }),
+            )
+          : Promise.resolve(json({ ...taskWire(), bundle_url: null })),
+      ),
+    );
+
+    const inspection = await fetchTaskInspection(TASK_ID, "dev-contributor");
+    expect(inspection.gate).toBeNull();
+    expect(inspection.bundleUrl).toBeNull();
+  });
+});
+
+describe("fetchSectorFacets", () => {
+  it("maps served facets and reports them as not derived", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        json({
+          items: [
+            { value: "Investment Banking", count: 37 },
+            { value: "Management Consulting", count: 29 },
+          ],
+          total: 480,
+        }),
+      ),
+    );
+
+    await expect(fetchSectorFacets("dev-contributor")).resolves.toEqual({
+      items: [
+        { sector: "Investment Banking", taskCount: 37 },
+        { sector: "Management Consulting", taskCount: 29 },
+      ],
+      total: 480,
+      derived: false,
+      truncated: false,
+    });
+  });
+
+  it("derives the tally by walking the corpus at the server's page ceiling", async () => {
+    const fetch = vi
+      .fn()
+      // The facet route is absent.
+      .mockResolvedValueOnce(json({ detail: "Not Found" }, 404))
+      .mockResolvedValueOnce(
+        json({
+          items: [
+            taskWire({ domain: "Investment Banking" }),
+            taskWire({
+              task_id: "22222222-ccea-4887-b7f7-d8e53cd0d2f3",
+              domain: "Investment Banking",
+            }),
+            taskWire({
+              task_id: "33333333-ccea-4887-b7f7-d8e53cd0d2f3",
+              domain: "Legal",
+            }),
+          ],
+          total: 3,
+          limit: 200,
+          offset: 0,
+        }),
+      );
+    vi.stubGlobal("fetch", fetch);
+
+    const result = await fetchSectorFacets("dev-contributor");
+
+    // Ranked by task count descending — the basis the index states on screen.
+    expect(result.items).toEqual([
+      { sector: "Investment Banking", taskCount: 2 },
+      { sector: "Legal", taskCount: 1 },
+    ]);
+    expect(result).toMatchObject({ total: 3, derived: true, truncated: false });
+    expect(fetch.mock.calls[1]?.[0]).toContain("limit=200&offset=0");
+  });
+
+  it("pages until the corpus is exhausted", async () => {
+    const page = (offset: number) =>
+      json({
+        items: [
+          taskWire({
+            task_id: `${String(offset).repeat(8)}-ccea-4887-b7f7-d8e53cd0d2f3`,
+            domain: "Legal",
+          }),
+        ],
+        total: 2,
+        limit: 200,
+        offset,
+      });
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(json({}, 404))
+      .mockResolvedValueOnce(page(0))
+      .mockResolvedValueOnce(page(1));
+    vi.stubGlobal("fetch", fetch);
+
+    const result = await fetchSectorFacets("dev-contributor");
+
+    expect(result.items).toEqual([{ sector: "Legal", taskCount: 2 }]);
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it("derives when the missing route 422s through GET /tasks/{task_id}", async () => {
+    // Today `/tasks/facets` matches the UUID route, so the absent endpoint
+    // answers 422 rather than 404. Treating that as a hard error broke the page.
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        json({ detail: [{ msg: "Input should be a valid UUID" }] }, 422),
+      )
+      .mockResolvedValueOnce(
+        json({
+          items: [taskWire({ domain: "Legal" })],
+          total: 1,
+          limit: 200,
+          offset: 0,
+        }),
+      );
+    vi.stubGlobal("fetch", fetch);
+
+    const result = await fetchSectorFacets("dev-contributor");
+
+    expect(result).toMatchObject({ derived: true });
+    expect(result.items).toEqual([{ sector: "Legal", taskCount: 1 }]);
+  });
+
+  it("keeps 422 scoped to the facets probe and never widens it globally", async () => {
+    // The same status on a different proposed route is still a real failure.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(json({ detail: "unprocessable" }, 422)),
+    );
+
+    await expect(
+      fetchDataset("6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11", "dev-contributor"),
+    ).rejects.toBeInstanceOf(DatasetRequestError);
+    await expect(fetchTaskManifest(TASK_ID, "dev-contributor")).rejects.toBeInstanceOf(
+      DatasetRequestError,
+    );
+  });
+
+  it("propagates a permission failure instead of deriving around it", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(json({ detail: "forbidden" }, 403)),
+    );
+
+    await expect(fetchSectorFacets("dev-lab")).rejects.toBeInstanceOf(
+      DatasetRequestError,
+    );
+  });
+});
+
+describe("fetchTaskRuns", () => {
+  function trialsPage(items: unknown[]) {
+    return json({ items, total: items.length, limit: 50, offset: 0 });
+  }
+
+  it("merges the caller's API trials with the bundled corpus, keeping the source", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        trialsPage([
+          {
+            trial_id: "9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
+            task_id: TASK_ID,
+            agent_name: "codex",
+            model_name: "gpt-5.4-mini",
+            exception_type: null,
+            started_at: "2026-08-22T12:00:00Z",
+            finished_at: "2026-08-22T12:02:00Z",
+            cost_usd: 0.36,
+            rewards: [{ dimension: "reward", value: 1, status: "scored", error: null }],
+          },
+        ]),
+      ),
+    );
+
+    const runs = await fetchTaskRuns(TASK_ID, DIGEST, "dev-contributor");
+
+    expect(runs.items).toHaveLength(2);
+    expect(runs.items.map((run) => run.source)).toEqual(["claude-code", "codex"].map(
+      (agent) => (agent === "claude-code" ? "corpus" : "api"),
+    ));
+    expect(runs.items[0]).toMatchObject({
+      agent: "claude-code",
+      source: "corpus",
+      href: `/bench/${CORPUS_TRIAL_ID}`,
+    });
+    expect(runs.items[1]).toMatchObject({
+      agent: "codex",
+      reward: 1,
+      durationMs: 120_000,
+      costUsd: 0.36,
+      source: "api",
+      href: "/trials/9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
+    });
+    expect(runs.apiListingIsOwnTrialsOnly).toBe(false);
+  });
+
+  it("reads the own-trials flag off the listing, not the post-dedup count", async () => {
+    // The corpus already holds this trial, so dedup removes it — but the
+    // listing was not empty, and the page must not claim the visibility rule.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        trialsPage([
+          {
+            trial_id: CORPUS_TRIAL_ID,
+            task_id: TASK_ID,
+            agent_name: "codex",
+            model_name: null,
+            exception_type: null,
+            started_at: null,
+            finished_at: null,
+            cost_usd: null,
+            rewards: [],
+          },
+        ]),
+      ),
+    );
+
+    const runs = await fetchTaskRuns(TASK_ID, DIGEST, "dev-contributor");
+
+    // Deduped down to the corpus row alone, but the listing was not empty.
+    expect(runs.items).toHaveLength(1);
+    expect(runs.items[0]?.source).toBe("corpus");
+    expect(runs.apiListingIsOwnTrialsOnly).toBe(false);
+  });
+
+  it("flags an empty API half so the page never claims a task was never run", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(trialsPage([])));
+
+    const runs = await fetchTaskRuns(UNCOVERED_TASK_ID, null, "dev-contributor");
+
+    expect(runs.items).toEqual([]);
+    expect(runs.apiListingIsOwnTrialsOnly).toBe(true);
+  });
+
+  it("reads a null aggregate reward as a void trial rather than a zero", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        trialsPage([
+          {
+            trial_id: "9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
+            task_id: UNCOVERED_TASK_ID,
+            agent_name: "claude-code",
+            model_name: null,
+            exception_type: "Timeout",
+            started_at: null,
+            finished_at: null,
+            cost_usd: null,
+            rewards: [
+              { dimension: "reward", value: null, status: "errored", error: "boom" },
+            ],
+          },
+        ]),
+      ),
+    );
+
+    const runs = await fetchTaskRuns(UNCOVERED_TASK_ID, null, "dev-contributor");
+
+    expect(runs.items[0]).toMatchObject({
+      reward: null,
+      durationMs: null,
+      costUsd: null,
+      exceptionType: "Timeout",
+    });
+  });
+});

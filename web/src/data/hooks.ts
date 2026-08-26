@@ -23,6 +23,7 @@ import type { ActionEnvelope, ResourceEnvelope } from "@/modules/types";
 
 import * as api from "./client";
 import * as authoringApi from "./authoring-client";
+import * as datasetApi from "./dataset-client";
 import * as forkComparisonApi from "./fork-comparison-client";
 import {
   isLiveTrialReference,
@@ -71,6 +72,25 @@ export const queryKeys = {
       devUserId,
       "comparison-parent",
     ] as const,
+  datasets: (devUserId: string) => ["datasets", devUserId] as const,
+  dataset: (datasetId: string, devUserId: string) =>
+    ["datasets", devUserId, datasetId] as const,
+  corpusTasks: (devUserId: string, query: datasetApi.CorpusQuery) =>
+    [
+      "corpus-tasks",
+      devUserId,
+      query.q ?? "",
+      query.domain ?? "",
+      query.offset ?? 0,
+      query.limit ?? 0,
+    ] as const,
+  taskInspection: (taskId: string, devUserId: string) =>
+    ["task", taskId, devUserId, "inspection"] as const,
+  taskManifest: (taskId: string, devUserId: string) =>
+    ["task", taskId, devUserId, "manifest"] as const,
+  sectorFacets: (devUserId: string) => ["sector-facets", devUserId] as const,
+  taskRuns: (taskId: string, devUserId: string) =>
+    ["task", taskId, devUserId, "runs"] as const,
 };
 
 const TERMINAL_JOB_STATUSES: ReadonlySet<api.PlatformJobStatus> = new Set([
@@ -285,6 +305,81 @@ export function useTaskList(devUserId: string, offset: number, limit: number) {
   }, [query.isSuccess, queryKey, queryClient]);
 
   return query;
+}
+
+/* ── corpus browsing ──────────────────────────────────────────────────── */
+
+export function useDatasets(devUserId: string) {
+  return useQuery({
+    queryKey: queryKeys.datasets(devUserId),
+    queryFn: ({ signal }) => datasetApi.fetchDatasets(devUserId, signal),
+  });
+}
+
+export function useDataset(datasetId: string, devUserId: string) {
+  return useQuery({
+    queryKey: queryKeys.dataset(datasetId, devUserId),
+    // `null` rather than `undefined`: TanStack Query treats an `undefined`
+    // resolution as a bug and throws, and "the route is not deployed" is a
+    // legitimate answer this surface has to render.
+    queryFn: async ({ signal }) =>
+      (await datasetApi.fetchDataset(datasetId, devUserId, signal)) ?? null,
+  });
+}
+
+export function useCorpusTasks(
+  devUserId: string,
+  query: datasetApi.CorpusQuery,
+) {
+  return useQuery({
+    queryKey: queryKeys.corpusTasks(devUserId, query),
+    queryFn: ({ signal }) =>
+      datasetApi.fetchCorpusTaskPage(devUserId, query, signal),
+    // Keeps `1–50 of 480` steady while the next page loads instead of
+    // collapsing the header to a dash on every click.
+    placeholderData: (previous) => previous,
+  });
+}
+
+export function useTaskInspection(taskId: string, devUserId: string) {
+  return useQuery({
+    queryKey: queryKeys.taskInspection(taskId, devUserId),
+    queryFn: ({ signal }) =>
+      datasetApi.fetchTaskInspection(taskId, devUserId, signal),
+  });
+}
+
+export function useTaskManifest(taskId: string, devUserId: string) {
+  return useQuery({
+    queryKey: queryKeys.taskManifest(taskId, devUserId),
+    queryFn: async ({ signal }) =>
+      (await datasetApi.fetchTaskManifest(taskId, devUserId, signal)) ?? null,
+  });
+}
+
+export function useSectorFacets(devUserId: string) {
+  return useQuery({
+    queryKey: queryKeys.sectorFacets(devUserId),
+    queryFn: ({ signal }) => datasetApi.fetchSectorFacets(devUserId, signal),
+    // The derived path walks the whole corpus, so re-tallying it on every
+    // navigation back to the index is real waste for a set that changes only
+    // when a benchmark is published.
+    staleTime: 5 * 60_000,
+  });
+}
+
+export function useTaskRuns(
+  taskId: string,
+  taskDigest: string | null,
+  devUserId: string,
+  enabled: boolean,
+) {
+  return useQuery({
+    queryKey: queryKeys.taskRuns(taskId, devUserId),
+    queryFn: ({ signal }) =>
+      datasetApi.fetchTaskRuns(taskId, taskDigest, devUserId, signal),
+    enabled,
+  });
 }
 
 export function useAgentRoster(devUserId: string) {
