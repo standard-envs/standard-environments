@@ -10,3 +10,4 @@ __pycache__/
 
 # agent scratch — never tracked
 .superpowers/
+.push*.log
