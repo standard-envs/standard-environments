@@ -517,3 +517,118 @@ describe("what the server says when it refuses", () => {
     expect(add).not.toHaveBeenCalled();
   });
 });
+
+describe("a roster that arrives after the form is open", () => {
+  /** Render the module directly so props can change, as a late query would. */
+  function renderWithRoster(agentRoster: readonly AgentRosterEntry[]) {
+    const props = {
+      instanceId: "cv",
+      config: config(),
+      actions: {
+        "credentials.add": vi.fn(async () => {}),
+        "credentials.revoke": vi.fn(async () => {}),
+      },
+      capabilities: CAPS,
+    };
+    const view = render(
+      <CredentialVault {...props} data={{ credentials: [], agentRoster }} />,
+    );
+    return {
+      ...view,
+      resolveRoster: (next: readonly AgentRosterEntry[]) =>
+        view.rerender(
+          <CredentialVault {...props} data={{ credentials: [], agentRoster: next }} />,
+        ),
+    };
+  }
+
+  it("populates the form when the roster resolves after it opened", async () => {
+    const user = userEvent.setup();
+    // The roster is a separate query from the credential list, so opening the
+    // form before it resolves is the ordinary case, not an edge one.
+    const view = renderWithRoster([]);
+
+    await user.click(screen.getByRole("button", { name: "+ Add credential" }));
+    expect(
+      screen.getByText(/advertises no credential-backed harness/),
+    ).toBeInTheDocument();
+
+    view.resolveRoster(ROSTER);
+
+    // Capturing the pair in state at mount left this branch showing forever.
+    expect(
+      screen.queryByText(/advertises no credential-backed harness/),
+    ).not.toBeInTheDocument();
+    const provider = screen.getByLabelText("provider") as HTMLSelectElement;
+    expect([...provider.options].map((o) => o.textContent)).toEqual([
+      "Anthropic",
+      "Google",
+      "OpenAI",
+      "OpenRouter",
+    ]);
+    expect(screen.getByLabelText("kind")).toHaveValue("oauth_subscription");
+  });
+
+  it("stores against the pair the late roster produced", async () => {
+    const user = userEvent.setup();
+    const add = vi.fn(async () => {});
+    const props = {
+      instanceId: "cv",
+      config: config(),
+      actions: { "credentials.add": add, "credentials.revoke": vi.fn(async () => {}) },
+      capabilities: CAPS,
+    };
+    const view = render(
+      <CredentialVault {...props} data={{ credentials: [], agentRoster: [] }} />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "+ Add credential" }));
+    view.rerender(
+      <CredentialVault
+        {...props}
+        data={{
+          credentials: [],
+          agentRoster: [rosterEntry("openrouter", "openrouter", ["api_key"])],
+        }}
+      />,
+    );
+
+    await user.type(
+      screen.getByLabelText("credential secret"),
+      "sk-or-v1-long-enough",
+    );
+    await user.click(screen.getByRole("button", { name: "Store credential" }));
+
+    expect(add).toHaveBeenCalledWith(
+      expect.objectContaining({ provider: "openrouter", kind: "api_key" }),
+    );
+  });
+
+  it("keeps the user's own choice when the roster refetches", async () => {
+    const user = userEvent.setup();
+    const view = renderWithRoster(ROSTER);
+
+    await user.click(screen.getByRole("button", { name: "+ Add credential" }));
+    await user.selectOptions(screen.getByLabelText("provider"), "openrouter");
+    expect(screen.getByLabelText("provider")).toHaveValue("openrouter");
+
+    // A credential add invalidates the agents key, so the roster re-resolving
+    // under an open form is routine and must not reset the selection.
+    view.resolveRoster([...ROSTER]);
+
+    expect(screen.getByLabelText("provider")).toHaveValue("openrouter");
+    expect(screen.getByLabelText("kind")).toHaveValue("api_key");
+  });
+
+  it("falls back to a valid kind when the chosen provider does not advertise it", async () => {
+    const user = userEvent.setup();
+    renderWithRoster(ROSTER);
+
+    await user.click(screen.getByRole("button", { name: "+ Add credential" }));
+    // Anthropic offers OAuth; OpenRouter is API-key only on the server.
+    expect(screen.getByLabelText("kind")).toHaveValue("oauth_subscription");
+    await user.selectOptions(screen.getByLabelText("provider"), "openrouter");
+
+    expect(screen.getByLabelText("kind")).toHaveValue("api_key");
+  });
+});

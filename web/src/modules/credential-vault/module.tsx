@@ -230,14 +230,28 @@ function AddCredentialForm({
     secret: string;
   }) => Promise<void>;
 }) {
-  const [providerId, setProviderId] = useState<string>(
-    options[0]?.provider ?? "",
-  );
+  /**
+   * Both selections are *overrides*, null until the user makes one, and the
+   * effective provider/kind are derived from `options` on every render.
+   *
+   * Capturing them in state at mount looked equivalent and was not: the roster
+   * is a separate query, so a form opened before it resolves mounted with
+   * `options` empty, captured an empty kind, and then stayed on the "nothing to
+   * add" branch permanently even once the roster arrived. Deriving means late
+   * options simply populate, with no effect and no setState-in-render.
+   */
+  const [chosenProvider, setChosenProvider] = useState<string | null>(null);
+  const [chosenKind, setChosenKind] = useState<CredentialKind | null>(null);
+
   const selected =
-    options.find((option) => option.provider === providerId) ?? options[0];
-  const [kind, setKind] = useState<CredentialKind | "">(
-    selected?.kinds[0] ?? "",
-  );
+    options.find((option) => option.provider === chosenProvider) ?? options[0];
+  // A kind that the newly-selected provider does not advertise falls back to
+  // its first, so the pair on screen is always one the server would accept.
+  const kind =
+    chosenKind && selected?.kinds.includes(chosenKind)
+      ? chosenKind
+      : selected?.kinds[0];
+
   const [label, setLabel] = useState("");
   const [secret, setSecret] = useState("");
   const [sourceFile, setSourceFile] = useState<string | null>(null);
@@ -245,7 +259,7 @@ function AddCredentialForm({
   const [busy, setBusy] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
 
-  if (!selected || kind === "") {
+  if (!selected || !kind) {
     return (
       <div className="border-b border-border-soft bg-panel px-3 py-3">
         <p className="text-[12.5px] leading-relaxed text-muted">
@@ -269,14 +283,10 @@ function AddCredentialForm({
   const tooShort = secret.length > 0 && secret.length < MIN_CREDENTIAL_LENGTH;
 
   function selectProvider(next: string) {
-    setProviderId(next);
-    const option = options.find((candidate) => candidate.provider === next);
-    // The kinds are per provider, so a kind that was valid for the old one may
-    // not exist here. Snapping to the first offered beats submitting a pair the
-    // server will refuse.
-    if (option && !option.kinds.includes(kind as CredentialKind)) {
-      setKind(option.kinds[0] ?? "");
-    }
+    setChosenProvider(next);
+    // Clearing the kind override re-derives it from the new provider's own
+    // list, which is why there is no snap-to-valid branch here any more.
+    setChosenKind(null);
     setSecret("");
     setSourceFile(null);
     setError(null);
@@ -316,7 +326,7 @@ function AddCredentialForm({
     try {
       await onSubmit({
         provider: selected.provider,
-        kind: kind as CredentialKind,
+        kind,
         label: label.trim() || "Untitled",
         secret: submittedSecret,
       });
@@ -358,7 +368,7 @@ function AddCredentialForm({
             className={FIELD}
             value={kind}
             onChange={(e) => {
-              setKind(e.target.value as CredentialKind);
+              setChosenKind(e.target.value as CredentialKind);
               setSecret("");
               setSourceFile(null);
             }}
