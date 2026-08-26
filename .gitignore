@@ -11,3 +11,5 @@ __pycache__/
 # agent scratch — never tracked
 .superpowers/
 .push*.log
+.temporal-dev.db
+logs/
