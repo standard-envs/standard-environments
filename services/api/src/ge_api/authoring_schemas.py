@@ -99,6 +99,54 @@ class AuthoringFileWrite(BaseModel):
     content: str
 
 
+class DraftEnvironmentPatch(BaseModel):
+    """Structured [environment] fields the authoring form may set.
+
+    Deliberately narrower than Harbor's EnvironmentConfig: identity fields
+    (org/name) and infrastructure wiring (verifier images, canary) are not
+    patchable here -- the form edits what an author owns, nothing else.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    docker_image: str | None = None
+    cpus: int | None = Field(default=None, ge=1)
+    memory_mb: int | None = Field(default=None, ge=1)
+    storage_mb: int | None = Field(default=None, ge=1)
+    gpus: int | None = Field(default=None, ge=0)
+    network_mode: Literal["no-network", "public", "allowlist"] | None = None
+    allowed_hosts: list[str] | None = None
+    workdir: str | None = None
+
+
+class DraftConfigPatch(BaseModel):
+    """One structured edit to the draft's task.toml.
+
+    Absent fields are left untouched; the write lands as a normal file
+    revision through the same path as a raw task.toml edit, so identity
+    enforcement and optimistic concurrency apply identically.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    expected_revision_id: UUID
+    description: str | None = Field(default=None, max_length=10_000)
+    keywords: list[str] | None = None
+    metadata: dict[str, str | int | float | bool] | None = None
+    environment: DraftEnvironmentPatch | None = None
+    agent_timeout_sec: float | None = Field(default=None, gt=0)
+    verifier_timeout_sec: float | None = Field(default=None, gt=0)
+
+    @model_validator(mode="after")
+    def _require_one_change(self) -> DraftConfigPatch:
+        # Same contract as DraftCriterionUpdate: a patch that changes nothing
+        # is a caller bug, not a no-op to silently 200.
+        changed = self.model_dump(exclude={"expected_revision_id"}, exclude_none=True)
+        if not changed:
+            raise ValueError("config patch carries no changes")
+        return self
+
+
 class DraftAppSelectionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

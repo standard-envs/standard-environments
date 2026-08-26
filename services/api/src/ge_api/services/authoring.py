@@ -18,9 +18,12 @@ from typing import Literal, cast
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+import tomlkit
+import tomlkit.exceptions
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.authoring_schemas import DraftConfigPatch
 from ge_api.db.tables import (
     DraftQualityCheckRun,
     DraftRevision,
@@ -32,6 +35,7 @@ from ge_api.db.tables import (
     TrialCriterionResult,
     ValidityGateRun,
 )
+from ge_api.services.app_selection import APP_SELECTION_BASE_MARKER
 from ge_api.services.bundles import (
     BundleError,
     harbor_content_digest,
@@ -1174,6 +1178,121 @@ async def write_draft_file(
         session, storage, principal, draft, current, updated
     )
     return _snapshot(draft, revision)
+
+
+def _config_table(doc: tomlkit.TOMLDocument, name: str) -> object:
+    if name not in doc:
+        doc[name] = tomlkit.table()
+    table = doc[name]
+    if not isinstance(table, dict):
+        raise AuthoringValidationError(f"task.toml [{name}] is not a table")
+    return table
+
+
+async def patch_draft_config(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    draft_id: UUID,
+    patch: DraftConfigPatch,
+) -> AuthoringDraft:
+    """Apply one structured edit to the draft's task.toml.
+
+    tomlkit round-trips comments and ordering, so a form save never clobbers
+    what an author wrote in the raw file. The result lands through
+    ``write_draft_file`` -- same identity enforcement, same optimistic
+    concurrency, same revision semantics as any other task.toml edit. Only
+    fields the patch carries are touched; ``metadata`` replaces its whole
+    table (the form owns it), everything else merges per key.
+    """
+    file = await read_draft_file(session, storage, principal, draft_id, "task.toml")
+    if APP_SELECTION_BASE_MARKER in file.content:
+        # Same rule as the raw write path: while an app selection is active,
+        # task.toml is machine-generated content carrying a snapshot of the
+        # pre-selection base. Editing over it would be silently discarded
+        # when apps are deselected and the stale base is restored.
+        raise AuthoringValidationError(
+            "task.toml contains reserved app-selection metadata; deselect apps first"
+        )
+    try:
+        doc = tomlkit.parse(file.content)
+    except tomlkit.exceptions.ParseError as exc:
+        raise AuthoringValidationError(f"task.toml does not parse: {exc}") from exc
+
+    if patch.description is not None or patch.keywords is not None:
+        task_table = _config_table(doc, "task")
+        if patch.description is not None:
+            task_table["description"] = patch.description  # type: ignore[index]
+        if patch.keywords is not None:
+            task_table["keywords"] = patch.keywords  # type: ignore[index]
+    if patch.metadata is not None:
+        metadata = tomlkit.table()
+        for key, value in patch.metadata.items():
+            metadata[key] = value
+        doc["metadata"] = metadata
+    if patch.environment is not None:
+        environment = _config_table(doc, "environment")
+        updates = patch.environment.model_dump(exclude_none=True)
+        for key, value in updates.items():
+            environment[key] = value  # type: ignore[index]
+    if patch.agent_timeout_sec is not None:
+        agent_table = _config_table(doc, "agent")
+        agent_table["timeout_sec"] = patch.agent_timeout_sec  # type: ignore[index]
+    if patch.verifier_timeout_sec is not None:
+        verifier_table = _config_table(doc, "verifier")
+        verifier_table["timeout_sec"] = patch.verifier_timeout_sec  # type: ignore[index]
+
+    environment_result = doc.get("environment")
+    if (
+        isinstance(environment_result, dict)
+        and environment_result.get("network_mode") == "allowlist"
+        and not environment_result.get("allowed_hosts")
+    ):
+        # Harbor's own schema accepts this combination (verified empirically);
+        # at runtime it means an egress allowlist that allows nothing, which
+        # no author asks for on purpose.
+        raise AuthoringValidationError(
+            "network_mode 'allowlist' requires at least one allowed host"
+        )
+
+    updated = tomlkit.dumps(doc)
+    # Validate the RESULT against Harbor's own TaskConfig before writing, so
+    # a bad combination (an allowlist with no hosts, a key Harbor refuses)
+    # fails the PATCH with a named error instead of surfacing at gate time.
+    # The [ge] profile table is ours and unknown to Harbor; TaskConfig
+    # tolerates extra tables, and tomllib re-parse guarantees the dump is
+    # well-formed TOML independent of tomlkit.
+    try:
+        _validate_against_harbor_schema(tomllib.loads(updated))
+    except tomllib.TOMLDecodeError as exc:  # pragma: no cover - tomlkit bug
+        raise AuthoringValidationError(
+            f"patched task.toml does not re-parse: {exc}"
+        ) from exc
+
+    return await write_draft_file(
+        session,
+        storage,
+        principal,
+        draft_id,
+        "task.toml",
+        updated,
+        expected_revision=patch.expected_revision_id,
+    )
+
+
+def _validate_against_harbor_schema(raw: dict) -> None:
+    from harbor.models.task.config import TaskConfig
+    from pydantic import ValidationError
+
+    try:
+        TaskConfig.model_validate(raw)
+    except ValidationError as exc:
+        first = exc.errors()[0]
+        location = ".".join(str(part) for part in first.get("loc", ()))
+        raise AuthoringValidationError(
+            f"patched task.toml fails Harbor's schema at {location}: "
+            f"{first.get('msg', 'invalid')}"
+        ) from exc
 
 
 async def delete_draft_file(
