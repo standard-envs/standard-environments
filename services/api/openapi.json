@@ -1855,6 +1855,336 @@
         "title": "CredentialSource",
         "type": "string"
       },
+      "DatasetComponentRead": {
+        "description": "One app a publication depends on, bound to an approved catalog component.\n\nOnly the `canonical_dataset_components` bindings appear here. The private\nones (`canonical_dataset_private_components`) are deliberately absent: they\nname components that were never published to the catalog, and this is an\nendpoint any authenticated principal may read.",
+        "properties": {
+          "app_identity": {
+            "title": "App Identity",
+            "type": "string"
+          },
+          "app_slug": {
+            "title": "App Slug",
+            "type": "string"
+          },
+          "app_version": {
+            "title": "App Version",
+            "type": "string"
+          },
+          "component_digest": {
+            "title": "Component Digest",
+            "type": "string"
+          },
+          "component_id": {
+            "format": "uuid",
+            "title": "Component Id",
+            "type": "string"
+          },
+          "layer_manifest_digest": {
+            "title": "Layer Manifest Digest",
+            "type": "string"
+          }
+        },
+        "required": [
+          "app_identity",
+          "app_slug",
+          "app_version",
+          "component_id",
+          "component_digest",
+          "layer_manifest_digest"
+        ],
+        "title": "DatasetComponentRead",
+        "type": "object"
+      },
+      "DatasetDetail": {
+        "description": "One publication with the whole provenance record.\n\nEvery field is a column on `canonical_dataset_publications`. Nothing is\nderived and nothing is inferred -- a provenance panel that showed a\ncomputed value would be claiming something the import never recorded.",
+        "properties": {
+          "components": {
+            "items": {
+              "$ref": "#/components/schemas/DatasetComponentRead"
+            },
+            "title": "Components",
+            "type": "array"
+          },
+          "converter_mapping_digest": {
+            "title": "Converter Mapping Digest",
+            "type": "string"
+          },
+          "converter_name": {
+            "title": "Converter Name",
+            "type": "string"
+          },
+          "converter_source_commit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Converter Source Commit"
+          },
+          "converter_version": {
+            "title": "Converter Version",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "dataset_id": {
+            "format": "uuid",
+            "title": "Dataset Id",
+            "type": "string"
+          },
+          "harbor_source_commit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Harbor Source Commit"
+          },
+          "harbor_version": {
+            "title": "Harbor Version",
+            "type": "string"
+          },
+          "license_expression": {
+            "title": "License Expression",
+            "type": "string"
+          },
+          "license_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "License Source"
+          },
+          "manifest_digest": {
+            "title": "Manifest Digest",
+            "type": "string"
+          },
+          "manifest_format": {
+            "title": "Manifest Format",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "notices": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notices",
+            "type": "array"
+          },
+          "org": {
+            "title": "Org",
+            "type": "string"
+          },
+          "source_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Digest"
+          },
+          "source_revision_kind": {
+            "title": "Source Revision Kind",
+            "type": "string"
+          },
+          "source_revision_value": {
+            "title": "Source Revision Value",
+            "type": "string"
+          },
+          "source_upstream": {
+            "title": "Source Upstream",
+            "type": "string"
+          },
+          "task_count": {
+            "title": "Task Count",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dataset_id",
+          "org",
+          "name",
+          "version",
+          "task_count",
+          "license_expression",
+          "source_revision_kind",
+          "source_revision_value",
+          "created_at",
+          "manifest_digest",
+          "manifest_format",
+          "converter_name",
+          "converter_version",
+          "converter_source_commit",
+          "converter_mapping_digest",
+          "harbor_version",
+          "harbor_source_commit",
+          "source_upstream",
+          "source_digest",
+          "license_source",
+          "notices",
+          "created_by",
+          "components"
+        ],
+        "title": "DatasetDetail",
+        "type": "object"
+      },
+      "DatasetRead": {
+        "description": "One canonical publication, as a list row.\n\n`org` comes from the legacy `datasets` row this publication projects;\neverything else is the publication's own. The two are joined rather than\ndenormalised because the FK is on `(dataset_id, name, version)` -- the\npublication already cannot disagree with the row it names.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "dataset_id": {
+            "format": "uuid",
+            "title": "Dataset Id",
+            "type": "string"
+          },
+          "license_expression": {
+            "title": "License Expression",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "org": {
+            "title": "Org",
+            "type": "string"
+          },
+          "source_revision_kind": {
+            "title": "Source Revision Kind",
+            "type": "string"
+          },
+          "source_revision_value": {
+            "title": "Source Revision Value",
+            "type": "string"
+          },
+          "task_count": {
+            "title": "Task Count",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dataset_id",
+          "org",
+          "name",
+          "version",
+          "task_count",
+          "license_expression",
+          "source_revision_kind",
+          "source_revision_value",
+          "created_at"
+        ],
+        "title": "DatasetRead",
+        "type": "object"
+      },
+      "DatasetTaskRead": {
+        "description": "One membership row, in corpus order, with the task it names.\n\nThe membership facts (`harbor_name`, `bundle_path`, the counts, the\ndimensions) live only on `canonical_dataset_tasks`: they are what the\nconverter observed about this task *as a member of this dataset*, and\nreading them off the task row would be reading a different question's\nanswer.\n\n`task` is nested rather than flattened so the frontend can reuse the\n`TaskRead` parser it already has, and so a field added to `TaskRead` cannot\nsilently collide with a membership column of the same name.",
+        "properties": {
+          "app_identities": {
+            "items": {
+              "type": "string"
+            },
+            "title": "App Identities",
+            "type": "array"
+          },
+          "bundle_manifest_digest": {
+            "title": "Bundle Manifest Digest",
+            "type": "string"
+          },
+          "bundle_path": {
+            "title": "Bundle Path",
+            "type": "string"
+          },
+          "criterion_count": {
+            "title": "Criterion Count",
+            "type": "integer"
+          },
+          "dimensions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Dimensions",
+            "type": "array"
+          },
+          "environment_type": {
+            "title": "Environment Type",
+            "type": "string"
+          },
+          "harbor_name": {
+            "title": "Harbor Name",
+            "type": "string"
+          },
+          "ordinal": {
+            "title": "Ordinal",
+            "type": "integer"
+          },
+          "source_task_id": {
+            "title": "Source Task Id",
+            "type": "string"
+          },
+          "step_count": {
+            "title": "Step Count",
+            "type": "integer"
+          },
+          "task": {
+            "$ref": "#/components/schemas/TaskRead"
+          },
+          "verifier_environment_mode": {
+            "title": "Verifier Environment Mode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ordinal",
+          "source_task_id",
+          "harbor_name",
+          "bundle_path",
+          "bundle_manifest_digest",
+          "step_count",
+          "criterion_count",
+          "dimensions",
+          "app_identities",
+          "environment_type",
+          "verifier_environment_mode",
+          "task"
+        ],
+        "title": "DatasetTaskRead",
+        "type": "object"
+      },
       "DecisionCreate": {
         "properties": {
           "comments": {
@@ -4183,6 +4513,68 @@
         "title": "Page[ComponentRead]",
         "type": "object"
       },
+      "Page_DatasetRead_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DatasetRead"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "Page[DatasetRead]",
+        "type": "object"
+      },
+      "Page_DatasetTaskRead_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DatasetTaskRead"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "Page[DatasetTaskRead]",
+        "type": "object"
+      },
       "Page_ShareRead_": {
         "properties": {
           "items": {
@@ -5297,6 +5689,60 @@
         "title": "TaskDiagnosticsRead",
         "type": "object"
       },
+      "TaskFacetField": {
+        "description": "Which task columns may be tallied by `GET /tasks/facets`.\n\nA closed enum rather than a free-text column name. The value reaches a\n`GROUP BY`, so accepting an arbitrary string would be both an injection\nsurface and an enumeration one -- a caller could tally `contributor_id` and\nread off the shape of everyone's estate from the counts alone.\n\nBoth members are already `?`-filterable on `GET /tasks` and both are\nlow-cardinality, which is what makes a facet chip useful: the tally is the\nindex, and clicking a value hands it straight back as a filter.",
+        "enum": [
+          "domain",
+          "difficulty"
+        ],
+        "title": "TaskFacetField",
+        "type": "string"
+      },
+      "TaskFacetRead": {
+        "description": "A tally of one task column across the curated corpus.\n\n`total` counts every task in scope, including those whose facet value is\nnull -- so `total` and the sum of `values[].count` are allowed to differ,\nand the gap is exactly the number of tasks with no value for this field.\nReporting only the sum would quietly under-report the corpus; reporting\nonly `total` would make the chips look like they cover everything.",
+        "properties": {
+          "field": {
+            "$ref": "#/components/schemas/TaskFacetField"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "values": {
+            "items": {
+              "$ref": "#/components/schemas/TaskFacetValueRead"
+            },
+            "title": "Values",
+            "type": "array"
+          }
+        },
+        "required": [
+          "field",
+          "values",
+          "total"
+        ],
+        "title": "TaskFacetRead",
+        "type": "object"
+      },
+      "TaskFacetValueRead": {
+        "description": "One distinct value and how many tasks carry it.",
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "count"
+        ],
+        "title": "TaskFacetValueRead",
+        "type": "object"
+      },
       "TaskForkLineageRead": {
         "properties": {
           "drafts": {
@@ -5519,6 +5965,93 @@
         "title": "TaskRead",
         "type": "object"
       },
+      "TaskTreeEntryRead": {
+        "description": "One entry of a published task's layer manifest.\n\nDeliberately the same field names as `AuthoringTreeEntryRead`, plus `mode`.\nThe two describe the same manifest at two points in its life -- a draft's\nworking tree and the immutable task it was published as -- so a client that\nrenders one must be able to render the other without a translation table.\n\n`mode` is the manifest's *text* spelling (`\"0644\"` / `\"0755\"`) rather than\nthe integer the decoder hands back. JSON has no octal literal, so an\ninteger would reach the frontend as `420` and every consumer would have to\nknow to print it in base 8; the manifest already stores the text form, and\nreturning it verbatim keeps one spelling from end to end.",
+        "properties": {
+          "digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Digest"
+          },
+          "directory": {
+            "title": "Directory",
+            "type": "boolean"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
+          }
+        },
+        "required": [
+          "path",
+          "directory",
+          "digest",
+          "size_bytes",
+          "mode"
+        ],
+        "title": "TaskTreeEntryRead",
+        "type": "object"
+      },
+      "TaskTreeRead": {
+        "description": "A page of a published task's file tree.\n\nNot `Page[TaskTreeEntryRead]`, for the same reason `AuthoringTreeRead` is\nnot: the draft analogue shipped with `entries` and a client already parses\nthat name. Renaming the field for symmetry with `Page` would break the one\nconsumer this endpoint exists for.",
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/TaskTreeEntryRead"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "entries",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "TaskTreeRead",
+        "type": "object"
+      },
       "TaskVisibility": {
         "description": "Who may see a task version -- D17's ladder, as one ordered enum.\n\n**Private by default** (R1). Nothing a contributor authors is visible to\nanother contributor until they choose it, which is the opposite of the rule\nthis replaces: visibility used to be derived from `ReviewState`, so\n\"reviewed\" and \"visible\" were the same fact and an accepted task was\nworld-readable whether or not its author wanted that.\n\nThe two axes now AND rather than substitute (R1). `state` says how far\nthrough review a task is; `visibility` says who the author opened it to.\nNeither implies the other, and the one place they still meet is `LISTED` --\na marketplace listing is a review outcome, so it additionally requires\n`state = accepted`.\n\nThree of the six values are **not a user's write** (see\n`NOT_USER_SETTABLE`). They are outcomes of something else happening --\ncuration, review, an RFQ submission -- and a route that let a contributor\ntype them would let anyone publish to the catalog by PATCH.\n\n`BENCHMARK` is the one value that is deliberately public regardless of\nstate (R25): the imported corpus is meant to be opened, read, and forked as\na teaching surface (SPEC 8.4a, 8.5), and it never passes through the\ncontributor review pipeline that would otherwise mark it accepted.",
         "enum": [
@@ -5575,7 +6108,7 @@
         "type": "object"
       },
       "TrialDetail": {
-        "description": "A trial with its rewards and the full Harbor document.\n\n`harbor_payload` is exposed deliberately: it is the whole validated\n`TrialResult`, and a client that needs a field we did not promote should\nread it from here rather than wait for us to add a column.",
+        "description": "A trial with its rewards and, for the submitter, the Harbor document.\n\n`harbor_payload` is the whole validated `TrialResult`, so a client needing\na field we did not promote reads it here rather than waiting for a column.\nIt is **empty on a redacted trial**: the document embeds `trial_uri`,\n`config.trials_dir`, and the full agent configuration, and `trial_uri` is\nan absolute `file:///` path into the operator's home directory. Widening\nwho may read a benchmark's *results* is not a decision to publish the\nmachine those results were produced on.",
         "properties": {
           "agent_name": {
             "title": "Agent Name",
@@ -5722,6 +6255,11 @@
               }
             ],
             "title": "N Output Tokens"
+          },
+          "redacted": {
+            "default": false,
+            "title": "Redacted",
+            "type": "boolean"
           },
           "rewards": {
             "items": {
@@ -5995,6 +6533,11 @@
               }
             ],
             "title": "N Output Tokens"
+          },
+          "redacted": {
+            "default": false,
+            "title": "Redacted",
+            "type": "boolean"
           },
           "started_at": {
             "anyOf": [
@@ -7279,6 +7822,220 @@
         "summary": "Publish a component",
         "tags": [
           "catalog"
+        ]
+      }
+    },
+    "/datasets": {
+      "get": {
+        "description": "Every canonical publication, newest first.\n\nUnfiltered by principal, and that is the rule rather than an omission: a\npublication is provenance for the curated corpus, which `visible_to` makes\npublic to every authenticated principal (R25). What *is* principal-scoped\nis membership -- see `GET /datasets/{dataset_id}/tasks`.\n\n`principal` is therefore taken and not read. It is the dependency that\nmakes the route require authentication at all, which is the access rule\nthis endpoint actually has.",
+        "operationId": "listDatasets",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_DatasetRead_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List canonical dataset publications",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/datasets/{dataset_id}": {
+      "get": {
+        "description": "The whole provenance record: upstream, converter, Harbor, licence.\n\nEvery field is a column that the import wrote. Nothing is derived, so a\nprovenance panel rendered from this cannot claim something the import never\nrecorded -- which is the entire value of the record.\n\nThe private component bindings are deliberately absent; see\n`services.dataset_reads`.",
+        "operationId": "getDataset",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "One publication, with its provenance",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/datasets/{dataset_id}/tasks": {
+      "get": {
+        "description": "Membership in `ordinal` order, joined to the task rows.\n\nThe per-membership facts -- `harbor_name`, `bundle_path`, `step_count`,\n`criterion_count`, `dimensions`, `app_identities` -- live only on\n`canonical_dataset_tasks`. They are what the converter observed about this\ntask *as a member of this dataset*, and the task row has no column for any\nof them.\n\nFiltered by `visible_to`, so `total` here and the publication's\n`task_count` may differ. That is the truthful pair: one says what was\npublished, the other says what this caller may see.\n\n404 for an unknown dataset rather than an empty page, so \"no such dataset\"\nstays distinguishable from \"a dataset none of whose tasks you can see\".",
+        "operationId": "listDatasetTasks",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_DatasetTaskRead_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "A publication's membership, in corpus order",
+        "tags": [
+          "datasets"
         ]
       }
     },
@@ -9975,6 +10732,25 @@
             }
           },
           {
+            "description": "Only tasks published by this canonical dataset. Returns the exact versions the publication pinned, including any later superseded, so the result matches GET /datasets/{dataset_id}/tasks.",
+            "in": "query",
+            "name": "dataset_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only tasks published by this canonical dataset. Returns the exact versions the publication pinned, including any later superseded, so the result matches GET /datasets/{dataset_id}/tasks.",
+              "title": "Dataset Id"
+            }
+          },
+          {
             "description": "Repeatable; ANDed",
             "in": "query",
             "name": "tag",
@@ -10136,6 +10912,67 @@
           }
         },
         "summary": "Search tasks",
+        "tags": [
+          "tasks"
+        ]
+      }
+    },
+    "/tasks/facets": {
+      "get": {
+        "description": "Tally one column across the curated corpus.\n\nThis is the index a sector chip row is built from: the counts *are* the\nnavigation, and clicking a value hands it straight back as a filter on\n`GET /tasks`. Without it the frontend walks the whole task list page by\npage to derive the same tally -- three requests for today's 480 tasks, and\ngrowing with the corpus for a number the database computes in one scan.\n\n**Contract: a chip must link to `?{field}={value}&visibility=benchmark`,\nboth parameters.** This endpoint tallies the shared corpus; `GET /tasks`\nshows everything the *caller* may see. Those are different scopes on\npurpose -- see the note on `benchmark` scoping below -- so a chip linking\nto `?domain=X` alone reads \"3\" and lands on 4 rows for any caller who\nhappens to own a private task in that domain. `?visibility=benchmark`\nnarrows the list to exactly what was counted, and it is not a new\nparameter: `GET /tasks` has always accepted it.\n\nStated here rather than fixed by widening the tally, because the tally is\nthe half that is right. Making the counts principal-scoped would make two\npeople disagree about how big a sector is, which is worse than a client\nhaving to send a second parameter that already exists.\n\n**Scoped to `benchmark` visibility**, not to everything the caller may see.\nA sector index is a statement about the shared corpus; folding in the\ncaller's own private drafts would make two people disagree about how many\ntasks a sector has. `visible_to` is ANDed anyway, redundantly today because\n`benchmark` is public to everyone (R25) -- but if that disjunct ever\nnarrows, this narrows with it instead of becoming the one read path that\nforgot.\n\nSuperseded versions are excluded, matching `GET /tasks`'s default. A chip\nreading \"42\" that filters to 37 rows is a bug report waiting to happen.",
+        "operationId": "listTaskFacets",
+        "parameters": [
+          {
+            "description": "Which column to tally",
+            "in": "query",
+            "name": "field",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/TaskFacetField",
+              "default": "domain",
+              "description": "Which column to tally"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskFacetRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Distinct values and counts for one task column",
         "tags": [
           "tasks"
         ]
@@ -10976,6 +11813,89 @@
         ]
       }
     },
+    "/tasks/{task_id}/tree": {
+      "get": {
+        "description": "Paths, sizes, modes, and per-file digests, straight from the manifest.\n\nThe immutable counterpart of `GET /authoring/drafts/{draft_id}/tree`, and\nthe same response shape plus `mode` -- which the manifest has always\nrecorded and the draft route simply never promoted. Reading a published\ntask's contents previously meant forking it into a draft first, which is a\nwrite and therefore unavailable to a read-only identity: browsing the\ncorpus should not require the ability to author.\n\nNothing is downloaded or extracted. `services.task_tree` reads one small\nobject and decodes it, which is what makes browsing 480 tasks cheap.\n\n409, not 404, when the bundle is a tarball or absent: the task exists and\nthe caller may see it, so a 404 would say something false. A client that\ntreats 404 as \"this route is not deployed\" -- which the frontend does while\nthe endpoint is rolling out -- would otherwise silently report a whole\nmissing feature every time it met one old bundle.",
+        "operationId": "listTaskTree",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 250,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskTreeRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Browse a published task's file tree",
+        "tags": [
+          "tasks"
+        ]
+      }
+    },
     "/tasks/{task_id}/visibility": {
       "patch": {
         "description": "Set `private`, `shared`, or `collaborative`. The author's call.\n\nThe other three values are refused with a 403 that says why: `benchmark`,\n`listed`, and `rfq_submitted` record that curation, a review, or an RFQ\nsubmission happened, so accepting one here would let any contributor\npublish to the catalog with a PATCH. The database refuses the same write\n(`TASK_VISIBILITY_TRIGGER`); this is the layer that turns it into a\nsentence a human can act on.",
@@ -11144,7 +12064,7 @@
     },
     "/trials": {
       "get": {
-        "description": "List trials, filtered.\n\nNon-admins see only trials they submitted. Cached public trials for the task\nexplorer (SPEC 8.5) will need a broader rule; the narrow one is the safe\ndefault to start from, since widening access later is easy and narrowing it\nafter people have linked to things is not.",
+        "description": "List trials, filtered.\n\nYou see trials you submitted, plus every trial of a `benchmark`-visible\ntask -- the broader rule this route's own comment anticipated for the task\nexplorer (SPEC 8.5). A benchmark whose runs nobody may read cannot be\nranked or compared, and ranking benchmarks by how often they have been run\nis the whole point of the explorer's index.\n\nTrials you did not submit come back **redacted**: `trial_uri` and\n`submitted_by` are null and `redacted` is true. Widening who may read a\nbenchmark's results is not a decision to publish the filesystem those\nresults were produced on -- see `services.trial_projection`.\n\nThe predicate is first and applies to the count as well as the page, for\nthe reason `services.visibility` gives: a total that disagrees with the\nrows tells the caller how much they are not being shown.",
         "operationId": "listTrials",
         "parameters": [
           {
@@ -11380,7 +12300,7 @@
     },
     "/trials/{trial_id}": {
       "get": {
-        "description": "One trial, its rewards, and the whole Harbor document.\n\nThe payload is returned in full rather than filtered. A client that needs a\nfield we did not promote should read it here rather than wait for a column,\nwhich is the practical benefit of storing the record whole.",
+        "description": "One trial, its rewards, and -- for its submitter -- the Harbor document.\n\nThe payload is returned in full to the person who ran the trial. A client\nthat needs a field we did not promote reads it here rather than waiting for\na column, which is the practical benefit of storing the record whole.\n\nOn a trial you did not submit, readable because its task is `benchmark`,\n`harbor_payload` is empty and `redacted` is true. The document embeds an\nabsolute `file:///` URI into the operator's home directory alongside the\nfull run configuration, and none of that is what makes a benchmark result\nmeaningful. **Rewards are returned either way** -- the scores are the point.",
         "operationId": "getTrial",
         "parameters": [
           {

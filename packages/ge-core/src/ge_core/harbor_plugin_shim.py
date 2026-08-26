@@ -7,6 +7,7 @@ interpreter must not need ``ge_core`` in order to attach the plugin.
 
 import asyncio
 import contextlib
+import json
 import os
 import re
 import stat
@@ -18,6 +19,8 @@ _RETRY_EXCLUSION = "EvidenceIsolationUnavailable"
 _REPLACEMENT_PREFIX = "verifier-replacement-"
 _QUARANTINE_PREFIX = "verifier-quarantine-"
 _STATUS_PREFIX = "isolation-status-"
+_ROTATION_PREFIX = "rotation-status-"
+_ROTATION_FORMAT = "ge-harbor-verifier-rotation-v1"
 _CANCELLATION_PREFIX = "cancellation-status-"
 _STATUS_SUFFIX = ".json"
 _CANCELLATION_PAYLOAD = b'{"authority":"absent","reason":"trial_cancelled"}\n'
@@ -211,7 +214,12 @@ class _RotationCore:
         if not _is_supported(event):
             return
 
-        replacement_name, quarantine_name, status_name = _trial_state_names(event)
+        (
+            replacement_name,
+            quarantine_name,
+            status_name,
+            rotation_name,
+        ) = _trial_state_names(event)
         output_dir = os.path.abspath(os.fspath(event.config.trials_dir))
         verifier_dir = os.path.join(output_dir, event.config.trial_name, "verifier")
         replacement = os.path.join(self._state_path, replacement_name)
@@ -262,10 +270,62 @@ class _RotationCore:
                 raise EvidenceIsolationUnavailable from None
             self._discard_replacement(replacement)
             self._record_invalid(status_name, "verifier_isolation_unproven")
+            return
+        self._record_rotation(rotation_name, event, verifier_dir, quarantine_name)
 
     def _discard_replacement(self, replacement: str) -> None:
         with contextlib.suppress(OSError):
             self._ops.rmdir(replacement)
+
+    def _record_rotation(
+        self, rotation_name: str, event, verifier_dir: str, quarantine_name: str
+    ) -> None:
+        """Record that this trial's verifier scope was replaced before it ran.
+
+        Every other status this core writes describes a *failure*, which left the
+        reader inferring rotation success from the absence of one. That is the
+        same shape as reading "the topology divert did not fire" as a topology
+        confirmation, and it is wrong for the same reason: an output tree whose
+        verifier directory the graded agent had already written into is
+        indistinguishable, after the fact, from one the verifier alone produced.
+
+        So success gets its own record, and the record names the thing that makes
+        it checkable later: the device and inode of the freshly created directory
+        now standing at the observed scope. The reader compares those against the
+        directory it is about to believe. A verifier scope swapped after rotation
+        no longer matches, and one that was never rotated has no record at all.
+
+        The quarantine name is carried so the pre-rotation tree stays traceable
+        from the receipt; it is R8's own bounded per-trial path and nothing here
+        reads it.
+
+        Writing is best-effort in exactly the sense the other status writes are:
+        rotation has already succeeded and the verifier must run either way. A
+        receipt that could not be written costs the run its attestation, never
+        its correctness.
+        """
+        try:
+            metadata = self._ops.stat(verifier_dir)
+        except OSError:
+            return
+        payload = (
+            json.dumps(
+                {
+                    "format": _ROTATION_FORMAT,
+                    "trial_id": str(event.trial_id),
+                    "trial_name": str(event.config.trial_name),
+                    "quarantine_name": quarantine_name,
+                    "verifier_device": metadata.st_dev,
+                    "verifier_inode": metadata.st_ino,
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+                allow_nan=False,
+            )
+            + "\n"
+        ).encode()
+        with contextlib.suppress(OSError):
+            self._ops.write_status(self._state_descriptor, rotation_name, payload)
 
     def _record_invalid(self, status_name: str, reason: str) -> None:
         with contextlib.suppress(OSError):
@@ -359,12 +419,13 @@ class PlatformEvidencePlugin(BaseJobPlugin):
             os.close(descriptor)
 
 
-def _trial_state_names(event) -> tuple[str, str, str]:
+def _trial_state_names(event) -> tuple[str, str, str, str]:
     trial_id = str(event.trial_id)
     return (
         f"{_REPLACEMENT_PREFIX}{trial_id}",
         f"{_QUARANTINE_PREFIX}{trial_id}",
         f"{_STATUS_PREFIX}{trial_id}{_STATUS_SUFFIX}",
+        f"{_ROTATION_PREFIX}{trial_id}{_STATUS_SUFFIX}",
     )
 
 
@@ -386,9 +447,14 @@ def _agent_provider_session(event) -> str:
 def _is_supported(event) -> bool:
     lock = event.lock
     environment_type = getattr(lock.environment.type, "value", lock.environment.type)
-    verifier_mode = getattr(
-        lock.verifier.environment_mode, "value", lock.verifier.environment_mode
-    )
+    # Harbor resolves the verifier mode per step and records the result on the
+    # trial, leaving it None exactly when the mode is a per-step decision. The
+    # trial-level lock field is not a safe substitute: a stepped run writes its
+    # sidecars under steps/{name}/verifier, not the root scope this observer
+    # rotates, so a lock that happens to name a trial-level mode must not make
+    # such a run supported.
+    resolved_mode = event.result.verifier_environment_mode
+    verifier_mode = getattr(resolved_mode, "value", resolved_mode)
     return (
         environment_type == "docker"
         and verifier_mode == "separate"

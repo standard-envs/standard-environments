@@ -92,7 +92,8 @@ const jobWireSchema = z.object({
 
 const taskIdentityWireSchema = z.object({ task_id: z.string().uuid() });
 
-const trialWireSchema = z.object({
+/** Exported so the corpus browser can read a task's runs off `GET /trials`. */
+export const trialWireSchema = z.object({
   trial_id: z.string().uuid(),
   task_id: z.string().uuid().nullable(),
   agent_name: z.string().min(1),
@@ -232,7 +233,13 @@ const credentialWireSchema = z.object({
 
 const digestWireSchema = z.string().regex(/^sha256:[0-9a-f]{64}$/);
 
-const taskReadWireSchema = z.object({
+/**
+ * Exported so the corpus browser can map the same rows into a wider shape
+ * without a second copy of the wire contract. `fetchTaskList` narrows to
+ * `TaskSummary` for the flat contributor table; `dataset-client.ts` keeps the
+ * tags, difficulty, and digests that a dataset listing shows.
+ */
+export const taskReadWireSchema = z.object({
   task_id: z.string().uuid(),
   org: z.string().min(1),
   name: z.string().min(1),
@@ -273,7 +280,7 @@ const taskReadWireSchema = z.object({
   superseded_by_task_id: z.string().uuid().nullable(),
 });
 
-const taskPageWireSchema = z.object({
+export const taskPageWireSchema = z.object({
   items: z.array(taskReadWireSchema),
   total: z.number().int().nonnegative(),
   limit: z.number().int().positive(),

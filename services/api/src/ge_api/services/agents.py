@@ -8,12 +8,6 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.adapters.harbor_provider_support import (
-    HARBOR_PINNED_VERSION,
-    OPENROUTER_API_KEY_ENV,
-    harness_accepts_provider,
-    harness_key_path_is_reachable,
-)
 from ge_api.adapters.harbor_roster import (
     native_agent_definitions,
     resolves_openrouter_model,
@@ -30,6 +24,12 @@ from ge_api.services.credentials import (
     unusable_reason,
 )
 from ge_api.settings import CredentialModelCatalog
+from ge_core.harbor.provider_support import (
+    HARBOR_PINNED_VERSION,
+    OPENROUTER_API_KEY_ENV,
+    harness_accepts_provider,
+    harness_key_path_is_reachable,
+)
 from ge_core.models.agent_roster import (
     CREDENTIALLESS_NATIVE_AGENTS,
     AgentAvailability,

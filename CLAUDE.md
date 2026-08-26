@@ -15,7 +15,16 @@ Backlog and state: `.notes/tickets/`, with `PROGRESS.md` as the source of truth.
    `uv.lock` pins transitively and is the second layer, not a substitute — the declared
    spec is what a fresh resolve reads. Upgrades are a deliberate edit plus a green `make check`.
 
-2. **`make check` is the gate.** Lint plus the full suite. It runs `ruff format --check`, so
+2. **`make check` is the gate.** Lint plus the Python and web unit suites. The pre-push hook
+   runs `make contracts check-py` for pushes that touch no web files and `make contracts check`
+   otherwise; Playwright (`make test-e2e`, needs a `next build`) is outside the gate until there
+   is a substantive UI — run `make check-full` by hand before UI-bearing merges. **The full gate runs exactly once per push, by the pushing session, immediately before the
+   push (principal ruling, 2026-08-25).** Implementer agents never run `make check` or any
+   full suite — they run the focused suites their diff touches and report those; the
+   controller runs the gate at push time. Two full suites overlapping on one machine
+   corrupt each other's worker tests even on separate databases (it broke five pushes in
+   one evening), and `scripts/suite_lock.py` enforces the serialization that this rule
+   makes unnecessary in the common case. It runs `ruff format --check`, so
    **run `uv run ruff format .` before committing** — an unformatted file makes the gate red
    for every agent, and it happened three times in one evening. A red gate does not land — fix it
    or revert. Docker-dependent suites are marked `docker` and run via `make test-docker`;

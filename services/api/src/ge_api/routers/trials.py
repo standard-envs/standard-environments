@@ -24,10 +24,12 @@ from fastapi.responses import StreamingResponse
 from ge_api.db.tables import Trial, TrialReward
 from ge_api.deps import ApiConfig, CurrentUser, DbSession
 from ge_api.schemas import Page, TrialDetail, TrialRead, TrialRewardRead
+from ge_api.services.trial_projection import trial_read
 from ge_api.services.trial_stream import (
     may_continue_trial_stream,
     resolve_trial_stream,
 )
+from ge_api.services.visibility import trial_visible_to
 from ge_core.live_trajectory import LiveStreamState, read_meta, read_steps
 
 router = APIRouter(prefix="/trials", tags=["trials"])
@@ -170,16 +172,24 @@ async def list_trials(
 ) -> Page[TrialRead]:
     """List trials, filtered.
 
-    Non-admins see only trials they submitted. Cached public trials for the task
-    explorer (SPEC 8.5) will need a broader rule; the narrow one is the safe
-    default to start from, since widening access later is easy and narrowing it
-    after people have linked to things is not.
+    You see trials you submitted, plus every trial of a `benchmark`-visible
+    task -- the broader rule this route's own comment anticipated for the task
+    explorer (SPEC 8.5). A benchmark whose runs nobody may read cannot be
+    ranked or compared, and ranking benchmarks by how often they have been run
+    is the whole point of the explorer's index.
+
+    Trials you did not submit come back **redacted**: `trial_uri` and
+    `submitted_by` are null and `redacted` is true. Widening who may read a
+    benchmark's results is not a decision to publish the filesystem those
+    results were produced on -- see `services.trial_projection`.
+
+    The predicate is first and applies to the count as well as the page, for
+    the reason `services.visibility` gives: a total that disagrees with the
+    rows tells the caller how much they are not being shown.
     """
     limit = min(limit, settings.max_page_size)
-    conditions: list[sa.ColumnElement[bool]] = []
+    conditions: list[sa.ColumnElement[bool]] = [trial_visible_to(principal)]
 
-    if not principal.is_admin:
-        conditions.append(Trial.submitted_by == principal.user_id)
     if task_id is not None:
         conditions.append(Trial.task_id == task_id)
     if task_name:
@@ -220,7 +230,7 @@ async def list_trials(
         .offset(offset)
     )
     return Page(
-        items=[TrialRead.model_validate(row) for row in rows],
+        items=[trial_read(row, principal) for row in rows],
         total=total or 0,
         limit=limit,
         offset=offset,
@@ -231,11 +241,17 @@ async def list_trials(
 async def get_trial(
     principal: CurrentUser, session: DbSession, trial_id: UUID
 ) -> TrialDetail:
-    """One trial, its rewards, and the whole Harbor document.
+    """One trial, its rewards, and -- for its submitter -- the Harbor document.
 
-    The payload is returned in full rather than filtered. A client that needs a
-    field we did not promote should read it here rather than wait for a column,
-    which is the practical benefit of storing the record whole.
+    The payload is returned in full to the person who ran the trial. A client
+    that needs a field we did not promote reads it here rather than waiting for
+    a column, which is the practical benefit of storing the record whole.
+
+    On a trial you did not submit, readable because its task is `benchmark`,
+    `harbor_payload` is empty and `redacted` is true. The document embeds an
+    absolute `file:///` URI into the operator's home directory alongside the
+    full run configuration, and none of that is what makes a benchmark result
+    meaningful. **Rewards are returned either way** -- the scores are the point.
     """
     trial = await _get_visible_trial(session, principal, trial_id)
     rewards = await session.scalars(
@@ -243,9 +259,10 @@ async def get_trial(
         .where(TrialReward.trial_id == trial_id)
         .order_by(TrialReward.dimension)
     )
-    detail = TrialDetail.model_validate(trial)
+    detail = TrialDetail.model_validate(trial_read(trial, principal))
     detail.rewards = [TrialRewardRead.model_validate(row) for row in rewards]
-    detail.harbor_payload = trial.harbor_payload
+    if not detail.redacted:
+        detail.harbor_payload = trial.harbor_payload
     return detail
 
 
@@ -274,10 +291,19 @@ async def get_trial_rewards(
 
 
 async def _get_visible_trial(session: DbSession, principal, trial_id: UUID) -> Trial:
-    trial = await session.get(Trial, trial_id)
-    if trial is None or (
-        not principal.is_admin and trial.submitted_by != principal.user_id
-    ):
+    """Fetch a trial this principal may read, or 404.
+
+    The predicate goes in the `WHERE` rather than into an `if` after a
+    `session.get`, so "does not exist" and "is not yours" are one code path and
+    one status code. `trial_visible_to` is the same expression `list_trials`
+    uses, which is what keeps the list and the detail from disagreeing about
+    what is readable -- they disagreed by construction while each spelled the
+    rule out for itself.
+    """
+    trial = await session.scalar(
+        sa.select(Trial).where(Trial.trial_id == trial_id, trial_visible_to(principal))
+    )
+    if trial is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
         )

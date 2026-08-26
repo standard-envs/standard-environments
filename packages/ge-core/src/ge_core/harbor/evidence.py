@@ -1,9 +1,14 @@
 """Fail-closed filesystem classification for Harbor criterion evidence.
 
-This is deliberately only the pre-activation scaffold.  It recognizes the
-platform-owned reference envelope used to exercise the current terminal caller,
-but it cannot publish trusted evidence. Rotation and receipt recovery are
-fail-closed scaffolds; trust activation remains a later ticket-106 rung.
+Classification is a conjunction of refusals with exactly one accepting branch.
+A scope becomes ``host_attested`` only where every predicate the earlier rungs
+established holds at the same moment: a runner-owned private state directory, a
+validated child-exit proof and receipt, coherent Harbor/platform/output/result/
+lock identity, proven agent and verifier session absence, an unmutated set of
+END-observed artifacts, and a *positively declared* single-step separate Docker
+topology.  Everything else -- including a topology that declares nothing the
+platform can confirm -- stays on the compatibility projection or on an exact
+invalid reason.  ``inspect_batch`` is the only place that decides.
 """
 
 from __future__ import annotations
@@ -21,12 +26,28 @@ import time
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal, Protocol, cast
+from typing import Literal, NamedTuple, Protocol, cast
 from uuid import UUID, uuid4
 
 from ge_core.harbor.provider_liveness import docker_client_environment
 
-EvidenceAuthority = Literal["legacy_unverified", "absent", "invalid"]
+#: The one topology A1a can observe: local Docker plus a single-step
+#: separate verifier. Everything else stays on the compatibility path.
+_SUPPORTED_ENVIRONMENT_TYPE = "docker"
+_SUPPORTED_VERIFIER_MODE = "separate"
+
+
+class _PinnedTrialBytes(NamedTuple):
+    """The two identity-pinned trial documents a topology is classified from."""
+
+    result: bytes | None
+    lock: bytes | None
+
+
+#: No document was pinned, so no topology was declared.
+_NO_PINNED_BYTES = _PinnedTrialBytes(None, None)
+
+EvidenceAuthority = Literal["host_attested", "legacy_unverified", "absent", "invalid"]
 EvidenceInvalidReason = Literal[
     "agent_session_absence_unproven",
     "verifier_session_absence_unproven",
@@ -89,7 +110,29 @@ _GC_MAX_REMOVALS = 64
 _GC_MAX_SECONDS = 0.05
 _GC_MAX_STATE_ENTRIES = 4 * _MAX_TRIALS + 8
 _QUARANTINE_PREFIX = "verifier-quarantine-"
+#: The shim's positive record that one trial's verifier scope was replaced with
+#: a freshly created directory before the verifier ran. Written only on the
+#: rotation success path; every failure path writes an invalid status instead.
+_ROTATION_STATUS_PREFIX = "rotation-status-"
+_ROTATION_FORMAT = "ge-harbor-verifier-rotation-v1"
 _MAX_RESERVED_FIELD_DEPTH = 128
+#: Runner-owned state files whose privacy the classifier revalidates. Both are
+#: written 0600, single-link and owner-only at launch; either losing that after
+#: Harbor exits means the evidence they authenticate cannot be believed.
+#:
+#: A file qualifies on one of two grounds: it carries a secret, or it is the
+#: anchor another document's identity is checked against. ``hmac.key`` is the
+#: first -- reading it forges an END observation, writing it retro-signs one.
+#: ``run-binding.json`` is the second -- it pins the launch nonce the rest of
+#: the state is bound to.
+#:
+#: ``end-observation.json``, ``child-exit.json`` and ``reference-envelope.json``
+#: are deliberately outside the tuple. They carry no secret, and their integrity
+#: is already pinned by digest comparison in ``_receipt_payload``, so tampering
+#: with them reaches an exact reason without a mode check. A later rung adding
+#: state should ask which of the two grounds a new file meets before extending
+#: this tuple.
+_PRIVATE_STATE_FILES = ("hmac.key", "run-binding.json")
 
 
 def strip_reserved_fields(value: object) -> object:
@@ -914,11 +957,13 @@ class _ObservationRotationCore:
 
     def _result_lock_identity_reason(
         self, output_dir: Path, observation: dict[str, object]
-    ) -> tuple[EvidenceInvalidReason | None, bytes | None]:
-        """Pin result/lock identity and hand back the verified result bytes.
+    ) -> tuple[EvidenceInvalidReason | None, _PinnedTrialBytes]:
+        """Pin result/lock identity and hand back both verified documents.
 
         The bytes are returned so topology classification reads exactly what
-        END hashed rather than re-opening the path for a second, unpinned read.
+        END hashed rather than re-opening the paths for a second, unpinned read.
+        The trial declares its scope count and resolved verifier mode in the
+        result and its environment in the lock, so both are needed.
         """
         trial_name = observation.get("trial_name")
         if (
@@ -926,8 +971,8 @@ class _ObservationRotationCore:
             or not trial_name
             or Path(trial_name).name != trial_name
         ):
-            return "observation_failed", None
-        verified_result: bytes | None = None
+            return "observation_failed", _NO_PINNED_BYTES
+        verified: dict[str, bytes | None] = {"result.json": None, "lock.json": None}
         for name, digest_field, mismatch_reason in (
             ("result.json", "result_sha256", "result_identity_mismatch"),
             ("lock.json", "lock_sha256", "lock_identity_mismatch"),
@@ -940,7 +985,7 @@ class _ObservationRotationCore:
                     character not in "0123456789abcdef" for character in expected_digest
                 )
             ):
-                return "observation_failed", None
+                return "observation_failed", _NO_PINNED_BYTES
             path = output_dir / trial_name / name
             try:
                 before = self._ops.lstat(path)
@@ -949,11 +994,13 @@ class _ObservationRotationCore:
                     or before.st_nlink != 1
                     or before.st_size > _MAX_ARTIFACT_BYTES
                 ):
-                    return cast(EvidenceInvalidReason, mismatch_reason), None
+                    return cast(
+                        EvidenceInvalidReason, mismatch_reason
+                    ), _NO_PINNED_BYTES
                 payload = self._ops.read_bytes(path)
                 after = self._ops.lstat(path)
             except OSError:
-                return cast(EvidenceInvalidReason, mismatch_reason), None
+                return cast(EvidenceInvalidReason, mismatch_reason), _NO_PINNED_BYTES
             if (
                 _stat_identity(before) != _stat_identity(after)
                 or len(payload) != before.st_size
@@ -961,10 +1008,9 @@ class _ObservationRotationCore:
                     hashlib.sha256(payload).hexdigest(), expected_digest
                 )
             ):
-                return cast(EvidenceInvalidReason, mismatch_reason), None
-            if name == "result.json":
-                verified_result = payload
-        return None, verified_result
+                return cast(EvidenceInvalidReason, mismatch_reason), _NO_PINNED_BYTES
+            verified[name] = payload
+        return None, _PinnedTrialBytes(verified["result.json"], verified["lock.json"])
 
     def _observed_artifact_reason(
         self, output_dir: Path, state_dir: Path, observation: dict[str, object]
@@ -1246,8 +1292,10 @@ class _ObservationRotationCore:
                 return classified
 
         identity_refused = False
+        confirmed_topology: set[UUID] = set()
+        confirmed_rotation: set[UUID] = set()
         for trial_id, observation in tuple(admissible.items()):
-            identity_reason, verified_result = self._result_lock_identity_reason(
+            identity_reason, pinned = self._result_lock_identity_reason(
                 output_dir, observation
             )
             if identity_reason is not None:
@@ -1257,13 +1305,18 @@ class _ObservationRotationCore:
                 )
                 del admissible[trial_id]
                 continue
-            if _declares_multi_step_scopes(verified_result):
-                # END observes one verifier scope per trial. A multi-step trial
-                # keeps its sidecars under steps/{name}/verifier, which that
-                # scope never covers, so attesting the run would certify bytes
-                # nobody hashed. The compatibility projection is its permanent
-                # classification, and removing it here is what keeps the
-                # topology off the branch trust activation reads.
+            if _declares_unsupported_topology(pinned):
+                # A1a observes one Docker-hosted separate verifier scope per
+                # trial, at {trial_name}/verifier. Every other topology breaks
+                # that observation: a multi-step trial writes under
+                # steps/{name}/verifier, which the scope never covers; a shared
+                # verifier writes from inside the agent's own environment; and a
+                # non-Docker environment leaves no provider session the observer
+                # can prove absent. Attesting any of them would certify bytes
+                # nobody hashed, or hashed after the graded agent could reach
+                # them. The compatibility projection is their permanent
+                # classification, and removing them here is what keeps the
+                # topologies off the branch trust activation reads.
                 #
                 # Leaving admission must not lose the END artifact contract.
                 # Whatever END did observe for this trial is still checked
@@ -1284,23 +1337,53 @@ class _ObservationRotationCore:
                     )
                 )
                 del admissible[trial_id]
+                continue
+            if _confirms_supported_topology(pinned):
+                confirmed_topology.add(trial_id)
+            observed_name = observation.get("trial_name")
+            if isinstance(observed_name, str) and _confirms_rotation(
+                state_dir, output_dir, trial_id, observed_name
+            ):
+                confirmed_rotation.add(trial_id)
 
-        if publish_receipt and admissible and not identity_refused:
-            assert receipt_payload is not None
-            published_digest, publish_reason = self._publish_receipt(
-                state_dir, receipt_payload
-            )
-            receipt_digest = published_digest or receipt_digest
-            if publish_reason is not None:
-                classified.update(
-                    {
-                        trial_id: FilesystemEvidence(
-                            "invalid", publish_reason, False, receipt_digest
-                        )
-                        for trial_id in admissible
-                    }
+        # A validated proof is enough to classify from; publication is what the
+        # terminal caller additionally owes, so it is what that caller must
+        # achieve before anything it classifies may be trusted.
+        proof_confirmed = receipt_payload is not None
+        if publish_receipt:
+            proof_confirmed = False
+            if admissible and not identity_refused:
+                assert receipt_payload is not None
+                published_digest, publish_reason = self._publish_receipt(
+                    state_dir, receipt_payload
                 )
-                return classified
+                receipt_digest = published_digest or receipt_digest
+                if publish_reason is not None:
+                    classified.update(
+                        {
+                            trial_id: FilesystemEvidence(
+                                "invalid", publish_reason, False, receipt_digest
+                            )
+                            for trial_id in admissible
+                        }
+                    )
+                    return classified
+                proof_confirmed = receipt_digest is not None
+
+        # The job-scope half of the activation gate, decided once. Each term is
+        # a positive confirmation of a predicate an earlier rung established --
+        # never "nothing refused". `expected_harbor_job_id` is required to be
+        # asserted at all, because `_harbor_job_identity_reason` deliberately
+        # tolerates a caller that does not claim one on the read-only path, and
+        # tolerating is not confirming. `identity_refused` is job-level: R15a
+        # withholds the receipt when any scope in the batch is incoherent, and a
+        # withheld receipt cannot attest its siblings either.
+        job_attestable = (
+            proof_confirmed
+            and not identity_refused
+            and expected_harbor_job_id is not None
+            and _confirms_private_state(state_dir)
+        )
 
         for trial_id, observation in admissible.items():
             mutation_reason, key = self._observed_artifact_reason(
@@ -1310,8 +1393,24 @@ class _ObservationRotationCore:
                 classified[trial_id] = FilesystemEvidence(
                     "invalid", mutation_reason, False, receipt_digest
                 )
+            elif (
+                job_attestable
+                and trial_id in confirmed_topology
+                and trial_id in confirmed_rotation
+            ):
+                # The one accepting branch in this module. Reaching it means the
+                # whole conjunction above held together for this scope, so the
+                # END-hashed sidecars may finally be believed.
+                classified[trial_id] = FilesystemEvidence(
+                    "host_attested",
+                    None,
+                    True,
+                    receipt_digest,
+                    key,
+                )
             else:
-                # A valid END binding still lacks later trust prerequisites.
+                # A valid END binding whose trust prerequisites are not all
+                # positively confirmed stays exactly where it was before R4b.
                 classified[trial_id] = FilesystemEvidence(
                     "invalid",
                     "verifier_isolation_unproven",
@@ -1566,21 +1665,220 @@ def _stat_identity(value: os.stat_result) -> tuple[int, int, int, int, int, int,
     )
 
 
-def _declares_multi_step_scopes(verified_result: bytes | None) -> bool:
-    """Whether identity-pinned trial bytes declare Harbor's per-step layout.
+def _pinned_document(payload: bytes | None) -> Mapping[str, object] | None:
+    if payload is None:
+        return None
+    try:
+        document = json.loads(payload)
+    except (UnicodeError, ValueError, RecursionError):
+        return None
+    return document if isinstance(document, Mapping) else None
+
+
+def _declares_unsupported_topology(pinned: _PinnedTrialBytes) -> bool:
+    """Whether identity-pinned trial bytes declare a topology A1a cannot verify.
 
     Only a positive declaration diverts a run to the compatibility projection.
-    Bytes that do not parse as an object stay on the single-scope path they
-    already take: the trusted reader drops an unparseable trial result before
-    any authority is persisted, so nothing downstream consumes them either way.
+    Bytes that do not parse as an object never declare anything, so a trial whose
+    result or lock is unreadable stays on the single-scope `invalid` path it
+    already takes: the trusted reader drops an unparseable trial result before
+    any authority is persisted, and a topology the platform cannot confirm must
+    fail closed rather than be reclassified as compatible.
+
+    Absence of a *field* is read in opposite directions in the two documents,
+    because the two documents omit fields for opposite reasons:
+
+    - In the result, `verifier_environment_mode` absent means this Harbor did not
+      record a mode at all. That is not a claim about the topology, so it does
+      not divert and the run stays `invalid`.
+    - In the lock, a present `environment` whose `type` is absent means Harbor
+      resolved the environment to an out-of-tree provider and wrote
+      `import_path` instead. That *is* the declaration that this is not the
+      supported provider, so it diverts. An entirely absent `environment`
+      section is again no claim, and does not divert.
+
+    Both defaults are conservative in the same direction today, because nothing
+    can be trusted before R4b. They stop being equivalent the moment trust
+    activates: R4b's gate must require *positive confirmation* of the supported
+    topology, never merely "was not diverted here", or the two absence cases
+    above become activation-eligible. `test_criterion_topology.py` pins this
+    matrix so that change cannot happen silently.
     """
-    if verified_result is None:
+    result = _pinned_document(pinned.result)
+    if result is not None:
+        # Harbor resolves the verifier mode per step and records None at the
+        # trial level exactly when it did, so a stepped trial is refused for
+        # having per-step scopes rather than for an unresolved mode.
+        if result.get("step_results"):
+            return True
+        mode = result.get("verifier_environment_mode")
+        if mode is not None and mode != _SUPPORTED_VERIFIER_MODE:
+            return True
+    lock = _pinned_document(pinned.lock)
+    if lock is not None:
+        environment = lock.get("environment")
+        # `type` is omitted entirely for an out-of-tree environment, which is
+        # itself the declaration that this is not the supported provider.
+        if (
+            isinstance(environment, Mapping)
+            and environment.get("type") != _SUPPORTED_ENVIRONMENT_TYPE
+        ):
+            return True
+    return False
+
+
+def _confirms_supported_topology(pinned: _PinnedTrialBytes) -> bool:
+    """Whether identity-pinned trial bytes *declare* the one topology A1a verifies.
+
+    This is the positive half of the gate `_declares_unsupported_topology` opens
+    from the other side, and the two are deliberately not complements. Between
+    them sits everything that declares nothing the platform can act on: a result
+    that does not parse, one that omits ``step_results`` or
+    ``verifier_environment_mode``, a lock that does not parse or carries no
+    ``environment`` section. Before trust existed those cases were
+    indistinguishable from the supported control, because both merely failed to
+    divert; R6a's fail-closed matrix recorded that and said so. They are
+    distinguishable here, and they must be: attesting a run whose topology was
+    never declared would certify an observation whose scope nobody stated.
+
+    All three axes are therefore read as claims that have to be present:
+
+    - single step -- ``step_results`` is present and empty. Harbor writes the key
+      on every result and leaves it null for a single-step trial, so its absence
+      means this Harbor did not record scope structure at all.
+    - separate verifier -- ``verifier_environment_mode`` is exactly ``separate``.
+    - Docker environment -- the lock's ``environment.type`` is exactly ``docker``.
+    """
+    result = _pinned_document(pinned.result)
+    lock = _pinned_document(pinned.lock)
+    if result is None or lock is None:
         return False
+    if "step_results" not in result or result["step_results"]:
+        return False
+    if result.get("verifier_environment_mode") != _SUPPORTED_VERIFIER_MODE:
+        return False
+    environment = lock.get("environment")
+    return (
+        isinstance(environment, Mapping)
+        and environment.get("type") == _SUPPORTED_ENVIRONMENT_TYPE
+    )
+
+
+def _confirms_rotation(
+    state_dir: Path, output_dir: Path, trial_id: UUID, trial_name: str
+) -> bool:
+    """Whether the shim recorded rotating *this* verifier scope, and it still matches.
+
+    Rotation is what separates bytes the verifier wrote from bytes the graded
+    agent could have written: the shim moves the pre-verifier tree to a bounded
+    quarantine and installs a freshly created directory in its place before the
+    verifier starts. Everything downstream -- the END hashes, the receipt, the
+    criterion rows -- means nothing without it, because an output tree the agent
+    had already written into hashes exactly as cleanly as one it never touched.
+
+    Before this rung the classifier inferred rotation from the absence of a
+    failure status, which is the "not diverted implies attest" shape the topology
+    gate is explicitly forbidden to use. It is worse here than there: a topology
+    that declares nothing is at least visible in the pinned bytes, whereas an
+    unrotated scope leaves no trace at all.
+
+    So the check is positive on both halves. The receipt must exist as an
+    owner-only ``0600`` single-link regular file inside the state directory --
+    the same channel, and the same privacy predicate, as every other status --
+    and it must still describe the directory the reader is about to believe.
+    Comparing ``(st_dev, st_ino)`` is what makes it a statement about this
+    verifier scope rather than about some directory that once stood there: a
+    scope swapped for another after rotation has a different inode and stops
+    matching, while the artifact mutations R10a covers happen *inside* the
+    directory and correctly leave this check alone to reach their exact reasons.
+    """
+    path = state_dir / f"{_ROTATION_STATUS_PREFIX}{trial_id}.json"
+    verifier = output_dir / trial_name / "verifier"
     try:
-        document = json.loads(verified_result)
-    except (UnicodeError, ValueError, RecursionError):
+        if not path.exists() or path.is_symlink():
+            return False
+        _require_private_state_file(path)
+        document = json.loads(path.read_bytes())
+        if verifier.is_symlink():
+            return False
+        identity = verifier.lstat()
+    except (OSError, UnicodeError, ValueError):
         return False
-    return isinstance(document, Mapping) and bool(document.get("step_results"))
+    return (
+        isinstance(document, Mapping)
+        and document.get("format") == _ROTATION_FORMAT
+        and document.get("trial_id") == str(trial_id)
+        and document.get("trial_name") == trial_name
+        and stat.S_ISDIR(identity.st_mode)
+        and (document.get("verifier_device"), document.get("verifier_inode"))
+        == (identity.st_dev, identity.st_ino)
+    )
+
+
+def _confirms_private_state(state_dir: Path) -> bool:
+    """Whether the state directory and its secret-bearing files are still owner-only.
+
+    R24a proved the runner-owned handoff must revalidate this after Harbor exits,
+    and enforced it where the handoff is resolved. Trust needs the same predicate
+    stated positively at the moment it decides, for two reasons. Resolution is
+    only one of the ways a state directory arrives -- an already-collected output
+    tree carries its state as a sibling and never passes through the handoff --
+    and absence is a deliberate skip there, which is right for a reader that has
+    its own exact reason for a missing file and wrong for a gate that is about to
+    certify one.
+
+    So both named files must exist and satisfy the same predicate, and the
+    directory holding them must itself be a real owner-only ``0700`` directory:
+    a key that is private inside a directory anyone may write is a key anyone may
+    replace.
+    """
+    try:
+        metadata = state_dir.lstat()
+        if (
+            state_dir.is_symlink()
+            or not stat.S_ISDIR(metadata.st_mode)
+            or metadata.st_uid != os.geteuid()
+            or stat.S_IMODE(metadata.st_mode) != 0o700
+        ):
+            return False
+        for name in _PRIVATE_STATE_FILES:
+            path = state_dir / name
+            if not path.exists() or path.is_symlink():
+                return False
+            _require_private_state_file(path)
+    except (OSError, ValueError):
+        return False
+    return True
+
+
+def _require_private_state_file(path: Path) -> None:
+    """Refuse a runner-owned state file that stopped being owner-only.
+
+    ``hmac.key`` is the whole END contract. Anything able to read it can forge
+    an observation the platform would otherwise be asked to attest, and anything
+    able to write it can retro-sign one. The copied shim enforces exactly this
+    predicate while Harbor holds the state directory open, but nothing
+    re-established it afterwards: a key that gained a second hard link, lost its
+    0600 mode, or became a symlink to a world-readable copy once Harbor exited
+    was still read and used as if it had been private the whole time. The run
+    binding is checked the same way for the same reason -- it is what pins the
+    launch nonce this state belongs to.
+
+    Absence is a different failure and stays with the readers that need the
+    file, which already have exact reasons for it.
+    """
+    if not path.exists() and not path.is_symlink():
+        return
+    metadata = path.lstat()
+    if (
+        path.is_symlink()
+        or not stat.S_ISREG(metadata.st_mode)
+        or metadata.st_uid != os.geteuid()
+        or metadata.st_nlink != 1
+        or stat.S_IMODE(metadata.st_mode) != 0o600
+        or metadata.st_size == 0
+    ):
+        raise ValueError
 
 
 def _discover_local_state(
@@ -1658,16 +1956,10 @@ def _discover_local_state(
             or stat.S_IMODE(evidence_stat.st_mode) != 0o700
         ):
             raise ValueError
+        for name in _PRIVATE_STATE_FILES:
+            _require_private_state_file(state / name)
         binding_path = state / "run-binding.json"
-        if binding_path.exists() or binding_path.is_symlink():
-            binding_stat = binding_path.lstat()
-            if (
-                binding_path.is_symlink()
-                or not stat.S_ISREG(binding_stat.st_mode)
-                or binding_stat.st_uid != os.geteuid()
-                or binding_stat.st_nlink != 1
-            ):
-                raise ValueError
+        if binding_path.exists():
             binding = json.loads(binding_path.read_bytes())
             if (
                 not isinstance(binding, dict)

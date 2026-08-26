@@ -1,0 +1,180 @@
+{
+  "agent_image": "ubuntu:24.04",
+  "artifact_sha256": {
+    "out_of_tree_environment/lock.json": "57210ed05042dd622e3c783bfe4e9f1f05e0d1151dfee01c2f88348710d4fc58",
+    "out_of_tree_environment/result.json": "e8b90093aa67c0268f33dfcb4bd4ee48bf7a05f01c243eb0ce91a2fa4887d2bc",
+    "out_of_tree_environment/task-out_of_tree_environment__6HcXXAM/config.json": "1742f97138125d02622f17c3ddfbaa762e510b8608863b7f0898a44e6c06acec",
+    "out_of_tree_environment/task-out_of_tree_environment__6HcXXAM/lock.json": "c55fa16b7d7b7be999ad4bb7cbb1b34b26462abe38ff97505ecda26083cad7fa",
+    "out_of_tree_environment/task-out_of_tree_environment__6HcXXAM/result.json": "6e0c603ad1b729c163784bc607b85199fe853cd219a233208263c9d2c1b35153",
+    "out_of_tree_environment/task-out_of_tree_environment__6HcXXAM/trial.log": "61cb5d8b111c41395130e6b65a1917597c21a69483ec168504acd9209c322140",
+    "out_of_tree_environment/task-out_of_tree_environment__6HcXXAM/verifier/reward-details.json": "c1e7ed4bdebc63c5ed0629ba42fbe0843b29ff15948860e9e54326a6c648b5b9",
+    "out_of_tree_environment/task-out_of_tree_environment__6HcXXAM/verifier/reward-errors.json": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "out_of_tree_environment/task-out_of_tree_environment__6HcXXAM/verifier/reward.json": "144cbb52cc6597c5723262585dffe482e264dff3d9fc92613ac544492885fd7f",
+    "out_of_tree_environment/task-out_of_tree_environment__6HcXXAM/verifier/test-stdout.txt": "753187ce2689fdf7b7130fe765a9132be7c001f35ca4f616489bb9b467bc862b",
+    "shared_verifier/lock.json": "20c45170fa620d973f287770b079f58062422a910dc69a145bd8a069b08e264a",
+    "shared_verifier/result.json": "0626caa4508c3d7a4c78310ab3b2d2c1df314eeb1d72a30be216185ef80fbbb3",
+    "shared_verifier/task-shared_verifier__QDrZaYB/config.json": "c9689cf5395050c802997a31d339f41f6d7592b63129ebabc74bc1dad56640d9",
+    "shared_verifier/task-shared_verifier__QDrZaYB/lock.json": "bcabf44068fe265aef11a585ec03a073203409b7fb62b79ed5d799ee165d4910",
+    "shared_verifier/task-shared_verifier__QDrZaYB/result.json": "6f449059a37ebd8f5b6246b3ea10ff2773f6af12caa2400178ea83504bef78f2",
+    "shared_verifier/task-shared_verifier__QDrZaYB/trial.log": "5041122bc9d451fd4ad9c398ffa6d7da4eb69443c813d4e01d4e7560054cabd7",
+    "shared_verifier/task-shared_verifier__QDrZaYB/verifier/reward-details.json": "c1e7ed4bdebc63c5ed0629ba42fbe0843b29ff15948860e9e54326a6c648b5b9",
+    "shared_verifier/task-shared_verifier__QDrZaYB/verifier/reward-errors.json": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "shared_verifier/task-shared_verifier__QDrZaYB/verifier/reward.json": "144cbb52cc6597c5723262585dffe482e264dff3d9fc92613ac544492885fd7f",
+    "shared_verifier/task-shared_verifier__QDrZaYB/verifier/test-stdout.txt": "753187ce2689fdf7b7130fe765a9132be7c001f35ca4f616489bb9b467bc862b"
+  },
+  "base_sha": "dd839dd10c67f7f776ae8786ca63496a681b2945",
+  "capture_command": "UV_CACHE_DIR=/private/tmp/ge-p1-106-capture-cache python3 services/worker/tests/capture_topology_fixture.py --output services/worker/tests/data/harbor_topology_v1",
+  "classification": "deterministic_local_judge",
+  "dimension_names": [
+    "accuracy",
+    "clarity"
+  ],
+  "dimension_weights": {
+    "accuracy": 2.0,
+    "clarity": 3.0
+  },
+  "environment_import_path": "out_of_tree_environment:OutOfTreeEnvironment",
+  "format": "harbor_topology_v1",
+  "ge_criteria_git_tree": "f4fb44c19958c69ed9457c24dfb38f0dc340f2a6",
+  "judge_configuration": {
+    "endpoint": "/v1/chat/completions",
+    "steady": [
+      200
+    ],
+    "unexpected_requests": "capture_failure"
+  },
+  "judge_configuration_sha256": "04da0b03a52d929cffde3623e5f0e21beaa886e32a06cc3aebe21eae903ddc2d",
+  "model_identifiers": [
+    "openai/gpt-5-nano"
+  ],
+  "out_of_tree_environment_backend": "harbor.environments.docker.docker:DockerEnvironment; the declared environment is genuinely not the built-in 'docker' type, while the backend behind it is Docker because no non-Docker Harbor provider is reachable here without a paid credential",
+  "scenarios": {
+    "out_of_tree_environment": {
+      "agent_files": [],
+      "harbor_argv": [
+        "/var/folders/lz/k60c1b354mggfxz6wcpj6pbw0000gn/T/ge-p1-106-r6a-capture-env-soy0nwnj/venv/bin/harbor",
+        "run",
+        "--path",
+        "$CAPTURE_ROOT/task-out_of_tree_environment",
+        "--agent",
+        "nop",
+        "--env",
+        "out_of_tree_environment:OutOfTreeEnvironment",
+        "--jobs-dir",
+        "$CAPTURE_ROOT/jobs-out_of_tree_environment",
+        "--job-name",
+        "ticket-106-out_of_tree_environment",
+        "--n-concurrent",
+        "1",
+        "--max-retries",
+        "0",
+        "--yes"
+      ],
+      "harbor_job_id": "56b26e94-107a-455c-bc09-f7d6fa2a8c47",
+      "judge_log": {
+        "counts": {
+          "gpt-5-nano": 2
+        },
+        "events": [
+          {
+            "model": "gpt-5-nano",
+            "ordinal": 1,
+            "unexpected": null
+          },
+          {
+            "model": "gpt-5-nano",
+            "ordinal": 2,
+            "unexpected": null
+          }
+        ],
+        "scenario": "recovery"
+      },
+      "recorded_environment_import_path": "out_of_tree_environment:OutOfTreeEnvironment",
+      "recorded_environment_type": null,
+      "recorded_lock_verifier": {
+        "disable": false,
+        "environment_mode": "separate"
+      },
+      "recorded_verifier_environment_mode": "separate",
+      "sidecars": [
+        "reward.json",
+        "reward-details.json",
+        "reward-errors.json"
+      ],
+      "task_digest": "sha256:71b6ad3d66202226c6cd48b1fbdb90a9213dbb1bc99f8f435912eb5d1787b4cc",
+      "trial_id": "27ef858a-0a60-4307-b5bf-a108fbb7814e",
+      "trial_name": "task-out_of_tree_environment__6HcXXAM"
+    },
+    "shared_verifier": {
+      "agent_files": [],
+      "harbor_argv": [
+        "/var/folders/lz/k60c1b354mggfxz6wcpj6pbw0000gn/T/ge-p1-106-r6a-capture-env-soy0nwnj/venv/bin/harbor",
+        "run",
+        "--path",
+        "$CAPTURE_ROOT/task-shared_verifier",
+        "--agent",
+        "nop",
+        "--env",
+        "docker",
+        "--jobs-dir",
+        "$CAPTURE_ROOT/jobs-shared_verifier",
+        "--job-name",
+        "ticket-106-shared_verifier",
+        "--n-concurrent",
+        "1",
+        "--max-retries",
+        "0",
+        "--yes"
+      ],
+      "harbor_job_id": "fd6c5791-de11-4cc6-aab2-bd5e08ff867d",
+      "judge_log": {
+        "counts": {
+          "gpt-5-nano": 2
+        },
+        "events": [
+          {
+            "model": "gpt-5-nano",
+            "ordinal": 1,
+            "unexpected": null
+          },
+          {
+            "model": "gpt-5-nano",
+            "ordinal": 2,
+            "unexpected": null
+          }
+        ],
+        "scenario": "recovery"
+      },
+      "recorded_environment_import_path": null,
+      "recorded_environment_type": "docker",
+      "recorded_lock_verifier": {
+        "disable": false,
+        "environment_mode": "shared"
+      },
+      "recorded_verifier_environment_mode": "shared",
+      "sidecars": [
+        "reward.json",
+        "reward-details.json",
+        "reward-errors.json"
+      ],
+      "task_digest": "sha256:dd076c9b0d862a109ac1d2478ed11ceed7325cf0e6bc8ff0686d102755522f10",
+      "trial_id": "cec8829e-45e7-4511-b46e-5c5f4ed27be9",
+      "trial_name": "task-shared_verifier__QDrZaYB"
+    }
+  },
+  "shared_criterion_id": "shared-local-criterion",
+  "source_sha256": {
+    "services/worker/tests/capture_topology_fixture.py": "30087f3dbce1971337091fc1d80ff783d83bb6dbb5915a74bc7fbef19683edcb",
+    "services/worker/tests/local_openai_judge.py": "612bdd74decfc0e87ed669d360e75d01366c2660182164092a245399092df104",
+    "services/worker/tests/out_of_tree_environment.py": "4a4df1579d88b78f8e3e9acda4108ff46858f8caee57945a6572a6ee8553db6d",
+    "uv.lock": "ec213a54a7afa6e2db2cc8717da2739d595ea112ccd157efc99f20d3c4e37984"
+  },
+  "uv_lock_sha256": "ec213a54a7afa6e2db2cc8717da2739d595ea112ccd157efc99f20d3c4e37984",
+  "verifier_image": "ge-verifier@sha256:78aaef4534d6976ba3c574d3860d45b02c39ba9ae73be497ea54a18c4bb2bd56",
+  "versions": {
+    "ge-criteria": "0.2.0",
+    "harbor": "0.21.0",
+    "harbor-rewardkit": "0.1.7",
+    "litellm": "1.97.0"
+  }
+}

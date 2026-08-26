@@ -1,0 +1,11 @@
+{
+    "task": {
+        "path": "/Users/djb/Projects/general-environments/.worktrees/devin-p1-106-r6a/services/worker/tests/data/ge-p1-106-r6a-capture-run-zkqnz3d2/task-shared_verifier"
+    },
+    "trial_name": "task-shared_verifier__QDrZaYB",
+    "trials_dir": "/Users/djb/Projects/general-environments/.worktrees/devin-p1-106-r6a/services/worker/tests/data/ge-p1-106-r6a-capture-run-zkqnz3d2/jobs-shared_verifier/ticket-106-shared_verifier",
+    "agent": {
+        "name": "nop"
+    },
+    "job_id": "fd6c5791-de11-4cc6-aab2-bd5e08ff867d"
+}

@@ -1,0 +1,410 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, within } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { ManifestEntry, TaskInspection, TaskRuns } from "@/data/dataset-client";
+import * as datasetApi from "@/data/dataset-client";
+import * as identityStore from "@/lib/identity-store";
+
+import { TaskInspector } from "./task-inspector";
+
+const TASK_ID = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
+const DIGEST = `sha256:${"a".repeat(64)}`;
+
+const TASK_TOML = `
+[environment]
+docker_image = "ge-composed:abc123"
+network_mode = "public"
+cpus = 2
+memory_mb = 4096
+
+[[environment.mcp_servers]]
+name = "clock"
+transport = "stdio"
+command = "/usr/local/bin/ge-mcp"
+args = ["clock"]
+`;
+
+function inspection(overrides: Partial<TaskInspection> = {}): TaskInspection {
+  return {
+    id: TASK_ID,
+    org: "mercor",
+    name: "apex-0001",
+    version: 1,
+    title: "Reconcile the Q3 ledger",
+    summary: null,
+    domain: "finance",
+    difficulty: "hard",
+    state: "accepted",
+    tags: ["ledger"],
+    appSlugs: ["sheets"],
+    digest: DIGEST,
+    archiveDigest: `sha256:${"b".repeat(64)}`,
+    contributorId: "corpus",
+    createdAt: "2026-08-21T12:00:00Z",
+    instruction: "Reconcile every ledger entry against the bank statement.",
+    taskToml: TASK_TOML,
+    criteria: {
+      aggregation: "weighted_mean",
+      criteria: [
+        {
+          id: "c1",
+          statement: "Every entry is reconciled",
+          kind: "judge",
+          weight: 2,
+          path: "tests/reconcile.py",
+          dimension: "accuracy",
+          fn: "rk.judge",
+          config: {},
+        },
+      ],
+    },
+    gate: {
+      outcome: "passing",
+      passed: true,
+      nopReward: 0,
+      oracleReward: 1,
+      canaryPresent: true,
+      schemaValid: true,
+      qualityCheckPassed: true,
+      checkedAt: "2026-08-22T12:00:00Z",
+    },
+    bundleUrl: "https://storage.invalid/bundle.tar.gz",
+    canEdit: false,
+    ...overrides,
+  };
+}
+
+const MANIFEST: readonly ManifestEntry[] = [
+  { path: "task.toml", directory: false, sizeBytes: 512, digest: DIGEST, mode: "0644" },
+];
+
+function renderInspector() {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: 0 } },
+  });
+  const Wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+  return render(<TaskInspector taskId={TASK_ID} />, { wrapper: Wrapper });
+}
+
+const NO_RUNS: TaskRuns = { items: [], apiListingIsOwnTrialsOnly: true };
+
+function runs(overrides: Partial<TaskRuns> = {}): TaskRuns {
+  return {
+    items: [
+      {
+        trialId: "corpus-trial-1",
+        agent: "claude-code",
+        model: "claude-sonnet-5",
+        reward: 0,
+        stepCount: 16,
+        toolCallCount: 21,
+        durationMs: 128_000,
+        costUsd: 1.28,
+        exceptionType: null,
+        source: "corpus",
+        href: "/bench/corpus-trial-1",
+      },
+      {
+        trialId: "9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
+        agent: "codex",
+        model: "gpt-5.4-mini",
+        reward: 1,
+        stepCount: null,
+        toolCallCount: null,
+        durationMs: 14_000,
+        costUsd: 0.14,
+        exceptionType: null,
+        source: "api",
+        href: "/trials/9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
+      },
+    ],
+    apiListingIsOwnTrialsOnly: false,
+    ...overrides,
+  };
+}
+
+beforeEach(() => {
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
+  vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue(NO_RUNS);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("TaskInspector", () => {
+  it("shows the instruction, criteria, and gate without creating a draft", async () => {
+    const load = vi
+      .spyOn(datasetApi, "fetchTaskInspection")
+      .mockResolvedValue(inspection());
+    vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
+
+    renderInspector();
+
+    expect(
+      await screen.findByText(
+        "Reconcile every ledger entry against the bank statement.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Every entry is reconciled")).toBeInTheDocument();
+    // The pane header and the gate row both name the outcome.
+    expect(screen.getAllByText("passing")).toHaveLength(2);
+    expect(load).toHaveBeenCalledWith(TASK_ID, "dev-contributor", expect.anything());
+  });
+
+  it("surfaces the MCP servers the task declares in task.toml", async () => {
+    vi.spyOn(datasetApi, "fetchTaskInspection").mockResolvedValue(inspection());
+    vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
+
+    renderInspector();
+
+    expect(await screen.findByText("clock")).toBeInTheDocument();
+    expect(screen.getByText("/usr/local/bin/ge-mcp clock")).toBeInTheDocument();
+    expect(screen.getByText("ge-composed:abc123")).toBeInTheDocument();
+  });
+
+  it("maps the bundle to object storage without downloading it", async () => {
+    vi.spyOn(datasetApi, "fetchTaskInspection").mockResolvedValue(inspection());
+    vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
+
+    renderInspector();
+
+    expect(
+      await screen.findByRole("link", { name: "download bundle" }),
+    ).toHaveAttribute("href", "https://storage.invalid/bundle.tar.gz");
+    expect(screen.getByText("1 files · 0 directories · 512 B")).toBeInTheDocument();
+  });
+
+  it("names the tree gap rather than showing an empty file list", async () => {
+    vi.spyOn(datasetApi, "fetchTaskInspection").mockResolvedValue(inspection());
+    vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(undefined);
+
+    renderInspector();
+
+    expect(
+      await screen.findByText(`GET /tasks/${TASK_ID}/tree`),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("The manifest describes no entries."),
+    ).not.toBeInTheDocument();
+  });
+
+  it("says a gate has not run instead of drawing a null reward as zero", async () => {
+    vi.spyOn(datasetApi, "fetchTaskInspection").mockResolvedValue(
+      inspection({ gate: null, bundleUrl: null }),
+    );
+    vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
+
+    renderInspector();
+
+    expect(
+      await screen.findByText("The validity gate has not run against this version."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("not stored — the row is indexed with no archive"),
+    ).toBeInTheDocument();
+  });
+
+  it("disables Run for a read-only identity and says why", async () => {
+    identityStore.setIdentity(identityStore.PRESETS.lab);
+    vi.spyOn(datasetApi, "fetchTaskInspection").mockResolvedValue(inspection());
+    vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
+
+    renderInspector();
+
+    const run = await screen.findByRole("button", { name: "▸ Run" });
+    expect(run).toBeDisabled();
+    expect(run).toHaveAttribute(
+      "title",
+      "Read-only identity — launching a run needs an authoring identity",
+    );
+  });
+
+  it("reports a load failure as an alert", async () => {
+    vi.spyOn(datasetApi, "fetchTaskInspection").mockRejectedValue(
+      new Error("no task 138920ac"),
+    );
+    vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
+
+    renderInspector();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("no task 138920ac");
+  });
+});
+
+describe("TaskInspector runs", () => {
+  beforeEach(() => {
+    vi.spyOn(datasetApi, "fetchTaskInspection").mockResolvedValue(inspection());
+    vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
+  });
+
+  it("lists each run in the bench row language and links to its trace", async () => {
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue(runs());
+
+    renderInspector();
+
+    expect(await screen.findByText("claude-code")).toBeInTheDocument();
+    expect(
+      screen.getByText("claude-sonnet-5 · 16 steps · 21 tool calls · 2m 8s"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("$1.28")).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: /claude-code/ }),
+    ).toHaveAttribute("href", "/bench/corpus-trial-1");
+  });
+
+  it("marks which runs open a real trajectory and which are metadata only", async () => {
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue(runs());
+
+    renderInspector();
+
+    expect(await screen.findByText("trajectory")).toBeInTheDocument();
+    expect(screen.getByText("metadata only")).toBeInTheDocument();
+  });
+
+  it("names the spread so the reader opens a trace asking the right question", async () => {
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue(runs());
+
+    renderInspector();
+
+    // One scored 0.00 and one scored 1.00 — that is a split, not a failure.
+    expect(await screen.findByText("agents split")).toBeInTheDocument();
+  });
+
+  it("says an empty list is a visibility rule, never that the task was never run", async () => {
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue(NO_RUNS);
+
+    renderInspector();
+
+    expect(
+      await screen.findByText("No runs are visible for this task."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/not the same as never having been run/),
+    ).toBeInTheDocument();
+  });
+
+  it("draws a void run as a dash rather than a failing zero", async () => {
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue(
+      runs({
+        items: [
+          {
+            trialId: "void-1",
+            agent: "claude-code",
+            model: null,
+            reward: null,
+            stepCount: null,
+            toolCallCount: null,
+            durationMs: null,
+            costUsd: null,
+            exceptionType: "Timeout",
+            source: "api",
+            href: "/trials/void-1",
+          },
+        ],
+      }),
+    );
+
+    renderInspector();
+
+    const row = (await screen.findByRole("link", { name: /claude-code/ })) as HTMLElement;
+    // Both the score and the cost are absent, and neither is drawn as a zero.
+    expect(within(row).getAllByText("—")).toHaveLength(2);
+    expect(within(row).queryByText("0.00")).not.toBeInTheDocument();
+    expect(within(row).queryByText("$0.0000")).not.toBeInTheDocument();
+    expect(within(row).getByText("Timeout")).toBeInTheDocument();
+  });
+});
+
+describe("TaskInspector partial rewards", () => {
+  function scored(...rewards: (number | null)[]): TaskRuns {
+    return {
+      items: rewards.map((reward, index) => ({
+        trialId: `t${index}`,
+        agent: `agent-${index}`,
+        model: null,
+        reward,
+        stepCount: null,
+        toolCallCount: null,
+        durationMs: null,
+        costUsd: null,
+        exceptionType: null,
+        source: "corpus" as const,
+        href: `/bench/t${index}`,
+      })),
+      apiListingIsOwnTrialsOnly: false,
+    };
+  }
+
+  beforeEach(() => {
+    vi.spyOn(datasetApi, "fetchTaskInspection").mockResolvedValue(inspection());
+    vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
+  });
+
+  it("colours a partial score distinctly from a pass and a failure", async () => {
+    // APEX criteria aggregate weighted_mean, so 0.60 is real partial credit.
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue(scored(1, 0.6, 0));
+
+    renderInspector();
+
+    expect((await screen.findByText("1.00")).className).toContain("text-ok");
+    expect(screen.getByText("0.60").className).toContain("text-warn");
+    expect(screen.getByText("0.00").className).toContain("text-err");
+  });
+
+  it("never claims all agents failed when one scored partial credit", async () => {
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue(scored(0.6, 0));
+
+    renderInspector();
+
+    expect(await screen.findByText("agents split")).toBeInTheDocument();
+    expect(screen.queryByText("all agents failed")).not.toBeInTheDocument();
+  });
+
+  it("still calls a clean sweep of zeros an all-agents failure", async () => {
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue(scored(0, 0));
+
+    renderInspector();
+
+    expect(await screen.findByText("all agents failed")).toBeInTheDocument();
+  });
+
+  it("counts only a full score as a pass", async () => {
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue(scored(1, 1));
+
+    renderInspector();
+
+    expect(await screen.findByText("all agents passed")).toBeInTheDocument();
+  });
+});
+
+describe("TaskInspector run affordance", () => {
+  beforeEach(() => {
+    vi.spyOn(datasetApi, "fetchTaskInspection").mockResolvedValue(inspection());
+    vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
+  });
+
+  it("does not wrap the disabled Run in a navigating link", async () => {
+    identityStore.setIdentity(identityStore.PRESETS.lab);
+
+    renderInspector();
+
+    const run = await screen.findByRole("button", { name: "▸ Run" });
+    expect(run).toBeDisabled();
+    // A disabled button inside an anchor still navigates on click, because
+    // `disabled` sets pointer-events-none and the anchor takes the event.
+    expect(run.closest("a")).toBeNull();
+  });
+
+  it("links Run to the workbench for an identity that may launch", async () => {
+    renderInspector();
+
+    const run = await screen.findByRole("button", { name: "▸ Run" });
+    expect(run).not.toBeDisabled();
+    expect(run.closest("a")).toHaveAttribute("href", `/tasks/${TASK_ID}`);
+  });
+});

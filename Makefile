@@ -1,9 +1,19 @@
-# One full gate, run locally by the pre-push hook. CI intentionally runs only
+# The gate, run locally by the pre-push hook. CI intentionally runs only
 # `contracts lint`: fast checks from a clean Linux checkout that complement,
-# rather than duplicate, the native-Postgres/unit/browser gate.
-.PHONY: check contracts install-hooks test test-py test-web test-e2e test-docker test-apex test-gcs lint lint-py type-py lint-web fmt
+# rather than duplicate, the native-Postgres/unit gate.
+#
+# `check` is lint + Python + web unit tests. The hook runs `check-py` when the
+# push touches no web files, and `check` otherwise. Playwright (`test-e2e`,
+# which needs a `next build`) is deliberately outside the gate until there is a
+# substantive UI to protect; run `make check-full` by hand before UI-bearing
+# merges.
+.PHONY: check check-py check-full contracts install-hooks test test-py test-web test-e2e test-docker test-apex test-gcs lint lint-py type-py lint-web fmt
 
 check: lint test
+
+check-py: lint-py type-py test-py
+
+check-full: check test-e2e
 
 contracts:
 	uv lock --check
@@ -27,14 +37,14 @@ install-hooks:
 			exit 1; \
 		}
 	git config core.hooksPath .githooks
-	@echo "installed .githooks/pre-push (runs make contracts check before every push)"
+	@echo "installed .githooks/pre-push (runs make contracts check-py, or check when web/ changed)"
 
-test: test-py test-web test-e2e
+test: test-py test-web
 
 lint: lint-py type-py lint-web
 
 test-py:
-	uv run pytest packages services cli -q -m "not docker and not apex and not gcs"
+	uv run python scripts/suite_lock.py -- uv run pytest packages services cli -q -m "not docker and not apex and not gcs"
 
 # Web unit tests (vitest + Testing Library): the API seam, the module host's
 # projection and capability gating, layout validation, and the transcript

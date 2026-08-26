@@ -33,6 +33,7 @@ from ge_api.routers import (
     authoring,
     bundles,
     catalog,
+    datasets,
     diagnostics,
     health,
     jobs,
@@ -206,6 +207,14 @@ def _apply_private_cache_boundary(request: Request, response: Response) -> Respo
         or path.startswith("/tasks/")
         or path.startswith("/jobs/")
         or (path.startswith("/trials/") and path.endswith("/stream"))
+        # `/datasets/{id}/tasks` is `visible_to`-filtered, so two principals
+        # get different bodies from one URL -- exactly R0's shared-cache
+        # hazard. The publication routes carry no principal-scoped body, but
+        # they are covered by the same prefix rather than carved out: a
+        # carve-out is a thing to get wrong the day membership data reaches
+        # one of them.
+        or path == "/datasets"
+        or path.startswith("/datasets/")
     )
     if (
         existing_private_read
@@ -280,6 +289,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(agents.router)
     app.include_router(bundles.router)
     app.include_router(tasks.router)
+    app.include_router(datasets.router)
     app.include_router(authoring.router)
     app.include_router(diagnostics.router)
     app.include_router(trials.router)

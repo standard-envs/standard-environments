@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from decimal import Decimal
+from enum import StrEnum
 from typing import Literal
 from uuid import UUID
 
@@ -464,6 +465,184 @@ class BundleIngestResponse(BaseModel):
     validity_gate: ValidityGateRead
 
 
+class TaskFacetField(StrEnum):
+    """Which task columns may be tallied by `GET /tasks/facets`.
+
+    A closed enum rather than a free-text column name. The value reaches a
+    `GROUP BY`, so accepting an arbitrary string would be both an injection
+    surface and an enumeration one -- a caller could tally `contributor_id` and
+    read off the shape of everyone's estate from the counts alone.
+
+    Both members are already `?`-filterable on `GET /tasks` and both are
+    low-cardinality, which is what makes a facet chip useful: the tally is the
+    index, and clicking a value hands it straight back as a filter.
+    """
+
+    DOMAIN = "domain"
+    DIFFICULTY = "difficulty"
+
+
+class TaskFacetValueRead(BaseModel):
+    """One distinct value and how many tasks carry it."""
+
+    value: str
+    count: int
+
+
+class TaskFacetRead(BaseModel):
+    """A tally of one task column across the curated corpus.
+
+    `total` counts every task in scope, including those whose facet value is
+    null -- so `total` and the sum of `values[].count` are allowed to differ,
+    and the gap is exactly the number of tasks with no value for this field.
+    Reporting only the sum would quietly under-report the corpus; reporting
+    only `total` would make the chips look like they cover everything.
+    """
+
+    field: TaskFacetField
+    values: list[TaskFacetValueRead]
+    total: int
+
+
+class TaskTreeEntryRead(ORMModel):
+    """One entry of a published task's layer manifest.
+
+    Deliberately the same field names as `AuthoringTreeEntryRead`, plus `mode`.
+    The two describe the same manifest at two points in its life -- a draft's
+    working tree and the immutable task it was published as -- so a client that
+    renders one must be able to render the other without a translation table.
+
+    `mode` is the manifest's *text* spelling (`"0644"` / `"0755"`) rather than
+    the integer the decoder hands back. JSON has no octal literal, so an
+    integer would reach the frontend as `420` and every consumer would have to
+    know to print it in base 8; the manifest already stores the text form, and
+    returning it verbatim keeps one spelling from end to end.
+    """
+
+    path: str
+    directory: bool
+    digest: str | None
+    size_bytes: int | None
+    #: Null for directories, which carry no file metadata by construction.
+    mode: str | None
+
+
+class TaskTreeRead(BaseModel):
+    """A page of a published task's file tree.
+
+    Not `Page[TaskTreeEntryRead]`, for the same reason `AuthoringTreeRead` is
+    not: the draft analogue shipped with `entries` and a client already parses
+    that name. Renaming the field for symmetry with `Page` would break the one
+    consumer this endpoint exists for.
+    """
+
+    entries: list[TaskTreeEntryRead]
+    total: int
+    limit: int
+    offset: int
+
+
+# --------------------------------------------------------------------------
+# canonical dataset publications (ticket 116 M2, read side)
+# --------------------------------------------------------------------------
+#
+# `canonical_dataset_publications` is the provenance record for one curated
+# import: which upstream revision it came from, which converter produced it,
+# and under what licence it may be used. The rows have existed since M2 and had
+# no HTTP surface at all, so the frontend identified the corpus by
+# `provenance=benchmark_reference` -- which is correct while exactly one
+# publication exists and silently merges two the moment a second lands.
+
+
+class DatasetRead(ORMModel):
+    """One canonical publication, as a list row.
+
+    `org` comes from the legacy `datasets` row this publication projects;
+    everything else is the publication's own. The two are joined rather than
+    denormalised because the FK is on `(dataset_id, name, version)` -- the
+    publication already cannot disagree with the row it names.
+    """
+
+    dataset_id: UUID
+    org: str
+    name: str
+    version: str
+    task_count: int
+    license_expression: str
+    source_revision_kind: str
+    source_revision_value: str
+    created_at: datetime
+
+
+class DatasetComponentRead(ORMModel):
+    """One app a publication depends on, bound to an approved catalog component.
+
+    Only the `canonical_dataset_components` bindings appear here. The private
+    ones (`canonical_dataset_private_components`) are deliberately absent: they
+    name components that were never published to the catalog, and this is an
+    endpoint any authenticated principal may read.
+    """
+
+    app_identity: str
+    app_slug: str
+    app_version: str
+    component_id: UUID
+    component_digest: str
+    layer_manifest_digest: str
+
+
+class DatasetDetail(DatasetRead):
+    """One publication with the whole provenance record.
+
+    Every field is a column on `canonical_dataset_publications`. Nothing is
+    derived and nothing is inferred -- a provenance panel that showed a
+    computed value would be claiming something the import never recorded.
+    """
+
+    manifest_digest: str
+    manifest_format: str
+    converter_name: str
+    converter_version: str
+    converter_source_commit: str | None
+    converter_mapping_digest: str
+    harbor_version: str
+    harbor_source_commit: str | None
+    source_upstream: str
+    source_digest: str | None
+    license_source: str | None
+    notices: list[str]
+    created_by: str
+    components: list[DatasetComponentRead]
+
+
+class DatasetTaskRead(BaseModel):
+    """One membership row, in corpus order, with the task it names.
+
+    The membership facts (`harbor_name`, `bundle_path`, the counts, the
+    dimensions) live only on `canonical_dataset_tasks`: they are what the
+    converter observed about this task *as a member of this dataset*, and
+    reading them off the task row would be reading a different question's
+    answer.
+
+    `task` is nested rather than flattened so the frontend can reuse the
+    `TaskRead` parser it already has, and so a field added to `TaskRead` cannot
+    silently collide with a membership column of the same name.
+    """
+
+    ordinal: int
+    source_task_id: str
+    harbor_name: str
+    bundle_path: str
+    bundle_manifest_digest: str
+    step_count: int
+    criterion_count: int
+    dimensions: list[str]
+    app_identities: list[str]
+    environment_type: str
+    verifier_environment_mode: str
+    task: TaskRead
+
+
 # --------------------------------------------------------------------------
 # trials (category A)
 # --------------------------------------------------------------------------
@@ -531,14 +710,26 @@ class TrialRead(ORMModel):
     cost_usd: float | None
     submitted_by: str | None
     artifacts_digest: str | None
+    #: True when this is the *public* view of someone else's trial, readable
+    #: because its task is `benchmark`-visible. `trial_uri`, `submitted_by`,
+    #: and `harbor_payload` are withheld on a redacted trial; see
+    #: `services.trial_projection`. Defaults to False so every pre-existing
+    #: construction keeps meaning "nothing was withheld" -- only the redacting
+    #: projection sets it, so a new call site cannot claim redaction it did not
+    #: perform.
+    redacted: bool = False
 
 
 class TrialDetail(TrialRead):
-    """A trial with its rewards and the full Harbor document.
+    """A trial with its rewards and, for the submitter, the Harbor document.
 
-    `harbor_payload` is exposed deliberately: it is the whole validated
-    `TrialResult`, and a client that needs a field we did not promote should
-    read it from here rather than wait for us to add a column.
+    `harbor_payload` is the whole validated `TrialResult`, so a client needing
+    a field we did not promote reads it here rather than waiting for a column.
+    It is **empty on a redacted trial**: the document embeds `trial_uri`,
+    `config.trials_dir`, and the full agent configuration, and `trial_uri` is
+    an absolute `file:///` path into the operator's home directory. Widening
+    who may read a benchmark's *results* is not a decision to publish the
+    machine those results were produced on.
     """
 
     rewards: list[TrialRewardRead] = Field(default_factory=list)

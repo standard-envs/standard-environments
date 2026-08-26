@@ -1343,7 +1343,7 @@ def test_pinned_provider_support_is_rederived_from_installed_harbor(
     from harbor.agents.factory import AgentFactory
     from harbor.agents.model_connection import PROVIDERS
 
-    from ge_api.adapters.harbor_provider_support import (
+    from ge_core.harbor.provider_support import (
         HARBOR_PINNED_VERSION,
         OPENROUTER_API_KEY_ENV,
         PINNED_HARNESS_PROVIDER_SUPPORT,

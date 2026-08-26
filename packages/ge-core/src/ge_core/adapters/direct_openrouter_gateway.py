@@ -20,6 +20,12 @@ from uuid import uuid4
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from ge_core.harbor.provider_support import (
+    HARBOR_MODEL_NAME_SEPARATOR,
+    OPENROUTER_API_KEY_ENV,
+    harness_accepts_provider,
+    harness_key_path_is_reachable,
+)
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
     CredentialKind,
@@ -324,7 +330,29 @@ def _normalize(
 
 
 def _harbor_compatible(harness: str, harbor_model_name: str) -> bool:
-    """Resolve one exact route through Harbor's pinned declaration."""
+    """Can pinned Harbor actually run this exact OpenRouter route?
+
+    The same predicate the roster offers by, because offering and enqueueing
+    are one question asked twice.  Asked separately they went exactly
+    inverted: `resolve_model_connection` alone returns False for every agent
+    declaring no ``MODEL_CONNECTION`` -- which is how the workbench came to
+    offer ``grok-build`` and then refuse to submit it -- and returns True for
+    ``goose``, whose ``run()`` raises ``Unsupported provider: openrouter``.
+
+    So the pinned table decides: does the agent's ``run()`` accept the
+    provider, and can our credential channel deliver the key to it.  The
+    declarative resolution is kept as a second, narrower check wherever a
+    ``MODEL_CONNECTION`` exists; where none does, Harbor's own ``BaseAgent``
+    splits the ``provider/model`` prefix and the agent configures the provider
+    itself, so the prefix is the whole remaining question.
+    """
+    provider = CredentialProvider.OPENROUTER.value
+    if not harness_accepts_provider(harness, provider):
+        return False
+    if not harness_key_path_is_reachable(harness):
+        return False
+    if not harbor_model_name.startswith(f"{provider}{HARBOR_MODEL_NAME_SEPARATOR}"):
+        return False
     try:
         from harbor.agents.factory import AgentFactory
         from harbor.agents.model_connection import resolve_model_connection
@@ -336,19 +364,20 @@ def _harbor_compatible(harness: str, harbor_model_name: str) -> bool:
             AgentFactory.get_agent_class(agent_name), "MODEL_CONNECTION", None
         )
         if declaration is None:
-            return False
+            return True
 
         def resolve_env(*names: str) -> tuple[str, str] | None:
-            if "OPENROUTER_API_KEY" in names:
-                return "OPENROUTER_API_KEY", "shape-only-not-a-real-secret"
+            if OPENROUTER_API_KEY_ENV in names:
+                return OPENROUTER_API_KEY_ENV, "shape-only-not-a-real-secret"
             if "OPENROUTER_BASE_URL" in names:
                 return "OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"
             return None
 
         resolved = resolve_model_connection(harbor_model_name, declaration, resolve_env)
     except Exception:
+        # A Harbor we cannot load is a Harbor we cannot launch on.
         return False
-    return resolved.provider == "openrouter" and resolved.api_key is not None
+    return resolved.provider == provider and resolved.api_key is not None
 
 
 def _ceiling_float(value: Decimal) -> float:
