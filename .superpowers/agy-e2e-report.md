@@ -242,3 +242,150 @@ Register each file's whole contents as provider `antigravity`, kind
 `oauth_subscription`. The existing `~/.gemini/oauth_creds.json` cannot be made
 to work — different OAuth client, different scopes — and the platform now says
 so at registration rather than at trial time.
+
+
+---
+
+# Part 2 — the real token, and the agy harness actually running
+
+The principal's Antigravity token was fetched from beast
+(`ssh beast cat … | python register_from_stdin.py`), straight into the vault
+over a pipe. It never touched disk on this machine, never entered a worktree,
+never appeared in a log, an argv, or this report.
+
+**The agy harness executed for real.** That is the headline: three trials, the
+last two doing genuine multi-minute work on Gemini 3.1 Pro through the
+principal's subscription.
+
+| | job | outcome |
+|---|---|---|
+| 1 | `69e5fca7…` | `NonZeroAgentExitCodeError` — ran against **upstream** Harbor (see §7) |
+| 2 | `a8550e9a…` | `NonZeroAgentExitCodeError` — fork's adapter, wrong model slug (see §8) |
+| 3 | `d08bcdda…` | agent ran **6m 30s**, 124,314 in / 35,656 out / 706,231 cached; verifier failed on a missing *judge* credential |
+| 4 | `33554b29…` | agent ran **11m**, 386,969 in / 33,879 out / 1,890,587 cached; `agy` judge refused by the container's own rewardkit (see §9) |
+
+`credential_source = byo_oauth` on both real runs. Authority
+`invalid / verifier_isolation_unproven` throughout, as expected.
+
+## 7. The finding that invalidates my earlier claim
+
+I previously reported the grok-build trial as proof the fork executes. **That
+was wrong, and the agy run is what exposed it.**
+
+`RunnerSettings.harbor_bin` defaults to plain `"harbor"`, so the runner shells
+out to whatever is on PATH. On this machine that is
+`~/.local/bin/harbor` — a `uv tool` install of **upstream** 0.21.0
+(`direct_url: None`) — while the fork lives only in the worktree venv. The tell
+was in the trial log: the trajectory-capture command searched
+`~/.agy/antigravity-cli/tmp` for `session-*.jsonl`, which is upstream's shape;
+the fork searches `~/.gemini/antigravity-cli/brain/**/transcript_full.jsonl`.
+
+**`ge doctor` could not have caught this and said "matches the pin" the whole
+time.** A fork's `--version` prints its upstream base, and the commit check I
+added inspects the *importable distribution*, not the binary that executes
+trials. Two same-version installs, one imported and one executed.
+
+Fixed: `_check_harbor_version` now resolves the PATH binary's own shebang
+interpreter and asks it for `direct_url.json`, failing closed when it cannot
+tell. Proven against both installs on this machine:
+
+```
+_harbor_commit_of('/Users/djb/.local/bin/harbor')  -> None      (upstream uv tool)
+_harbor_commit_of('.venv/bin/harbor')              -> a0d8bd28… (the fork)
+```
+
+The E2E was re-run with `GE_RUNNER__HARBOR_BIN` pointed at the venv binary, and
+the fork's adapter signature then appears in the trial log verbatim —
+`--add-dir "$(pwd)" --print-timeout 60m --input-format stream-json
+--output-format stream-json --print '' < /tmp/.agy-instruction.jsonl`.
+
+## 8. The catalog was a guess; now it is measured
+
+`google/gemini-3-pro` does not exist. agy rejected it with
+`invalid model selection … not recognized as a known model` — **while
+authenticated**, which is how the token first proved itself: agy had to reach
+Google to enumerate the account's models at all.
+
+`agy models` on the principal's account returns 14 slugs. The catalog now
+carries the 11 Gemini ones, verbatim. Reasoning effort turns out to be baked
+into the slug (`gemini-3.1-pro-high`) rather than passed as `--effort`, which is
+why Pro offers high/low and Flash offers high/medium/low — precisely the
+asymmetry `_validate_reasoning_effort` already encoded in
+`_FLASH_ONLY_REASONING_EFFORTS = {"medium"}`. Two independent sources agreeing.
+
+Antigravity also serves `claude-sonnet-4-6`, `claude-opus-4-6-thinking`, and
+`gpt-oss-120b-medium`. Deliberately not offered: driving a third party's model
+through this subscription is a licensing posture nobody here has researched,
+and this file's standing rule is to refuse rather than guess.
+
+## 9. Why the judge verdict is still unclaimed — and it is not our wiring
+
+Trial 3 failed with `Missing credentials … OPENAI_API_KEY`: the rubric's judge
+defaults to an OpenAI model and no `judge_credential_id` was supplied. That is
+the R27 two-credential story working exactly as documented.
+
+Trial 4 supplied both roles and `REWARDKIT_JUDGE=agy` — the selector reached
+the container, `job_env` recorded it, and the widened CHECK accepted it. It
+failed with:
+
+```
+litellm.BadRequestError: LLM Provider NOT provided … You passed model=agy
+  at /root/.local/share/uv/tools/harbor-rewardkit/lib/python3.13/site-packages/rewardkit/runner.py
+```
+
+**The verifier container ships its own `harbor-rewardkit`,** installed as a uv
+tool inside the APEX task image — upstream 0.1.7, which registers only `codex`
+and `claude-code`. With no `agy` backend registered, rewardkit fell through to
+treating `agy` as a LiteLLM *model name*.
+
+This is the same class of defect as §7 one layer further out: the fork is
+pinned on the host, and the thing that actually runs is a different install.
+Our half is correct and proven — registry, request schema, database CHECK, and
+env transport all carried `agy` end to end. What is missing is on the corpus
+side: the task images would need the forked rewardkit, which is an image or
+`test.sh` change, not a change to this branch.
+
+## 10. `expires_at` — deliberately not populated, and why
+
+The instruction was to fill it from the token's expiry. **Doing so would break
+the credential**, and having a specimen is what makes that visible.
+
+The file's only timestamp is the *access* token's, about an hour out. Writing
+it to the credential row flips `health_of` to `EXPIRED` within the hour;
+`EXPIRED` is not in `RUNNABLE_HEALTH`, so the credential would refuse every
+subsequent run while the refresh token behind it stayed perfectly good and agy
+went on refreshing it inside the container. Left NULL, health is `UNKNOWN` —
+in `RUNNABLE_HEALTH`, and the accurate statement: we have not checked, and
+cannot from this file.
+
+Rotation is now settled by observation: the file's mtime on beast was the same
+morning his trials ran, so **agy rewrites it in place on refresh**. The vaulted
+copy is a point-in-time snapshot whose value is its refresh token.
+
+## 11. The guard, validated against a real credential
+
+The real token is `{"auth_method": "consumer", "token": {access_token, expiry,
+refresh_token, token_type}}` — no top-level `scope`, so
+`reject_wrong_antigravity_token` passes it through its fail-open branch. That
+branch existed only because we held no specimen; it turns out to be
+load-bearing. **A guard written to require Antigravity scopes would have
+rejected the one credential that works.**
+
+## 12. What the fork's patches did prove
+
+From trial 3's artifacts, all on a real run:
+
+- **stream-json stdin prompt delivery** — the run happened at all with a full
+  APEX prompt.
+- **brain-dir trajectory capture** — `antigravity-cli.trajectory.jsonl`, 148,980
+  bytes, correlated on this run's own `conversation_id`.
+- **ATIF conversion** — `trajectory.json`, ATIF-v1.7, 24 steps, 21 tool calls,
+  agent recorded as `antigravity-cli 1.1.21 / antigravity/gemini-3.1-pro-high`.
+- **the token scrub** — `rm -f "$HOME/.gemini/antigravity-cli/antigravity-oauth-token"` in the trial log.
+
+## 13. Still open
+
+- **No judge verdict**, for the reason in §9 — a corpus-image change, not ours.
+- **`RewardFileNotFoundError` is the honest end state** of both real runs.
+- The acceptance DB is two additive revisions ahead of main.
+- Still no independent review pass on this branch.

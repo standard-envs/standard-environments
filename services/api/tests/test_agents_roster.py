@@ -823,12 +823,26 @@ async def test_an_antigravity_token_makes_the_agy_harness_selectable(
     agy = by_name["antigravity-cli"]
     assert agy["state"] == "available"
     assert agy["satisfying_credential_id"] == credential_id
+    # Against the configured catalog, not a restated list. The first version of
+    # this assertion carried two invented slugs and passed, while a live trial
+    # died on `invalid model selection`; the slugs are now measured from
+    # `agy models` and this test's job is that the roster publishes what is
+    # configured, not that anybody typed the list twice consistently.
+    from ge_api.settings import ApiSettings
+
+    configured = next(
+        catalog.choices
+        for catalog in ApiSettings().credential_model_catalogs
+        if catalog.provider is CredentialProvider.ANTIGRAVITY
+    )
     assert agy["model_catalog"] == {
         "state": "credential_derived",
-        # Gemini 3 only: the adapter raises for any 2.5 name combined with a
-        # reasoning effort, so a 2.5 route would fail at construction.
-        "choices": ["google/gemini-3-pro", "google/gemini-3-flash"],
+        "choices": configured,
     }
+    # Effort is baked into the slug, so every route names one.
+    assert all(
+        choice.rsplit("-", 1)[-1] in {"high", "medium", "low"} for choice in configured
+    )
     # An Antigravity token drives `agy` and nothing else -- it must not make
     # Google's or anybody else's harness look launchable.
     assert by_name["gemini-cli"]["state"] == "unavailable"

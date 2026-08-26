@@ -262,6 +262,31 @@ registered alongside `claude-code` and `codex` via `register_agent`. So
   analyze-work found agy models sometimes save artifact-style answers to their
   own scratch dir instead of replying inline.
 
+## The real token's shape (measured, 2026-08-26)
+
+A live specimen from the principal's machine, inspected by key name only —
+values were never read, printed, or copied:
+
+```
+{"auth_method": "consumer",
+ "token": {"access_token", "expiry", "refresh_token", "token_type"}}
+```
+
+Two things follow, and both matter.
+
+**It is structurally nothing like `oauth_creds.json`.** That file is a *flat*
+Google OAuth document with a top-level `scope`. This one nests the OAuth
+bundle under `token` and carries `auth_method` beside it. Structure alone
+settles what the scope comparison and the live probe had already settled three
+ways over.
+
+**It has no top-level `scope`, so `reject_wrong_antigravity_token` passes it
+through** — the fail-open branch, exercised against a real credential for the
+first time. That branch existed because we held no specimen; it turns out to be
+load-bearing rather than defensive, because the correct token genuinely has no
+scope field to check. Had the guard been written to *require* Antigravity
+scopes, it would have rejected the only credential that works.
+
 ## Rotation
 
 Three facts, and one open question stated as open.
@@ -276,6 +301,23 @@ Three facts, and one open question stated as open.
 3. **Which means the vaulted copy stays valid as long as its *refresh* token
    does.** The access token inside it being long expired is harmless; `agy`
    refreshes off the refresh token on use.
+
+**Confirmed: agy rewrites the file in place.** The specimen's mtime on the
+principal's machine was the same morning his trials ran, and the `expiry` field
+inside it was ~45 minutes in the future. So the on-disk file tracks the current
+*access* token and is rewritten on every refresh.
+
+**Which is exactly why `expires_at` must not be populated from it.** The only
+timestamp in the file is the access token's, about an hour out. Writing that to
+the credential row would flip `health_of` to `EXPIRED` within the hour, and
+`EXPIRED` is not in `RUNNABLE_HEALTH` — so the credential would become unusable
+and refuse every subsequent run, while the refresh token behind it stayed
+perfectly good and `agy` went on refreshing it inside the container. The
+earlier recommendation to "read its expiry field" was made without a specimen;
+with one in hand the honest answer is that this file contains no expiry for the
+thing the vault is storing. Leaving `expires_at` NULL yields
+`CredentialHealth.UNKNOWN`, which is in `RUNNABLE_HEALTH` and is the accurate
+statement: we have not checked, and cannot from this file.
 
 The open question is whether Google rotates the refresh token itself for this
 OAuth client. Google's installed-app clients documentedly do not rotate per
