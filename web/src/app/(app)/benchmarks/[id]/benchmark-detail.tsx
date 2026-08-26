@@ -10,10 +10,14 @@ import { Chip } from "@/components/ui/chip";
 import { DERIVED_CORPUS_ID, type DatasetSummary } from "@/data/dataset-client";
 import {
   useBenchmarkSectorFacets,
+  useBenchmarkTaskNames,
   useCorpusTasks,
   useDataset,
 } from "@/data/hooks";
 import { useIdentity } from "@/lib/identity";
+import { cn } from "@/lib/utils";
+
+import { BenchmarkResults } from "./benchmark-results";
 
 const PAGE_SIZE = 50;
 
@@ -25,6 +29,11 @@ const PAGE_SIZE = 50;
 function qualifiedSlug(dataset: DatasetSummary): string {
   return dataset.name.includes("/") ? dataset.name : `${dataset.org}/${dataset.name}`;
 }
+
+type View = "tasks" | "results";
+
+/** Stable identity, so it never re-triggers a render as a changed prop. */
+const EMPTY_MEMBERSHIP: ReadonlySet<string> = new Set();
 
 /**
  * One benchmark, its own sector breakdown, and every task in it.
@@ -50,6 +59,7 @@ export function BenchmarkDetail({
   initialSector?: string;
 }) {
   const { identity } = useIdentity();
+  const [view, setView] = useState<View>("tasks");
   const [search, setSearch] = useState("");
   const [domain, setDomain] = useState(initialSector);
   const [offset, setOffset] = useState(0);
@@ -76,6 +86,31 @@ export function BenchmarkDetail({
   });
   const hasSectors = (sectors.data?.items.length ?? 0) > 0;
 
+  /**
+   * The benchmark's own membership, walked once the Results tab is opened.
+   *
+   * Not `tasks.data` above: that page is 50 rows wide and carries the user's
+   * search and sector filters, so it is a view of membership rather than
+   * membership itself — scoping runs by it would hide every trial whose task
+   * sits on another page or outside the current filter.
+   */
+  const scoped = datasetId !== DERIVED_CORPUS_ID;
+  const membership = useBenchmarkTaskNames(
+    datasetId,
+    identity.userId,
+    view === "results" && scoped,
+  );
+
+  /**
+   * `null` — the whole corpus — only for the derived row, which already is
+   * the whole corpus and is left unscoped by the task list above for the
+   * same reason. Every other benchmark scopes to its own task names, and an
+   * unresolved walk scopes to the empty set, which matches nothing.
+   */
+  const resultsScope = scoped
+    ? (membership.data?.names ?? EMPTY_MEMBERSHIP)
+    : null;
+
   const page = tasks.data;
   const shown = page ? page.items.length : 0;
   const window = page && shown > 0 ? `${page.offset + 1}–${page.offset + shown}` : "0";
@@ -93,11 +128,68 @@ export function BenchmarkDetail({
         {dataset.data?.version ? <Chip>v{dataset.data.version}</Chip> : null}
         {datasetId === DERIVED_CORPUS_ID ? <Chip tone="warn">derived</Chip> : null}
         <div className="flex-1" />
-        <span className="font-mono text-[11px] text-faint">
-          {page ? `${window} of ${page.total}` : "—"}
-        </span>
+        {/* The window count describes the task list; on Results the panel
+            reports its own tally, and two counts at once read as a bug. */}
+        {view === "tasks" ? (
+          <span className="font-mono text-[11px] text-faint">
+            {page ? `${window} of ${page.total}` : "—"}
+          </span>
+        ) : null}
       </header>
 
+      {/* Tasks and Results are two views of the same benchmark, not two
+          places. The runs used to live at a top-level `/bench` beside this
+          page, which said the bench was its own thing rather than something
+          every benchmark has. */}
+      <div
+        role="tablist"
+        aria-label="Benchmark views"
+        className="flex items-center gap-1 border-b border-border-soft px-3.5 py-1.5"
+      >
+        {(
+          [
+            ["tasks", "Tasks"],
+            ["results", "Results"],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={view === id}
+            onClick={() => setView(id)}
+            className={cn(
+              "rounded px-2 py-1 font-mono text-[11.5px]",
+              view === id ? "bg-elev text-text" : "text-faint hover:text-muted",
+            )}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {view === "results" ? (
+        scoped && membership.isPending ? (
+          <p className="p-4 font-mono text-[11.5px] text-faint">loading…</p>
+        ) : membership.error ? (
+          /* An empty state here would read as "this benchmark has never been
+             run", which is a different claim from "we could not read what it
+             contains". */
+          <p role="alert" className="p-4 font-mono text-[11.5px] text-err">
+            {membership.error.message}
+          </p>
+        ) : (
+          <>
+            {membership.data?.truncated ? (
+              <p className="px-4 pt-3 font-mono text-[11px] text-faint">
+                Membership walk hit its page cap; runs below may be incomplete.
+              </p>
+            ) : null}
+            <BenchmarkResults taskNames={resultsScope} />
+          </>
+        )
+      ) : (
+      <>
       <div className="flex flex-wrap items-center gap-2 border-b border-border-soft px-3.5 py-2">
         <label className="grid gap-1 font-mono text-[11px] text-faint">
           Search
@@ -253,7 +345,13 @@ export function BenchmarkDetail({
           </nav>
         </>
       )}
+      </>
+      )}
 
+      {/* Provenance is a fact about the publication, not about either view of
+          it, so it sits outside the tab conditional and renders under both.
+          It was briefly inside the Tasks branch, which hid the licence and
+          upstream from anyone reading the runs. */}
       {dataset.data ? (
         <dl className="grid max-w-2xl grid-cols-[150px_1fr] gap-x-3 gap-y-1 p-3.5 font-mono text-[11.5px]">
           <dt className="text-faint">licence</dt>

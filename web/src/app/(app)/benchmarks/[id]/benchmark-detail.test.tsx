@@ -51,10 +51,17 @@ function renderDetail(
   );
 }
 
-function task(index: number): CorpusTask {
+/**
+ * The live shape: the corpus tags a task with its *own* org, which is not
+ * necessarily the org its benchmark publishes under. `GET /datasets` serves
+ * gair's publication as `org: "gair"` while its tasks are tagged
+ * `agencybench` — the divergence that made a publication-org prefix the wrong
+ * join for scoping runs.
+ */
+function task(index: number, org = "apex-agents"): CorpusTask {
   return {
     id: `0000000${index}-ccea-4887-b7f7-d8e53cd0d2f3`,
-    org: "mercor",
+    org,
     name: `apex-${index}`,
     title: `Task ${index}`,
     domain: "finance",
@@ -71,6 +78,36 @@ function task(index: number): CorpusTask {
 
 function corpusPage(offset: number, index: number, total = 480): CorpusTaskPage {
   return { items: [task(index)], total, limit: 50, offset };
+}
+
+function datasetDetail(
+  id: string,
+  org: string,
+  name: string,
+): datasetApi.DatasetDetail {
+  return {
+    id,
+    org,
+    name,
+    version: "1.0.0",
+    taskCount: 14,
+    licenseExpression: "UNKNOWN",
+    sourceRevision: "a45098c",
+    derived: false,
+    provenance: {
+      sourceUpstream: `urn:ge:harbor-dataset:${name}`,
+      sourceRevisionKind: "sha256",
+      sourceRevisionValue: "a45098c",
+      sourceDigest: null,
+      converterName: "ge-harbor-dataset-curate",
+      converterVersion: "1.0.0",
+      harborVersion: "0.21.0",
+      licenseExpression: "UNKNOWN",
+      licenseSource: null,
+      notices: [],
+      createdAt: "2026-08-26T18:54:31.968066Z",
+    },
+  };
 }
 
 beforeEach(() => {
@@ -465,5 +502,178 @@ describe("BenchmarkDetail imported-task attribution", () => {
       "href",
       `/tasks/${row.id}`,
     );
+  });
+});
+
+/**
+ * The bench folded in (principal ruling, 2026-08-26). The runs are a fact
+ * about *this* benchmark, so the tab must never show another benchmark's
+ * trials — and must say so plainly when there are none rather than falling
+ * back to the whole corpus.
+ */
+describe("BenchmarkDetail results tab", () => {
+  /** The task names the bundled trial snapshot actually records. */
+  const SNAPSHOT_TASKS = [
+    "world-133-ge-task-3",
+    "world126-efa-04",
+    "world131-ib-05",
+    "world226-rm-07",
+    "world226-ta-01",
+    "world416-bb-01",
+    "world425-jcf-01",
+  ];
+
+  /**
+   * Membership is its own request, not a read of the task table — mocked as
+   * its own function for the same reason. `fetchBenchmarkTaskNames` walks the
+   * corpus at the server's page ceiling; that walk is covered against a
+   * stubbed wire in `dataset-client.test.ts`.
+   */
+  function mockMembership(memberTags: readonly string[]) {
+    vi.spyOn(datasetApi, "fetchBenchmarkTaskNames").mockResolvedValue({
+      names: new Set(
+        memberTags.flatMap((org) =>
+          SNAPSHOT_TASKS.map((name) => `${org}/${name}`),
+        ),
+      ),
+      truncated: false,
+    });
+  }
+
+  async function openResults(datasetId: string) {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(
+      corpusPage(0, 1),
+    );
+    renderDetail(datasetId);
+    await screen.findByRole("tab", { name: "Results" });
+    await userEvent.click(screen.getByRole("tab", { name: "Results" }));
+  }
+
+  it("shows only the trials belonging to the benchmark on screen", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(
+      datasetDetail(APEX_AGENTS_ID, "apex-agents", "apex-agents/apex-agents"),
+    );
+    mockMembership(["apex-agents"]);
+
+    await openResults(APEX_AGENTS_ID);
+
+    // The bundled snapshot holds 7 tasks and 14 trials.
+    expect(
+      await screen.findByText("apex-agents/world131-ib-05"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("7 tasks · 14 trials")).toBeInTheDocument();
+    // The header's task-window count belongs to the Tasks view; with the
+    // Results panel reporting its own tally, showing both reads as a bug.
+    expect(screen.queryByText(/of \d+$/)).not.toBeInTheDocument();
+  });
+
+  /**
+   * The regression Devin's finding implies. gair publishes as `org: "gair"`
+   * while its tasks are tagged otherwise, so scoping by the publication org
+   * showed it an empty tab over real runs. Membership decides instead, and it
+   * must not consult the publication org at all — which is what this asserts
+   * by giving a gair-published benchmark a membership list tagged with a
+   * different org entirely. (The snapshot only holds apex-agents-tagged
+   * runs, so the divergence is exercised on the publication side.)
+   */
+  it("shows a benchmark's trials when its publication org differs from its tasks' tag", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(
+      datasetDetail(AGENCY_BENCH_ID, "gair", "gair/agencybench"),
+    );
+    mockMembership(["apex-agents"]);
+
+    await openResults(AGENCY_BENCH_ID);
+
+    expect(
+      await screen.findByText("apex-agents/world131-ib-05"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("No runs recorded yet.")).not.toBeInTheDocument();
+  });
+
+  it("says no runs are recorded for a benchmark that owns none", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(
+      datasetDetail(AGENCY_BENCH_ID, "gair", "gair/agencybench"),
+    );
+    // Membership this benchmark really owns, and no trial names any of it.
+    mockMembership(["agencybench"]);
+
+    await openResults(AGENCY_BENCH_ID);
+
+    expect(await screen.findByText("No runs recorded yet.")).toBeInTheDocument();
+    expect(
+      screen.queryByText("apex-agents/world131-ib-05"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows nothing rather than every trial when membership comes back empty", async () => {
+    // Unknown membership must not fall back to the corpus: that would file
+    // apex-agents' runs under whichever benchmark happened to be open.
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    mockMembership([]);
+
+    await openResults(AGENCY_BENCH_ID);
+
+    expect(await screen.findByText("No runs recorded yet.")).toBeInTheDocument();
+    expect(
+      screen.queryByText("apex-agents/world131-ib-05"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("says so rather than showing an empty state when membership cannot be read", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchBenchmarkTaskNames").mockRejectedValue(
+      new Error("membership unavailable"),
+    );
+
+    await openResults(APEX_AGENTS_ID);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "membership unavailable",
+    );
+    expect(screen.queryByText("No runs recorded yet.")).not.toBeInTheDocument();
+  });
+
+  /**
+   * Provenance is a fact about the publication, not about either view of it.
+   * It briefly sat inside the Tasks branch, which hid the licence, upstream,
+   * converter, and Harbor version from anyone reading the runs.
+   */
+  it("keeps the publication's provenance visible on both tabs", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(
+      datasetDetail(APEX_AGENTS_ID, "apex-agents", "apex-agents/apex-agents"),
+    );
+    mockMembership(["apex-agents"]);
+
+    renderDetail(APEX_AGENTS_ID);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(
+      corpusPage(0, 1),
+    );
+
+    // Present on Tasks, the default view.
+    expect(await screen.findByText("harbor")).toBeInTheDocument();
+    expect(screen.getByText("0.21.0")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("tab", { name: "Results" }));
+
+    await screen.findByText("apex-agents/world131-ib-05");
+    expect(screen.getByText("harbor")).toBeInTheDocument();
+    expect(screen.getByText("0.21.0")).toBeInTheDocument();
+    expect(
+      screen.getByText("urn:ge:harbor-dataset:apex-agents/apex-agents"),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps the task list one click away, not replaced", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(
+      datasetDetail(APEX_AGENTS_ID, "apex-agents", "apex-agents/apex-agents"),
+    );
+    mockMembership(["apex-agents"]);
+
+    await openResults(APEX_AGENTS_ID);
+    await screen.findByText("apex-agents/world131-ib-05");
+    expect(screen.queryByText("Task 1")).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("tab", { name: "Tasks" }));
+    expect(await screen.findByText("Task 1")).toBeInTheDocument();
   });
 });

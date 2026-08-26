@@ -87,10 +87,29 @@ export interface TaskGroup {
   readonly validityGate: GateResult | null;
 }
 
-/** Tasks, each with every trial we hold. The cross-model unit of §8.4d. */
-export function listTaskGroups(): readonly TaskGroup[] {
+/**
+ * Tasks, each with every trial we hold. The cross-model unit of §8.4d.
+ *
+ * `taskNames` scopes the result to one benchmark by exact membership — the
+ * qualified `org-tag/name` strings that benchmark's own task list serves.
+ * `null` means the whole corpus, which is what the derived corpus row is.
+ *
+ * Membership rather than a prefix, because a benchmark's publication org and
+ * its tasks' org tag are different strings: `GET /datasets` serves gair's
+ * publication as `org: "gair"` while its tasks are tagged `agencybench`. A
+ * prefix join on the publication org showed gair an empty tab over real runs.
+ *
+ * An empty set returns `[]` rather than everything. The caller passes one
+ * while membership is still loading, and a filter that silently widened would
+ * attribute every trial to whichever benchmark happened to be open.
+ */
+export function listTaskGroups(
+  taskNames: ReadonlySet<string> | null = null,
+): readonly TaskGroup[] {
   const byTask = new Map<string, RealTrialIndexEntry[]>();
   for (const entry of TRIAL_INDEX) {
+    if (taskNames !== null && (entry.taskName === null || !taskNames.has(entry.taskName)))
+      continue;
     const key = taskVersionKey(entry);
     const group = byTask.get(key) ?? [];
     group.push(entry);

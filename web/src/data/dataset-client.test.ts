@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   DERIVED_CORPUS_ID,
   DatasetRequestError,
+  fetchBenchmarkTaskNames,
   fetchCorpusTaskPage,
   fetchDataset,
   fetchDatasets,
@@ -437,6 +438,45 @@ describe("fetchSectorFacets", () => {
 
     expect(result.items).toEqual([{ sector: "Legal", taskCount: 2 }]);
     expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it("walks a benchmark's own membership at the page ceiling, scoped by dataset", async () => {
+    // The Results tab scopes trials by this set. It must be the benchmark's
+    // whole membership, so it asks for `dataset_id` at the server's ceiling
+    // rather than reading the detail page's 50-row filtered table.
+    const fetch = vi.fn().mockResolvedValue(
+      json({
+        items: [
+          taskWire({ org: "agencybench", name: "world131-ib-05" }),
+          taskWire({
+            task_id: "22222222-ccea-4887-b7f7-d8e53cd0d2f3",
+            org: "agencybench",
+            name: "world226-ta-01",
+          }),
+        ],
+        total: 2,
+        limit: 200,
+        offset: 0,
+      }),
+    );
+    vi.stubGlobal("fetch", fetch);
+
+    const result = await fetchBenchmarkTaskNames(
+      "7c2a5b3d-5b2f-5b0f-9a3c-3a1a1c7eab22",
+      "dev-contributor",
+    );
+
+    // Qualified by the task's OWN org tag, which is what a trial records —
+    // never by the org the benchmark publishes under.
+    expect([...result.names].sort()).toEqual([
+      "agencybench/world131-ib-05",
+      "agencybench/world226-ta-01",
+    ]);
+    expect(result.truncated).toBe(false);
+    expect(fetch.mock.calls[0]?.[0]).toContain("limit=200&offset=0");
+    expect(fetch.mock.calls[0]?.[0]).toContain(
+      "dataset_id=7c2a5b3d-5b2f-5b0f-9a3c-3a1a1c7eab22",
+    );
   });
 
   it("derives when the missing route 422s through GET /tasks/{task_id}", async () => {

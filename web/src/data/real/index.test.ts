@@ -90,6 +90,29 @@ describe("authoritative gate corpus", () => {
     ).toBe(true);
   });
 
+  it("scopes task groups to a benchmark's own membership", () => {
+    // The Results tab of `/benchmarks/[id]` renders this. Membership is the
+    // benchmark's own task-name list, never a prefix of its publication org:
+    // gair publishes as `org: "gair"` while its tasks are tagged otherwise,
+    // so a prefix join showed it an empty tab over real runs.
+    const all = listTaskGroups();
+    const names = new Set(all.map((group) => group.taskName));
+    expect(listTaskGroups(names)).toHaveLength(all.length);
+
+    const one = new Set([all[0].taskName]);
+    expect(listTaskGroups(one)).toHaveLength(1);
+  });
+
+  it("returns nothing rather than everything for membership it cannot resolve", () => {
+    // The page passes an empty set while the membership walk is unresolved.
+    // Widening to the corpus there would attribute every trial to whichever
+    // benchmark happened to be open.
+    expect(listTaskGroups(new Set())).toHaveLength(0);
+    expect(listTaskGroups(new Set(["gair/never-ingested"]))).toHaveLength(0);
+    // `null` is the derived corpus row, which really is the whole corpus.
+    expect(listTaskGroups(null).length).toBeGreaterThan(0);
+  });
+
   it("uses durable identity to supply the complete cross-agent task resource", () => {
     const entry = TRIAL_INDEX[0];
     const trials = taskTrialsFor(
