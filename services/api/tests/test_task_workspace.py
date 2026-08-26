@@ -1049,3 +1049,56 @@ async def test_layered_workspace_reads_blobs_without_materialising(
 
     assert response.status_code == 200, response.text
     assert response.json()["instruction"].startswith("# unique instruction")
+
+
+async def test_fast_path_ignores_dot_and_dunder_dirs_as_dimensions(
+    api_app,
+    client,
+    session,
+    users,
+    bundle_storage,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """apex bundles ship tests/.lib/; treating it as a criteria dimension
+    suppressed every top-level tests/*.py criterion on the fast path while
+    the materialise path kept them — the browsed projection must match."""
+    root = write_bundle(tmp_path / "dot-dir-fast-path")
+    (root / "instruction.md").write_text("# dot-dir fast path uniqueness\n")
+    rubric = root / "tests" / "quality" / "rubric.toml"
+    rubric.parent.mkdir(parents=True)
+    rubric.write_text(
+        """[judge]
+judge = "claude-code"
+
+[[criterion]]
+id = "quality"
+description = "Output is correct"
+weight = 2.0
+"""
+    )
+    lib = root / "tests" / ".lib"
+    lib.mkdir(parents=True)
+    # Poisoned on purpose: if .lib were treated as a dimension, this file
+    # would be read as a criteria source and its unsupported rewardkit import
+    # would fail the projection — the fixed path never opens it.
+    (lib / "helper.py").write_text("import rewardkit.evil\n")
+    owner = Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR)
+    ingested = await ingest_bundle(session, bundle_storage, owner, root, layered=True)
+    await session.flush()
+
+    def refuse(*args: object, **kwargs: object) -> object:
+        raise AssertionError("materialise_bundle must not run for a layered read")
+
+    monkeypatch.setattr(task_workspace_service, "materialise_bundle", refuse)
+
+    response = await client.get(
+        f"/tasks/{ingested.task.task_id}/workspace",
+        headers=as_user(users["contributor"]),
+    )
+
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    # The bundle's real top-level criteria survive; nothing under .lib leaks.
+    paths = [c["path"] for c in payload["criteria"]["criteria"]]
+    assert paths == ["tests/quality/rubric.toml"], paths

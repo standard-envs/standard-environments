@@ -176,6 +176,10 @@ def _wanted_manifest_paths(
         if entry.directory
         and len(PurePosixPath(entry.path).parts) == 2
         and PurePosixPath(entry.path).parts[0] == "tests"
+        # Same exclusion as _criteria_sources: tests/.lib/ and __pycache__/
+        # are plumbing, not dimensions — apex bundles ship tests/.lib/, and
+        # counting it suppressed every top-level tests/*.py criterion.
+        and not PurePosixPath(entry.path).name.startswith((".", "__"))
     }
     wanted = [instruction, task_toml]
     for entry in sorted(by_path.values(), key=lambda item: item.path):
@@ -243,13 +247,17 @@ async def _project_from_manifest(
         return None
     total = 0
     contents: list[str] = []
-    for entry in wanted:
+    for index, entry in enumerate(wanted):
         try:
             raw = await get_bytes(entry.digest)
         except (FileNotFoundError, OSError):
             return None
         text = _decode_manifest_text(raw, entry)
-        total += len(raw)
+        # Budget criteria sources only, matching _criteria_sources — counting
+        # instruction/task.toml would reject on this path what the slow path
+        # accepts.
+        if index >= 2:
+            total += len(raw)
         if total > MAX_MANIFEST_BYTES:
             raise AuthoringValidationError("task criteria sources exceed 16 MiB")
         contents.append(text)
