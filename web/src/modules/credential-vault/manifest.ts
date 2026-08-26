@@ -15,14 +15,17 @@ export const credentialVaultConfigSchema = z.object({
   allowAdd: z.boolean().default(true),
   allowRevoke: z.boolean().default(true),
   /**
-   * Which providers the add form offers, and in which order. Configurable
-   * rather than derived from the type so a deployment that has verified only
-   * some providers' terms can offer only those, without a code change (SPEC
-   * §5.3c owes that verification per provider). Empty means all.
+   * Narrows what the add form offers, so a deployment that has verified only
+   * some providers' terms can offer only those without a code change (SPEC
+   * §5.3c owes that verification per provider).
+   *
+   * Empty means "whatever the server advertises on the agent roster" — not a
+   * hardcoded list. Free-form strings rather than an enum for the same reason
+   * the wire schema is: the server's provider set grows, and a closed enum
+   * here would make a deployment unable to name a provider its own API
+   * accepts.
    */
-  providers: z
-    .array(z.enum(["anthropic", "openai", "google", "openrouter"]))
-    .default([]),
+  providers: z.array(z.string().min(1)).default([]),
 });
 
 export type CredentialVaultConfig = z.infer<typeof credentialVaultConfigSchema>;
@@ -34,7 +37,7 @@ export const credentialVaultManifest = defineModule({
     "The per-user credential vault, OpenRouter-style: OAuth tokens and provider API keys, stored once and injected into runs as environment variables. Metadata only — no stored secret is ever readable back, by anyone.",
   version: "1.0.0",
   configSchema: credentialVaultConfigSchema,
-  requires: ["credentials"],
+  requires: ["credentials", "agentRoster"],
   writes: ["credentials.add", "credentials.revoke"],
   load: () => import("./module"),
 });

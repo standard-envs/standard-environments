@@ -1129,9 +1129,26 @@ export function useVault(devUserId: string): Vault {
     [devUserId, invalidatePrivateMetadata],
   );
 
+  /**
+   * The roster, for the add form's provider options.
+   *
+   * Not gating `isLoading`: the credential list is the page, and a roster that
+   * is slow or failing must not hide credentials the user already stored. The
+   * form renders its own "no providers advertised" state from an empty array,
+   * which is also what a roster error leaves it with.
+   */
+  const roster = useQuery({
+    queryKey: queryKeys.agents(devUserId),
+    queryFn: ({ signal }) => api.fetchAgentRoster(devUserId, signal),
+    select: (page) => page.items,
+  });
+
   const resources: ResourceEnvelope = useMemo(
-    () => ({ credentials: credentials.data }),
-    [credentials.data],
+    () => ({
+      credentials: credentials.data,
+      agentRoster: roster.data ?? [],
+    }),
+    [credentials.data, roster.data],
   );
 
   return {

@@ -1,0 +1,231 @@
+/**
+ * What a credential looks like, per provider and kind.
+ *
+ * Two separate questions live here, and keeping them apart is the point:
+ *
+ * 1. **Which provider/kind pairs should the form offer?** Derived from
+ *    `GET /agents`, which advertises `credentialProvider` and
+ *    `credentialKinds` for every native harness regardless of what the caller
+ *    has stored (`services/agents.py:165`). So the offer list follows the
+ *    server, and a provider added server-side and wired to a harness appears
+ *    with no change here.
+ * 2. **What does its secret look like?** A descriptor table, because nothing in
+ *    the API says that `openai/oauth_subscription` is a JSON file while
+ *    `openrouter/api_key` is one line of text. That is API gap 2 in the survey;
+ *    until it closes, the knowledge has to live somewhere and this is the one
+ *    place it does.
+ *
+ * A provider with no descriptor still works — it renders under its own name
+ * with a generic paste field. Unknown must degrade, not disappear: a provider
+ * the server accepts and the form hides is a credential nobody can enter.
+ */
+
+import type {
+  AgentRosterEntry,
+  CredentialHealth,
+  CredentialKind,
+  CredentialProvider,
+  KnownCredentialProvider,
+} from "@/contracts";
+
+/** How the secret is supplied. A whole file is not a thing you paste well. */
+export type SecretEntry = "paste" | "file";
+
+export interface SecretDescriptor {
+  /** What the field label says to supply, not the word "secret". */
+  readonly hint: string;
+  readonly entry: SecretEntry;
+  /** Accept filter for the file picker, when `entry` is `file`. */
+  readonly accept?: string;
+}
+
+export interface ProviderDescriptor {
+  readonly label: string;
+  /** Two letters, not an icon font: it has to survive a font that never
+   *  loaded and a theme that inverted underneath it. */
+  readonly glyph: string;
+  readonly secrets: Partial<Record<CredentialKind, SecretDescriptor>>;
+}
+
+const PASTE_FALLBACK: SecretDescriptor = {
+  hint: "Paste the credential",
+  entry: "paste",
+};
+
+export const PROVIDER_DESCRIPTORS: Record<
+  KnownCredentialProvider,
+  ProviderDescriptor
+> = {
+  anthropic: {
+    label: "Anthropic",
+    glyph: "AN",
+    secrets: {
+      oauth_subscription: {
+        hint: "Token from `claude setup-token`",
+        entry: "paste",
+      },
+      api_key: { hint: "sk-ant-…", entry: "paste" },
+    },
+  },
+  openai: {
+    label: "OpenAI",
+    glyph: "OA",
+    secrets: {
+      // A whole file. The old form said so in the label and still made you
+      // open the file and copy it out by hand.
+      oauth_subscription: {
+        hint: "Upload or paste ~/.codex/auth.json",
+        entry: "file",
+        accept: "application/json,.json",
+      },
+      api_key: { hint: "sk-…", entry: "paste" },
+    },
+  },
+  google: {
+    label: "Google",
+    glyph: "GO",
+    secrets: {
+      oauth_subscription: {
+        hint: "Terms unverified — stored, not runnable",
+        entry: "paste",
+      },
+      api_key: { hint: "AIza…", entry: "paste" },
+    },
+  },
+  openrouter: {
+    label: "OpenRouter",
+    glyph: "OR",
+    secrets: { api_key: { hint: "sk-or-v1-…", entry: "paste" } },
+  },
+};
+
+export const KIND_LABEL: Record<CredentialKind, string> = {
+  oauth_subscription: "OAuth subscription",
+  api_key: "API key",
+};
+
+function isKnown(
+  provider: CredentialProvider,
+): provider is KnownCredentialProvider {
+  return provider in PROVIDER_DESCRIPTORS;
+}
+
+/** A provider's display name — its own id when we ship no descriptor. */
+export function providerLabel(provider: CredentialProvider): string {
+  return isKnown(provider) ? PROVIDER_DESCRIPTORS[provider].label : provider;
+}
+
+/** Two letters for the row glyph, derived from the id when unknown. */
+export function providerGlyph(provider: CredentialProvider): string {
+  if (isKnown(provider)) return PROVIDER_DESCRIPTORS[provider].glyph;
+  return provider.slice(0, 2).toUpperCase() || "??";
+}
+
+/** How to ask for this pair's secret, defaulting to a plain paste field. */
+export function secretDescriptor(
+  provider: CredentialProvider,
+  kind: CredentialKind,
+): SecretDescriptor {
+  if (!isKnown(provider)) return PASTE_FALLBACK;
+  return PROVIDER_DESCRIPTORS[provider].secrets[kind] ?? PASTE_FALLBACK;
+}
+
+export interface ProviderOption {
+  readonly provider: CredentialProvider;
+  readonly label: string;
+  /** The kinds the server says satisfy some harness, in a stable order. */
+  readonly kinds: readonly CredentialKind[];
+}
+
+const KIND_ORDER: readonly CredentialKind[] = ["oauth_subscription", "api_key"];
+
+/**
+ * The provider/kind pairs to offer, read off the agent roster.
+ *
+ * `allowed` is the deployment's own narrowing (the module's `providers`
+ * config); empty means "whatever the server advertises". A roster entry with no
+ * `credentialProvider` is a harness that needs no credential and contributes
+ * nothing here.
+ *
+ * Returns `[]` when the roster is empty, and the caller renders that as the
+ * honest "the server advertises none" rather than substituting a guess — a
+ * hardcoded fallback list is exactly how a form ends up offering a provider the
+ * server will refuse.
+ */
+export function providerOptionsFromRoster(
+  roster: readonly AgentRosterEntry[],
+  allowed: readonly CredentialProvider[] = [],
+): readonly ProviderOption[] {
+  const kindsByProvider = new Map<CredentialProvider, Set<CredentialKind>>();
+  for (const agent of roster) {
+    const provider = agent.credentialProvider;
+    if (!provider) continue;
+    if (allowed.length > 0 && !allowed.includes(provider)) continue;
+    const kinds = kindsByProvider.get(provider) ?? new Set<CredentialKind>();
+    for (const kind of agent.credentialKinds) kinds.add(kind);
+    kindsByProvider.set(provider, kinds);
+  }
+
+  return [...kindsByProvider.entries()]
+    .map(([provider, kinds]) => ({
+      provider,
+      label: providerLabel(provider),
+      kinds: KIND_ORDER.filter((kind) => kinds.has(kind)),
+    }))
+    .filter((option) => option.kinds.length > 0)
+    .sort((a, b) => a.label.localeCompare(b.label));
+}
+
+/* ── health ───────────────────────────────────────────────────────────── */
+
+export interface HealthPresentation {
+  readonly label: string;
+  readonly tone: "ok" | "warn" | "err" | "neutral";
+}
+
+/**
+ * How each health state reads on screen.
+ *
+ * `expiring_soon` and `unknown` are both runnable (`RUNNABLE_HEALTH`), so
+ * neither is an error — but neither is silent either. That is the whole reason
+ * the server returns six values instead of a boolean, and rendering them as one
+ * would throw the distinction away at the last step.
+ */
+const HEALTH: Record<CredentialHealth, HealthPresentation> = {
+  valid: { label: "valid", tone: "ok" },
+  expiring_soon: { label: "expiring soon", tone: "warn" },
+  expired: { label: "expired", tone: "err" },
+  revoked: { label: "revoked", tone: "neutral" },
+  unsupported: { label: "unsupported", tone: "err" },
+  // Not merged into `valid`: no expiry recorded means we have not checked, not
+  // that it is fine. Still runnable, so it is neutral rather than a warning.
+  unknown: { label: "expiry unknown", tone: "neutral" },
+};
+
+export function healthPresentation(
+  health: CredentialHealth,
+): HealthPresentation {
+  return HEALTH[health] ?? HEALTH.unknown;
+}
+
+/**
+ * The expiry line, in whole days.
+ *
+ * Rounded down deliberately: a token with 23 hours left should read "expires
+ * today", never "expires in 1 day". `expiring_soon` is computed server-side
+ * against a threshold this client cannot see (survey API gap 3), so the day
+ * count here informs the sentence and never decides the state — the chip is
+ * always the server's word.
+ */
+export function expiryNote(
+  expiresAt: string | undefined,
+  now = Date.now(),
+): string | null {
+  if (!expiresAt) return null;
+  const at = Date.parse(expiresAt);
+  if (Number.isNaN(at)) return null;
+  const days = Math.floor((at - now) / 86_400_000);
+  if (days < 0) return `expired ${-days === 1 ? "yesterday" : `${-days} days ago`}`;
+  if (days === 0) return "expires today";
+  return `expires in ${days === 1 ? "1 day" : `${days} days`}`;
+}

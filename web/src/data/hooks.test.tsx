@@ -771,6 +771,18 @@ describe("useAgentRoster", () => {
 });
 
 describe("useVault", () => {
+  // The vault now reads the agent roster too, for the add form's provider
+  // options. Unmocked it reaches real `fetch` and the test hangs rather than
+  // failing, which reads like a deadlock in the hook under test.
+  beforeEach(() => {
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [],
+      total: 0,
+      limit: 50,
+      offset: 0,
+    });
+  });
+
   it("isolates credential metadata by identity and aborts the old request", async () => {
     const loads = vi.spyOn(api, "fetchCredentials").mockImplementation(
       async (devUserId: string) => [
@@ -780,6 +792,7 @@ describe("useVault", () => {
             : "9a9e3327-38ae-451e-a486-cebc7ce60ff5",
           provider: "openrouter",
           kind: "api_key",
+          health: "unknown" as const,
           label: devUserId,
           fingerprint: "metadata",
           hint: "sk-or-v1…safe",
@@ -821,6 +834,7 @@ describe("useVault", () => {
       id: "d13b3791-bba3-4ba8-a328-ad21f0696510",
       provider: "openrouter",
       kind: "api_key",
+      health: "unknown" as const,
       label: "router",
       fingerprint: "metadata",
       hint: "sk-or-v1…safe",

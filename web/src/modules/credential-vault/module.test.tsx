@@ -2,7 +2,11 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
-import { MIN_CREDENTIAL_LENGTH, type Credential } from "@/contracts";
+import {
+  MIN_CREDENTIAL_LENGTH,
+  type AgentRosterEntry,
+  type Credential,
+} from "@/contracts";
 import * as fixtures from "@/data/fixtures";
 
 import type { ActionMap, ModuleCapabilities } from "../types";
@@ -27,10 +31,37 @@ function config(overrides: Partial<CredentialVaultConfig> = {}): CredentialVault
   return credentialVaultConfigSchema.parse(overrides);
 }
 
+/**
+ * A roster row is what tells the form a provider/kind pair is worth offering.
+ * Only the fields `providerOptionsFromRoster` reads matter here; the rest of
+ * `AgentRosterEntry` is model-catalog detail this module never touches.
+ */
+export function rosterEntry(
+  name: string,
+  credentialProvider: string,
+  credentialKinds: AgentRosterEntry["credentialKinds"],
+): AgentRosterEntry {
+  return {
+    name,
+    state: "unavailable",
+    credentialProvider,
+    credentialKinds,
+    modelCatalog: { state: "unknown", choices: [] },
+  };
+}
+
+const ROSTER: readonly AgentRosterEntry[] = [
+  rosterEntry("claude-code", "anthropic", ["oauth_subscription", "api_key"]),
+  rosterEntry("codex", "openai", ["oauth_subscription", "api_key"]),
+  rosterEntry("gemini-cli", "google", ["oauth_subscription"]),
+  rosterEntry("openrouter", "openrouter", ["api_key"]),
+];
+
 function renderVault(
   credentials: readonly Credential[] = fixtures.credentials,
   overrides: Partial<CredentialVaultConfig> = {},
   actions: Partial<ActionMap> = {},
+  agentRoster: readonly AgentRosterEntry[] = ROSTER,
 ) {
   const add = actions["credentials.add"] ?? vi.fn(async () => {});
   const revoke = actions["credentials.revoke"] ?? vi.fn(async () => {});
@@ -38,7 +69,7 @@ function renderVault(
     <CredentialVault
       instanceId="cv"
       config={config(overrides)}
-      data={{ credentials }}
+      data={{ credentials, agentRoster }}
       actions={{ "credentials.add": add, "credentials.revoke": revoke }}
       capabilities={CAPS}
     />,
