@@ -676,7 +676,11 @@ def _check_harbor_version() -> Finding:
     # 2. The binary on PATH -- what actually executes trials.
     path = shutil.which("harbor")
     if path is None:
-        return Finding("harbor", False, f"not on PATH (pinned at {pin})")
+        # An absent binary must not hide an already-found module mismatch:
+        # fixing PATH and re-running would otherwise "cure" a drift that was
+        # never reported (Devin, PR 83).
+        problems.append(f"not on PATH (pinned at {pin})")
+        return Finding("harbor", False, "; ".join(problems))
 
     out = subprocess.run([path, "--version"], capture_output=True, text=True)
     found = (out.stdout or out.stderr).strip().splitlines()

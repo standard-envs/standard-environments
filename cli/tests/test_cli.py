@@ -419,3 +419,19 @@ def test_criteria_list_json_is_parseable():
     assert result.exit_code == 0
     groups = json.loads(result.output)
     assert len(groups["rewardkit (built-in)"]) == 23
+
+
+def test_doctor_reports_module_drift_even_when_the_binary_is_absent(monkeypatch):
+    """An empty PATH must not swallow an already-detected module mismatch.
+
+    The absent-binary early return used to discard the accumulated problems,
+    so fixing PATH re-ran a doctor that had never reported the drift it saw.
+    """
+    from ge_cli import main as cli_main
+
+    monkeypatch.setattr(cli_main, "installed_harbor_commit", lambda: "0" * 40)
+    monkeypatch.setattr(cli_main.shutil, "which", lambda name: None)
+    finding = cli_main._check_harbor_version()
+    assert finding.ok is False
+    assert "importable harbor module" in finding.detail
+    assert "not on PATH" in finding.detail
