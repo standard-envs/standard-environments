@@ -143,7 +143,7 @@ function IdentityTasksPage({
                     {task.domain}
                   </td>
                   <td className="px-3.5 py-2.5">
-                    <StateChip state={task.state} />
+                    <StateChip state={task.state} provenance={task.provenance} />
                   </td>
                   <td className="px-3.5 py-2.5 font-mono text-[11.5px] text-muted">
                     {task.criteriaCount ?? <span className="text-faint">—</span>}
@@ -164,19 +164,35 @@ function IdentityTasksPage({
                   </td>
                   {capabilities.canWrite ? (
                     <td className="px-3.5 py-2.5">
-                      <button
-                        type="button"
-                        className="button-secondary"
-                        aria-label={`Fork ${task.org}/${task.name}`}
-                        onClick={() => {
-                          setForkTaskId(task.id);
-                          setForkName(`${task.name}-fork`);
-                          setForkDraftId(undefined);
-                          setForkError(undefined);
-                        }}
-                      >
-                        Fork
-                      </button>
+                      {task.provenance === "benchmark_reference" ? (
+                        // Author attribution is for user-authored or
+                        // user-cloned work, same principle as the status
+                        // chip. An imported benchmark task was never forked
+                        // by anyone at this org — the "author" is the
+                        // benchmark it was published from, named by the
+                        // task's own `org` column (`GET /tasks` carries no
+                        // dataset linkage per row, so this is the org tag
+                        // the ingest actually gave the task -- it can differ
+                        // from a publication's own `org`, e.g. gair's
+                        // agencybench import tags its tasks `agencybench`).
+                        <span className="font-mono text-[11.5px] text-muted">
+                          {task.org}
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          className="button-secondary"
+                          aria-label={`Fork ${task.org}/${task.name}`}
+                          onClick={() => {
+                            setForkTaskId(task.id);
+                            setForkName(`${task.name}-fork`);
+                            setForkDraftId(undefined);
+                            setForkError(undefined);
+                          }}
+                        >
+                          Fork
+                        </button>
+                      )}
                     </td>
                   ) : null}
                 </tr>

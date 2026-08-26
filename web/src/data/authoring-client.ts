@@ -56,6 +56,7 @@ const taskWireSchema = z.object({
   version: z.number().int().positive(),
   digest,
   state: reviewState,
+  provenance: z.enum(["contributed", "benchmark_reference"]),
   contributor_id: z.string().min(1),
   title: z.string().min(1),
   domain: z.string(),
@@ -658,6 +659,7 @@ export async function loadAuthoringWorkspace(
       apps: task.app_slugs.map((slug) => ({ id: slug, name: slug })),
       gate: gateChecks(draftGate.validity_gate),
       state: task.state,
+      provenance: task.provenance,
     },
     criteria: mapCriteria(criteria),
   };

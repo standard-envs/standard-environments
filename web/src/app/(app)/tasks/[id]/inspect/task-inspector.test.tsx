@@ -72,6 +72,7 @@ function inspection(overrides: Partial<TaskInspection> = {}): TaskInspection {
     },
     bundleUrl: "https://storage.invalid/bundle.tar.gz",
     canEdit: false,
+    provenance: "benchmark_reference",
     ...overrides,
   };
 }
@@ -154,6 +155,29 @@ describe("TaskInspector", () => {
     // The pane header and the gate row both name the outcome.
     expect(screen.getAllByText("passing")).toHaveLength(2);
     expect(load).toHaveBeenCalledWith(TASK_ID, "dev-contributor", expect.anything());
+  });
+
+  it("renders no status chip for an imported benchmark task", async () => {
+    vi.spyOn(datasetApi, "fetchTaskInspection").mockResolvedValue(
+      inspection({ provenance: "benchmark_reference", state: "draft" }),
+    );
+    vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
+
+    renderInspector();
+
+    await screen.findByText("Reconcile every ledger entry against the bank statement.");
+    expect(screen.queryByText("draft")).not.toBeInTheDocument();
+  });
+
+  it("shows the status chip for a contributed task", async () => {
+    vi.spyOn(datasetApi, "fetchTaskInspection").mockResolvedValue(
+      inspection({ provenance: "contributed", state: "accepted" }),
+    );
+    vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
+
+    renderInspector();
+
+    expect(await screen.findByText("accepted")).toBeInTheDocument();
   });
 
   it("surfaces the MCP servers the task declares in task.toml", async () => {

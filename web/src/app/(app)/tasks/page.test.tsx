@@ -46,6 +46,7 @@ function taskPage(offset: number, title: string): Page<TaskSummary> {
         updatedAt: "2026-08-21T12:00:00Z",
         criteriaCount: null,
         lastScore: null,
+        provenance: "contributed",
       },
     ],
     total: 2,
@@ -107,6 +108,52 @@ describe("TasksPage", () => {
     expect(await screen.findByText("Page one")).toBeInTheDocument();
     expect(screen.queryByText("Page zero")).not.toBeInTheDocument();
     expect(screen.getByText("2 bundles")).toBeInTheDocument();
+  });
+
+  it("shows the benchmark org as author instead of Fork, and no status chip", async () => {
+    // provenance: benchmark_reference — an imported task, never forked by
+    // anyone at this org, and its wire `state` is an ingest default rather
+    // than a meaningful review status.
+    vi.spyOn(api, "fetchTaskList").mockResolvedValue({
+      items: [
+        {
+          id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+          org: "apex-agents",
+          name: "research-scenario1",
+          title: "Research scenario 1",
+          domain: "finance",
+          state: "draft",
+          version: "1",
+          updatedAt: "2026-08-21T12:00:00Z",
+          criteriaCount: null,
+          lastScore: null,
+          provenance: "benchmark_reference",
+        },
+      ],
+      total: 1,
+      limit: 50,
+      offset: 0,
+    });
+
+    renderPage();
+
+    await screen.findByText("Research scenario 1");
+    expect(
+      screen.queryByRole("button", { name: /Fork apex-agents/ }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("apex-agents")).toBeInTheDocument();
+    expect(screen.queryByText("draft")).not.toBeInTheDocument();
+  });
+
+  it("keeps Fork and the status chip for a contributed task", async () => {
+    vi.spyOn(api, "fetchTaskList").mockResolvedValue(taskPage(0, "Page zero"));
+
+    renderPage();
+
+    expect(
+      await screen.findByRole("button", { name: "Fork acme/page-zero" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("accepted")).toBeInTheDocument();
   });
 
   it("renders empty and failed source pages without fixture fallback", async () => {

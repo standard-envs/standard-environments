@@ -995,6 +995,7 @@ function taskSummaryPage(offset: number, title: string): Page<TaskSummary> {
         updatedAt: "2026-08-21T12:00:00Z",
         criteriaCount: 0,
         lastScore: null,
+        provenance: "contributed",
       },
     ],
     total: 2,

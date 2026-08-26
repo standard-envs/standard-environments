@@ -292,6 +292,7 @@ describe("fetchTaskList", () => {
           updatedAt: "2026-08-21T12:00:00Z",
           criteriaCount: null,
           lastScore: null,
+          provenance: "benchmark_reference",
         },
       ],
       total: 1,

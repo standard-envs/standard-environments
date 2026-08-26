@@ -53,7 +53,7 @@ export function TaskInspector({ taskId }: { taskId: string }) {
         <span className="text-faint">/</span>
         <b className="font-mono text-[12.5px] font-medium">{task.name}</b>
         <span className="font-mono text-[10.5px] text-faint">v{task.version}</span>
-        <StateChip state={task.state} />
+        <StateChip state={task.state} provenance={task.provenance} />
         <Chip>{task.domain}</Chip>
         <Chip title={task.digest}>{task.digest.slice(0, 13)}…</Chip>
         <div className="flex-1" />
