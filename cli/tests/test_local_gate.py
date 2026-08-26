@@ -952,6 +952,41 @@ def test_doctor_catches_a_matching_version_over_the_wrong_commit(monkeypatch, tm
     assert "GE_RUNNER__HARBOR_BIN" in finding.detail
 
 
+def test_doctor_reports_every_disagreement_not_just_the_first(monkeypatch, tmp_path):
+    """A git pin still compares versions; a version mismatch still shows the SHA.
+
+    Returning on the first mismatch sends someone to fix half the problem and
+    re-run. All three installations are checked before anything is reported.
+    """
+    from ge_core.harbor.pin import HarborPin
+
+    sha = "c" * 40
+    binary = tmp_path / "harbor"
+    binary.write_text("#!/nonexistent/python\n")
+    monkeypatch.setattr(
+        main_module, "harbor_pin", lambda: HarborPin("git", None, "https://x/y", sha)
+    )
+    monkeypatch.setattr(main_module, "pinned_harbor_version", lambda: "0.21.0")
+    # Every one of the three disagrees.
+    monkeypatch.setattr(main_module, "installed_harbor_commit", lambda: "d" * 40)
+    monkeypatch.setattr(main_module.shutil, "which", lambda _n: str(binary))
+    monkeypatch.setattr(
+        main_module.subprocess,
+        "run",
+        lambda *a, **k: SimpleNamespace(stdout="0.20.0", stderr="", returncode=0),
+        raising=False,
+    )
+    monkeypatch.setattr(main_module, "_harbor_commit_of", lambda _p: "e" * 40)
+
+    finding = main_module._check_harbor_version()
+
+    assert finding.ok is False
+    assert "importable harbor module" in finding.detail
+    assert "0.20.0" in finding.detail  # the version comparison still ran
+    assert "d" * 40 in finding.detail
+    assert "e" * 40 in finding.detail
+
+
 def test_doctor_passes_when_the_path_binary_is_the_pinned_commit(monkeypatch, tmp_path):
     from ge_core.harbor.pin import HarborPin
 

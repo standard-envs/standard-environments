@@ -26,6 +26,40 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
+      # The `harbor` extra is pinned to a commit in a PRIVATE repo
+      # (davidbzyk/harbor-patches), so a bare `uv sync` fails here with no
+      # credential -- the runner has no git identity at all. A read-only deploy
+      # key is the narrowest thing that works: it grants one repo, read only,
+      # and cannot reach anything else in the org the way a PAT would.
+      #
+      # `insteadOf` rewrites the https URL the lockfile records into ssh, so
+      # the pin itself stays a plain https reference that a human can paste
+      # into a browser. Nothing about the declared pin changes for CI.
+      - name: Authenticate to the private Harbor fork
+        env:
+          HARBOR_PATCHES_DEPLOY_KEY: ${{ secrets.HARBOR_PATCHES_DEPLOY_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${HARBOR_PATCHES_DEPLOY_KEY}" ]; then
+            echo "::error::HARBOR_PATCHES_DEPLOY_KEY is unset; the harbor pin cannot resolve" >&2
+            exit 1
+          fi
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          ssh-keyscan -t rsa,ecdsa,ed25519 github.com >> ~/.ssh/known_hosts 2>/dev/null
+          chmod 600 ~/.ssh/known_hosts
+          eval "$(ssh-agent -s)"
+          # The key reaches ssh-add on stdin, never as a file or an argv value.
+          printf '%s\n' "${HARBOR_PATCHES_DEPLOY_KEY}" | ssh-add - >/dev/null 2>&1
+          git config --global \
+            url."ssh://git@github.com/davidbzyk/harbor-patches".insteadOf \
+            "https://github.com/davidbzyk/harbor-patches"
+          # ssh-agent's socket dies with this step, so export it for later ones.
+          {
+            echo "SSH_AUTH_SOCK=${SSH_AUTH_SOCK}"
+            echo "SSH_AGENT_PID=${SSH_AGENT_PID}"
+          } >> "$GITHUB_ENV"
+
       - run: uv sync --locked --all-packages
       - run: cd web && pnpm install --frozen-lockfile
       # The full native-Postgres/unit/browser gate runs once before every push

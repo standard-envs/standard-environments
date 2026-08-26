@@ -325,7 +325,17 @@ function AddCredentialForm({
             onChange={(e) => {
               const next = e.target.value as CredentialProvider;
               setProvider(next);
-              if (next === "openrouter") setKind("api_key");
+              // Constrain the kind to what the new provider actually offers.
+              // This was `if (next === "openrouter") setKind("api_key")`, which
+              // was correct while OpenRouter was the only single-kind provider
+              // and silently wrong the moment Antigravity arrived: switching to
+              // it with `api_key` selected left a pair the form still submits
+              // and `env_for` refuses, so the user got a 422 for a combination
+              // the picker had offered them. Keeping the current kind when it
+              // is still valid means changing provider does not quietly move a
+              // deliberate OAuth choice to an API key.
+              const offered = PROVIDER_KINDS[next];
+              if (!offered.includes(kind)) setKind(offered[0]);
             }}
           >
             {providers.map((value) => (

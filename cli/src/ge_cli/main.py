@@ -637,13 +637,21 @@ def doctor() -> None:
 
 
 def _check_harbor_version() -> Finding:
-    """`harbor`'s version on PATH, against the pin ge-core declares.
+    """Is the Harbor that will actually run a trial the Harbor we pinned?
 
-    Under a git pin (ticket 125) the version alone cannot answer "is this the
-    Harbor we conform to" -- the fork's `--version` still prints its upstream
-    base. So the commit is checked too, and both are reported: a matching
-    version over the wrong commit is exactly the silent drift this exists to
-    catch.
+    **Three separate installations can disagree, and two of them are invisible
+    to a version string.** The pin is a declaration; the importable
+    distribution is what our code imports; the binary on PATH is what
+    `LocalHarborRunner` executes (`RunnerSettings.harbor_bin` defaults to plain
+    `"harbor"`). Observed live: a `uv tool` install of upstream 0.21.0 on PATH
+    while the worktree venv held the fork — trials ran against upstream and
+    every version comparison said "matches", because a fork's `--version`
+    prints its upstream base.
+
+    So every fact is gathered before anything is reported, rather than
+    returning on the first mismatch. A commit mismatch that hides the version,
+    or a version mismatch that hides the commit, sends someone to fix half the
+    problem and re-run.
     """
     try:
         declared = harbor_pin()
@@ -651,20 +659,21 @@ def _check_harbor_version() -> Finding:
     except PinUnreadable as exc:
         return Finding("harbor", False, f"cannot read the pin: {exc}")
 
+    problems: list[str] = []
+
+    # 1. The importable distribution -- what `import harbor` resolves to.
     if declared.kind == "git":
         try:
-            installed_commit = installed_harbor_commit()
+            module_commit = installed_harbor_commit()
         except PinUnreadable as exc:
             return Finding("harbor", False, f"cannot read the pin: {exc}")
-        if installed_commit != declared.commit:
-            return Finding(
-                "harbor",
-                False,
-                f"installed harbor is at {installed_commit or 'no recorded commit'}, "
-                f"but ge-core pins {declared.identity}; our task digest "
-                "reimplements Harbor's and drifts silently",
+        if module_commit != declared.commit:
+            problems.append(
+                f"the importable harbor module is at "
+                f"{module_commit or 'no recorded commit'}"
             )
 
+    # 2. The binary on PATH -- what actually executes trials.
     path = shutil.which("harbor")
     if path is None:
         return Finding("harbor", False, f"not on PATH (pinned at {pin})")
@@ -676,32 +685,26 @@ def _check_harbor_version() -> Finding:
     # is the more common CLI convention and costs one line to tolerate.
     installed = installed.rsplit(" ", 1)[-1] if installed else ""
     if installed != pin:
-        return Finding(
-            "harbor",
-            False,
-            f"{installed or 'unknown'} at {path}, but ge-core pins harbor=={pin}; "
-            "our task digest reimplements Harbor's and drifts silently",
+        problems.append(
+            f"the binary at {path} reports {installed or 'unknown'} rather than {pin}"
         )
 
-    # The version matching is not enough, and under a git pin it is barely
-    # evidence at all. **The binary on PATH is a different installation from
-    # the importable distribution checked above**, and it is what actually
-    # executes every trial -- `RunnerSettings.harbor_bin` defaults to plain
-    # `"harbor"`. Observed live: a `uv tool` install of upstream 0.21.0 on PATH
-    # while this worktree's venv held the fork, so trials ran against upstream
-    # and every version comparison said "matches". A fork's `--version` prints
-    # its upstream base, so nothing about the version could ever have caught it.
-    on_path_commit = _harbor_commit_of(path)
-    if declared.kind == "git" and on_path_commit != declared.commit:
+    if declared.kind == "git":
+        on_path_commit = _harbor_commit_of(path)
+        if on_path_commit != declared.commit:
+            problems.append(
+                f"the binary at {path} is {on_path_commit or 'not a git install'}"
+            )
+
+    if problems:
         return Finding(
             "harbor",
             False,
-            f"{installed} at {path} is "
-            f"{on_path_commit or 'not a git install'}, but ge-core pins "
-            f"{declared.identity}; the version matches and the code does not, "
-            "which is the drift this check exists to catch. Set "
-            "GE_RUNNER__HARBOR_BIN to the pinned install, or reinstall the "
-            "tool from the pin",
+            f"ge-core pins {declared.identity}, but "
+            + "; ".join(problems)
+            + ". Our task digest reimplements Harbor's and drifts silently; set "
+            "GE_RUNNER__HARBOR_BIN to the pinned install, or reinstall the tool "
+            "from the pin",
         )
     return Finding(
         "harbor", True, f"{installed} at {path} (matches {declared.identity})"
