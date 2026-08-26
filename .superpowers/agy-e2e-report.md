@@ -193,6 +193,31 @@ POST /jobs {"env":{"REWARDKIT_JUDGE":"antigravity-cli"}} HTTP 422   (harness ≠
 
 `services/api/openapi.json` regenerated (+20 lines for the new variant).
 
+The openapi test restated the same list a *fourth* time and went red on the
+fix; it now derives the variant names from the union too, so what it asserts is
+the thing only it can assert — that every published variant is closed
+(`additionalProperties: false`). Adding a judge is now one edit plus a
+migration, instead of four edits three of which pass their own tests.
+
+### Verification after the fix
+
+```
+uv run pytest packages/ge-core/tests services/api/tests/test_credentials.py \
+  services/api/tests/test_jobs_api.py services/api/tests/test_migrations.py \
+  services/api/tests/test_agents_roster.py services/api/tests/test_cli_credentials.py \
+  services/api/tests/test_bundles.py cli/tests -q
+  838 passed, 5 deselected
+
+uv run ruff check packages/ services/ cli/          All checks passed!
+uv run mypy packages/ge-core/src services/api/src cli/src   no issues, 137 files
+make contracts                                       exit 0
+```
+
+Focused suites only, run after confirming the machine was clear of other
+pytest processes. The stack, the containers, and every staged copy of any
+credential were torn down; a scan of the whole diff for credential-shaped
+strings returns only the four obvious `not-a-real-…` placeholders in tests.
+
 ## 5. What is still unproven
 
 - **The agy harness has never executed.** Blocked on the token. Everything up
