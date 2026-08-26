@@ -1,4 +1,5 @@
 import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
 import { FileTree } from "./file-tree";
@@ -25,14 +26,23 @@ const ENTRIES: readonly ManifestEntry[] = [
 ];
 
 describe("FileTree", () => {
-  it("orders a directory before its contents and shows basenames", () => {
+  it("starts collapsed and expands a directory on click", async () => {
+    const user = userEvent.setup();
     render(<FileTree entries={ENTRIES} />);
 
-    const paths = screen
+    const collapsed = screen
       .getAllByRole("row")
       .slice(1)
       .map((row) => within(row).getAllByRole("cell")[0]?.textContent);
-    expect(paths).toEqual(["·task.toml", "▸tests/", "·run.py"]);
+    // Collapsed by default: nested run.py is hidden until tests/ opens.
+    expect(collapsed).toEqual(["·task.toml", "▸tests/"]);
+
+    await user.click(screen.getByRole("button", { name: /tests\// }));
+    const expanded = screen
+      .getAllByRole("row")
+      .slice(1)
+      .map((row) => within(row).getAllByRole("cell")[0]?.textContent);
+    expect(expanded).toEqual(["·task.toml", "▾tests/", "·run.py"]);
     // The full path stays reachable, so a nested basename is never ambiguous.
     expect(screen.getByTitle("tests/run.py")).toBeInTheDocument();
   });
@@ -45,8 +55,10 @@ describe("FileTree", () => {
     ).toBeInTheDocument();
   });
 
-  it("renders mode and a truncated digest, with the full digest available", () => {
+  it("renders mode and a truncated digest, with the full digest available", async () => {
+    const user = userEvent.setup();
     render(<FileTree entries={ENTRIES} />);
+    await user.click(screen.getByRole("button", { name: /tests\// }));
 
     expect(screen.getByText("0755")).toBeInTheDocument();
     expect(screen.getAllByTitle(DIGEST)).toHaveLength(2);

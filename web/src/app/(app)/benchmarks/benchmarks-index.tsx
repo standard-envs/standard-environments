@@ -56,7 +56,10 @@ export function BenchmarksIndex() {
             No published benchmarks are visible.
           </p>
         ) : (
-          <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          /* A vertical list, not a card grid — benchmarks read as a catalog
+             (principal, 2026-08-26), and one column stays scannable as the
+             count grows. */
+          <div className="mt-5 flex flex-col gap-3">
             {rows.map((benchmark) => (
               <BenchmarkCard key={benchmark.id} benchmark={benchmark} />
             ))}

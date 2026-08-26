@@ -1,3 +1,7 @@
+"use client";
+
+import { useState } from "react";
+
 import type { ManifestEntry } from "@/data/dataset-client";
 import { formatBytes } from "@/lib/utils";
 
@@ -6,8 +10,11 @@ import { formatBytes } from "@/lib/utils";
  *
  * Nothing here fetches: paths, sizes, modes, and digests are all the manifest
  * already says, which is what makes browsing a 480-task corpus cost nothing.
- * Pure props-in / DOM-out, so it is testable without a server and reusable by
- * the draft surfaces later.
+ *
+ * Directories collapse, and start collapsed (principal, 2026-08-26): a task
+ * can carry hundreds of files, and a fully expanded dump buries the handful
+ * of top-level entries that orient the reader. A row is visible only while
+ * every ancestor directory is open.
  */
 
 /** Sorted so a directory precedes its contents and siblings read alphabetically. */
@@ -23,11 +30,41 @@ function basename(path: string): string {
   return path.slice(path.lastIndexOf("/") + 1);
 }
 
+function parentOf(path: string): string | null {
+  const cut = path.lastIndexOf("/");
+  return cut === -1 ? null : path.slice(0, cut);
+}
+
+function ancestorsOpen(path: string, open: ReadonlySet<string>): boolean {
+  for (
+    let parent = parentOf(path);
+    parent !== null;
+    parent = parentOf(parent)
+  ) {
+    if (!open.has(parent)) return false;
+  }
+  return true;
+}
+
 export function FileTree({ entries }: { entries: readonly ManifestEntry[] }) {
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const rows = ordered(entries);
   const files = rows.filter((entry) => !entry.directory);
   const directories = rows.length - files.length;
   const bytes = files.reduce((total, file) => total + (file.sizeBytes ?? 0), 0);
+  const visible = rows.filter((entry) => ancestorsOpen(entry.path, open));
+
+  function toggle(path: string) {
+    setOpen((current) => {
+      const next = new Set(current);
+      if (next.has(path)) {
+        next.delete(path);
+      } else {
+        next.add(path);
+      }
+      return next;
+    });
+  }
 
   if (rows.length === 0) {
     return (
@@ -50,25 +87,38 @@ export function FileTree({ entries }: { entries: readonly ManifestEntry[] }) {
           </tr>
         </thead>
         <tbody>
-          {rows.map((entry) => (
+          {visible.map((entry) => (
             <tr
               key={entry.path}
               className="border-b border-border-soft hover:bg-elev"
             >
               <td className="px-3.5 py-1.5">
-                <span
-                  className="font-mono text-[12px]"
-                  style={{ paddingLeft: `${depthOf(entry.path) * 14}px` }}
-                  title={entry.path}
-                >
-                  <span className="mr-1.5 text-faint">
-                    {entry.directory ? "▸" : "·"}
+                {entry.directory ? (
+                  <button
+                    type="button"
+                    aria-expanded={open.has(entry.path)}
+                    onClick={() => toggle(entry.path)}
+                    className="block w-full text-left font-mono text-[12px]"
+                    style={{ paddingLeft: `${depthOf(entry.path) * 14}px` }}
+                    title={entry.path}
+                  >
+                    <span className="mr-1.5 text-faint">
+                      {open.has(entry.path) ? "▾" : "▸"}
+                    </span>
+                    <span className="text-muted">
+                      {basename(entry.path)}/
+                    </span>
+                  </button>
+                ) : (
+                  <span
+                    className="font-mono text-[12px]"
+                    style={{ paddingLeft: `${depthOf(entry.path) * 14}px` }}
+                    title={entry.path}
+                  >
+                    <span className="mr-1.5 text-faint">·</span>
+                    <span>{basename(entry.path)}</span>
                   </span>
-                  <span className={entry.directory ? "text-muted" : undefined}>
-                    {basename(entry.path)}
-                    {entry.directory ? "/" : ""}
-                  </span>
-                </span>
+                )}
               </td>
               <td className="px-3.5 py-1.5 font-mono text-[11px] text-faint">
                 {entry.mode ?? "—"}

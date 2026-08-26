@@ -117,8 +117,9 @@ class ApiSettings(BaseSettings):
     cors_origins: list[str] = ["http://localhost:3000"]
     #: Cap on how many rows any list endpoint will return, whatever the caller
     #: asks for. An unbounded list endpoint is a denial of service with good
-    #: intentions.
-    max_page_size: int = 200
+    #: intentions. 500 by principal request (2026-08-26): the benchmark task
+    #: view offers up to 500 per page, and a silently clamped 500 would lie.
+    max_page_size: int = 500
     #: Beast-local checkout roots. They are control-plane configuration, never
     #: persisted in a definition, workflow argument, manifest, or API response.
     dataset_catalog_root: Path = Path.home() / "HDD14TB/datasets/harbor-datasets"
