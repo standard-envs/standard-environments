@@ -22,10 +22,14 @@ from ge_api.services.dataset_catalog import (
 from ge_api.services.dataset_pipelines import (
     DatasetWorkflowClient,
     PipelineBlocked,
+    PipelineCancellationDispatchFailed,
     PipelineNotFound,
+    PipelineRunNotFound,
+    PipelineRunTerminal,
     list_definitions,
     list_runs,
     replace_catalog_snapshot,
+    request_cancel,
     start_run,
 )
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
@@ -110,6 +114,38 @@ async def get_dataset_pipeline_runs(
         limit=limit,
         offset=offset,
     )
+
+
+@router.post(
+    "/runs/{run_id}/cancel",
+    response_model=DatasetPipelineRunRead,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def cancel_dataset_pipeline_run(
+    principal: Admin,
+    session: DbSession,
+    workflow: WorkflowClient,
+    run_id: UUID,
+) -> DatasetPipelineRunRead:
+    del principal
+    try:
+        run = await request_cancel(session, workflow, run_id=run_id)
+    except PipelineRunNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "pipeline_run_not_found"},
+        ) from exc
+    except PipelineRunTerminal as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "pipeline_run_terminal", "status": exc.status},
+        ) from exc
+    except PipelineCancellationDispatchFailed as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"code": "cancellation_dispatch_failed"},
+        ) from exc
+    return DatasetPipelineRunRead.model_validate(run)
 
 
 @router.post(

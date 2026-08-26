@@ -15,6 +15,7 @@ from ge_api.services.dataset_catalog import ParsedCatalogSnapshot
 from ge_core.dataset_pipeline import SourceIdentity, conversion_identity
 
 _GIT_COMMIT = re.compile(r"^[0-9a-f]{40}$")
+_TERMINAL_RUN_STATUSES = frozenset({"succeeded", "failed", "cancelled"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,6 +38,20 @@ class PipelineBlocked(RuntimeError):
     def __init__(self, reasons: list[str]) -> None:
         self.reasons = reasons
         super().__init__("dataset pipeline is blocked")
+
+
+class PipelineRunNotFound(LookupError):
+    pass
+
+
+class PipelineRunTerminal(RuntimeError):
+    def __init__(self, status: str) -> None:
+        self.status = status
+        super().__init__(f"dataset pipeline run is already {status}")
+
+
+class PipelineCancellationDispatchFailed(RuntimeError):
+    pass
 
 
 def _definition_id(catalog_dataset_id: str, manifest_path: str) -> UUID:
@@ -187,13 +202,53 @@ async def start_run(
     return run
 
 
+async def request_cancel(
+    session: AsyncSession,
+    workflow: DatasetWorkflowClient,
+    *,
+    run_id: UUID,
+) -> DatasetPipelineRun:
+    run = await session.get(DatasetPipelineRun, run_id)
+    if run is None:
+        raise PipelineRunNotFound(run_id)
+    if run.status in _TERMINAL_RUN_STATUSES:
+        raise PipelineRunTerminal(run.status)
+
+    run.status = "cancel_requested"
+    run.error_code = None
+    run.error_detail = None
+    # Intent precedes the fallible network dispatch. A process crash therefore
+    # leaves an observable, retryable state rather than losing the request.
+    await session.commit()
+
+    workflow_id = run.workflow_id or f"dataset-publish-{run.run_id}"
+    try:
+        await workflow.cancel(workflow_id=workflow_id)
+    except Exception as exc:
+        # The worker may have won the race and completed while Temporal was
+        # answering. Its terminal projection remains authoritative.
+        await session.refresh(run)
+        if run.status in _TERMINAL_RUN_STATUSES:
+            return run
+        run.status = "cancel_requested"
+        run.error_code = "cancellation_dispatch_failed"
+        run.error_detail = "Temporal cancellation could not be dispatched"
+        await session.commit()
+        raise PipelineCancellationDispatchFailed from exc
+    return run
+
+
 __all__ = [
     "CatalogSyncReport",
     "DatasetWorkflowClient",
+    "PipelineCancellationDispatchFailed",
     "PipelineBlocked",
     "PipelineNotFound",
+    "PipelineRunNotFound",
+    "PipelineRunTerminal",
     "list_definitions",
     "list_runs",
     "replace_catalog_snapshot",
+    "request_cancel",
     "start_run",
 ]

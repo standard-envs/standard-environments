@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from datetime import datetime
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 
@@ -13,7 +14,10 @@ from ge_orchestrator.dataset_activities import (
     _contained,
     _task_total,
 )
-from ge_orchestrator.dataset_workflow import DatasetWorkflowInput
+from ge_orchestrator.dataset_workflow import (
+    DatasetCancellationInput,
+    DatasetWorkflowInput,
+)
 
 
 def test_worker_path_is_derived_below_configured_root(tmp_path) -> None:
@@ -49,6 +53,67 @@ name = "example/two"
     )
 
     assert _task_total(manifest) == 2
+
+
+async def test_mark_cancelled_completes_projection_without_deleting_evidence(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    evidence = tmp_path / "run-envelope"
+    evidence.mkdir()
+    (evidence / "harbor-dataset-manifest.v1.json").write_text("{}")
+    activities = DatasetActivities()
+    updates: list[tuple[str, dict[str, object]]] = []
+
+    async def record_update(run_id: str, **values: object) -> None:
+        updates.append((run_id, values))
+
+    monkeypatch.setattr(activities, "_update", record_update)
+    await activities.mark_cancelled(DatasetCancellationInput(run_id="run-1"))
+
+    assert evidence.is_dir()
+    assert updates[0][0] == "run-1"
+    assert updates[0][1]["status"] == "cancelled"
+    assert updates[0][1]["stage"] == "complete"
+    assert isinstance(updates[0][1]["finished_at"], datetime)
+
+
+async def test_prepare_preserves_a_persisted_cancel_intent(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "dataset.toml").write_text(
+        "tasks = []\n[dataset]\nname = 'example'\nversion = '1'\n"
+    )
+    context = SimpleNamespace(
+        source_root=tmp_path,
+        source_tasks_path=PurePosixPath("."),
+        definition=SimpleNamespace(task_count=0),
+    )
+    activities = DatasetActivities()
+    updates: list[tuple[bool, dict[str, object]]] = []
+
+    async def load_context(request: DatasetWorkflowInput):
+        return context
+
+    async def record_update(
+        run_id: str,
+        *,
+        preserve_cancel_requested: bool = False,
+        **values: object,
+    ) -> None:
+        updates.append((preserve_cancel_requested, values))
+
+    monkeypatch.setattr(activities, "_context", load_context)
+    monkeypatch.setattr(activities, "_assert_revisions", lambda value: None)
+    monkeypatch.setattr(activities, "_update", record_update)
+
+    assert (
+        await activities.prepare(
+            DatasetWorkflowInput(run_id="run", definition_id="definition")
+        )
+        == 0
+    )
+    assert updates[0][0] is True
+    assert updates[0][1]["status"] == "running"
 
 
 async def test_curate_rechecks_checkout_before_reusing_a_complete_envelope(

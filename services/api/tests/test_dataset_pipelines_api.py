@@ -4,16 +4,21 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import DatasetPipelineDefinition, DatasetPipelineRun
 from ge_api.services.dataset_catalog import CatalogPipelineEntry, ParsedCatalogSnapshot
 from ge_api.services.dataset_pipelines import (
+    PipelineCancellationDispatchFailed,
+    PipelineRunNotFound,
+    PipelineRunTerminal,
     list_definitions,
     replace_catalog_snapshot,
+    request_cancel,
     start_run,
 )
 from ge_core.dataset_pipeline import (
@@ -105,6 +110,159 @@ class RecordingWorkflowClient:
 
     async def cancel(self, *, workflow_id: str) -> None:
         raise AssertionError(f"unexpected cancellation of {workflow_id}")
+
+
+async def _started_run(session: AsyncSession, requested_by: str) -> DatasetPipelineRun:
+    entry = _entry("example/ready", manifest="ready/tasks/dataset.toml")
+    await replace_catalog_snapshot(session, _snapshot(entry))
+    definition = await session.scalar(sa.select(DatasetPipelineDefinition))
+    assert definition is not None
+    return await start_run(
+        session,
+        RecordingWorkflowClient(),
+        definition_id=definition.definition_id,
+        requested_by=requested_by,
+    )
+
+
+@dataclass
+class CancellingWorkflowClient:
+    session: AsyncSession
+    cancelled: list[str] = field(default_factory=list)
+    fail_cancel: bool = False
+
+    async def start(self, *, run_id: UUID, definition_id: UUID) -> str:
+        del definition_id
+        return f"dataset-publish-{run_id}"
+
+    async def cancel(self, *, workflow_id: str) -> None:
+        run = await self.session.scalar(
+            sa.select(DatasetPipelineRun).where(
+                DatasetPipelineRun.workflow_id == workflow_id
+            )
+        )
+        assert run is not None
+        assert run.status == "cancel_requested"
+        self.cancelled.append(workflow_id)
+        if self.fail_cancel:
+            raise RuntimeError("temporal unavailable")
+
+
+async def test_cancel_persists_intent_before_temporal_and_reissues_safely(
+    session, users
+) -> None:
+    run = await _started_run(session, users["admin"])
+    workflow = CancellingWorkflowClient(session=session)
+
+    first = await request_cancel(session, workflow, run_id=run.run_id)
+    second = await request_cancel(session, workflow, run_id=run.run_id)
+
+    assert first.status == second.status == "cancel_requested"
+    assert workflow.cancelled == [run.workflow_id, run.workflow_id]
+
+
+async def test_cancel_dispatch_failure_retains_retryable_intent(session, users) -> None:
+    run = await _started_run(session, users["admin"])
+    workflow = CancellingWorkflowClient(session=session, fail_cancel=True)
+
+    with pytest.raises(PipelineCancellationDispatchFailed):
+        await request_cancel(session, workflow, run_id=run.run_id)
+
+    await session.refresh(run)
+    assert run.status == "cancel_requested"
+    assert run.error_code == "cancellation_dispatch_failed"
+    assert run.error_detail == "Temporal cancellation could not be dispatched"
+
+
+async def test_cancel_service_refuses_missing_and_terminal_runs(session, users) -> None:
+    with pytest.raises(PipelineRunNotFound):
+        await request_cancel(
+            session,
+            CancellingWorkflowClient(session=session),
+            run_id=uuid4(),
+        )
+
+    run = await _started_run(session, users["admin"])
+    run.status = "succeeded"
+    run.stage = "complete"
+    await session.commit()
+
+    with pytest.raises(PipelineRunTerminal) as caught:
+        await request_cancel(
+            session,
+            CancellingWorkflowClient(session=session),
+            run_id=run.run_id,
+        )
+
+    assert caught.value.status == "succeeded"
+
+
+async def test_only_admin_can_cancel_an_active_pipeline(
+    client, api_app, session, users
+) -> None:
+    run = await _started_run(session, users["admin"])
+    workflow = CancellingWorkflowClient(session=session)
+    api_app.state.dataset_workflow_client = workflow
+
+    forbidden = await client.post(
+        f"/dataset-pipelines/runs/{run.run_id}/cancel",
+        headers={"X-Dev-User": users["contributor"]},
+    )
+    accepted = await client.post(
+        f"/dataset-pipelines/runs/{run.run_id}/cancel",
+        headers={"X-Dev-User": users["admin"]},
+    )
+
+    assert forbidden.status_code == 403
+    assert accepted.status_code == 202
+    assert accepted.json()["status"] == "cancel_requested"
+
+
+async def test_cancel_route_reports_missing_and_terminal_runs(
+    client, api_app, session, users
+) -> None:
+    api_app.state.dataset_workflow_client = CancellingWorkflowClient(session=session)
+    missing = await client.post(
+        f"/dataset-pipelines/runs/{uuid4()}/cancel",
+        headers={"X-Dev-User": users["admin"]},
+    )
+    assert missing.status_code == 404
+    assert missing.json()["detail"]["code"] == "pipeline_run_not_found"
+
+    run = await _started_run(session, users["admin"])
+    run.status = "succeeded"
+    run.stage = "complete"
+    await session.commit()
+    terminal = await client.post(
+        f"/dataset-pipelines/runs/{run.run_id}/cancel",
+        headers={"X-Dev-User": users["admin"]},
+    )
+    assert terminal.status_code == 409
+    assert terminal.json()["detail"] == {
+        "code": "pipeline_run_terminal",
+        "status": "succeeded",
+    }
+
+
+async def test_cancel_route_dispatch_failure_is_stable_and_retryable(
+    client, api_app, session, users
+) -> None:
+    run = await _started_run(session, users["admin"])
+    api_app.state.dataset_workflow_client = CancellingWorkflowClient(
+        session=session,
+        fail_cancel=True,
+    )
+
+    response = await client.post(
+        f"/dataset-pipelines/runs/{run.run_id}/cancel",
+        headers={"X-Dev-User": users["admin"]},
+    )
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == {"code": "cancellation_dispatch_failed"}
+    await session.refresh(run)
+    assert run.status == "cancel_requested"
+    assert run.error_code == "cancellation_dispatch_failed"
 
 
 async def test_dispatch_identity_mismatch_cancels_the_started_workflow(

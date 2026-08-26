@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import timedelta
 from uuid import uuid4
 
 import pytest
 from temporalio import activity
 from temporalio.client import WorkflowFailureError
-from temporalio.exceptions import ApplicationError
+from temporalio.exceptions import ApplicationError, CancelledError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
@@ -14,6 +15,7 @@ from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
 from ge_core.config import TemporalSettings
 from ge_orchestrator.dataset_workflow import (
     CurationResult,
+    DatasetCancellationInput,
     DatasetFailureInput,
     DatasetPublishWorkflow,
     DatasetWorkflowInput,
@@ -66,6 +68,10 @@ class SuccessfulActivities:
     async def mark_failed(self, request: DatasetFailureInput) -> None:
         self.calls.append(f"mark_failed:{request.error_code}")
 
+    @activity.defn(name="dataset_mark_cancelled")
+    async def mark_cancelled(self, request: DatasetCancellationInput) -> None:
+        self.calls.append("mark_cancelled")
+
     def all(self) -> list[object]:
         return [
             self.prepare,
@@ -76,6 +82,7 @@ class SuccessfulActivities:
             self.replay,
             self.cleanup,
             self.mark_failed,
+            self.mark_cancelled,
         ]
 
 
@@ -189,3 +196,44 @@ async def test_api_control_dispatches_json_safe_ids_into_typed_workflow() -> Non
 
     assert result["status"] == "succeeded"
     assert workflow_id == f"dataset-publish-{run_id}"
+
+
+class BlockingActivities(SuccessfulActivities):
+    def __init__(self) -> None:
+        super().__init__()
+        self.started = asyncio.Event()
+
+    @activity.defn(name="dataset_prepare")
+    async def prepare(self, request: DatasetWorkflowInput) -> int:
+        self.calls.append("prepare")
+        self.started.set()
+        await asyncio.Event().wait()
+        raise AssertionError("unreachable")
+
+
+async def test_workflow_finalizes_projection_and_preserves_cancelled_outcome() -> None:
+    activities = BlockingActivities()
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        queue = f"dataset-cancel-test-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[DatasetPublishWorkflow],
+            activities=activities.all(),
+        ):
+            handle = await env.client.start_workflow(
+                DatasetPublishWorkflow.run,
+                DatasetWorkflowInput(
+                    run_id=str(uuid4()),
+                    definition_id=str(uuid4()),
+                ),
+                id=f"dataset-publish-{uuid4()}",
+                task_queue=queue,
+            )
+            await asyncio.wait_for(activities.started.wait(), timeout=5)
+            await handle.cancel()
+            with pytest.raises(WorkflowFailureError) as caught:
+                await handle.result()
+
+    assert isinstance(caught.value.cause, CancelledError)
+    assert activities.calls == ["prepare", "mark_cancelled"]

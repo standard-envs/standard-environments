@@ -2,15 +2,21 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Literal
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy
-from temporalio.exceptions import ActivityError, ApplicationError
+from temporalio.exceptions import (
+    ActivityError,
+    ApplicationError,
+    is_cancelled_exception,
+)
 
 _ACTIVITY_TIMEOUT = timedelta(hours=24)
+_FINALIZER_TIMEOUT = timedelta(seconds=30)
 _RETRY_POLICY = RetryPolicy(
     initial_interval=timedelta(seconds=2),
     backoff_coefficient=2.0,
@@ -23,6 +29,11 @@ _RETRY_POLICY = RetryPolicy(
 class DatasetWorkflowInput:
     run_id: str
     definition_id: str
+
+
+@dataclass(frozen=True)
+class DatasetCancellationInput:
+    run_id: str
 
 
 @dataclass(frozen=True)
@@ -63,6 +74,16 @@ async def _activity(name: str, request: object, result_type: type):
     )
 
 
+async def _finalize_cancel(request: DatasetWorkflowInput) -> None:
+    await workflow.execute_activity(
+        "dataset_mark_cancelled",
+        DatasetCancellationInput(run_id=request.run_id),
+        start_to_close_timeout=_FINALIZER_TIMEOUT,
+        retry_policy=_RETRY_POLICY,
+        result_type=type(None),
+    )
+
+
 @workflow.defn
 class DatasetPublishWorkflow:
     @workflow.run
@@ -100,7 +121,13 @@ class DatasetPublishWorkflow:
                 task_total=curated.task_total,
                 dataset_id=published.dataset_id,
             )
+        except asyncio.CancelledError:
+            await _finalize_cancel(request)
+            raise
         except ActivityError as exc:
+            if is_cancelled_exception(exc):
+                await _finalize_cancel(request)
+                raise
             cause = exc.cause
             error_code = (
                 cause.type
@@ -121,6 +148,7 @@ class DatasetPublishWorkflow:
 
 __all__ = [
     "CurationResult",
+    "DatasetCancellationInput",
     "DatasetFailureInput",
     "DatasetPublishWorkflow",
     "DatasetWorkflowInput",

@@ -51,6 +51,7 @@ from ge_core.ports.identity import Principal
 
 from .dataset_workflow import (
     CurationResult,
+    DatasetCancellationInput,
     DatasetFailureInput,
     DatasetWorkflowInput,
     PublishResult,
@@ -189,7 +190,22 @@ class DatasetActivities:
             ),
         )
 
-    async def _update(self, run_id: str, **values: object) -> None:
+    async def _update(
+        self,
+        run_id: str,
+        *,
+        preserve_cancel_requested: bool = False,
+        **values: object,
+    ) -> None:
+        if preserve_cancel_requested and "status" in values:
+            desired_status = values["status"]
+            values["status"] = sa.case(
+                (
+                    DatasetPipelineRun.status == "cancel_requested",
+                    DatasetPipelineRun.status,
+                ),
+                else_=desired_status,
+            )
         async with session_scope(self._settings) as session:
             result = await session.execute(
                 sa.update(DatasetPipelineRun)
@@ -233,6 +249,7 @@ class DatasetActivities:
             )
         await self._update(
             request.run_id,
+            preserve_cancel_requested=True,
             status="running",
             stage="prepare",
             started_at=datetime.now(UTC),
@@ -446,6 +463,17 @@ class DatasetActivities:
             finished_at=datetime.now(UTC),
         )
 
+    @activity.defn(name="dataset_mark_cancelled")
+    async def mark_cancelled(self, request: DatasetCancellationInput) -> None:
+        # Ticket 124 owns envelope reclamation. Cancellation retains evidence
+        # and only finalizes the durable run projection.
+        await self._update(
+            request.run_id,
+            stage="complete",
+            status="cancelled",
+            finished_at=datetime.now(UTC),
+        )
+
     def all(self) -> list[Callable[..., object]]:
         return [
             self.prepare,
@@ -456,6 +484,7 @@ class DatasetActivities:
             self.replay,
             self.cleanup,
             self.mark_failed,
+            self.mark_cancelled,
         ]
 
 
