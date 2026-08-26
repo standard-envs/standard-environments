@@ -1,0 +1,662 @@
+"""`GET /datasets`, `/datasets/{id}`, `/datasets/{id}/tasks`, `?dataset_id=`.
+
+The property these exist for: **a canonical dataset is addressable by its own
+id.** Before them the only handle on the curated corpus was
+`?provenance=benchmark_reference`, which every publication answers to
+identically -- so two published datasets returned each other's tasks under
+either name, with no error anywhere to say so. Nearly every test here therefore
+stages *two* publications, because a fixture with one cannot tell a working
+filter from a filter that ignores its argument.
+
+Fixtures are built by direct insert rather than through
+`harbor_dataset_test_support`, deliberately. That module runs the real importer
+against a real on-disk dataset tree, which is exactly right for testing the
+*publisher* and is a large amount of machinery to pay for when what is under
+test is a `SELECT` and a response model. The rows here are the same shape the
+publisher writes; `test_harbor_dataset_publish_isolation` owns the question of
+whether the publisher writes them.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from uuid import UUID, uuid4
+
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import (
+    CanonicalDatasetComponent,
+    CanonicalDatasetPublication,
+    CanonicalDatasetTask,
+    CatalogApp,
+    Dataset,
+    RegistryComponent,
+    Task,
+)
+from ge_api.testing import as_user
+from ge_core.models.catalog import ComponentKind, McpTransport, SecurityReviewState
+from ge_core.models.review import ReviewState
+from ge_core.models.task import TaskProvenance, TaskVisibility
+
+CURATOR = "dev-admin"
+READER = "dev-contributor"
+#: A second contributor, holding `can_review`. The sharpest available stranger:
+#: if visibility leaked through the review capability, this user would see it.
+STRANGER = "dev-reviewer"
+
+
+def _digest(seed: str) -> str:
+    """A distinct digest-shaped value per seed.
+
+    Hashed rather than assembled from the seed's own characters: every
+    `digest_check` in the schema requires 64 *hex* digits, so a seed like `"m"`
+    would produce a value the database refuses -- and the fixture would fail
+    for a reason that has nothing to do with what is under test.
+    """
+    return "sha256:" + hashlib.sha256(seed.encode()).hexdigest()
+
+
+def _commit(seed: str) -> str:
+    """A 40-hex-digit commit, which `converter_commit_shape` requires."""
+    return hashlib.sha256(seed.encode()).hexdigest()[:40]
+
+
+async def _publication(
+    session: AsyncSession,
+    *,
+    name: str,
+    version: str = "1.0.0",
+    org: str = "harbor",
+    seed: str,
+    task_count: int,
+    revision_value: str | None = None,
+) -> UUID:
+    """One legacy `datasets` row and the publication that projects it.
+
+    Both, always: the publication's FK is on `(dataset_id, name, version)` with
+    `ondelete="RESTRICT"`, so a publication without its legacy row is not a
+    state the schema permits and a fixture that produced one would be testing
+    against impossible data.
+    """
+    dataset = Dataset(
+        name=name,
+        org=org,
+        version=version,
+        description=f"{name} corpus",
+        content_hash=_digest(seed),
+        task_count=task_count,
+    )
+    session.add(dataset)
+    await session.flush()
+    session.add(
+        CanonicalDatasetPublication(
+            dataset_id=dataset.dataset_id,
+            name=name,
+            version=version,
+            source_revision_kind="git_commit",
+            source_revision_value=revision_value or _commit(seed),
+            manifest_digest=_digest(seed + "m"),
+            manifest_format="ge.harbor-dataset-manifest/v1",
+            converter_name="harbor-convert",
+            converter_version="0.4.1",
+            converter_source_commit=_commit(seed + "converter"),
+            converter_mapping_digest=_digest(seed + "c"),
+            harbor_version="1.2.3",
+            harbor_source_commit=None,
+            source_upstream=f"https://example.invalid/{name}",
+            source_digest=_digest(seed + "s"),
+            license_expression="Apache-2.0",
+            license_source="https://example.invalid/LICENSE",
+            notices=[f"{name} notice"],
+            created_by=CURATOR,
+        )
+    )
+    await session.flush()
+    return dataset.dataset_id
+
+
+async def _member(
+    session: AsyncSession,
+    dataset_id: UUID,
+    *,
+    ordinal: int,
+    seed: str,
+    contributor_id: str = CURATOR,
+    visibility: TaskVisibility = TaskVisibility.BENCHMARK,
+    provenance: TaskProvenance = TaskProvenance.BENCHMARK_REFERENCE,
+) -> Task:
+    """One published task and the membership row that pins it."""
+    task = Task(
+        org="harbor",
+        name=f"task-{seed}-{ordinal}",
+        version=1,
+        digest=_digest(seed + str(ordinal)),
+        archive_digest=_digest(seed + "a" + str(ordinal)),
+        contributor_id=contributor_id,
+        title=f"Task {seed}{ordinal}",
+        domain="office",
+        state=ReviewState.DRAFT,
+        provenance=provenance,
+    )
+    task.visibility = visibility
+    session.add(task)
+    await session.flush()
+    session.add(
+        CanonicalDatasetTask(
+            dataset_id=dataset_id,
+            ordinal=ordinal,
+            source_task_id=f"upstream-{seed}-{ordinal}",
+            harbor_name=f"harbor/task-{seed}-{ordinal}",
+            bundle_path=f"tasks/{seed}/{ordinal}",
+            task_id=task.task_id,
+            task_digest=task.digest,
+            bundle_manifest_digest=_digest(seed + "b" + str(ordinal)),
+            step_count=3 + ordinal,
+            verifier_environment_mode="separate",
+            environment_type="docker",
+            criterion_count=2 + ordinal,
+            dimensions=["correctness", f"dim-{ordinal}"],
+            app_identities=[f"app-{seed}"],
+        )
+    )
+    await session.flush()
+    return task
+
+
+@pytest.fixture
+async def two_publications(session: AsyncSession, users) -> dict[str, UUID]:
+    """Two published datasets, three tasks and two tasks.
+
+    Two and not one, because the defect this whole surface exists to fix is
+    *blurring*: a filter that silently ignores its argument passes every test a
+    single-publication fixture can write.
+    """
+    alpha = await _publication(session, name="alpha", seed="a", task_count=3)
+    beta = await _publication(session, name="beta", seed="b", task_count=2)
+    for ordinal in range(3):
+        await _member(session, alpha, ordinal=ordinal, seed="a")
+    for ordinal in range(2):
+        await _member(session, beta, ordinal=ordinal, seed="b")
+    return {"alpha": alpha, "beta": beta}
+
+
+# --------------------------------------------------------------------------
+# gap 1 -- GET /datasets
+# --------------------------------------------------------------------------
+
+
+async def test_list_datasets_returns_both_publications(
+    client, two_publications
+) -> None:
+    """The endpoint that replaces the frontend's derived corpus row."""
+    response = await client.get("/datasets", headers=as_user(READER))
+    assert response.status_code == 200, response.text
+    page = response.json()
+    assert page["total"] == 2
+    assert {item["name"] for item in page["items"]} == {"alpha", "beta"}
+
+    alpha = next(item for item in page["items"] if item["name"] == "alpha")
+    assert alpha["dataset_id"] == str(two_publications["alpha"])
+    assert alpha["org"] == "harbor"
+    assert alpha["version"] == "1.0.0"
+    # From the legacy row, and it is the *published* count -- not a count of
+    # membership rows, and not a count filtered by who is asking.
+    assert alpha["task_count"] == 3
+    assert alpha["license_expression"] == "Apache-2.0"
+    assert alpha["source_revision_kind"] == "git_commit"
+
+
+async def test_list_datasets_is_newest_first_and_paginates(
+    client, two_publications
+) -> None:
+    """`limit`/`offset`/`total`, like every other list endpoint.
+
+    The order assertion is against the ids the fixture created rather than
+    against a hardcoded name, so it stays true if the fixture's naming changes.
+    """
+    page = (await client.get("/datasets", headers=as_user(READER))).json()
+    ordered = [item["dataset_id"] for item in page["items"]]
+
+    first = await client.get("/datasets?limit=1", headers=as_user(READER))
+    assert first.json()["total"] == 2
+    assert [item["dataset_id"] for item in first.json()["items"]] == ordered[:1]
+
+    second = await client.get("/datasets?limit=1&offset=1", headers=as_user(READER))
+    assert [item["dataset_id"] for item in second.json()["items"]] == ordered[1:]
+    assert second.json()["offset"] == 1
+
+
+async def test_list_datasets_requires_a_principal(client, two_publications) -> None:
+    """An unresolvable identity gets 401, not a page of publications.
+
+    An *absent* header is deliberately not the probe: the dev identity provider
+    falls back to `dev_default_user_id` when none is sent (D2), so "no header"
+    is an authenticated request in this configuration and asserting 401 on it
+    would be asserting something false. A header naming nobody is the state
+    that actually reaches `get_current_user` with `None`.
+    """
+    response = await client.get("/datasets", headers=as_user("nobody-at-all"))
+    assert response.status_code == 401, response.text
+
+
+async def test_dataset_reads_stay_out_of_shared_caches(
+    client, two_publications
+) -> None:
+    """R0: `/datasets/{id}/tasks` is principal-scoped, so no shared cache holds it.
+
+    Asserted on the prefix rather than only on the membership route, because
+    that is how the boundary is written -- a carve-out is the thing that gets
+    forgotten the day one of the other two starts varying by principal.
+    """
+    for path in ("/datasets", f"/datasets/{two_publications['alpha']}/tasks"):
+        response = await client.get(path, headers=as_user(READER))
+        assert response.status_code == 200, response.text
+        cache_control = response.headers["cache-control"].casefold()
+        assert "private" in cache_control and "no-store" in cache_control
+        assert "x-dev-user" in response.headers["vary"].casefold()
+
+
+# --------------------------------------------------------------------------
+# gap 2 -- GET /datasets/{dataset_id}
+# --------------------------------------------------------------------------
+
+
+async def test_dataset_detail_exposes_the_whole_provenance_record(
+    client, two_publications
+) -> None:
+    """Every provenance field is a column the import wrote.
+
+    Asserted field by field rather than by comparing a dict, so a field that
+    silently stops being serialised fails with its own name in the message.
+    """
+    dataset_id = two_publications["alpha"]
+    response = await client.get(f"/datasets/{dataset_id}", headers=as_user(READER))
+    assert response.status_code == 200, response.text
+    body = response.json()
+
+    assert body["source_upstream"] == "https://example.invalid/alpha"
+    assert body["source_revision_kind"] == "git_commit"
+    assert body["source_revision_value"] == _commit("a")
+    assert body["source_digest"] == _digest("as")
+    assert body["converter_name"] == "harbor-convert"
+    assert body["converter_version"] == "0.4.1"
+    assert body["converter_source_commit"] == _commit("aconverter")
+    assert body["converter_mapping_digest"] == _digest("ac")
+    assert body["harbor_version"] == "1.2.3"
+    assert body["harbor_source_commit"] is None
+    assert body["manifest_format"] == "ge.harbor-dataset-manifest/v1"
+    assert body["manifest_digest"] == _digest("am")
+    assert body["license_expression"] == "Apache-2.0"
+    assert body["license_source"] == "https://example.invalid/LICENSE"
+    assert body["notices"] == ["alpha notice"]
+    assert body["created_by"] == CURATOR
+    # The summary fields are still there: detail extends the list row rather
+    # than replacing it, so one client model parses both.
+    assert body["name"] == "alpha"
+    assert body["task_count"] == 3
+
+
+async def test_dataset_detail_lists_approved_component_bindings(
+    client, session, users, two_publications
+) -> None:
+    """`canonical_dataset_components`, when a publication has any.
+
+    The catalog app and the registry component are real, approved rows rather
+    than a direct insert past the foreign key. `validate_canonical_component_
+    binding()` demands exactly this shape -- an approved, non-superseded
+    `catalog_app` component whose `name`/`version` are the app's slug and
+    version -- so building anything less would be asserting against a binding
+    the database would refuse in production.
+    """
+    dataset_id = two_publications["alpha"]
+    app = CatalogApp(
+        slug="sheets",
+        name="Sheets",
+        version="2.1.0",
+        source_repo_url="https://example.invalid/sheets",
+        source_commit=_commit("sheets"),
+        license="Apache-2.0",
+        transport=McpTransport.STDIO,
+        # `transport_has_endpoint` requires one: a stdio server with nothing to
+        # execute is not a server.
+        command="sheets-mcp",
+        review_state=SecurityReviewState.APPROVED,
+        submitted_by=CURATOR,
+    )
+    session.add(app)
+    await session.flush()
+    component = RegistryComponent(
+        kind=ComponentKind.CATALOG_APP,
+        org="harbor",
+        name="sheets",
+        version="2.1.0",
+        digest=_digest("component"),
+        publisher_id=CURATOR,
+        app_id=app.app_id,
+        review_state=SecurityReviewState.APPROVED,
+    )
+    session.add(component)
+    await session.flush()
+    session.add(
+        CanonicalDatasetComponent(
+            dataset_id=dataset_id,
+            app_identity="app-a",
+            app_slug="sheets",
+            app_version="2.1.0",
+            component_id=component.component_id,
+            component_digest=component.digest,
+            layer_manifest_digest=_digest("layer"),
+        )
+    )
+    await session.flush()
+
+    body = (await client.get(f"/datasets/{dataset_id}", headers=as_user(READER))).json()
+    assert body["components"] == [
+        {
+            "app_identity": "app-a",
+            "app_slug": "sheets",
+            "app_version": "2.1.0",
+            "component_id": str(component.component_id),
+            "component_digest": _digest("component"),
+            "layer_manifest_digest": _digest("layer"),
+        }
+    ]
+    # And the other publication does not inherit it.
+    other = (
+        await client.get(
+            f"/datasets/{two_publications['beta']}", headers=as_user(READER)
+        )
+    ).json()
+    assert other["components"] == []
+
+
+async def test_unknown_dataset_is_404(client, two_publications) -> None:
+    response = await client.get(f"/datasets/{uuid4()}", headers=as_user(READER))
+    assert response.status_code == 404, response.text
+
+
+# --------------------------------------------------------------------------
+# gap 3 -- GET /datasets/{dataset_id}/tasks
+# --------------------------------------------------------------------------
+
+
+async def test_membership_is_scoped_to_its_own_publication(
+    client, two_publications
+) -> None:
+    """**The blurring defect, closed.**
+
+    Each dataset returns its own tasks and only its own. With the corpus
+    identified by provenance this was impossible to express: both publications
+    carry `benchmark_reference` and the filter cannot tell them apart.
+    """
+    alpha = (
+        await client.get(
+            f"/datasets/{two_publications['alpha']}/tasks", headers=as_user(READER)
+        )
+    ).json()
+    beta = (
+        await client.get(
+            f"/datasets/{two_publications['beta']}/tasks", headers=as_user(READER)
+        )
+    ).json()
+
+    assert alpha["total"] == 3
+    assert beta["total"] == 2
+    alpha_ids = {item["task"]["task_id"] for item in alpha["items"]}
+    beta_ids = {item["task"]["task_id"] for item in beta["items"]}
+    assert not alpha_ids & beta_ids, "a publication returned another's tasks"
+
+
+async def test_membership_is_in_ordinal_order_with_per_membership_facts(
+    client, two_publications
+) -> None:
+    """Corpus order and the columns that live only on the membership row.
+
+    `ordinal` is the whole point: it is the order the converter emitted and it
+    exists nowhere on the task row, so a client sorting by `created_at` gets a
+    different sequence from the one the dataset was published in.
+    """
+    body = (
+        await client.get(
+            f"/datasets/{two_publications['alpha']}/tasks", headers=as_user(READER)
+        )
+    ).json()
+    assert [item["ordinal"] for item in body["items"]] == [0, 1, 2]
+
+    first = body["items"][0]
+    assert first["harbor_name"] == "harbor/task-a-0"
+    assert first["bundle_path"] == "tasks/a/0"
+    assert first["source_task_id"] == "upstream-a-0"
+    assert first["step_count"] == 3
+    assert first["criterion_count"] == 2
+    assert first["dimensions"] == ["correctness", "dim-0"]
+    assert first["app_identities"] == ["app-a"]
+    assert first["environment_type"] == "docker"
+    assert first["verifier_environment_mode"] == "separate"
+    assert first["bundle_manifest_digest"] == _digest("ab0")
+    # And the task row it names, in the shape every other endpoint returns.
+    assert first["task"]["name"] == "task-a-0"
+    assert first["task"]["provenance"] == TaskProvenance.BENCHMARK_REFERENCE.value
+
+
+async def test_membership_paginates_within_ordinal_order(
+    client, two_publications
+) -> None:
+    page = (
+        await client.get(
+            f"/datasets/{two_publications['alpha']}/tasks?limit=2&offset=1",
+            headers=as_user(READER),
+        )
+    ).json()
+    assert page["total"] == 3
+    assert page["limit"] == 2
+    assert page["offset"] == 1
+    assert [item["ordinal"] for item in page["items"]] == [1, 2]
+
+
+async def test_membership_hides_a_task_the_caller_may_not_see(
+    client, session, users
+) -> None:
+    """`visible_to` filters the page **and** the count.
+
+    The private member carries `contributed` provenance, and it has to:
+    `tasks_visibility_guard()` rewrites `visibility` to `benchmark` on insert
+    for anything `benchmark_reference` (R25), so a benchmark-provenance row
+    *cannot* be private and a fixture asking for one would silently test
+    nothing. Membership itself imposes no provenance -- the FK is on
+    `(task_id, task_digest)` alone -- so this is a state the schema permits
+    even though no import produces it.
+
+    A filter applied to the rows but not to the total renders "1-2 of 2" over
+    one row, which tells the caller exactly how much they are not being shown.
+    """
+    dataset_id = await _publication(session, name="mixed", seed="m", task_count=2)
+    await _member(session, dataset_id, ordinal=0, seed="m")
+    await _member(
+        session,
+        dataset_id,
+        ordinal=1,
+        seed="m",
+        contributor_id=STRANGER,
+        provenance=TaskProvenance.CONTRIBUTED,
+        visibility=TaskVisibility.PRIVATE,
+    )
+
+    body = (
+        await client.get(f"/datasets/{dataset_id}/tasks", headers=as_user(READER))
+    ).json()
+    assert body["total"] == 1, "the private member leaked into the count"
+    assert [item["ordinal"] for item in body["items"]] == [0]
+
+    # Its owner still sees both, so the filter is a visibility rule rather
+    # than a broken join.
+    owner = (
+        await client.get(f"/datasets/{dataset_id}/tasks", headers=as_user(STRANGER))
+    ).json()
+    assert owner["total"] == 2
+
+
+async def test_membership_of_an_unknown_dataset_is_404_not_an_empty_page(
+    client, two_publications
+) -> None:
+    """ "No such dataset" and "nothing you may see" are different answers."""
+    response = await client.get(f"/datasets/{uuid4()}/tasks", headers=as_user(READER))
+    assert response.status_code == 404, response.text
+
+
+# --------------------------------------------------------------------------
+# gap 6 -- ?dataset_id= on GET /tasks
+# --------------------------------------------------------------------------
+
+
+async def test_tasks_filter_by_dataset_id(client, two_publications) -> None:
+    """The cheap half of the same fix, on the endpoint clients already use."""
+    unfiltered = (await client.get("/tasks", headers=as_user(READER))).json()
+    assert unfiltered["total"] == 5
+
+    alpha = (
+        await client.get(
+            f"/tasks?dataset_id={two_publications['alpha']}", headers=as_user(READER)
+        )
+    ).json()
+    beta = (
+        await client.get(
+            f"/tasks?dataset_id={two_publications['beta']}", headers=as_user(READER)
+        )
+    ).json()
+    assert alpha["total"] == 3
+    assert beta["total"] == 2
+    assert not {item["task_id"] for item in alpha["items"]} & {
+        item["task_id"] for item in beta["items"]
+    }
+
+
+async def test_dataset_filter_narrows_rather_than_widens(
+    client, session, users
+) -> None:
+    """ANDed with `visible_to`, never a way around it.
+
+    The one thing a new filter on a read path must never do is admit a row the
+    visibility predicate excludes. Naming a dataset whose member is private
+    must return nothing, not the member.
+
+    `contributed` provenance for the same reason as the test above: the guard
+    trigger makes a `benchmark_reference` row public on insert, so it is the
+    only provenance under which a private member is expressible at all.
+    """
+    dataset_id = await _publication(session, name="secret", seed="s", task_count=1)
+    await _member(
+        session,
+        dataset_id,
+        ordinal=0,
+        seed="s",
+        contributor_id=STRANGER,
+        provenance=TaskProvenance.CONTRIBUTED,
+        visibility=TaskVisibility.PRIVATE,
+    )
+
+    body = (
+        await client.get(f"/tasks?dataset_id={dataset_id}", headers=as_user(READER))
+    ).json()
+    assert body["total"] == 0, "the dataset filter widened past visible_to"
+    assert body["items"] == []
+
+
+async def test_dataset_filter_composes_with_the_other_filters(
+    client, two_publications, session
+) -> None:
+    """`?dataset_id=` plus `?q=` narrows twice, not once.
+
+    A filter that replaced the `WHERE` instead of extending it would pass every
+    test above and fail here.
+    """
+    body = (
+        await client.get(
+            f"/tasks?dataset_id={two_publications['alpha']}&q=task-a-1",
+            headers=as_user(READER),
+        )
+    ).json()
+    assert body["total"] == 1
+    assert body["items"][0]["name"] == "task-a-1"
+
+
+async def test_unknown_dataset_filter_returns_an_empty_page(client) -> None:
+    """A dataset id nobody published is not an error on a list endpoint.
+
+    `GET /tasks` is a search; a filter matching nothing is an empty result,
+    the same as `?domain=nonexistent`. 404 belongs on `/datasets/{id}`, which
+    addresses a resource.
+    """
+    response = await client.get(f"/tasks?dataset_id={uuid4()}", headers=as_user(READER))
+    assert response.status_code == 200, response.text
+    assert response.json()["total"] == 0
+
+
+async def test_dataset_filter_rejects_a_non_uuid(client) -> None:
+    """422 rather than a silently ignored parameter."""
+    response = await client.get("/tasks?dataset_id=not-a-uuid", headers=as_user(READER))
+    assert response.status_code == 422, response.text
+
+
+async def test_dataset_filter_keeps_a_superseded_pinned_version(
+    client, session, users
+) -> None:
+    """**A published dataset must never appear to shrink.**
+
+    `GET /tasks` hides superseded versions by default, which is right for the
+    catalog -- a contributor with six iterations should appear once. It is
+    wrong the moment a dataset is named: membership pins an *exact* version
+    (`(task_id, task_digest)`), so when someone forks a corpus task and moves
+    on, that pinned version becomes superseded and the default silently
+    dropped it from `?dataset_id=` while `/datasets/{id}/tasks` still listed
+    it. Two routes, one dataset, different answers, no error anywhere.
+
+    The fixture is the minimum that reproduces it: one pinned member, then a
+    second version of the same task that supersedes it. Both routes must agree,
+    and the plain catalog list must still hide it -- otherwise the fix would
+    have been "stop hiding superseded tasks", which is a different and much
+    worse change.
+    """
+    dataset_id = await _publication(session, name="pinned", seed="p", task_count=1)
+    pinned = await _member(session, dataset_id, ordinal=0, seed="p")
+
+    successor = Task(
+        org=pinned.org,
+        name=pinned.name,
+        version=2,
+        digest=_digest("p-successor"),
+        archive_digest=_digest("p-successor-archive"),
+        contributor_id=CURATOR,
+        title="Task p0, revised",
+        domain="office",
+        state=ReviewState.DRAFT,
+        provenance=TaskProvenance.BENCHMARK_REFERENCE,
+    )
+    session.add(successor)
+    await session.flush()
+    pinned.superseded_by_task_id = successor.task_id
+    await session.flush()
+
+    membership = (
+        await client.get(f"/datasets/{dataset_id}/tasks", headers=as_user(READER))
+    ).json()
+    filtered = (
+        await client.get(f"/tasks?dataset_id={dataset_id}", headers=as_user(READER))
+    ).json()
+
+    assert [item["task"]["task_id"] for item in membership["items"]] == [
+        str(pinned.task_id)
+    ]
+    assert [item["task_id"] for item in filtered["items"]] == [str(pinned.task_id)], (
+        "the pinned version vanished from ?dataset_id= after being superseded; "
+        "the two routes now disagree about this dataset's membership"
+    )
+    assert filtered["total"] == membership["total"] == 1
+
+    # And the catalog default is untouched: the superseded version stays hidden
+    # when no dataset is named, and the successor is what a browser sees.
+    catalog = (await client.get("/tasks", headers=as_user(READER))).json()
+    catalog_ids = {item["task_id"] for item in catalog["items"]}
+    assert str(pinned.task_id) not in catalog_ids
+    assert str(successor.task_id) in catalog_ids

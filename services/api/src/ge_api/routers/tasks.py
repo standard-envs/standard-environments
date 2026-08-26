@@ -26,6 +26,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import Task, TaskShare, ValidityGateResult
 from ge_api.deps import ApiConfig, CoreServices, CurrentUser, DbSession, Storage
+
+# The draft tree's page ceiling, imported rather than restated: the two routes
+# page the same manifest through the same limit, and a second literal is a
+# second thing to change.
+from ge_api.routers.authoring import MAX_TREE_PAGE
 from ge_api.schemas import (
     GateRunRead,
     GateRunRequest,
@@ -34,7 +39,12 @@ from ge_api.schemas import (
     ShareCreate,
     ShareRead,
     TaskDetail,
+    TaskFacetField,
+    TaskFacetRead,
+    TaskFacetValueRead,
     TaskRead,
+    TaskTreeEntryRead,
+    TaskTreeRead,
     ValidityGateRead,
     VisibilityUpdate,
 )
@@ -45,8 +55,14 @@ from ge_api.services.credentials import (
     CredentialSelectionAmbiguous,
     CredentialUnusable,
 )
+from ge_api.services.dataset_reads import dataset_membership_filter
 from ge_api.services.gate import GateRunRefused, enqueue_gate_run
 from ge_api.services.submission_eligibility import read_credential_provenance
+from ge_api.services.task_tree import (
+    TaskTreeNotFound,
+    TaskTreeUnavailable,
+    read_task_tree,
+)
 from ge_api.services.visibility import (
     VisibilityForbidden,
     grant_share,
@@ -74,6 +90,17 @@ async def list_tasks(
     state: Annotated[ReviewState | None, Query()] = None,
     provenance: Annotated[TaskProvenance | None, Query()] = None,
     visibility: Annotated[TaskVisibility | None, Query()] = None,
+    dataset_id: Annotated[
+        UUID | None,
+        Query(
+            description=(
+                "Only tasks published by this canonical dataset. Returns the "
+                "exact versions the publication pinned, including any later "
+                "superseded, so the result matches "
+                "GET /datasets/{dataset_id}/tasks."
+            )
+        ),
+    ] = None,
     tag: Annotated[list[str] | None, Query(description="Repeatable; ANDed")] = None,
     app_slug: Annotated[
         list[str] | None, Query(description="Repeatable; ANDed")
@@ -127,6 +154,17 @@ async def list_tasks(
         # database (`LISTING_PROVENANCE_TRIGGER`) rather than here, because a
         # query parameter no caller is obliged to pass is not an invariant.
         conditions.append(Task.provenance == provenance)
+    if dataset_id is not None:
+        # The filter that makes the corpus addressable by *which* dataset it
+        # is. `?provenance=benchmark_reference` was the only way to name it,
+        # and every publication answers to that filter identically -- so with
+        # two published datasets it returns their union under either name, with
+        # no error to say so. Narrows, like every other filter here: it is
+        # ANDed with `visible_to`, never a way around it.
+        #
+        # It does, however, turn off the hide-superseded default below --
+        # membership pins exact versions, so the dataset says what is in it.
+        conditions.append(dataset_membership_filter(dataset_id))
     if tag:
         # `@>` (contains) rather than `&&` (overlaps): repeating ?tag= should
         # narrow the result, not widen it.
@@ -139,7 +177,19 @@ async def list_tasks(
         conditions.append(Task.profile_version == profile_version)
     if has_golden_trajectory is not None:
         conditions.append(Task.has_golden_trajectory.is_(has_golden_trajectory))
-    if not include_superseded:
+    if not include_superseded and dataset_id is None:
+        # `dataset_id is None` is the whole point of this clause's condition.
+        # A membership row pins an *exact* version -- `(task_id, task_digest)`
+        # -- so when the caller has named a dataset, the membership is the
+        # authority on what is in it and the catalog's hide-superseded default
+        # is simply the wrong question. Left in, a task version that authoring
+        # later superseded silently vanished from `?dataset_id=` while
+        # `/datasets/{id}/tasks` still listed it: two routes disagreeing about
+        # one dataset's own membership, with no error anywhere.
+        #
+        # A published dataset must never appear to shrink because someone
+        # forked one of its tasks and moved on. That is the same reason the
+        # FK is on the digest and not the id alone.
         conditions.append(Task.superseded_by_task_id.is_(None))
 
     where = sa.and_(*conditions) if conditions else sa.true()
@@ -161,6 +211,81 @@ async def list_tasks(
         total=total or 0,
         limit=limit,
         offset=offset,
+    )
+
+
+# Registered **before** `/{task_id}`, and it has to be. FastAPI matches routes
+# in registration order, so with `/{task_id}` first the literal path `/facets`
+# is captured by the UUID parameter and the request 422s on a path that exists.
+@router.get(
+    "/facets",
+    response_model=TaskFacetRead,
+    summary="Distinct values and counts for one task column",
+)
+async def list_task_facets(
+    principal: CurrentUser,
+    session: DbSession,
+    field: Annotated[
+        TaskFacetField, Query(description="Which column to tally")
+    ] = TaskFacetField.DOMAIN,
+) -> TaskFacetRead:
+    """Tally one column across the curated corpus.
+
+    This is the index a sector chip row is built from: the counts *are* the
+    navigation, and clicking a value hands it straight back as a filter on
+    `GET /tasks`. Without it the frontend walks the whole task list page by
+    page to derive the same tally -- three requests for today's 480 tasks, and
+    growing with the corpus for a number the database computes in one scan.
+
+    **Contract: a chip must link to `?{field}={value}&visibility=benchmark`,
+    both parameters.** This endpoint tallies the shared corpus; `GET /tasks`
+    shows everything the *caller* may see. Those are different scopes on
+    purpose -- see the note on `benchmark` scoping below -- so a chip linking
+    to `?domain=X` alone reads "3" and lands on 4 rows for any caller who
+    happens to own a private task in that domain. `?visibility=benchmark`
+    narrows the list to exactly what was counted, and it is not a new
+    parameter: `GET /tasks` has always accepted it.
+
+    Stated here rather than fixed by widening the tally, because the tally is
+    the half that is right. Making the counts principal-scoped would make two
+    people disagree about how big a sector is, which is worse than a client
+    having to send a second parameter that already exists.
+
+    **Scoped to `benchmark` visibility**, not to everything the caller may see.
+    A sector index is a statement about the shared corpus; folding in the
+    caller's own private drafts would make two people disagree about how many
+    tasks a sector has. `visible_to` is ANDed anyway, redundantly today because
+    `benchmark` is public to everyone (R25) -- but if that disjunct ever
+    narrows, this narrows with it instead of becoming the one read path that
+    forgot.
+
+    Superseded versions are excluded, matching `GET /tasks`'s default. A chip
+    reading "42" that filters to 37 rows is a bug report waiting to happen.
+    """
+    column = getattr(Task, field.value)
+    where = sa.and_(
+        Task.visibility == TaskVisibility.BENCHMARK,
+        visible_to(principal),
+        Task.superseded_by_task_id.is_(None),
+    )
+    total = await session.scalar(
+        sa.select(sa.func.count()).select_from(Task).where(where)
+    )
+    rows = await session.execute(
+        sa.select(column, sa.func.count().label("count"))
+        .where(sa.and_(where, column.is_not(None)))
+        .group_by(column)
+        # Count first because the chips are ranked by it; value second because
+        # `ORDER BY count` alone is not a total order and two sectors of equal
+        # size would swap places between identical requests.
+        .order_by(sa.desc("count"), column.asc())
+    )
+    return TaskFacetRead(
+        field=field,
+        values=[
+            TaskFacetValueRead(value=value, count=count) for value, count in rows.all()
+        ],
+        total=total or 0,
     )
 
 
@@ -203,6 +328,56 @@ async def get_task(
         await storage.url_for(task.archive_digest) if task.archive_digest else None
     )
     return detail
+
+
+@router.get(
+    "/{task_id}/tree",
+    response_model=TaskTreeRead,
+    summary="Browse a published task's file tree",
+)
+async def list_task_tree(
+    principal: CurrentUser,
+    session: DbSession,
+    storage: Storage,
+    task_id: UUID,
+    limit: Annotated[int, Query(ge=1, le=MAX_TREE_PAGE)] = 250,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> TaskTreeRead:
+    """Paths, sizes, modes, and per-file digests, straight from the manifest.
+
+    The immutable counterpart of `GET /authoring/drafts/{draft_id}/tree`, and
+    the same response shape plus `mode` -- which the manifest has always
+    recorded and the draft route simply never promoted. Reading a published
+    task's contents previously meant forking it into a draft first, which is a
+    write and therefore unavailable to a read-only identity: browsing the
+    corpus should not require the ability to author.
+
+    Nothing is downloaded or extracted. `services.task_tree` reads one small
+    object and decodes it, which is what makes browsing 480 tasks cheap.
+
+    409, not 404, when the bundle is a tarball or absent: the task exists and
+    the caller may see it, so a 404 would say something false. A client that
+    treats 404 as "this route is not deployed" -- which the frontend does while
+    the endpoint is rolling out -- would otherwise silently report a whole
+    missing feature every time it met one old bundle.
+    """
+    try:
+        entries = await read_task_tree(session, storage, principal, task_id)
+    except TaskTreeNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
+    except TaskTreeUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
+    page = entries[offset : offset + limit]
+    return TaskTreeRead(
+        entries=[TaskTreeEntryRead.model_validate(entry) for entry in page],
+        total=len(entries),
+        limit=limit,
+        offset=offset,
+    )
 
 
 @router.get(
