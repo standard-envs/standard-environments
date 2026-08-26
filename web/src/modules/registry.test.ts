@@ -30,6 +30,7 @@ const RESOURCE_KEYS = {
   validityGate: true,
   taskTrials: true,
   credentials: true,
+  agentRoster: true,
   forkComparison: true,
 } satisfies Record<ResourceKey, true>;
 

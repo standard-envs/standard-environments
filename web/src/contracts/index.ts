@@ -28,16 +28,55 @@ export interface Identity {
  * satisfy it and what its terms permit. Ticket 102 keeps the rest visible but
  * unavailable rather than inventing an `unknown` credential provider.
  */
-export type CredentialProvider =
+/** The providers this client ships descriptors for. */
+export type KnownCredentialProvider =
   | "anthropic"
   | "openai"
   | "google"
   | "openrouter";
 
+export const KNOWN_CREDENTIAL_PROVIDERS: readonly KnownCredentialProvider[] = [
+  "anthropic",
+  "openai",
+  "google",
+  "openrouter",
+];
+
+/**
+ * Any provider the server names, known to this client or not.
+ *
+ * `CredentialProvider` on the server is a `StrEnum` that grows — antigravity is
+ * the next one. Parsing it as a closed union here meant a provider added
+ * server-side would fail validation inside the *agent roster* and break that
+ * whole page rather than show up. The known union survives for autocomplete and
+ * for the descriptor table; the wire accepts whatever arrives.
+ */
+export type CredentialProvider = KnownCredentialProvider | (string & {});
+
 /** OAuth is the primary path, not the fallback (R24) — it is materially
  *  cheaper than API billing for Gemini, Claude, and Codex. R27 has users
  *  supplying both, so this is per-credential rather than per-user. */
 export type CredentialKind = "oauth_subscription" | "api_key";
+
+/**
+ * Whether this credential will work right now, and if not, why not.
+ *
+ * Mirrors `ge_core.models.credential.CredentialHealth`, which is derived on
+ * every read and never stored — a token expires by the clock with nothing
+ * writing to the row. `unknown` is a real state, deliberately not merged into
+ * `valid`: no expiry recorded means we have not checked, not that it is fine.
+ *
+ * `valid`, `expiring_soon`, and `unknown` are all runnable (`RUNNABLE_HEALTH`).
+ * The other three are not, which is why health and `usable` are separate
+ * fields rather than one boolean.
+ */
+export type CredentialHealth =
+  | "valid"
+  | "expiring_soon"
+  | "expired"
+  | "revoked"
+  | "unsupported"
+  | "unknown";
 
 /** Which tier a run under this credential records (D14). Only `platform` is
  *  eligible for delivery, sampling, or benchmark inclusion. */
@@ -68,6 +107,9 @@ export interface Credential {
   /** `sk-ant-…4f2a`, or `auth.json` for a blob with no useful prefix. */
   readonly hint: string;
   readonly credentialSource: CredentialSource;
+  /** The server's six-state read, recomputed on every request. Separate from
+   *  `usable` because `expiring_soon` is runnable *and* worth saying. */
+  readonly health: CredentialHealth;
   /** False when revoked, expired, or of a provider/kind pair with no verified
    *  mapping. Rendered disabled-with-a-reason rather than hidden: "why can I
    *  not run this?" has to be answerable (SPEC §8.4a). */

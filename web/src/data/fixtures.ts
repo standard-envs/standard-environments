@@ -72,6 +72,7 @@ export const credentials: readonly Credential[] = [
     fingerprint: "e40d5f4ec1a24b7f8d3e05c9a17b2f64",
     hint: "sk-ant-…9c2f",
     credentialSource: "byo_oauth",
+    health: "valid",
     usable: true,
     createdAt: new Date(Date.now() - 3 * 86400_000).toISOString(),
     lastUsedAt: new Date(Date.now() - 2 * 3600_000).toISOString(),
@@ -85,6 +86,8 @@ export const credentials: readonly Credential[] = [
     fingerprint: "5717f2bd3c8e40a19b6d2f7c05e8a341",
     hint: "auth.json",
     credentialSource: "byo_oauth",
+    // No expiry recorded: `unknown`, not `valid` — we have not checked.
+    health: "unknown",
     usable: true,
     createdAt: new Date(Date.now() - 3 * 86400_000).toISOString(),
   },
@@ -99,6 +102,8 @@ export const credentials: readonly Credential[] = [
     fingerprint: "9a1c3e5f7b9d2048c6e0a2b4d6f80135",
     hint: "…4f2a",
     credentialSource: "byo_oauth",
+    // No verified mapping for this provider/kind pair — the server's own word.
+    health: "unsupported",
     usable: false,
     unusableReason:
       "google oauth_subscription has no verified credential mapping — its subscription terms are unresearched",

@@ -30,6 +30,7 @@
 import type { ComponentType } from "react";
 import type { z } from "zod";
 import type {
+  AgentRosterEntry,
   AtifTrajectory,
   AuthoringDocument,
   Credential,
@@ -87,6 +88,11 @@ export interface ResourceMap {
    *  endpoint that would populate one, so a module cannot render a token even
    *  by mistake. */
   credentials: readonly Credential[];
+  /** The native harness roster. The vault declares it because the roster is
+   *  what the server uses to advertise which provider/kind pairs satisfy a
+   *  harness, so the add form's options follow the server instead of a table
+   *  the web app maintains by hand. */
+  agentRoster: readonly AgentRosterEntry[];
   /** Explicit opt-in comparison; never supplied to the default draft editor. */
   forkComparison: ForkComparison;
 }
