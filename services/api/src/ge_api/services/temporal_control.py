@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from uuid import UUID
 
 from temporalio.client import Client
@@ -15,13 +16,17 @@ class TemporalDatasetWorkflowClient:
     ) -> None:
         self._settings = settings
         self._connected = client
+        self._connect_lock = asyncio.Lock()
 
     async def _client(self) -> Client:
-        if self._connected is None:
-            self._connected = await Client.connect(
-                self._settings.endpoint,
-                namespace=self._settings.namespace,
-            )
+        if self._connected is not None:
+            return self._connected
+        async with self._connect_lock:
+            if self._connected is None:
+                self._connected = await Client.connect(
+                    self._settings.endpoint,
+                    namespace=self._settings.namespace,
+                )
         return self._connected
 
     async def start(self, *, run_id: UUID, definition_id: UUID) -> str:

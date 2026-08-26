@@ -6,11 +6,16 @@ from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from uuid import UUID
 
+import pytest
 import sqlalchemy as sa
 
 from ge_api.db.tables import DatasetPipelineDefinition, DatasetPipelineRun
 from ge_api.services.dataset_catalog import CatalogPipelineEntry, ParsedCatalogSnapshot
-from ge_api.services.dataset_pipelines import replace_catalog_snapshot
+from ge_api.services.dataset_pipelines import (
+    list_definitions,
+    replace_catalog_snapshot,
+    start_run,
+)
 from ge_core.dataset_pipeline import (
     DatasetPipelineDefinition as PipelineContract,
 )
@@ -75,6 +80,21 @@ async def test_catalog_sync_preserves_logical_variants_and_deactivates_absent_ro
     ]
 
 
+async def test_definition_pages_are_stable_across_logical_variants(session) -> None:
+    later = _entry("enterpriseops", manifest="enterpriseops/z/dataset.toml")
+    earlier = _entry("enterpriseops", manifest="enterpriseops/a/dataset.toml")
+    await replace_catalog_snapshot(session, _snapshot(later, earlier))
+
+    first, total = await list_definitions(session, limit=1, offset=0)
+    second, _ = await list_definitions(session, limit=1, offset=1)
+
+    assert total == 2
+    assert [first[0].manifest_path, second[0].manifest_path] == [
+        "enterpriseops/a/dataset.toml",
+        "enterpriseops/z/dataset.toml",
+    ]
+
+
 @dataclass
 class RecordingWorkflowClient:
     starts: list[tuple[UUID, UUID]] = field(default_factory=list)
@@ -85,6 +105,40 @@ class RecordingWorkflowClient:
 
     async def cancel(self, *, workflow_id: str) -> None:
         raise AssertionError(f"unexpected cancellation of {workflow_id}")
+
+
+async def test_dispatch_identity_mismatch_cancels_the_started_workflow(
+    session, users
+) -> None:
+    entry = _entry("example/ready", manifest="ready/tasks/dataset.toml")
+    await replace_catalog_snapshot(session, _snapshot(entry))
+    definition = await session.scalar(sa.select(DatasetPipelineDefinition))
+    assert definition is not None
+
+    class MismatchedWorkflowClient:
+        cancelled: list[str] = []
+
+        async def start(self, *, run_id: UUID, definition_id: UUID) -> str:
+            del run_id, definition_id
+            return "unexpected-workflow"
+
+        async def cancel(self, *, workflow_id: str) -> None:
+            self.cancelled.append(workflow_id)
+
+    workflow = MismatchedWorkflowClient()
+    with pytest.raises(RuntimeError, match="workflow identity mismatch"):
+        await start_run(
+            session,
+            workflow,
+            definition_id=definition.definition_id,
+            requested_by=users["admin"],
+        )
+
+    assert workflow.cancelled == ["unexpected-workflow"]
+    run = await session.scalar(sa.select(DatasetPipelineRun))
+    assert run is not None
+    assert run.status == "failed"
+    assert run.error_code == "workflow_dispatch_failed"
 
 
 async def test_admin_can_list_and_start_a_pipeline_without_host_data_in_dispatch(

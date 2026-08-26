@@ -100,7 +100,10 @@ async def list_definitions(
         await session.scalars(
             sa.select(DatasetPipelineDefinition)
             .where(where)
-            .order_by(DatasetPipelineDefinition.catalog_dataset_id)
+            .order_by(
+                DatasetPipelineDefinition.catalog_dataset_id,
+                DatasetPipelineDefinition.manifest_path,
+            )
             .limit(limit)
             .offset(offset)
         )
@@ -174,6 +177,7 @@ async def start_run(
             run_id=run.run_id, definition_id=definition.definition_id
         )
         if started_workflow_id != workflow_id:
+            await workflow.cancel(workflow_id=started_workflow_id)
             raise RuntimeError("workflow identity mismatch")
     except Exception:
         run.status = "failed"

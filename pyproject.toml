@@ -95,6 +95,7 @@ testpaths = [
     "packages/ge-core/tests",
     "packages/ge-criteria/tests",
     "services/api/tests",
+    "services/orchestrator/tests",
     "services/worker/tests",
     "cli/tests",
 ]

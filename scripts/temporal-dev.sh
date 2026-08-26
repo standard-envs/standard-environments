@@ -6,6 +6,16 @@ readonly TOOL_ROOT=".ge-data/tools/temporal/${VERSION}"
 readonly ARCHIVE="${TOOL_ROOT}/temporal.tar.gz"
 readonly BINARY="${TOOL_ROOT}/temporal"
 
+case "$(uname -s)" in
+  Linux)
+    readonly OS="linux"
+    ;;
+  *)
+    echo "unsupported Temporal CLI operating system: $(uname -s)" >&2
+    exit 2
+    ;;
+esac
+
 case "$(uname -m)" in
   x86_64|amd64)
     readonly ARCH="amd64"
@@ -28,7 +38,7 @@ if [[ ! -f "${ARCHIVE}" ]] \
   readonly TEMPORAL_TMP="$(mktemp -d)"
   trap 'rm -rf -- "${TEMPORAL_TMP}"' EXIT
   curl --fail --location --proto '=https' --tlsv1.2 \
-    "https://github.com/temporalio/cli/releases/download/v${VERSION}/temporal_cli_${VERSION}_linux_${ARCH}.tar.gz" \
+    "https://github.com/temporalio/cli/releases/download/v${VERSION}/temporal_cli_${VERSION}_${OS}_${ARCH}.tar.gz" \
     --output "${TEMPORAL_TMP}/temporal.tar.gz"
   printf '%s  %s\n' "${EXPECTED}" "${TEMPORAL_TMP}/temporal.tar.gz" \
     | sha256sum --check --status
