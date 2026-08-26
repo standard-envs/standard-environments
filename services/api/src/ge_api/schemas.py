@@ -503,6 +503,107 @@ class TaskTreeRead(BaseModel):
 
 
 # --------------------------------------------------------------------------
+# canonical dataset publications (ticket 116 M2, read side)
+# --------------------------------------------------------------------------
+#
+# `canonical_dataset_publications` is the provenance record for one curated
+# import: which upstream revision it came from, which converter produced it,
+# and under what licence it may be used. The rows have existed since M2 and had
+# no HTTP surface at all, so the frontend identified the corpus by
+# `provenance=benchmark_reference` -- which is correct while exactly one
+# publication exists and silently merges two the moment a second lands.
+
+
+class DatasetRead(ORMModel):
+    """One canonical publication, as a list row.
+
+    `org` comes from the legacy `datasets` row this publication projects;
+    everything else is the publication's own. The two are joined rather than
+    denormalised because the FK is on `(dataset_id, name, version)` -- the
+    publication already cannot disagree with the row it names.
+    """
+
+    dataset_id: UUID
+    org: str
+    name: str
+    version: str
+    task_count: int
+    license_expression: str
+    source_revision_kind: str
+    source_revision_value: str
+    created_at: datetime
+
+
+class DatasetComponentRead(ORMModel):
+    """One app a publication depends on, bound to an approved catalog component.
+
+    Only the `canonical_dataset_components` bindings appear here. The private
+    ones (`canonical_dataset_private_components`) are deliberately absent: they
+    name components that were never published to the catalog, and this is an
+    endpoint any authenticated principal may read.
+    """
+
+    app_identity: str
+    app_slug: str
+    app_version: str
+    component_id: UUID
+    component_digest: str
+    layer_manifest_digest: str
+
+
+class DatasetDetail(DatasetRead):
+    """One publication with the whole provenance record.
+
+    Every field is a column on `canonical_dataset_publications`. Nothing is
+    derived and nothing is inferred -- a provenance panel that showed a
+    computed value would be claiming something the import never recorded.
+    """
+
+    manifest_digest: str
+    manifest_format: str
+    converter_name: str
+    converter_version: str
+    converter_source_commit: str | None
+    converter_mapping_digest: str
+    harbor_version: str
+    harbor_source_commit: str | None
+    source_upstream: str
+    source_digest: str | None
+    license_source: str | None
+    notices: list[str]
+    created_by: str
+    components: list[DatasetComponentRead]
+
+
+class DatasetTaskRead(BaseModel):
+    """One membership row, in corpus order, with the task it names.
+
+    The membership facts (`harbor_name`, `bundle_path`, the counts, the
+    dimensions) live only on `canonical_dataset_tasks`: they are what the
+    converter observed about this task *as a member of this dataset*, and
+    reading them off the task row would be reading a different question's
+    answer.
+
+    `task` is nested rather than flattened so the frontend can reuse the
+    `TaskRead` parser it already has, and so a field added to `TaskRead` cannot
+    silently collide with a membership column of the same name.
+    """
+
+    ordinal: int
+    source_task_id: str
+    harbor_name: str
+    bundle_path: str
+    bundle_manifest_digest: str
+    step_count: int
+    criterion_count: int
+    dimensions: list[str]
+    app_identities: list[str]
+    environment_type: str
+    verifier_environment_mode: str
+    task: TaskRead
+
+
+# --------------------------------------------------------------------------
 # trials (category A)
 # --------------------------------------------------------------------------
 

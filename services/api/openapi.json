@@ -1855,6 +1855,336 @@
         "title": "CredentialSource",
         "type": "string"
       },
+      "DatasetComponentRead": {
+        "description": "One app a publication depends on, bound to an approved catalog component.\n\nOnly the `canonical_dataset_components` bindings appear here. The private\nones (`canonical_dataset_private_components`) are deliberately absent: they\nname components that were never published to the catalog, and this is an\nendpoint any authenticated principal may read.",
+        "properties": {
+          "app_identity": {
+            "title": "App Identity",
+            "type": "string"
+          },
+          "app_slug": {
+            "title": "App Slug",
+            "type": "string"
+          },
+          "app_version": {
+            "title": "App Version",
+            "type": "string"
+          },
+          "component_digest": {
+            "title": "Component Digest",
+            "type": "string"
+          },
+          "component_id": {
+            "format": "uuid",
+            "title": "Component Id",
+            "type": "string"
+          },
+          "layer_manifest_digest": {
+            "title": "Layer Manifest Digest",
+            "type": "string"
+          }
+        },
+        "required": [
+          "app_identity",
+          "app_slug",
+          "app_version",
+          "component_id",
+          "component_digest",
+          "layer_manifest_digest"
+        ],
+        "title": "DatasetComponentRead",
+        "type": "object"
+      },
+      "DatasetDetail": {
+        "description": "One publication with the whole provenance record.\n\nEvery field is a column on `canonical_dataset_publications`. Nothing is\nderived and nothing is inferred -- a provenance panel that showed a\ncomputed value would be claiming something the import never recorded.",
+        "properties": {
+          "components": {
+            "items": {
+              "$ref": "#/components/schemas/DatasetComponentRead"
+            },
+            "title": "Components",
+            "type": "array"
+          },
+          "converter_mapping_digest": {
+            "title": "Converter Mapping Digest",
+            "type": "string"
+          },
+          "converter_name": {
+            "title": "Converter Name",
+            "type": "string"
+          },
+          "converter_source_commit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Converter Source Commit"
+          },
+          "converter_version": {
+            "title": "Converter Version",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "dataset_id": {
+            "format": "uuid",
+            "title": "Dataset Id",
+            "type": "string"
+          },
+          "harbor_source_commit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Harbor Source Commit"
+          },
+          "harbor_version": {
+            "title": "Harbor Version",
+            "type": "string"
+          },
+          "license_expression": {
+            "title": "License Expression",
+            "type": "string"
+          },
+          "license_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "License Source"
+          },
+          "manifest_digest": {
+            "title": "Manifest Digest",
+            "type": "string"
+          },
+          "manifest_format": {
+            "title": "Manifest Format",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "notices": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notices",
+            "type": "array"
+          },
+          "org": {
+            "title": "Org",
+            "type": "string"
+          },
+          "source_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Digest"
+          },
+          "source_revision_kind": {
+            "title": "Source Revision Kind",
+            "type": "string"
+          },
+          "source_revision_value": {
+            "title": "Source Revision Value",
+            "type": "string"
+          },
+          "source_upstream": {
+            "title": "Source Upstream",
+            "type": "string"
+          },
+          "task_count": {
+            "title": "Task Count",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dataset_id",
+          "org",
+          "name",
+          "version",
+          "task_count",
+          "license_expression",
+          "source_revision_kind",
+          "source_revision_value",
+          "created_at",
+          "manifest_digest",
+          "manifest_format",
+          "converter_name",
+          "converter_version",
+          "converter_source_commit",
+          "converter_mapping_digest",
+          "harbor_version",
+          "harbor_source_commit",
+          "source_upstream",
+          "source_digest",
+          "license_source",
+          "notices",
+          "created_by",
+          "components"
+        ],
+        "title": "DatasetDetail",
+        "type": "object"
+      },
+      "DatasetRead": {
+        "description": "One canonical publication, as a list row.\n\n`org` comes from the legacy `datasets` row this publication projects;\neverything else is the publication's own. The two are joined rather than\ndenormalised because the FK is on `(dataset_id, name, version)` -- the\npublication already cannot disagree with the row it names.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "dataset_id": {
+            "format": "uuid",
+            "title": "Dataset Id",
+            "type": "string"
+          },
+          "license_expression": {
+            "title": "License Expression",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "org": {
+            "title": "Org",
+            "type": "string"
+          },
+          "source_revision_kind": {
+            "title": "Source Revision Kind",
+            "type": "string"
+          },
+          "source_revision_value": {
+            "title": "Source Revision Value",
+            "type": "string"
+          },
+          "task_count": {
+            "title": "Task Count",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dataset_id",
+          "org",
+          "name",
+          "version",
+          "task_count",
+          "license_expression",
+          "source_revision_kind",
+          "source_revision_value",
+          "created_at"
+        ],
+        "title": "DatasetRead",
+        "type": "object"
+      },
+      "DatasetTaskRead": {
+        "description": "One membership row, in corpus order, with the task it names.\n\nThe membership facts (`harbor_name`, `bundle_path`, the counts, the\ndimensions) live only on `canonical_dataset_tasks`: they are what the\nconverter observed about this task *as a member of this dataset*, and\nreading them off the task row would be reading a different question's\nanswer.\n\n`task` is nested rather than flattened so the frontend can reuse the\n`TaskRead` parser it already has, and so a field added to `TaskRead` cannot\nsilently collide with a membership column of the same name.",
+        "properties": {
+          "app_identities": {
+            "items": {
+              "type": "string"
+            },
+            "title": "App Identities",
+            "type": "array"
+          },
+          "bundle_manifest_digest": {
+            "title": "Bundle Manifest Digest",
+            "type": "string"
+          },
+          "bundle_path": {
+            "title": "Bundle Path",
+            "type": "string"
+          },
+          "criterion_count": {
+            "title": "Criterion Count",
+            "type": "integer"
+          },
+          "dimensions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Dimensions",
+            "type": "array"
+          },
+          "environment_type": {
+            "title": "Environment Type",
+            "type": "string"
+          },
+          "harbor_name": {
+            "title": "Harbor Name",
+            "type": "string"
+          },
+          "ordinal": {
+            "title": "Ordinal",
+            "type": "integer"
+          },
+          "source_task_id": {
+            "title": "Source Task Id",
+            "type": "string"
+          },
+          "step_count": {
+            "title": "Step Count",
+            "type": "integer"
+          },
+          "task": {
+            "$ref": "#/components/schemas/TaskRead"
+          },
+          "verifier_environment_mode": {
+            "title": "Verifier Environment Mode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ordinal",
+          "source_task_id",
+          "harbor_name",
+          "bundle_path",
+          "bundle_manifest_digest",
+          "step_count",
+          "criterion_count",
+          "dimensions",
+          "app_identities",
+          "environment_type",
+          "verifier_environment_mode",
+          "task"
+        ],
+        "title": "DatasetTaskRead",
+        "type": "object"
+      },
       "DecisionCreate": {
         "properties": {
           "comments": {
@@ -4181,6 +4511,68 @@
           "offset"
         ],
         "title": "Page[ComponentRead]",
+        "type": "object"
+      },
+      "Page_DatasetRead_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DatasetRead"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "Page[DatasetRead]",
+        "type": "object"
+      },
+      "Page_DatasetTaskRead_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DatasetTaskRead"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "Page[DatasetTaskRead]",
         "type": "object"
       },
       "Page_ShareRead_": {
@@ -7369,6 +7761,220 @@
         ]
       }
     },
+    "/datasets": {
+      "get": {
+        "description": "Every canonical publication, newest first.\n\nUnfiltered by principal, and that is the rule rather than an omission: a\npublication is provenance for the curated corpus, which `visible_to` makes\npublic to every authenticated principal (R25). What *is* principal-scoped\nis membership -- see `GET /datasets/{dataset_id}/tasks`.\n\n`principal` is therefore taken and not read. It is the dependency that\nmakes the route require authentication at all, which is the access rule\nthis endpoint actually has.",
+        "operationId": "listDatasets",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_DatasetRead_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List canonical dataset publications",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/datasets/{dataset_id}": {
+      "get": {
+        "description": "The whole provenance record: upstream, converter, Harbor, licence.\n\nEvery field is a column that the import wrote. Nothing is derived, so a\nprovenance panel rendered from this cannot claim something the import never\nrecorded -- which is the entire value of the record.\n\nThe private component bindings are deliberately absent; see\n`services.dataset_reads`.",
+        "operationId": "getDataset",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "One publication, with its provenance",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/datasets/{dataset_id}/tasks": {
+      "get": {
+        "description": "Membership in `ordinal` order, joined to the task rows.\n\nThe per-membership facts -- `harbor_name`, `bundle_path`, `step_count`,\n`criterion_count`, `dimensions`, `app_identities` -- live only on\n`canonical_dataset_tasks`. They are what the converter observed about this\ntask *as a member of this dataset*, and the task row has no column for any\nof them.\n\nFiltered by `visible_to`, so `total` here and the publication's\n`task_count` may differ. That is the truthful pair: one says what was\npublished, the other says what this caller may see.\n\n404 for an unknown dataset rather than an empty page, so \"no such dataset\"\nstays distinguishable from \"a dataset none of whose tasks you can see\".",
+        "operationId": "listDatasetTasks",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_DatasetTaskRead_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "A publication's membership, in corpus order",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
     "/drafts": {
       "post": {
         "operationId": "createNewAuthoringDraft",
@@ -10059,6 +10665,25 @@
                 }
               ],
               "title": "Visibility"
+            }
+          },
+          {
+            "description": "Only tasks published by this canonical dataset",
+            "in": "query",
+            "name": "dataset_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only tasks published by this canonical dataset",
+              "title": "Dataset Id"
             }
           },
           {

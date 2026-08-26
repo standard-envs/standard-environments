@@ -714,6 +714,10 @@ TASK_READ_ROUTES: dict[tuple[str, str], str] = {
         "GET",
         "/tasks/{task_id}/tree",
     ): "visible_to in services.task_tree.read_task_tree, before any storage read",
+    (
+        "GET",
+        "/datasets/{dataset_id}/tasks",
+    ): "visible_to in list_publication_tasks, on both the page and the count",
     ("POST", "/bundles"): "ingest; the caller authored what comes back",
     ("GET", "/bundles/{digest}"): "visible_to in get_bundle",
     (

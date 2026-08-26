@@ -52,6 +52,7 @@ from ge_api.services.credentials import (
     CredentialSelectionAmbiguous,
     CredentialUnusable,
 )
+from ge_api.services.dataset_reads import dataset_membership_filter
 from ge_api.services.gate import GateRunRefused, enqueue_gate_run
 from ge_api.services.submission_eligibility import read_credential_provenance
 from ge_api.services.task_tree import (
@@ -86,6 +87,10 @@ async def list_tasks(
     state: Annotated[ReviewState | None, Query()] = None,
     provenance: Annotated[TaskProvenance | None, Query()] = None,
     visibility: Annotated[TaskVisibility | None, Query()] = None,
+    dataset_id: Annotated[
+        UUID | None,
+        Query(description="Only tasks published by this canonical dataset"),
+    ] = None,
     tag: Annotated[list[str] | None, Query(description="Repeatable; ANDed")] = None,
     app_slug: Annotated[
         list[str] | None, Query(description="Repeatable; ANDed")
@@ -139,6 +144,14 @@ async def list_tasks(
         # database (`LISTING_PROVENANCE_TRIGGER`) rather than here, because a
         # query parameter no caller is obliged to pass is not an invariant.
         conditions.append(Task.provenance == provenance)
+    if dataset_id is not None:
+        # The filter that makes the corpus addressable by *which* dataset it
+        # is. `?provenance=benchmark_reference` was the only way to name it,
+        # and every publication answers to that filter identically -- so with
+        # two published datasets it returns their union under either name, with
+        # no error to say so. Narrows, like every other filter here: it is
+        # ANDed with `visible_to`, never a way around it.
+        conditions.append(dataset_membership_filter(dataset_id))
     if tag:
         # `@>` (contains) rather than `&&` (overlaps): repeating ?tag= should
         # narrow the result, not widen it.
