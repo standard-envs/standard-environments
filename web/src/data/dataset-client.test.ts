@@ -12,7 +12,38 @@ import {
   fetchTaskRuns,
 } from "./dataset-client";
 
+const CORPUS_TRIAL_ID = "5c0e2a91-7b3d-4d1e-9f2a-3c4b5d6e7f80";
+
+/**
+ * The bundled corpus, stubbed.
+ *
+ * The real `data/real` index holds Harbor trial *names*, not UUIDs, so a
+ * corpus id can never equal an API `trial_id` and the dedup branch is
+ * unreachable against it. Mocking is the only way to exercise the merge and
+ * the own-trials flag honestly.
+ */
+vi.mock("./real", () => ({
+  listTrials: () => [
+    {
+      id: "5c0e2a91-7b3d-4d1e-9f2a-3c4b5d6e7f80",
+      taskId: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+      taskDigest: null,
+      agent: "claude-code",
+      model: "claude-sonnet-5",
+      reward: 0,
+      stepCount: 16,
+      toolCallCount: 21,
+      startedAt: "2026-08-22T12:00:00Z",
+      finishedAt: "2026-08-22T12:02:08Z",
+      costUsd: 1.28,
+      exceptionType: null,
+    },
+  ],
+}));
+
 const TASK_ID = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
+/** A task the stubbed corpus holds no trial for. */
+const UNCOVERED_TASK_ID = "7db115b0-5575-4d8a-a6f1-dd2481988ceb";
 const DIGEST = `sha256:${"a".repeat(64)}`;
 const ARCHIVE = `sha256:${"b".repeat(64)}`;
 
@@ -404,6 +435,45 @@ describe("fetchSectorFacets", () => {
     expect(fetch).toHaveBeenCalledTimes(3);
   });
 
+  it("derives when the missing route 422s through GET /tasks/{task_id}", async () => {
+    // Today `/tasks/facets` matches the UUID route, so the absent endpoint
+    // answers 422 rather than 404. Treating that as a hard error broke the page.
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        json({ detail: [{ msg: "Input should be a valid UUID" }] }, 422),
+      )
+      .mockResolvedValueOnce(
+        json({
+          items: [taskWire({ domain: "Legal" })],
+          total: 1,
+          limit: 200,
+          offset: 0,
+        }),
+      );
+    vi.stubGlobal("fetch", fetch);
+
+    const result = await fetchSectorFacets("dev-contributor");
+
+    expect(result).toMatchObject({ derived: true });
+    expect(result.items).toEqual([{ sector: "Legal", taskCount: 1 }]);
+  });
+
+  it("keeps 422 scoped to the facets probe and never widens it globally", async () => {
+    // The same status on a different proposed route is still a real failure.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(json({ detail: "unprocessable" }, 422)),
+    );
+
+    await expect(
+      fetchDataset("6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11", "dev-contributor"),
+    ).rejects.toBeInstanceOf(DatasetRequestError);
+    await expect(fetchTaskManifest(TASK_ID, "dev-contributor")).rejects.toBeInstanceOf(
+      DatasetRequestError,
+    );
+  });
+
   it("propagates a permission failure instead of deriving around it", async () => {
     vi.stubGlobal(
       "fetch",
@@ -443,8 +513,16 @@ describe("fetchTaskRuns", () => {
 
     const runs = await fetchTaskRuns(TASK_ID, DIGEST, "dev-contributor");
 
-    expect(runs.items).toHaveLength(1);
+    expect(runs.items).toHaveLength(2);
+    expect(runs.items.map((run) => run.source)).toEqual(["claude-code", "codex"].map(
+      (agent) => (agent === "claude-code" ? "corpus" : "api"),
+    ));
     expect(runs.items[0]).toMatchObject({
+      agent: "claude-code",
+      source: "corpus",
+      href: `/bench/${CORPUS_TRIAL_ID}`,
+    });
+    expect(runs.items[1]).toMatchObject({
       agent: "codex",
       reward: 1,
       durationMs: 120_000,
@@ -455,10 +533,40 @@ describe("fetchTaskRuns", () => {
     expect(runs.apiListingIsOwnTrialsOnly).toBe(false);
   });
 
+  it("reads the own-trials flag off the listing, not the post-dedup count", async () => {
+    // The corpus already holds this trial, so dedup removes it — but the
+    // listing was not empty, and the page must not claim the visibility rule.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        trialsPage([
+          {
+            trial_id: CORPUS_TRIAL_ID,
+            task_id: TASK_ID,
+            agent_name: "codex",
+            model_name: null,
+            exception_type: null,
+            started_at: null,
+            finished_at: null,
+            cost_usd: null,
+            rewards: [],
+          },
+        ]),
+      ),
+    );
+
+    const runs = await fetchTaskRuns(TASK_ID, DIGEST, "dev-contributor");
+
+    // Deduped down to the corpus row alone, but the listing was not empty.
+    expect(runs.items).toHaveLength(1);
+    expect(runs.items[0]?.source).toBe("corpus");
+    expect(runs.apiListingIsOwnTrialsOnly).toBe(false);
+  });
+
   it("flags an empty API half so the page never claims a task was never run", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(trialsPage([])));
 
-    const runs = await fetchTaskRuns(TASK_ID, DIGEST, "dev-contributor");
+    const runs = await fetchTaskRuns(UNCOVERED_TASK_ID, null, "dev-contributor");
 
     expect(runs.items).toEqual([]);
     expect(runs.apiListingIsOwnTrialsOnly).toBe(true);
@@ -471,7 +579,7 @@ describe("fetchTaskRuns", () => {
         trialsPage([
           {
             trial_id: "9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
-            task_id: TASK_ID,
+            task_id: UNCOVERED_TASK_ID,
             agent_name: "claude-code",
             model_name: null,
             exception_type: "Timeout",
@@ -486,7 +594,7 @@ describe("fetchTaskRuns", () => {
       ),
     );
 
-    const runs = await fetchTaskRuns(TASK_ID, DIGEST, "dev-contributor");
+    const runs = await fetchTaskRuns(UNCOVERED_TASK_ID, null, "dev-contributor");
 
     expect(runs.items[0]).toMatchObject({
       reward: null,

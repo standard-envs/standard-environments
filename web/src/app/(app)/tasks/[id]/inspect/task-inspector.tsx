@@ -60,19 +60,25 @@ export function TaskInspector({ taskId }: { taskId: string }) {
         <Link href={`/tasks/${task.id}`}>
           <Button variant="ghost">Open in workbench</Button>
         </Link>
-        <Link href={`/tasks/${task.id}`} tabIndex={-1}>
+        {/* Not a disabled button inside a link: `disabled` sets
+            `pointer-events-none` on the button, so the click lands on the
+            anchor and navigates anyway — the control looks inert and is not.
+            The disabled state is a plain button with no anchor around it. */}
+        {capabilities.canWrite ? (
+          <Link href={`/tasks/${task.id}`}>
+            <Button variant="primary" title="Launch this task from the workbench">
+              ▸ Run
+            </Button>
+          </Link>
+        ) : (
           <Button
             variant="primary"
-            disabled={!capabilities.canWrite}
-            title={
-              capabilities.canWrite
-                ? "Launch this task from the workbench"
-                : "Read-only identity — launching a run needs an authoring identity"
-            }
+            disabled
+            title="Read-only identity — launching a run needs an authoring identity"
           >
             ▸ Run
           </Button>
-        </Link>
+        )}
       </div>
 
       <div className="grid min-h-0 grid-cols-1 overflow-hidden lg:grid-cols-[minmax(360px,1fr)_1px_minmax(400px,1.1fr)]">
@@ -362,11 +368,7 @@ function Runs({ runs }: { runs: TaskRuns }) {
               <span
                 className={cn(
                   "w-[42px] shrink-0 font-mono text-[13px] font-semibold",
-                  run.reward === null
-                    ? "text-faint"
-                    : run.reward >= 1
-                      ? "text-ok"
-                      : "text-err",
+                  rewardTone(run.reward),
                 )}
               >
                 {/* A void trial gets a dash, never a zero. */}
@@ -407,17 +409,41 @@ function Runs({ runs }: { runs: TaskRuns }) {
 }
 
 /**
+ * Reward is three-state, not two.
+ *
+ * APEX criteria aggregate as `weighted_mean`, so a score strictly between 0 and
+ * 1 is a legitimate partial result — an agent that satisfied some criteria and
+ * missed others. Painting it red said "failed" about a run that did real work.
+ * `bench-index.tsx` keeps its own two-state convention deliberately; this is a
+ * different surface reading a different corpus.
+ */
+function rewardTone(reward: number | null): string {
+  if (reward === null) return "text-faint";
+  if (reward >= 1) return "text-ok";
+  return reward > 0 ? "text-warn" : "text-err";
+}
+
+/**
  * The one-glance reason a run list is worth opening.
  *
  * "Both agents failed" and "the agents split" are completely different
  * findings, and naming the difference sends the reader into the trace already
  * asking the right question.
+ *
+ * A partial score is excluded from the all-failed claim: one agent scoring 0.6
+ * and another 0.0 is a split, and calling that "all agents failed" would be a
+ * false statement about the 0.6.
  */
 function Spread({ runs }: { runs: readonly TaskRun[] }) {
   const scored = runs.filter((run) => run.reward !== null);
   if (scored.length < 2) return null;
   const passed = scored.filter((run) => (run.reward as number) >= 1).length;
-  if (passed === 0) return <Chip tone="err">all agents failed</Chip>;
+  const partial = scored.filter(
+    (run) => (run.reward as number) > 0 && (run.reward as number) < 1,
+  ).length;
   if (passed === scored.length) return <Chip tone="ok">all agents passed</Chip>;
+  if (passed === 0 && partial === 0) {
+    return <Chip tone="err">all agents failed</Chip>;
+  }
   return <Chip tone="accent">agents split</Chip>;
 }

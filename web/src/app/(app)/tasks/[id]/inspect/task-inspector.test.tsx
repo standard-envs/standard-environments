@@ -319,3 +319,92 @@ describe("TaskInspector runs", () => {
     expect(within(row).getByText("Timeout")).toBeInTheDocument();
   });
 });
+
+describe("TaskInspector partial rewards", () => {
+  function scored(...rewards: (number | null)[]): TaskRuns {
+    return {
+      items: rewards.map((reward, index) => ({
+        trialId: `t${index}`,
+        agent: `agent-${index}`,
+        model: null,
+        reward,
+        stepCount: null,
+        toolCallCount: null,
+        durationMs: null,
+        costUsd: null,
+        exceptionType: null,
+        source: "corpus" as const,
+        href: `/bench/t${index}`,
+      })),
+      apiListingIsOwnTrialsOnly: false,
+    };
+  }
+
+  beforeEach(() => {
+    vi.spyOn(datasetApi, "fetchTaskInspection").mockResolvedValue(inspection());
+    vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
+  });
+
+  it("colours a partial score distinctly from a pass and a failure", async () => {
+    // APEX criteria aggregate weighted_mean, so 0.60 is real partial credit.
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue(scored(1, 0.6, 0));
+
+    renderInspector();
+
+    expect((await screen.findByText("1.00")).className).toContain("text-ok");
+    expect(screen.getByText("0.60").className).toContain("text-warn");
+    expect(screen.getByText("0.00").className).toContain("text-err");
+  });
+
+  it("never claims all agents failed when one scored partial credit", async () => {
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue(scored(0.6, 0));
+
+    renderInspector();
+
+    expect(await screen.findByText("agents split")).toBeInTheDocument();
+    expect(screen.queryByText("all agents failed")).not.toBeInTheDocument();
+  });
+
+  it("still calls a clean sweep of zeros an all-agents failure", async () => {
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue(scored(0, 0));
+
+    renderInspector();
+
+    expect(await screen.findByText("all agents failed")).toBeInTheDocument();
+  });
+
+  it("counts only a full score as a pass", async () => {
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue(scored(1, 1));
+
+    renderInspector();
+
+    expect(await screen.findByText("all agents passed")).toBeInTheDocument();
+  });
+});
+
+describe("TaskInspector run affordance", () => {
+  beforeEach(() => {
+    vi.spyOn(datasetApi, "fetchTaskInspection").mockResolvedValue(inspection());
+    vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
+  });
+
+  it("does not wrap the disabled Run in a navigating link", async () => {
+    identityStore.setIdentity(identityStore.PRESETS.lab);
+
+    renderInspector();
+
+    const run = await screen.findByRole("button", { name: "▸ Run" });
+    expect(run).toBeDisabled();
+    // A disabled button inside an anchor still navigates on click, because
+    // `disabled` sets pointer-events-none and the anchor takes the event.
+    expect(run.closest("a")).toBeNull();
+  });
+
+  it("links Run to the workbench for an identity that may launch", async () => {
+    renderInspector();
+
+    const run = await screen.findByRole("button", { name: "▸ Run" });
+    expect(run).not.toBeDisabled();
+    expect(run.closest("a")).toHaveAttribute("href", `/tasks/${TASK_ID}`);
+  });
+});

@@ -40,6 +40,9 @@ const BENCHMARK_PROVENANCE = "benchmark_reference";
 
 const ROUTE_ABSENT = new Set([404, 405, 501]);
 
+/** See the call site in `fetchSectorFacets` for why 422 is absent-ish there. */
+const FACETS_ROUTE_ABSENT: ReadonlySet<number> = new Set([422]);
+
 const trialPageWireSchema = z.object({
   items: z.array(trialWireSchema),
   total: z.number().int().nonnegative(),
@@ -97,11 +100,20 @@ async function proposedJson(
   path: string,
   devUserId: string,
   signal?: AbortSignal,
+  /**
+   * Extra statuses that mean "absent" for this probe only. Never widen
+   * `ROUTE_ABSENT` itself: 422 is a real validation failure on every route that
+   * exists, and swallowing it globally would hide malformed requests.
+   */
+  alsoAbsent?: ReadonlySet<number>,
 ): Promise<unknown | undefined> {
   try {
     return await datasetJson(path, devUserId, signal);
   } catch (error) {
-    if (error instanceof DatasetRequestError && ROUTE_ABSENT.has(error.status)) {
+    if (
+      error instanceof DatasetRequestError &&
+      (ROUTE_ABSENT.has(error.status) || alsoAbsent?.has(error.status))
+    ) {
       return undefined;
     }
     throw error;
@@ -312,6 +324,9 @@ export async function fetchCorpusTaskPage(
 ): Promise<CorpusTaskPage> {
   const limit = query.limit ?? 50;
   const offset = query.offset ?? 0;
+  // TODO(PR 80): add `visibility=benchmark` here alongside the provenance
+  // filter, and to the served-facets query in `fetchSectorFacets`, so chip
+  // counts and list counts stay equal.
   const params = new URLSearchParams({
     provenance: BENCHMARK_PROVENANCE,
     limit: String(limit),
@@ -382,9 +397,19 @@ export async function fetchSectorFacets(
   signal?: AbortSignal,
 ): Promise<SectorFacets> {
   const payload = await proposedJson(
-    "/tasks/facets?field=domain&provenance=" + BENCHMARK_PROVENANCE,
+    // TODO(PR 80): once the visibility lane lands, send `visibility=benchmark`
+    // here AND in `fetchCorpusTaskPage` below. The chip counts come from this
+    // tally and the list counts from that query, so a filter added to one and
+    // not the other makes "Investment Banking · 37" disagree with the 37 rows
+    // the page then shows.
+    `/tasks/facets?field=domain&provenance=${BENCHMARK_PROVENANCE}`,
     devUserId,
     signal,
+    // UUID route swallow: while `/tasks/facets` does not exist, FastAPI matches
+    // the request against `GET /tasks/{task_id}` (`routers/tasks.py:167`),
+    // "facets" fails UUID validation, and the response is 422 rather than 404.
+    // Scoped to this probe: a 422 anywhere else is a real validation error.
+    FACETS_ROUTE_ABSENT,
   );
   if (payload !== undefined) {
     const wire = facetWireSchema.parse(payload);
@@ -691,6 +716,9 @@ export async function fetchTaskRuns(
 
   return {
     items: [...corpus, ...api].sort((a, b) => a.agent.localeCompare(b.agent)),
-    apiListingIsOwnTrialsOnly: api.length === 0,
+    // The *listing* is what carries the visibility rule, so this reads the
+    // pre-dedup response. `api.length` is post-dedup and would claim an empty
+    // listing whenever every returned trial was already in the corpus.
+    apiListingIsOwnTrialsOnly: wire.items.length === 0,
   };
 }
