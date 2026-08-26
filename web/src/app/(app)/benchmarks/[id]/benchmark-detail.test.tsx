@@ -630,6 +630,36 @@ describe("BenchmarkDetail results tab", () => {
     expect(screen.queryByText("No runs recorded yet.")).not.toBeInTheDocument();
   });
 
+  /**
+   * Provenance is a fact about the publication, not about either view of it.
+   * It briefly sat inside the Tasks branch, which hid the licence, upstream,
+   * converter, and Harbor version from anyone reading the runs.
+   */
+  it("keeps the publication's provenance visible on both tabs", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(
+      datasetDetail(APEX_AGENTS_ID, "apex-agents", "apex-agents/apex-agents"),
+    );
+    mockMembership(["apex-agents"]);
+
+    renderDetail(APEX_AGENTS_ID);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(
+      corpusPage(0, 1),
+    );
+
+    // Present on Tasks, the default view.
+    expect(await screen.findByText("harbor")).toBeInTheDocument();
+    expect(screen.getByText("0.21.0")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("tab", { name: "Results" }));
+
+    await screen.findByText("apex-agents/world131-ib-05");
+    expect(screen.getByText("harbor")).toBeInTheDocument();
+    expect(screen.getByText("0.21.0")).toBeInTheDocument();
+    expect(
+      screen.getByText("urn:ge:harbor-dataset:apex-agents/apex-agents"),
+    ).toBeInTheDocument();
+  });
+
   it("keeps the task list one click away, not replaced", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(
       datasetDetail(APEX_AGENTS_ID, "apex-agents", "apex-agents/apex-agents"),

@@ -341,7 +341,13 @@ export function BenchmarkDetail({
           </nav>
         </>
       )}
+      </>
+      )}
 
+      {/* Provenance is a fact about the publication, not about either view of
+          it, so it sits outside the tab conditional and renders under both.
+          It was briefly inside the Tasks branch, which hid the licence and
+          upstream from anyone reading the runs. */}
       {dataset.data ? (
         <dl className="grid max-w-2xl grid-cols-[150px_1fr] gap-x-3 gap-y-1 p-3.5 font-mono text-[11.5px]">
           <dt className="text-faint">licence</dt>
@@ -371,8 +377,6 @@ export function BenchmarkDetail({
           <code>GET /datasets/{"{id}"}/tasks</code> and are why this table lists
           the corpus by provenance rather than by dataset id.
         </UnavailablePanel>
-      )}
-      </>
       )}
     </div>
   );
