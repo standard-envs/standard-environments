@@ -522,6 +522,32 @@ function authoringError(payload: unknown, status: number): string {
   return `Authoring request failed with HTTP ${status}`;
 }
 
+export interface DraftListEntry {
+  readonly draftId: string;
+  readonly org: string;
+  readonly name: string;
+  readonly state: string;
+  readonly updatedAt: string;
+}
+
+/* My Tasks' drafts strip. Drafts are private authoring state, never Task
+   rows, so the task listing cannot surface them — this endpoint can. */
+export async function fetchDraftList(
+  devUserId: string,
+  signal?: AbortSignal,
+): Promise<DraftListEntry[]> {
+  const wire = z
+    .array(draftDetailWireSchema)
+    .parse(await authoringJson(`/drafts`, devUserId, { signal }));
+  return wire.map((draft) => ({
+    draftId: draft.draft_id,
+    org: draft.org,
+    name: draft.name,
+    state: draft.state,
+    updatedAt: draft.updated_at,
+  }));
+}
+
 export async function createOrResumeForkDraft(
   taskId: string,
   name: string,

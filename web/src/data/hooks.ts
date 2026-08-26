@@ -53,6 +53,7 @@ export const queryKeys = {
     ["task", taskId ?? "", devUserId ?? "", "authoring"] as const,
   draftAuthoring: (draftId: string, devUserId: string) =>
     ["draft", draftId, devUserId, "authoring"] as const,
+  draftList: (devUserId: string) => ["drafts", devUserId] as const,
   appSelectionCatalog: (devUserId: string) =>
     ["app-selection-catalog", devUserId] as const,
   criteria: (taskId: string | undefined) => ["task", taskId ?? "", "criteria"] as const,
@@ -297,6 +298,13 @@ export function useTrialAssociation(
     queryKey: queryKeys.trialTask(trialId, devUserId),
     queryFn: () => api.fetchTrialTaskId(trialId, devUserId),
     enabled,
+  });
+}
+
+export function useDraftList(devUserId: string) {
+  return useQuery({
+    queryKey: queryKeys.draftList(devUserId),
+    queryFn: ({ signal }) => authoringApi.fetchDraftList(devUserId, signal),
   });
 }
 

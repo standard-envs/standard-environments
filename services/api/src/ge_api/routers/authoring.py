@@ -75,6 +75,7 @@ from ge_api.services.authoring import (
     create_or_resume_new_draft,
     get_draft,
     list_draft_tree,
+    list_drafts,
     read_draft_file,
     read_draft_revision_gate,
     seed_draft_gate_projection,
@@ -338,6 +339,22 @@ async def read_draft_workspace(
         active_live_trial_ids=gate.active_live_trial_ids,
         validity_gate=gate.validity_gate,
     )
+
+
+@router.get(
+    "/drafts",
+    response_model=list[AuthoringDraftDetailRead],
+    responses=_READ_ERRORS,
+    summary="List the caller's own authoring drafts, newest first",
+)
+async def list_authoring_drafts(
+    principal: CurrentUser,
+    session: DbSession,
+) -> list[AuthoringDraftDetailRead]:
+    """My Tasks' drafts strip: drafts are private authoring state, never
+    Task rows, so the task listing cannot surface them — this can."""
+    drafts = await list_drafts(session, principal)
+    return [await _draft_detail_response(session, draft) for draft in drafts]
 
 
 @router.post(

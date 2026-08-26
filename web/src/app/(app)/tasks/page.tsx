@@ -7,7 +7,7 @@ import { type FormEvent, useEffect, useRef, useState } from "react";
 import { StateChip } from "@/components/state-chip";
 import type { Identity } from "@/contracts";
 import { createNewDraft, createOrResumeForkDraft } from "@/data/authoring-client";
-import { useTaskList } from "@/data/hooks";
+import { useDraftList, useTaskList } from "@/data/hooks";
 import { useIdentity } from "@/lib/identity";
 import { formatRelative } from "@/lib/utils";
 import type { ModuleCapabilities } from "@/modules/types";
@@ -44,6 +44,9 @@ function IdentityTasksPage({
     contributorId: identity.userId,
     provenance: "contributed",
   });
+  /* Drafts are private authoring state, never Task rows -- the task listing
+     cannot surface them, so they arrive from their own endpoint. */
+  const drafts = useDraftList(identity.userId);
   const forkTask = data?.items.find((task) => task.id === forkTaskId);
   const [isCreating, setIsCreating] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
@@ -183,6 +186,37 @@ function IdentityTasksPage({
             </button>
           </div>
         </form>
+      ) : null}
+
+      {drafts.data && drafts.data.length > 0 ? (
+        <section aria-label="Drafts" className="border-b border-border-soft">
+          <div className="flex items-center gap-2 px-3.5 pt-3">
+            <span className="section-label">Drafts</span>
+            <span className="font-mono text-[10.5px] text-faint">
+              {drafts.data.length}
+            </span>
+          </div>
+          <ul className="px-3.5 py-2">
+            {drafts.data.map((draft) => (
+              <li key={draft.draftId} className="py-1">
+                <Link
+                  href={`/tasks/drafts/${draft.draftId}`}
+                  className="block hover:bg-elev"
+                >
+                  <span className="font-mono text-[12px] text-faint">
+                    {draft.org}/
+                  </span>
+                  <span className="font-mono text-[12.5px] font-medium">
+                    {draft.name}
+                  </span>
+                  <span className="ml-2 font-mono text-[10.5px] text-faint">
+                    {draft.state} · {formatRelative(draft.updatedAt)}
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
       ) : null}
 
       {isPending ? (

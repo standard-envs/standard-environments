@@ -85,6 +85,9 @@ function forkSuccessResponse(status = 201): Response {
 
 beforeEach(() => {
   identityStore.setIdentity(identityStore.PRESETS.contributor);
+  // Every render mounts the drafts strip's query; default it to empty so
+  // task-list tests stay about the task list.
+  vi.spyOn(authoringApi, "fetchDraftList").mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -141,6 +144,29 @@ describe("TasksPage", () => {
     );
     expect(routerPush).toHaveBeenCalledWith(
       "/tasks/drafts/7f9f0f9a-a9f9-4f6e-9a55-0d9f6a1b2c3d",
+    );
+  });
+
+
+  it("lists the caller's drafts above the task table", async () => {
+    vi.spyOn(api, "fetchTaskList").mockResolvedValue(taskPage(0, "Mine"));
+    vi.spyOn(authoringApi, "fetchDraftList").mockResolvedValue([
+      {
+        draftId: "bc5c2804-e7c5-416f-b13f-5b6e61ef25cd",
+        org: "acme",
+        name: "half-built",
+        state: "draft",
+        updatedAt: "2026-08-26T12:00:00Z",
+      },
+    ]);
+
+    renderPage();
+
+    await screen.findByText("half-built");
+    const link = screen.getByRole("link", { name: /half-built/ });
+    expect(link).toHaveAttribute(
+      "href",
+      "/tasks/drafts/bc5c2804-e7c5-416f-b13f-5b6e61ef25cd",
     );
   });
 
