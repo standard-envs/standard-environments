@@ -1,13 +1,19 @@
 "use client";
 
 /**
- * The benchmark index (SPEC §8.4a — "the first thing a visitor sees, and the
- * first thing they learn from").
+ * One benchmark's recorded runs (SPEC §8.4a/§8.4d).
  *
  * Grouped by task rather than listed flat, because the unit that teaches
  * anything is a task with several agents against it: one row per task shows
  * the cross-model spread that §8.4d turns into an attribution, and a flat
  * list of trials hides exactly that.
+ *
+ * This was `/bench`, a top-level page beside `/benchmarks`. It is the same
+ * view, moved: "the bench should be nested inside the benchmark — every
+ * benchmark should have that, you can run with whatever model you want,
+ * that's the point of the benchmark" (principal ruling, 2026-08-26). A
+ * cross-model spread is a fact about one benchmark's tasks, so it renders
+ * under the benchmark that owns them and nowhere else.
  */
 
 import Link from "next/link";
@@ -17,27 +23,41 @@ import type { RealTrialIndexEntry } from "@/contracts";
 import { GATE_CORPUS, listTaskGroups } from "@/data/real";
 import { cn, formatDuration, formatUsd } from "@/lib/utils";
 
-export function BenchIndex() {
-  const groups = listTaskGroups();
+/**
+ * `org` scopes the trials to the benchmark on screen; `null` means the whole
+ * corpus, which is what the derived corpus row already is. An org that owns
+ * no trials — including the empty string the detail page passes while the
+ * benchmark row is unresolved — renders the empty state rather than another
+ * benchmark's runs.
+ */
+export function BenchmarkResults({ org }: { org: string | null }) {
+  const groups = listTaskGroups(org);
   const trials = groups.flatMap((g) => g.trials);
 
-  return (
-    <div className="h-full overflow-y-auto">
-      <header className="sticky top-0 z-10 flex h-[37px] items-center gap-2.5 border-b border-border bg-panel px-3.5">
-        <span className="section-label">benchmark</span>
-        <Chip>SPEC §8.4a</Chip>
-        <div className="flex-1" />
-        <span className="font-mono text-[11px] text-faint">
-          {groups.length} tasks · {trials.length} trials
-        </span>
-      </header>
+  if (groups.length === 0) {
+    return (
+      <p className="p-4 font-mono text-[11.5px] text-faint">
+        No runs recorded yet.
+      </p>
+    );
+  }
 
+  return (
+    <div>
       <div className="mx-auto max-w-5xl p-4">
-        <p className="max-w-2xl text-[13px] leading-relaxed text-muted">
-          Real trials from the apex-agents conversion, run through Harbor 0.21.0. Every task
-          below was attempted by two agents, which is the minimum that lets a failure be
-          attributed to the task rather than to the model. Open one to read the trajectory and
-          the diagnostics beside it.
+        <div className="flex items-center gap-2.5">
+          <span className="section-label">runs</span>
+          <Chip>SPEC §8.4d</Chip>
+          <div className="flex-1" />
+          <span className="font-mono text-[11px] text-faint">
+            {groups.length} tasks · {trials.length} trials
+          </span>
+        </div>
+
+        <p className="mt-3 max-w-2xl text-[13px] leading-relaxed text-muted">
+          Real trials run through Harbor 0.21.0. Every task below was attempted by two agents,
+          which is the minimum that lets a failure be attributed to the task rather than to the
+          model. Open one to read the trajectory and the diagnostics beside it.
         </p>
 
         <p className="mt-2 max-w-2xl text-[12px] leading-relaxed text-faint">

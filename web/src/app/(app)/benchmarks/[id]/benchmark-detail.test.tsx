@@ -73,6 +73,36 @@ function corpusPage(offset: number, index: number, total = 480): CorpusTaskPage 
   return { items: [task(index)], total, limit: 50, offset };
 }
 
+function datasetDetail(
+  id: string,
+  org: string,
+  name: string,
+): datasetApi.DatasetDetail {
+  return {
+    id,
+    org,
+    name,
+    version: "1.0.0",
+    taskCount: 14,
+    licenseExpression: "UNKNOWN",
+    sourceRevision: "a45098c",
+    derived: false,
+    provenance: {
+      sourceUpstream: `urn:ge:harbor-dataset:${name}`,
+      sourceRevisionKind: "sha256",
+      sourceRevisionValue: "a45098c",
+      sourceDigest: null,
+      converterName: "ge-harbor-dataset-curate",
+      converterVersion: "1.0.0",
+      harborVersion: "0.21.0",
+      licenseExpression: "UNKNOWN",
+      licenseSource: null,
+      notices: [],
+      createdAt: "2026-08-26T18:54:31.968066Z",
+    },
+  };
+}
+
 beforeEach(() => {
   identityStore.setIdentity(identityStore.PRESETS.contributor);
   vi.spyOn(datasetApi, "fetchBenchmarkSectorFacets").mockResolvedValue(
@@ -465,5 +495,78 @@ describe("BenchmarkDetail imported-task attribution", () => {
       "href",
       `/tasks/${row.id}`,
     );
+  });
+});
+
+/**
+ * The bench folded in (principal ruling, 2026-08-26). The runs are a fact
+ * about *this* benchmark, so the tab must never show another benchmark's
+ * trials — and must say so plainly when there are none rather than falling
+ * back to the whole corpus.
+ */
+describe("BenchmarkDetail results tab", () => {
+  async function openResults(datasetId: string) {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(
+      corpusPage(0, 1),
+    );
+    renderDetail(datasetId);
+    await screen.findByRole("tab", { name: "Results" });
+    await userEvent.click(screen.getByRole("tab", { name: "Results" }));
+  }
+
+  it("shows only the trials belonging to the benchmark on screen", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(
+      datasetDetail(APEX_AGENTS_ID, "apex-agents", "apex-agents/apex-agents"),
+    );
+
+    await openResults(APEX_AGENTS_ID);
+
+    // The bundled snapshot holds 7 apex-agents tasks and 14 trials, all of
+    // them apex-agents'. A gair task appearing here would mean the scope
+    // widened to the corpus.
+    expect(
+      await screen.findByText("apex-agents/world131-ib-05"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("7 tasks · 14 trials")).toBeInTheDocument();
+    expect(screen.queryByText(/^gair\//)).not.toBeInTheDocument();
+  });
+
+  it("says no runs are recorded for a benchmark that owns none", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(
+      datasetDetail(AGENCY_BENCH_ID, "gair", "gair/agencybench"),
+    );
+
+    await openResults(AGENCY_BENCH_ID);
+
+    expect(await screen.findByText("No runs recorded yet.")).toBeInTheDocument();
+    expect(
+      screen.queryByText("apex-agents/world131-ib-05"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows nothing rather than every trial while the benchmark row is unresolved", async () => {
+    // No dataset row means no org to scope by. Rendering the whole snapshot
+    // here would file apex-agents' runs under whichever benchmark was open.
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+
+    await openResults(AGENCY_BENCH_ID);
+
+    expect(await screen.findByText("No runs recorded yet.")).toBeInTheDocument();
+    expect(
+      screen.queryByText("apex-agents/world131-ib-05"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps the task list one click away, not replaced", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(
+      datasetDetail(APEX_AGENTS_ID, "apex-agents", "apex-agents/apex-agents"),
+    );
+
+    await openResults(APEX_AGENTS_ID);
+    await screen.findByText("apex-agents/world131-ib-05");
+    expect(screen.queryByText("Task 1")).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("tab", { name: "Tasks" }));
+    expect(await screen.findByText("Task 1")).toBeInTheDocument();
   });
 });

@@ -14,6 +14,9 @@ import {
   useDataset,
 } from "@/data/hooks";
 import { useIdentity } from "@/lib/identity";
+import { cn } from "@/lib/utils";
+
+import { BenchmarkResults } from "./benchmark-results";
 
 const PAGE_SIZE = 50;
 
@@ -25,6 +28,22 @@ const PAGE_SIZE = 50;
 function qualifiedSlug(dataset: DatasetSummary): string {
   return dataset.name.includes("/") ? dataset.name : `${dataset.org}/${dataset.name}`;
 }
+
+/**
+ * The org a trial's task name is qualified by, taken from the same qualified
+ * slug the header prints — `apex-agents/apex-agents` -> `apex-agents`.
+ *
+ * The trial snapshot carries no dataset id, so this prefix is the only join
+ * from a run back to the benchmark that owns its task. It over-matches if one
+ * org ever publishes two benchmarks (today `apex-agents` and `gair` publish
+ * one each); the durable fix is a `dataset_id` on the trial wire, which
+ * belongs to trial ingest rather than to this page.
+ */
+function benchmarkOrg(dataset: DatasetSummary): string {
+  return qualifiedSlug(dataset).split("/")[0] ?? "";
+}
+
+type View = "tasks" | "results";
 
 /**
  * One benchmark, its own sector breakdown, and every task in it.
@@ -50,6 +69,7 @@ export function BenchmarkDetail({
   initialSector?: string;
 }) {
   const { identity } = useIdentity();
+  const [view, setView] = useState<View>("tasks");
   const [search, setSearch] = useState("");
   const [domain, setDomain] = useState(initialSector);
   const [offset, setOffset] = useState(0);
@@ -76,6 +96,19 @@ export function BenchmarkDetail({
   });
   const hasSectors = (sectors.data?.items.length ?? 0) > 0;
 
+  /**
+   * `null` — the whole corpus — only for the derived row, which already is
+   * the whole corpus and is left unscoped by the task list above for the
+   * same reason. Every other benchmark scopes to its own org, and an
+   * unresolved benchmark row scopes to `""`, which matches nothing.
+   */
+  const resultsOrg =
+    datasetId === DERIVED_CORPUS_ID
+      ? null
+      : dataset.data
+        ? benchmarkOrg(dataset.data)
+        : "";
+
   const page = tasks.data;
   const shown = page ? page.items.length : 0;
   const window = page && shown > 0 ? `${page.offset + 1}–${page.offset + shown}` : "0";
@@ -98,6 +131,44 @@ export function BenchmarkDetail({
         </span>
       </header>
 
+      {/* Tasks and Results are two views of the same benchmark, not two
+          places. The runs used to live at a top-level `/bench` beside this
+          page, which said the bench was its own thing rather than something
+          every benchmark has. */}
+      <div
+        role="tablist"
+        aria-label="Benchmark views"
+        className="flex items-center gap-1 border-b border-border-soft px-3.5 py-1.5"
+      >
+        {(
+          [
+            ["tasks", "Tasks"],
+            ["results", "Results"],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={view === id}
+            onClick={() => setView(id)}
+            className={cn(
+              "rounded px-2 py-1 font-mono text-[11.5px]",
+              view === id ? "bg-elev text-text" : "text-faint hover:text-muted",
+            )}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {view === "results" ? (
+        /* An unresolved benchmark row leaves the org unknown, and the empty
+           string matches no trial. Showing every trial instead would file
+           another benchmark's runs under this one. */
+        <BenchmarkResults org={resultsOrg} />
+      ) : (
+      <>
       <div className="flex flex-wrap items-center gap-2 border-b border-border-soft px-3.5 py-2">
         <label className="grid gap-1 font-mono text-[11px] text-faint">
           Search
@@ -283,6 +354,8 @@ export function BenchmarkDetail({
           <code>GET /datasets/{"{id}"}/tasks</code> and are why this table lists
           the corpus by provenance rather than by dataset id.
         </UnavailablePanel>
+      )}
+      </>
       )}
     </div>
   );

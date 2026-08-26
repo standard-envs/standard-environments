@@ -39,7 +39,11 @@ export const NAV: readonly NavItem[] = [
     label: "Review",
     visible: (_identity, caps) => caps.canReview,
   },
-  { href: "/bench", label: "Bench", visible: always },
+  // No "Bench" entry. The bench was a top-level page listing every trial we
+  // hold; it now renders inside the benchmark that owns those trials, as the
+  // Results tab of `/benchmarks/[id]`. "Every benchmark should have that --
+  // you can run with whatever model you want, that's the point of the
+  // benchmark -- so it is dead weight" (principal ruling, 2026-08-26).
   { href: "/registry", label: "Registry", visible: always },
   {
     href: "/settings",

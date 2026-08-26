@@ -6,7 +6,13 @@ import type { GateResult, RealTrialIndexEntry } from "@/contracts";
 
 import gates from "./gates.json";
 import verdicts from "./verdicts.json";
-import { listTaskGroups, taskTrialsFor, taskVersionKey, TRIAL_INDEX } from "./index";
+import {
+  listTaskGroups,
+  taskTrialsFor,
+  taskVersionKey,
+  TRIAL_INDEX,
+  trialTaskOrg,
+} from "./index";
 
 const ENTRY: RealTrialIndexEntry = {
   id: "trial-a",
@@ -88,6 +94,24 @@ describe("authoritative gate corpus", () => {
           verdict.taskDigest !== null,
       ),
     ).toBe(true);
+  });
+
+  it("scopes task groups to the benchmark org that owns them", () => {
+    // The Results tab of `/benchmarks/[id]` renders this. An org that owns no
+    // trials must return nothing rather than the corpus, or a benchmark with
+    // no runs would display another benchmark's.
+    const all = listTaskGroups();
+    const apex = listTaskGroups("apex-agents");
+    expect(apex).toHaveLength(all.length);
+    expect(apex.every((group) => group.taskName.startsWith("apex-agents/"))).toBe(true);
+    expect(listTaskGroups("gair")).toHaveLength(0);
+    expect(listTaskGroups("")).toHaveLength(0);
+  });
+
+  it("reads the owning org off the task name, never off the trial id", () => {
+    expect(trialTaskOrg(ENTRY)).toBe("acme");
+    expect(trialTaskOrg({ ...ENTRY, taskName: "unqualified" })).toBeNull();
+    expect(trialTaskOrg({ ...ENTRY, taskName: null })).toBeNull();
   });
 
   it("uses durable identity to supply the complete cross-agent task resource", () => {
