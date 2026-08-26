@@ -3210,7 +3210,10 @@ async def test_credential_tier_lands_on_the_trial(
     assert row is not None
     assert row.credential_source is CredentialSource.BYO_OAUTH
     assert trial_row.credential_source is CredentialSource.BYO_OAUTH
-    assert not is_delivery_eligible(row.credential_source)
+    # Recorded provenance, and therefore deliverable (ruling, 2026-08-26).
+    # What this test is about is the tier landing *at all* and surviving a
+    # later mutation of the vault row.
+    assert is_delivery_eligible(row.credential_source)
 
 
 async def test_ingest_scrubs_the_submitters_credential_out_of_the_payload(
@@ -3666,7 +3669,7 @@ async def test_a_judge_only_job_records_byo_and_scrubs(
     cost = await session.get(CostAttribution, UUID(trial["id"]))
     assert cost is not None
     assert cost.credential_source is CredentialSource.BYO_OAUTH
-    assert not is_delivery_eligible(cost.credential_source)
+    assert is_delivery_eligible(cost.credential_source)
     assert cost.credential_id == judge.credential_id
     # And the scrubber was built from the submitter's secrets, not skipped.
     row = await session.get(Trial, UUID(trial["id"]))

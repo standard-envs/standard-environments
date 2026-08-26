@@ -437,8 +437,10 @@ async def test_revoked_credential_still_joins(
 
     assert joined.provider is CredentialProvider.ANTHROPIC
     assert joined.kind is CredentialKind.OAUTH_SUBSCRIPTION
-    # And the tier the join reports is still ineligible for delivery.
-    assert not is_delivery_eligible(CredentialSource.BYO_OAUTH)
+    # And the tier the join reports is deliverable (ruling, 2026-08-26): what
+    # this test is really about is that the join *resolves* -- a past trial can
+    # still be traced to the credential that produced it after revocation.
+    assert is_delivery_eligible(CredentialSource.BYO_OAUTH)
 
 
 async def test_revocation_destroys_the_material(

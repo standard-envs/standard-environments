@@ -47,30 +47,17 @@ Backlog and state: `.notes/tickets/`, with `PROGRESS.md` as the source of truth.
    something is genuinely unknown, do everything that does not depend on it, state the
    assumption in the ticket, and keep going.
 
-6. **Reviews run at `xhigh` on Opus only.** Never Haiku, never Sonnet, at any step.
+6. **Mandatory per-diff independent reviews are RETIRED (principal ruling, 2026-08-26 — SPEC
+   §11 R33).** The old sequence (independent review at xhigh on Opus on every diff before
+   claiming done) cost more wall-clock and tokens than it caught at this phase. The bar for
+   done is now: `make check` green plus acceptance commands with real output. Reviews run
+   only when the principal asks for one (Devin on PRs, `/code-review ultra`, or an explicit
+   request) — and a requested review still runs at `xhigh` on Opus, never Haiku or Sonnet.
 
-   **An agent's own `## Review` section is self-review, not this.** Self-review is worth
-   keeping — it caught the ticket defect in 001, the impossible target in 005, and apex failing
-   its own contract check in 012 — but the author is the worst reader of their own diff. The
-   independent pass is a separate step and does not get satisfied by writing a thorough note.
-
-   **Verify the review actually ran.** The first invocation in this repo was pointed at a
-   directory with no git repo, returned "no reviewable diff" instead of erroring, and the step
-   quietly stopped happening for twenty commits. A check that can no-op without complaining is
-   a check that will eventually stop running: confirm it reported on a real diff, and treat an
-   empty finding list as suspicious until you have seen the file count it examined.
-
-   **Every agent runs it before claiming done, and self-corrects.** Sequence, not negotiable:
-   implement -> `make check` green -> acceptance commands with real output -> **independent
-   review at xhigh on your own diff** -> fix what it finds -> `make check` green again ->
-   commit. A ticket reported complete without a review having run on its diff is not complete,
-   however good the self-review note reads.
-
-   Fix what is inside your own diff, understood, and covered by a test. Defer — recording it in
-   `## Review` with a reason — anything needing a schema change the ticket did not plan, or
-   touching files the ticket does not own. Record findings you judged wrong with a one-line
-   rebuttal rather than dropping them silently. Never weaken an assertion to go green: a test
-   relaxed to match broken behaviour certifies the bug.
+   Still in force from the old rule: keep the `## Review` self-review note honest; record
+   findings you judged wrong with a one-line rebuttal rather than dropping them silently;
+   and never weaken an assertion to go green — a test relaxed to match broken behaviour
+   certifies the bug.
 
 7. **Harbor is the first-class citizen.** Harbor owns execution, grading, adapters, metrics,
    pass@k, and container providers. We own the marketplace, calibration, catalog, and

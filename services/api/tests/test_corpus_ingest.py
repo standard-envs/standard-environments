@@ -1934,13 +1934,19 @@ async def test_every_costed_trial_records_who_paid(
 async def test_backfilled_trials_are_not_eligible_for_delivery(
     session, users, bundle_storage
 ) -> None:
-    """D14, read off the row rather than remembered.
+    """Un-attributed provenance is ineligible, read off the row.
 
-    An RFQ delivery, a catalog sample, or a benchmark number is a claim about
-    spend we metered. A corpus trial whose credential we cannot name does not
-    support that claim, so it is ineligible -- and `unknown` being the default
-    is what makes ineligibility the state a writer falls into rather than one
-    it has to choose.
+    An RFQ delivery, a catalog sample, or a benchmark number is a claim about a
+    run we can account for. A backfilled corpus trial predates the concept and
+    Harbor's `result.json` never recorded which credential paid, so there is no
+    receipt chain to stand on -- and `unknown` being the default is what makes
+    ineligibility the state a writer falls into rather than one it has to
+    choose.
+
+    This is the objection that survived the 2026-08-26 widening. That ruling
+    made every *recorded* tier deliverable, including both BYO tiers; it said
+    nothing about runs nobody attributed, because the complaint here was never
+    about whose card was charged.
     """
     await ingest_job(session, bundle_storage, ADMIN, COMPLETE_JOB)
 

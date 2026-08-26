@@ -11,6 +11,11 @@ from typing import Any
 # can explicitly opt back into LiteLLM's remote map, while the default remains
 # the versioned map shipped with the pinned package.
 os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "true")
+# In DEV mode (its default) litellm runs load_dotenv() at import, silently
+# injecting whatever .env find_dotenv reaches — from a worktree that is the
+# parent checkout's .env — into the whole process. Config must stay the only
+# thing that reads .env, so opt out unless the operator explicitly set a mode.
+os.environ.setdefault("LITELLM_MODE", "PRODUCTION")
 
 import litellm  # noqa: E402 -- the offline-map policy must precede this import
 

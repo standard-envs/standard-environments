@@ -1149,7 +1149,12 @@ async def test_every_credential_tier_round_trips(
     trial = await session.scalar(sa.select(Trial))
     assert row.credential_source is source
     assert trial.credential_source is source
-    assert row.delivery_eligible is (source is CredentialSource.PLATFORM)
+    # Every *recorded* tier is eligible since the 2026-08-26 ruling; only
+    # `unknown` is not, and for a reason about evidence rather than payment.
+    # Expressed against `UNKNOWN` rather than listing the eligible tiers, so a
+    # fifth tier added without a decision fails here instead of quietly
+    # inheriting eligibility.
+    assert row.delivery_eligible is (source is not CredentialSource.UNKNOWN)
 
 
 async def test_a_caller_that_says_nothing_gets_unknown_not_platform(
@@ -1158,9 +1163,12 @@ async def test_a_caller_that_says_nothing_gets_unknown_not_platform(
     """The default has to be the answer that refuses delivery.
 
     A writer that has not been taught about credentials must not be able to
-    produce a row that reads as platform-metered -- that is the one direction
-    of error with a real cost, because it ships an unmetered trial as a
-    delivery. Ignorance is recorded as ignorance.
+    produce a row that reads as attributed. Ignorance is recorded as ignorance.
+
+    This survived the 2026-08-26 widening unchanged, which is the point of it:
+    the ruling removed every objection about *which* credential paid, and this
+    objection was never about that. A run nobody attributed has no receipt
+    chain to deliver on.
     """
     await ingest_job_result(
         session,
@@ -1307,9 +1315,16 @@ async def test_an_explicit_byo_tier_beats_a_key_hint(
 ) -> None:
     """A caller that knows is believed.
 
-    §5.3c meters compute for a BYO run, and compute metering can still route
-    through our infrastructure. If the inference could override a stated tier,
-    a self-test would become deliverable by virtue of where it ran.
+    A `litellm_key` says compute routed through our infrastructure, which is
+    true of BYO runs too (§5.3c meters compute for them). Inferring the tier
+    from it would overwrite a fact the caller stated with a guess, and the
+    recorded tier is what a cost row is attributed by -- so the explicit value
+    wins.
+
+    The eligibility assertion below flipped with the 2026-08-26 ruling, and the
+    *attribution* assertion above is the one that matters here and did not:
+    this test is about believing the caller, not about what eligibility then
+    follows.
     """
     await ingest_job_result(
         session,
@@ -1322,7 +1337,7 @@ async def test_an_explicit_byo_tier_beats_a_key_hint(
 
     row = await session.scalar(sa.select(CostAttribution))
     assert row.credential_source is CredentialSource.BYO_OAUTH
-    assert not row.delivery_eligible
+    assert row.delivery_eligible
 
 
 def test_delivery_eligibility_refuses_anything_it_cannot_recognise() -> None:
@@ -1331,9 +1346,22 @@ def test_delivery_eligibility_refuses_anything_it_cannot_recognise() -> None:
     The predicate is meant to be callable from a place that has not finished
     thinking. Raising there would tempt the caller into a `try` whose `except`
     says yes, which is the failure this exists to prevent.
+
+    Both directions, deliberately. Every recorded tier is eligible after the
+    2026-08-26 ruling -- asserting only the refusals would let a change that
+    made *everything* ineligible pass, and asserting only the acceptances would
+    let one that made everything eligible pass.
     """
     assert is_delivery_eligible(CredentialSource.PLATFORM)
     assert is_delivery_eligible("platform")
+    assert is_delivery_eligible(CredentialSource.BYO_OAUTH)
+    assert is_delivery_eligible("byo_oauth")
+    assert is_delivery_eligible(CredentialSource.BYO_API_KEY)
+    assert is_delivery_eligible("byo_api_key")
+
+    # Un-attributed provenance stays refused: the receipt chain, not payment,
+    # is what the rule is about.
+    assert not is_delivery_eligible(CredentialSource.UNKNOWN)
+    assert not is_delivery_eligible("unknown")
     assert not is_delivery_eligible(None)
-    assert not is_delivery_eligible("byo_oauth")
     assert not is_delivery_eligible("whatever-a-future-writer-invents")

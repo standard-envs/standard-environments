@@ -203,13 +203,16 @@ class LedgerEntry(BaseModel):
 class CredentialSource(StrEnum):
     """Whose credential paid for a trial's model spend (SPEC 5.3c, D14).
 
-    The question this answers is not accounting, it is **eligibility**. §5.3c
-    lets a contributor authenticate with a subscription they already pay for so
-    the barrier to trying the platform is near zero; D14 then says the runs
-    that come back that way are for self-testing only. An RFQ delivery, a
-    catalog sample, or a benchmark number has to be platform-metered, because
-    it is a claim we make to someone else about spend we did not observe
-    otherwise.
+    The question this answers is **accounting**: which credential paid for the
+    model spend, so a cost row can be attributed and a contributor's own
+    subscription is never billed to us. It is *not* delivery eligibility --
+    that reading was overturned on 2026-08-26; see
+    `DELIVERY_ELIGIBLE_CREDENTIAL_SOURCES`.
+
+    §5.3c lets a contributor authenticate with a subscription they already pay
+    for so the barrier to trying the platform is near zero. Combining resources
+    that way is the point of the product, not a degraded mode, so what a run
+    was paid with says nothing about whether its result can be delivered.
 
     **The tiers are OAuth-first, per R24.** OAuth is the primary credential
     path for both `codex` and `claude-code` -- it is materially cheaper than
@@ -223,15 +226,15 @@ class CredentialSource(StrEnum):
     **`unknown` is a value, not a NULL.** Every trial this platform backfilled
     from Harbor's corpus output predates the concept, and Harbor's
     `result.json` does not record which credential paid -- so the honest answer
-    is "we do not know", and it is ineligible. A NULL would say the same thing
-    while letting every `WHERE credential_source <> 'platform'` filter silently
-    miss it, which is the direction of error that ships an unmetered trial as a
-    delivery. The default is therefore the safe answer rather than the common
-    one.
+    is "we do not know". It stays ineligible after the 2026-08-26 widening, and
+    for a reason that survives it: a run whose provenance was never recorded
+    has no receipt chain to stand on, which is a different objection from whose
+    card was charged. A NULL would say the same thing while letting every
+    `WHERE credential_source <> 'platform'` filter silently miss it, so the
+    default is the safe answer rather than the common one.
     """
 
-    #: Our LiteLLM key. We metered both spend and compute, so we can stand
-    #: behind the number. The only tier eligible for delivery.
+    #: Our LiteLLM key. We metered both spend and compute.
     PLATFORM = "platform"
     #: The contributor's OAuth token -- a subscription they already pay for.
     #: The primary BYO path (R24). We meter compute only.
@@ -244,22 +247,62 @@ class CredentialSource(StrEnum):
     UNKNOWN = "unknown"
 
 
-#: The credential tiers a delivered trial may have run under (D14).
+#: The credential tiers a delivered trial may have run under.
 #:
-#: A frozenset of one rather than a `== PLATFORM` comparison scattered across
-#: call sites: the set is the place the rule is written down, and a fifth tier
-#: arriving later is one edit here instead of a search for every inequality
-#: that happened to encode the same rule.
-DELIVERY_ELIGIBLE_CREDENTIAL_SOURCES = frozenset({CredentialSource.PLATFORM})
+#: **Eligibility is a property of the receipt chain, never of the credential
+#: source.** What makes a result deliverable is that we observed and attested
+#: how it was produced -- a passing gate, exact append-only `GateHistory`
+#: evidence, and `host_attested` filesystem receipts (R4b) -- not whose card
+#: paid for the model tokens. Those are answers to two different questions, and
+#: this constant used to conflate them.
+#:
+#: **Principal ruling, 2026-08-26**, overturning the platform-only reading:
+#:
+#:     "that is a bad gate because thats the whole purpose of this is to run
+#:     against credentials and share the wealth combine resources"
+#:
+#: Running against a contributor's own credential is the *product*, not a
+#: degraded mode of it. Refusing to deliver what those runs produce refused the
+#: thing §5.3c exists to enable: near-zero barrier to entry, pooled resources,
+#: shared upside. `byo_oauth` and `byo_api_key` are therefore eligible.
+#:
+#: `unknown` remains ineligible, and the widening is what makes its reason
+#: legible rather than incidental: a run whose provenance was never recorded
+#: has no receipt chain at all. That is an objection to the *evidence*, which
+#: is the axis that actually governs, so it survives a ruling that removed
+#: every objection about payment.
+#:
+#: A frozenset rather than comparisons scattered across call sites: the set is
+#: the place the rule is written down, so a ruling like this one is a single
+#: edit instead of a search for every inequality that encoded the same idea --
+#: which is exactly how it was applied.
+DELIVERY_ELIGIBLE_CREDENTIAL_SOURCES = frozenset(
+    {
+        CredentialSource.PLATFORM,
+        CredentialSource.BYO_OAUTH,
+        CredentialSource.BYO_API_KEY,
+    }
+)
 
 
 def is_delivery_eligible(source: CredentialSource | str | None) -> bool:
-    """Whether a trial run under *source* may be delivered, sampled, or benchmarked.
+    """Whether *source* is a recorded credential tier, and so may be delivered.
 
-    Total on purpose -- `None` and an unrecognised string are both ineligible
-    rather than an error. This predicate's job is to be safe to call from a
-    place that has not finished thinking, and raising there would tempt the
-    caller into a `try` whose `except` says yes.
+    Since the 2026-08-26 ruling this is a narrow question: was the credential
+    provenance recorded at all? Every recorded tier is eligible; `unknown`,
+    `None`, and an unrecognised string are not, because none of them names a
+    run we can say anything about.
+
+    **It is not the whole eligibility rule and never was the interesting half.**
+    A passing gate, exact `GateHistory` evidence, and matching receipts are
+    enforced by `services.submission_eligibility`, which is where delivery is
+    actually decided. This predicate only rules out provenance we never
+    captured.
+
+    Total on purpose -- `None` and an unrecognised string are ineligible rather
+    than an error. Its job is to be safe to call from a place that has not
+    finished thinking, and raising there would tempt the caller into a `try`
+    whose `except` says yes.
     """
     if source is None:
         return False

@@ -4,10 +4,14 @@ import { defineModule } from "../types";
 
 export const credentialVaultConfigSchema = z.object({
   /**
-   * The D14 notice: runs on a BYO credential are for self-testing only and are
-   * ineligible for delivery. On by default, because a contributor who learns
-   * that at submission time has already wasted a run — and because it is the
-   * sentence that makes BYO safe to offer at all.
+   * The funding notice: whose credential pays for the model calls, and what
+   * the platform meters. On by default, because "will this cost me twice?" is
+   * the first question a contributor has about storing their own key.
+   *
+   * Note the key name still says "tier" — it predates this copy, when the
+   * notice asserted a BYO/platform eligibility tier that the product does not
+   * actually have. Kept as-is because renaming it is a layout-config change,
+   * not a copy fix.
    */
   showTierNotice: z.boolean().default(true),
   /** Off makes this a read-only inventory, which is what an audit surface

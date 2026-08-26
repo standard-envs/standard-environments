@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -110,13 +110,36 @@ describe("what the vault shows", () => {
     expect(rendered).not.toMatch(/sk-ant-[A-Za-z0-9_-]{16,}/);
   });
 
-  it("marks every stored credential as self-testing only (D14)", () => {
+  it("never claims a BYO run is self-testing only or benchmark-ineligible", () => {
     renderVault();
-    // One per row, said on the row rather than once at the top: a contributor
-    // reads the row they are about to run with.
-    expect(screen.getAllByText("self-testing only")).toHaveLength(
-      fixtures.credentials.length,
-    );
+
+    // The old copy asserted an eligibility tier the product does not have:
+    // nothing filters a run out of a benchmark by credential source, and
+    // marketplace delivery rules are unsettled. Pinned so it cannot come back.
+    const rendered = document.body.textContent ?? "";
+    expect(rendered).not.toMatch(/self-testing/i);
+    expect(rendered).not.toMatch(/counted in a benchmark/i);
+    expect(rendered).not.toMatch(/delivered against an RFQ/i);
+  });
+
+  it("says who funds the calls and what the platform meters", () => {
+    renderVault();
+
+    expect(screen.getByText(/Your credential funds the model calls/)).toBeInTheDocument();
+    expect(screen.getByText("meters compute")).toBeInTheDocument();
+    expect(
+      screen.getByText(/recorded and receipted like any other run/),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps the cost claim to where a provider actually offers both paths", () => {
+    renderVault();
+
+    // "OAuth is the cheaper path for every provider here" was false:
+    // OpenRouter is api_key-only and Google OAuth is stored-unsupported.
+    const rendered = document.body.textContent ?? "";
+    expect(rendered).not.toMatch(/cheaper path for every provider/i);
+    expect(rendered).toMatch(/Where a\s+provider offers both/i);
   });
 
   it("shows an unusable credential disabled with its reason, not hidden", () => {
@@ -138,8 +161,19 @@ describe("what the vault shows", () => {
   });
 
   it("hides the tier notice when a host turns it off", () => {
+    // Both directions, against a phrase the notice actually contains. This
+    // asserted the absence of "cannot be delivered" until that claim was
+    // removed from the copy -- at which point it passed whatever the flag
+    // did, and stopped testing the flag at all. The never-returns tests above
+    // are what keep the retired phrasing out; this one's only job is the
+    // config toggle, so it has to fail when the toggle stops working.
+    renderVault(fixtures.credentials, { showTierNotice: true });
+    expect(screen.getByText("meters compute")).toBeInTheDocument();
+
+    cleanup();
+
     renderVault(fixtures.credentials, { showTierNotice: false });
-    expect(screen.queryByText(/cannot be delivered/)).not.toBeInTheDocument();
+    expect(screen.queryByText("meters compute")).not.toBeInTheDocument();
   });
 });
 

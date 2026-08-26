@@ -216,6 +216,10 @@ class CredentialProvenanceRead(BaseModel):
 
     status: Literal["recorded", "not_recorded"] = "not_recorded"
     evidence_history_id: UUID | None = None
+    #: True when every rung's provenance was recorded. Since the 2026-08-26
+    #: ruling that includes both BYO tiers -- a contributor's own credential is
+    #: what the platform is *for*, so what this now reports is whether the
+    #: evidence is attributable at all, not which tier paid.
     commercial_delivery_eligible: bool = False
     rungs: list[CredentialProvenanceRungRead] = Field(default_factory=list)
 
