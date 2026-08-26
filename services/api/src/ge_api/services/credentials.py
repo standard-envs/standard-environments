@@ -47,6 +47,7 @@ from ge_core.models.credential import (
     CredentialRole,
     env_for,
     health_of,
+    provider_display_name,
     reject_kind_without_a_path,
     reject_wrong_antigravity_token,
 )
@@ -76,6 +77,7 @@ __all__ = [
     "live_secrets",
     "read_credential",
     "register_credential",
+    "rename_credential",
     "resolve_for_run",
     "revoke_credential",
 ]
@@ -396,9 +398,9 @@ async def register_credential(
     user_id: str,
     provider: CredentialProvider,
     kind: CredentialKind,
-    label: str,
     secret: str,
     salt: str,
+    label: str | None = None,
     expires_at: datetime | None = None,
 ) -> UserCredential:
     """Store a credential and return its metadata row.
@@ -407,7 +409,18 @@ async def register_credential(
     return value is an ORM row that has never held the plaintext, so a caller
     that serialises it wholesale still cannot leak one -- which is a better
     guarantee than a response model that remembers to exclude a field.
+
+    **`label` is optional and defaults to the provider's display name.**
+    Nobody is required to invent a name to get a working credential, and a
+    contributor who declines to name one gets "OpenRouter" rather than "" or
+    a 422 -- production found a row named after the debug run that created it
+    (`run-104-apex`), which is the failure mode this default exists to make
+    impossible: an empty or missing label was never refused, so nothing stops
+    a client from sending its own ad-hoc string, but at least an *absent* one
+    now reads as something a person recognises.
     """
+    label = label or provider_display_name(provider)
+
     # First, because this refusal protects the artifacts of every future run
     # rather than this user's account. Raises `CredentialTooShort`.
     require_credential_shape(secret)
@@ -508,6 +521,29 @@ async def read_credential(
         raise CredentialNotFound(str(credential_id))
     if credential.user_id != user_id:
         raise CredentialForbidden(str(credential_id))
+    return credential
+
+
+async def rename_credential(
+    session: AsyncSession,
+    *,
+    credential_id: UUID,
+    user_id: str,
+    label: str,
+) -> UserCredential:
+    """Change this credential's display name. Name only, never material.
+
+    Ownership is the same check as every other operation here -- `user_id`
+    equality, admin not implied, see `CredentialForbidden`'s docstring. There
+    is nothing else to touch: `label` is the one column a caller ever has
+    reason to edit after registration, since the secret itself is one-way by
+    design (`register` -> `revoke`, never `update`).
+    """
+    credential = await read_credential(
+        session, credential_id=credential_id, user_id=user_id
+    )
+    credential.label = label
+    await session.flush()
     return credential
 
 

@@ -6784,10 +6784,17 @@
             "$ref": "#/components/schemas/CredentialKind"
           },
           "label": {
-            "maxLength": 120,
-            "minLength": 1,
-            "title": "Label",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
           },
           "provider": {
             "$ref": "#/components/schemas/CredentialProvider"
@@ -6801,7 +6808,6 @@
         "required": [
           "provider",
           "kind",
-          "label",
           "secret"
         ],
         "title": "UserCredentialCreate",
@@ -6913,6 +6919,22 @@
           "revoked_at"
         ],
         "title": "UserCredentialRead",
+        "type": "object"
+      },
+      "UserCredentialRename": {
+        "description": "Rename a stored credential. The only field this credential exposes for\nediting after registration -- see `services.credentials.rename_credential`\nfor why: the secret itself is one-way, `register` then `revoke`, never\n`update`.",
+        "properties": {
+          "label": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "title": "UserCredentialRename",
         "type": "object"
       },
       "ValidationError": {
@@ -10643,6 +10665,74 @@
           }
         },
         "summary": "Read one of your own credentials",
+        "tags": [
+          "settings"
+        ]
+      },
+      "patch": {
+        "description": "Change the display name. **The name is the only thing this can touch.**\n\n`UserCredentialRename` carries one field and there is no branch here that\nreaches `services.secrets` -- a rename that could also accept `secret`\nwould turn the one write path that goes through `register_credential`'s\nshape refusals into two, and the second one would be the one nobody\nremembers to gate. Rotating a key is `POST` then `DELETE`, on purpose.\n\nThis exists because a display name is the only part of a credential a\nperson ever needs to correct after the fact: a row named after the script\nthat created it is unreadable to its owner, and until now the only fix was\nrevoke-and-re-register, which throws away the material and the row's\nhistory with it.",
+        "operationId": "renameUserCredential",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "credential_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Credential Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserCredentialRename"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserCredentialRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rename one of your own credentials",
         "tags": [
           "settings"
         ]

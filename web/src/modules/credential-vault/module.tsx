@@ -331,7 +331,11 @@ function AddCredentialForm({
       await onSubmit({
         provider: selected.provider,
         kind,
-        label: label.trim() || "Untitled",
+        // Blank falls back to the provider's own display name ("OpenRouter",
+        // "Antigravity") rather than "Untitled". The server defaults the same
+        // way when `label` is omitted; this keeps the optimistic row in the
+        // list reading like what the server will send back.
+        label: label.trim() || selected.label,
         secret: submittedSecret,
       });
       setLabel("");

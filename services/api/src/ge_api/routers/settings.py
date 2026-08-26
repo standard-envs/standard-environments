@@ -1,6 +1,6 @@
 """User settings -- the credential vault over HTTP (SPEC 8.4j, R14).
 
-Four routes and one rule that runs through all of them: **every operation is
+Five routes and one rule that runs through all of them: **every operation is
 scoped to the caller's own credentials, and admin is not an exception.**
 
 That is a deliberate departure from `deps.require_capability`, where admins
@@ -29,7 +29,11 @@ from fastapi import APIRouter, HTTPException, Query, status
 
 from ge_api.db.tables import UserCredential
 from ge_api.deps import CoreServices, CurrentUser, DbSession
-from ge_api.schemas import UserCredentialCreate, UserCredentialRead
+from ge_api.schemas import (
+    UserCredentialCreate,
+    UserCredentialRead,
+    UserCredentialRename,
+)
 from ge_api.services.credentials import (
     CredentialConflict,
     CredentialForbidden,
@@ -38,6 +42,7 @@ from ge_api.services.credentials import (
     list_credentials,
     read_credential,
     register_credential,
+    rename_credential,
     revoke_credential,
     unusable_reason,
 )
@@ -183,6 +188,51 @@ async def get_user_credential(
     try:
         credential = await read_credential(
             session, credential_id=credential_id, user_id=principal.user_id
+        )
+    except CredentialNotFound as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND) from exc
+    except CredentialForbidden as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                "a credential belongs to the user who registered it; admin does "
+                "not imply access to it"
+            ),
+        ) from exc
+    return _read(credential)
+
+
+@router.patch(
+    "/credentials/{credential_id}",
+    response_model=UserCredentialRead,
+    summary="Rename one of your own credentials",
+)
+async def rename_user_credential(
+    principal: CurrentUser,
+    session: DbSession,
+    credential_id: UUID,
+    body: UserCredentialRename,
+) -> UserCredentialRead:
+    """Change the display name. **The name is the only thing this can touch.**
+
+    `UserCredentialRename` carries one field and there is no branch here that
+    reaches `services.secrets` -- a rename that could also accept `secret`
+    would turn the one write path that goes through `register_credential`'s
+    shape refusals into two, and the second one would be the one nobody
+    remembers to gate. Rotating a key is `POST` then `DELETE`, on purpose.
+
+    This exists because a display name is the only part of a credential a
+    person ever needs to correct after the fact: a row named after the script
+    that created it is unreadable to its owner, and until now the only fix was
+    revoke-and-re-register, which throws away the material and the row's
+    history with it.
+    """
+    try:
+        credential = await rename_credential(
+            session,
+            credential_id=credential_id,
+            user_id=principal.user_id,
+            label=body.label,
         )
     except CredentialNotFound as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND) from exc
