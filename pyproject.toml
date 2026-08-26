@@ -62,7 +62,7 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 "cli/src/ge_cli/main.py" = ["B008"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["ge_core", "ge_criteria", "ge_adapter_apex", "ge_api", "ge_worker", "ge_cli"]
+known-first-party = ["ge_core", "ge_criteria", "ge_adapter_apex", "ge_api", "ge_worker", "ge_orchestrator", "ge_cli"]
 
 [tool.mypy]
 python_version = "3.13"
@@ -72,6 +72,7 @@ mypy_path = [
     "packages/ge-adapter-apex/src",
     "services/api/src",
     "services/worker/src",
+    "services/orchestrator/src",
     "cli/src",
 ]
 explicit_package_bases = true

@@ -6,13 +6,14 @@ from pathlib import PurePosixPath
 from types import SimpleNamespace
 
 import pytest
+from temporalio.exceptions import ApplicationError
+
 from ge_orchestrator.dataset_activities import (
     DatasetActivities,
     _contained,
     _task_total,
 )
 from ge_orchestrator.dataset_workflow import DatasetWorkflowInput
-from temporalio.exceptions import ApplicationError
 
 
 def test_worker_path_is_derived_below_configured_root(tmp_path) -> None:

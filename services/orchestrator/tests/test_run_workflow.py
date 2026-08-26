@@ -3,6 +3,10 @@ from __future__ import annotations
 from datetime import timedelta
 from uuid import uuid4
 
+from temporalio import activity
+from temporalio.testing import WorkflowEnvironment
+from temporalio.worker import Worker
+
 from ge_orchestrator.run_workflow import (
     RoundHandle,
     RoundInput,
@@ -11,9 +15,6 @@ from ge_orchestrator.run_workflow import (
     RunWorkflow,
     RunWorkflowInput,
 )
-from temporalio import activity
-from temporalio.testing import WorkflowEnvironment
-from temporalio.worker import Worker
 
 
 class RunActivities:
