@@ -57,7 +57,7 @@ def test_pre_push_lock_rejects_overlap_and_recovers_stale_owner(tmp_path: Path):
         lock_file.unlink()
 
     assert overlapping.returncode == 1
-    assert "another full verification gate is already running" in (overlapping.stderr)
+    assert "another verification gate is already running" in (overlapping.stderr)
 
     # flock ignores stale file contents and the kernel releases the lock when
     # its owner closes. shlock detects that this impossible PID is no longer
@@ -132,7 +132,7 @@ def test_pre_push_shlock_follows_the_running_gate_after_hook_crash(tmp_path: Pat
             [str(hook)], cwd=repo, env=env, capture_output=True, text=True, timeout=5
         )
         assert overlapping.returncode == 1
-        assert "another full verification gate is already running" in overlapping.stderr
+        assert "another verification gate is already running" in overlapping.stderr
 
         stop_file.touch()
         deadline = time.monotonic() + 5
