@@ -616,3 +616,35 @@ async def test_identity_lock_serializes_new_draft_and_bundle_ingest_races(
             async with admin_engine.connect() as admin:
                 await admin.exec_driver_sql(f'DROP DATABASE "{database_name}"')
         await admin_engine.dispose()
+
+
+async def test_get_drafts_lists_only_the_callers_drafts_newest_first(
+    client, users
+) -> None:
+    mine_first = await client.post(
+        "/drafts",
+        headers=as_user(users["contributor"]),
+        json={"org": "acme", "name": "widget-a", "description": ""},
+    )
+    mine_second = await client.post(
+        "/drafts",
+        headers=as_user(users["contributor"]),
+        json={"org": "acme", "name": "widget-b", "description": ""},
+    )
+    theirs = await client.post(
+        "/drafts",
+        headers=as_user(users["reviewer"]),
+        json={"org": "other", "name": "widget-c", "description": ""},
+    )
+    assert mine_first.status_code == mine_second.status_code == 200
+    assert theirs.status_code == 200
+
+    listing = await client.get("/drafts", headers=as_user(users["contributor"]))
+
+    assert listing.status_code == 200, listing.text
+    names = [(entry["org"], entry["name"]) for entry in listing.json()]
+    # Own drafts only -- the reviewer's draft is absent. Both rows share one
+    # transaction timestamp here, so tie order is not asserted; newest-first
+    # is exercised by the ORDER BY, not provable with equal created_at.
+    assert sorted(names) == [("acme", "widget-a"), ("acme", "widget-b")]
+    assert all(entry["contributor_id"] == "dev-contributor" for entry in listing.json())

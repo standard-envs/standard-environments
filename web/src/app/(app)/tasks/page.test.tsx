@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Page, TaskSummary } from "@/contracts";
+import * as authoringApi from "@/data/authoring-client";
 import * as api from "@/data/client";
 import * as identityStore from "@/lib/identity-store";
 
@@ -84,6 +85,9 @@ function forkSuccessResponse(status = 201): Response {
 
 beforeEach(() => {
   identityStore.setIdentity(identityStore.PRESETS.contributor);
+  // Every render mounts the drafts strip's query; default it to empty so
+  // task-list tests stay about the task list.
+  vi.spyOn(authoringApi, "fetchDraftList").mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -107,7 +111,82 @@ describe("TasksPage", () => {
     await user.click(screen.getByRole("button", { name: "Next page" }));
     expect(await screen.findByText("Page one")).toBeInTheDocument();
     expect(screen.queryByText("Page zero")).not.toBeInTheDocument();
-    expect(screen.getByText("2 bundles")).toBeInTheDocument();
+    expect(screen.getByText("2 tasks")).toBeInTheDocument();
+  });
+
+  it("creates a blank draft and opens its workbench", async () => {
+    vi.spyOn(api, "fetchTaskList").mockResolvedValue(taskPage(0, "Mine"));
+    const create = vi
+      .spyOn(authoringApi, "createNewDraft")
+      .mockResolvedValue({
+        draftId: "7f9f0f9a-a9f9-4f6e-9a55-0d9f6a1b2c3d",
+        revisionId: "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+        org: "dev-contributor",
+        name: "my-first-task",
+      });
+    const user = userEvent.setup();
+
+    renderPage();
+    await screen.findByText("Mine");
+    await user.click(screen.getByRole("button", { name: "New task" }));
+    await user.type(
+      screen.getByRole("textbox", { name: "name" }),
+      "my-first-task",
+    );
+    await user.click(screen.getByRole("button", { name: "Create draft" }));
+
+    expect(create).toHaveBeenCalledWith(
+      "dev-contributor",
+      "my-first-task",
+      "",
+      "dev-contributor",
+      expect.anything(),
+    );
+    expect(routerPush).toHaveBeenCalledWith(
+      "/tasks/drafts/7f9f0f9a-a9f9-4f6e-9a55-0d9f6a1b2c3d",
+    );
+  });
+
+
+  it("lists the caller's drafts above the task table", async () => {
+    vi.spyOn(api, "fetchTaskList").mockResolvedValue(taskPage(0, "Mine"));
+    vi.spyOn(authoringApi, "fetchDraftList").mockResolvedValue([
+      {
+        draftId: "bc5c2804-e7c5-416f-b13f-5b6e61ef25cd",
+        org: "acme",
+        name: "half-built",
+        state: "draft",
+        updatedAt: "2026-08-26T12:00:00Z",
+      },
+    ]);
+
+    renderPage();
+
+    await screen.findByText("half-built");
+    const link = screen.getByRole("link", { name: /half-built/ });
+    expect(link).toHaveAttribute(
+      "href",
+      "/tasks/drafts/bc5c2804-e7c5-416f-b13f-5b6e61ef25cd",
+    );
+  });
+
+  it("asks for the caller's own contributed tasks, not the corpus", async () => {
+    // My Tasks: the corpus lives under /benchmarks. This page must always
+    // narrow to the signed-in contributor's own authored work.
+    const load = vi
+      .spyOn(api, "fetchTaskList")
+      .mockResolvedValue(taskPage(0, "Mine"));
+
+    renderPage();
+    await screen.findByText("Mine");
+
+    expect(load).toHaveBeenCalledWith(
+      "dev-contributor",
+      0,
+      50,
+      expect.anything(),
+      { contributorId: "dev-contributor", provenance: "contributed" },
+    );
   });
 
   it("shows the benchmark org as author instead of Fork, and no status chip", async () => {
@@ -165,7 +244,9 @@ describe("TasksPage", () => {
     });
 
     const empty = renderPage();
-    expect(await screen.findByText("No visible tasks.")).toBeInTheDocument();
+    expect(
+      await screen.findByText(/You haven't authored any tasks yet/),
+    ).toBeInTheDocument();
     expect(screen.queryByText("EMR Intake Summarisation")).not.toBeInTheDocument();
     empty.unmount();
 

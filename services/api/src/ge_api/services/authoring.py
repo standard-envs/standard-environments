@@ -833,6 +833,32 @@ async def get_draft(
     return _snapshot(draft, await _current_revision(session, draft))
 
 
+async def list_drafts(
+    session: AsyncSession, principal: Principal
+) -> list[AuthoringDraft]:
+    """The caller's own in-progress drafts, newest first.
+
+    Ownership only, deliberately -- a draft is private authoring state, so
+    even an admin lists just their own here. Visibility of the underlying
+    base task is not consulted: the contributor already holds the draft.
+    """
+    rows = (
+        await session.execute(
+            sa.select(TaskDraft, DraftRevision)
+            .join(
+                DraftRevision,
+                sa.and_(
+                    DraftRevision.draft_id == TaskDraft.draft_id,
+                    DraftRevision.revision_id == TaskDraft.current_revision_id,
+                ),
+            )
+            .where(TaskDraft.contributor_id == principal.user_id)
+            .order_by(DraftRevision.created_at.desc(), TaskDraft.draft_id)
+        )
+    ).all()
+    return [_snapshot(draft, revision) for draft, revision in rows]
+
+
 async def seed_draft_gate_projection(
     session: AsyncSession,
     storage: ObjectStorage,

@@ -19,6 +19,7 @@ import type {
   GradeReport,
   Page,
   Task,
+  TaskProvenance,
   TaskSummary,
   Transcript,
   TrialSummary,
@@ -454,14 +455,27 @@ const store = {
   grade: { ...fixtures.grade, entries: [...fixtures.grade.entries] } as GradeReport,
 };
 
+export interface TaskListFilters {
+  /* Narrows to one contributor's rows — "My tasks" passes the caller's own id. */
+  readonly contributorId?: string;
+  readonly provenance?: TaskProvenance;
+}
+
 export async function fetchTaskList(
   devUserId: string,
   offset = 0,
   limit = 50,
   signal?: AbortSignal,
+  filters?: TaskListFilters,
 ): Promise<Page<TaskSummary>> {
+  const params = new URLSearchParams({
+    offset: String(offset),
+    limit: String(limit),
+  });
+  if (filters?.contributorId) params.set("contributor_id", filters.contributorId);
+  if (filters?.provenance) params.set("provenance", filters.provenance);
   const response = await fetch(
-    `${API_BASE_URL}/tasks?offset=${encodeURIComponent(offset)}&limit=${encodeURIComponent(limit)}`,
+    `${API_BASE_URL}/tasks?${params.toString()}`,
     {
       method: "GET",
       headers: { "X-Dev-User": devUserId },

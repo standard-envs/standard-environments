@@ -6,8 +6,8 @@ import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import { StateChip } from "@/components/state-chip";
 import type { Identity } from "@/contracts";
-import { createOrResumeForkDraft } from "@/data/authoring-client";
-import { useTaskList } from "@/data/hooks";
+import { createNewDraft, createOrResumeForkDraft } from "@/data/authoring-client";
+import { useDraftList, useTaskList } from "@/data/hooks";
 import { useIdentity } from "@/lib/identity";
 import { formatRelative } from "@/lib/utils";
 import type { ModuleCapabilities } from "@/modules/types";
@@ -38,10 +38,54 @@ function IdentityTasksPage({
   const [forkError, setForkError] = useState<string>();
   const [isForking, setIsForking] = useState(false);
   const forkController = useRef<AbortController | undefined>(undefined);
-  const { data, error, isPending } = useTaskList(identity.userId, offset, 50);
+  /* My Tasks: the corpus lives under /benchmarks — this page is the caller's
+     own authored work (their id, contributed provenance), drafts included. */
+  const { data, error, isPending } = useTaskList(identity.userId, offset, 50, {
+    contributorId: identity.userId,
+    provenance: "contributed",
+  });
+  /* Drafts are private authoring state, never Task rows -- the task listing
+     cannot surface them, so they arrive from their own endpoint. */
+  const drafts = useDraftList(identity.userId);
   const forkTask = data?.items.find((task) => task.id === forkTaskId);
+  const [isCreating, setIsCreating] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [createOrg, setCreateOrg] = useState(identity.userId);
+  const [createName, setCreateName] = useState("");
+  const [createError, setCreateError] = useState<string>();
+  const createController = useRef<AbortController | undefined>(undefined);
 
   useEffect(() => () => forkController.current?.abort(), []);
+  useEffect(() => () => createController.current?.abort(), []);
+
+  async function submitCreate(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (isCreating || !createName) return;
+    const controller = new AbortController();
+    createController.current?.abort();
+    createController.current = controller;
+    setIsCreating(true);
+    setCreateError(undefined);
+    try {
+      const result = await createNewDraft(
+        createOrg,
+        createName,
+        "",
+        identity.userId,
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
+      router.push(`/tasks/drafts/${result.draftId}`);
+    } catch (createRequestError) {
+      setCreateError(
+        createRequestError instanceof Error
+          ? createRequestError.message
+          : "Create request failed",
+      );
+    } finally {
+      if (!controller.signal.aborted) setIsCreating(false);
+    }
+  }
 
   async function submitFork(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -77,12 +121,103 @@ function IdentityTasksPage({
   return (
     <div className="h-full overflow-y-auto">
       <header className="flex h-[37px] items-center gap-3 border-b border-border bg-panel px-3.5">
-        <span className="section-label">Tasks</span>
+        <span className="section-label">My tasks</span>
         <div className="flex-1" />
         <span className="font-mono text-[11px] text-faint">
-          {data ? `${data.total} bundles` : "—"}
+          {data ? `${data.total} tasks` : "—"}
         </span>
+        {capabilities.canWrite ? (
+          <button
+            type="button"
+            className="button-secondary"
+            onClick={() => {
+              setCreateOpen((open) => !open);
+              setCreateError(undefined);
+            }}
+          >
+            New task
+          </button>
+        ) : null}
       </header>
+
+      {createOpen && capabilities.canWrite ? (
+        <form
+          className="m-3.5 grid max-w-md gap-2 rounded border border-border p-3"
+          onSubmit={submitCreate}
+        >
+          <p className="font-mono text-[11px] text-muted">
+            A new draft opens in the workbench; nothing is published until it
+            passes the validity gate and you publish it.
+          </p>
+          <label className="grid gap-1 text-[11.5px]">
+            <span className="section-label">org</span>
+            <input
+              className="input"
+              value={createOrg}
+              onChange={(event) => setCreateOrg(event.target.value)}
+              required
+            />
+          </label>
+          <label className="grid gap-1 text-[11.5px]">
+            <span className="section-label">name</span>
+            <input
+              className="input"
+              value={createName}
+              onChange={(event) => setCreateName(event.target.value)}
+              placeholder="my-first-task"
+              required
+            />
+          </label>
+          {createError ? (
+            <p role="alert" className="font-mono text-[11.5px] text-danger">
+              {createError}
+            </p>
+          ) : null}
+          <div className="flex gap-2">
+            <button type="submit" className="button-primary" disabled={isCreating}>
+              {isCreating ? "Creating…" : "Create draft"}
+            </button>
+            <button
+              type="button"
+              className="button-secondary"
+              onClick={() => setCreateOpen(false)}
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      ) : null}
+
+      {drafts.data && drafts.data.length > 0 ? (
+        <section aria-label="Drafts" className="border-b border-border-soft">
+          <div className="flex items-center gap-2 px-3.5 pt-3">
+            <span className="section-label">Drafts</span>
+            <span className="font-mono text-[10.5px] text-faint">
+              {drafts.data.length}
+            </span>
+          </div>
+          <ul className="px-3.5 py-2">
+            {drafts.data.map((draft) => (
+              <li key={draft.draftId} className="py-1">
+                <Link
+                  href={`/tasks/drafts/${draft.draftId}`}
+                  className="block hover:bg-elev"
+                >
+                  <span className="font-mono text-[12px] text-faint">
+                    {draft.org}/
+                  </span>
+                  <span className="font-mono text-[12.5px] font-medium">
+                    {draft.name}
+                  </span>
+                  <span className="ml-2 font-mono text-[10.5px] text-faint">
+                    {draft.state} · {formatRelative(draft.updatedAt)}
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       {isPending ? (
         <p className="p-4 font-mono text-[11.5px] text-faint">loading…</p>
@@ -92,7 +227,8 @@ function IdentityTasksPage({
         </p>
       ) : data?.items.length === 0 ? (
         <p className="p-4 font-mono text-[11.5px] text-faint">
-          No visible tasks.
+          You haven&apos;t authored any tasks yet. Create one, or clone a task
+          from a <Link href="/benchmarks" className="underline">benchmark</Link>.
         </p>
       ) : (
         <>

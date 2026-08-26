@@ -64,7 +64,20 @@ beforeEach(() => {
 
 describe("queryKeys", () => {
   it("nests trial keys under the trial and criteria under the task", () => {
-    expect(queryKeys.taskList("u1", 0, 50)).toEqual(["tasks", "u1", 0, 50]);
+    expect(queryKeys.taskList("u1", 0, 50)).toEqual([
+      "tasks",
+      "u1",
+      0,
+      50,
+      "",
+      "",
+    ]);
+    expect(
+      queryKeys.taskList("u1", 0, 50, {
+        contributorId: "u1",
+        provenance: "contributed",
+      }),
+    ).toEqual(["tasks", "u1", 0, 50, "u1", "contributed"]);
     expect(queryKeys.task("t1")).toEqual(["task", "t1"]);
     expect(queryKeys.criteria("t1")).toEqual(["task", "t1", "criteria"]);
     expect(queryKeys.trials("t1")).toEqual(["task", "t1", "trials"]);
@@ -920,7 +933,7 @@ describe("useTaskList", () => {
         ["dev-contributor", 1, 1],
       ],
       currentOffset: 1,
-      cachedTaskPages: [["tasks", "dev-contributor", 1, 1]],
+      cachedTaskPages: [["tasks", "dev-contributor", 1, 1, "", ""]],
     });
   });
 

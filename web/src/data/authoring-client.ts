@@ -522,6 +522,32 @@ function authoringError(payload: unknown, status: number): string {
   return `Authoring request failed with HTTP ${status}`;
 }
 
+export interface DraftListEntry {
+  readonly draftId: string;
+  readonly org: string;
+  readonly name: string;
+  readonly state: string;
+  readonly updatedAt: string;
+}
+
+/* My Tasks' drafts strip. Drafts are private authoring state, never Task
+   rows, so the task listing cannot surface them — this endpoint can. */
+export async function fetchDraftList(
+  devUserId: string,
+  signal?: AbortSignal,
+): Promise<DraftListEntry[]> {
+  const wire = z
+    .array(draftDetailWireSchema)
+    .parse(await authoringJson(`/drafts`, devUserId, { signal }));
+  return wire.map((draft) => ({
+    draftId: draft.draft_id,
+    org: draft.org,
+    name: draft.name,
+    state: draft.state,
+    updatedAt: draft.updated_at,
+  }));
+}
+
 export async function createOrResumeForkDraft(
   taskId: string,
   name: string,
@@ -533,6 +559,29 @@ export async function createOrResumeForkDraft(
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name }),
+      signal,
+    }),
+  );
+  return {
+    draftId: wire.draft_id,
+    revisionId: wire.current.revision_id,
+    org: wire.org,
+    name: wire.name,
+  };
+}
+
+export async function createNewDraft(
+  org: string,
+  name: string,
+  description: string,
+  devUserId: string,
+  signal?: AbortSignal,
+): Promise<ForkDraftResult> {
+  const wire = draftDetailWireSchema.parse(
+    await authoringJson(`/drafts`, devUserId, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ org, name, description }),
       signal,
     }),
   );
