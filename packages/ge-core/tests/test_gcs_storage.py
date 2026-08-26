@@ -114,13 +114,47 @@ def test_factory_selects_native_gcs_with_the_configured_bucket(monkeypatch) -> N
     selected = build_object_storage(settings)
 
     assert isinstance(selected, RecordingGcsStorage)
+    # `upload_concurrency` is asserted here rather than left to the adapter's
+    # own default: the point of the setting is that an operator can change it,
+    # and a factory that quietly stopped forwarding it would leave every
+    # deployment on the default with nothing going red.
     assert constructed == [
         (
             BUCKET,
-            {"project": PROJECT, "signing_service_account": SIGNING_ACCOUNT},
+            {
+                "project": PROJECT,
+                "signing_service_account": SIGNING_ACCOUNT,
+                "upload_concurrency": 32,
+            },
         )
     ]
     assert set(StorageBackend) == {StorageBackend.LOCAL, StorageBackend.GCS}
+
+
+def test_factory_forwards_a_configured_upload_concurrency(monkeypatch) -> None:
+    """The setting reaches the adapter, not just the settings object."""
+    constructed: list[dict[str, object]] = []
+
+    class RecordingGcsStorage:
+        def __init__(self, bucket: str, **kwargs: object) -> None:
+            constructed.append(kwargs)
+
+    monkeypatch.setattr(
+        storage_factory, "GcsStorage", RecordingGcsStorage, raising=False
+    )
+    settings = Settings(
+        storage={
+            "backend": "gcs",
+            "bucket": BUCKET,
+            "project": PROJECT,
+            "signing_service_account": SIGNING_ACCOUNT,
+            "upload_concurrency": 4,
+        }
+    )
+
+    build_object_storage(settings)
+
+    assert constructed[0]["upload_concurrency"] == 4
 
 
 @pytest.mark.parametrize("bucket", [None, ""])
@@ -1157,3 +1191,116 @@ async def test_the_presence_probe_does_not_read_the_source_when_absent(
     await storage.put_file(source, expected_digest=digest_of(source.read_bytes()))
 
     assert reads == []
+
+
+async def test_a_new_object_costs_exactly_one_extra_metadata_round_trip(
+    tmp_path: Path,
+) -> None:
+    """What the probe charges on a first publication, counted rather than argued.
+
+    The probe buys its saving with one `exists` call per object the adapter has
+    not seen. On a corpus with nothing already stored that call always answers
+    "no" and is pure overhead, so the number has to be exactly one -- a probe
+    that cost two round-trips would be worse than the put-and-verify it
+    replaced.
+    """
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    storage = gcs_storage(client, BUCKET)
+    source = tmp_path / "fresh.bin"
+    source.write_bytes(b"never stored before")
+
+    await storage.put_file(source, expected_digest=digest_of(source.read_bytes()))
+
+    operations = [operation for operation, _ in bucket.remote_calls]
+    assert operations.count("exists") == 1
+    assert operations.count("upload") == 1
+    assert bucket.download_to_filename_calls == 0
+    assert bucket.download_as_bytes_calls == 0
+
+
+async def test_layered_uploads_run_in_parallel_within_the_pool(tmp_path: Path) -> None:
+    """Many small objects go up together, and never more than the pool allows.
+
+    The serial uploader moved the APEX corpus at ~7 MB/s on a gigabit link
+    because it never had a second request outstanding. `delay_seconds` on the
+    fake makes each call slow enough that a serial implementation cannot reach
+    a high-water mark above one.
+    """
+    client = FakeStorageClient(delay_seconds=0.01)
+    bucket = client.bucket(BUCKET)
+    storage = native_gcs_module().GcsStorage(
+        BUCKET, project=PROJECT, client=client, upload_concurrency=8
+    )
+    tree = tmp_path / "many-small-objects"
+    tree.mkdir()
+    for index in range(40):
+        (tree / f"object-{index:03d}.bin").write_bytes(f"payload {index}\n".encode())
+
+    await storage.put_dir_layered(tree)
+
+    assert bucket.max_active_operations > 1
+    assert bucket.max_active_operations <= 8
+
+
+async def test_a_pool_of_one_is_the_old_serial_behaviour(tmp_path: Path) -> None:
+    """The escape hatch works, and proves the assertion above is not vacuous."""
+    client = FakeStorageClient(delay_seconds=0.01)
+    bucket = client.bucket(BUCKET)
+    storage = native_gcs_module().GcsStorage(
+        BUCKET, project=PROJECT, client=client, upload_concurrency=1
+    )
+    tree = tmp_path / "serial-tree"
+    tree.mkdir()
+    for index in range(10):
+        (tree / f"object-{index:02d}.bin").write_bytes(f"payload {index}\n".encode())
+
+    await storage.put_dir_layered(tree)
+
+    assert bucket.max_active_operations == 1
+
+
+async def test_parallel_layering_returns_the_same_receipt_as_serial(
+    tmp_path: Path,
+) -> None:
+    """Concurrency may not move the manifest digest or the byte count.
+
+    The layer manifest is a function of the sorted walk, so the same tree has
+    to produce the same digest at any pool size -- otherwise every publication
+    receipt would depend on how fast the network happened to be. Nested
+    directories and a duplicate payload are in the fixture on purpose: ordering
+    and the created-vs-already-stored distinction are the two things a `gather`
+    could plausibly break.
+    """
+    tree = tmp_path / "mixed-tree"
+    (tree / "nested" / "deeper").mkdir(parents=True)
+    (tree / "b.txt").write_bytes(b"beta\n")
+    (tree / "a.txt").write_bytes(b"alpha\n")
+    (tree / "nested" / "c.txt").write_bytes(b"gamma\n")
+    (tree / "nested" / "deeper" / "d.txt").write_bytes(b"delta\n")
+    # Same bytes as a.txt: exercises the dedup path under concurrency.
+    (tree / "nested" / "duplicate.txt").write_bytes(b"alpha\n")
+
+    receipts = []
+    for pool in (1, 4, 32):
+        client = FakeStorageClient()
+        client.bucket(BUCKET).precondition_error = _precondition()
+        storage = native_gcs_module().GcsStorage(
+            BUCKET, project=PROJECT, client=client, upload_concurrency=pool
+        )
+        receipts.append(await storage.put_dir_layered(tree))
+
+    assert len({receipt.digest for receipt in receipts}) == 1
+    assert len({receipt.size_bytes for receipt in receipts}) == 1
+    # Five files, one of them a duplicate: four distinct payloads are created.
+    assert receipts[0].size_bytes == sum(
+        len(payload) for payload in (b"alpha\n", b"beta\n", b"gamma\n", b"delta\n")
+    )
+
+
+async def test_upload_concurrency_must_be_positive() -> None:
+    client = FakeStorageClient()
+    with pytest.raises(ValueError, match="upload_concurrency"):
+        native_gcs_module().GcsStorage(
+            BUCKET, project=PROJECT, client=client, upload_concurrency=0
+        )

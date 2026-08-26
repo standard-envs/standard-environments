@@ -18,6 +18,12 @@ notice its source moving underneath it.
 A missing envelope **fails** rather than skips, and the failure carries the
 command that builds one. A suite that quietly no-ops when its input is absent
 is a suite that has stopped answering the question it was written for.
+
+The last section asks a different question of the same corpus, and reads
+neither the mount nor the envelope to ask it: given only what was published --
+a row in Postgres and a bucket of content-addressed objects -- does a member
+come back byte-for-byte? That is the claim the whole design rests on, and it is
+the one thing an envelope on the same disk as its source cannot demonstrate.
 """
 
 from __future__ import annotations
@@ -26,14 +32,23 @@ import hashlib
 import json
 import os
 import random
+import tempfile
+import time
 import tomllib
 from pathlib import Path
 from typing import Any
 
 import pytest
 import rfc8785
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import create_async_engine
 
+from ge_api.services.bundles import harbor_content_digest
 from ge_api.services.harbor_dataset_curate import MANIFEST_NAME, digest_bytes
+from ge_core.adapters.factory import build_object_storage
+from ge_core.config import Settings, StorageBackend
+from ge_core.layer_manifest import decode_layer_manifest, tree_entries, tree_resources
+from ge_core.ports.storage import ObjectStorage
 
 pytestmark = pytest.mark.apex
 
@@ -281,3 +296,169 @@ def test_sharing_between_worlds_is_what_makes_the_corpus_storable(
     assert logical > 100 * 1024**3
     assert stored < 20 * 1024**3
     assert logical / stored >= 10
+
+
+# ---------------------------------------------------------------------------
+# Spot fidelity: five members rebuilt from the published store alone
+
+#: The publication Task 6 made. Nothing below reads `APEX_ENVELOPE` or the
+#: mount: the manifest is fetched from CAS by the digest the publication row
+#: carries, so a member's declared shape and its bytes both arrive from the
+#: place a consumer would get them rather than from the disk that made them.
+APEX_DATABASE_URL = os.environ.get(
+    "P116_APEX_DATABASE_URL",
+    "postgresql+asyncpg://ge:ge@localhost:5432/ge_accept_p116_m4_t6_171809",
+)
+
+PUBLISHED_MANIFEST_DIGEST = os.environ.get(
+    "P116_APEX_MANIFEST_DIGEST",
+    "sha256:37fa11169d551c736f94f62433fdb991047877e80a6eb9bc0437888ee00370f7",
+)
+
+#: Five members and five worlds, chosen for what each one carries rather than
+#: for being cheap. The value is the MCP server count, asserted against the
+#: rebuilt `task.toml` because MCP declarations are what the M3 ruling makes
+#: travel as bytes rather than as catalog rows -- and a round trip that lost
+#: them would still hash to the same tree digest for every member that has none.
+#: Every member of this corpus declares 9 or 11, so 11 is the widest there is.
+SPOT_MEMBERS: dict[str, int] = {
+    # Holds the corpus's largest file, 181,664,922 B (Task 6 §5.2), and is one
+    # of the 19 members sharing it.
+    "world-246-il-01": 11,
+    # One of the 37 members macOS SMB could not open at all: its own directory
+    # is where the NFD names that refused the first curate live.
+    "law-world-423-dm-03": 9,
+    # 562 MB over 136 files, the second-largest single file in the corpus.
+    "128-jr-1": 9,
+    # The smallest member measured, 15.7 MB -- the other end of the range.
+    "world425-amk-01": 9,
+    # The median, 217.7 MB, and a fifth world.
+    "w127-ah-task-3": 9,
+}
+
+
+def _published_storage() -> ObjectStorage:
+    """The configured backend, through the one module allowed to name adapters.
+
+    Built from `Settings` rather than by constructing `GcsStorage` directly:
+    a test that names the adapter has hard-coded the backend and would keep
+    passing against local disk, which is the one thing this section must not
+    be able to do.
+    """
+    settings = Settings()
+    if settings.storage.backend is not StorageBackend.GCS:
+        pytest.fail(
+            "spot fidelity reads the published store. Set GE_STORAGE__BACKEND=gcs "
+            "with GE_STORAGE__BUCKET, GE_STORAGE__PROJECT and "
+            f"GE_STORAGE__SIGNING_SERVICE_ACCOUNT (backend is "
+            f"{settings.storage.backend.value})"
+        )
+    return build_object_storage(settings)
+
+
+async def _canonical_rows() -> dict[str, tuple[str, str]]:
+    """`source_task_id -> (task_digest, bundle_manifest_digest)`, from Postgres.
+
+    Read over the raw tables rather than through a service, because the claim
+    is about what was persisted: a projection that recomputed either digest on
+    the way out would make the comparison below vacuous.
+    """
+    engine = create_async_engine(APEX_DATABASE_URL)
+    try:
+        async with engine.connect() as connection:
+            published = (
+                (
+                    await connection.execute(
+                        text(
+                            "select manifest_digest from canonical_dataset_publications"
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            rows = (
+                await connection.execute(
+                    text(
+                        "select source_task_id, task_digest, bundle_manifest_digest "
+                        "from canonical_dataset_tasks "
+                        "where source_task_id = any(:members)"
+                    ),
+                    {"members": list(SPOT_MEMBERS)},
+                )
+            ).all()
+    finally:
+        await engine.dispose()
+
+    assert list(published) == [PUBLISHED_MANIFEST_DIGEST]
+    return {row[0]: (row[1], row[2]) for row in rows}
+
+
+def _mcp_declarations(tree: Path) -> int:
+    """How many MCP servers the rebuilt descriptor declares."""
+    descriptor = tomllib.loads((tree / "task.toml").read_text(encoding="utf-8"))
+    return len(descriptor.get("environment", {}).get("mcp_servers", []))
+
+
+async def test_five_members_rebuild_from_the_published_store_at_their_row_digests(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The whole design, end to end, on five members and nothing local.
+
+    Each member is materialised into a fresh empty directory from the layer
+    manifest its own canonical row names, and the rebuilt tree is then measured
+    three ways against things written before it existed: Harbor's content
+    digest against the row's `task_digest`, the resource envelope against the
+    manifest's `resources`, and the MCP count against the descriptor. Digest
+    equality alone would not catch a tree that came back complete but wrong in
+    a file Harbor does not hash, which is why the byte counts are compared too.
+
+    `tree_entries`/`tree_resources` are the same functions that produced the
+    manifest's numbers, so the comparison is against that definition of the
+    resource envelope rather than against a second one written here.
+    """
+    storage = _published_storage()
+    rows = await _canonical_rows()
+    assert sorted(rows) == sorted(SPOT_MEMBERS)
+
+    manifest = json.loads(await storage.get_bytes(PUBLISHED_MANIFEST_DIGEST))
+    declared = {task["source_task_id"]: task for task in manifest["tasks"]}
+
+    observed: dict[str, dict[str, object]] = {}
+    expected: dict[str, dict[str, object]] = {}
+    ledger: list[str] = []
+    for member, mcp_servers in SPOT_MEMBERS.items():
+        task_digest, layer_digest = rows[member]
+        record = declared[member]
+        assert (task_digest, layer_digest) == (
+            record["bundle_digest"],
+            record["bundle_manifest_digest"],
+        )
+        entries = decode_layer_manifest(await storage.get_bytes(layer_digest))
+        fetched = sum(entry.size or 0 for entry in entries)
+
+        with tempfile.TemporaryDirectory() as raw:
+            tree = Path(raw) / member
+            started = time.monotonic()
+            await storage.materialise_dir(layer_digest, tree)
+            elapsed = time.monotonic() - started
+
+            observed[member] = {
+                "harbor_digest": harbor_content_digest(tree),
+                "mcp_servers": _mcp_declarations(tree),
+                **tree_resources(tree_entries(tree)),
+            }
+
+        expected[member] = {
+            "harbor_digest": task_digest,
+            "mcp_servers": mcp_servers,
+            **record["resources"],
+        }
+        ledger.append(
+            f"{member}: fetched {fetched} B in {elapsed:.1f}s "
+            f"({fetched / elapsed / 1e6:.1f} MB/s)"
+        )
+
+    with capsys.disabled():
+        print("\n" + "\n".join(ledger))
+    assert observed == expected

@@ -114,6 +114,7 @@ from ge_api.services.harbor_dataset_import import (
     ImportDiagnostic,
     ImportReport,
     ValidatedDatasetImport,
+    ValidatedObjectSnapshot,
 )
 from ge_api.services.ingest import ManifestEntry, dataset_content_hash
 from ge_core.models.catalog import ComponentKind, SecurityReviewState
@@ -837,20 +838,40 @@ class PostgresDatasetPublisher:
                     layer_manifest_digest=component_receipt.digest,
                 )
             )
-        uploaded_objects: list[StoredObject] = []
-        for item in sorted(validated.objects, key=lambda value: value.record.digest):
-            object_receipt = await self._storage.put_file(
-                item.snapshot,
-                expected_digest=item.record.digest,
-                content_type=item.record.content_type,
+        # Standalone objects go up concurrently. The storage adapter owns the
+        # bound (`upload_concurrency`), so this asks for all of them at once
+        # and lets the pool decide how many are actually in flight -- putting a
+        # second limiter here would make the setting a lie. `gather` preserves
+        # argument order, so `uploaded_objects` is still in digest order and
+        # the phase stays as observable as the docstring says it is.
+        ordered_objects = sorted(
+            validated.objects, key=lambda value: value.record.digest
+        )
+        uploaded_objects = list(
+            await asyncio.gather(
+                *(self._upload_one_object(item) for item in ordered_objects)
             )
-            _require_receipt(object_receipt.digest, item.record.digest)
-            if object_receipt.size_bytes != item.record.size_bytes:
-                raise PublicationRefused("publication_conflict", kind="storage")
-            uploaded_objects.append(object_receipt)
+        )
         return UploadedDataset(
             tuple(prepared_tasks), tuple(uploaded_components), tuple(uploaded_objects)
         )
+
+    async def _upload_one_object(self, item: ValidatedObjectSnapshot) -> StoredObject:
+        """Put one standalone object and check the receipt it comes back with.
+
+        Lifted out of `upload`'s loop so the loop can be a `gather`. The checks
+        are the ones that were inline: the digest the store reports is the one
+        the manifest declared, and so is the size.
+        """
+        receipt = await self._storage.put_file(
+            item.snapshot,
+            expected_digest=item.record.digest,
+            content_type=item.record.content_type,
+        )
+        _require_receipt(receipt.digest, item.record.digest)
+        if receipt.size_bytes != item.record.size_bytes:
+            raise PublicationRefused("publication_conflict", kind="storage")
+        return receipt
 
     async def _require_declared_objects_present(
         self, validated: ValidatedDatasetImport

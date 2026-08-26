@@ -182,6 +182,7 @@ class GcsStorage:
         credentials: Credentials | None = None,
         signing_service_account: str | None = None,
         max_concurrency: int = 16,
+        upload_concurrency: int = 32,
     ) -> None:
         if not bucket.strip():
             raise ValueError("GCS bucket must be nonempty")
@@ -189,6 +190,8 @@ class GcsStorage:
             raise ValueError("GCS project must be nonempty")
         if max_concurrency < 1:
             raise ValueError("max_concurrency must be positive")
+        if upload_concurrency < 1:
+            raise ValueError("upload_concurrency must be positive")
         native_client = client is None
         if native_client:
             credentials, _ = google.auth.default(
@@ -201,7 +204,18 @@ class GcsStorage:
         self._credentials = credentials
         self._signing_service_account = signing_service_account
         self._bucket = self._client.bucket(bucket)
+        #: Raw API calls in flight. Unchanged, and deliberately not widened by
+        #: the object pool: it is the provider-facing rate bound and it governs
+        #: reads and materialisations too, so raising it is a bigger decision
+        #: than parallelising one upload path.
         self._operations = asyncio.Semaphore(max_concurrency)
+        #: *Objects* in flight in a layered upload -- not requests. The two are
+        #: different bounds doing different jobs: an object spends most of its
+        #: life hashing and staging off-loop, so a pool wider than the call
+        #: bound still helps (more objects prepared while the wire stays busy)
+        #: without asking the provider for more concurrent requests than
+        #: `max_concurrency` allows. See `StorageSettings.upload_concurrency`.
+        self._object_uploads = asyncio.Semaphore(upload_concurrency)
         self._credential_refresh = threading.Lock()
         self._materialisations = asyncio.Semaphore(2)
         self._uploads: dict[str, asyncio.Task[bool]] = {}
@@ -584,51 +598,82 @@ class GcsStorage:
             writer = _HashingWriter(handle)
             LocalFileStorage._pack_dir_into(source, cast("IO[bytes]", writer))
 
-    async def put_dir_layered(self, source: Path) -> StoredObject:
-        source = Path(source).resolve()
-        if not source.is_dir():
-            raise NotADirectoryError(source)
-        entries: list[LayerEntry] = []
-        stored_bytes = 0
-        uploaded: dict[str, StoredObject] = {}
-        for path in sorted(source.rglob("*"), key=lambda item: item.as_posix()):
-            if path.is_symlink() or not (path.is_file() or path.is_dir()):
-                raise ValueError(f"layered directories require regular paths: {path}")
-            relative = path.relative_to(source).as_posix()
-            if path.is_dir():
-                entries.append(LayerEntry(path=relative, directory=True))
-                continue
+    async def _layer_one_file(self, source: Path, path: Path) -> tuple[LayerEntry, int]:
+        """Stage, store, and describe one file of a layered directory.
+
+        Returns the entry and the bytes this call *created* -- zero when the
+        object was already stored, which is what keeps `size_bytes` a count of
+        new content rather than of content seen.
+        """
+        relative = path.relative_to(source).as_posix()
+        async with self._object_uploads:
             digest, size = await asyncio.to_thread(_digest_file, path)
-            stored = uploaded.get(digest)
-            if stored is None:
-                fd, name = tempfile.mkstemp()
-                os.close(fd)
-                staged = Path(name)
-                try:
-                    staged_digest, staged_size = await asyncio.to_thread(
-                        _copy_and_digest, path, staged
-                    )
-                    if (staged_digest, staged_size) != (digest, size):
-                        raise ValueError(f"source changed while layering: {path}")
-                    stored, created = await self._put_staged_file(digest, staged, size)
-                    if created:
-                        stored_bytes += size
-                    uploaded[digest] = stored
-                finally:
-                    staged.unlink(missing_ok=True)
+            fd, name = tempfile.mkstemp()
+            os.close(fd)
+            staged = Path(name)
+            try:
+                staged_digest, staged_size = await asyncio.to_thread(
+                    _copy_and_digest, path, staged
+                )
+                if (staged_digest, staged_size) != (digest, size):
+                    raise ValueError(f"source changed while layering: {path}")
+                _stored, created = await self._put_staged_file(digest, staged, size)
+            finally:
+                staged.unlink(missing_ok=True)
             mode = (
                 EXECUTABLE_MODE
                 if stat.S_IMODE(path.stat().st_mode) & 0o111
                 else REGULAR_MODE
             )
-            entries.append(
-                LayerEntry(
-                    path=relative,
-                    digest=digest,
-                    size=size,
-                    mode=mode,
-                )
+            entry = LayerEntry(path=relative, digest=digest, size=size, mode=mode)
+            return entry, size if created else 0
+
+    async def put_dir_layered(self, source: Path) -> StoredObject:
+        """Store a directory as per-file content-addressed objects.
+
+        Files go up **concurrently**, bounded by `upload_concurrency`. The
+        serial version moved 11.3 GB of the APEX corpus in 28 minutes on a
+        gigabit-class link -- ~7 MB/s -- because it never had more than one
+        request outstanding and every one of 85,186 objects paid a full
+        round-trip in series. Nothing about the manifest changes: entries are
+        placed by their index in the sorted walk, so the encoded layer manifest
+        is byte-identical to what the serial path produced and the digest a
+        publication pins does not move.
+
+        Per-object semantics are also unchanged -- each file is still staged,
+        re-hashed against its source, and put through `_put_staged_file`, so
+        the presence probe, generation-zero create, and verified receipt all
+        happen exactly as they did one at a time.
+        """
+        source = Path(source).resolve()
+        if not source.is_dir():
+            raise NotADirectoryError(source)
+        # Positional slots, filled out of order and read back in order: the
+        # manifest is a function of the sorted walk, never of completion order.
+        slots: list[LayerEntry | None] = []
+        pending: list[tuple[int, Path]] = []
+        for path in sorted(source.rglob("*"), key=lambda item: item.as_posix()):
+            if path.is_symlink() or not (path.is_file() or path.is_dir()):
+                raise ValueError(f"layered directories require regular paths: {path}")
+            relative = path.relative_to(source).as_posix()
+            if path.is_dir():
+                slots.append(LayerEntry(path=relative, directory=True))
+                continue
+            slots.append(None)
+            pending.append((len(slots) - 1, path))
+
+        stored_bytes = 0
+        if pending:
+            results = await asyncio.gather(
+                *(self._layer_one_file(source, path) for _, path in pending)
             )
+            for (index, _path), (entry, created_bytes) in zip(
+                pending, results, strict=True
+            ):
+                slots[index] = entry
+                stored_bytes += created_bytes
+
+        entries = [entry for entry in slots if entry is not None]
         manifest = encode_layer_manifest(entries)
         stored_manifest = await self.put_bytes(manifest, content_type=CONTENT_TYPE)
         return StoredObject(

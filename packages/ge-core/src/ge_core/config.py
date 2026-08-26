@@ -94,6 +94,16 @@ class StorageSettings(BaseModel):
     bucket: str | None = None  # GCS only
     project: str | None = None
     signing_service_account: str | None = None
+    #: How many objects a layered upload may have in flight at once.
+    #:
+    #: Measured on the 480-member APEX publication: the uploader put one object
+    #: at a time and moved 11.3 GB in 28 minutes, which is ~7 MB/s on a
+    #: gigabit-class link. The bottleneck is per-request latency, not
+    #: bandwidth, and the fix is to have more than one request outstanding.
+    #: 32 is deliberately below the 100-writes-per-second-per-object-prefix
+    #: guidance and leaves the API-call bound (`max_concurrency`) as the outer
+    #: limit. Set to 1 to get the old strictly-serial behaviour back.
+    upload_concurrency: int = 32
 
     @model_validator(mode="after")
     def gcs_requires_bucket_project_and_signer(self) -> StorageSettings:
