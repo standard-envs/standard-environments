@@ -393,6 +393,13 @@ async def test_malformed_workspace_criteria_are_a_private_bounded_error(
     assert response.headers["cache-control"] == "private, no-store"
 
 
+async def _no_fast_path(*args: object, **kwargs: object) -> None:
+    """Pin a test to the materialise path: these tests assert slow-path
+    properties (snapshot hygiene, whole-tree digest attestation, thread
+    offloading) that the layered fast path legitimately skips."""
+    return None
+
+
 async def test_workspace_bounds_test_tree_entries_before_projection(
     client,
     monkeypatch,
@@ -401,6 +408,7 @@ async def test_workspace_bounds_test_tree_entries_before_projection(
     bundle_storage,
     tmp_path: Path,
 ) -> None:
+    monkeypatch.setattr(task_workspace_service, "_project_from_manifest", _no_fast_path)
     root = write_bundle(tmp_path / "bounded-workspace")
     for index in range(3):
         (root / "tests" / f"irrelevant-{index}.txt").write_text("x")
@@ -464,7 +472,9 @@ async def test_workspace_private_projection_is_cleaned_on_success(
     users,
     bundle_storage,
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(task_workspace_service, "_project_from_manifest", _no_fast_path)
     root = write_bundle(tmp_path / "temporary-workspace-success")
     owner = Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR)
     task = (
@@ -492,6 +502,7 @@ async def test_workspace_private_projection_is_cleaned_on_storage_and_digest_fai
     bundle_storage,
     tmp_path: Path,
 ) -> None:
+    monkeypatch.setattr(task_workspace_service, "_project_from_manifest", _no_fast_path)
     root = write_bundle(tmp_path / "temporary-workspace-failure")
     owner = Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR)
     task = (
@@ -887,6 +898,7 @@ async def test_workspace_digest_attests_captured_bytes_when_disk_is_restored(
     bundle_storage,
     tmp_path: Path,
 ) -> None:
+    monkeypatch.setattr(task_workspace_service, "_project_from_manifest", _no_fast_path)
     root = write_bundle(tmp_path / "restored-task-toml")
     owner = Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR)
     task = (
@@ -973,6 +985,7 @@ async def test_workspace_hashing_and_projection_do_not_block_the_event_loop(
     bundle_storage,
     tmp_path: Path,
 ) -> None:
+    monkeypatch.setattr(task_workspace_service, "_project_from_manifest", _no_fast_path)
     root = write_bundle(tmp_path / "threaded-workspace")
     (root / "instruction.md").write_text(f"Threaded workspace {uuid4()}.\n")
     owner = Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR)
@@ -1000,3 +1013,39 @@ async def test_workspace_hashing_and_projection_do_not_block_the_event_loop(
 
     assert response.status_code == 200, response.text
     assert hash_threads and request_thread not in hash_threads
+
+
+async def test_layered_workspace_reads_blobs_without_materialising(
+    api_app,
+    client,
+    session,
+    users,
+    bundle_storage,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The browse path must not pull the whole bundle (principal, 2026-08-26:
+    gigabytes of transfer to display kilobytes of text). A layered bundle's
+    projection comes from per-blob reads, each verified by its manifest
+    digest, so materialise_bundle must never run for it."""
+    root = write_bundle(tmp_path / "fast-path-workspace")
+    (root / "instruction.md").write_text(
+        "# unique instruction so the projection cache cannot serve a prior "
+        "test's bundle\n"
+    )
+    owner = Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR)
+    ingested = await ingest_bundle(session, bundle_storage, owner, root, layered=True)
+    await session.flush()
+
+    def refuse(*args: object, **kwargs: object) -> object:
+        raise AssertionError("materialise_bundle must not run for a layered read")
+
+    monkeypatch.setattr(task_workspace_service, "materialise_bundle", refuse)
+
+    response = await client.get(
+        f"/tasks/{ingested.task.task_id}/workspace",
+        headers=as_user(users["contributor"]),
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["instruction"].startswith("# unique instruction")

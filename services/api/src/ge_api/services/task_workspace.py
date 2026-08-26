@@ -32,6 +32,12 @@ from ge_api.services.authoring_criteria import (
 from ge_api.services.bundles import harbor_content_digest
 from ge_api.services.gate import materialise_bundle
 from ge_api.services.visibility import may_edit, visible_to
+from ge_core.layer_manifest import (
+    LayerEntry,
+    LayerManifestError,
+    decode_layer_manifest,
+    digest_bytes,
+)
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 
@@ -147,6 +153,114 @@ def _project_workspace(
     return instruction, task_toml, criteria
 
 
+def _wanted_manifest_paths(
+    entries: tuple[LayerEntry, ...],
+) -> list[LayerEntry] | None:
+    """The files the projection displays, selected from the manifest alone.
+
+    Mirrors `_criteria_sources`' filesystem rules over manifest paths:
+    dimension dirs are the directories directly under tests/; python sources
+    sit at tests/*.py when there are no dimensions, else tests/<dim>/*.py;
+    criteria config is tests/reward.toml or tests/<dim>/rubric.toml. Returns
+    None when the manifest cannot satisfy the projection (no instruction or
+    task.toml entry), which sends the caller down the materialise path.
+    """
+    by_path = {entry.path: entry for entry in entries if not entry.directory}
+    instruction = by_path.get("instruction.md")
+    task_toml = by_path.get("task.toml")
+    if instruction is None or task_toml is None:
+        return None
+    dimensions = {
+        PurePosixPath(entry.path).name
+        for entry in entries
+        if entry.directory
+        and len(PurePosixPath(entry.path).parts) == 2
+        and PurePosixPath(entry.path).parts[0] == "tests"
+    }
+    wanted = [instruction, task_toml]
+    for entry in sorted(by_path.values(), key=lambda item: item.path):
+        parts = PurePosixPath(entry.path).parts
+        if parts[0] != "tests":
+            continue
+        is_python = entry.path.endswith(".py") and (
+            (not dimensions and len(parts) == 2)
+            or (len(parts) == 3 and parts[1] in dimensions)
+        )
+        is_toml = entry.path == "tests/reward.toml" or (
+            len(parts) == 3 and parts[1] in dimensions and parts[2] == "rubric.toml"
+        )
+        if is_python or is_toml:
+            wanted.append(entry)
+    if len(wanted) - 2 > MAX_CRITERION_FILES:
+        raise AuthoringValidationError("task has too many criterion files")
+    return wanted
+
+
+def _decode_manifest_text(raw: bytes, entry: LayerEntry) -> str:
+    if len(raw) > MAX_FILE_BYTES:
+        raise AuthoringValidationError(f"task {entry.path} exceeds 2 MiB")
+    if digest_bytes(raw) != entry.digest:
+        raise AuthoringValidationError(
+            f"task {entry.path} does not match its manifest digest"
+        )
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise AuthoringValidationError(f"task {entry.path} is not UTF-8") from exc
+
+
+async def _project_from_manifest(
+    storage: ObjectStorage,
+    archive_digest: str,
+) -> WorkspaceProjection | None:
+    """Fast path: read only the displayed files, each verified by its digest.
+
+    The materialise path pulls the whole bundle to check the tree against the
+    task's Harbor digest -- right for anything that will RUN the task, and
+    gigabytes of transfer to display kilobytes of text when browsing.
+    Every blob here is content-addressed and individually verified; what this
+    path forgoes is only the cross-file completeness check, which reading
+    does not need. Returns None (fall back to materialising) when the bundle
+    predates layer manifests or the manifest lacks the projection's files.
+    """
+    get_bytes = getattr(storage, "get_bytes", None)
+    if not callable(get_bytes):
+        return None
+    try:
+        raw_manifest = await get_bytes(archive_digest)
+    except (FileNotFoundError, OSError):
+        return None
+    if len(raw_manifest) > MAX_MANIFEST_BYTES:
+        return None
+    try:
+        entries = tuple(decode_layer_manifest(raw_manifest))
+    except (LayerManifestError, ValueError):
+        # A tarball-era bundle: its archive digest names an archive, not a
+        # manifest. The materialise path knows what to do with it.
+        return None
+    wanted = _wanted_manifest_paths(entries)
+    if wanted is None or any(entry.digest is None for entry in wanted):
+        return None
+    total = 0
+    contents: list[str] = []
+    for entry in wanted:
+        try:
+            raw = await get_bytes(entry.digest)
+        except (FileNotFoundError, OSError):
+            return None
+        text = _decode_manifest_text(raw, entry)
+        total += len(raw)
+        if total > MAX_MANIFEST_BYTES:
+            raise AuthoringValidationError("task criteria sources exceed 16 MiB")
+        contents.append(text)
+    instruction, task_toml = contents[0], contents[1]
+    sources = [
+        (entry.path, text) for entry, text in zip(wanted[2:], contents[2:], strict=True)
+    ]
+    criteria = project_criteria_sources(sources)
+    return instruction, task_toml, criteria
+
+
 def _cache_projection(key: ProjectionCacheKey, projection: WorkspaceProjection) -> None:
     with _projection_state_lock:
         _projection_cache.pop(key, None)
@@ -206,6 +320,10 @@ async def _produce_projection(
     cache_key: ProjectionCacheKey,
 ) -> WorkspaceProjection:
     async with _projection_semaphore():
+        fast = await _project_from_manifest(storage, archive_digest)
+        if fast is not None:
+            _cache_projection(cache_key, fast)
+            return fast
         snapshot_root: Path | None = None
         try:
             try:
