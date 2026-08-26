@@ -8,23 +8,33 @@ import { UnavailablePanel } from "@/components/unavailable-panel";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { DERIVED_CORPUS_ID } from "@/data/dataset-client";
-import { useCorpusTasks, useDataset } from "@/data/hooks";
+import { useCorpusTasks, useDataset, useSectorFacets } from "@/data/hooks";
 import { useIdentity } from "@/lib/identity";
 
 const PAGE_SIZE = 50;
 
 /**
- * One dataset and every task in it (SPEC §7.1).
+ * One benchmark and every task in it.
  *
  * "They all need to be listed" is discharged here: the whole corpus, paged, with
- * a truthful count beside it. Search and domain are the *server's* filters
+ * a truthful count beside it. Search and sector are the *server's* filters
  * (`routers/tasks.py` `q` / `domain`), never a client-side pass — a filter that
  * disagreed with `total` would make the count a lie.
+ *
+ * `initialSector` arrives from the index's `?sector=` link, resolved in the
+ * server component rather than through `useSearchParams`, which would drag a
+ * Suspense boundary in for one string.
  */
-export function DatasetDetail({ datasetId }: { datasetId: string }) {
+export function BenchmarkDetail({
+  datasetId,
+  initialSector = "",
+}: {
+  datasetId: string;
+  initialSector?: string;
+}) {
   const { identity } = useIdentity();
   const [search, setSearch] = useState("");
-  const [domain, setDomain] = useState("");
+  const [domain, setDomain] = useState(initialSector);
   const [offset, setOffset] = useState(0);
 
   /**
@@ -39,6 +49,7 @@ export function DatasetDetail({ datasetId }: { datasetId: string }) {
   }
 
   const dataset = useDataset(datasetId, identity.userId);
+  const sectors = useSectorFacets(identity.userId);
   const tasks = useCorpusTasks(identity.userId, {
     ...(search ? { q: search } : {}),
     ...(domain ? { domain } : {}),
@@ -53,8 +64,8 @@ export function DatasetDetail({ datasetId }: { datasetId: string }) {
   return (
     <div className="h-full overflow-y-auto">
       <header className="flex h-[37px] items-center gap-2.5 border-b border-border bg-panel px-3.5">
-        <Link href="/datasets" className="section-label hover:text-muted">
-          Datasets
+        <Link href="/benchmarks" className="section-label hover:text-muted">
+          Benchmarks
         </Link>
         <span className="text-faint">/</span>
         <b className="font-mono text-[12.5px] font-medium">
@@ -78,19 +89,37 @@ export function DatasetDetail({ datasetId }: { datasetId: string }) {
             onChange={(event) => filter({ search: event.target.value })}
           />
         </label>
-        <label className="grid gap-1 font-mono text-[11px] text-faint">
-          Domain
-          <input
-            className="rounded border border-border bg-elev px-2 py-1 text-[12px] text-text"
-            value={domain}
-            placeholder="exact match"
-            onChange={(event) => filter({ domain: event.target.value })}
-          />
-        </label>
         <div className="flex-1" />
         <span className="font-mono text-[11px] text-faint">
           filtered server-side
         </span>
+      </div>
+
+      <div
+        className="flex flex-wrap items-center gap-1.5 border-b border-border-soft px-3.5 py-2"
+        role="group"
+        aria-label="Sectors"
+      >
+        <span className="section-label mr-1">Sector</span>
+        <button type="button" onClick={() => filter({ domain: "" })}>
+          <Chip tone={domain === "" ? "accent" : "neutral"}>
+            all · {sectors.data?.total ?? "—"}
+          </Chip>
+        </button>
+        {sectors.data?.items.map((sector) => (
+          <button
+            key={sector.sector}
+            type="button"
+            aria-pressed={domain === sector.sector}
+            onClick={() =>
+              filter({ domain: domain === sector.sector ? "" : sector.sector })
+            }
+          >
+            <Chip tone={domain === sector.sector ? "accent" : "neutral"}>
+              {sector.sector} · {sector.taskCount}
+            </Chip>
+          </button>
+        ))}
       </div>
 
       {tasks.isPending ? (
@@ -108,7 +137,7 @@ export function DatasetDetail({ datasetId }: { datasetId: string }) {
           <table className="w-full border-collapse text-[12.5px]">
             <thead>
               <tr className="border-b border-border-soft text-left">
-                {["Task", "Domain", "Difficulty", "Apps", "Digest", ""].map(
+                {["Task", "Sector", "Difficulty", "Apps", "Digest", ""].map(
                   (heading, index) => (
                     <th
                       key={heading || `actions-${index}`}

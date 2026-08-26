@@ -92,7 +92,8 @@ const jobWireSchema = z.object({
 
 const taskIdentityWireSchema = z.object({ task_id: z.string().uuid() });
 
-const trialWireSchema = z.object({
+/** Exported so the corpus browser can read a task's runs off `GET /trials`. */
+export const trialWireSchema = z.object({
   trial_id: z.string().uuid(),
   task_id: z.string().uuid().nullable(),
   agent_name: z.string().min(1),

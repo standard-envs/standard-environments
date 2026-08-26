@@ -6,8 +6,10 @@ import {
   fetchCorpusTaskPage,
   fetchDataset,
   fetchDatasets,
+  fetchSectorFacets,
   fetchTaskInspection,
   fetchTaskManifest,
+  fetchTaskRuns,
 } from "./dataset-client";
 
 const TASK_ID = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
@@ -311,5 +313,186 @@ describe("fetchTaskInspection", () => {
     const inspection = await fetchTaskInspection(TASK_ID, "dev-contributor");
     expect(inspection.gate).toBeNull();
     expect(inspection.bundleUrl).toBeNull();
+  });
+});
+
+describe("fetchSectorFacets", () => {
+  it("maps served facets and reports them as not derived", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        json({
+          items: [
+            { value: "Investment Banking", count: 37 },
+            { value: "Management Consulting", count: 29 },
+          ],
+          total: 480,
+        }),
+      ),
+    );
+
+    await expect(fetchSectorFacets("dev-contributor")).resolves.toEqual({
+      items: [
+        { sector: "Investment Banking", taskCount: 37 },
+        { sector: "Management Consulting", taskCount: 29 },
+      ],
+      total: 480,
+      derived: false,
+      truncated: false,
+    });
+  });
+
+  it("derives the tally by walking the corpus at the server's page ceiling", async () => {
+    const fetch = vi
+      .fn()
+      // The facet route is absent.
+      .mockResolvedValueOnce(json({ detail: "Not Found" }, 404))
+      .mockResolvedValueOnce(
+        json({
+          items: [
+            taskWire({ domain: "Investment Banking" }),
+            taskWire({
+              task_id: "22222222-ccea-4887-b7f7-d8e53cd0d2f3",
+              domain: "Investment Banking",
+            }),
+            taskWire({
+              task_id: "33333333-ccea-4887-b7f7-d8e53cd0d2f3",
+              domain: "Legal",
+            }),
+          ],
+          total: 3,
+          limit: 200,
+          offset: 0,
+        }),
+      );
+    vi.stubGlobal("fetch", fetch);
+
+    const result = await fetchSectorFacets("dev-contributor");
+
+    // Ranked by task count descending — the basis the index states on screen.
+    expect(result.items).toEqual([
+      { sector: "Investment Banking", taskCount: 2 },
+      { sector: "Legal", taskCount: 1 },
+    ]);
+    expect(result).toMatchObject({ total: 3, derived: true, truncated: false });
+    expect(fetch.mock.calls[1]?.[0]).toContain("limit=200&offset=0");
+  });
+
+  it("pages until the corpus is exhausted", async () => {
+    const page = (offset: number) =>
+      json({
+        items: [
+          taskWire({
+            task_id: `${String(offset).repeat(8)}-ccea-4887-b7f7-d8e53cd0d2f3`,
+            domain: "Legal",
+          }),
+        ],
+        total: 2,
+        limit: 200,
+        offset,
+      });
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(json({}, 404))
+      .mockResolvedValueOnce(page(0))
+      .mockResolvedValueOnce(page(1));
+    vi.stubGlobal("fetch", fetch);
+
+    const result = await fetchSectorFacets("dev-contributor");
+
+    expect(result.items).toEqual([{ sector: "Legal", taskCount: 2 }]);
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it("propagates a permission failure instead of deriving around it", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(json({ detail: "forbidden" }, 403)),
+    );
+
+    await expect(fetchSectorFacets("dev-lab")).rejects.toBeInstanceOf(
+      DatasetRequestError,
+    );
+  });
+});
+
+describe("fetchTaskRuns", () => {
+  function trialsPage(items: unknown[]) {
+    return json({ items, total: items.length, limit: 50, offset: 0 });
+  }
+
+  it("merges the caller's API trials with the bundled corpus, keeping the source", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        trialsPage([
+          {
+            trial_id: "9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
+            task_id: TASK_ID,
+            agent_name: "codex",
+            model_name: "gpt-5.4-mini",
+            exception_type: null,
+            started_at: "2026-08-22T12:00:00Z",
+            finished_at: "2026-08-22T12:02:00Z",
+            cost_usd: 0.36,
+            rewards: [{ dimension: "reward", value: 1, status: "scored", error: null }],
+          },
+        ]),
+      ),
+    );
+
+    const runs = await fetchTaskRuns(TASK_ID, DIGEST, "dev-contributor");
+
+    expect(runs.items).toHaveLength(1);
+    expect(runs.items[0]).toMatchObject({
+      agent: "codex",
+      reward: 1,
+      durationMs: 120_000,
+      costUsd: 0.36,
+      source: "api",
+      href: "/trials/9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
+    });
+    expect(runs.apiListingIsOwnTrialsOnly).toBe(false);
+  });
+
+  it("flags an empty API half so the page never claims a task was never run", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(trialsPage([])));
+
+    const runs = await fetchTaskRuns(TASK_ID, DIGEST, "dev-contributor");
+
+    expect(runs.items).toEqual([]);
+    expect(runs.apiListingIsOwnTrialsOnly).toBe(true);
+  });
+
+  it("reads a null aggregate reward as a void trial rather than a zero", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        trialsPage([
+          {
+            trial_id: "9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
+            task_id: TASK_ID,
+            agent_name: "claude-code",
+            model_name: null,
+            exception_type: "Timeout",
+            started_at: null,
+            finished_at: null,
+            cost_usd: null,
+            rewards: [
+              { dimension: "reward", value: null, status: "errored", error: "boom" },
+            ],
+          },
+        ]),
+      ),
+    );
+
+    const runs = await fetchTaskRuns(TASK_ID, DIGEST, "dev-contributor");
+
+    expect(runs.items[0]).toMatchObject({
+      reward: null,
+      durationMs: null,
+      costUsd: null,
+      exceptionType: "Timeout",
+    });
   });
 });

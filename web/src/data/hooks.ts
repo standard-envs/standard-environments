@@ -88,6 +88,9 @@ export const queryKeys = {
     ["task", taskId, devUserId, "inspection"] as const,
   taskManifest: (taskId: string, devUserId: string) =>
     ["task", taskId, devUserId, "manifest"] as const,
+  sectorFacets: (devUserId: string) => ["sector-facets", devUserId] as const,
+  taskRuns: (taskId: string, devUserId: string) =>
+    ["task", taskId, devUserId, "runs"] as const,
 };
 
 const TERMINAL_JOB_STATUSES: ReadonlySet<api.PlatformJobStatus> = new Set([
@@ -351,6 +354,31 @@ export function useTaskManifest(taskId: string, devUserId: string) {
     queryKey: queryKeys.taskManifest(taskId, devUserId),
     queryFn: async ({ signal }) =>
       (await datasetApi.fetchTaskManifest(taskId, devUserId, signal)) ?? null,
+  });
+}
+
+export function useSectorFacets(devUserId: string) {
+  return useQuery({
+    queryKey: queryKeys.sectorFacets(devUserId),
+    queryFn: ({ signal }) => datasetApi.fetchSectorFacets(devUserId, signal),
+    // The derived path walks the whole corpus, so re-tallying it on every
+    // navigation back to the index is real waste for a set that changes only
+    // when a benchmark is published.
+    staleTime: 5 * 60_000,
+  });
+}
+
+export function useTaskRuns(
+  taskId: string,
+  taskDigest: string | null,
+  devUserId: string,
+  enabled: boolean,
+) {
+  return useQuery({
+    queryKey: queryKeys.taskRuns(taskId, devUserId),
+    queryFn: ({ signal }) =>
+      datasetApi.fetchTaskRuns(taskId, taskDigest, devUserId, signal),
+    enabled,
   });
 }
 

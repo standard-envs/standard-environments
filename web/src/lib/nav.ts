@@ -19,12 +19,13 @@ const always = () => true;
 export const NAV: readonly NavItem[] = [
   { href: "/tasks", label: "Tasks", visible: always },
   {
-    // The corpus-first way in. Visible to everyone: the benchmark corpus is
+    // The benchmark hierarchy: sectors -> benchmarks -> tasks -> runs ->
+    // traces. Visible to everyone: the benchmark corpus is
     // readable by every principal (`services/visibility.py`), and browsing it
     // is the point -- gating the entrance to rows the API already hands out
     // would hide the surface without hiding the data.
-    href: "/datasets",
-    label: "Datasets",
+    href: "/benchmarks",
+    label: "Benchmarks",
     visible: always,
   },
   {

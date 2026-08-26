@@ -8,10 +8,11 @@ import { StateChip } from "@/components/state-chip";
 import { UnavailablePanel } from "@/components/unavailable-panel";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
-import type { TaskInspection } from "@/data/dataset-client";
-import { useTaskInspection, useTaskManifest } from "@/data/hooks";
+import type { TaskInspection, TaskRun, TaskRuns } from "@/data/dataset-client";
+import { useTaskInspection, useTaskManifest, useTaskRuns } from "@/data/hooks";
 import { useIdentity } from "@/lib/identity";
 import { readTaskToml } from "@/lib/task-toml";
+import { cn, formatDuration, formatUsd } from "@/lib/utils";
 
 /**
  * A published task, read-only (SPEC §8.5 task explorer).
@@ -26,6 +27,13 @@ export function TaskInspector({ taskId }: { taskId: string }) {
   const inspection = useTaskInspection(taskId, identity.userId);
   const manifest = useTaskManifest(taskId, identity.userId);
   const task = inspection.data;
+  // Gated on the inspection, because matching corpus trials needs the digest.
+  const runs = useTaskRuns(
+    taskId,
+    task?.digest ?? null,
+    identity.userId,
+    task !== undefined,
+  );
 
   if (inspection.error) {
     return (
@@ -122,6 +130,20 @@ export function TaskInspector({ taskId }: { taskId: string }) {
 
           <PaneHeader label="Validity gate" trailing={task.gate?.outcome ?? "not run"} />
           <Gate task={task} />
+
+          <PaneHeader
+            label="Runs"
+            trailing={runs.data ? `${runs.data.items.length} recorded` : "…"}
+          />
+          {runs.error ? (
+            <p role="alert" className="px-3.5 py-2 font-mono text-[11.5px] text-err">
+              {runs.error.message}
+            </p>
+          ) : runs.data ? (
+            <Runs runs={runs.data} />
+          ) : (
+            <p className="px-3.5 py-2 font-mono text-[11.5px] text-faint">loading…</p>
+          )}
         </section>
       </div>
     </div>
@@ -295,4 +317,107 @@ function Gate({ task }: { task: TaskInspection }) {
       <dd>{gate.checkedAt ?? "—"}</dd>
     </dl>
   );
+}
+
+/**
+ * Every run recorded against this task, and the trace each one opens.
+ *
+ * The row is `bench-index.tsx`'s, deliberately — score, agent over
+ * model/steps/tool-calls/duration, exception chip, right-aligned cost — because
+ * that is the surface this hierarchy extends and a reader should not have to
+ * learn a second shape for the same fact.
+ */
+function Runs({ runs }: { runs: TaskRuns }) {
+  if (runs.items.length === 0) {
+    return (
+      <div className="px-3.5 py-2 pb-4">
+        <p className="font-mono text-[11.5px] text-faint">
+          No runs are visible for this task.
+        </p>
+        {runs.apiListingIsOwnTrialsOnly ? (
+          <p className="mt-1 text-[12px] leading-relaxed text-faint">
+            {/* An empty list here is a visibility rule, not an absence of runs.
+                Saying "never run" would be a claim the client cannot make. */}
+            That is not the same as never having been run:{" "}
+            <code className="font-mono">GET /trials</code> returns only trials
+            you submitted, so runs by anyone else are invisible to you.
+          </p>
+        ) : null}
+      </div>
+    );
+  }
+
+  return (
+    <div className="pb-4">
+      <div className="flex items-center gap-2 px-3.5 py-1.5">
+        <Spread runs={runs.items} />
+      </div>
+      <ul>
+        {runs.items.map((run) => (
+          <li key={run.trialId} className="border-b border-border-soft last:border-b-0">
+            <Link
+              href={run.href}
+              className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3.5 py-2.5 hover:bg-elev"
+            >
+              <span
+                className={cn(
+                  "w-[42px] shrink-0 font-mono text-[13px] font-semibold",
+                  run.reward === null
+                    ? "text-faint"
+                    : run.reward >= 1
+                      ? "text-ok"
+                      : "text-err",
+                )}
+              >
+                {/* A void trial gets a dash, never a zero. */}
+                {run.reward === null ? "—" : run.reward.toFixed(2)}
+              </span>
+
+              <span className="min-w-0 flex-1">
+                <span className="block text-[12.5px]">{run.agent}</span>
+                <span className="block font-mono text-[10.5px] text-faint">
+                  {run.model ?? "no model"}
+                  {run.stepCount !== null ? ` · ${run.stepCount} steps` : ""}
+                  {run.toolCallCount !== null
+                    ? ` · ${run.toolCallCount} tool calls`
+                    : ""}
+                  {run.durationMs !== null
+                    ? ` · ${formatDuration(run.durationMs)}`
+                    : ""}
+                </span>
+              </span>
+
+              {run.exceptionType ? (
+                <Chip tone="warn">{run.exceptionType}</Chip>
+              ) : null}
+              {/* A corpus row opens a real trajectory; an API row opens the
+                  trial review, whose transcript is empty until the trial API
+                  serves ATIF. Naming the source is how the reader knows. */}
+              <Chip>{run.source === "corpus" ? "trajectory" : "metadata only"}</Chip>
+
+              <span className="shrink-0 font-mono text-[11px] text-muted">
+                {run.costUsd === null ? "—" : formatUsd(run.costUsd)}
+              </span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/**
+ * The one-glance reason a run list is worth opening.
+ *
+ * "Both agents failed" and "the agents split" are completely different
+ * findings, and naming the difference sends the reader into the trace already
+ * asking the right question.
+ */
+function Spread({ runs }: { runs: readonly TaskRun[] }) {
+  const scored = runs.filter((run) => run.reward !== null);
+  if (scored.length < 2) return null;
+  const passed = scored.filter((run) => (run.reward as number) >= 1).length;
+  if (passed === 0) return <Chip tone="err">all agents failed</Chip>;
+  if (passed === scored.length) return <Chip tone="ok">all agents passed</Chip>;
+  return <Chip tone="accent">agents split</Chip>;
 }

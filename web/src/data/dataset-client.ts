@@ -21,7 +21,8 @@ import { z } from "zod";
 import type { CriteriaSet, TaskState } from "@/contracts";
 
 import { criteriaWireSchema, gateWireSchema, mapCriteria } from "./authoring-client";
-import { taskPageWireSchema, taskReadWireSchema } from "./client";
+import { taskPageWireSchema, taskReadWireSchema, trialWireSchema } from "./client";
+import { listTrials as listCorpusTrials } from "./real";
 
 const API_BASE_URL = (
   process.env.NEXT_PUBLIC_GE_API_URL ?? "http://localhost:8000"
@@ -38,6 +39,13 @@ export const DERIVED_CORPUS_ID = "benchmark";
 const BENCHMARK_PROVENANCE = "benchmark_reference";
 
 const ROUTE_ABSENT = new Set([404, 405, 501]);
+
+const trialPageWireSchema = z.object({
+  items: z.array(trialWireSchema),
+  total: z.number().int().nonnegative(),
+  limit: z.number().int().positive(),
+  offset: z.number().int().nonnegative(),
+});
 
 export class DatasetRequestError extends Error {
   constructor(
@@ -326,6 +334,103 @@ export async function fetchCorpusTaskPage(
   };
 }
 
+/* ── sectors ──────────────────────────────────────────────────────────── */
+
+export interface SectorFacet {
+  /** The exact `tasks.domain` value — pass it straight back as `?domain=`. */
+  readonly sector: string;
+  readonly taskCount: number;
+}
+
+export interface SectorFacets {
+  readonly items: readonly SectorFacet[];
+  readonly total: number;
+  /** True when the tally was derived client-side rather than served. */
+  readonly derived: boolean;
+  /** True when the derived walk hit its page cap and the tally is partial. */
+  readonly truncated: boolean;
+}
+
+const facetWireSchema = z.object({
+  items: z.array(
+    z.object({
+      value: z.string().min(1),
+      count: z.number().int().nonnegative(),
+    }),
+  ),
+  total: z.number().int().nonnegative(),
+});
+
+/** The server's own ceiling (`settings.max_page_size`); asking for more is refused. */
+const MAX_PAGE = 200;
+/** 480 tasks is three pages. The cap bounds a corpus that outgrows the walk. */
+const MAX_DERIVED_PAGES = 10;
+
+/**
+ * The sectors the corpus covers, with a task count each.
+ *
+ * A sector is `tasks.domain` — APEX's vertical ("Investment Banking"), promoted
+ * by `services/bundles.py:312` and filterable as `?domain=`. Nothing is
+ * invented here: this counts a column the ingest already fills.
+ *
+ * While `GET /tasks/facets` is absent the tally is derived by walking the
+ * corpus at the server's own page ceiling. Bounded, labelled on screen, and it
+ * disappears the moment the endpoint exists.
+ */
+export async function fetchSectorFacets(
+  devUserId: string,
+  signal?: AbortSignal,
+): Promise<SectorFacets> {
+  const payload = await proposedJson(
+    "/tasks/facets?field=domain&provenance=" + BENCHMARK_PROVENANCE,
+    devUserId,
+    signal,
+  );
+  if (payload !== undefined) {
+    const wire = facetWireSchema.parse(payload);
+    return {
+      items: wire.items.map((item) => ({
+        sector: item.value,
+        taskCount: item.count,
+      })),
+      total: wire.total,
+      derived: false,
+      truncated: false,
+    };
+  }
+
+  const counts = new Map<string, number>();
+  let offset = 0;
+  let total = 0;
+  let truncated = false;
+  for (let page = 0; page < MAX_DERIVED_PAGES; page += 1) {
+    const result = await fetchCorpusTaskPage(
+      devUserId,
+      { limit: MAX_PAGE, offset },
+      signal,
+    );
+    total = result.total;
+    for (const task of result.items) {
+      counts.set(task.domain, (counts.get(task.domain) ?? 0) + 1);
+    }
+    offset += result.items.length;
+    if (result.items.length === 0 || offset >= result.total) break;
+    // The cap is reached only if the loop is about to run past it.
+    truncated = page === MAX_DERIVED_PAGES - 1;
+  }
+
+  return {
+    items: [...counts.entries()]
+      .map(([sector, taskCount]) => ({ sector, taskCount }))
+      // Task count descending is the ranking basis the index states on screen:
+      // most-run would need trial visibility to widen past own-trials-only.
+      .sort((a, b) => b.taskCount - a.taskCount || a.sector.localeCompare(b.sector)),
+    total,
+    derived: true,
+    truncated,
+  };
+}
+
 /* ── one task's contents ──────────────────────────────────────────────── */
 
 export interface ManifestEntry {
@@ -482,5 +587,110 @@ export async function fetchTaskInspection(
       : null,
     bundleUrl: detail.bundle_url,
     canEdit: workspace.can_edit,
+  };
+}
+
+/* ── a task's runs ────────────────────────────────────────────────────── */
+
+/** Where a run came from, and therefore which trace surface reads it. */
+export type RunSource = "corpus" | "api";
+
+export interface TaskRun {
+  readonly trialId: string;
+  readonly agent: string;
+  readonly model: string | null;
+  /** Null is a void trial. It is drawn as a dash, never as a failing 0.00. */
+  readonly reward: number | null;
+  readonly stepCount: number | null;
+  readonly toolCallCount: number | null;
+  readonly durationMs: number | null;
+  readonly costUsd: number | null;
+  readonly exceptionType: string | null;
+  readonly source: RunSource;
+  /** The route that reads this run's trajectory. */
+  readonly href: string;
+}
+
+export interface TaskRuns {
+  readonly items: readonly TaskRun[];
+  /**
+   * True when the API half returned nothing *because of the visibility rule*
+   * rather than because no runs exist. `GET /trials` is own-trials-only for
+   * non-admins (`routers/trials.py:180`), so an empty list is not evidence
+   * that a task has never been run, and the page must not imply that it is.
+   */
+  readonly apiListingIsOwnTrialsOnly: boolean;
+}
+
+function millisBetween(startedAt: string | null, finishedAt: string | null) {
+  if (!startedAt || !finishedAt) return null;
+  return Date.parse(finishedAt) - Date.parse(startedAt);
+}
+
+/**
+ * Every run of one task that this viewer can see, from both sources.
+ *
+ * The bundled corpus (`data/real`) holds recorded trials whose trajectories
+ * actually render at `/bench/{id}`; the API half holds the caller's own runs
+ * and links to `/trials/{id}`. They are merged but each row keeps its `source`,
+ * because a row that opens a real trajectory and a row that opens an empty one
+ * are different things and blending them silently would hide that.
+ */
+export async function fetchTaskRuns(
+  taskId: string,
+  taskDigest: string | null,
+  devUserId: string,
+  signal?: AbortSignal,
+): Promise<TaskRuns> {
+  const corpus: TaskRun[] = listCorpusTrials()
+    .filter(
+      (entry) =>
+        (entry.taskId !== null && entry.taskId === taskId) ||
+        (taskDigest !== null && entry.taskDigest === taskDigest),
+    )
+    .map((entry) => ({
+      trialId: entry.id,
+      agent: entry.agent,
+      model: entry.model,
+      reward: entry.reward,
+      stepCount: entry.stepCount,
+      toolCallCount: entry.toolCallCount,
+      durationMs: millisBetween(entry.startedAt, entry.finishedAt),
+      costUsd: entry.costUsd,
+      exceptionType: entry.exceptionType,
+      source: "corpus" as const,
+      href: `/bench/${entry.id}`,
+    }));
+
+  const wire = trialPageWireSchema.parse(
+    await datasetJson(
+      `/trials?task_id=${encodeURIComponent(taskId)}&limit=50&offset=0`,
+      devUserId,
+      signal,
+    ),
+  );
+  const seen = new Set(corpus.map((run) => run.trialId));
+  const api: TaskRun[] = wire.items
+    .filter((trial) => !seen.has(trial.trial_id))
+    .map((trial) => ({
+      trialId: trial.trial_id,
+      agent: trial.agent_name,
+      model: trial.model_name,
+      reward:
+        trial.rewards.find(
+          (reward) => reward.dimension === "reward" && reward.status === "scored",
+        )?.value ?? null,
+      stepCount: null,
+      toolCallCount: null,
+      durationMs: millisBetween(trial.started_at, trial.finished_at),
+      costUsd: trial.cost_usd,
+      exceptionType: trial.exception_type,
+      source: "api" as const,
+      href: `/trials/${trial.trial_id}`,
+    }));
+
+  return {
+    items: [...corpus, ...api].sort((a, b) => a.agent.localeCompare(b.agent)),
+    apiListingIsOwnTrialsOnly: api.length === 0,
   };
 }

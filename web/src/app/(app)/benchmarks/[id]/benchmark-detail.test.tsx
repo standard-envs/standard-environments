@@ -4,20 +4,41 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { CorpusQuery, CorpusTask, CorpusTaskPage } from "@/data/dataset-client";
+import type {
+  CorpusQuery,
+  CorpusTask,
+  CorpusTaskPage,
+  SectorFacets,
+} from "@/data/dataset-client";
 import * as datasetApi from "@/data/dataset-client";
 import * as identityStore from "@/lib/identity-store";
 
-import { DatasetDetail } from "./dataset-detail";
+import { BenchmarkDetail } from "./benchmark-detail";
 
-function renderDetail(datasetId = datasetApi.DERIVED_CORPUS_ID) {
+const SECTORS: SectorFacets = {
+  items: [
+    { sector: "Investment Banking", taskCount: 37 },
+    { sector: "Management Consulting", taskCount: 29 },
+  ],
+  total: 480,
+  derived: false,
+  truncated: false,
+};
+
+function renderDetail(
+  datasetId = datasetApi.DERIVED_CORPUS_ID,
+  initialSector = "",
+) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
   });
   const Wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
-  return render(<DatasetDetail datasetId={datasetId} />, { wrapper: Wrapper });
+  return render(
+    <BenchmarkDetail datasetId={datasetId} initialSector={initialSector} />,
+    { wrapper: Wrapper },
+  );
 }
 
 function task(index: number): CorpusTask {
@@ -43,13 +64,14 @@ function corpusPage(offset: number, index: number): CorpusTaskPage {
 
 beforeEach(() => {
   identityStore.setIdentity(identityStore.PRESETS.contributor);
+  vi.spyOn(datasetApi, "fetchSectorFacets").mockResolvedValue(SECTORS);
 });
 
 afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("DatasetDetail", () => {
+describe("BenchmarkDetail", () => {
   it("shows the real window against the corpus total", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(
@@ -182,5 +204,78 @@ describe("DatasetDetail", () => {
     renderDetail();
 
     expect(await screen.findByText("No tasks match this filter.")).toBeInTheDocument();
+  });
+});
+
+describe("BenchmarkDetail sectors", () => {
+  it("renders one toggle chip per sector, with its task count", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(corpusPage(0, 1));
+
+    renderDetail();
+
+    expect(
+      await screen.findByRole("button", { name: "Investment Banking · 37" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Management Consulting · 29" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "all · 480" })).toBeInTheDocument();
+  });
+
+  it("sends a chosen sector to the server as the domain filter", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    const load = vi
+      .spyOn(datasetApi, "fetchCorpusTaskPage")
+      .mockImplementation(async (_devUserId, query) =>
+        corpusPage(query?.offset ?? 0, 1),
+      );
+    const user = userEvent.setup();
+
+    renderDetail();
+    await screen.findByText("Task 1");
+    await user.click(screen.getByRole("button", { name: "Investment Banking · 37" }));
+
+    await waitFor(() => {
+      const last = load.mock.calls.at(-1)?.[1] as CorpusQuery | undefined;
+      expect(last).toMatchObject({ domain: "Investment Banking", offset: 0 });
+    });
+  });
+
+  it("pre-selects the sector the index linked with", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    const load = vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(
+      corpusPage(0, 1),
+    );
+
+    renderDetail(datasetApi.DERIVED_CORPUS_ID, "Management Consulting");
+
+    await screen.findByText("Task 1");
+    expect(load.mock.calls[0]?.[1]).toMatchObject({
+      domain: "Management Consulting",
+    });
+    expect(
+      screen.getByRole("button", { name: "Management Consulting · 29" }),
+    ).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("clears the filter when the selected sector is clicked again", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    const load = vi
+      .spyOn(datasetApi, "fetchCorpusTaskPage")
+      .mockImplementation(async (_devUserId, query) =>
+        corpusPage(query?.offset ?? 0, 1),
+      );
+    const user = userEvent.setup();
+
+    renderDetail(datasetApi.DERIVED_CORPUS_ID, "Investment Banking");
+    await screen.findByText("Task 1");
+
+    await user.click(screen.getByRole("button", { name: "Investment Banking · 37" }));
+
+    await waitFor(() => {
+      const last = load.mock.calls.at(-1)?.[1] as CorpusQuery | undefined;
+      expect(last?.domain).toBeUndefined();
+    });
   });
 });
