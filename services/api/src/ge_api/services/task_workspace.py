@@ -170,17 +170,25 @@ def _wanted_manifest_paths(
     task_toml = by_path.get("task.toml")
     if instruction is None or task_toml is None:
         return None
-    dimensions = {
-        PurePosixPath(entry.path).name
-        for entry in entries
-        if entry.directory
-        and len(PurePosixPath(entry.path).parts) == 2
-        and PurePosixPath(entry.path).parts[0] == "tests"
-        # Same exclusion as _criteria_sources: tests/.lib/ and __pycache__/
-        # are plumbing, not dimensions — apex bundles ship tests/.lib/, and
-        # counting it suppressed every top-level tests/*.py criterion.
-        and not PurePosixPath(entry.path).name.startswith((".", "__"))
-    }
+
+    # Dimensions from explicit directory rows UNION file parents, so a
+    # manifest producer that omits directory entries still selects the same
+    # criteria set as the filesystem walk. Same dot/dunder exclusion as
+    # _criteria_sources: tests/.lib/ and __pycache__/ are plumbing, not
+    # dimensions — apex bundles ship tests/.lib/, and counting it suppressed
+    # every top-level tests/*.py criterion.
+    dimensions: set[str] = set()
+    for entry in entries:
+        parts = PurePosixPath(entry.path).parts
+        if parts[0] != "tests":
+            continue
+        is_dimension_dir = entry.directory and len(parts) == 2
+        has_dimension_parent = not entry.directory and len(parts) >= 3
+        if (is_dimension_dir or has_dimension_parent) and not parts[1].startswith(
+            (".", "__")
+        ):
+            dimensions.add(parts[1])
+
     wanted = [instruction, task_toml]
     for entry in sorted(by_path.values(), key=lambda item: item.path):
         parts = PurePosixPath(entry.path).parts

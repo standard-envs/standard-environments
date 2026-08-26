@@ -861,6 +861,7 @@ async def test_workspace_returns_only_bytes_captured_before_digest_attestation(
     bundle_storage,
     tmp_path: Path,
 ) -> None:
+    monkeypatch.setattr(task_workspace_service, "_project_from_manifest", _no_fast_path)
     root = write_bundle(tmp_path / "task-toml-mutation-window")
     expected_task_toml = (root / "task.toml").read_text()
     owner = Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR)
