@@ -24,6 +24,7 @@ from typing import Annotated
 from pydantic import BaseModel, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from ge_core.harbor.agy_models import agy_route_names
 from ge_core.models.credential import CredentialKind, CredentialProvider
 
 
@@ -71,43 +72,16 @@ def _default_credential_model_catalogs() -> list[CredentialModelCatalog]:
             kind=CredentialKind.API_KEY,
             choices=["google/gemini-2.5-pro"],
         ),
-        # `antigravity-cli` requires a `provider/model` name and then discards
-        # the prefix, passing the tail to `agy --model`. `antigravity/` is the
-        # honest prefix: Antigravity is what serves these, and not all of them
-        # are Google's own models.
-        #
-        # **Measured from `agy models` against a real authenticated account,
-        # not guessed.** The first version of this list guessed
-        # `gemini-3-pro`/`gemini-3-flash` and a live trial died on
-        # `invalid model selection ... not recognized as a known model`, having
-        # authenticated far enough for agy to print the real list. Reasoning
-        # effort is baked into the slug rather than passed as `--effort`, which
-        # is why Pro offers high/low and Flash offers high/medium/low --
-        # exactly the asymmetry `_validate_reasoning_effort` encodes
-        # (`_FLASH_ONLY_REASONING_EFFORTS = {"medium"}`).
-        #
-        # Antigravity also serves `claude-sonnet-4-6`,
-        # `claude-opus-4-6-thinking`, and `gpt-oss-120b-medium`. They are
-        # deliberately not offered: driving a third party's model through this
-        # subscription is a licensing posture nobody here has researched, and
-        # this file's standing rule is that an unresearched pair is refused
-        # rather than guessed (see `env_for`'s Gemini branch).
+        # Derived from the measured enumeration rather than restated here.
+        # `ge_core.harbor.agy_models` records what `agy models` returned and
+        # what each slug accepts for `--effort`, one probed call at a time; the
+        # first version of this list was inferred and a live trial died on
+        # `invalid model selection`. The non-Gemini models are offered on the
+        # account owner's explicit decision (principal, 2026-08-26).
         CredentialModelCatalog(
             provider=CredentialProvider.ANTIGRAVITY,
             kind=CredentialKind.OAUTH_SUBSCRIPTION,
-            choices=[
-                "antigravity/gemini-3.1-pro-high",
-                "antigravity/gemini-3.1-pro-low",
-                "antigravity/gemini-3.7-flash-high",
-                "antigravity/gemini-3.7-flash-medium",
-                "antigravity/gemini-3.7-flash-low",
-                "antigravity/gemini-3.6-flash-high",
-                "antigravity/gemini-3.6-flash-medium",
-                "antigravity/gemini-3.6-flash-low",
-                "antigravity/gemini-3.5-flash-high",
-                "antigravity/gemini-3.5-flash-medium",
-                "antigravity/gemini-3.5-flash-low",
-            ],
+            choices=list(agy_route_names()),
         ),
     ]
 

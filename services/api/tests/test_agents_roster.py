@@ -839,10 +839,14 @@ async def test_an_antigravity_token_makes_the_agy_harness_selectable(
         "state": "credential_derived",
         "choices": configured,
     }
-    # Effort is baked into the slug, so every route names one.
-    assert all(
-        choice.rsplit("-", 1)[-1] in {"high", "medium", "low"} for choice in configured
-    )
+    # Every offered route is the measured enumeration, prefixed for Harbor's
+    # `provider/model` split. Not "every route names an effort" -- that was
+    # true only while the catalog was Gemini-only, and the two Claude slugs
+    # accept no effort at all (measured; see test_agy_models).
+    from ge_core.harbor.agy_models import agy_route_names
+
+    assert configured == list(agy_route_names())
+    assert all(choice.startswith("antigravity/") for choice in configured)
     # An Antigravity token drives `agy` and nothing else -- it must not make
     # Google's or anybody else's harness look launchable.
     assert by_name["gemini-cli"]["state"] == "unavailable"
