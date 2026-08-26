@@ -562,6 +562,9 @@ describe("BenchmarkDetail results tab", () => {
       await screen.findByText("apex-agents/world131-ib-05"),
     ).toBeInTheDocument();
     expect(screen.getByText("7 tasks · 14 trials")).toBeInTheDocument();
+    // The header's task-window count belongs to the Tasks view; with the
+    // Results panel reporting its own tally, showing both reads as a bug.
+    expect(screen.queryByText(/of \d+$/)).not.toBeInTheDocument();
   });
 
   /**

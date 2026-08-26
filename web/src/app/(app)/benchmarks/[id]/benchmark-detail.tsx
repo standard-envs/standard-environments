@@ -128,9 +128,13 @@ export function BenchmarkDetail({
         {dataset.data?.version ? <Chip>v{dataset.data.version}</Chip> : null}
         {datasetId === DERIVED_CORPUS_ID ? <Chip tone="warn">derived</Chip> : null}
         <div className="flex-1" />
-        <span className="font-mono text-[11px] text-faint">
-          {page ? `${window} of ${page.total}` : "—"}
-        </span>
+        {/* The window count describes the task list; on Results the panel
+            reports its own tally, and two counts at once read as a bug. */}
+        {view === "tasks" ? (
+          <span className="font-mono text-[11px] text-faint">
+            {page ? `${window} of ${page.total}` : "—"}
+          </span>
+        ) : null}
       </header>
 
       {/* Tasks and Results are two views of the same benchmark, not two
