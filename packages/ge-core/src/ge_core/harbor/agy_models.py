@@ -11,14 +11,26 @@ reasoning tier into the model id (`gemini-3.1-pro-high`), and `--effort` is
 accepted only when omitted or when it repeats what the slug already says.
 Measured 2026-08-26 against the principal's account:
 
-    gemini-3.1-pro-high   --effort high    SUCCESS
-    gemini-3.1-pro-high   --effort low     ERROR
-    gemini-3.1-pro-low    --effort low     SUCCESS
-    gpt-oss-120b-medium   --effort medium  SUCCESS
-    gpt-oss-120b-medium   --effort high    ERROR
-    claude-sonnet-4-6     --effort high    ERROR
+    gemini-3.1-pro-high        --effort high    SUCCESS
+    gemini-3.1-pro-high        --effort low     ERROR
+    gemini-3.1-pro-low         --effort low     SUCCESS
+    gpt-oss-120b-medium        --effort medium  SUCCESS
+    gpt-oss-120b-medium        --effort high    ERROR
+    claude-sonnet-4-6          (no flag)        SUCCESS
+    claude-sonnet-4-6          --effort high    ERROR
         'invalid model selection (--model "claude-sonnet-4-6" --effort "high"):
          --effort is not supported for model "claude-sonnet-4-6"'
+    claude-opus-4-6-thinking   (no flag)        SUCCESS   (probed 2026-08-26)
+    claude-opus-4-6-thinking   --effort high    ERROR     (probed 2026-08-26)
+        'invalid model selection (--model "claude-opus-4-6-thinking" --effort
+         "high"): --effort is not supported for model
+         "claude-opus-4-6-thinking"'
+
+The opus line is its own probe, not an inference from the sonnet one. It was
+inferred in the first version of this file, which is precisely the shortcut
+this docstring forbids: "both Claude models presumably behave alike" is the
+same kind of reasoning that produced `gemini-3-pro`. The probe agreed, which
+is the outcome that makes the shortcut tempting and is not a reason to take it.
 
 So the two Claude slugs accept no effort at all, and every other slug accepts
 exactly the one its suffix names. That asymmetry is the same one Harbor's
@@ -79,6 +91,11 @@ def _model(slug: str, display_name: str, *efforts: str) -> AgyModel:
 
 
 #: The full measured enumeration, in the order `agy models` returns it.
+#:
+#: The order is agy's, kept rather than sorted, and it happens to be a useful
+#: one: Flash leads, so a client that defaults to the first entry lands on the
+#: cheapest tier rather than the most expensive. Reordering would have to
+#: justify losing both properties.
 AGY_MODELS: tuple[AgyModel, ...] = (
     _model("gemini-3.7-flash-high", "Gemini 3.7 Flash (High)", "high"),
     _model("gemini-3.7-flash-medium", "Gemini 3.7 Flash (Medium)", "medium"),

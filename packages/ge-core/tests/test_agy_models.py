@@ -112,3 +112,18 @@ def test_all_three_families_the_subscription_exposes_are_offered(family: str) ->
     as a missing option in the picker.
     """
     assert any(model.slug.startswith(family) for model in AGY_MODELS)
+
+
+def test_the_first_offered_route_is_a_cheap_tier() -> None:
+    """The ordering is agy's own, and it is kept for a reason worth checking.
+
+    A client that defaults to `choices[0]` should land on the cheapest tier,
+    not the most expensive. Flash leads in agy's own output, so keeping that
+    order costs nothing and buys a safe default. A reorder that puts Pro or
+    Opus first should have to argue for itself here rather than slip through.
+    """
+    first = AGY_MODELS[0]
+    assert "flash" in first.slug, (
+        f"the first offered route is {first.slug!r}; a first-entry-defaulting "
+        "client would land on it, so it should be a cheap tier"
+    )
