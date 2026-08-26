@@ -411,7 +411,7 @@ def test_all_harbor_imports_absent_use_the_exact_pinned_fallback(
 
     definitions = load_native_agent_definitions()
 
-    assert len(definitions) == 38
+    assert len(definitions) == len(HARBOR_0_21_NATIVE_AGENT_NAMES)
     assert tuple(item.name for item in definitions) == HARBOR_0_21_NATIVE_AGENT_NAMES
     assert [
         (item.name, item.credential_provider, item.credential_kinds)
@@ -633,6 +633,8 @@ async def _register(
 async def test_roster_page_is_bounded_and_reports_the_unpaged_total(
     client: httpx.AsyncClient, users: dict[str, str]
 ) -> None:
+    from ge_core.models.agent_roster import HARBOR_0_21_NATIVE_AGENT_NAMES
+
     response = await client.get(
         "/agents?limit=2&offset=1", headers=as_user(users["contributor"])
     )
@@ -640,7 +642,11 @@ async def test_roster_page_is_bounded_and_reports_the_unpaged_total(
     assert response.status_code == 200, response.text
     page = response.json()
     assert len(page["items"]) == 2
-    assert page["total"] == 38
+    # Against the pinned fallback rather than a literal, which also asserts the
+    # invariant that made this line wrong once: live discovery and the offline
+    # fallback have to name the same roster. A Harbor bump that adds an agent
+    # moves both, and a bump that moves only one is the bug worth catching.
+    assert page["total"] == len(HARBOR_0_21_NATIVE_AGENT_NAMES)
     assert page["limit"] == 2
     assert page["offset"] == 1
     assert [item["name"] for item in page["items"]] == ["nop", "acp"]

@@ -61,8 +61,13 @@ __all__ = [
 ]
 
 
-#: The Harbor release this table was measured against.  ``==`` pinned in the
-#: workspace; the re-derivation test asserts the installed version matches.
+#: The Harbor release this table was measured against.
+#:
+#: The version alone stopped identifying the tree when the pin became a fork
+#: commit (`ge_core.harbor.pin`): the fork still reports ``0.21.0``.  What
+#: identifies the tree is each row's ``source_sha256``, which the re-derivation
+#: test compares file by file -- a strictly finer check than a version string,
+#: and the reason no commit is restated here to drift out of date.
 HARBOR_PINNED_VERSION = "0.21.0"
 
 #: Harbor's own model-name convention (``BaseAgent._parse_model_name``) and the
@@ -469,7 +474,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.acp",
             GateKind.UNDETERMINED,
             frozenset(),
-            "085f051610d4e05e51aef3c33a5352d3aebdf7399b0c2d6a98003d7a6ab77954",
+            "862fed6bdf623c65888598b661907f9c77456dd7acfc5e83d958dfc15cdb99c5",
             _UNDETERMINED_NOTE,
         ),
         _row(
@@ -588,8 +593,26 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.antigravity_cli",
             GateKind.UNDETERMINED,
             frozenset(),
-            "3be891a20071f9b6a214393a6195e37ef501b3a3fd849cc578422ab160563737",
-            _UNDETERMINED_NOTE,
+            "180dde083251447a324594a2dda172aea0c056a3aebff704ca0218bcf23f31bb",
+            (
+                "`run()` demands a `provider/model` name and then discards the "
+                "prefix -- `model = self.model_name.split('/')[-1]` -- so there "
+                "is no provider gate to measure and no provider-selectable "
+                "model is offered. That is the right answer rather than a gap: "
+                "`agy` authenticates to Google alone, via an OAuth token file "
+                "and no API key at all, so an `openrouter/...` route would be "
+                "accepted here and then fail inside the CLI. The credential "
+                "axis is separately measurable and reachable -- see "
+                "`key_symbol` -- which is what lets the harness be offered "
+                "under its own Antigravity credential."
+            ),
+            evidence=(
+                'raise ValueError("Model name must be in the format '
+                'provider/model_name")',
+                "def _resolve_auth_token_path",
+            ),
+            key_symbol="_resolve_auth_token_path",
+            key_resolution=KeyResolution.HARBOR_ENV,
         ),
         _row(
             "antigravity-sdk",
@@ -623,7 +646,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.grok_build",
             GateKind.PROVIDER_MAPPING_KEYS,
             frozenset({"anthropic", "openai", "openrouter"}),
-            "ba110d2848ac98ec522e7d24cfb1700211fef88d8a420039bcd6f3e66cf94a5d",
+            "63c7b621fd6150b1c3695e0ef68c088f584d9fb557367b50db68992aac7fc49a",
             (
                 "A known non-xAI prefix configures that provider's base_url and "
                 "env key; anything else is treated as a native xAI slug and is "
@@ -707,7 +730,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.langgraph",
             GateKind.UNDETERMINED,
             frozenset(),
-            "adc0dee5a8b24a8f1ea1c59e044c0d8dcb1cc617ae248891b9b3752eba1aeff0",
+            "c6ec28407f4a13745eae6d0602c64694a05550beee82d01e03fc1ae8c77de790",
             _UNDETERMINED_NOTE,
         ),
         _row(
@@ -734,7 +757,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.mini_swe_agent",
             GateKind.UNDETERMINED,
             frozenset(),
-            "6458398cc58f2d44612c8510a23ef8a6ce83803c318e890581fff01df9f58f34",
+            "d4284dc68b5765f2545d1ca3836c278205d03aeb9d5fd34b4b4f23a87dd63636",
             _UNDETERMINED_NOTE,
         ),
         _row(
@@ -758,7 +781,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.opencode",
             GateKind.UNDETERMINED,
             frozenset(),
-            "8557ecd4af47dc2d88c0e2f4ce72b8578eb69e766d518423d5ebfbaa6a850a78",
+            "b243082a88d4ad608a4dd758e177c91c500e71c41d7e5952315d417e54e89bb5",
             _UNDETERMINED_NOTE,
         ),
         _row(
@@ -768,6 +791,23 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             frozenset(),
             "0bdcbce95745c7d17b8e47858d96c3d3df4a82f8259a42ca97b07eb4aadadd1f",
             _UNDETERMINED_NOTE,
+        ),
+        _row(
+            "mcode",
+            "harbor.agents.installed.mcode",
+            GateKind.UNDETERMINED,
+            frozenset(),
+            "065ca27e69c012ea688695e739ba5769c40426ddb22729e95ef91b6ee99ebdd3",
+            (
+                "New in the fork's upstream base. Its `MODEL_CONNECTION` is "
+                "`ModelConnectionSpec(passthrough=True)` with no "
+                "`default_provider`, so the accepted set is whatever Harbor's "
+                "own `PROVIDERS` registry resolves for the model-name prefix, "
+                "filtered at run time by `access.api_key` and "
+                "`access.base_url` being non-empty. That is a runtime gate, "
+                "not one of the four static shapes this module can read, so "
+                "it fails closed rather than guessing at a set."
+            ),
         ),
         _row(
             "openclaw",
@@ -824,7 +864,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.devin",
             GateKind.UNDETERMINED,
             frozenset(),
-            "7e369e88ffa399585d3b30f12bb5c4270655e4eb5a1cfb4c1100d88826db9d03",
+            "a8cc10e63104a7f8013939e1232dcb5aa71d92836ea287d67eb67def1cbcb082",
             _UNDETERMINED_NOTE,
         ),
         _row(
@@ -865,6 +905,23 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             frozenset(),
             "2095bd58c00b82e540ca056ace8a6e8f09cc4715049c24e1fd864795629a26ce",
             _UNDETERMINED_NOTE,
+        ),
+        _row(
+            "fx",
+            "harbor.agents.installed.fx",
+            GateKind.CONNECTION_DEFAULT_PROVIDER,
+            frozenset({"vercel_ai_gateway"}),
+            "9f1d98f2f9f3af05d3b209d3e6adb1274b300b9f51f12cccd5f45d6860f651f7",
+            (
+                "New in the fork's upstream base. MODEL_CONNECTION pins the "
+                "provider, so the model-name prefix never selects one; "
+                "`vercel_ai_gateway` is not a provider this platform holds "
+                "credentials for, so the row records the gate without offering "
+                "anything through it."
+            ),
+            evidence=("MODEL_CONNECTION = ModelConnectionSpec(",),
+            key_symbol="run",
+            key_resolution=KeyResolution.MODEL_CONNECTION,
         ),
         _row(
             "dspy-rlm",
