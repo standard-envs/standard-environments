@@ -315,24 +315,32 @@ PUBLISHED_MANIFEST_DIGEST = os.environ.get(
     "sha256:37fa11169d551c736f94f62433fdb991047877e80a6eb9bc0437888ee00370f7",
 )
 
-#: Five members and five worlds, chosen for what each one carries rather than
-#: for being cheap. The value is the MCP server count, asserted against the
-#: rebuilt `task.toml` because MCP declarations are what the M3 ruling makes
-#: travel as bytes rather than as catalog rows -- and a round trip that lost
-#: them would still hash to the same tree digest for every member that has none.
-#: Every member of this corpus declares 9 or 11, so 11 is the widest there is.
+#: Six members across six worlds, chosen for what each one carries rather than
+#: for being cheap, and spanning the corpus from 15.7 MB to 2.12 GB. The value
+#: is the MCP server count, asserted against the rebuilt `task.toml` because
+#: MCP declarations are what the M3 ruling makes travel as bytes rather than as
+#: catalog rows -- and a round trip that dropped them would still hash to the
+#: same tree digest for every member that declares none. Every member of this
+#: corpus declares 9 or 11, so 11 is the widest there is.
 SPOT_MEMBERS: dict[str, int] = {
+    # 2,117,269,053 B. The multi-gigabyte member the milestone had never
+    # actually materialised -- a 2 GB claim with a measurement behind it.
+    # Task 6's amendment reported this member as nonexistent, having read the
+    # figure as a file size; it is a *member* size and 16 members exceed 2 GB.
+    "world-221-hy-05": 9,
     # Holds the corpus's largest file, 181,664,922 B (Task 6 §5.2), and is one
     # of the 19 members sharing it.
     "world-246-il-01": 11,
     # One of the 37 members macOS SMB could not open at all: its own directory
     # is where the NFD names that refused the first curate live.
     "law-world-423-dm-03": 9,
-    # 562 MB over 136 files, the second-largest single file in the corpus.
+    # 562 MB over 136 files, and the corpus's third-largest single file at
+    # 168,761,054 B.
     "128-jr-1": 9,
-    # The smallest member measured, 15.7 MB -- the other end of the range.
+    # 15.7 MB, rank 12 of 480 -- the small end of the range. Not the smallest,
+    # which is `world425-avk-01` at 14,329,649 B.
     "world425-amk-01": 9,
-    # The median, 217.7 MB, and a fifth world.
+    # 217.7 MB, rank 250 of 480: the median member by logical bytes.
     "w127-ah-task-3": 9,
 }
 
@@ -362,6 +370,13 @@ async def _canonical_rows() -> dict[str, tuple[str, str]]:
     Read over the raw tables rather than through a service, because the claim
     is about what was persisted: a projection that recomputed either digest on
     the way out would make the comparison below vacuous.
+
+    The single-publication assertion is a drift guard, not housekeeping. The
+    manifest is fetched by `PUBLISHED_MANIFEST_DIGEST` while the rows are
+    fetched by `source_task_id`, so if this database ever held a second
+    publication the two halves could describe different datasets and still
+    agree with themselves. Pinning the database to exactly the publication the
+    digest names is what keeps the comparison honest.
     """
     engine = create_async_engine(APEX_DATABASE_URL)
     try:
@@ -403,7 +418,7 @@ def _mcp_declarations(tree: Path) -> int:
 async def test_five_members_rebuild_from_the_published_store_at_their_row_digests(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """The whole design, end to end, on five members and nothing local.
+    """The whole design, end to end, on six members and nothing local.
 
     Each member is materialised into a fresh empty directory from the layer
     manifest its own canonical row names, and the rebuilt tree is then measured
