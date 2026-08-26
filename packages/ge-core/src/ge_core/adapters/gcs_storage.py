@@ -121,6 +121,36 @@ def _digest_and_md5_file(path: Path) -> tuple[str, int, str]:
     )
 
 
+def _first_error(group: BaseExceptionGroup[BaseException]) -> BaseException:
+    """The one exception to re-raise from a cancelled `TaskGroup`.
+
+    `TaskGroup` reports an `ExceptionGroup`, which is correct for it and wrong
+    for every caller here: they catch domain exceptions -- `ValueError` for a
+    content-address conflict, `OSError` for a read failure -- and a group slips
+    past all of them, turning a fail-closed refusal into an unhandled error.
+    Nothing is hidden by unwrapping: the group is flattened and the chosen
+    exception keeps the rest as its context, and in practice there is almost
+    always exactly one, because the first failure cancels its siblings.
+
+    Non-cancellation errors are preferred over `CancelledError` so the cause is
+    returned rather than one of its consequences.
+    """
+    flattened: list[BaseException] = []
+
+    def walk(error: BaseException) -> None:
+        if isinstance(error, BaseExceptionGroup):
+            for nested in error.exceptions:
+                walk(nested)
+        else:
+            flattened.append(error)
+
+    walk(group)
+    for error in flattened:
+        if not isinstance(error, asyncio.CancelledError):
+            return error
+    return flattened[0] if flattened else group
+
+
 def _copy_and_digest(source: Path, target: Path) -> tuple[str, int]:
     hasher = hashlib.sha256()
     size = 0
@@ -402,6 +432,15 @@ class GcsStorage:
         this adapter never creates. The fallback is there because "the provider
         did not tell us" and "the provider told us it matches" are different
         answers, and only one of them is a verification.
+
+        **Why MD5 is enough here and sha256 is not required.** This decides
+        whether to *skip a write*, not whether to trust a read: every path that
+        hands these bytes back re-derives the content address and refuses on a
+        mismatch (`_download_file` re-hashes what it fetched, `_read_bytes`
+        checks `digest_bytes(data) != digest`). So a wrong object sitting under
+        a key is caught on the way out regardless of what this decided on the
+        way in, and size + MD5 is a cheap agreement check rather than the
+        integrity boundary.
         """
         await self._reload(blob, digest)
         provider_size = blob.size
@@ -438,6 +477,11 @@ class GcsStorage:
                 blob, digest, len(data), _md5_of(data)
             )
             if settled:
+                # Remember it here too, not just in `_already_present`: this
+                # object is confirmed present by the same metadata comparison,
+                # and without the note the next occurrence of the digest pays a
+                # redundant probe.
+                self._present.add(digest)
                 return False
             existing = await self._read_bytes(digest)
             if existing != data:
@@ -489,6 +533,7 @@ class GcsStorage:
             if (source_digest, source_size) != (digest, size):
                 raise ValueError(f"staged source changed for {digest}") from exc
             if await self._settle_from_metadata(blob, digest, size, source_md5):
+                self._present.add(digest)
                 return False
             fd, name = tempfile.mkstemp()
             os.close(fd)
@@ -664,12 +709,33 @@ class GcsStorage:
 
         stored_bytes = 0
         if pending:
-            results = await asyncio.gather(
-                *(self._layer_one_file(source, path) for _, path in pending)
-            )
-            for (index, _path), (entry, created_bytes) in zip(
-                pending, results, strict=True
-            ):
+            # `TaskGroup` rather than `gather`, and the difference is not
+            # stylistic: `gather` hands the first exception to its awaiter and
+            # leaves every sibling *running*. Measured on a 20-file tree at
+            # pool 4, the caller saw the failure and 19 objects went on to
+            # upload afterwards -- full local staging copies and bytes on the
+            # wire for a publication that had already aborted. `TaskGroup`
+            # cancels the siblings, so only the batch in flight when the error
+            # landed can finish.
+            #
+            # What this does *not* buy, stated because the tempting stronger
+            # claim is false: it does not make every failure visible. The first
+            # error cancels the rest, so a transient `OSError` here will cancel
+            # `_settle_from_metadata`'s conflict check on another file before
+            # it runs, and that run reports the transient. The conflict is
+            # found on the retry the aborted publication requires. That is
+            # still strictly better than `gather`, which detected the conflict,
+            # discarded it, and kept writing.
+            try:
+                async with asyncio.TaskGroup() as group:
+                    tasks = [
+                        group.create_task(self._layer_one_file(source, path))
+                        for _, path in pending
+                    ]
+            except BaseExceptionGroup as group_error:
+                raise _first_error(group_error) from None
+            for (index, _path), task in zip(pending, tasks, strict=True):
+                entry, created_bytes = task.result()
                 slots[index] = entry
                 stored_bytes += created_bytes
 

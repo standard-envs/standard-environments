@@ -737,6 +737,35 @@ async def read_import_attempts(
     )
 
 
+def _first_publication_error(
+    group: BaseExceptionGroup[BaseException],
+) -> BaseException:
+    """The exception to re-raise from a cancelled upload `TaskGroup`.
+
+    `PublicationRefused` first when the group holds one: it is the domain
+    refusal callers handle, and a transient neighbour must not be allowed to
+    stand in front of it. Otherwise the first non-cancellation error, so the
+    cause is returned rather than one of its consequences.
+    """
+    flattened: list[BaseException] = []
+
+    def walk(error: BaseException) -> None:
+        if isinstance(error, BaseExceptionGroup):
+            for nested in error.exceptions:
+                walk(nested)
+        else:
+            flattened.append(error)
+
+    walk(group)
+    for error in flattened:
+        if isinstance(error, PublicationRefused):
+            return error
+    for error in flattened:
+        if not isinstance(error, asyncio.CancelledError):
+            return error
+    return flattened[0] if flattened else group
+
+
 class PostgresDatasetPublisher:
     """Publishes a validated canonical dataset into Postgres and CAS.
 
@@ -794,10 +823,13 @@ class PostgresDatasetPublisher:
         no row to undo, and the content-addressed writes it already made are
         the same bytes a retry would write again.
 
-        Order is fixed and observable -- manifest, tasks in manifest ordinal
-        order, components in app-identity order, standalone objects in digest
-        order -- so two runs of the same dataset issue the same calls, and a
-        test can assert on the sequence rather than on a set.
+        Order is fixed for the manifest, the tasks and the components --
+        manifest first, then tasks in manifest ordinal order, then components
+        in app-identity order. **Standalone objects are no longer ordered on
+        the wire**: they go up concurrently, so their *calls* interleave. Their
+        *results* stay in digest order, because that is what the publication
+        transaction reads, but a test may no longer assert a call sequence over
+        them. Everything else is still issued in the same order on every run.
 
         Every component tree M1 validated is uploaded, whether the preflight
         bound it to a reviewed catalog component or planned it privately: the
@@ -838,20 +870,45 @@ class PostgresDatasetPublisher:
                     layer_manifest_digest=component_receipt.digest,
                 )
             )
-        # Standalone objects go up concurrently. The storage adapter owns the
-        # bound (`upload_concurrency`), so this asks for all of them at once
-        # and lets the pool decide how many are actually in flight -- putting a
-        # second limiter here would make the setting a lie. `gather` preserves
-        # argument order, so `uploaded_objects` is still in digest order and
-        # the phase stays as observable as the docstring says it is.
+        # Standalone objects go up concurrently.
+        #
+        # What bounds them, stated correctly: `put_file` reaches
+        # `_upload_file` without ever acquiring the adapter's `_object_uploads`
+        # semaphore, so these are bounded by **`max_concurrency` (16)**, the
+        # adapter's API-call bound -- *not* by `upload_concurrency`, which only
+        # governs `put_dir_layered`. An earlier version of this comment said
+        # otherwise and was wrong. The fan-out here is one coroutine per
+        # object with no cap of its own; the call bound is what keeps the
+        # provider from seeing more than sixteen requests at once.
+        #
+        # `TaskGroup` rather than `gather`: `gather` hands the first exception
+        # to its awaiter and leaves every sibling *running*, so a publication
+        # that has already failed keeps putting objects in the bucket.
+        # `TaskGroup` cancels them. It does not make every failure visible --
+        # the first error cancels the rest, so a transient failure can cancel
+        # another object's conflict check before it runs -- but a stopped run
+        # that reports one real error beats a running one that discarded the
+        # others. See `put_dir_layered` for the measured before/after.
         ordered_objects = sorted(
             validated.objects, key=lambda value: value.record.digest
         )
-        uploaded_objects = list(
-            await asyncio.gather(
-                *(self._upload_one_object(item) for item in ordered_objects)
-            )
-        )
+        uploaded_objects: list[StoredObject] = []
+        if ordered_objects:
+            try:
+                async with asyncio.TaskGroup() as group:
+                    tasks = [
+                        group.create_task(self._upload_one_object(item))
+                        for item in ordered_objects
+                    ]
+            except BaseExceptionGroup as group_error:
+                # Unwrapped deliberately. `publish` catches `PublicationRefused`
+                # to turn a storage disagreement into a refused `ImportReport`;
+                # an `ExceptionGroup` walks straight past that handler and a
+                # fail-closed refusal becomes an unhandled error. Verified by
+                # `test_wrong_upload_receipt_refuses_before_relational_write`,
+                # which caught exactly that regression.
+                raise _first_publication_error(group_error) from None
+            uploaded_objects = [task.result() for task in tasks]
         return UploadedDataset(
             tuple(prepared_tasks), tuple(uploaded_components), tuple(uploaded_objects)
         )

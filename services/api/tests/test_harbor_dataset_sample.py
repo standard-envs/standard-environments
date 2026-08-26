@@ -95,8 +95,16 @@ FROZEN_SAMPLE = REPO_ROOT / "samples" / "frozen-sample.toml"
 
 #: Where curated envelopes land. Local disk, always: the mount is read-only and
 #: is the input, and after Task 6 nothing may read it at all.
-SAMPLE_ENVELOPES = Path(
-    os.environ.get("P116_SAMPLE_ENVELOPE", "/Users/djb/p116-m4/sample-envelope")
+#:
+#: Required rather than defaulted -- the fallback used to be one machine's home
+#: directory, which put a principal's path in the repository. Unset, the
+#: envelope-backed tests skip and name the variable; the `apex` marker is what
+#: keeps this suite out of CI, so the skip means "this machine was not told
+#: where to cache envelopes" rather than a silent no-op in the gate.
+SAMPLE_ENVELOPES = (
+    Path(os.environ["P116_SAMPLE_ENVELOPE"])
+    if os.environ.get("P116_SAMPLE_ENVELOPE")
+    else None
 )
 
 #: One committed admin per E2 database. The suite's own `users` fixture writes
@@ -456,12 +464,18 @@ def sample_envelopes() -> dict[str, Path]:
     same `--limit` produces the same manifest digest, which is exactly what
     Task 4 pinned.
     """
+    if SAMPLE_ENVELOPES is None:
+        pytest.skip(
+            "set P116_SAMPLE_ENVELOPE to a writable directory for the cached "
+            "per-member envelopes this suite curates"
+        )
+    envelope_root = SAMPLE_ENVELOPES
     sample = read_frozen_sample(FROZEN_SAMPLE)
     envelopes: dict[str, Path] = {}
     for member in sample.members:
         if member.subset != "publishable":
             continue
-        root = SAMPLE_ENVELOPES / member.dataset
+        root = envelope_root / member.dataset
         if not (root / MANIFEST_NAME).is_file():
             curate_member(member, root)
         envelopes[member.key] = root

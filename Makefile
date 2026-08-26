@@ -1,7 +1,7 @@
 # One full gate, run locally by the pre-push hook. CI intentionally runs only
 # `contracts lint`: fast checks from a clean Linux checkout that complement,
 # rather than duplicate, the native-Postgres/unit/browser gate.
-.PHONY: check contracts install-hooks test test-py test-web test-e2e test-docker test-apex lint lint-py type-py lint-web fmt
+.PHONY: check contracts install-hooks test test-py test-web test-e2e test-docker test-apex test-gcs lint lint-py type-py lint-web fmt
 
 check: lint test
 
@@ -57,7 +57,14 @@ test-docker:
 # export mounted at /Volumes/datasets/harbor-datasets, and creates two
 # databases of its own beside GE_API_TEST_DATABASE_URL. Never runs in CI.
 test-apex:
-	uv run pytest services/api/tests/test_harbor_dataset_sample.py -q -m apex
+	uv run pytest services/api/tests/test_harbor_dataset_sample.py \
+		services/api/tests/test_z_harbor_dataset_apex.py -q -m apex
+
+# The pooled upload path against the real GCS bucket, on a small synthetic
+# envelope. Needs ADC, GE_STORAGE__* pointing at a bucket, and its own
+# database. Never runs in CI: it writes objects that are never deleted.
+test-gcs:
+	uv run pytest services/api/tests/test_z_gcs_pool_acceptance.py -q -m gcs
 
 lint-py:
 	uv run ruff check .

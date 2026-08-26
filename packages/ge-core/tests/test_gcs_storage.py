@@ -1304,3 +1304,91 @@ async def test_upload_concurrency_must_be_positive() -> None:
         native_gcs_module().GcsStorage(
             BUCKET, project=PROJECT, client=client, upload_concurrency=0
         )
+
+
+async def test_a_failure_mid_pool_cancels_its_siblings(tmp_path: Path) -> None:
+    """A failed layered upload must stop, not keep writing.
+
+    Under `asyncio.gather` the first exception reached the caller while every
+    sibling ran on: measured on a 20-file tree at pool 8, the caller saw the
+    failure and 19 more objects went on to upload afterwards. That is bytes on
+    the wire and full local staging copies for a publication that has already
+    aborted.
+    """
+    client = FakeStorageClient(delay_seconds=0.01)
+    bucket = client.bucket(BUCKET)
+    storage = native_gcs_module().GcsStorage(
+        BUCKET, project=PROJECT, client=client, upload_concurrency=4
+    )
+    tree = tmp_path / "failing-tree"
+    tree.mkdir()
+    for index in range(20):
+        (tree / f"object-{index:02d}.bin").write_bytes(f"payload {index}\n".encode())
+
+    module = native_gcs_module()
+    original = module._copy_and_digest
+
+    def explode(source: Path, target: Path):
+        if source.name == "object-05.bin":
+            raise OSError("simulated read failure")
+        return original(source, target)
+
+    module._copy_and_digest = explode
+    try:
+        # `OSError`, not an `ExceptionGroup`: callers catch domain exceptions,
+        # so the group is unwrapped before it leaves the adapter.
+        with pytest.raises(OSError, match="simulated read failure"):
+            await storage.put_dir_layered(tree)
+    finally:
+        module._copy_and_digest = original
+
+    # Let anything already dispatched to a worker thread finish. Cancellation
+    # lands at await points, so a file whose staging copy was already running
+    # still completes -- the guarantee is that no *new* work starts, not that
+    # in-flight work is torn out mid-write.
+    await asyncio.sleep(0.3)
+    settled = len(bucket.objects)
+    await asyncio.sleep(0.2)
+
+    assert len(bucket.objects) == settled, "uploads were still starting after the abort"
+    # Pool is 4 and the tree is 20 files. Under `gather` this reached 19,
+    # because every sibling ran to completion after the caller had already been
+    # told the tree failed. Under `TaskGroup` only the batch in flight when the
+    # error landed can finish, so the count sits near the pool size.
+    assert settled <= 8, f"{settled} of 20 objects uploaded after the abort"
+
+
+async def test_a_conflict_refusal_reaches_the_caller_intact(tmp_path: Path) -> None:
+    """The integrity refusal must not be softened by being wrapped.
+
+    `_settle_from_metadata` raises `ValueError("existing object conflicts with
+    digest ...")` -- the corruption check the probe-first design exists to
+    preserve. It now travels inside an `ExceptionGroup`, so this pins that the
+    message and the type both survive the wrapping.
+
+    Worth stating what this does *not* claim, because the obvious stronger
+    version is false: `TaskGroup` cancels siblings on the first error, so a
+    transient failure elsewhere in the tree will cancel this check before it
+    runs and the conflict will not be reported on that attempt. That is a
+    better outcome than `gather`'s (which detected the conflict, discarded it,
+    and kept uploading), and the conflict is found on the retry the aborted
+    publication requires -- but it is a stopped run, not a diagnosed one.
+    """
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    bucket.precondition_error = _precondition()
+    storage = native_gcs_module().GcsStorage(
+        BUCKET, project=PROJECT, client=client, upload_concurrency=4
+    )
+    tree = tmp_path / "conflict-tree"
+    tree.mkdir()
+    corrupted = b"the bytes we are about to offer\n"
+    (tree / "conflicting.bin").write_bytes(corrupted)
+    for index in range(4):
+        (tree / f"quiet-{index}.bin").write_bytes(f"quiet {index}\n".encode())
+    # Someone else's bytes already under our key, same length so a size-only
+    # check would wave it through.
+    bucket.put_digest(digest_of(corrupted), b"different bytes, same length!\n")
+
+    with pytest.raises(ValueError, match="conflicts with digest"):
+        await storage.put_dir_layered(tree)

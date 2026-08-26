@@ -17,7 +17,10 @@ notice its source moving underneath it.
 
 A missing envelope **fails** rather than skips, and the failure carries the
 command that builds one. A suite that quietly no-ops when its input is absent
-is a suite that has stopped answering the question it was written for.
+is a suite that has stopped answering the question it was written for. The one
+thing that does skip is an unset `P116_APEX_ENVELOPE` — that is not "the
+envelope is gone", it is "nobody told this machine where to look", and the two
+deserve different answers.
 
 The last section asks a different question of the same corpus, and reads
 neither the mount nor the envelope to ask it: given only what was published --
@@ -62,8 +65,18 @@ APEX_SOURCE = HARBOR_DATASETS / "apex-agents"
 
 #: The envelope Task 6 built, on local disk. Never under `/Volumes`: the mount
 #: is read-only and is the input.
-APEX_ENVELOPE = Path(
-    os.environ.get("P116_APEX_ENVELOPE", "/Users/djb/p116-m4/apex-envelope")
+#:
+#: Required rather than defaulted. It used to carry one machine's home
+#: directory as its fallback, which put a principal's path in the repository
+#: and quietly made "the envelope is missing" indistinguishable from "you are
+#: not the machine that built it". Absent, the envelope tests skip with the
+#: variable named; the `apex` marker is what keeps this suite out of CI, so a
+#: skip here is a machine that has not been told where to look, not a silent
+#: no-op in the gate.
+APEX_ENVELOPE = (
+    Path(os.environ["P116_APEX_ENVELOPE"])
+    if os.environ.get("P116_APEX_ENVELOPE")
+    else None
 )
 
 #: What the corpus was measured at before this milestone planned anything
@@ -80,21 +93,36 @@ REHASH_SAMPLE = 25
 REHASH_SEED = 116
 
 
+def _envelope() -> Path:
+    """The envelope root, or a skip naming the variable that would supply it."""
+    if APEX_ENVELOPE is None:
+        pytest.skip(
+            "set P116_APEX_ENVELOPE to the full-corpus envelope built by "
+            "`ge-ingest dataset-curate <corpus> --out <dir>`"
+        )
+    return APEX_ENVELOPE
+
+
 def _build_command() -> str:
     return (
         "uv run ge-ingest dataset-curate "
-        f"{APEX_SOURCE} --out {APEX_ENVELOPE} "
+        f"{APEX_SOURCE} --out $P116_APEX_ENVELOPE "
         "--metrics-json /tmp/p116-m4-apex-metrics.json"
     )
 
 
 @pytest.fixture(scope="session")
 def apex_manifest() -> dict[str, Any]:
-    """The full-corpus manifest, or a failure naming the command that makes one."""
-    path = APEX_ENVELOPE / MANIFEST_NAME
+    """The full-corpus manifest, or a failure naming the command that makes one.
+
+    Missing envelope is a *failure*, not a skip: the suite exists to notice
+    that. Only an unset `P116_APEX_ENVELOPE` skips, because that means nobody
+    told this machine where to look.
+    """
+    path = _envelope() / MANIFEST_NAME
     if not path.is_file():
         pytest.fail(
-            f"no full-corpus envelope at {APEX_ENVELOPE}. Build one with:\n"
+            f"no full-corpus envelope at {path.parent}. Build one with:\n"
             f"  {_build_command()}"
         )
     return json.loads(path.read_bytes())
@@ -102,7 +130,8 @@ def apex_manifest() -> dict[str, Any]:
 
 def _object_path(digest: str) -> Path:
     hexdigest = digest.removeprefix("sha256:")
-    return APEX_ENVELOPE / "objects/sha256" / hexdigest[:2] / hexdigest[2:4] / hexdigest
+    root = _envelope()
+    return root / "objects/sha256" / hexdigest[:2] / hexdigest[2:4] / hexdigest
 
 
 # ---------------------------------------------------------------------------
@@ -180,7 +209,7 @@ def test_the_manifest_is_canonical_bytes_and_digests_to_itself(
     file's own bytes, because the claim is about the bytes and not about
     anything a JSON decode preserved.
     """
-    raw = (APEX_ENVELOPE / MANIFEST_NAME).read_bytes()
+    raw = (_envelope() / MANIFEST_NAME).read_bytes()
 
     assert raw.endswith(b"\n")
     assert raw == rfc8785.dumps(apex_manifest) + b"\n"
@@ -242,7 +271,7 @@ def test_every_task_tree_named_by_the_manifest_was_emitted(
     absent = [
         task["bundle_path"]
         for task in apex_manifest["tasks"]
-        if not (APEX_ENVELOPE / task["bundle_path"]).is_dir()
+        if not (_envelope() / task["bundle_path"]).is_dir()
     ]
     assert absent == []
 
@@ -415,7 +444,7 @@ def _mcp_declarations(tree: Path) -> int:
     return len(descriptor.get("environment", {}).get("mcp_servers", []))
 
 
-async def test_five_members_rebuild_from_the_published_store_at_their_row_digests(
+async def test_six_members_rebuild_from_the_published_store_at_their_row_digests(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """The whole design, end to end, on six members and nothing local.
