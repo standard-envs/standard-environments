@@ -684,7 +684,12 @@ def _check_harbor_version() -> Finding:
     # `harbor --version` prints a bare version on 0.21.0, but a prefixed form
     # is the more common CLI convention and costs one line to tolerate.
     installed = installed.rsplit(" ", 1)[-1] if installed else ""
-    if installed != pin:
+    # Only a version pin can be checked against a version. A fork prints its
+    # upstream base, so `--version` says nothing about which tree this is --
+    # under a git pin the commit comparisons are the whole check, and comparing
+    # the printed version to a `git+<sha>` stamp would fail every correctly
+    # pinned environment.
+    if declared.kind == "version" and installed != pin:
         problems.append(
             f"the binary at {path} reports {installed or 'unknown'} rather than {pin}"
         )

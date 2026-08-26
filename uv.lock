@@ -910,7 +910,7 @@ dependencies = [
     { name = "alembic" },
     { name = "asyncpg" },
     { name = "fastapi" },
-    { name = "ge-core", extra = ["harbor"] },
+    { name = "ge-core" },
     { name = "pathspec" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pydantic" },
@@ -934,7 +934,7 @@ requires-dist = [
     { name = "alembic", specifier = "==1.19.1" },
     { name = "asyncpg", specifier = "==0.31.0" },
     { name = "fastapi", specifier = "==0.141.1" },
-    { name = "ge-core", extras = ["harbor"], editable = "packages/ge-core" },
+    { name = "ge-core", editable = "packages/ge-core" },
     { name = "pathspec", specifier = "==1.1.1" },
     { name = "psycopg", extras = ["binary"], specifier = "==3.3.4" },
     { name = "pydantic", specifier = "==2.13.4" },
@@ -982,16 +982,12 @@ version = "0.1.0"
 source = { editable = "packages/ge-core" }
 dependencies = [
     { name = "google-cloud-storage" },
+    { name = "harbor" },
+    { name = "harbor-rewardkit" },
     { name = "httpx" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
     { name = "pyyaml" },
-]
-
-[package.optional-dependencies]
-harbor = [
-    { name = "harbor" },
-    { name = "harbor-rewardkit" },
 ]
 
 [package.dev-dependencies]
@@ -1003,14 +999,13 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "google-cloud-storage", specifier = "==3.13.1" },
-    { name = "harbor", marker = "extra == 'harbor'", git = "https://github.com/davidbzyk/harbor-patches?rev=a0d8bd286d9541694fec0fb1e5e5da8969ace0c2" },
-    { name = "harbor-rewardkit", marker = "extra == 'harbor'", git = "https://github.com/davidbzyk/harbor-patches?subdirectory=packages%2Frewardkit&rev=a0d8bd286d9541694fec0fb1e5e5da8969ace0c2" },
+    { name = "harbor", git = "https://github.com/davidbzyk/harbor-patches?rev=a0d8bd286d9541694fec0fb1e5e5da8969ace0c2" },
+    { name = "harbor-rewardkit", git = "https://github.com/davidbzyk/harbor-patches?subdirectory=packages%2Frewardkit&rev=a0d8bd286d9541694fec0fb1e5e5da8969ace0c2" },
     { name = "httpx", specifier = "==0.28.1" },
     { name = "pydantic", specifier = "==2.13.4" },
     { name = "pydantic-settings", specifier = "==2.15.0" },
     { name = "pyyaml", specifier = "==6.0.3" },
 ]
-provides-extras = ["harbor"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -1155,7 +1150,7 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "ge-core", extra = ["harbor"] },
+    { name = "ge-core" },
     { name = "mypy" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
@@ -1174,7 +1169,7 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "ge-core", extras = ["harbor"], editable = "packages/ge-core" },
+    { name = "ge-core", editable = "packages/ge-core" },
     { name = "mypy", specifier = "==1.17.1" },
     { name = "pytest", specifier = "==9.1.1" },
     { name = "pytest-asyncio", specifier = "==1.4.0" },

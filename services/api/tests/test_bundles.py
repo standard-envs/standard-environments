@@ -14,6 +14,7 @@ hashing. `test_digest_ignores_packing_metadata` is what keeps that true.
 from __future__ import annotations
 
 import hashlib
+import importlib
 import io
 import os
 import tarfile
@@ -657,24 +658,22 @@ def _declared_harbor_pin():
     from ge_core.harbor.pin import HarborPin
 
     pyproject = API_ROOT.parents[1] / "packages" / "ge-core" / "pyproject.toml"
-    extras = tomllib.loads(pyproject.read_text())["project"]["optional-dependencies"]
-    # The extra also pins `harbor-rewardkit` from the same tree; `harbor`
-    # itself is the one this conformance check is about.
+    declared = tomllib.loads(pyproject.read_text())["project"]["dependencies"]
+    # `harbor-rewardkit` is pinned from the same tree; `harbor` itself is the
+    # one this conformance check is about.
     (spec,) = [
         entry
-        for entry in extras["harbor"]
+        for entry in declared
         if entry.split("@")[0].split("=")[0].strip().lower() == "harbor"
     ]
     return HarborPin.parse(spec)
 
 
-#: Guard on a *module the real Harbor owns*, never on the `harbor` name alone.
+#: A module the real Harbor owns, never the `harbor` name alone.
 #: `harbor-rewardkit` ships `harbor.cli` and `harbor.leaderboard` into the same
-#: namespace package, so `import harbor` succeeds with the real Harbor absent
-#: and `importorskip("harbor")` skips nothing -- the tests then fail on the
-#: import of `harbor.publisher` rather than skipping as designed. Harbor itself
-#: is an optional extra (`ge-core[harbor]`) that `uv sync --all-packages` does
-#: not install, so this is the ordinary environment, not a broken one.
+#: namespace package, so `import harbor` succeeds with the real Harbor absent.
+#: Harbor is now a required dependency (principal ruling, 2026-08-26), so its
+#: absence is a broken environment and these tests fail rather than skip.
 HARBOR_PACKAGER = "harbor.publisher.packager"
 
 
@@ -688,7 +687,7 @@ def test_harbor_conformance_version_matches_the_pin() -> None:
     `direct_url.json` records the commit uv resolved, which is what the
     declaration actually names.
     """
-    pytest.importorskip(HARBOR_PACKAGER, reason="harbor not installed")
+    importlib.import_module(HARBOR_PACKAGER)
     import harbor
 
     from ge_core.harbor.pin import installed_harbor_commit
@@ -721,7 +720,7 @@ def test_harbor_conformance_digest_matches_harbors_packager(
     hash are compared: a set mismatch says which file diverged, which a bare
     hash comparison cannot.
     """
-    pytest.importorskip(HARBOR_PACKAGER, reason="harbor not installed")
+    importlib.import_module(HARBOR_PACKAGER)
     from harbor.publisher.packager import Packager
 
     root = _tree(tmp_path / "bundle")

@@ -909,6 +909,13 @@ def test_doctor_fails_when_the_installed_harbor_is_not_the_pinned_one(monkeypatc
     Our `tasks.digest` reimplements Harbor's content-digest algorithm (002), so
     an unpinned Harbor stops trials resolving to tasks with no error anywhere.
     """
+    from ge_core.harbor.pin import HarborPin
+
+    # A *version* pin, because a version comparison is what this test is about;
+    # under a git pin the printed version says nothing (a fork prints its base).
+    monkeypatch.setattr(
+        main_module, "harbor_pin", lambda: HarborPin("version", "9.9.9", None, None)
+    )
     monkeypatch.setattr(main_module, "pinned_harbor_version", lambda: "9.9.9")
     finding = main_module._check_harbor_version()
     assert finding.ok is False
@@ -981,8 +988,10 @@ def test_doctor_reports_every_disagreement_not_just_the_first(monkeypatch, tmp_p
     finding = main_module._check_harbor_version()
 
     assert finding.ok is False
+    # Both commit facts surface together rather than the first one short-
+    # circuiting the second. The printed version is deliberately not compared
+    # under a git pin -- a fork prints its upstream base.
     assert "importable harbor module" in finding.detail
-    assert "0.20.0" in finding.detail  # the version comparison still ran
     assert "d" * 40 in finding.detail
     assert "e" * 40 in finding.detail
 

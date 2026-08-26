@@ -2935,7 +2935,7 @@ def test_the_approved_judge_selectors_are_registered_rewardkit_backends() -> Non
     rebase that drops the agy patch leaves `agy` admissible here and absent
     there, and grading would be the first thing to notice.
     """
-    agents = pytest.importorskip("rewardkit.agents", reason="harbor extra absent")
+    from rewardkit import agents
 
     assert JOB_ENV_SELECTOR_VALUES["REWARDKIT_JUDGE"] <= agents.known_agents()
     assert "agy" in JOB_ENV_SELECTOR_VALUES["REWARDKIT_JUDGE"]

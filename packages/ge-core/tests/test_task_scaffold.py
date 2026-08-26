@@ -30,7 +30,10 @@ def test_scaffold_is_deterministic_and_pinned_to_the_harbor_contract() -> None:
     other = module.build_task_scaffold(org="acme", name="other")
 
     assert first == second
-    assert first.harbor_version == pinned_harbor_version() == "0.21.0"
+    # The task targets a Harbor *release*; the pin stamp is a separate fact and
+    # under a git pin it is not a version at all.
+    assert first.harbor_version == "0.21.0"
+    assert pinned_harbor_version()
     assert first.qualified_name == "acme/demo"
     assert first.directories == ("environment",)
     assert tuple(file.path for file in first.files) == tuple(
@@ -157,3 +160,82 @@ def test_no_network_targets_the_actual_verifier_environment() -> None:
     shared_config = config(shared)
     assert shared_config["environment"]["network_mode"] == "no-network"
     assert "environment" not in shared_config["verifier"]
+
+
+def test_scaffolding_fails_loudly_when_harbor_is_absent() -> None:
+    """The mode this replaced, inverted (principal ruling, 2026-08-26).
+
+    `harbor` is a required dependency, so "not installed" is a broken
+    environment, not a minimal one. Stamping a task with a version nothing
+    verified would be the worse outcome -- it produces an artifact asserting a
+    Harbor that was never present. The failure must be loud and must say why.
+    """
+    from importlib.metadata import PackageNotFoundError
+
+    import pytest
+
+    from ge_core.harbor import pin as pin_module
+
+    module = _scaffold_module()
+
+    def absent(name: str) -> str:
+        raise PackageNotFoundError(name)
+
+    monkeypatch = pytest.MonkeyPatch()
+    try:
+        # `pin` binds `version` at import, so the module attribute is what a
+        # caller actually reaches -- patching importlib.metadata would not.
+        monkeypatch.setattr(pin_module, "version", absent)
+        with pytest.raises(RuntimeError, match="harbor is not installed"):
+            module.build_task_scaffold(org="acme", name="broken-env")
+    finally:
+        monkeypatch.undo()
+
+
+def test_a_moved_pin_still_fails_the_scaffold_review_gate() -> None:
+    """Fail closed on a pin change, which is why the gate exists.
+
+    Comparing *versions* would not do it: a fork commit and its upstream base
+    report the same version, so a fork bump would sail through.
+    """
+    import pytest
+
+    from ge_core.harbor.pin import HarborPin
+
+    module = _scaffold_module()
+    monkeypatch = pytest.MonkeyPatch()
+    try:
+        monkeypatch.setattr(
+            module,
+            "harbor_pin",
+            lambda: HarborPin("git", None, "https://x/y", "d" * 40),
+        )
+        with pytest.raises(RuntimeError, match="review the scaffold"):
+            module.build_task_scaffold(org="acme", name="moved")
+    finally:
+        monkeypatch.undo()
+
+
+def test_harbor_is_a_required_dependency_not_an_extra() -> None:
+    """The ruling, asserted against the metadata rather than the pyproject.
+
+    "There should be no harbor less anything" (principal, 2026-08-26). A
+    conditional requirement would reintroduce the optional mode through the
+    back door, so what is checked is that the entry carries no environment
+    marker at all -- an extra is exactly such a marker.
+    """
+    from importlib.metadata import requires
+
+    from ge_core.harbor.pin import PINNED_DISTRIBUTIONS
+
+    declared = requires("ge-core") or []
+    unconditional = {
+        requirement.partition(";")[0].split("@")[0].split("[")[0].strip().lower()
+        for requirement in declared
+        if not requirement.partition(";")[2].strip()
+    }
+    for distribution in PINNED_DISTRIBUTIONS:
+        assert distribution in unconditional, (
+            f"{distribution} must be an unconditional requirement of ge-core; "
+            "an extra or a marker is the optional mode the ruling removed"
+        )

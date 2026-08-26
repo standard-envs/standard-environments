@@ -4,54 +4,50 @@ version = "0.1.0"
 description = "Shared contracts for the general-environments platform: ports, domain models, and local adapters."
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = [
-    "google-cloud-storage==3.13.1",
-    "httpx==0.28.1",
-    "pydantic==2.13.4",
-    "pydantic-settings==2.15.0",
-    "pyyaml==6.0.3",
-]
-
-[project.optional-dependencies]
-# Harbor is a dependency of the runtime, not of the contracts. ge-core shells
-# out to the `harbor` CLI and passes its models through as dicts (SPEC 7.1
-# category A), so nothing here imports harbor -- keeping it optional means a
-# service that only needs the models does not pull in Harbor's dependency tree.
+# Harbor is REQUIRED, not optional (principal ruling, 2026-08-26: "there should
+# be no harbor less anything"). It was an extra on the argument that nothing in
+# `ge_core` imports harbor, so a service needing only the models could skip its
+# dependency tree. That argument was true and the mode it created was not worth
+# having: it produced a second environment shape nobody tested, and the pin
+# reader quietly grew two answers -- one for the environment with Harbor and one
+# for the environment without. There is now one shape.
 #
 # Pinned exactly, not a range. A `>=x,<y` range silently accepts a patch
-# release, and the thing we depend on is Harbor's *content-digest algorithm*: if it
-# changes, our `tasks.digest` stops matching what Harbor writes into every
-# trial's lock.json and trials stop resolving to tasks -- with no error. This
-# string is the single source of truth for the pin; the conformance test reads
-# it from this file rather than restating it (ticket 002).
+# release, and the thing we depend on is Harbor's *content-digest algorithm*: if
+# it changes, our `tasks.digest` stops matching what Harbor writes into every
+# trial's lock.json and trials stop resolving to tasks -- with no error. These
+# strings are the single source of truth for the pin; the conformance test reads
+# them from here rather than restating them (ticket 002).
 #
-# Now a *git* pin at an exact 40-hex commit, which is a stricter pin than `==`,
-# not a looser one: a released version can be yanked and re-uploaded, a commit
-# cannot. It carries the two agy patches -- the rewritten `antigravity-cli`
-# adapter and rewardkit's `agy` judge backend -- that exist only in the fork
-# (ticket 125; contract measured in `.superpowers/agy-contract.md`). A branch or
-# tag here would be a range wearing a pin's clothing and `harbor_pin()` refuses
-# one by name.
+# A *git* pin at an exact 40-hex commit is a stricter pin than `==`, not a
+# looser one: a released version can be yanked and re-uploaded, a commit cannot.
+# It carries the two agy patches -- the rewritten `antigravity-cli` adapter and
+# rewardkit's `agy` judge backend -- that exist only in the fork (ticket 125;
+# contract measured in `.superpowers/agy-contract.md`). A branch or tag here
+# would be a range wearing a pin's clothing, and `harbor_pin()` refuses one by
+# name.
 #
-# The second entry is the half that is easy to miss, and it was missed once
-# here before being measured. `agy`'s judge backend lives in Harbor's
+# The second entry is the half that is easy to miss, and it was missed once here
+# before being measured. `agy`'s judge backend lives in Harbor's
 # `packages/rewardkit`, which Harbor declares as `{ workspace = true }` -- a
 # source that applies only while building inside Harbor's own repo. Installing
 # `harbor` from git therefore brings none of it, and `rewardkit.known_agents()`
 # still answered `codex, claude-code` after the first resolve. Same SHA in both
-# entries, because half a fork is not a pin.
+# entries, because half a fork is not a pin, and `harbor_pin()` refuses a
+# mismatch.
 #
-# It belongs on *this* extra rather than replacing `ge-criteria`'s
-# `harbor-rewardkit==0.1.7`, even though that is the other declaration of the
-# same distribution. `ge-criteria` needs rewardkit only for the `@criterion`
-# decorator and is installed into task containers, which have no credential for
-# a private repo; this extra is host-side and optional. So the container keeps
-# resolving the public 0.1.7 and the host resolves the fork -- which is the
-# right answer on both sides rather than a compromise, and the reason the two
-# lines are not consolidated.
-harbor = [
+# Making these required does NOT put the private repo in the path of a task
+# container: `images/verifier/Dockerfile` installs ge-core with `--no-deps` and
+# lists the verifier's runtime dependencies explicitly, so nothing there has to
+# resolve a git URL it holds no credential for.
+dependencies = [
+    "google-cloud-storage==3.13.1",
     "harbor @ git+https://github.com/davidbzyk/harbor-patches@a0d8bd286d9541694fec0fb1e5e5da8969ace0c2",
     "harbor-rewardkit @ git+https://github.com/davidbzyk/harbor-patches@a0d8bd286d9541694fec0fb1e5e5da8969ace0c2#subdirectory=packages/rewardkit",
+    "httpx==0.28.1",
+    "pydantic==2.13.4",
+    "pydantic-settings==2.15.0",
+    "pyyaml==6.0.3",
 ]
 
 [build-system]

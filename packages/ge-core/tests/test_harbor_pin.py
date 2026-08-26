@@ -39,9 +39,11 @@ def _declaring(requirement: str, monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.mark.parametrize(
     ("requirement", "expected"),
     [
-        ("harbor==0.21.0; extra == 'harbor'", "0.21.0"),
-        ('harbor==0.21.0; extra=="harbor"', "0.21.0"),
-        ("Harbor == 0.21.0 ; extra  ==  'Harbor'", "0.21.0"),
+        ("harbor==0.21.0", "0.21.0"),
+        # Case-insensitive name and generous whitespace, both of which real
+        # build backends emit.
+        ("Harbor == 0.21.0", "0.21.0"),
+        ("harbor==0.21.0", "0.21.0"),
     ],
 )
 def test_a_version_pin_still_reads_as_it_always_did(
@@ -65,7 +67,7 @@ def test_a_range_is_still_refused() -> None:
 def test_a_git_pin_reads_as_a_url_and_an_exact_commit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _declaring(f"harbor @ git+{_FORK}@{_SHA} ; extra == 'harbor'", monkeypatch)
+    _declaring(f"harbor @ git+{_FORK}@{_SHA}", monkeypatch)
     assert harbor_pin() == HarborPin(kind="git", version=None, url=_FORK, commit=_SHA)
 
 
@@ -127,34 +129,52 @@ def test_a_non_git_direct_reference_is_refused() -> None:
 # --- what the rest of the platform asks the pin ------------------------------
 
 
-def test_pinned_harbor_version_answers_from_the_installed_fork(
+def test_pinned_harbor_version_fails_loudly_when_harbor_is_absent(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A git-pinned Harbor still has an upstream version, and callers need it.
+    """Harbor is required, so absence is a broken environment, not a minimal one.
 
-    `harbor_version` goes into every scaffolded task's `task.toml` and has to
-    be a version string Harbor itself understands; a SHA there would be a
-    field full of the wrong kind of value. For a `==` pin the declaration is
-    authoritative. For a git pin the *commit* is the declaration -- stricter,
-    and the version that commit builds is a property of the commit, which the
-    installed distribution reports.
+    An earlier design answered this from the declaration alone so it could work
+    without Harbor installed. The principal removed that mode (2026-08-26), and
+    with it the reason: a silent stamp would produce an artifact naming a
+    Harbor version nothing verified.
     """
-    _declaring(f"harbor @ git+{_FORK}@{_SHA} ; extra == 'harbor'", monkeypatch)
-    monkeypatch.setattr(pin_module, "_installed_harbor_version", lambda: "0.21.0")
+    from importlib.metadata import PackageNotFoundError
+
+    def absent(_name: str) -> str:
+        raise PackageNotFoundError("harbor")
+
+    monkeypatch.setattr(pin_module, "version", absent)
+
+    with pytest.raises(PinUnreadable, match="harbor is not installed"):
+        pinned_harbor_version()
+
+
+def test_pinned_harbor_version_reports_the_installed_release(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(pin_module, "version", lambda _name: "0.21.0")
     assert pinned_harbor_version() == "0.21.0"
 
 
-def test_the_version_cannot_be_invented_when_harbor_is_absent(
+def test_the_stamp_of_a_version_pin_is_the_version(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _declaring(f"harbor @ git+{_FORK}@{_SHA} ; extra == 'harbor'", monkeypatch)
+    _declaring("harbor==0.21.0", monkeypatch)
+    assert harbor_pin().stamp == "0.21.0"
+    assert HarborPin.parse("harbor==0.21.0").stamp == "0.21.0"
 
-    def absent() -> str:
-        raise PinUnreadable("harbor is not installed")
 
-    monkeypatch.setattr(pin_module, "_installed_harbor_version", absent)
-    with pytest.raises(PinUnreadable):
-        pinned_harbor_version()
+def test_the_stamp_distinguishes_two_commits_of_the_same_version() -> None:
+    """Why the stamp is not the version.
+
+    A fork commit and its upstream base both report 0.21.0, so a stamp that
+    were the version could not tell them apart -- and the scaffold review gate
+    that compares stamps would let a fork bump through unnoticed.
+    """
+    one = HarborPin.parse(f"harbor @ git+{_FORK}@{'a' * 40}").stamp
+    two = HarborPin.parse(f"harbor @ git+{_FORK}@{'b' * 40}").stamp
+    assert one != two
 
 
 def test_identity_says_which_shape_it_is(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -164,11 +184,26 @@ def test_identity_says_which_shape_it_is(monkeypatch: pytest.MonkeyPatch) -> Non
     assert identity == f"{_FORK}@{_SHA}"
 
 
-def test_a_missing_extra_still_says_the_pin_has_moved(
+def test_a_missing_harbor_requirement_says_the_pin_has_moved(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _declaring("httpx==0.28.1", monkeypatch)
-    with pytest.raises(PinUnreadable, match="no `harbor` requirement"):
+    with pytest.raises(PinUnreadable, match="no unconditional `harbor`"):
+        harbor_pin()
+
+
+def test_a_conditional_harbor_requirement_is_not_the_pin(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An extra would reintroduce the optional mode through the back door.
+
+    "There should be no harbor less anything" (principal, 2026-08-26). A marker
+    -- an extra, a platform condition, anything -- describes an environment
+    where the requirement does not apply, which is precisely the mode the
+    ruling removed. So a marked entry is not accepted as the pin.
+    """
+    _declaring(f"harbor @ git+{_FORK}@{_SHA} ; extra == 'harbor'", monkeypatch)
+    with pytest.raises(PinUnreadable, match="no unconditional `harbor`"):
         harbor_pin()
 
 
@@ -184,13 +219,9 @@ def test_the_declared_pin_is_the_one_this_checkout_installed() -> None:
     `direct_url.json` records the commit uv actually resolved, which is the
     same fact the declaration names -- and a stronger one.
     """
-    harbor = pytest.importorskip("harbor", reason="harbor extra not installed")
-    del harbor
     pin = harbor_pin()
     if pin.kind == "version":
-        from importlib.metadata import version
-
-        assert version("harbor") == pin.version
+        assert pinned_harbor_version() == pin.version
         return
     assert pin_module.installed_harbor_commit() == pin.commit
 
@@ -211,9 +242,8 @@ def test_the_pin_is_selected_by_name_not_by_position(
         pin_module,
         "requires",
         lambda _d: [
-            f"harbor-rewardkit @ git+{_FORK}@{_SHA}"
-            "#subdirectory=packages/rewardkit ; extra == 'harbor'",
-            f"harbor @ git+{_FORK}@{_SHA} ; extra == 'harbor'",
+            f"harbor-rewardkit @ git+{_FORK}@{_SHA}#subdirectory=packages/rewardkit",
+            f"harbor @ git+{_FORK}@{_SHA}",
         ],
     )
     assert harbor_pin().commit == _SHA
@@ -233,9 +263,8 @@ def test_a_companion_pinned_to_a_different_commit_is_refused(
         pin_module,
         "requires",
         lambda _d: [
-            f"harbor @ git+{_FORK}@{_SHA} ; extra == 'harbor'",
-            f"harbor-rewardkit @ git+{_FORK}@{other}"
-            "#subdirectory=packages/rewardkit ; extra == 'harbor'",
+            f"harbor @ git+{_FORK}@{_SHA}",
+            f"harbor-rewardkit @ git+{_FORK}@{other}#subdirectory=packages/rewardkit",
         ],
     )
     with pytest.raises(PinUnreadable, match="one fork commit"):
@@ -247,8 +276,8 @@ def test_a_companion_must_be_exact_too(monkeypatch: pytest.MonkeyPatch) -> None:
         pin_module,
         "requires",
         lambda _d: [
-            f"harbor @ git+{_FORK}@{_SHA} ; extra == 'harbor'",
-            f"harbor-rewardkit @ git+{_FORK}@main ; extra == 'harbor'",
+            f"harbor @ git+{_FORK}@{_SHA}",
+            f"harbor-rewardkit @ git+{_FORK}@main",
         ],
     )
     with pytest.raises(PinUnreadable, match="exact 40-character commit"):
@@ -264,9 +293,8 @@ def test_the_agy_judge_backend_is_actually_installed() -> None:
     answered `codex, claude-code`. Nothing about the harbor pin alone would
     have said so.
     """
-    agents = pytest.importorskip(
-        "rewardkit.agents", reason="harbor extra not installed"
-    )
+    from rewardkit import agents
+
     assert "agy" in agents.known_agents()
     backend = agents.get_agent("agy")
     assert backend.cli_name == "agy"

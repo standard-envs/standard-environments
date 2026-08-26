@@ -18,9 +18,20 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from uuid import NAMESPACE_URL, uuid5
 
-from ge_core.harbor.pin import pinned_harbor_version
+from ge_core.harbor.pin import harbor_pin, pinned_harbor_version
 
+#: The Harbor *version* a scaffolded task targets. A real version string,
+#: because it is also what `harbor_dataset_curate` records as
+#: `HarborRecord(version=...)`; the fork builds 0.21.0 like upstream does.
 SUPPORTED_HARBOR_VERSION = "0.21.0"
+
+#: The exact *pin* this scaffold snapshot was reviewed against.
+#:
+#: Separate from the version because a fork commit and its upstream base share
+#: a version, so comparing versions would let a fork bump through the review
+#: gate below unnoticed. Move this line in the same commit that moves the pin,
+#: having actually re-read the scaffold -- that is the whole point of the gate.
+SUPPORTED_HARBOR_PIN = "git+a0d8bd286d95"
 HARBOR_SCHEMA_VERSION = "1.4"
 DEFAULT_AGENT_IMAGE = "ge-minimal:0.1.0"
 DEFAULT_VERIFIER_IMAGE = "ge-verifier:0.3.0"
@@ -157,12 +168,24 @@ def build_task_scaffold(
     ):
         raise ValueError("verifier image must be a pinned, single-line image tag")
 
-    pin = pinned_harbor_version()
-    if pin != SUPPORTED_HARBOR_VERSION:
+    # Two questions, deliberately asked separately.
+    #
+    # The gate asks whether the DECLARED pin is the one this scaffold snapshot
+    # was reviewed against. It compares the pin stamp rather than a version,
+    # because a fork commit and its upstream base report the same version -- a
+    # version comparison would wave a fork bump straight through the review it
+    # exists to force.
+    declared = harbor_pin().stamp
+    if declared != SUPPORTED_HARBOR_PIN:
         raise RuntimeError(
-            f"task scaffold supports Harbor {SUPPORTED_HARBOR_VERSION}, but ge-core "
-            f"pins {pin}; review the scaffold before creating tasks"
+            f"task scaffold was reviewed against Harbor pin "
+            f"{SUPPORTED_HARBOR_PIN}, but ge-core pins {declared}; review the "
+            "scaffold before creating tasks"
         )
+    # The stamp asks which Harbor *release* the task targets, and reads the
+    # installed distribution -- so an environment without Harbor fails loudly
+    # here rather than producing a task that names a Harbor nobody verified.
+    pin = pinned_harbor_version()
 
     canary_guid = str(
         uuid5(
@@ -239,6 +262,8 @@ def build_task_scaffold(
     return TaskScaffold(
         org=org,
         name=name,
+        # The Harbor version the task targets: a release, read from the
+        # installed distribution rather than restated.
         harbor_version=pin,
         # Harbor's Task.is_valid_dir requires this directory even when
         # [environment].docker_image selects a prebuilt, certified image. It is
@@ -280,6 +305,7 @@ def write_task_scaffold(scaffold: TaskScaffold, target: Path) -> None:
 __all__ = [
     "DEFAULT_AGENT_IMAGE",
     "DEFAULT_VERIFIER_IMAGE",
+    "SUPPORTED_HARBOR_PIN",
     "SUPPORTED_HARBOR_VERSION",
     "ScaffoldFile",
     "TaskScaffold",

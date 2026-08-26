@@ -40,13 +40,20 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
-from importlib.metadata import PackageNotFoundError, distribution, requires, version
+from importlib.metadata import (
+    PackageNotFoundError,
+    distribution,
+    requires,
+    version,
+)
 from typing import Literal
 
-#: The distribution that declares the pin, and the extra it declares it under.
+#: The distribution that declares the pin.
 DISTRIBUTION = "ge-core"
+#: Distributions pinned to the fork. Every one must name the same commit.
+PINNED_DISTRIBUTIONS = ("harbor", "harbor-rewardkit")
+#: Retained in messages so a refusal names what it is talking about.
 EXTRA = "harbor"
-_EXTRA_MARKER = re.compile(r"\bextra\s*==\s*(['\"])harbor\1", re.IGNORECASE)
 _REQUIREMENT_NAME = re.compile(r"^(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)")
 _FULL_COMMIT = re.compile(r"^[0-9a-f]{40}$")
 
@@ -89,6 +96,21 @@ class HarborPin:
         if self.kind == "version":
             return f"harbor=={self.version}"
         return f"{self.url}@{self.commit}"
+
+    @property
+    def stamp(self) -> str:
+        """A short string identifying this pin, safe to record in an artifact.
+
+        Derived from the declaration alone, so it is available in an
+        environment where Harbor is not installed -- which is the ordinary
+        authoring environment, since `harbor` is an optional extra of ge-core
+        and nothing in `ge_core` imports it.
+        """
+        if self.kind == "version":
+            assert self.version is not None
+            return self.version
+        assert self.commit is not None
+        return f"git+{self.commit[:12]}"
 
     @classmethod
     def parse(cls, spec: str, *, distribution: str = "harbor") -> HarborPin:
@@ -144,17 +166,15 @@ class HarborPin:
 def harbor_pin() -> HarborPin:
     """The Harbor this checkout declares, read from `ge-core`'s metadata.
 
-    The extra carries more than one distribution -- `harbor` itself and
-    `harbor-rewardkit`, which is where the `agy` judge backend lives. They are
-    selected by name rather than by position, because `Requires-Dist` order is
-    a build-backend detail and picking the first entry happened to work only
-    while `harbor` sorted first.
+    `harbor` and `harbor-rewardkit` are mandatory requirements (principal
+    ruling, 2026-08-26: "there should be no harbor less anything"), so this
+    reads plain `Requires-Dist` entries -- there is no extra marker to match
+    and no environment in which the pin is absent but ge-core is present.
 
-    Every git-pinned entry under the extra must name the *same* commit. Half a
-    fork is not a pin: an agent adapter from one tree and a judge from another
-    is two Harbors in one run, and the failure would surface as a judge that
-    grades differently rather than as anything that looks like a version
-    problem.
+    Both pinned distributions must name the *same* commit. Half a fork is not a
+    pin: an agent adapter from one tree and a judge from another is two Harbors
+    in one run, and it would surface as a judge that grades differently rather
+    than as anything resembling a version problem.
     """
     try:
         declared = requires(DISTRIBUTION) or []
@@ -164,22 +184,21 @@ def harbor_pin() -> HarborPin:
     pin: HarborPin | None = None
     companions: dict[str, HarborPin] = {}
     for requirement in declared:
-        # `Requires-Dist: harbor==0.21.0; extra == "harbor"` -- the marker is
-        # what distinguishes the optional pin from a mandatory dependency, so
-        # it is matched rather than stripped and hoped over.
         spec, _, marker = requirement.partition(";")
-        if _EXTRA_MARKER.search(marker) is None:
+        # A conditional harbor requirement would reintroduce the optional mode
+        # through the back door, so it is not accepted as the pin.
+        if marker.strip():
             continue
         name = _requirement_name(spec)
         if name == "harbor":
             pin = HarborPin.parse(spec)
-        elif name is not None:
+        elif name in PINNED_DISTRIBUTIONS:
             companions[name] = HarborPin.parse(spec, distribution=name)
 
     if pin is None:
         raise PinUnreadable(
-            f"{DISTRIBUTION} declares no `harbor` requirement under the "
-            f"`{EXTRA}` extra; the Harbor pin has moved"
+            f"{DISTRIBUTION} declares no unconditional `harbor` requirement; "
+            "the Harbor pin has moved"
         )
 
     for name, companion in companions.items():
@@ -187,7 +206,7 @@ def harbor_pin() -> HarborPin:
             continue
         if companion.commit != pin.commit:
             raise PinUnreadable(
-                f"the {EXTRA} extra pins harbor at {pin.commit} but {name} at "
+                f"the Harbor pin names {pin.commit} but {name} names "
                 f"{companion.commit}; every entry must name one fork commit, "
                 "because an agent adapter from one tree and a judge from "
                 "another is two Harbors in one run"
@@ -204,20 +223,28 @@ def _requirement_name(spec: str) -> str | None:
 
 
 def pinned_harbor_version() -> str:
-    """The exact Harbor version this checkout conforms to, e.g. `"0.21.0"`.
+    """The Harbor version this checkout runs, e.g. `"0.21.0"`.
 
-    Still a version string under a git pin, because that is what its callers
-    need: `harbor_version` in a scaffolded `task.toml`, and the string
-    `ge doctor` compares against `harbor --version`. Under a git pin the
-    version is read from the installed fork rather than invented, and raises if
-    Harbor is absent -- "we cannot tell you" is the honest answer there, and is
-    already the shape `ge doctor` renders.
+    Read from the *installed* distribution, and raising when it is absent. That
+    is correct rather than unfortunate: `harbor` is a mandatory requirement
+    (principal ruling, 2026-08-26), so "not installed" is a broken environment
+    and the honest response is to say so loudly. Silently stamping a task with
+    a version nothing verified would be the worse failure -- it produces an
+    artifact asserting a Harbor that was never present.
+
+    A version, not the pin's identity, because its callers stamp artifacts that
+    name a Harbor *release*: `harbor_version` in a scaffolded task, and
+    `HarborRecord(version=...)` in a curated dataset. Whether the installed
+    tree is the *declared* one is a different question -- see `harbor_pin()`
+    for the declaration and `installed_harbor_commit()` for the comparison.
     """
-    pin = harbor_pin()
-    if pin.kind == "version":
-        assert pin.version is not None
-        return pin.version
-    return _installed_harbor_version()
+    try:
+        return version("harbor")
+    except PackageNotFoundError as exc:
+        raise PinUnreadable(
+            "harbor is not installed, and it is a required dependency of "
+            f"{DISTRIBUTION}; this environment is broken rather than minimal"
+        ) from exc
 
 
 def installed_harbor_commit() -> str | None:
@@ -241,17 +268,8 @@ def installed_harbor_commit() -> str | None:
     return commit.lower() if isinstance(commit, str) else None
 
 
-def _installed_harbor_version() -> str:
-    try:
-        return version("harbor")
-    except PackageNotFoundError as exc:
-        raise PinUnreadable(
-            "the harbor pin is a git commit, so its version comes from the "
-            "installed distribution -- and harbor is not installed"
-        ) from exc
-
-
 __all__ = [
+    "PINNED_DISTRIBUTIONS",
     "HarborPin",
     "PinUnreadable",
     "harbor_pin",
