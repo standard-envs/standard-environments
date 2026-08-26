@@ -690,14 +690,26 @@ def test_non_codex_roles_preserve_a_contributed_codex_home(
     assert "CODEX_HOME" not in material.unset
 
 
-def test_every_byo_tier_is_ineligible_for_delivery() -> None:
-    """D14, stated as a test rather than as prose in two files.
+def test_every_vault_credential_maps_to_a_deliverable_tier() -> None:
+    """The 2026-08-26 ruling, stated as a test rather than as prose.
 
-    If this ever goes green with a BYO tier eligible, the platform is selling
-    work produced on someone's personal subscription quota.
+    Every `CredentialKind` the vault can hold maps to a *recorded* source, so
+    every one of them is deliverable. Running against a contributor's own
+    credential is the product -- "share the wealth, combine resources" -- and
+    the previous rule refused to deliver exactly the runs §5.3c exists to make
+    cheap.
+
+    Asserted over the whole enum rather than the two tiers named today, so a
+    third `CredentialKind` added later has to be a decision: either it maps to
+    a recorded source and this stays green, or someone has to come here and say
+    why it does not.
     """
     for kind in CredentialKind:
-        assert not is_delivery_eligible(credential_source_for(kind))
+        source = credential_source_for(kind)
+        assert source is not CredentialSource.UNKNOWN, (
+            f"{kind} maps to unrecorded provenance, which is never deliverable"
+        )
+        assert is_delivery_eligible(source)
 
 
 def test_credential_shape_in_passes_selectors_and_catches_tokens() -> None:

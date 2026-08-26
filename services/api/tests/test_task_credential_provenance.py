@@ -216,7 +216,11 @@ async def test_task_detail_reports_frozen_current_credential_provenance(
     provenance = response.json()["credential_provenance"]
     assert provenance["status"] == "recorded"
     assert provenance["evidence_history_id"] == str(history.history_id)
-    assert provenance["commercial_delivery_eligible"] is False
+    # True since the 2026-08-26 ruling. Note this flag is no longer what proves
+    # the snapshot was read -- both the frozen `byo_oauth` and the live
+    # `platform` are eligible now. The per-rung values below are what
+    # discriminate, and they are this test's real subject.
+    assert provenance["commercial_delivery_eligible"] is True
     assert provenance["rungs"] == [
         {
             "rung": "nop",

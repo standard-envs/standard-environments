@@ -540,15 +540,53 @@ async def test_submission_eligibility_rejects_job_trial_source_mismatch(
     assert caught.value.rung is GateRung.NOP
 
 
-async def test_delivery_target_rejects_matching_byo_evidence(
+@pytest.mark.parametrize(
+    "source", [CredentialSource.BYO_OAUTH, CredentialSource.BYO_API_KEY]
+)
+async def test_delivery_target_accepts_matching_byo_evidence(
+    session, users, bundle_storage, tmp_path, source: CredentialSource
+) -> None:
+    """**The 2026-08-26 ruling, at the enforcement point.**
+
+    A submission whose gate evidence ran on the contributor's own credential is
+    eligible for delivery. This test asserted the opposite until the principal
+    overturned it: "that is a bad gate because thats the whole purpose of this
+    is to run against credentials and share the wealth combine resources."
+
+    Both BYO tiers, because the old rule refused them as a pair and a fix that
+    only widened one would leave half the product still refused.
+    """
+    task = await _task(session, bundle_storage, tmp_path)
+    history = await _passing_history(
+        session,
+        task,
+        nop_trial_source=source,
+        oracle_trial_source=source,
+    )
+    evaluate, _ = _eligibility_api()
+
+    eligibility = await evaluate(session, task.task_id, SubmissionTarget.RFQ)
+
+    assert eligibility.evidence_history_id == history.history_id
+    assert eligibility.target is SubmissionTarget.RFQ
+
+
+async def test_delivery_target_still_rejects_unattributed_evidence(
     session, users, bundle_storage, tmp_path
 ) -> None:
+    """What genuinely remains ineligible: a run nobody attributed.
+
+    The ruling removed every objection about *which* credential paid. It did
+    not remove the objection to evidence with no recorded provenance at all --
+    that is a claim about the receipt chain, and `unknown` has none. Without
+    this test the widening would be indistinguishable from deleting the gate.
+    """
     task = await _task(session, bundle_storage, tmp_path)
     await _passing_history(
         session,
         task,
-        nop_trial_source=CredentialSource.BYO_API_KEY,
-        oracle_trial_source=CredentialSource.BYO_API_KEY,
+        nop_trial_source=CredentialSource.UNKNOWN,
+        oracle_trial_source=CredentialSource.UNKNOWN,
     )
     evaluate, eligibility_error = _eligibility_api()
 
@@ -557,18 +595,28 @@ async def test_delivery_target_rejects_matching_byo_evidence(
 
     assert caught.value.code == "submission_evidence_not_platform"
     assert caught.value.rung is GateRung.NOP
-    assert CredentialSource.BYO_API_KEY.value in str(caught.value)
+    assert CredentialSource.UNKNOWN.value in str(caught.value)
 
 
 async def test_delivery_eligibility_uses_frozen_not_mutated_live_provenance(
     session, users, bundle_storage, tmp_path
 ) -> None:
+    """Eligibility reads the append-only snapshot, never the live columns.
+
+    The frozen source is `unknown` and the live ones are mutated to `platform`.
+    That pairing is deliberate: after the 2026-08-26 widening a BYO frozen
+    source is *eligible*, so the old fixture no longer discriminated -- frozen
+    and live would both have passed and the test would have gone green while
+    reading entirely the wrong row. `unknown` is the tier that is still
+    refused, which is what makes the refusal below evidence that the snapshot
+    was read.
+    """
     task = await _task(session, bundle_storage, tmp_path)
     history = await _passing_history(
         session,
         task,
-        nop_trial_source=CredentialSource.BYO_OAUTH,
-        oracle_trial_source=CredentialSource.BYO_OAUTH,
+        nop_trial_source=CredentialSource.UNKNOWN,
+        oracle_trial_source=CredentialSource.UNKNOWN,
     )
     job_ids = sa.select(GateHistoryRung.job_id).where(
         GateHistoryRung.history_id == history.history_id
@@ -590,8 +638,8 @@ async def test_delivery_eligibility_uses_frozen_not_mutated_live_provenance(
         await evaluate(session, task.task_id, SubmissionTarget.CATALOG)
 
     assert caught.value.code == "submission_evidence_not_platform"
-    assert caught.value.observed_trial_source is CredentialSource.BYO_OAUTH
-    assert caught.value.observed_job_source is CredentialSource.BYO_OAUTH
+    assert caught.value.observed_trial_source is CredentialSource.UNKNOWN
+    assert caught.value.observed_job_source is CredentialSource.UNKNOWN
 
 
 async def test_gate_history_refuses_forged_provenance_snapshot(
@@ -730,6 +778,50 @@ async def test_request_changes_routes_back_to_draft(
 async def test_http_returns_structured_eligibility_conflict(
     client, session, users, bundle_storage, tmp_path
 ) -> None:
+    """The 409 body a client branches on, for evidence that is still refused.
+
+    `unknown` rather than `byo_oauth` since the 2026-08-26 ruling -- a BYO
+    submission now returns 201, which is what
+    `test_byo_evidence_submits_over_http` asserts.
+
+    The wire `code` is deliberately unchanged. It reads as
+    `submission_evidence_not_platform` and now means "provenance was not
+    recorded"; renaming a published contract is a separate decision from
+    widening a policy, and doing both at once would break every client for a
+    reason unrelated to the ruling.
+    """
+    task = await _task(session, bundle_storage, tmp_path)
+    await _passing_history(
+        session,
+        task,
+        nop_trial_source=CredentialSource.UNKNOWN,
+        oracle_trial_source=CredentialSource.UNKNOWN,
+    )
+
+    response = await client.post(
+        "/review/submissions",
+        json={"task_id": str(task.task_id), "target": "catalog"},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    detail = response.json()["detail"]
+    assert detail["code"] == "submission_evidence_not_platform"
+    assert detail["target"] == "catalog"
+    assert detail["rung"] == "nop"
+    assert detail["observed_trial_source"] == "unknown"
+    assert detail["observed_job_source"] == "unknown"
+
+
+async def test_byo_evidence_submits_over_http(
+    client, session, users, bundle_storage, tmp_path
+) -> None:
+    """The ruling, end to end: a BYO-evidenced catalog submission is created.
+
+    The service-level test proves the predicate; this proves nothing between
+    it and the HTTP boundary re-imposes the old rule -- a route that had
+    its own `== platform` check would pass every test above and fail here.
+    """
     task = await _task(session, bundle_storage, tmp_path)
     await _passing_history(
         session,
@@ -744,13 +836,7 @@ async def test_http_returns_structured_eligibility_conflict(
         headers=as_user("dev-contributor"),
     )
 
-    assert response.status_code == 409, response.text
-    detail = response.json()["detail"]
-    assert detail["code"] == "submission_evidence_not_platform"
-    assert detail["target"] == "catalog"
-    assert detail["rung"] == "nop"
-    assert detail["observed_trial_source"] == "byo_oauth"
-    assert detail["observed_job_source"] == "byo_oauth"
+    assert response.status_code == 201, response.text
 
 
 @pytest.mark.parametrize(

@@ -151,14 +151,23 @@ class CostAttribution(Base):
 
     @property
     def delivery_eligible(self) -> bool:
-        """Whether this trial may be delivered, sampled, or benchmarked (D14).
+        """Whether this row's credential provenance was recorded.
 
-        The read side of the rule. The *enforcement* point §5.3c names is
-        submission time, and no submission path exists yet to hold it -- see
-        the ticket's Review section. Until one does, this property and the
-        indexed column are what make "which trials are ineligible" a query
-        rather than an inspection, which is the difference between a rule that
-        can be checked and a rule that is merely written down.
+        The read side of exactly the rule `is_delivery_eligible` states, and
+        deliberately not a second opinion on it -- this reads the same
+        predicate so the cost table and the submission gate cannot drift into
+        disagreeing about the same trial. It moved with the 2026-08-26 ruling
+        for that reason: `byo_oauth` and `byo_api_key` now read True here.
+
+        **This is not a compensation signal.** It says provenance was
+        captured; it says nothing about who should be paid for the run, and no
+        payout processor exists to ask (`LedgerEntryKind.PAYOUT` is a stub).
+        If one is ever built, whether a BYO-funded trial earns the contributor
+        anything is a commercial question in its own right and must not be
+        answered by reusing this property because the name happens to fit.
+
+        The indexed column plus this property are what make "which trials have
+        no recorded provenance" a query rather than an inspection.
         """
         return is_delivery_eligible(self.credential_source)
 

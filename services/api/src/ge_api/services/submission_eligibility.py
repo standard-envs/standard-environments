@@ -34,6 +34,15 @@ class SubmissionEligibilityCode(StrEnum):
     GATE_NOT_PASSING = "submission_gate_not_passing"
     EVIDENCE_INCOMPLETE = "submission_evidence_incomplete"
     EVIDENCE_MISMATCH = "submission_evidence_mismatch"
+    #: Credential provenance was never recorded for a rung (`unknown`, or a
+    #: value no writer has been taught to say).
+    #:
+    #: The name and the wire string are historical. Before 2026-08-26 this
+    #: meant "not platform-metered"; the ruling made every *recorded* tier
+    #: eligible, so what it now catches is un-attributed evidence. Both are
+    #: kept because the string is a published API contract that clients branch
+    #: on -- renaming it is a breaking change and a separate decision, not a
+    #: side effect of a policy widening.
     EVIDENCE_NOT_PLATFORM = "submission_evidence_not_platform"
 
 
@@ -95,10 +104,15 @@ class SubmissionEligibilityError(ValueError):
         if self.code is SubmissionEligibilityCode.EVIDENCE_NOT_PLATFORM:
             observed = self.observed_trial_source or self.observed_job_source
             tier = observed.value if observed is not None else "missing provenance"
+            # Since the 2026-08-26 ruling this branch is reachable only for
+            # `unknown` or a tier no writer has been taught to record -- every
+            # recorded tier is eligible. The old wording told a contributor to
+            # "re-run on the platform tier", which is now advice to do
+            # something the product does not ask of them.
             return (
-                f"{self.target.value} delivery requires platform-metered "
-                f"nop and oracle trials; observed {tier}. Re-run the validity "
-                "gate on the platform tier"
+                f"{self.target.value} delivery requires nop and oracle trials "
+                f"whose credential provenance was recorded; observed {tier}. "
+                "Re-run the validity gate so the run is attributed"
             )
         if self.code in {
             SubmissionEligibilityCode.EVIDENCE_INCOMPLETE,
