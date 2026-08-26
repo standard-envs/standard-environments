@@ -65,7 +65,9 @@ __all__ = [
     "credential_source_for",
     "env_for",
     "health_of",
+    "reject_kind_without_a_path",
     "reject_wrong_antigravity_token",
+    "usable_kinds_for",
 ]
 
 
@@ -310,6 +312,16 @@ class CredentialNotMaterialisable(Exception):
     def __init__(self, provider: CredentialProvider, kind: CredentialKind) -> None:
         self.provider = provider
         self.kind = kind
+        #: True when the path was *measured absent*, not merely unresearched.
+        #:
+        #: The difference decides whether the vault may store the credential at
+        #: all. "Terms unresearched" is a fact about us, and SPEC 5.3c's
+        #: deliberate answer is to store what the user asserts and refuse the
+        #: run -- a Gemini OAuth token becomes usable the day somebody reads
+        #: the licence, with no re-registration. "No such path exists" is a
+        #: fact about the provider and no amount of research changes it, so
+        #: storing one only defers an inevitable failure to launch time.
+        self.measured_absent = (provider.value, kind.value) in self._REASONS
         reason = self._REASONS.get(
             (provider.value, kind.value),
             "its subscription terms are unresearched (SPEC 5.3c), so a run "
@@ -345,6 +357,53 @@ class CredentialShapeRejected(ValueError):
     no mapping for. This is a pair we do support, holding something that
     demonstrably is not it.
     """
+
+
+def usable_kinds_for(provider: CredentialProvider) -> frozenset[CredentialKind]:
+    """Which kinds this provider has a real path for.
+
+    Derived by asking `env_for` -- the one authority on whether a pair can be
+    turned into an environment -- rather than restating a table beside it.
+    `health_of` already probes the same way, so this adds a caller, not a
+    second source of truth.
+    """
+    usable: set[CredentialKind] = set()
+    for candidate in CredentialKind:
+        try:
+            env_for(provider, candidate, "probe-value-never-a-secret")
+        except CredentialNotMaterialisable:
+            continue
+        usable.add(candidate)
+    return frozenset(usable)
+
+
+def reject_kind_without_a_path(
+    provider: CredentialProvider, kind: CredentialKind
+) -> None:
+    """Refuse a pair whose path was measured absent, at registration.
+
+    **Only measured-absent pairs, never merely unresearched ones.** Storing a
+    Google OAuth token is deliberate (SPEC 5.3c): the vault records what a user
+    asserts, `health_of` reports `unsupported`, and the row becomes usable the
+    day somebody reads the licence -- with no re-registration. Refusing it here
+    would throw away that design to catch a different problem.
+
+    `agy` is the different problem. It has no API-key path at all, so an
+    `antigravity`/`api_key` row is storable, reports `unsupported` forever, and
+    is never advertised by the roster -- a credential that exists only to fail.
+    Registration is where a person is present to be told which kinds work.
+    """
+    try:
+        env_for(provider, kind, "probe-value-never-a-secret")
+    except CredentialNotMaterialisable as exc:
+        if not exc.measured_absent:
+            return
+        usable = usable_kinds_for(provider)
+        offered = ", ".join(sorted(item.value for item in usable)) or "none"
+        raise CredentialShapeRejected(
+            f"{provider.value} has no {kind.value} path: {exc}. "
+            f"Register it as: {offered}."
+        ) from None
 
 
 def reject_wrong_antigravity_token(secret: str) -> None:

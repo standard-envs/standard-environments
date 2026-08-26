@@ -191,6 +191,59 @@ async def test_a_gemini_cli_token_registered_as_antigravity_is_refused(
     assert "placeholder-not-a-real-refresh-token" not in detail
 
 
+async def test_a_kind_the_provider_has_no_path_for_is_refused(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """`agy` has no API-key path, so such a row could only ever fail.
+
+    Stored, it would report `unsupported` forever and never be advertised by
+    the roster -- a credential that exists only to fail at launch. The refusal
+    names the kinds that do work, because "no" without "instead, this" sends
+    someone back to guess.
+    """
+    response = await client.post(
+        "/settings/credentials",
+        json=_body(
+            provider="antigravity",
+            kind="api_key",
+            label="wrong kind",
+            secret="sk-not-a-real-antigravity-key-000",
+        ),
+        headers=as_user(users["contributor"]),
+    )
+
+    assert response.status_code == 422, response.text
+    detail = response.json()["detail"]
+    assert "no api_key path" in detail
+    assert "oauth_subscription" in detail
+
+
+async def test_an_unresearched_pair_is_still_stored_not_refused(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """The other direction, and the one worth protecting.
+
+    Google OAuth has no *verified* mapping because nobody has read the licence
+    -- a fact about us, not about Google. SPEC 5.3c stores it and refuses the
+    run, so it becomes usable the day somebody does the reading, with no
+    re-registration. The refusal above must not generalise into this.
+    """
+    response = await client.post(
+        "/settings/credentials",
+        json=_body(
+            provider="google",
+            kind="oauth_subscription",
+            label="gemini oauth",
+            secret="AIza" + "b7Kq2mZ" * 5,
+        ),
+        headers=as_user(users["contributor"]),
+    )
+
+    assert response.status_code == 201, response.text
+    assert response.json()["health"] == "unsupported"
+    assert response.json()["usable"] is False
+
+
 async def test_an_antigravity_token_registers(
     client: httpx.AsyncClient, users: dict[str, str]
 ) -> None:
