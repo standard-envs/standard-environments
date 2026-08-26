@@ -208,8 +208,10 @@ describe("adding a credential", () => {
       provider: "anthropic",
       kind: "oauth_subscription",
       // Empty label falls back rather than blocking submit -- the label is the
-      // user's convenience, not a constraint the vault needs.
-      label: "Untitled",
+      // user's convenience, not a constraint the vault needs. It falls back to
+      // the provider's display name, not "Untitled": a vault of rows all named
+      // the same placeholder is no more use than a vault of debug strings.
+      label: "Anthropic",
       secret: "sk-ant-oat01-abcdefgh",
     });
   });
@@ -296,7 +298,7 @@ describe("adding a credential", () => {
     expect(add).toHaveBeenCalledWith({
       provider: "openrouter",
       kind: "api_key",
-      label: "Untitled",
+      label: "OpenRouter",
       secret,
     });
     expect(field).toHaveValue("");

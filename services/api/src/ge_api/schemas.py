@@ -995,7 +995,12 @@ class UserCredentialCreate(BaseModel):
     kind: CredentialKind
     #: The user's own name for it. Their words, because two keys from the same
     #: provider are otherwise indistinguishable in a list.
-    label: str = Field(min_length=1, max_length=120)
+    #:
+    #: Optional. A caller who declines to name one gets the provider's own
+    #: display name (`register_credential`), not an empty string and not a
+    #: 422 -- and never whatever ad-hoc debug string a client happened to
+    #: send, which is how a production row ended up named after a test run.
+    label: str | None = Field(default=None, min_length=1, max_length=120)
     #: The token, key, or `auth.json` blob. Refused under 8 characters -- see
     #: `ge_core.scrubber` for why that is an artifact-integrity rule rather
     #: than a password-strength one.
@@ -1052,6 +1057,16 @@ class UserCredentialRead(ORMModel):
     last_used_at: datetime | None
     expires_at: datetime | None
     revoked_at: datetime | None
+
+
+class UserCredentialRename(BaseModel):
+    """Rename a stored credential. The only field this credential exposes for
+    editing after registration -- see `services.credentials.rename_credential`
+    for why: the secret itself is one-way, `register` then `revoke`, never
+    `update`.
+    """
+
+    label: str = Field(min_length=1, max_length=120)
 
 
 # --------------------------------------------------------------------------

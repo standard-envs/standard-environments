@@ -82,7 +82,7 @@ export const PROVIDER_DESCRIPTORS: Record<
     },
   },
   antigravity: {
-    label: "Antigravity (agy)",
+    label: "Antigravity",
     glyph: "AG",
     secrets: {
       // The whole token file agy's login helper mints; there is no API-key

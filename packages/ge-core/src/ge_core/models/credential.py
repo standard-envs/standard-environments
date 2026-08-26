@@ -65,6 +65,7 @@ __all__ = [
     "credential_source_for",
     "env_for",
     "health_of",
+    "provider_display_name",
     "reject_kind_without_a_path",
     "reject_wrong_antigravity_token",
     "usable_kinds_for",
@@ -102,6 +103,37 @@ class CredentialProvider(StrEnum):
     #: would make an existing credential runnable without anybody re-consenting
     #: to it.
     ANTIGRAVITY = "antigravity"
+
+
+#: The name a person would recognise, keyed by provider id.
+#:
+#: The wire value stays the lower-case `StrEnum` member (`"antigravity"`,
+#: `"openrouter"`) -- that is a contract other services parse and R14/102
+#: never asked to change it. This is a separate, purely cosmetic table for the
+#: one place that *does* want a human label: a default `label` at
+#: registration time, so a credential a caller registered without naming
+#: reads "OpenRouter" rather than whatever the client happened to send (or,
+#: worse, a leftover debug string that pre-dates this table -- the reason it
+#: exists is exactly that a production database was found with a row named
+#: after the run that created it).
+PROVIDER_DISPLAY_NAMES: dict[CredentialProvider, str] = {
+    CredentialProvider.ANTHROPIC: "Anthropic",
+    CredentialProvider.OPENAI: "OpenAI",
+    CredentialProvider.GOOGLE: "Google",
+    CredentialProvider.OPENROUTER: "OpenRouter",
+    CredentialProvider.ANTIGRAVITY: "Antigravity",
+}
+
+
+def provider_display_name(provider: CredentialProvider) -> str:
+    """The human-recognisable name for *provider* (falls back to its id).
+
+    The fallback matters the day a `CredentialProvider` member is added here
+    without an entry in `PROVIDER_DISPLAY_NAMES` -- a missing label degrades
+    to the wire value rather than raising, matching how the web catalog's
+    `providerLabel` treats an unknown provider.
+    """
+    return PROVIDER_DISPLAY_NAMES.get(provider, provider.value)
 
 
 class CredentialRole(StrEnum):

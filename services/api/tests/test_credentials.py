@@ -355,6 +355,108 @@ async def test_admin_cannot_read_another_users_secret(
     assert "admin does not imply access" in read.json()["detail"]
 
 
+async def test_an_unnamed_credential_takes_the_providers_display_name(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """No `label` in the body means "OpenRouter", not "" and not a 422.
+
+    The failure this closes is not hypothetical: a production row was found
+    named `run-104-apex`, after the debug run whose client happened to send
+    that string. Nothing refuses an ad-hoc label -- it is the user's own
+    field -- but *omitting* it now produces something a person recognises,
+    which removes the reason a client would invent one.
+    """
+    body = _body()
+    del body["label"]
+
+    created = await client.post(
+        "/settings/credentials", json=body, headers=as_user(users["contributor"])
+    )
+
+    assert created.status_code == 201, created.text
+    assert created.json()["label"] == "Anthropic"
+
+
+async def test_rename_changes_the_label_and_nothing_else(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """PATCH the name; fingerprint, hint, and health are untouched.
+
+    Asserted field by field rather than as "the label changed", because the
+    risk in a partial update is the field it touches *besides* the one asked
+    for -- a rename that quietly re-derived the hint would still pass a check
+    that only looked at `label`.
+    """
+    headers = as_user(users["contributor"])
+    created = await client.post("/settings/credentials", json=_body(), headers=headers)
+    before = created.json()
+
+    renamed = await client.patch(
+        f"/settings/credentials/{before['credential_id']}",
+        json={"label": "personal Claude subscription"},
+        headers=headers,
+    )
+
+    assert renamed.status_code == 200, renamed.text
+    after = renamed.json()
+    assert after["label"] == "personal Claude subscription"
+    for field in ("credential_id", "provider", "kind", "fingerprint", "hint", "health"):
+        assert after[field] == before[field]
+    assert FAKE_ANTHROPIC_OAUTH not in renamed.text
+
+    # And it persisted, rather than living in the response only.
+    fetched = await client.get(
+        f"/settings/credentials/{before['credential_id']}", headers=headers
+    )
+    assert fetched.json()["label"] == "personal Claude subscription"
+
+
+async def test_admin_cannot_rename_another_users_credential(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """403, for the same reason read and revoke are (see the test above).
+
+    A rename is not a read of the material, but it is a write to somebody
+    else's row, and the ownership rule this module runs on has no `is_admin`
+    branch anywhere else either.
+    """
+    created = await client.post(
+        "/settings/credentials", json=_body(), headers=as_user(users["contributor"])
+    )
+    credential_id = created.json()["credential_id"]
+
+    renamed = await client.patch(
+        f"/settings/credentials/{credential_id}",
+        json={"label": "mine now"},
+        headers=as_user(users["admin"]),
+    )
+
+    assert renamed.status_code == 403, renamed.text
+    assert "admin does not imply access" in renamed.json()["detail"]
+
+
+async def test_rename_refuses_an_empty_label(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """Blank is a 422 here even though it is a default at registration.
+
+    The two are not inconsistent: *omitting* a name asks the server to choose
+    one, while *sending* an empty one asks it to store a row with no readable
+    identity at all. The second is the state this whole change exists to get
+    out of the database.
+    """
+    headers = as_user(users["contributor"])
+    created = await client.post("/settings/credentials", json=_body(), headers=headers)
+
+    renamed = await client.patch(
+        f"/settings/credentials/{created.json()['credential_id']}",
+        json={"label": ""},
+        headers=headers,
+    )
+
+    assert renamed.status_code == 422, renamed.text
+
+
 async def test_the_list_is_scoped_to_the_caller(
     client: httpx.AsyncClient, users: dict[str, str]
 ) -> None:
@@ -1043,17 +1145,23 @@ async def test_a_validation_error_does_not_echo_the_secret(
     """FastAPI writes this response, and it used to write the secret into it.
 
     Pydantic attaches `input` to every error, and for a `missing` error `input`
-    is the whole parsed body — so a POST without `label` returned 422 carrying
-    the token verbatim. Every route we wrote honoured the write-only property
-    and the one route the framework wrote for us did not, which is exactly the
-    kind of hole a test on well-formed requests never finds.
+    is the whole parsed body — so a POST missing a required field returned 422
+    carrying the token verbatim. Every route we wrote honoured the write-only
+    property and the one route the framework wrote for us did not, which is
+    exactly the kind of hole a test on well-formed requests never finds.
+
+    The omitted field is `kind`. It used to be `label`, until `label` became
+    optional (it now defaults to the provider's display name) — which took the
+    trigger away, not the property. Repointing at another required field keeps
+    the assertion exactly as strong; deleting the test because its example
+    stopped raising would have retired the scrubbing along with it.
     """
     response = await client.post(
         "/settings/credentials",
-        # `label` omitted on purpose.
+        # `kind` omitted on purpose.
         json={
             "provider": "anthropic",
-            "kind": "api_key",
+            "label": "a key",
             "secret": FAKE_ANTHROPIC_KEY,
         },
         headers=as_user(users["contributor"]),
@@ -1064,7 +1172,7 @@ async def test_a_validation_error_does_not_echo_the_secret(
     assert FAKE_ANTHROPIC_KEY[:20] not in response.text
     # The parts a client needs to fix its request survive.
     body = response.json()["detail"][0]
-    assert body["loc"] == ["body", "label"]
+    assert body["loc"] == ["body", "kind"]
     assert "input" not in body
 
 
