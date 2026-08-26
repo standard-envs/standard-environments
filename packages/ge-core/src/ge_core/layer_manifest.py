@@ -5,9 +5,10 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import stat
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 VERSION = 3
 LEGACY_VERSION = 2
@@ -34,6 +35,49 @@ class LayerEntry:
 
 def digest_bytes(data: bytes) -> str:
     return f"sha256:{hashlib.sha256(data).hexdigest()}"
+
+
+def tree_entries(root: Path) -> list[LayerEntry]:
+    """The layer entries `LocalManifestReader.snapshot_tree` would produce.
+
+    Same rule the reader applies: directories carry no metadata, files carry
+    content digest, size, and a mode normalised to 0644/0755 by the execute
+    bit alone.
+
+    Symlinks and other non-regular entries are refused rather than resolved.
+    The reader refuses them outright, so a writer that read through one would
+    describe a tree the reader will not accept -- and the tree that produced
+    the description would no longer be the tree anyone could reconstruct.
+    """
+    entries: list[LayerEntry] = []
+    for path in sorted(root.rglob("*"), key=lambda item: item.relative_to(root)):
+        relative = path.relative_to(root).as_posix()
+        mode = path.lstat().st_mode
+        if stat.S_ISDIR(mode):
+            entries.append(LayerEntry(path=relative, directory=True))
+            continue
+        if not stat.S_ISREG(mode):
+            raise LayerManifestError(f"tree entry is not a regular file: {relative!r}")
+        payload = path.read_bytes()
+        entries.append(
+            LayerEntry(
+                path=relative,
+                digest=digest_bytes(payload),
+                size=len(payload),
+                mode=EXECUTABLE_MODE if mode & 0o111 else REGULAR_MODE,
+            )
+        )
+    return entries
+
+
+def tree_resources(entries: Sequence[LayerEntry]) -> dict[str, int]:
+    """The resource envelope the manifest records for one tree."""
+    files = [entry for entry in entries if not entry.directory]
+    return {
+        "file_count": len(files),
+        "logical_bytes": sum(entry.size or 0 for entry in files),
+        "max_file_bytes": max((entry.size or 0 for entry in files), default=0),
+    }
 
 
 def _path(raw: object) -> str:

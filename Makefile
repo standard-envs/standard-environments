@@ -7,7 +7,7 @@
 # which needs a `next build`) is deliberately outside the gate until there is a
 # substantive UI to protect; run `make check-full` by hand before UI-bearing
 # merges.
-.PHONY: check check-py check-full contracts install-hooks test test-py test-web test-e2e test-docker lint lint-py type-py lint-web fmt
+.PHONY: check check-py check-full contracts install-hooks test test-py test-web test-e2e test-docker test-apex test-gcs lint lint-py type-py lint-web fmt
 
 check: lint test
 
@@ -44,7 +44,7 @@ test: test-py test-web
 lint: lint-py type-py lint-web
 
 test-py:
-	uv run python scripts/suite_lock.py -- uv run pytest packages services cli -q -m "not docker and not apex"
+	uv run python scripts/suite_lock.py -- uv run pytest packages services cli -q -m "not docker and not apex and not gcs"
 
 # Web unit tests (vitest + Testing Library): the API seam, the module host's
 # projection and capability gating, layout validation, and the transcript
@@ -62,6 +62,19 @@ test-e2e: web/node_modules
 # Anything needing a real multi-gigabyte image. Never runs in CI.
 test-docker:
 	uv run pytest packages services cli -q -m docker
+
+# Ticket 116 M4's frozen sample and 116-E2. Needs the read-only Harbor dataset
+# export mounted at /Volumes/datasets/harbor-datasets, and creates two
+# databases of its own beside GE_API_TEST_DATABASE_URL. Never runs in CI.
+test-apex:
+	uv run pytest services/api/tests/test_harbor_dataset_sample.py \
+		services/api/tests/test_z_harbor_dataset_apex.py -q -m apex
+
+# The pooled upload path against the real GCS bucket, on a small synthetic
+# envelope. Needs ADC, GE_STORAGE__* pointing at a bucket, and its own
+# database. Never runs in CI: it writes objects that are never deleted.
+test-gcs:
+	uv run pytest services/api/tests/test_z_gcs_pool_acceptance.py -q -m gcs
 
 lint-py:
 	uv run ruff check .

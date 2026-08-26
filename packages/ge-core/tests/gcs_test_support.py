@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import hashlib
 import importlib
 import math
@@ -52,6 +53,12 @@ class FakeObject:
     content_type: str | None
     generation: int
     size_override: int | None = None
+    #: GCS reports `md5Hash` for every object it wrote in one piece, and omits
+    #: it for objects assembled by the compose API. The adapter's duplicate-put
+    #: precheck reads it to verify an existing object without downloading, so
+    #: the fake has to be able to withhold it -- otherwise the fallback path
+    #: that keeps composite objects working is never exercised.
+    md5_suppressed: bool = False
 
 
 class FakeBlob:
@@ -65,6 +72,14 @@ class FakeBlob:
         if obj is None:
             return None
         return obj.size_override if obj.size_override is not None else len(obj.data)
+
+    @property
+    def md5_hash(self) -> str | None:
+        """Base64 MD5 of the stored bytes, the way the real client spells it."""
+        obj = self._bucket.objects.get(self.name)
+        if obj is None or obj.md5_suppressed:
+            return None
+        return base64.b64encode(hashlib.md5(obj.data).digest()).decode("ascii")
 
     @property
     def generation(self) -> int | None:

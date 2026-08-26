@@ -101,7 +101,7 @@ asyncio_mode = "auto"
 # explicit `-m` on the command line replaces this outright -- which is why
 # `make test-py` spells out `not docker` rather than relying on this, and why
 # `-m harbor` selects the loop instead of intersecting with a deselection.
-addopts = "-m 'not harbor'"
+addopts = "-m 'not harbor and not apex and not gcs'"
 markers = [
     # Anything needing a real multi-gigabyte container image (tickets 012, 015,
     # 018). Deselected in CI and run by `make test-docker` locally. Marked
@@ -114,4 +114,19 @@ markers = [
     # `make test-docker` is what runs it. This marker is the *narrower* handle,
     # for running the loop and nothing else.
     "harbor: runs real `harbor` subprocesses; minutes, not seconds",
+    # Ticket 116 M4. Needs the read-only Harbor dataset export mounted at
+    # /Volumes/datasets/harbor-datasets and two databases it creates for
+    # itself. Deselected here and named explicitly in `make test-py`, for the
+    # same reason `docker` is: a suite that skipped itself at runtime when the
+    # mount was absent would report green on a machine that checked nothing,
+    # and the frozen sample exists precisely to notice a corpus that changed.
+    # `make test-apex` runs it where the mount is.
+    "apex: reads the mounted Harbor dataset export; excluded from CI",
+    # Ticket 116 M4 follow-up. Publishes a small synthetic envelope to the
+    # *real* GCS bucket through the pooled upload path, so it needs ADC, a
+    # bucket, and a database of its own. Deselected for the same reason as the
+    # others: this one spends money and network, and a gate that silently
+    # skipped it would be claiming the pooled path is covered when nothing ran.
+    # `make test-gcs` runs it where the credentials are.
+    "gcs: publishes to a real GCS bucket; excluded from CI",
 ]

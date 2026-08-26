@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import gzip
 import hashlib
 import os
@@ -94,6 +95,62 @@ def _digest_file(path: Path) -> tuple[str, int]:
     return f"sha256:{hasher.hexdigest()}", size
 
 
+def _md5_of(data: bytes) -> str:
+    """The base64 MD5 GCS reports as an object's `md5Hash`."""
+    return base64.b64encode(hashlib.md5(data).digest()).decode("ascii")
+
+
+def _digest_and_md5_file(path: Path) -> tuple[str, int, str]:
+    """One pass, both hashes: our address and the one the provider publishes.
+
+    Read together rather than in two passes because the caller needs both to
+    settle a duplicate put and the file may be gigabytes.
+    """
+    sha = hashlib.sha256()
+    md5 = hashlib.md5()
+    size = 0
+    with path.open("rb") as handle:
+        while chunk := handle.read(1024 * 1024):
+            sha.update(chunk)
+            md5.update(chunk)
+            size += len(chunk)
+    return (
+        f"sha256:{sha.hexdigest()}",
+        size,
+        base64.b64encode(md5.digest()).decode("ascii"),
+    )
+
+
+def _first_error(group: BaseExceptionGroup[BaseException]) -> BaseException:
+    """The one exception to re-raise from a cancelled `TaskGroup`.
+
+    `TaskGroup` reports an `ExceptionGroup`, which is correct for it and wrong
+    for every caller here: they catch domain exceptions -- `ValueError` for a
+    content-address conflict, `OSError` for a read failure -- and a group slips
+    past all of them, turning a fail-closed refusal into an unhandled error.
+    Nothing is hidden by unwrapping: the group is flattened and the chosen
+    exception keeps the rest as its context, and in practice there is almost
+    always exactly one, because the first failure cancels its siblings.
+
+    Non-cancellation errors are preferred over `CancelledError` so the cause is
+    returned rather than one of its consequences.
+    """
+    flattened: list[BaseException] = []
+
+    def walk(error: BaseException) -> None:
+        if isinstance(error, BaseExceptionGroup):
+            for nested in error.exceptions:
+                walk(nested)
+        else:
+            flattened.append(error)
+
+    walk(group)
+    for error in flattened:
+        if not isinstance(error, asyncio.CancelledError):
+            return error
+    return flattened[0] if flattened else group
+
+
 def _copy_and_digest(source: Path, target: Path) -> tuple[str, int]:
     hasher = hashlib.sha256()
     size = 0
@@ -155,6 +212,7 @@ class GcsStorage:
         credentials: Credentials | None = None,
         signing_service_account: str | None = None,
         max_concurrency: int = 16,
+        upload_concurrency: int = 32,
     ) -> None:
         if not bucket.strip():
             raise ValueError("GCS bucket must be nonempty")
@@ -162,6 +220,8 @@ class GcsStorage:
             raise ValueError("GCS project must be nonempty")
         if max_concurrency < 1:
             raise ValueError("max_concurrency must be positive")
+        if upload_concurrency < 1:
+            raise ValueError("upload_concurrency must be positive")
         native_client = client is None
         if native_client:
             credentials, _ = google.auth.default(
@@ -174,10 +234,32 @@ class GcsStorage:
         self._credentials = credentials
         self._signing_service_account = signing_service_account
         self._bucket = self._client.bucket(bucket)
+        #: Raw API calls in flight. Unchanged, and deliberately not widened by
+        #: the object pool: it is the provider-facing rate bound and it governs
+        #: reads and materialisations too, so raising it is a bigger decision
+        #: than parallelising one upload path.
         self._operations = asyncio.Semaphore(max_concurrency)
+        #: *Objects* in flight in a layered upload -- not requests. The two are
+        #: different bounds doing different jobs: an object spends most of its
+        #: life hashing and staging off-loop, so a pool wider than the call
+        #: bound still helps (more objects prepared while the wire stays busy)
+        #: without asking the provider for more concurrent requests than
+        #: `max_concurrency` allows. See `StorageSettings.upload_concurrency`.
+        self._object_uploads = asyncio.Semaphore(upload_concurrency)
         self._credential_refresh = threading.Lock()
         self._materialisations = asyncio.Semaphore(2)
         self._uploads: dict[str, asyncio.Task[bool]] = {}
+        #: Digests this adapter has confirmed are in the bucket, either by
+        #: writing them or by verifying them from metadata. `_singleflight`
+        #: only collapses puts that overlap in time -- it drops its entry the
+        #: moment a task finishes -- so without this every later occurrence of
+        #: a shared digest pays the network again. On the APEX corpus that is
+        #: the difference between 9,021 probes and 85,186 of them.
+        #:
+        #: Safe because objects here are content-addressed and immutable and
+        #: nothing in this system deletes them; the set lives and dies with one
+        #: adapter instance, so it cannot outlive the process that verified it.
+        self._present: set[str] = set()
         if native_client:
             self._validate_bucket()
 
@@ -293,10 +375,94 @@ class GcsStorage:
             await asyncio.to_thread(target.unlink, missing_ok=True)
             raise
 
+    async def _already_present(
+        self,
+        blob: Any,
+        digest: str,
+        size: int,
+        md5_of_source: Callable[[], Coroutine[Any, Any, str]],
+    ) -> bool:
+        """Answer "is this object already stored?" without sending its bytes.
+
+        The order matters and is the whole point. A digest this adapter has
+        already confirmed costs nothing at all. Otherwise one `exists` call
+        decides it: on a fresh corpus every answer is False and the only cost
+        is a few hundred bytes per distinct object, and **no body is ever put
+        on the wire for content the bucket already holds**.
+
+        `md5_of_source` is a coroutine rather than a value because computing it
+        means reading the whole source file, and on a first publication that
+        read would be pure waste -- the object is not there and the hash is
+        never compared. It is awaited only once the bucket says otherwise.
+
+        Why this is not just an optimisation: measured on the real APEX upload,
+        putting first and verifying afterwards sent **33.19 GB to store
+        7.87 GB** and was tracking toward ~158 GB of rejected bodies, because
+        `upload_from_filename` sends a small object as a single request and GCS
+        only evaluates `if_generation_match=0` after receiving it. This corpus
+        is 85,190 files averaging 133 KB.
+        """
+        if digest in self._present:
+            return True
+        try:
+            exists = await self._call(blob.exists, timeout=_TIMEOUT, retry=None)
+        except NotFound:
+            exists = False
+        if not exists:
+            return False
+        if await self._settle_from_metadata(blob, digest, size, await md5_of_source()):
+            self._present.add(digest)
+            return True
+        return False
+
+    async def _settle_from_metadata(
+        self, blob: Any, digest: str, size: int, expected_md5: str
+    ) -> bool:
+        """Decide a duplicate put from object metadata, without reading bytes.
+
+        Returns True when the provider's own record of the object proves it is
+        the content we were about to upload, and False when the metadata
+        cannot answer -- which is the caller's cue to fall back to reading the
+        object. A mismatch is never "cannot answer": it raises, because an
+        object of the wrong size or the wrong hash sitting under our key is
+        exactly the corruption the content address exists to catch, and finding
+        it cheaply must not make it quieter.
+
+        `md5Hash` is absent only for objects the compose API assembled, which
+        this adapter never creates. The fallback is there because "the provider
+        did not tell us" and "the provider told us it matches" are different
+        answers, and only one of them is a verification.
+
+        **Why MD5 is enough here and sha256 is not required.** This decides
+        whether to *skip a write*, not whether to trust a read: every path that
+        hands these bytes back re-derives the content address and refuses on a
+        mismatch (`_download_file` re-hashes what it fetched, `_read_bytes`
+        checks `digest_bytes(data) != digest`). So a wrong object sitting under
+        a key is caught on the way out regardless of what this decided on the
+        way in, and size + MD5 is a cheap agreement check rather than the
+        integrity boundary.
+        """
+        await self._reload(blob, digest)
+        provider_size = blob.size
+        if provider_size is None or int(provider_size) != size:
+            raise ValueError(f"existing object conflicts with digest {digest}")
+        provider_md5 = getattr(blob, "md5_hash", None)
+        if not provider_md5:
+            return False
+        if provider_md5 != expected_md5:
+            raise ValueError(f"existing object conflicts with digest {digest}")
+        return True
+
     async def _upload_bytes(
         self, digest: str, data: bytes, content_type: str | None
     ) -> bool:
         blob = self._bucket.blob(_key_for(digest))
+
+        async def md5_when_present() -> str:
+            return _md5_of(data)
+
+        if await self._already_present(blob, digest, len(data), md5_when_present):
+            return False
         try:
             await self._call(
                 blob.upload_from_string,
@@ -307,6 +473,16 @@ class GcsStorage:
                 retry=None,
             )
         except PreconditionFailed as exc:
+            settled = await self._settle_from_metadata(
+                blob, digest, len(data), _md5_of(data)
+            )
+            if settled:
+                # Remember it here too, not just in `_already_present`: this
+                # object is confirmed present by the same metadata comparison,
+                # and without the note the next occurrence of the digest pays a
+                # redundant probe.
+                self._present.add(digest)
+                return False
             existing = await self._read_bytes(digest)
             if existing != data:
                 raise ValueError(
@@ -317,12 +493,22 @@ class GcsStorage:
             await self._reload(blob, digest)
         if int(blob.size) != len(data):
             raise ValueError(f"uploaded object size does not match for {digest}")
+        self._present.add(digest)
         return True
 
     async def _upload_file(
         self, digest: str, source: Path, size: int, content_type: str | None
     ) -> bool:
         blob = self._bucket.blob(_key_for(digest))
+
+        async def md5_when_present() -> str:
+            # Only reached when the bucket already holds this digest, so the
+            # file is read for its hash exactly when that hash gets compared.
+            _, _, md5 = await asyncio.to_thread(_digest_and_md5_file, source)
+            return md5
+
+        if await self._already_present(blob, digest, size, md5_when_present):
+            return False
         try:
             await self._call(
                 blob.upload_from_filename,
@@ -332,7 +518,23 @@ class GcsStorage:
                 timeout=_TIMEOUT,
                 retry=None,
             )
-        except PreconditionFailed:
+        except PreconditionFailed as exc:
+            # The object is already there. Ask the provider what it holds
+            # rather than fetching it: on a corpus that dedups 15x, downloading
+            # every duplicate to re-verify bytes we are holding on local disk
+            # is the difference between an 11 GB upload and an 11 GB upload
+            # plus 158 GB of egress. One pass over `source` gives both the
+            # address we claim and the hash the provider publishes, so this
+            # also keeps the "staged source changed" check the download path
+            # made.
+            source_digest, source_size, source_md5 = await asyncio.to_thread(
+                _digest_and_md5_file, source
+            )
+            if (source_digest, source_size) != (digest, size):
+                raise ValueError(f"staged source changed for {digest}") from exc
+            if await self._settle_from_metadata(blob, digest, size, source_md5):
+                self._present.add(digest)
+                return False
             fd, name = tempfile.mkstemp()
             os.close(fd)
             existing = Path(name)
@@ -347,6 +549,7 @@ class GcsStorage:
             await self._reload(blob, digest)
         if int(blob.size) != size:
             raise ValueError(f"uploaded object size does not match for {digest}")
+        self._present.add(digest)
         return True
 
     async def put_bytes(
@@ -440,51 +643,103 @@ class GcsStorage:
             writer = _HashingWriter(handle)
             LocalFileStorage._pack_dir_into(source, cast("IO[bytes]", writer))
 
-    async def put_dir_layered(self, source: Path) -> StoredObject:
-        source = Path(source).resolve()
-        if not source.is_dir():
-            raise NotADirectoryError(source)
-        entries: list[LayerEntry] = []
-        stored_bytes = 0
-        uploaded: dict[str, StoredObject] = {}
-        for path in sorted(source.rglob("*"), key=lambda item: item.as_posix()):
-            if path.is_symlink() or not (path.is_file() or path.is_dir()):
-                raise ValueError(f"layered directories require regular paths: {path}")
-            relative = path.relative_to(source).as_posix()
-            if path.is_dir():
-                entries.append(LayerEntry(path=relative, directory=True))
-                continue
+    async def _layer_one_file(self, source: Path, path: Path) -> tuple[LayerEntry, int]:
+        """Stage, store, and describe one file of a layered directory.
+
+        Returns the entry and the bytes this call *created* -- zero when the
+        object was already stored, which is what keeps `size_bytes` a count of
+        new content rather than of content seen.
+        """
+        relative = path.relative_to(source).as_posix()
+        async with self._object_uploads:
             digest, size = await asyncio.to_thread(_digest_file, path)
-            stored = uploaded.get(digest)
-            if stored is None:
-                fd, name = tempfile.mkstemp()
-                os.close(fd)
-                staged = Path(name)
-                try:
-                    staged_digest, staged_size = await asyncio.to_thread(
-                        _copy_and_digest, path, staged
-                    )
-                    if (staged_digest, staged_size) != (digest, size):
-                        raise ValueError(f"source changed while layering: {path}")
-                    stored, created = await self._put_staged_file(digest, staged, size)
-                    if created:
-                        stored_bytes += size
-                    uploaded[digest] = stored
-                finally:
-                    staged.unlink(missing_ok=True)
+            fd, name = tempfile.mkstemp()
+            os.close(fd)
+            staged = Path(name)
+            try:
+                staged_digest, staged_size = await asyncio.to_thread(
+                    _copy_and_digest, path, staged
+                )
+                if (staged_digest, staged_size) != (digest, size):
+                    raise ValueError(f"source changed while layering: {path}")
+                _stored, created = await self._put_staged_file(digest, staged, size)
+            finally:
+                staged.unlink(missing_ok=True)
             mode = (
                 EXECUTABLE_MODE
                 if stat.S_IMODE(path.stat().st_mode) & 0o111
                 else REGULAR_MODE
             )
-            entries.append(
-                LayerEntry(
-                    path=relative,
-                    digest=digest,
-                    size=size,
-                    mode=mode,
-                )
-            )
+            entry = LayerEntry(path=relative, digest=digest, size=size, mode=mode)
+            return entry, size if created else 0
+
+    async def put_dir_layered(self, source: Path) -> StoredObject:
+        """Store a directory as per-file content-addressed objects.
+
+        Files go up **concurrently**, bounded by `upload_concurrency`. The
+        serial version moved 11.3 GB of the APEX corpus in 28 minutes on a
+        gigabit-class link -- ~7 MB/s -- because it never had more than one
+        request outstanding and every one of 85,186 objects paid a full
+        round-trip in series. Nothing about the manifest changes: entries are
+        placed by their index in the sorted walk, so the encoded layer manifest
+        is byte-identical to what the serial path produced and the digest a
+        publication pins does not move.
+
+        Per-object semantics are also unchanged -- each file is still staged,
+        re-hashed against its source, and put through `_put_staged_file`, so
+        the presence probe, generation-zero create, and verified receipt all
+        happen exactly as they did one at a time.
+        """
+        source = Path(source).resolve()
+        if not source.is_dir():
+            raise NotADirectoryError(source)
+        # Positional slots, filled out of order and read back in order: the
+        # manifest is a function of the sorted walk, never of completion order.
+        slots: list[LayerEntry | None] = []
+        pending: list[tuple[int, Path]] = []
+        for path in sorted(source.rglob("*"), key=lambda item: item.as_posix()):
+            if path.is_symlink() or not (path.is_file() or path.is_dir()):
+                raise ValueError(f"layered directories require regular paths: {path}")
+            relative = path.relative_to(source).as_posix()
+            if path.is_dir():
+                slots.append(LayerEntry(path=relative, directory=True))
+                continue
+            slots.append(None)
+            pending.append((len(slots) - 1, path))
+
+        stored_bytes = 0
+        if pending:
+            # `TaskGroup` rather than `gather`, and the difference is not
+            # stylistic: `gather` hands the first exception to its awaiter and
+            # leaves every sibling *running*. Measured on a 20-file tree at
+            # pool 4, the caller saw the failure and 19 objects went on to
+            # upload afterwards -- full local staging copies and bytes on the
+            # wire for a publication that had already aborted. `TaskGroup`
+            # cancels the siblings, so only the batch in flight when the error
+            # landed can finish.
+            #
+            # What this does *not* buy, stated because the tempting stronger
+            # claim is false: it does not make every failure visible. The first
+            # error cancels the rest, so a transient `OSError` here will cancel
+            # `_settle_from_metadata`'s conflict check on another file before
+            # it runs, and that run reports the transient. The conflict is
+            # found on the retry the aborted publication requires. That is
+            # still strictly better than `gather`, which detected the conflict,
+            # discarded it, and kept writing.
+            try:
+                async with asyncio.TaskGroup() as group:
+                    tasks = [
+                        group.create_task(self._layer_one_file(source, path))
+                        for _, path in pending
+                    ]
+            except BaseExceptionGroup as group_error:
+                raise _first_error(group_error) from group_error
+            for (index, _path), task in zip(pending, tasks, strict=True):
+                entry, created_bytes = task.result()
+                slots[index] = entry
+                stored_bytes += created_bytes
+
+        entries = [entry for entry in slots if entry is not None]
         manifest = encode_layer_manifest(entries)
         stored_manifest = await self.put_bytes(manifest, content_type=CONTENT_TYPE)
         return StoredObject(

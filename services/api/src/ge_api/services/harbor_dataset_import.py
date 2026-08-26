@@ -49,6 +49,13 @@ _ALLOWED_CREDENTIAL_FIELDS = {
     "third_party_api",
 }
 
+#: The manifest's file name, which is part of the V1 format rather than a
+#: default anyone may override. Declared here, beside the reader that resolves
+#: it, and re-exported by `harbor_dataset_curate` for the writer half -- one
+#: constant, because two spellings of it drift silently and the symptom is an
+#: envelope nothing can find.
+MANIFEST_NAME = "harbor-dataset-manifest.v1.json"
+
 Digest = Annotated[str, StringConstraints(pattern=r"^sha256:[0-9a-f]{64}$")]
 NonEmpty = Annotated[str, StringConstraints(min_length=1)]
 Commit = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{40}$")]
@@ -57,7 +64,7 @@ Commit = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{40}$")]
 @dataclass(frozen=True, slots=True)
 class ManifestLocation:
     root: Path | str
-    manifest: PurePosixPath = PurePosixPath("harbor-dataset-manifest.v1.json")
+    manifest: PurePosixPath = PurePosixPath(MANIFEST_NAME)
 
 
 @dataclass(frozen=True, slots=True)

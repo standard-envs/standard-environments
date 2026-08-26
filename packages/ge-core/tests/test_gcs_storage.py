@@ -114,13 +114,47 @@ def test_factory_selects_native_gcs_with_the_configured_bucket(monkeypatch) -> N
     selected = build_object_storage(settings)
 
     assert isinstance(selected, RecordingGcsStorage)
+    # `upload_concurrency` is asserted here rather than left to the adapter's
+    # own default: the point of the setting is that an operator can change it,
+    # and a factory that quietly stopped forwarding it would leave every
+    # deployment on the default with nothing going red.
     assert constructed == [
         (
             BUCKET,
-            {"project": PROJECT, "signing_service_account": SIGNING_ACCOUNT},
+            {
+                "project": PROJECT,
+                "signing_service_account": SIGNING_ACCOUNT,
+                "upload_concurrency": 32,
+            },
         )
     ]
     assert set(StorageBackend) == {StorageBackend.LOCAL, StorageBackend.GCS}
+
+
+def test_factory_forwards_a_configured_upload_concurrency(monkeypatch) -> None:
+    """The setting reaches the adapter, not just the settings object."""
+    constructed: list[dict[str, object]] = []
+
+    class RecordingGcsStorage:
+        def __init__(self, bucket: str, **kwargs: object) -> None:
+            constructed.append(kwargs)
+
+    monkeypatch.setattr(
+        storage_factory, "GcsStorage", RecordingGcsStorage, raising=False
+    )
+    settings = Settings(
+        storage={
+            "backend": "gcs",
+            "bucket": BUCKET,
+            "project": PROJECT,
+            "signing_service_account": SIGNING_ACCOUNT,
+            "upload_concurrency": 4,
+        }
+    )
+
+    build_object_storage(settings)
+
+    assert constructed[0]["upload_concurrency"] == 4
 
 
 @pytest.mark.parametrize("bucket", [None, ""])
@@ -199,7 +233,17 @@ async def test_bytes_reject_declared_size_mismatch() -> None:
         await storage.get_bytes(digest)
 
 
-async def test_replay_is_conditional_and_verifies_the_winner() -> None:
+async def test_replay_is_conditional_and_costs_no_second_upload() -> None:
+    """Re-putting identical bytes is idempotent, and now also free.
+
+    This asserted two conditional uploads until the presence probe landed. The
+    guarantee it exists for -- the write is generation-zero conditional and the
+    stored bytes are the caller's -- is unchanged; what changed is that the
+    second call is settled without sending anything. The replay *verification*
+    path is pinned by `test_replay_converges_after_a_generation_zero_race` and
+    `test_replay_refuses_corrupt_existing_bytes_without_overwrite`, which lose
+    the race rather than repeating a put.
+    """
     client = FakeStorageClient()
     bucket = client.bucket(BUCKET)
     bucket.precondition_error = _precondition()
@@ -210,7 +254,7 @@ async def test_replay_is_conditional_and_verifies_the_winner() -> None:
     second = await storage.put_bytes(payload)
 
     assert second == first
-    assert len(bucket.upload_calls) == 2
+    assert len(bucket.upload_calls) == 1
     assert all(call["if_generation_match"] == 0 for call in bucket.upload_calls)
     assert bucket.bytes_for(first.digest) == payload
 
@@ -339,10 +383,15 @@ async def test_put_file_refuses_when_source_mutates_during_generation_zero_repla
     The fake blob reads the file's bytes for upload *before* blocking, so the
     upload itself always carries the pre-mutation content. What must fail is
     the caller trusting that publication: once the fake's generation-zero
-    create loses the race (this digest is already present) and `put_file`
-    falls into the replay verification path, it re-hashes `source` from disk.
-    A mutation made while the upload was blocked shows up there, and the
-    contract is that `put_file` raises instead of handing back a receipt.
+    create loses the race and `put_file` falls into the replay verification
+    path, it re-hashes `source` from disk. A mutation made while the upload was
+    blocked shows up there, and the contract is that `put_file` raises instead
+    of handing back a receipt.
+
+    The winner arrives via `race_before_create` rather than being seeded up
+    front. Seeding it would mean the object is already in the bucket when the
+    presence probe runs, so no upload would happen at all and this window would
+    never open -- which is the probe working, not this guard being tested.
     """
     client = FakeStorageClient()
     bucket = client.bucket(BUCKET)
@@ -353,7 +402,7 @@ async def test_put_file_refuses_when_source_mutates_during_generation_zero_repla
     original = b"ticket-116-streamed-evidence\n"
     source.write_bytes(original)
     digest = digest_of(original)
-    bucket.put_digest(digest, original)
+    bucket.race_before_create[key_for(digest)] = original
 
     pending = asyncio.create_task(storage.put_file(source, expected_digest=digest))
     assert await asyncio.to_thread(bucket.block_started.wait, 1)
@@ -916,3 +965,430 @@ async def test_invalid_digest_fails_before_any_google_operation() -> None:
 
     assert bucket.remote_calls == []
     assert bucket.signed_calls == []
+
+
+# ---------------------------------------------------------------------------
+# Ticket 116 M4: a duplicate put must cost a metadata stat, not a download.
+#
+# Measured on the APEX corpus: 169.5 GB of logical content in 11.3 GB of
+# distinct objects, a 15x ratio. Under the download-to-verify path every one of
+# those duplicates is a failed upload *plus* a full GET, so publishing the
+# corpus would pull roughly 158 GB back out of the bucket to re-verify bytes
+# the run is holding on local disk. These tests pin the cost, not just the
+# correctness: an adapter that is right and downloads anyway still fails here.
+
+
+async def test_a_duplicate_put_is_verified_from_metadata_without_downloading(
+    tmp_path: Path,
+) -> None:
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    bucket.precondition_error = _precondition()
+    storage = gcs_storage(client, BUCKET)
+    source = tmp_path / "duplicate.bin"
+    source.write_bytes(b"the same bytes, offered twice")
+    digest = digest_of(source.read_bytes())
+
+    first = await storage.put_file(source, expected_digest=digest)
+    second = await storage.put_file(source, expected_digest=digest)
+
+    assert second == first
+    # One upload, not two: the probe settles the repeat before it is sent.
+    assert len(bucket.upload_calls) == 1
+    assert bucket.download_to_filename_calls == 0
+    assert bucket.download_as_bytes_calls == 0
+    assert bucket.bytes_for(digest) == source.read_bytes()
+
+
+async def test_a_duplicate_put_of_bytes_is_verified_from_metadata_too() -> None:
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    bucket.precondition_error = _precondition()
+    storage = gcs_storage(client, BUCKET)
+    payload = b"manifest bytes, offered twice"
+
+    first = await storage.put_bytes(payload)
+    second = await storage.put_bytes(payload)
+
+    assert second == first
+    assert bucket.download_to_filename_calls == 0
+    assert bucket.download_as_bytes_calls == 0
+
+
+async def test_a_duplicate_put_still_refuses_content_that_is_not_its_digest(
+    tmp_path: Path,
+) -> None:
+    """The precheck may not be cheaper by being weaker.
+
+    Someone else's object sitting under our key with different content has to
+    be refused exactly as loudly as before -- and still without a download,
+    because `md5Hash` already answers the question.
+    """
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    bucket.precondition_error = _precondition()
+    storage = gcs_storage(client, BUCKET)
+    source = tmp_path / "addressed.bin"
+    source.write_bytes(b"addressed bytes")
+    digest = digest_of(source.read_bytes())
+    # Same length, different content: a size check alone would wave this
+    # through, which is why the precheck compares the hash and not the size.
+    bucket.race_before_create[key_for(digest)] = b"corrupted bytes"
+
+    with pytest.raises(ValueError, match="digest|sha256|integrity|conflict|content"):
+        await storage.put_file(source, expected_digest=digest)
+
+    assert bucket.bytes_for(digest) == b"corrupted bytes"
+    assert bucket.download_to_filename_calls == 0
+    assert bucket.download_as_bytes_calls == 0
+
+
+async def test_a_duplicate_put_falls_back_to_download_when_md5_is_absent(
+    tmp_path: Path,
+) -> None:
+    """Composite objects carry no `md5Hash`, and must still be verified.
+
+    The precheck is an optimisation over a correctness guarantee, so when the
+    metadata cannot answer the question the adapter has to go and read the
+    bytes rather than assume.
+
+    The second put goes through a **fresh adapter**: within one instance the
+    digest is already in `_present` from the first write, and a memo hit is a
+    correct answer -- this process verified it. What needs exercising is a
+    process meeting an object it has never confirmed, whose metadata cannot
+    settle it.
+    """
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    bucket.precondition_error = _precondition()
+    storage = gcs_storage(client, BUCKET)
+    source = tmp_path / "composite.bin"
+    source.write_bytes(b"assembled by compose")
+    digest = digest_of(source.read_bytes())
+
+    await storage.put_file(source, expected_digest=digest)
+    bucket.objects[key_for(digest)].md5_suppressed = True
+    await gcs_storage(client, BUCKET).put_file(source, expected_digest=digest)
+
+    assert bucket.download_to_filename_calls == 1
+
+
+async def test_publishing_n_fold_duplication_downloads_nothing(
+    tmp_path: Path,
+) -> None:
+    """The corpus-shaped case, at the shape that made it matter.
+
+    Twelve task trees over three distinct files is the same 15x sharing the
+    APEX corpus has. Every put after the first is a duplicate, and the whole
+    publication has to come in at zero object downloads -- that is the
+    difference between an 11 GB upload and an 11 GB upload plus 158 GB of
+    egress.
+    """
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    bucket.precondition_error = _precondition()
+    storage = gcs_storage(client, BUCKET)
+    shared = {
+        "world.txt": b"world content shared by every task\n",
+        "tools.json": b'{"shared": true}\n',
+        "readme.md": b"# shared\n",
+    }
+    for index in range(12):
+        tree = tmp_path / f"task-{index:02d}"
+        tree.mkdir()
+        for name, payload in shared.items():
+            (tree / name).write_bytes(payload)
+        await storage.put_dir_layered(tree)
+
+    distinct = {digest_of(payload) for payload in shared.values()}
+    assert len(distinct) == 3
+    assert all(bucket.bytes_for(digest) for digest in distinct)
+    assert bucket.download_to_filename_calls == 0
+    assert bucket.download_as_bytes_calls == 0
+
+
+async def test_a_duplicate_put_sends_no_body_at_all(tmp_path: Path) -> None:
+    """The half the metadata check alone does not fix.
+
+    `upload_from_filename` sends a small object as one request and GCS only
+    evaluates `if_generation_match=0` after receiving it, so verifying *after*
+    a refused put still puts every duplicate byte on the wire. Measured on the
+    real APEX upload that was 33.19 GB sent to store 7.87 GB and climbing, on a
+    corpus of 85,190 files averaging 133 KB.
+
+    So the probe comes first, and the assertion is about `upload_calls` -- what
+    was actually sent -- rather than about what was stored.
+    """
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    bucket.precondition_error = _precondition()
+    storage = gcs_storage(client, BUCKET)
+    source = tmp_path / "shared.bin"
+    source.write_bytes(b"world content shared by every task")
+    digest = digest_of(source.read_bytes())
+
+    await storage.put_file(source, expected_digest=digest)
+    assert len(bucket.upload_calls) == 1
+
+    for _ in range(10):
+        await storage.put_file(source, expected_digest=digest)
+
+    assert len(bucket.upload_calls) == 1
+    assert bucket.download_to_filename_calls == 0
+    assert bucket.download_as_bytes_calls == 0
+
+
+async def test_content_already_in_the_bucket_is_never_re_sent(tmp_path: Path) -> None:
+    """A resumed publication must not re-upload what a previous run stored.
+
+    This is the case that made it worth fixing rather than noting: an upload
+    interrupted at 55% left 4,712 objects in the bucket, and putting first
+    would have re-sent every one of their bodies to be told they were already
+    there.
+    """
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    bucket.precondition_error = _precondition()
+    storage = gcs_storage(client, BUCKET)
+    payload = b"stored by an earlier run"
+    digest = digest_of(payload)
+    bucket.put_digest(digest, payload)
+    source = tmp_path / "resumed.bin"
+    source.write_bytes(payload)
+
+    stored = await storage.put_file(source, expected_digest=digest)
+
+    assert stored.digest == digest
+    assert bucket.upload_calls == []
+    assert bucket.download_to_filename_calls == 0
+    assert bucket.download_as_bytes_calls == 0
+
+
+async def test_the_presence_probe_does_not_read_the_source_when_absent(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """A first publication must not pay an extra pass over every file.
+
+    The probe needs an md5 only to compare against one the bucket already has.
+    Computing it before asking would read the whole corpus again for nothing --
+    169.5 GB of local IO on APEX -- so the hash is a coroutine the probe awaits
+    only after `exists` says yes.
+    """
+    client = FakeStorageClient()
+    storage = gcs_storage(client, BUCKET)
+    module = native_gcs_module()
+    reads: list[Path] = []
+    original = module._digest_and_md5_file
+
+    def counted(path: Path):
+        reads.append(path)
+        return original(path)
+
+    monkeypatch.setattr(module, "_digest_and_md5_file", counted)
+    source = tmp_path / "fresh.bin"
+    source.write_bytes(b"never seen before")
+
+    await storage.put_file(source, expected_digest=digest_of(source.read_bytes()))
+
+    assert reads == []
+
+
+async def test_a_new_object_costs_exactly_one_extra_metadata_round_trip(
+    tmp_path: Path,
+) -> None:
+    """What the probe charges on a first publication, counted rather than argued.
+
+    The probe buys its saving with one `exists` call per object the adapter has
+    not seen. On a corpus with nothing already stored that call always answers
+    "no" and is pure overhead, so the number has to be exactly one -- a probe
+    that cost two round-trips would be worse than the put-and-verify it
+    replaced.
+    """
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    storage = gcs_storage(client, BUCKET)
+    source = tmp_path / "fresh.bin"
+    source.write_bytes(b"never stored before")
+
+    await storage.put_file(source, expected_digest=digest_of(source.read_bytes()))
+
+    operations = [operation for operation, _ in bucket.remote_calls]
+    assert operations.count("exists") == 1
+    assert operations.count("upload") == 1
+    assert bucket.download_to_filename_calls == 0
+    assert bucket.download_as_bytes_calls == 0
+
+
+async def test_layered_uploads_run_in_parallel_within_the_pool(tmp_path: Path) -> None:
+    """Many small objects go up together, and never more than the pool allows.
+
+    The serial uploader moved the APEX corpus at ~7 MB/s on a gigabit link
+    because it never had a second request outstanding. `delay_seconds` on the
+    fake makes each call slow enough that a serial implementation cannot reach
+    a high-water mark above one.
+    """
+    client = FakeStorageClient(delay_seconds=0.01)
+    bucket = client.bucket(BUCKET)
+    storage = native_gcs_module().GcsStorage(
+        BUCKET, project=PROJECT, client=client, upload_concurrency=8
+    )
+    tree = tmp_path / "many-small-objects"
+    tree.mkdir()
+    for index in range(40):
+        (tree / f"object-{index:03d}.bin").write_bytes(f"payload {index}\n".encode())
+
+    await storage.put_dir_layered(tree)
+
+    assert bucket.max_active_operations > 1
+    assert bucket.max_active_operations <= 8
+
+
+async def test_a_pool_of_one_is_the_old_serial_behaviour(tmp_path: Path) -> None:
+    """The escape hatch works, and proves the assertion above is not vacuous."""
+    client = FakeStorageClient(delay_seconds=0.01)
+    bucket = client.bucket(BUCKET)
+    storage = native_gcs_module().GcsStorage(
+        BUCKET, project=PROJECT, client=client, upload_concurrency=1
+    )
+    tree = tmp_path / "serial-tree"
+    tree.mkdir()
+    for index in range(10):
+        (tree / f"object-{index:02d}.bin").write_bytes(f"payload {index}\n".encode())
+
+    await storage.put_dir_layered(tree)
+
+    assert bucket.max_active_operations == 1
+
+
+async def test_parallel_layering_returns_the_same_receipt_as_serial(
+    tmp_path: Path,
+) -> None:
+    """Concurrency may not move the manifest digest or the byte count.
+
+    The layer manifest is a function of the sorted walk, so the same tree has
+    to produce the same digest at any pool size -- otherwise every publication
+    receipt would depend on how fast the network happened to be. Nested
+    directories and a duplicate payload are in the fixture on purpose: ordering
+    and the created-vs-already-stored distinction are the two things a `gather`
+    could plausibly break.
+    """
+    tree = tmp_path / "mixed-tree"
+    (tree / "nested" / "deeper").mkdir(parents=True)
+    (tree / "b.txt").write_bytes(b"beta\n")
+    (tree / "a.txt").write_bytes(b"alpha\n")
+    (tree / "nested" / "c.txt").write_bytes(b"gamma\n")
+    (tree / "nested" / "deeper" / "d.txt").write_bytes(b"delta\n")
+    # Same bytes as a.txt: exercises the dedup path under concurrency.
+    (tree / "nested" / "duplicate.txt").write_bytes(b"alpha\n")
+
+    receipts = []
+    for pool in (1, 4, 32):
+        client = FakeStorageClient()
+        client.bucket(BUCKET).precondition_error = _precondition()
+        storage = native_gcs_module().GcsStorage(
+            BUCKET, project=PROJECT, client=client, upload_concurrency=pool
+        )
+        receipts.append(await storage.put_dir_layered(tree))
+
+    assert len({receipt.digest for receipt in receipts}) == 1
+    assert len({receipt.size_bytes for receipt in receipts}) == 1
+    # Five files, one of them a duplicate: four distinct payloads are created.
+    assert receipts[0].size_bytes == sum(
+        len(payload) for payload in (b"alpha\n", b"beta\n", b"gamma\n", b"delta\n")
+    )
+
+
+async def test_upload_concurrency_must_be_positive() -> None:
+    client = FakeStorageClient()
+    with pytest.raises(ValueError, match="upload_concurrency"):
+        native_gcs_module().GcsStorage(
+            BUCKET, project=PROJECT, client=client, upload_concurrency=0
+        )
+
+
+async def test_a_failure_mid_pool_cancels_its_siblings(tmp_path: Path) -> None:
+    """A failed layered upload must stop, not keep writing.
+
+    Under `asyncio.gather` the first exception reached the caller while every
+    sibling ran on: measured on a 20-file tree at pool 8, the caller saw the
+    failure and 19 more objects went on to upload afterwards. That is bytes on
+    the wire and full local staging copies for a publication that has already
+    aborted.
+    """
+    client = FakeStorageClient(delay_seconds=0.01)
+    bucket = client.bucket(BUCKET)
+    storage = native_gcs_module().GcsStorage(
+        BUCKET, project=PROJECT, client=client, upload_concurrency=4
+    )
+    tree = tmp_path / "failing-tree"
+    tree.mkdir()
+    for index in range(20):
+        (tree / f"object-{index:02d}.bin").write_bytes(f"payload {index}\n".encode())
+
+    module = native_gcs_module()
+    original = module._copy_and_digest
+
+    def explode(source: Path, target: Path):
+        if source.name == "object-05.bin":
+            raise OSError("simulated read failure")
+        return original(source, target)
+
+    module._copy_and_digest = explode
+    try:
+        # `OSError`, not an `ExceptionGroup`: callers catch domain exceptions,
+        # so the group is unwrapped before it leaves the adapter.
+        with pytest.raises(OSError, match="simulated read failure"):
+            await storage.put_dir_layered(tree)
+    finally:
+        module._copy_and_digest = original
+
+    # Let anything already dispatched to a worker thread finish. Cancellation
+    # lands at await points, so a file whose staging copy was already running
+    # still completes -- the guarantee is that no *new* work starts, not that
+    # in-flight work is torn out mid-write.
+    await asyncio.sleep(0.3)
+    settled = len(bucket.objects)
+    await asyncio.sleep(0.2)
+
+    assert len(bucket.objects) == settled, "uploads were still starting after the abort"
+    # Pool is 4 and the tree is 20 files. Under `gather` this reached 19,
+    # because every sibling ran to completion after the caller had already been
+    # told the tree failed. Under `TaskGroup` only the batch in flight when the
+    # error landed can finish, so the count sits near the pool size.
+    assert settled <= 8, f"{settled} of 20 objects uploaded after the abort"
+
+
+async def test_a_conflict_refusal_reaches_the_caller_intact(tmp_path: Path) -> None:
+    """The integrity refusal must not be softened by being wrapped.
+
+    `_settle_from_metadata` raises `ValueError("existing object conflicts with
+    digest ...")` -- the corruption check the probe-first design exists to
+    preserve. It now travels inside an `ExceptionGroup`, so this pins that the
+    message and the type both survive the wrapping.
+
+    Worth stating what this does *not* claim, because the obvious stronger
+    version is false: `TaskGroup` cancels siblings on the first error, so a
+    transient failure elsewhere in the tree will cancel this check before it
+    runs and the conflict will not be reported on that attempt. That is a
+    better outcome than `gather`'s (which detected the conflict, discarded it,
+    and kept uploading), and the conflict is found on the retry the aborted
+    publication requires -- but it is a stopped run, not a diagnosed one.
+    """
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    bucket.precondition_error = _precondition()
+    storage = native_gcs_module().GcsStorage(
+        BUCKET, project=PROJECT, client=client, upload_concurrency=4
+    )
+    tree = tmp_path / "conflict-tree"
+    tree.mkdir()
+    corrupted = b"the bytes we are about to offer\n"
+    (tree / "conflicting.bin").write_bytes(corrupted)
+    for index in range(4):
+        (tree / f"quiet-{index}.bin").write_bytes(f"quiet {index}\n".encode())
+    # Someone else's bytes already under our key, same length so a size-only
+    # check would wave it through.
+    bucket.put_digest(digest_of(corrupted), b"different bytes, same length!\n")
+
+    with pytest.raises(ValueError, match="conflicts with digest"):
+        await storage.put_dir_layered(tree)
