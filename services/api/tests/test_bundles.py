@@ -14,6 +14,7 @@ hashing. `test_digest_ignores_packing_metadata` is what keeps that true.
 from __future__ import annotations
 
 import hashlib
+import importlib
 import io
 import os
 import tarfile
@@ -641,41 +642,69 @@ def test_gitignore_replaces_default_ignores(tmp_path: Path) -> None:
 # the operative word -- nothing raises.
 
 
-def _pinned_harbor_version() -> str:
+def _declared_harbor_pin():
     """The pin, read from where it is declared -- never restated here.
 
-    Two copies of a version string is one copy too many: the day someone bumps
-    the dependency, a hardcoded constant in a test keeps asserting the old
-    number and the drift check passes while drifting.
+    Two copies of a pin is one copy too many: the day someone bumps the
+    dependency, a hardcoded constant in a test keeps asserting the old value
+    and the drift check passes while drifting.
+
+    Reads the pyproject rather than installed metadata so this stays a check on
+    the *declaration*, and parses it with the same parser the runtime uses, so
+    "exact" means one thing in both places (ticket 125).
     """
     import tomllib
 
+    from ge_core.harbor.pin import HarborPin
+
     pyproject = API_ROOT.parents[1] / "packages" / "ge-core" / "pyproject.toml"
-    extras = tomllib.loads(pyproject.read_text())["project"]["optional-dependencies"]
-    (spec,) = extras["harbor"]
-    assert spec.startswith("harbor=="), (
-        f"harbor extra must be an exact pin, got {spec!r}"
-    )
-    return spec.removeprefix("harbor==")
+    declared = tomllib.loads(pyproject.read_text())["project"]["dependencies"]
+    # `harbor-rewardkit` is pinned from the same tree; `harbor` itself is the
+    # one this conformance check is about.
+    (spec,) = [
+        entry
+        for entry in declared
+        if entry.split("@")[0].split("=")[0].strip().lower() == "harbor"
+    ]
+    return HarborPin.parse(spec)
 
 
-#: Guard on a *module the real Harbor owns*, never on the `harbor` name alone.
+#: A module the real Harbor owns, never the `harbor` name alone.
 #: `harbor-rewardkit` ships `harbor.cli` and `harbor.leaderboard` into the same
-#: namespace package, so `import harbor` succeeds with the real Harbor absent
-#: and `importorskip("harbor")` skips nothing -- the tests then fail on the
-#: import of `harbor.publisher` rather than skipping as designed. Harbor itself
-#: is an optional extra (`ge-core[harbor]`) that `uv sync --all-packages` does
-#: not install, so this is the ordinary environment, not a broken one.
+#: namespace package, so `import harbor` succeeds with the real Harbor absent.
+#: Harbor is now a required dependency (principal ruling, 2026-08-26), so its
+#: absence is a broken environment and these tests fail rather than skip.
 HARBOR_PACKAGER = "harbor.publisher.packager"
 
 
 def test_harbor_conformance_version_matches_the_pin() -> None:
-    pytest.importorskip(HARBOR_PACKAGER, reason="harbor not installed")
+    """The Harbor under test is the Harbor we declared -- in either pin shape.
+
+    Version equality was the whole check while the pin was a version. It cannot
+    be under a git pin: the fork's `harbor.__version__` still reads its
+    upstream base, so comparing versions would pass while running an arbitrary
+    tree -- precisely the silent drift 002 exists to catch. PEP 610's
+    `direct_url.json` records the commit uv resolved, which is what the
+    declaration actually names.
+    """
+    importlib.import_module(HARBOR_PACKAGER)
     import harbor
 
-    assert harbor.__version__ == _pinned_harbor_version(), (
-        f"installed harbor {harbor.__version__} != pinned {_pinned_harbor_version()}; "
-        "a conformance check against an unpinned Harbor proves nothing"
+    from ge_core.harbor.pin import installed_harbor_commit
+
+    pin = _declared_harbor_pin()
+    if pin.kind == "version":
+        assert harbor.__version__ == pin.version, (
+            f"installed harbor {harbor.__version__} != pinned {pin.version}; "
+            "a conformance check against an unpinned Harbor proves nothing"
+        )
+        return
+
+    installed = installed_harbor_commit()
+    assert installed == pin.commit, (
+        f"installed harbor is at {installed}, but the pin declares "
+        f"{pin.identity}; a conformance check against an unpinned Harbor "
+        "proves nothing"
     )
 
 
@@ -691,7 +720,7 @@ def test_harbor_conformance_digest_matches_harbors_packager(
     hash are compared: a set mismatch says which file diverged, which a bare
     hash comparison cannot.
     """
-    pytest.importorskip(HARBOR_PACKAGER, reason="harbor not installed")
+    importlib.import_module(HARBOR_PACKAGER)
     from harbor.publisher.packager import Packager
 
     root = _tree(tmp_path / "bundle")

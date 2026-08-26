@@ -193,6 +193,45 @@ describe("adding a credential", () => {
     );
   });
 
+  it("never submits a kind the chosen provider has no path for", async () => {
+    // The bug: the kind was reset only for OpenRouter, so switching to
+    // Antigravity while `api_key` was selected submitted a pair `env_for`
+    // refuses -- a 422 for a combination the picker itself had offered.
+    // Antigravity has no API-key path at all; OpenRouter has no OAuth one.
+    const user = userEvent.setup();
+    const add = vi.fn(async () => {});
+    renderVault([], {}, { "credentials.add": add }, [
+      ...ROSTER,
+      rosterEntry("antigravity-cli", "antigravity", ["oauth_subscription"]),
+    ]);
+
+    await user.click(screen.getByRole("button", { name: /Add credential/ }));
+
+    // anthropic -> openrouter forces api_key (no OAuth path) ...
+    await user.selectOptions(screen.getByLabelText("provider"), "openrouter");
+    expect(screen.getByLabelText("kind")).toHaveValue("api_key");
+
+    // ... and openrouter -> antigravity must not leave api_key selected.
+    await user.selectOptions(screen.getByLabelText("provider"), "antigravity");
+    expect(screen.getByLabelText("kind")).toHaveValue("oauth_subscription");
+
+    await user.type(screen.getByLabelText("credential secret"), "ya29.not-a-real-token");
+    await user.click(screen.getByRole("button", { name: /Store credential/ }));
+
+    expect(add).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: "antigravity",
+        kind: "oauth_subscription",
+      }),
+    );
+  });
+
+  // "keeps a deliberate kind across provider switch" was this branch's earlier
+  // behaviour; main's form deliberately re-derives the kind when the provider
+  // changes (its late-roster suite pins that), which supersedes it. The bug the
+  // pair guarded -- submitting a kind the provider has no path for -- is pinned
+  // by the test above.
+
   it("surfaces a rejection from the server instead of swallowing it", async () => {
     const user = userEvent.setup();
     const add = vi.fn(async () => {
@@ -365,13 +404,13 @@ describe("what the add form offers", () => {
   it("offers a provider it ships no descriptor for, under the server's own name", async () => {
     const user = userEvent.setup();
     renderVault(fixtures.credentials, {}, {}, [
-      rosterEntry("antigravity-cli", "antigravity", ["oauth_subscription"]),
+      rosterEntry("nova-cli", "novaprov", ["oauth_subscription"]),
     ]);
 
     await user.click(screen.getByRole("button", { name: "+ Add credential" }));
 
     const provider = screen.getByLabelText("provider") as HTMLSelectElement;
-    expect([...provider.options].map((o) => o.textContent)).toEqual(["antigravity"]);
+    expect([...provider.options].map((o) => o.textContent)).toEqual(["novaprov"]);
     expect(screen.getByText("Paste the credential")).toBeInTheDocument();
   });
 

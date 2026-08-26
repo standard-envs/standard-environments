@@ -47,6 +47,8 @@ from ge_core.models.credential import (
     CredentialRole,
     env_for,
     health_of,
+    reject_kind_without_a_path,
+    reject_wrong_antigravity_token,
 )
 from ge_core.ports.secrets import SecretNotFound, SecretStore
 from ge_core.scrubber import (
@@ -409,6 +411,19 @@ async def register_credential(
     # First, because this refusal protects the artifacts of every future run
     # rather than this user's account. Raises `CredentialTooShort`.
     require_credential_shape(secret)
+
+    # Then the one provider whose wrong credential fails *silently*. Every
+    # other mismatch surfaces as an auth error from the provider; `agy` falls
+    # through to interactive browser sign-in and waits out the trial timeout
+    # with nothing in the failure pointing at the credential. Registration is
+    # where a person is present to read the reason.
+    # A pair whose path was measured absent can only ever fail, so it is
+    # refused here rather than stored to report `unsupported` forever. Merely
+    # unresearched pairs are untouched -- SPEC 5.3c stores those deliberately.
+    reject_kind_without_a_path(provider, kind)
+
+    if provider is CredentialProvider.ANTIGRAVITY:
+        reject_wrong_antigravity_token(secret)
 
     printed = fingerprint(secret, salt=salt)
     existing = await session.scalar(

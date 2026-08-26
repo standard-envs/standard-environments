@@ -15,6 +15,7 @@ import os
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from typer.testing import CliRunner
@@ -25,7 +26,7 @@ from ge_cli._gate import LocalGate, RungResult
 from ge_cli.main import app
 from ge_core.harbor import pin as pin_module
 from ge_core.harbor.errors import classify_exception
-from ge_core.harbor.pin import PinUnreadable, pinned_harbor_version
+from ge_core.harbor.pin import PinUnreadable
 from ge_core.models.task import GateError, GateOutcome, GateRung
 
 runner = CliRunner()
@@ -862,11 +863,29 @@ def test_the_cli_classifies_exceptions_with_the_servers_taxonomy(thrown, code):
 
 
 def test_the_pin_is_read_from_ge_cores_own_metadata():
-    version = pinned_harbor_version()
+    """002's grep-uniqueness rule, restated for the git shape (ticket 125).
+
+    The invariant is that the pinned thing is written down in exactly one
+    place, not that it is spelled `harbor==`. What the metadata reports has to
+    appear verbatim in the pyproject either way.
+    """
+    import re
+
+    from ge_core.harbor.pin import harbor_pin
+
+    pin = harbor_pin()
     declared = (
         Path(__file__).parents[2] / "packages" / "ge-core" / "pyproject.toml"
     ).read_text()
-    assert f'"harbor=={version}"' in declared
+    if pin.kind == "version":
+        assert declared.count(f"harbor=={pin.version}") == 1
+        return
+    # The commit appears once per pinned distribution -- `harbor` and
+    # `harbor-rewardkit`, whose `agy` judge backend lives in the same tree.
+    # "Written down once" therefore becomes "one *value* written down", which
+    # is the invariant that was ever load-bearing: two SHAs here would be two
+    # Harbors in one run.
+    assert set(re.findall(r"\b[0-9a-f]{40}\b", declared)) == {pin.commit}
 
 
 @pytest.mark.parametrize(
@@ -890,10 +909,137 @@ def test_doctor_fails_when_the_installed_harbor_is_not_the_pinned_one(monkeypatc
     Our `tasks.digest` reimplements Harbor's content-digest algorithm (002), so
     an unpinned Harbor stops trials resolving to tasks with no error anywhere.
     """
+    from ge_core.harbor.pin import HarborPin
+
+    # A *version* pin, because a version comparison is what this test is about;
+    # under a git pin the printed version says nothing (a fork prints its base).
+    monkeypatch.setattr(
+        main_module, "harbor_pin", lambda: HarborPin("version", "9.9.9", None, None)
+    )
     monkeypatch.setattr(main_module, "pinned_harbor_version", lambda: "9.9.9")
     finding = main_module._check_harbor_version()
     assert finding.ok is False
     assert "9.9.9" in finding.detail
+
+
+def test_doctor_catches_a_matching_version_over_the_wrong_commit(monkeypatch, tmp_path):
+    """The drift that ran silently for a whole trial before this existed.
+
+    The binary on PATH is a *different installation* from the importable
+    distribution, and it is what actually executes trials
+    (`RunnerSettings.harbor_bin` defaults to plain `"harbor"`). Observed live: a
+    `uv tool` install of upstream 0.21.0 on PATH while the venv held the fork.
+    Every version comparison said "matches" -- a fork's `--version` prints its
+    upstream base, so the version could never have caught it.
+    """
+    from ge_core.harbor.pin import HarborPin
+
+    sha = "a" * 40
+    binary = tmp_path / "harbor"
+    binary.write_text("#!/nonexistent/python\n")
+    monkeypatch.setattr(
+        main_module, "harbor_pin", lambda: HarborPin("git", None, "https://x/y", sha)
+    )
+    monkeypatch.setattr(main_module, "pinned_harbor_version", lambda: "0.21.0")
+    monkeypatch.setattr(main_module, "installed_harbor_commit", lambda: sha)
+    monkeypatch.setattr(main_module.shutil, "which", lambda _n: str(binary))
+    monkeypatch.setattr(
+        main_module.subprocess,
+        "run",
+        lambda *a, **k: SimpleNamespace(stdout="0.21.0", stderr="", returncode=0),
+        raising=False,
+    )
+    # The PATH binary is not a git install -- exactly the upstream tool case.
+    monkeypatch.setattr(main_module, "_harbor_commit_of", lambda _p: None)
+
+    finding = main_module._check_harbor_version()
+
+    assert finding.ok is False
+    assert "not a git install" in finding.detail
+    assert "GE_RUNNER__HARBOR_BIN" in finding.detail
+
+
+def test_doctor_reports_every_disagreement_not_just_the_first(monkeypatch, tmp_path):
+    """A git pin still compares versions; a version mismatch still shows the SHA.
+
+    Returning on the first mismatch sends someone to fix half the problem and
+    re-run. All three installations are checked before anything is reported.
+    """
+    from ge_core.harbor.pin import HarborPin
+
+    sha = "c" * 40
+    binary = tmp_path / "harbor"
+    binary.write_text("#!/nonexistent/python\n")
+    monkeypatch.setattr(
+        main_module, "harbor_pin", lambda: HarborPin("git", None, "https://x/y", sha)
+    )
+    monkeypatch.setattr(main_module, "pinned_harbor_version", lambda: "0.21.0")
+    # Every one of the three disagrees.
+    monkeypatch.setattr(main_module, "installed_harbor_commit", lambda: "d" * 40)
+    monkeypatch.setattr(main_module.shutil, "which", lambda _n: str(binary))
+    monkeypatch.setattr(
+        main_module.subprocess,
+        "run",
+        lambda *a, **k: SimpleNamespace(stdout="0.20.0", stderr="", returncode=0),
+        raising=False,
+    )
+    monkeypatch.setattr(main_module, "_harbor_commit_of", lambda _p: "e" * 40)
+
+    finding = main_module._check_harbor_version()
+
+    assert finding.ok is False
+    # Both commit facts surface together rather than the first one short-
+    # circuiting the second. The printed version is deliberately not compared
+    # under a git pin -- a fork prints its upstream base.
+    assert "importable harbor module" in finding.detail
+    assert "d" * 40 in finding.detail
+    assert "e" * 40 in finding.detail
+
+
+def test_doctor_passes_when_the_path_binary_is_the_pinned_commit(monkeypatch, tmp_path):
+    from ge_core.harbor.pin import HarborPin
+
+    sha = "b" * 40
+    binary = tmp_path / "harbor"
+    binary.write_text("#!/nonexistent/python\n")
+    monkeypatch.setattr(
+        main_module, "harbor_pin", lambda: HarborPin("git", None, "https://x/y", sha)
+    )
+    monkeypatch.setattr(main_module, "pinned_harbor_version", lambda: "0.21.0")
+    monkeypatch.setattr(main_module, "installed_harbor_commit", lambda: sha)
+    monkeypatch.setattr(main_module.shutil, "which", lambda _n: str(binary))
+    monkeypatch.setattr(
+        main_module.subprocess,
+        "run",
+        lambda *a, **k: SimpleNamespace(stdout="0.21.0", stderr="", returncode=0),
+        raising=False,
+    )
+    monkeypatch.setattr(main_module, "_harbor_commit_of", lambda _p: sha)
+
+    assert main_module._check_harbor_version().ok is True
+
+
+def test_harbor_commit_of_reads_the_binarys_own_interpreter(tmp_path):
+    """A console script's shebang names the environment it runs in."""
+    import sys
+
+    from ge_core.harbor.pin import harbor_pin
+
+    script = tmp_path / "harbor"
+    script.write_text(f"#!{sys.executable}\n")
+    # A fabricated console script pointing at *this* interpreter reports this
+    # environment's harbor -- which is the pinned fork. That is the whole
+    # mechanism: the shebang, not the file's location, decides the answer.
+    pin = harbor_pin()
+    if pin.kind == "git":
+        assert main_module._harbor_commit_of(str(script)) == pin.commit
+
+    # Unreadable, missing, and non-script paths all fail closed.
+    assert main_module._harbor_commit_of(str(tmp_path / "missing")) is None
+
+    no_shebang = tmp_path / "plain"
+    no_shebang.write_text("not a script\n")
+    assert main_module._harbor_commit_of(str(no_shebang)) is None
 
 
 def test_doctor_says_so_when_the_pin_itself_cannot_be_read(monkeypatch):

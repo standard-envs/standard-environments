@@ -62,7 +62,7 @@ class JobEnv(Base):
     __tablename__ = "job_env"
     __table_args__ = (
         sa.CheckConstraint(
-            "(name = 'REWARDKIT_JUDGE' AND value IN ('claude-code', 'codex')) "
+            "(name = 'REWARDKIT_JUDGE' AND value IN ('claude-code', 'codex', 'agy')) "
             "OR (name = 'REWARDKIT_MODEL' AND value = 'gpt-5.2')",
             name="exact_selector",
         ),

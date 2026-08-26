@@ -40,6 +40,7 @@ way to tell why.
 from __future__ import annotations
 
 import base64
+import json
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -49,6 +50,7 @@ from pydantic import BaseModel, Field
 from ge_core.models.market import CredentialSource
 
 __all__ = [
+    "ANTIGRAVITY_REQUIRED_SCOPES",
     "EXPIRY_WARNING_WINDOW",
     "PROVIDER_CREDENTIAL_ENV_NAMES",
     "PROVIDER_ENV_SURFACE",
@@ -58,10 +60,14 @@ __all__ = [
     "CredentialNotMaterialisable",
     "CredentialProvider",
     "CredentialRole",
+    "CredentialShapeRejected",
     "conflicting_variables",
     "credential_source_for",
     "env_for",
     "health_of",
+    "reject_kind_without_a_path",
+    "reject_wrong_antigravity_token",
+    "usable_kinds_for",
 ]
 
 
@@ -80,6 +86,22 @@ class CredentialProvider(StrEnum):
     OPENAI = "openai"
     GOOGLE = "google"
     OPENROUTER = "openrouter"
+    #: Google's Antigravity CLI (`agy`), which Harbor's `antigravity-cli` agent
+    #: and rewardkit's `agy` judge both drive.
+    #:
+    #: **Its own provider rather than a Google credential kind**, deliberately.
+    #: Three facts separate them and any one of them would be enough. The
+    #: credential is an Antigravity OAuth token minted by a browser sign-in
+    #: against an Antigravity subscription -- not a Gemini API key and not a
+    #: Google Cloud identity, and its terms are the ones the *principal* holds,
+    #: not the unresearched Gemini subscription terms that keep
+    #: `(GOOGLE, OAUTH_SUBSCRIPTION)` refused below. It is consumed through
+    #: `AGY_*` variables that no Google-provider agent reads. And the rows
+    #: already stored as `google`/`oauth_subscription` were registered under a
+    #: pair this file refuses to materialise; quietly redefining what they mean
+    #: would make an existing credential runnable without anybody re-consenting
+    #: to it.
+    ANTIGRAVITY = "antigravity"
 
 
 class CredentialRole(StrEnum):
@@ -270,14 +292,173 @@ class CredentialNotMaterialisable(Exception):
     be said out loud instead of producing a run that fails in a container.
     """
 
+    #: Why one particular pair has no mapping, where "unresearched" is wrong.
+    #:
+    #: The default reason -- unresearched subscription terms -- is right for
+    #: Gemini and would be a lie about `agy`, whose API-key path was not left
+    #: unexamined but measured absent. A refusal that misstates its own cause
+    #: sends someone to research terms that would not help.
+    _REASONS = {
+        (
+            "antigravity",
+            "api_key",
+        ): (
+            "the Antigravity CLI has no API-key or service-account path at "
+            "all -- only an OAuth token file (harbor's antigravity_cli.py: "
+            "216-231) -- so there is no key for this pair to carry"
+        ),
+    }
+
     def __init__(self, provider: CredentialProvider, kind: CredentialKind) -> None:
         self.provider = provider
         self.kind = kind
+        #: True when the path was *measured absent*, not merely unresearched.
+        #:
+        #: The difference decides whether the vault may store the credential at
+        #: all. "Terms unresearched" is a fact about us, and SPEC 5.3c's
+        #: deliberate answer is to store what the user asserts and refuse the
+        #: run -- a Gemini OAuth token becomes usable the day somebody reads
+        #: the licence, with no re-registration. "No such path exists" is a
+        #: fact about the provider and no amount of research changes it, so
+        #: storing one only defers an inevitable failure to launch time.
+        self.measured_absent = (provider.value, kind.value) in self._REASONS
+        reason = self._REASONS.get(
+            (provider.value, kind.value),
+            "its subscription terms are unresearched (SPEC 5.3c), so a run "
+            "under it would be a guess about someone else's licence",
+        )
         super().__init__(
             f"no verified credential mapping for {provider.value}/{kind.value}; "
-            "its subscription terms are unresearched (SPEC 5.3c), so a run "
-            "under it would be a guess about someone else's licence"
+            f"{reason}"
         )
+
+
+#: OAuth scopes the Antigravity CLI's own sign-in flow requests.
+#:
+#: Read off a live `agy` sign-in URL, not from documentation: `agy` uses OAuth
+#: client `1071006060591-tmhssin2h21lcre235vtolojh4g403ep` with redirect URI
+#: `https://antigravity.google/oauth-callback`, and the three scopes below are
+#: the Antigravity-specific ones in that request. No Gemini CLI token carries
+#: them, because Gemini CLI is a different OAuth client asking for different
+#: scopes.
+ANTIGRAVITY_REQUIRED_SCOPES: frozenset[str] = frozenset(
+    {
+        "https://www.googleapis.com/auth/aicode",
+        "https://www.googleapis.com/auth/cclog",
+        "https://www.googleapis.com/auth/experimentsandconfigs",
+    }
+)
+
+
+class CredentialShapeRejected(ValueError):
+    """The value cannot be what its provider/kind pair requires.
+
+    Distinct from `CredentialNotMaterialisable`, which is about a pair we have
+    no mapping for. This is a pair we do support, holding something that
+    demonstrably is not it.
+    """
+
+
+def usable_kinds_for(provider: CredentialProvider) -> frozenset[CredentialKind]:
+    """Which kinds this provider has a real path for.
+
+    Derived by asking `env_for` -- the one authority on whether a pair can be
+    turned into an environment -- rather than restating a table beside it.
+    `health_of` already probes the same way, so this adds a caller, not a
+    second source of truth.
+    """
+    usable: set[CredentialKind] = set()
+    for candidate in CredentialKind:
+        try:
+            env_for(provider, candidate, "probe-value-never-a-secret")
+        except CredentialNotMaterialisable:
+            continue
+        usable.add(candidate)
+    return frozenset(usable)
+
+
+def reject_kind_without_a_path(
+    provider: CredentialProvider, kind: CredentialKind
+) -> None:
+    """Refuse a pair whose path was measured absent, at registration.
+
+    **Only measured-absent pairs, never merely unresearched ones.** Storing a
+    Google OAuth token is deliberate (SPEC 5.3c): the vault records what a user
+    asserts, `health_of` reports `unsupported`, and the row becomes usable the
+    day somebody reads the licence -- with no re-registration. Refusing it here
+    would throw away that design to catch a different problem.
+
+    `agy` is the different problem. It has no API-key path at all, so an
+    `antigravity`/`api_key` row is storable, reports `unsupported` forever, and
+    is never advertised by the roster -- a credential that exists only to fail.
+    Registration is where a person is present to be told which kinds work.
+    """
+    try:
+        env_for(provider, kind, "probe-value-never-a-secret")
+    except CredentialNotMaterialisable as exc:
+        if not exc.measured_absent:
+            return
+        usable = usable_kinds_for(provider)
+        offered = ", ".join(sorted(item.value for item in usable)) or "none"
+        raise CredentialShapeRejected(
+            f"{provider.value} has no {kind.value} path: {exc}. "
+            f"Register it as: {offered}."
+        ) from None
+
+
+def reject_wrong_antigravity_token(secret: str) -> None:
+    """Refuse a Google OAuth token that `agy` cannot possibly authenticate with.
+
+    **The failure this prevents is silent and expensive.** Harbor's adapter
+    uploads whatever `AGY_AUTH_JSON_PATH` names to
+    `~/.gemini/antigravity-cli/antigravity-oauth-token` verbatim, doing no
+    conversion and no validation. Hand it the wrong Google credential and `agy`
+    does not error -- it falls through to interactive browser sign-in and waits.
+    Inside a trial container there is nobody to sign in, so the run burns its
+    timeout and returns a generic failure with nothing pointing at the
+    credential. Measured, not imagined: pointing `agy` at
+    `~/.gemini/oauth_creds.json` printed an `accounts.google.com` URL,
+    waited 60s, and exited `status=ERROR`.
+
+    `~/.gemini/oauth_creds.json` is the specific trap, because it is a Google
+    OAuth file, in the same directory tree, that a person would reasonably
+    reach for. It belongs to Harbor's *`gemini-cli`* agent
+    (`GEMINI_OAUTH_CREDS_PATH` / `GEMINI_FORCE_OAUTH`), which is a different
+    harness reading a different file.
+
+    **A necessary condition, deliberately not a sufficient one.** We have no
+    specimen of a valid `agy` token to match against, so anything unparseable
+    or without a `scope` field passes: rejecting what we cannot judge would
+    refuse valid credentials to catch invalid ones, which is the wrong trade
+    for the only auth path this harness has. What is checked is the one thing
+    that cannot be faked -- a token issued to a different OAuth client cannot
+    carry Antigravity's scopes.
+
+    Never puts the secret, or any part of it, in the exception.
+    """
+    try:
+        document = json.loads(secret)
+    except (json.JSONDecodeError, TypeError, ValueError):
+        return
+    if not isinstance(document, dict):
+        return
+    scope = document.get("scope")
+    if not isinstance(scope, str) or not scope:
+        return
+
+    granted = set(scope.split())
+    missing = ANTIGRAVITY_REQUIRED_SCOPES - granted
+    if not missing:
+        return
+    raise CredentialShapeRejected(
+        "this is a Google OAuth token, but not an Antigravity one: it is "
+        f"missing {len(missing)} of the scopes `agy` signs in with "
+        f"({', '.join(sorted(missing))}). The most common cause is reaching "
+        "for ~/.gemini/oauth_creds.json, which belongs to the `gemini-cli` "
+        "harness, not this one. Mint an Antigravity token with "
+        "`python -m harbor.agents.installed.antigravity_login` and register "
+        "the file it writes."
+    )
 
 
 class CredentialMaterial(BaseModel):
@@ -359,6 +540,18 @@ PROVIDER_ENV_SURFACE: frozenset[str] = frozenset(
         "CODEX_HOME",
         "GOOGLE_API_KEY",
         "GEMINI_API_KEY",
+        # The Antigravity CLI's headless-auth surface
+        # (`antigravity_cli.py:183-214`). `AGY_AUTH_JSON` is ours -- the blob
+        # the vault carries, mirroring `CODEX_AUTH_JSON`. The other two are
+        # Harbor's own and are deletion-only here: `_resolve_auth_token_path`
+        # reads `AGY_AUTH_JSON_PATH` *first*, and `AGY_FORCE_AUTH_JSON` makes
+        # it fall back to the operator's own `~/.gemini/antigravity-cli/`
+        # token. Either one inherited from a shell silently runs somebody
+        # else's job on the operator's Antigravity subscription while we still
+        # record the submitter's tier. Only the runner may set the path.
+        "AGY_AUTH_JSON",
+        "AGY_AUTH_JSON_PATH",
+        "AGY_FORCE_AUTH_JSON",
     }
 )
 
@@ -375,6 +568,7 @@ PROVIDER_CREDENTIAL_ENV_NAMES: frozenset[str] = frozenset(
         "CODEX_AUTH_JSON_B64",
         "GOOGLE_API_KEY",
         "GEMINI_API_KEY",
+        "AGY_AUTH_JSON",
     }
 )
 
@@ -499,6 +693,42 @@ def env_for(
             # verifier env declares both. Setting one is a coin flip.
             return CredentialMaterial(
                 env={"GOOGLE_API_KEY": secret, "GEMINI_API_KEY": secret},
+                source=source,
+            )
+
+        case (CredentialProvider.ANTIGRAVITY, CredentialKind.OAUTH_SUBSCRIPTION):
+            # `agy` has no API-key and no service-account path at all -- only
+            # an OAuth token file, minted once by an interactive browser
+            # sign-in and refreshed headlessly thereafter
+            # (`antigravity_cli.py:216-231`). Harbor's adapter takes it as a
+            # *path* on the host, so this follows the shape
+            # `(OPENAI, OAUTH_SUBSCRIPTION)` already established: the blob
+            # travels as `AGY_AUTH_JSON`, and `local_runner` writes the 0600
+            # file and sets `AGY_AUTH_JSON_PATH`.
+            #
+            # The `unset` list is where the interesting part is. Two of the
+            # names are Harbor's own resolution controls and are removed for
+            # the same reason `CODEX_AUTH_JSON_PATH` is: `AGY_AUTH_JSON_PATH`
+            # is read before anything we set, and `AGY_FORCE_AUTH_JSON` points
+            # the run at the *operator's* token, so either one inherited from
+            # a shell runs a contributor's job on somebody else's
+            # subscription. The two Gemini key names go with them because the
+            # adapter's `run()` forwards `GEMINI_API_KEY`/`GOOGLE_API_KEY`
+            # from the host `os.environ` into the container verbatim
+            # (`antigravity_cli.py:784-794`); they do not authenticate `agy`,
+            # which is exactly what makes an inherited one dangerous -- it
+            # would bill a third party's key with nothing in this run's
+            # provenance pointing at it.
+            return CredentialMaterial(
+                env={"AGY_AUTH_JSON": secret},
+                unset=frozenset(
+                    {
+                        "AGY_AUTH_JSON_PATH",
+                        "AGY_FORCE_AUTH_JSON",
+                        "GOOGLE_API_KEY",
+                        "GEMINI_API_KEY",
+                    }
+                ),
                 source=source,
             )
 

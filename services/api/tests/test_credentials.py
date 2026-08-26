@@ -150,6 +150,136 @@ async def test_short_credential_is_refused(
     assert "8 characters" in detail
 
 
+async def test_a_gemini_cli_token_registered_as_antigravity_is_refused(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """422 that names the file they reached for and the one to mint instead.
+
+    Every other provider's wrong credential fails loudly at the provider.
+    `agy` falls through to interactive browser sign-in and waits, so a wrong
+    token here costs a whole trial timeout and the failure says nothing about
+    the credential. Registration is the only point where a person is present
+    to read why.
+    """
+    gemini_cli_token = json.dumps(
+        {
+            "access_token": "placeholder-not-a-real-access-token",
+            "refresh_token": "placeholder-not-a-real-refresh-token",
+            "scope": (
+                "https://www.googleapis.com/auth/cloud-platform "
+                "https://www.googleapis.com/auth/userinfo.email openid"
+            ),
+            "token_type": "Bearer",
+        }
+    )
+
+    response = await client.post(
+        "/settings/credentials",
+        json=_body(
+            provider="antigravity",
+            kind="oauth_subscription",
+            label="wrong file",
+            secret=gemini_cli_token,
+        ),
+        headers=as_user(users["contributor"]),
+    )
+
+    assert response.status_code == 422, response.text
+    detail = response.json()["detail"]
+    assert "oauth_creds.json" in detail
+    assert "antigravity_login" in detail
+    assert "placeholder-not-a-real-refresh-token" not in detail
+
+
+async def test_a_kind_the_provider_has_no_path_for_is_refused(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """`agy` has no API-key path, so such a row could only ever fail.
+
+    Stored, it would report `unsupported` forever and never be advertised by
+    the roster -- a credential that exists only to fail at launch. The refusal
+    names the kinds that do work, because "no" without "instead, this" sends
+    someone back to guess.
+    """
+    response = await client.post(
+        "/settings/credentials",
+        json=_body(
+            provider="antigravity",
+            kind="api_key",
+            label="wrong kind",
+            secret="sk-not-a-real-antigravity-key-000",
+        ),
+        headers=as_user(users["contributor"]),
+    )
+
+    assert response.status_code == 422, response.text
+    detail = response.json()["detail"]
+    assert "no api_key path" in detail
+    assert "oauth_subscription" in detail
+
+
+async def test_an_unresearched_pair_is_still_stored_not_refused(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """The other direction, and the one worth protecting.
+
+    Google OAuth has no *verified* mapping because nobody has read the licence
+    -- a fact about us, not about Google. SPEC 5.3c stores it and refuses the
+    run, so it becomes usable the day somebody does the reading, with no
+    re-registration. The refusal above must not generalise into this.
+    """
+    response = await client.post(
+        "/settings/credentials",
+        json=_body(
+            provider="google",
+            kind="oauth_subscription",
+            label="gemini oauth",
+            secret="AIza" + "b7Kq2mZ" * 5,
+        ),
+        headers=as_user(users["contributor"]),
+    )
+
+    assert response.status_code == 201, response.text
+    assert response.json()["health"] == "unsupported"
+    assert response.json()["usable"] is False
+
+
+async def test_an_antigravity_token_registers(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """The scope set `agy`'s own sign-in requests, read off a live sign-in URL."""
+    token = json.dumps(
+        {
+            "access_token": "placeholder-not-a-real-access-token",
+            "refresh_token": "placeholder-not-a-real-refresh-token",
+            "scope": (
+                "https://www.googleapis.com/auth/cloud-platform "
+                "https://www.googleapis.com/auth/userinfo.email "
+                "https://www.googleapis.com/auth/userinfo.profile "
+                "https://www.googleapis.com/auth/cclog "
+                "https://www.googleapis.com/auth/experimentsandconfigs "
+                "https://www.googleapis.com/auth/aicode openid"
+            ),
+            "token_type": "Bearer",
+        }
+    )
+
+    response = await client.post(
+        "/settings/credentials",
+        json=_body(
+            provider="antigravity",
+            kind="oauth_subscription",
+            label="antigravity subscription",
+            secret=token,
+        ),
+        headers=as_user(users["contributor"]),
+    )
+
+    assert response.status_code == 201, response.text
+    assert response.json()["provider"] == "antigravity"
+    assert "placeholder-not-a-real-refresh-token" not in response.text
+
+
 async def test_a_long_but_uniform_credential_is_refused(
     client: httpx.AsyncClient, users: dict[str, str]
 ) -> None:
@@ -1676,6 +1806,60 @@ async def test_a_legitimate_selector_still_passes_the_value_check(
         "REWARDKIT_JUDGE": "codex",
         "REWARDKIT_MODEL": "gpt-5.2",
     }
+
+
+def test_the_request_schema_accepts_exactly_the_registry_pairs() -> None:
+    """The third enumeration of the judge list, and the one that bit.
+
+    `REWARDKIT_JUDGE=agy` was admitted by the shared registry and by the
+    database CHECK, and still returned 422 from `POST /jobs`, because the
+    request body is a discriminated union of literal-typed variants that
+    nobody widened. Two of three agreeing is the worst case: it looks correct
+    everywhere you think to look.
+
+    So this derives the accepted pairs from the schema itself and compares
+    them to the registry, rather than restating a list a fourth time.
+    """
+    import typing
+
+    from ge_api.schemas import JobEnvSelectorVariant
+    from ge_core.models.job_env import JOB_ENV_SELECTOR_VALUES
+
+    accepted: set[tuple[str, str]] = set()
+    for variant in typing.get_args(JobEnvSelectorVariant.__value__):
+        for name, field in variant.model_fields.items():
+            for value in typing.get_args(field.annotation):
+                accepted.add((name, value))
+
+    registry = {
+        (name, value)
+        for name, values in JOB_ENV_SELECTOR_VALUES.items()
+        for value in values
+    }
+    assert accepted == registry, (
+        "the request schema and the shared selector registry disagree; "
+        f"schema-only={sorted(accepted - registry)} "
+        f"registry-only={sorted(registry - accepted)}"
+    )
+
+
+async def test_the_agy_judge_selector_is_accepted_end_to_end(
+    client: httpx.AsyncClient, users: dict[str, str], session: AsyncSession
+) -> None:
+    """Through the real route, so the schema and the CHECK are both exercised."""
+    from ge_api.schemas import JobEnvSelectors
+
+    assert JobEnvSelectors.from_mapping({"REWARDKIT_JUDGE": "agy"}).as_mapping() == {
+        "REWARDKIT_JUDGE": "agy"
+    }
+    # `agy` takes AGY_MODEL_EFFORT, not a model name -- no reviewed pairing.
+    with pytest.raises(ValueError):
+        JobEnvSelectors.from_mapping(
+            {"REWARDKIT_JUDGE": "agy", "REWARDKIT_MODEL": "gpt-5.2"}
+        )
+    # And a harness name is not a judge backend name.
+    with pytest.raises(ValueError):
+        JobEnvSelectors.from_mapping({"REWARDKIT_JUDGE": "antigravity-cli"})
 
 
 async def test_the_database_check_covers_every_live_selector_pair(

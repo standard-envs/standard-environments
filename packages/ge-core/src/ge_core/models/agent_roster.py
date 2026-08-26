@@ -22,9 +22,11 @@ __all__ = [
 ]
 
 
-# Harbor 0.21 is exactly pinned by the workspace lock.  This ordered fallback
-# is the API-only process's last-resort contract when Harbor is not installed:
-# it keeps startup and validation deterministic without pretending an optional
+# Harbor 0.21 is exactly pinned by the workspace lock -- since the agy patches,
+# at a fork commit rather than a released version (`ge_core.harbor.pin`), whose
+# upstream base adds `mcode` and `fx` to the factory.  This ordered fallback is
+# the API-only process's last-resort contract when Harbor is not installed: it
+# keeps startup and validation deterministic without pretending an optional
 # import succeeded.  The lazy adapter still retries discovery on every request
 # until it can confirm these names from AgentFactory itself.
 HARBOR_0_21_NATIVE_AGENT_NAMES = (
@@ -55,6 +57,7 @@ HARBOR_0_21_NATIVE_AGENT_NAMES = (
     "swe-agent",
     "opencode",
     "mimo",
+    "mcode",
     "openclaw",
     "openhands",
     "openhands-sdk",
@@ -64,6 +67,7 @@ HARBOR_0_21_NATIVE_AGENT_NAMES = (
     "trae-agent",
     "computer-1",
     "eve",
+    "fx",
     "dspy-rlm",
     "vibe",
 )

@@ -52,7 +52,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import UserCredential
 from ge_api.services.credentials import CredentialConflict, register_credential
-from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.credential import (
+    CredentialKind,
+    CredentialProvider,
+    CredentialShapeRejected,
+)
 from ge_core.ports.secrets import SecretStore
 from ge_core.scrubber import CredentialTooShort, fingerprint
 
@@ -394,6 +398,12 @@ async def import_credentials(
         except CredentialTooShort as exc:
             report.outcomes.append(
                 ImportOutcome(**base, status="refused", detail=exc.reason)
+            )
+        except CredentialShapeRejected as exc:
+            # One wrong file must not abort the sweep: the other discovered
+            # credentials are still good and the report says which one was not.
+            report.outcomes.append(
+                ImportOutcome(**base, status="refused", detail=str(exc))
             )
         else:
             report.outcomes.append(

@@ -33,13 +33,15 @@ export type KnownCredentialProvider =
   | "anthropic"
   | "openai"
   | "google"
-  | "openrouter";
+  | "openrouter"
+  | "antigravity";
 
 export const KNOWN_CREDENTIAL_PROVIDERS: readonly KnownCredentialProvider[] = [
   "anthropic",
   "openai",
   "google",
   "openrouter",
+  "antigravity",
 ];
 
 /**

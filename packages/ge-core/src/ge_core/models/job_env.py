@@ -31,12 +31,23 @@ __all__ = [
 #: them through the host Harbor process. Ticket 102 may expand these sets only
 #: with current runtime/registry evidence and matching transport tests.
 #:
-#: RewardKit 0.1.7's pinned agent registry is ``codex`` and ``claude-code``.
+#: The pinned RewardKit's agent registry is ``codex``, ``claude-code``, and --
+#: since the pin moved to the fork commit that carries it -- ``agy``, Google's
+#: Antigravity CLI. Each value here is admissible only because
+#: ``rewardkit.agents.register_agent`` actually registers a backend under that
+#: name in the pinned build; the suite asserts this set against
+#: ``known_agents()`` rather than trusting the comment, so a fork rebase that
+#: drops the agy patch fails here instead of at grading time.
+#:
 #: The sole approved model is the one exercised through rendered APEX config,
-#: Harbor 0.21.0 resolution, and the RewardKit consumer.
+#: Harbor 0.21.0 resolution, and the RewardKit consumer. ``agy`` gets no model
+#: override: its backend reads ``AGY_MODEL_EFFORT`` rather than a model name,
+#: and no value of either has been exercised through the pinned transport test,
+#: so neither is admitted. A selector without a reviewed consumer is process
+#: control wearing configuration's clothing.
 JOB_ENV_SELECTOR_VALUES: Mapping[str, frozenset[str]] = MappingProxyType(
     {
-        "REWARDKIT_JUDGE": frozenset({"claude-code", "codex"}),
+        "REWARDKIT_JUDGE": frozenset({"claude-code", "codex", "agy"}),
         "REWARDKIT_MODEL": frozenset({"gpt-5.2"}),
     }
 )
@@ -45,7 +56,7 @@ JOB_ENV_SELECTOR_NAMES: frozenset[str] = frozenset(JOB_ENV_SELECTOR_VALUES)
 
 JOB_ENV_SELECTOR_HELP = (
     "Per-job selector, repeatable. Approved values: REWARDKIT_JUDGE="
-    "codex|claude-code; REWARDKIT_MODEL=gpt-5.2 requires "
+    "codex|claude-code|agy; REWARDKIT_MODEL=gpt-5.2 requires "
     "REWARDKIT_JUDGE=codex."
 )
 

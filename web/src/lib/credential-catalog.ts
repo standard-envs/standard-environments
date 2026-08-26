@@ -81,6 +81,19 @@ export const PROVIDER_DESCRIPTORS: Record<
       api_key: { hint: "sk-…", entry: "paste" },
     },
   },
+  antigravity: {
+    label: "Antigravity (agy)",
+    glyph: "AG",
+    secrets: {
+      // The whole token file agy's login helper mints; there is no API-key
+      // path in the CLI at all, so no api_key descriptor is offered.
+      oauth_subscription: {
+        hint: "Upload or paste ~/.gemini/antigravity-cli/antigravity-oauth-token",
+        entry: "file",
+        accept: "application/json,.json,*/*",
+      },
+    },
+  },
   google: {
     label: "Google",
     glyph: "GO",

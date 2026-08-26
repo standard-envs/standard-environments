@@ -8,7 +8,9 @@ from ge_core.models.credential import (
     CredentialKind,
     CredentialNotMaterialisable,
     CredentialProvider,
+    CredentialShapeRejected,
     env_for,
+    reject_wrong_antigravity_token,
 )
 from ge_core.models.market import CredentialSource
 
@@ -55,3 +57,185 @@ def test_openrouter_material_repr_and_ambient_application_are_secret_free() -> N
     }
     assert secret not in repr(material)
     assert secret not in str(material)
+
+
+# --- the Antigravity CLI credential (ticket 125 / the agy wiring) ------------
+
+
+def test_antigravity_materialises_the_token_blob_and_disarms_both_redirects() -> None:
+    """`agy` reads a token *file*, so the blob travels and the runner writes it.
+
+    The `unset` list carries the whole security content of this mapping.
+    `AGY_AUTH_JSON_PATH` is read before anything we set and
+    `AGY_FORCE_AUTH_JSON` sends the run at the operator's own
+    `~/.gemini/antigravity-cli/` token, so either one inherited from a shell
+    runs a contributor's job on somebody else's subscription while the platform
+    still records the contributor's tier.
+    """
+    token = "ya29.not-a-real-antigravity-oauth-token"
+
+    material = env_for(
+        CredentialProvider.ANTIGRAVITY, CredentialKind.OAUTH_SUBSCRIPTION, token
+    )
+
+    assert material.env == {"AGY_AUTH_JSON": token}
+    assert material.unset == frozenset(
+        {
+            "AGY_AUTH_JSON_PATH",
+            "AGY_FORCE_AUTH_JSON",
+            "GOOGLE_API_KEY",
+            "GEMINI_API_KEY",
+        }
+    )
+    assert material.source is CredentialSource.BYO_OAUTH
+    assert {"AGY_AUTH_JSON", "AGY_AUTH_JSON_PATH", "AGY_FORCE_AUTH_JSON"} <= (
+        PROVIDER_ENV_SURFACE
+    )
+    # Only the blob may be *set* through a role channel. The other two are
+    # process controls, and accepting a value for either would undo the mapping.
+    assert "AGY_AUTH_JSON" in PROVIDER_CREDENTIAL_ENV_NAMES
+    assert "AGY_AUTH_JSON_PATH" not in PROVIDER_CREDENTIAL_ENV_NAMES
+    assert "AGY_FORCE_AUTH_JSON" not in PROVIDER_CREDENTIAL_ENV_NAMES
+
+
+def test_antigravity_strips_inherited_gemini_keys_and_redirects() -> None:
+    """The adapter forwards these from the host `os.environ` verbatim.
+
+    `antigravity_cli.py:784-794` passes `GEMINI_API_KEY`/`GOOGLE_API_KEY`
+    through to the container. They do not authenticate `agy` -- which is
+    exactly what makes an inherited one dangerous: it bills a third party with
+    nothing in this run's provenance pointing at it.
+    """
+    token = "ya29.not-a-real-antigravity-oauth-token"
+    material = env_for(
+        CredentialProvider.ANTIGRAVITY, CredentialKind.OAUTH_SUBSCRIPTION, token
+    )
+
+    applied = material.apply(
+        {
+            "GEMINI_API_KEY": "operator-gemini-key",
+            "GOOGLE_API_KEY": "operator-google-key",
+            "AGY_FORCE_AUTH_JSON": "1",
+            "AGY_AUTH_JSON_PATH": "/operator/own-token",
+            "PATH": "/usr/bin",
+        }
+    )
+
+    assert applied == {"AGY_AUTH_JSON": token, "PATH": "/usr/bin"}
+    assert token not in repr(material)
+
+
+def test_antigravity_has_no_api_key_pair_and_says_why() -> None:
+    """Measured absent, not unresearched -- the refusal must not mislabel itself."""
+    with pytest.raises(CredentialNotMaterialisable, match="no API-key"):
+        env_for(CredentialProvider.ANTIGRAVITY, CredentialKind.API_KEY, "sk-nope")
+
+
+def test_google_oauth_stays_refused_for_its_own_reason() -> None:
+    """Adding `antigravity` must not quietly redefine a stored Google row.
+
+    A credential already registered as `google`/`oauth_subscription` was
+    registered under a pair this file refuses. Making it runnable by reusing
+    the pair would change what somebody consented to without them touching it.
+    """
+    with pytest.raises(CredentialNotMaterialisable, match="unresearched"):
+        env_for(CredentialProvider.GOOGLE, CredentialKind.OAUTH_SUBSCRIPTION, "token")
+    assert CredentialProvider.ANTIGRAVITY is not CredentialProvider.GOOGLE
+
+
+# --- refusing the wrong Google OAuth token (the oauth_creds.json trap) -------
+
+
+def _google_token(scopes: str) -> str:
+    """A Google OAuth creds document with a given scope string.
+
+    Shaped like the real thing and containing no real thing: the token values
+    are obvious placeholders.
+    """
+    import json as _json
+
+    return _json.dumps(
+        {
+            "access_token": "placeholder-not-a-real-access-token",
+            "refresh_token": "placeholder-not-a-real-refresh-token",
+            "scope": scopes,
+            "token_type": "Bearer",
+            "expiry_date": 1775000000000,
+        }
+    )
+
+
+_GEMINI_CLI_SCOPES = (
+    "https://www.googleapis.com/auth/cloud-platform "
+    "https://www.googleapis.com/auth/userinfo.email "
+    "https://www.googleapis.com/auth/userinfo.profile openid"
+)
+
+_ANTIGRAVITY_SCOPES = _GEMINI_CLI_SCOPES + (
+    " https://www.googleapis.com/auth/cclog"
+    " https://www.googleapis.com/auth/experimentsandconfigs"
+    " https://www.googleapis.com/auth/aicode"
+)
+
+
+def test_a_gemini_cli_token_is_refused_for_antigravity() -> None:
+    """The exact mistake this guard exists for, and it is an easy one to make.
+
+    `~/.gemini/oauth_creds.json` is a Google OAuth file in the same directory
+    tree that a person would reasonably reach for. It belongs to Harbor's
+    `gemini-cli` agent. Verified live: pointing `agy` at one produced an
+    `accounts.google.com` sign-in URL and exited `status=ERROR` after waiting
+    60s -- inside a trial container that is a burned timeout with nothing in
+    the failure naming the credential.
+    """
+    with pytest.raises(CredentialShapeRejected) as excinfo:
+        reject_wrong_antigravity_token(_google_token(_GEMINI_CLI_SCOPES))
+
+    message = str(excinfo.value)
+    assert "aicode" in message
+    assert "oauth_creds.json" in message
+    assert "antigravity_login" in message
+
+
+def test_a_real_antigravity_scope_set_is_accepted() -> None:
+    reject_wrong_antigravity_token(_google_token(_ANTIGRAVITY_SCOPES))
+
+
+def test_the_refusal_never_echoes_the_secret() -> None:
+    """The reason reaches a log and an HTTP response body."""
+    secret = _google_token(_GEMINI_CLI_SCOPES)
+    with pytest.raises(CredentialShapeRejected) as excinfo:
+        reject_wrong_antigravity_token(secret)
+
+    message = str(excinfo.value)
+    assert "placeholder-not-a-real-access-token" not in message
+    assert "placeholder-not-a-real-refresh-token" not in message
+
+
+@pytest.mark.parametrize(
+    "secret",
+    [
+        "not-json-at-all-just-an-opaque-token-blob",
+        "[]",
+        '"a bare string"',
+        "{}",
+        '{"scope": ""}',
+        '{"scope": 12345}',
+    ],
+)
+def test_what_cannot_be_judged_is_allowed_through(secret: str) -> None:
+    """A necessary condition, deliberately not a sufficient one.
+
+    We hold no specimen of a valid `agy` token, so anything unparseable or
+    without a scope string passes. Rejecting what we cannot judge would refuse
+    valid credentials in order to catch invalid ones -- the wrong trade for the
+    only auth path this harness has.
+    """
+    reject_wrong_antigravity_token(secret)
+
+
+def test_partial_scope_overlap_is_still_refused() -> None:
+    """One Antigravity scope is not the Antigravity scope set."""
+    partial = _GEMINI_CLI_SCOPES + " https://www.googleapis.com/auth/cclog"
+    with pytest.raises(CredentialShapeRejected):
+        reject_wrong_antigravity_token(_google_token(partial))

@@ -411,7 +411,7 @@ def test_all_harbor_imports_absent_use_the_exact_pinned_fallback(
 
     definitions = load_native_agent_definitions()
 
-    assert len(definitions) == 38
+    assert len(definitions) == len(HARBOR_0_21_NATIVE_AGENT_NAMES)
     assert tuple(item.name for item in definitions) == HARBOR_0_21_NATIVE_AGENT_NAMES
     assert [
         (item.name, item.credential_provider, item.credential_kinds)
@@ -633,6 +633,8 @@ async def _register(
 async def test_roster_page_is_bounded_and_reports_the_unpaged_total(
     client: httpx.AsyncClient, users: dict[str, str]
 ) -> None:
+    from ge_core.models.agent_roster import HARBOR_0_21_NATIVE_AGENT_NAMES
+
     response = await client.get(
         "/agents?limit=2&offset=1", headers=as_user(users["contributor"])
     )
@@ -640,7 +642,11 @@ async def test_roster_page_is_bounded_and_reports_the_unpaged_total(
     assert response.status_code == 200, response.text
     page = response.json()
     assert len(page["items"]) == 2
-    assert page["total"] == 38
+    # Against the pinned fallback rather than a literal, which also asserts the
+    # invariant that made this line wrong once: live discovery and the offline
+    # fallback have to name the same roster. A Harbor bump that adds an agent
+    # moves both, and a bump that moves only one is the bug worth catching.
+    assert page["total"] == len(HARBOR_0_21_NATIVE_AGENT_NAMES)
     assert page["limit"] == 2
     assert page["offset"] == 1
     assert [item["name"] for item in page["items"]] == ["nop", "acp"]
@@ -787,6 +793,80 @@ async def test_default_catalog_makes_unique_codex_credential_launchable(
     assert codex["model_catalog"]["choices"]
     assert all(
         choice.startswith("openai/") for choice in codex["model_catalog"]["choices"]
+    )
+
+
+async def test_an_antigravity_token_makes_the_agy_harness_selectable(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """The whole point of the agy wiring, asserted end to end at the roster.
+
+    `antigravity-cli` declares no `MODEL_CONNECTION`, so discovery reads no
+    provider off it and the harness was permanently unselectable. It is
+    annotated instead -- with Antigravity's own provider, because the token is
+    not a Google API credential -- and offered only under the one credential
+    kind `agy` actually has a path for.
+    """
+    credential_id = await _register(
+        client,
+        users,
+        provider="antigravity",
+        kind="oauth_subscription",
+        label="antigravity subscription",
+        secret="ya29." + "Xk3Pq7w" * 9,
+    )
+
+    response = await client.get("/agents", headers=as_user(users["contributor"]))
+
+    assert response.status_code == 200, response.text
+    by_name = {entry["name"]: entry for entry in response.json()["items"]}
+    agy = by_name["antigravity-cli"]
+    assert agy["state"] == "available"
+    assert agy["satisfying_credential_id"] == credential_id
+    # Against the configured catalog, not a restated list. The first version of
+    # this assertion carried two invented slugs and passed, while a live trial
+    # died on `invalid model selection`; the slugs are now measured from
+    # `agy models` and this test's job is that the roster publishes what is
+    # configured, not that anybody typed the list twice consistently.
+    from ge_api.settings import ApiSettings
+
+    configured = next(
+        catalog.choices
+        for catalog in ApiSettings().credential_model_catalogs
+        if catalog.provider is CredentialProvider.ANTIGRAVITY
+    )
+    assert agy["model_catalog"] == {
+        "state": "credential_derived",
+        "choices": configured,
+    }
+    # Effort is baked into the slug, so every route names one.
+    assert all(
+        choice.rsplit("-", 1)[-1] in {"high", "medium", "low"} for choice in configured
+    )
+    # An Antigravity token drives `agy` and nothing else -- it must not make
+    # Google's or anybody else's harness look launchable.
+    assert by_name["gemini-cli"]["state"] == "unavailable"
+    assert by_name["codex"]["state"] == "unavailable"
+    assert by_name["claude-code"]["state"] == "unavailable"
+
+
+async def test_agy_is_never_offered_under_an_api_key(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """`agy` has no API-key path at all, so one must not satisfy the harness.
+
+    Offering it would put a credential in the picker that `env_for` refuses at
+    launch -- a run that dies after the user chose it, rather than a choice
+    that was never there.
+    """
+    from ge_api.adapters.harbor_roster import credential_requirement_for_agent
+    from ge_core.models.credential import CredentialKind, CredentialProvider
+
+    requirement = credential_requirement_for_agent("antigravity-cli")
+
+    assert requirement == (
+        CredentialProvider.ANTIGRAVITY,
+        frozenset({CredentialKind.OAUTH_SUBSCRIPTION}),
     )
 
 

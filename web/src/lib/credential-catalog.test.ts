@@ -57,13 +57,13 @@ describe("providerOptionsFromRoster", () => {
     // The point of the whole derivation: a provider added server-side must
     // appear. Hiding it would make the credential unenterable through the GUI.
     const options = providerOptionsFromRoster([
-      entry("antigravity-cli", "antigravity", ["oauth_subscription"]),
+      entry("nova-cli", "novaprov", ["oauth_subscription"]),
     ]);
 
     expect(options).toEqual([
       {
-        provider: "antigravity",
-        label: "antigravity",
+        provider: "novaprov",
+        label: "novaprov",
         kinds: ["oauth_subscription"],
       },
     ]);
@@ -101,7 +101,7 @@ describe("descriptors", () => {
   });
 
   it("falls back to a generic paste field for an undescribed pair", () => {
-    expect(secretDescriptor("antigravity", "oauth_subscription")).toEqual({
+    expect(secretDescriptor("novaprov", "oauth_subscription")).toEqual({
       hint: "Paste the credential",
       entry: "paste",
     });
@@ -110,8 +110,8 @@ describe("descriptors", () => {
   });
 
   it("labels and glyphs an unknown provider from its own id", () => {
-    expect(providerLabel("antigravity")).toBe("antigravity");
-    expect(providerGlyph("antigravity")).toBe("AN");
+    expect(providerLabel("novaprov")).toBe("novaprov");
+    expect(providerGlyph("novaprov")).toBe("NO");
     expect(providerGlyph("openrouter")).toBe("OR");
   });
 

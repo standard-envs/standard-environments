@@ -258,16 +258,32 @@ class CodexModelJobEnvSelectors(BaseModel):
     REWARDKIT_MODEL: Literal["gpt-5.2"]
 
 
+class AgyJobEnvSelectors(BaseModel):
+    """`agy`, registered by the pinned RewardKit fork alongside the other two.
+
+    No `REWARDKIT_MODEL` variant, and that is the measured answer rather than
+    an omission: the `agy` backend takes `AGY_MODEL_EFFORT`, not a model name,
+    and no value of either has been exercised through the pinned transport
+    test. A selector with no reviewed consumer is process control wearing
+    configuration's clothing.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    REWARDKIT_JUDGE: Literal["agy"]
+
+
 type JobEnvSelectorVariant = (
     NoJobEnvSelectors
     | ClaudeJobEnvSelectors
     | CodexModelJobEnvSelectors
     | CodexJobEnvSelectors
+    | AgyJobEnvSelectors
 )
 
 
 class JobEnvSelectors(RootModel[JobEnvSelectorVariant]):
-    """The four complete selector objects accepted by API and runner."""
+    """The complete selector objects accepted by API and runner."""
 
     root: JobEnvSelectorVariant = Field(default_factory=NoJobEnvSelectors)
 

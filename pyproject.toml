@@ -33,7 +33,7 @@ ge-adapter-apex = { workspace = true }
 
 [dependency-groups]
 dev = [
-    "ge-core[harbor]",
+    "ge-core",
     "mypy==1.17.1",
     "pytest==9.1.1",
     "pytest-asyncio==1.4.0",
