@@ -459,6 +459,65 @@ export async function fetchBenchmarkSectorFacets(
 }
 
 /**
+ * The qualified name of one corpus task — the `org-tag/name` string a trial
+ * records as its `taskName`.
+ *
+ * `name` is used as-is when it already carries a `/`, matching how
+ * `qualifiedSlug` treats a dataset, rather than prepending `org` a second
+ * time.
+ */
+export function qualifiedTaskName(task: CorpusTask): string {
+  return task.name.includes("/") ? task.name : `${task.org}/${task.name}`;
+}
+
+export interface BenchmarkTaskNames {
+  readonly names: ReadonlySet<string>;
+  /** The walk hit `MAX_DERIVED_PAGES`, so membership may be incomplete. */
+  readonly truncated: boolean;
+}
+
+/**
+ * Every task name in one benchmark, for deciding which trials belong to it.
+ *
+ * This exists because a benchmark's *publication org* and its *tasks' org tag
+ * are different strings: `GET /datasets` serves gair's publication as
+ * `org: "gair"` while its tasks are tagged `agencybench`. An earlier version
+ * of this scoped trials by the publication org and would have shown gair an
+ * empty Results tab over real runs. Membership is a fact the task list
+ * already states, so it is read from there rather than guessed from a prefix.
+ *
+ * Deliberately its own walk rather than a read of the detail page's task
+ * table: that table is paged at 50 and carries the user's search and sector
+ * filters, so its rows are a *view* of membership, never membership itself.
+ *
+ * Bounded by the same cap as the sector tally, and says so when it hits it —
+ * a silently short walk would drop trials from the tab with no tell.
+ */
+export async function fetchBenchmarkTaskNames(
+  datasetId: string,
+  devUserId: string,
+  signal?: AbortSignal,
+): Promise<BenchmarkTaskNames> {
+  const scope: CorpusQuery =
+    datasetId === DERIVED_CORPUS_ID ? {} : { datasetId };
+  const names = new Set<string>();
+  let offset = 0;
+  let truncated = false;
+  for (let page = 0; page < MAX_DERIVED_PAGES; page += 1) {
+    const result = await fetchCorpusTaskPage(
+      devUserId,
+      { ...scope, limit: MAX_PAGE, offset },
+      signal,
+    );
+    for (const task of result.items) names.add(qualifiedTaskName(task));
+    offset += result.items.length;
+    if (result.items.length === 0 || offset >= result.total) break;
+    truncated = page === MAX_DERIVED_PAGES - 1;
+  }
+  return { names, truncated };
+}
+
+/**
  * The sectors the corpus covers, with a task count each.
  *
  * A sector is `tasks.domain` — APEX's vertical ("Investment Banking"), promoted

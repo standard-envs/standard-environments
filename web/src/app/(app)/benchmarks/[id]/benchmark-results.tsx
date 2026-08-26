@@ -24,14 +24,18 @@ import { GATE_CORPUS, listTaskGroups } from "@/data/real";
 import { cn, formatDuration, formatUsd } from "@/lib/utils";
 
 /**
- * `org` scopes the trials to the benchmark on screen; `null` means the whole
- * corpus, which is what the derived corpus row already is. An org that owns
- * no trials — including the empty string the detail page passes while the
- * benchmark row is unresolved — renders the empty state rather than another
- * benchmark's runs.
+ * `taskNames` is the benchmark's own membership — the qualified task names
+ * its task list serves. `null` means the whole corpus, which is what the
+ * derived corpus row already is. A benchmark that owns no trials — including
+ * the empty set the detail page passes while membership is still loading —
+ * renders the empty state rather than another benchmark's runs.
  */
-export function BenchmarkResults({ org }: { org: string | null }) {
-  const groups = listTaskGroups(org);
+export function BenchmarkResults({
+  taskNames,
+}: {
+  taskNames: ReadonlySet<string> | null;
+}) {
+  const groups = listTaskGroups(taskNames);
   const trials = groups.flatMap((g) => g.trials);
 
   if (groups.length === 0) {

@@ -10,6 +10,7 @@ import { Chip } from "@/components/ui/chip";
 import { DERIVED_CORPUS_ID, type DatasetSummary } from "@/data/dataset-client";
 import {
   useBenchmarkSectorFacets,
+  useBenchmarkTaskNames,
   useCorpusTasks,
   useDataset,
 } from "@/data/hooks";
@@ -29,21 +30,10 @@ function qualifiedSlug(dataset: DatasetSummary): string {
   return dataset.name.includes("/") ? dataset.name : `${dataset.org}/${dataset.name}`;
 }
 
-/**
- * The org a trial's task name is qualified by, taken from the same qualified
- * slug the header prints — `apex-agents/apex-agents` -> `apex-agents`.
- *
- * The trial snapshot carries no dataset id, so this prefix is the only join
- * from a run back to the benchmark that owns its task. It over-matches if one
- * org ever publishes two benchmarks (today `apex-agents` and `gair` publish
- * one each); the durable fix is a `dataset_id` on the trial wire, which
- * belongs to trial ingest rather than to this page.
- */
-function benchmarkOrg(dataset: DatasetSummary): string {
-  return qualifiedSlug(dataset).split("/")[0] ?? "";
-}
-
 type View = "tasks" | "results";
+
+/** Stable identity, so it never re-triggers a render as a changed prop. */
+const EMPTY_MEMBERSHIP: ReadonlySet<string> = new Set();
 
 /**
  * One benchmark, its own sector breakdown, and every task in it.
@@ -97,17 +87,29 @@ export function BenchmarkDetail({
   const hasSectors = (sectors.data?.items.length ?? 0) > 0;
 
   /**
+   * The benchmark's own membership, walked once the Results tab is opened.
+   *
+   * Not `tasks.data` above: that page is 50 rows wide and carries the user's
+   * search and sector filters, so it is a view of membership rather than
+   * membership itself — scoping runs by it would hide every trial whose task
+   * sits on another page or outside the current filter.
+   */
+  const scoped = datasetId !== DERIVED_CORPUS_ID;
+  const membership = useBenchmarkTaskNames(
+    datasetId,
+    identity.userId,
+    view === "results" && scoped,
+  );
+
+  /**
    * `null` — the whole corpus — only for the derived row, which already is
    * the whole corpus and is left unscoped by the task list above for the
-   * same reason. Every other benchmark scopes to its own org, and an
-   * unresolved benchmark row scopes to `""`, which matches nothing.
+   * same reason. Every other benchmark scopes to its own task names, and an
+   * unresolved walk scopes to the empty set, which matches nothing.
    */
-  const resultsOrg =
-    datasetId === DERIVED_CORPUS_ID
-      ? null
-      : dataset.data
-        ? benchmarkOrg(dataset.data)
-        : "";
+  const resultsScope = scoped
+    ? (membership.data?.names ?? EMPTY_MEMBERSHIP)
+    : null;
 
   const page = tasks.data;
   const shown = page ? page.items.length : 0;
@@ -163,10 +165,25 @@ export function BenchmarkDetail({
       </div>
 
       {view === "results" ? (
-        /* An unresolved benchmark row leaves the org unknown, and the empty
-           string matches no trial. Showing every trial instead would file
-           another benchmark's runs under this one. */
-        <BenchmarkResults org={resultsOrg} />
+        scoped && membership.isPending ? (
+          <p className="p-4 font-mono text-[11.5px] text-faint">loading…</p>
+        ) : membership.error ? (
+          /* An empty state here would read as "this benchmark has never been
+             run", which is a different claim from "we could not read what it
+             contains". */
+          <p role="alert" className="p-4 font-mono text-[11.5px] text-err">
+            {membership.error.message}
+          </p>
+        ) : (
+          <>
+            {membership.data?.truncated ? (
+              <p className="px-4 pt-3 font-mono text-[11px] text-faint">
+                Membership walk hit its page cap; runs below may be incomplete.
+              </p>
+            ) : null}
+            <BenchmarkResults taskNames={resultsScope} />
+          </>
+        )
       ) : (
       <>
       <div className="flex flex-wrap items-center gap-2 border-b border-border-soft px-3.5 py-2">

@@ -51,10 +51,17 @@ function renderDetail(
   );
 }
 
-function task(index: number): CorpusTask {
+/**
+ * The live shape: the corpus tags a task with its *own* org, which is not
+ * necessarily the org its benchmark publishes under. `GET /datasets` serves
+ * gair's publication as `org: "gair"` while its tasks are tagged
+ * `agencybench` — the divergence that made a publication-org prefix the wrong
+ * join for scoping runs.
+ */
+function task(index: number, org = "apex-agents"): CorpusTask {
   return {
     id: `0000000${index}-ccea-4887-b7f7-d8e53cd0d2f3`,
-    org: "mercor",
+    org,
     name: `apex-${index}`,
     title: `Task ${index}`,
     domain: "finance",
@@ -505,6 +512,34 @@ describe("BenchmarkDetail imported-task attribution", () => {
  * back to the whole corpus.
  */
 describe("BenchmarkDetail results tab", () => {
+  /** The task names the bundled trial snapshot actually records. */
+  const SNAPSHOT_TASKS = [
+    "world-133-ge-task-3",
+    "world126-efa-04",
+    "world131-ib-05",
+    "world226-rm-07",
+    "world226-ta-01",
+    "world416-bb-01",
+    "world425-jcf-01",
+  ];
+
+  /**
+   * Membership is its own request, not a read of the task table — mocked as
+   * its own function for the same reason. `fetchBenchmarkTaskNames` walks the
+   * corpus at the server's page ceiling; that walk is covered against a
+   * stubbed wire in `dataset-client.test.ts`.
+   */
+  function mockMembership(memberTags: readonly string[]) {
+    vi.spyOn(datasetApi, "fetchBenchmarkTaskNames").mockResolvedValue({
+      names: new Set(
+        memberTags.flatMap((org) =>
+          SNAPSHOT_TASKS.map((name) => `${org}/${name}`),
+        ),
+      ),
+      truncated: false,
+    });
+  }
+
   async function openResults(datasetId: string) {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(
       corpusPage(0, 1),
@@ -518,23 +553,46 @@ describe("BenchmarkDetail results tab", () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(
       datasetDetail(APEX_AGENTS_ID, "apex-agents", "apex-agents/apex-agents"),
     );
+    mockMembership(["apex-agents"]);
 
     await openResults(APEX_AGENTS_ID);
 
-    // The bundled snapshot holds 7 apex-agents tasks and 14 trials, all of
-    // them apex-agents'. A gair task appearing here would mean the scope
-    // widened to the corpus.
+    // The bundled snapshot holds 7 tasks and 14 trials.
     expect(
       await screen.findByText("apex-agents/world131-ib-05"),
     ).toBeInTheDocument();
     expect(screen.getByText("7 tasks · 14 trials")).toBeInTheDocument();
-    expect(screen.queryByText(/^gair\//)).not.toBeInTheDocument();
+  });
+
+  /**
+   * The regression Devin's finding implies. gair publishes as `org: "gair"`
+   * while its tasks are tagged otherwise, so scoping by the publication org
+   * showed it an empty tab over real runs. Membership decides instead, and it
+   * must not consult the publication org at all — which is what this asserts
+   * by giving a gair-published benchmark a membership list tagged with a
+   * different org entirely. (The snapshot only holds apex-agents-tagged
+   * runs, so the divergence is exercised on the publication side.)
+   */
+  it("shows a benchmark's trials when its publication org differs from its tasks' tag", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(
+      datasetDetail(AGENCY_BENCH_ID, "gair", "gair/agencybench"),
+    );
+    mockMembership(["apex-agents"]);
+
+    await openResults(AGENCY_BENCH_ID);
+
+    expect(
+      await screen.findByText("apex-agents/world131-ib-05"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("No runs recorded yet.")).not.toBeInTheDocument();
   });
 
   it("says no runs are recorded for a benchmark that owns none", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(
       datasetDetail(AGENCY_BENCH_ID, "gair", "gair/agencybench"),
     );
+    // Membership this benchmark really owns, and no trial names any of it.
+    mockMembership(["agencybench"]);
 
     await openResults(AGENCY_BENCH_ID);
 
@@ -544,10 +602,11 @@ describe("BenchmarkDetail results tab", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("shows nothing rather than every trial while the benchmark row is unresolved", async () => {
-    // No dataset row means no org to scope by. Rendering the whole snapshot
-    // here would file apex-agents' runs under whichever benchmark was open.
+  it("shows nothing rather than every trial when membership comes back empty", async () => {
+    // Unknown membership must not fall back to the corpus: that would file
+    // apex-agents' runs under whichever benchmark happened to be open.
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    mockMembership([]);
 
     await openResults(AGENCY_BENCH_ID);
 
@@ -555,12 +614,27 @@ describe("BenchmarkDetail results tab", () => {
     expect(
       screen.queryByText("apex-agents/world131-ib-05"),
     ).not.toBeInTheDocument();
+  });
+
+  it("says so rather than showing an empty state when membership cannot be read", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchBenchmarkTaskNames").mockRejectedValue(
+      new Error("membership unavailable"),
+    );
+
+    await openResults(APEX_AGENTS_ID);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "membership unavailable",
+    );
+    expect(screen.queryByText("No runs recorded yet.")).not.toBeInTheDocument();
   });
 
   it("keeps the task list one click away, not replaced", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(
       datasetDetail(APEX_AGENTS_ID, "apex-agents", "apex-agents/apex-agents"),
     );
+    mockMembership(["apex-agents"]);
 
     await openResults(APEX_AGENTS_ID);
     await screen.findByText("apex-agents/world131-ib-05");

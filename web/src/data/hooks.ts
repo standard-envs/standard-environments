@@ -92,6 +92,8 @@ export const queryKeys = {
   sectorFacets: (devUserId: string) => ["sector-facets", devUserId] as const,
   benchmarkSectorFacets: (datasetId: string, devUserId: string) =>
     ["benchmark-sector-facets", datasetId, devUserId] as const,
+  benchmarkTaskNames: (datasetId: string, devUserId: string) =>
+    ["benchmark-task-names", datasetId, devUserId] as const,
   taskRuns: (taskId: string, devUserId: string) =>
     ["task", taskId, devUserId, "runs"] as const,
 };
@@ -378,6 +380,29 @@ export function useBenchmarkSectorFacets(datasetId: string, devUserId: string) {
       datasetApi.fetchBenchmarkSectorFacets(datasetId, devUserId, signal),
     // Same rationale as `useSectorFacets`: this always walks the benchmark's
     // own membership, so it is worth holding onto between visits.
+    staleTime: 5 * 60_000,
+  });
+}
+
+/**
+ * One benchmark's task names, for scoping its recorded runs.
+ *
+ * `enabled` keeps the walk off the wire until the Results tab is actually
+ * opened — it is up to three requests for a 480-task benchmark, and the tab
+ * is not the default view.
+ */
+export function useBenchmarkTaskNames(
+  datasetId: string,
+  devUserId: string,
+  enabled: boolean,
+) {
+  return useQuery({
+    queryKey: queryKeys.benchmarkTaskNames(datasetId, devUserId),
+    queryFn: ({ signal }) =>
+      datasetApi.fetchBenchmarkTaskNames(datasetId, devUserId, signal),
+    enabled,
+    // Membership changes only when a benchmark is republished; the same
+    // rationale the sector tally beside it already runs on.
     staleTime: 5 * 60_000,
   });
 }

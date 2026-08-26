@@ -88,35 +88,28 @@ export interface TaskGroup {
 }
 
 /**
- * The org that qualifies a trial's task name — `apex-agents/world131-ib-05`
- * belongs to `apex-agents`.
- *
- * This snapshot carries no dataset id per trial, so the org prefix of the
- * task name is the only join back to the publication that owns the task. It
- * is the same string the benchmark row is qualified by (`org`/`name` in
- * `DatasetSummary`), which is why the two line up. When `GET /trials` exists
- * this becomes a `dataset_id` filter on the server and the callers do not
- * move.
- */
-export function trialTaskOrg(entry: RealTrialIndexEntry): string | null {
-  const name = entry.taskName;
-  if (name === null) return null;
-  const slash = name.indexOf("/");
-  return slash === -1 ? null : name.slice(0, slash);
-}
-
-/**
  * Tasks, each with every trial we hold. The cross-model unit of §8.4d.
  *
- * `org` scopes the result to one benchmark's tasks. Omitted (or `null`) means
- * the whole corpus, which is what the derived corpus row already is. An org
- * that owns no trials returns `[]` rather than everything — a filter that
- * silently widened would attribute another benchmark's runs to this one.
+ * `taskNames` scopes the result to one benchmark by exact membership — the
+ * qualified `org-tag/name` strings that benchmark's own task list serves.
+ * `null` means the whole corpus, which is what the derived corpus row is.
+ *
+ * Membership rather than a prefix, because a benchmark's publication org and
+ * its tasks' org tag are different strings: `GET /datasets` serves gair's
+ * publication as `org: "gair"` while its tasks are tagged `agencybench`. A
+ * prefix join on the publication org showed gair an empty tab over real runs.
+ *
+ * An empty set returns `[]` rather than everything. The caller passes one
+ * while membership is still loading, and a filter that silently widened would
+ * attribute every trial to whichever benchmark happened to be open.
  */
-export function listTaskGroups(org: string | null = null): readonly TaskGroup[] {
+export function listTaskGroups(
+  taskNames: ReadonlySet<string> | null = null,
+): readonly TaskGroup[] {
   const byTask = new Map<string, RealTrialIndexEntry[]>();
   for (const entry of TRIAL_INDEX) {
-    if (org !== null && trialTaskOrg(entry) !== org) continue;
+    if (taskNames !== null && (entry.taskName === null || !taskNames.has(entry.taskName)))
+      continue;
     const key = taskVersionKey(entry);
     const group = byTask.get(key) ?? [];
     group.push(entry);
