@@ -130,9 +130,11 @@ Cancellation is an idempotent intent, not an immediate terminal claim.
    of losing the operator's intent.
 3. Repeating the endpoint for a `cancel_requested` run reissues the same
    Temporal cancellation request and remains safe.
-4. The dataset workflow catches cancellation, performs bounded staging cleanup,
-   records `status=cancelled`, `stage=complete`, and `finished_at`, then
-   preserves Temporal's cancelled outcome.
+4. The dataset workflow catches cancellation, runs a bounded cancellation
+   finalizer, records `status=cancelled`, `stage=complete`, and `finished_at`,
+   then preserves Temporal's cancelled outcome. The finalizer retains the
+   staging envelope as evidence; ticket 124 remains the sole owner of envelope
+   reclamation and this path never introduces recursive deletion.
 5. If dispatching cancellation fails, the row remains `cancel_requested` with
    a stable cancellation-dispatch error. The UI shows the error and allows the
    administrator to retry the same intent.
