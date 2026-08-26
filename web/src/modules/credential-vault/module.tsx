@@ -19,9 +19,13 @@
  *    names the wrong file and the command that mints the right one is worth
  *    more than every hint on this page, and burying it in small grey text
  *    throws that away.
- * 4. **The tier is on every row.** A BYO credential means self-testing only
- *    (D14), and a contributor who discovers that at submission time has
- *    already spent the run.
+ * 4. **It describes what is, and does not pre-deny what is not.** This panel
+ *    used to assert that runs on your own credential were "self-testing only"
+ *    and could never be delivered against an RFQ or counted in a benchmark.
+ *    That was false: nothing filters a run out of a benchmark by credential
+ *    source (counting turns on the receipt, not on whose key paid), and
+ *    marketplace delivery rules are not settled. Copy here states the funding
+ *    and metering facts and leaves unsettled policy unstated.
  *
  * Provider and kind options come from the agent roster, not a table here —
  * see `lib/credential-catalog.ts`.
@@ -104,10 +108,11 @@ export default function CredentialVault({
 
       {config.showTierNotice ? (
         <p className="border-b border-border-soft bg-elev px-3 py-2 text-[11.5px] leading-relaxed text-muted">
-          Runs on your own credential are metered for compute only and are{" "}
-          <b className="font-medium text-text">for self-testing</b> — they cannot
-          be delivered against an RFQ or counted in a benchmark. OAuth is the
-          cheaper path for every provider here.
+          Your credential funds the model calls; the platform{" "}
+          <b className="font-medium text-text">meters compute</b>. Runs made
+          with it are recorded and receipted like any other run. Where a
+          provider offers both, an OAuth subscription is usually cheaper than
+          per-token API billing.
         </p>
       ) : null}
 
@@ -186,7 +191,6 @@ function CredentialRow({
           {/* The server's own six-state read. Separate from `usable`, because
               `expiring soon` is runnable and still worth saying out loud. */}
           <Chip tone={health.tone}>{health.label}</Chip>
-          <Chip tone="warn">self-testing only</Chip>
           <span className="font-mono text-[10.5px] text-faint">
             added {new Date(credential.createdAt).toLocaleDateString()}
             {credential.lastUsedAt

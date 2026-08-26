@@ -80,8 +80,15 @@ export type CredentialHealth =
   | "unsupported"
   | "unknown";
 
-/** Which tier a run under this credential records (D14). Only `platform` is
- *  eligible for delivery, sampling, or benchmark inclusion. */
+/**
+ * Whose credential paid for a run's model spend.
+ *
+ * What this actually gates, as built: `submission_eligibility.py` requires
+ * platform-metered gate evidence for a submission whose target is `rfq` or
+ * `catalog`, and exempts `review_only`. Nothing filters a run out of a
+ * benchmark by credential source — benchmark counting turns on the receipt
+ * (`host_attested`), not on whose key paid.
+ */
 export type CredentialSource =
   | "platform"
   | "byo_oauth"
