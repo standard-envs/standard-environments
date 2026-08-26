@@ -198,6 +198,35 @@ remembering to extend `REDACTED_FIELDS`.
 `if not detail.redacted:` guard in `get_trial` — but I would not make that call
 silently on your behalf.
 
+#### Amendment (controller, recorded — no code change on this branch)
+
+**Decision: approved as built.** `trial_uri`, `harbor_payload`, and
+`submitted_by` are withheld from non-owners; admins read unredacted.
+
+**With one correction to the long-term shape.** The principal requires runs to
+be *attributed* — "the user's name should be attributed to the run" — so
+nulling `submitted_by` is the right **interim**, not the destination. The end
+state is that a non-owner sees the contributor's public **handle**
+(`contributors.handle`, `services/api/src/ge_api/db/tables/identity.py:135` —
+`Text`, `nullable=False`, `unique=True`) in place of the raw `user_id`, rather
+than seeing nothing.
+
+That distinction is the whole point: `submitted_by` is an internal user id and
+publishing it is an identifier leak; a handle is a chosen public name and
+publishing it is attribution. Withholding the id was correct; withholding
+*attribution* is not the goal.
+
+**Ticket 123 (leaderboards) owns adding it.** What that ticket needs to do:
+join `contributors` on `Trial.submitted_by`, project `handle` into `TrialRead`
+as a new field, and drop `submitted_by` from `REDACTED_FIELDS` in
+`services/trial_projection.py` — the constant is named once precisely so this
+is a one-line change plus a projection. `trial_uri` and `harbor_payload` stay
+redacted regardless; they are filesystem disclosure, not attribution, and 123
+should not touch them.
+
+Until then the interim stands: a stranger sees the run, its scores, and its
+agent, and does not see who ran it.
+
 ### Gap 9 — not a serializer addition; deliberately not built
 
 Your condition was "only if it is a small serializer addition over data already
@@ -222,6 +251,57 @@ the trajectory over SSE for callers its own rules admit, so the data is not
 unreachable today — it is unreachable *for this new class of reader*, and
 deciding what a benchmark viewer may see of someone else's transcript is the
 same disclosure question as the redaction above, one level deeper.
+
+## Follow-on tickets this branch recommends
+
+Neither is started; both are scoped here so the next lane does not re-derive
+the analysis.
+
+### Gap 9 — a benchmark trial's trajectory, for readers who do not own it
+
+**Why it is a ticket.** The trajectory is a file, not a column. Reaching it
+means `Trial.job_id` → `JobSubmission.output_dir` → `safe_trial_directory()` →
+`read_meta()` → `read_authoritative()`, all of it filesystem I/O on the API
+host.
+
+**The three things the ticket has to decide, in order:**
+
+1. **Reconcile two authorization rules.** `_may_read_job_stream` gates the
+   stream today and has draft-based logic that is *not* `trial_visible_to`. A
+   benchmark viewer passes the second and fails the first. Which rule wins, and
+   whether they merge, is the ticket's first decision and everything else
+   depends on it.
+2. **Decide what a stranger sees of someone else's transcript.** This is the
+   same disclosure question as the redaction above, one level deeper and
+   harder: a trajectory contains the agent's actual tool calls and outputs,
+   which can include file paths, environment detail, and task content. The
+   `redacted` flag and `REDACTED_FIELDS` give it a pattern to follow.
+3. **Handle the absent directory.** Every trial ingested from another machine
+   has no `output_dir` on this host. That is the normal case in production, not
+   an edge case, and the endpoint's shape should make it a first-class answer
+   rather than a 404 that reads as "no such trial".
+
+Suggested shape: extend `GET /trials/{id}/stream`'s authorization rather than
+adding a field to `GET /trials/{id}`, so trajectory access keeps one code path.
+
+### Gap 11 — a trials aggregate, so benchmarks can rank by popularity
+
+The UI brief asks to rank benchmarks by "top or most popular". Gap 8 made the
+underlying trials readable, which is the precondition — but nothing aggregates
+them, so a client ranks by issuing one `?task_id=` request per task. For a
+480-task corpus that is 480 requests to sort one list.
+
+**Shape:** the same facet pattern this branch already built, pointed at
+`trials`. `GET /trials/facets?field=task_id` or a `trial_count` on the dataset
+membership row. It is a `GROUP BY` over a table that already has
+`ix_trials_task_id_started_at`, so the index is in place.
+
+**One thing to get right:** the count must be computed under
+`trial_visible_to`, or two principals will see different popularity rankings
+for the same public corpus — the same trap `GET /tasks/facets` avoids by
+scoping to `benchmark` rather than to the caller. Given trials of benchmark
+tasks are readable by everyone, scoping the aggregate to benchmark tasks makes
+it principal-invariant for free.
 
 ## The blurring concern, closed
 
@@ -330,13 +410,13 @@ returned every one to green.
    the publisher writes; if the publisher's shape drifts, these tests will not
    notice — `test_harbor_dataset_publish_isolation` is what covers that.
 
-6. **I redacted three fields the ruling did not mention, on my own judgement.**
-   See gap 8 above. `trial_uri` publishes the operator's home directory and
-   `harbor_payload` embeds it plus the run config; the scrubber does not touch
-   either. I judged "readable by all authenticated users" to be a decision about
-   *results*, not about the machine that produced them, and implemented the
-   narrow reading. It is a one-line revert if you disagree, and it is the single
-   thing in this branch I would most want a second opinion on.
+6. **I redacted three fields the ruling did not mention — approved, with one
+   amendment.** See gap 8 and its amendment above. The controller approved the
+   redaction as built and corrected the long-term shape: runs must be
+   *attributed*, so the destination is a public `contributors.handle` in place
+   of `submitted_by`, not nothing. Ticket 123 owns adding it; this branch's
+   redaction is the correct interim. `trial_uri` and `harbor_payload` stay
+   redacted regardless — those are filesystem disclosure, not attribution.
 
 7. **The route canary cannot see aggregate leaks.** `GET /tasks/facets` returns
    counts, not task rows, so `_task_bearing_routes` will never flag it however
@@ -346,12 +426,10 @@ returned every one to green.
    structural guard does not cover this class and someone should know that
    before adding a second aggregate endpoint.
 
-8. **`GET /trials` ranking still is not popularity.** Gap 8 makes trial counts
-   per task readable, which is what the UI needs to rank benchmarks by how often
-   they have been run — but nothing aggregates it yet. A client ranks by issuing
-   `?task_id=` per task, which is N requests. If the brief's "most popular"
-   ranking is wanted server-side, that is a facet-shaped endpoint over `trials`
-   and a natural gap 11.
+8. **`GET /trials` ranking still is not popularity.** Gap 8 made the trials
+   readable, which is the precondition, but nothing aggregates them — a client
+   ranks by issuing one `?task_id=` request per task. Scoped as gap 11 under
+   "Follow-on tickets" above.
 
 9. **No review has run on this diff.** Per your instruction, no subagents, Devin,
    or Codex were dispatched. The repo's rule 6 sequence is therefore incomplete
