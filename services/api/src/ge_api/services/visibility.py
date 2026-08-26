@@ -115,10 +115,19 @@ def trial_visible_to(principal: Principal) -> sa.ColumnElement[bool]:
     nothing, which is the safe direction.
 
     **This widens who may read a trial, not what a trial says.** A trial the
-    caller did not submit is projected through `public_trial_read`, which
-    withholds `trial_uri` and `harbor_payload`; both carry the operator's
-    absolute filesystem paths and the full run configuration, and neither is
-    part of what makes a benchmark result meaningful.
+    caller did not submit is projected through
+    `services.trial_projection.trial_read`, which nulls the fields named in
+    `REDACTED_FIELDS` -- `trial_uri` and `submitted_by` -- and sets
+    `redacted`. `harbor_payload` is withheld separately, by `get_trial`
+    declining to attach it when `redacted` is set, because it is a field of
+    `TrialDetail` rather than of the `TrialRead` the projection returns.
+
+    Two mechanisms rather than one, and the split is worth knowing: the
+    projection covers every route returning a trial, while the payload guard
+    covers only the detail route that has a payload to return. `trial_uri`
+    carries the operator's absolute filesystem path and `harbor_payload`
+    embeds it alongside the full run configuration; neither is part of what
+    makes a benchmark result meaningful.
     """
     if principal.is_admin:
         return sa.true()

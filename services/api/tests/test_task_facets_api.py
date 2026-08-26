@@ -118,12 +118,18 @@ async def test_facets_route_is_not_swallowed_by_the_task_id_route(
 async def test_facet_counts_agree_with_the_filter_they_feed(client, corpus) -> None:
     """**The property that makes a chip trustworthy.**
 
-    Every value the facet reports is handed straight back as `?domain=` on
-    `GET /tasks`, and the two totals must match. A facet that counts on a
-    different scope from the list it links to produces chips that lie, and
-    nothing else in the suite would catch it.
+    Every value the facet reports is handed back as
+    `?domain=X&visibility=benchmark` on `GET /tasks`, and the two totals must
+    match. A facet that counts on a different scope from the list it links to
+    produces chips that lie, and nothing else in the suite would catch it.
+
+    Both parameters, because that is the documented contract on the facets
+    route. `test_the_pairing_is_load_bearing` below is what proves the second
+    one is doing work rather than decorating the query.
     """
     body = (await client.get("/tasks/facets", headers=as_user(READER))).json()
+    assert _values(body), "an empty tally would make this test vacuous"
+
     for value, count in _values(body):
         # `params=` rather than an f-string: "Investment Banking" has a space,
         # and hand-encoding it is how a test starts asserting against a query
@@ -136,9 +142,89 @@ async def test_facet_counts_agree_with_the_filter_they_feed(client, corpus) -> N
             )
         ).json()
         assert page["total"] == count, (
-            f"facet says {count} tasks in {value!r} but ?domain= returns "
-            f"{page['total']}"
+            f"facet says {count} tasks in {value!r} but the paired query "
+            f"returns {page['total']}"
         )
+
+
+async def test_the_pairing_is_load_bearing(client, session, corpus) -> None:
+    """**Why the contract names two parameters, demonstrated.**
+
+    The facets endpoint tallies the shared corpus; `GET /tasks` shows what the
+    *caller* may see. With a private task of the caller's own in a tallied
+    domain those scopes diverge, and a chip linking to `?domain=` alone reads
+    one number and lands on a longer list.
+
+    Asserted as a real divergence rather than described in a docstring: the
+    unpaired query must return *more* than the chip count, and the paired one
+    must return exactly it. If someone later "fixes" the mismatch by making
+    the tally principal-scoped, the first assertion fails and they are forced
+    to read why that is the wrong direction.
+    """
+    await _task(
+        session,
+        name="private-bank",
+        domain="Investment Banking",
+        visibility=TaskVisibility.PRIVATE,
+        provenance=TaskProvenance.CONTRIBUTED,
+        contributor_id=READER,
+    )
+
+    chip_count = dict(
+        _values((await client.get("/tasks/facets", headers=as_user(READER))).json())
+    )["Investment Banking"]
+    assert chip_count == 3, "the tally must stay corpus-scoped"
+
+    unpaired = (
+        await client.get(
+            "/tasks",
+            params={"domain": "Investment Banking"},
+            headers=as_user(READER),
+        )
+    ).json()
+    paired = (
+        await client.get(
+            "/tasks",
+            params={"domain": "Investment Banking", "visibility": "benchmark"},
+            headers=as_user(READER),
+        )
+    ).json()
+
+    assert unpaired["total"] == chip_count + 1, (
+        "the caller's own private task should make the unpaired list longer "
+        "than the chip count -- if it does not, this test has stopped "
+        "demonstrating why the contract needs both parameters"
+    )
+    assert paired["total"] == chip_count
+
+
+async def test_a_stranger_sees_the_pairing_agree_anyway(
+    client, session, corpus
+) -> None:
+    """The divergence is the owner's alone; nobody else can even see it.
+
+    A second principal cannot see READER's private task, so paired and
+    unpaired agree for them. Worth pinning because it locates the mismatch
+    precisely -- it is a scope difference, not a broken filter, and it affects
+    exactly the people who own private work in a tallied domain.
+    """
+    await _task(
+        session,
+        name="private-bank-2",
+        domain="Investment Banking",
+        visibility=TaskVisibility.PRIVATE,
+        provenance=TaskProvenance.CONTRIBUTED,
+        contributor_id=READER,
+    )
+
+    unpaired = (
+        await client.get(
+            "/tasks",
+            params={"domain": "Investment Banking"},
+            headers=as_user(OTHER),
+        )
+    ).json()
+    assert unpaired["total"] == 3
 
 
 async def test_difficulty_is_facetable_and_skips_nulls(client, corpus) -> None:

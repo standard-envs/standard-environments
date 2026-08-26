@@ -210,10 +210,24 @@ async def list_task_facets(
     """Tally one column across the curated corpus.
 
     This is the index a sector chip row is built from: the counts *are* the
-    navigation, and clicking a value hands it straight back as `?domain=` on
+    navigation, and clicking a value hands it straight back as a filter on
     `GET /tasks`. Without it the frontend walks the whole task list page by
     page to derive the same tally -- three requests for today's 480 tasks, and
     growing with the corpus for a number the database computes in one scan.
+
+    **Contract: a chip must link to `?{field}={value}&visibility=benchmark`,
+    both parameters.** This endpoint tallies the shared corpus; `GET /tasks`
+    shows everything the *caller* may see. Those are different scopes on
+    purpose -- see the note on `benchmark` scoping below -- so a chip linking
+    to `?domain=X` alone reads "3" and lands on 4 rows for any caller who
+    happens to own a private task in that domain. `?visibility=benchmark`
+    narrows the list to exactly what was counted, and it is not a new
+    parameter: `GET /tasks` has always accepted it.
+
+    Stated here rather than fixed by widening the tally, because the tally is
+    the half that is right. Making the counts principal-scoped would make two
+    people disagree about how big a sector is, which is worse than a client
+    having to send a second parameter that already exists.
 
     **Scoped to `benchmark` visibility**, not to everything the caller may see.
     A sector index is a statement about the shared corpus; folding in the

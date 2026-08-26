@@ -284,6 +284,13 @@ host.
 Suggested shape: extend `GET /trials/{id}/stream`'s authorization rather than
 adding a field to `GET /trials/{id}`, so trajectory access keeps one code path.
 
+**Noted from PR 80 review (info, no code change):** a benchmark viewer can now
+read `GET /trials/{id}` but still cannot read `GET /trials/{id}/stream` for the
+same trial, because the stream is gated by `_may_read_job_stream` and the
+detail by `trial_visible_to`. That asymmetry is intentional and is exactly the
+gap-9 boundary recorded above — reconciling the two rules is decision 1 of that
+ticket, not a defect in this branch.
+
 ### Gap 11 — a trials aggregate, so benchmarks can rank by popularity
 
 The UI brief asks to rank benchmarks by "top or most popular". Gap 8 made the
