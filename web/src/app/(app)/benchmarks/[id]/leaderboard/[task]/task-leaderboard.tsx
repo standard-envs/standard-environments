@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 
 import { listTaskGroups } from "@/data/real";
 
@@ -20,6 +21,7 @@ export function TaskLeaderboard({
   datasetId: string;
   taskName: string;
 }) {
+  const router = useRouter();
   const group = listTaskGroups(null).find(
     (candidate) => candidate.taskName === taskName,
   );
@@ -96,7 +98,7 @@ export function TaskLeaderboard({
                 title="Open this model's best run"
                 onClick={() => {
                   if (entry.bestTrialId) {
-                    window.location.assign(`/bench/${entry.bestTrialId}`);
+                    router.push(`/bench/${entry.bestTrialId}`);
                   }
                 }}
               >
