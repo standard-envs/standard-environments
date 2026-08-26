@@ -3,30 +3,31 @@
 /**
  * The credential vault, OpenRouter-style (SPEC §5.3c, §8.4j — ticket 101).
  *
- * Three things this module is careful about, in descending order of how badly
+ * Four things this module is careful about, in descending order of how badly
  * getting them wrong would hurt:
  *
  * 1. **It never renders a secret, because it is never given one.** The module
  *    contract hands it `Credential[]`, which has no secret field, and the
  *    server has no endpoint that would populate one. The only place a secret
  *    exists in this file is inside the add form's own component state, and it
- *    is cleared on submit.
+ *    is cleared before the request is awaited.
  * 2. **An unusable credential is shown disabled with its reason, not hidden.**
  *    A missing row makes "why can I not run Codex?" unanswerable, which is the
  *    exact support thread SPEC §8.4a's derived-selector rule exists to
  *    prevent.
- * 3. **The tier is on every row.** A BYO credential means self-testing only
+ * 3. **The server's refusal is rendered verbatim and prominently.** A 422 that
+ *    names the wrong file and the command that mints the right one is worth
+ *    more than every hint on this page, and burying it in small grey text
+ *    throws that away.
+ * 4. **The tier is on every row.** A BYO credential means self-testing only
  *    (D14), and a contributor who discovers that at submission time has
  *    already spent the run.
  *
- * The 8-character floor is checked here as well as on the server. That is not
- * a duplicated rule — the server refuses independently and is the authority —
- * it is the same number said in the place that can say it without a round
- * trip, with the reason attached, because "invalid credential" makes a person
- * retype the same thing.
+ * Provider and kind options come from the agent roster, not a table here —
+ * see `lib/credential-catalog.ts`.
  */
 
-import { useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Chip, Glyph } from "@/components/ui/chip";
@@ -36,6 +37,16 @@ import {
   type CredentialKind,
   type CredentialProvider,
 } from "@/contracts";
+import {
+  KIND_LABEL,
+  expiryNote,
+  healthPresentation,
+  providerGlyph,
+  providerLabel,
+  providerOptionsFromRoster,
+  secretDescriptor,
+  type ProviderOption,
+} from "@/lib/credential-catalog";
 import { cn } from "@/lib/utils";
 
 import type { ModuleProps } from "../types";
@@ -43,83 +54,9 @@ import type { CredentialVaultConfig } from "./manifest";
 
 type Props = ModuleProps<
   CredentialVaultConfig,
-  "credentials",
+  "credentials" | "agentRoster",
   "credentials.add" | "credentials.revoke"
 >;
-
-const PROVIDER_LABEL: Record<CredentialProvider, string> = {
-  anthropic: "Anthropic",
-  openai: "OpenAI",
-  google: "Google",
-  openrouter: "OpenRouter",
-  antigravity: "Antigravity (agy)",
-};
-
-/** Two letters, not an icon font: the glyph has to survive a font that has not
- *  loaded and a theme that inverted underneath it. */
-const PROVIDER_GLYPH: Record<CredentialProvider, string> = {
-  anthropic: "AN",
-  openai: "OA",
-  google: "GO",
-  openrouter: "OR",
-  antigravity: "AG",
-};
-
-const KIND_LABEL: Record<CredentialKind, string> = {
-  oauth_subscription: "OAuth subscription",
-  api_key: "API key",
-};
-
-/** What each kind's secret actually looks like, so the field says what to
- *  paste rather than "secret". A Codex credential is a whole file, and nobody
- *  guesses that from a password box. */
-const SECRET_HINT: Record<CredentialProvider, Record<CredentialKind, string>> = {
-  anthropic: {
-    oauth_subscription: "Token from `claude setup-token`",
-    api_key: "sk-ant-…",
-  },
-  openai: {
-    oauth_subscription: "Contents of ~/.codex/auth.json",
-    api_key: "sk-…",
-  },
-  google: {
-    oauth_subscription: "Terms unverified — stored, not runnable",
-    api_key: "AIza…",
-  },
-  openrouter: {
-    oauth_subscription: "OpenRouter OAuth is not supported",
-    api_key: "sk-or-v1-…",
-  },
-  antigravity: {
-    oauth_subscription:
-      "Contents of ~/.gemini/antigravity-cli/antigravity-oauth-token",
-    api_key: "The Antigravity CLI has no API-key path",
-  },
-};
-
-/** Which kinds each provider can actually be used with.
- *
- * Not cosmetic: offering a kind whose mapping `env_for` refuses puts a choice
- * in the picker that fails at launch, after the user committed to it. This was
- * `provider !== "openrouter"` inline, which stopped being the rule the moment
- * a second single-kind provider existed. `agy` has no API-key path at all and
- * OpenRouter has no OAuth one.
- */
-const PROVIDER_KINDS: Record<CredentialProvider, readonly CredentialKind[]> = {
-  anthropic: ["oauth_subscription", "api_key"],
-  openai: ["oauth_subscription", "api_key"],
-  google: ["oauth_subscription", "api_key"],
-  openrouter: ["api_key"],
-  antigravity: ["oauth_subscription"],
-};
-
-const ALL_PROVIDERS: readonly CredentialProvider[] = [
-  "anthropic",
-  "openai",
-  "google",
-  "openrouter",
-  "antigravity",
-];
 
 export default function CredentialVault({
   instanceId,
@@ -128,16 +65,32 @@ export default function CredentialVault({
   actions,
 }: Props) {
   const [adding, setAdding] = useState(false);
-  const credentials = data.credentials;
-  const providers =
-    config.providers.length > 0 ? config.providers : ALL_PROVIDERS;
+  const [showRevoked, setShowRevoked] = useState(false);
+  const options = useMemo(
+    () => providerOptionsFromRoster(data.agentRoster, config.providers),
+    [config.providers, data.agentRoster],
+  );
+
+  const live = data.credentials.filter((credential) => !credential.revokedAt);
+  const revoked = data.credentials.filter((credential) => credential.revokedAt);
+  const shown = showRevoked ? data.credentials : live;
 
   return (
     <div>
       <header className="flex items-center gap-2.5 border-b border-border-soft px-3 py-3">
         <span className="section-label">Stored credentials</span>
-        <Chip>{credentials.length}</Chip>
+        <Chip>{live.length}</Chip>
         <div className="flex-1" />
+        {revoked.length > 0 ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-pressed={showRevoked}
+            onClick={() => setShowRevoked((v) => !v)}
+          >
+            {showRevoked ? "Hide revoked" : `Show revoked (${revoked.length})`}
+          </Button>
+        ) : null}
         {config.allowAdd ? (
           <Button
             variant={adding ? "ghost" : "primary"}
@@ -161,7 +114,7 @@ export default function CredentialVault({
       {adding && config.allowAdd ? (
         <AddCredentialForm
           instanceId={instanceId}
-          providers={providers}
+          options={options}
           onCancel={() => setAdding(false)}
           onSubmit={async (draft) => {
             await actions["credentials.add"](draft);
@@ -170,7 +123,7 @@ export default function CredentialVault({
         />
       ) : null}
 
-      {credentials.map((credential) => (
+      {shown.map((credential) => (
         <CredentialRow
           key={credential.id}
           credential={credential}
@@ -179,7 +132,7 @@ export default function CredentialVault({
         />
       ))}
 
-      {credentials.length === 0 && !adding ? (
+      {shown.length === 0 && !adding ? (
         <div className="grid place-items-center gap-2 px-3 py-10 text-center">
           <div className="text-[24px] opacity-35">◈</div>
           <p className="max-w-[330px] text-[12.5px] leading-relaxed text-faint">
@@ -203,6 +156,9 @@ function CredentialRow({
   onRevoke: () => void;
 }) {
   const revoked = Boolean(credential.revokedAt);
+  const health = healthPresentation(credential.health);
+  const expiry = expiryNote(credential.expiresAt);
+
   return (
     <div
       className={cn(
@@ -211,7 +167,7 @@ function CredentialRow({
       )}
     >
       <Glyph tone={credential.usable ? "accent" : "faint"} size="lg">
-        {PROVIDER_GLYPH[credential.provider]}
+        {providerGlyph(credential.provider)}
       </Glyph>
 
       <div className="min-w-0 flex-1">
@@ -223,16 +179,20 @@ function CredentialRow({
           </span>
         </div>
         <div className="mt-1 flex flex-wrap items-center gap-1.5">
-          <Chip>{PROVIDER_LABEL[credential.provider]}</Chip>
+          <Chip>{providerLabel(credential.provider)}</Chip>
           <Chip tone={credential.kind === "oauth_subscription" ? "ok" : "neutral"}>
             {KIND_LABEL[credential.kind]}
           </Chip>
+          {/* The server's own six-state read. Separate from `usable`, because
+              `expiring soon` is runnable and still worth saying out loud. */}
+          <Chip tone={health.tone}>{health.label}</Chip>
           <Chip tone="warn">self-testing only</Chip>
           <span className="font-mono text-[10.5px] text-faint">
             added {new Date(credential.createdAt).toLocaleDateString()}
             {credential.lastUsedAt
               ? ` · used ${new Date(credential.lastUsedAt).toLocaleDateString()}`
               : " · never used"}
+            {expiry ? ` · ${expiry}` : ""}
           </span>
         </div>
         {credential.unusableReason ? (
@@ -251,14 +211,17 @@ function CredentialRow({
   );
 }
 
+const FIELD =
+  "h-7 w-full rounded-[var(--radius)] border border-border bg-elev px-2 text-[12.5px] text-text outline-none focus:border-accent";
+
 function AddCredentialForm({
   instanceId,
-  providers,
+  options,
   onCancel,
   onSubmit,
 }: {
   instanceId: string;
-  providers: readonly CredentialProvider[];
+  options: readonly ProviderOption[];
   onCancel: () => void;
   onSubmit: (draft: {
     provider: CredentialProvider;
@@ -267,17 +230,81 @@ function AddCredentialForm({
     secret: string;
   }) => Promise<void>;
 }) {
-  const initialProvider = providers[0] ?? "anthropic";
-  const [provider, setProvider] = useState<CredentialProvider>(initialProvider);
-  const [kind, setKind] = useState<CredentialKind>(
-    PROVIDER_KINDS[initialProvider][0],
-  );
+  /**
+   * Both selections are *overrides*, null until the user makes one, and the
+   * effective provider/kind are derived from `options` on every render.
+   *
+   * Capturing them in state at mount looked equivalent and was not: the roster
+   * is a separate query, so a form opened before it resolves mounted with
+   * `options` empty, captured an empty kind, and then stayed on the "nothing to
+   * add" branch permanently even once the roster arrived. Deriving means late
+   * options simply populate, with no effect and no setState-in-render.
+   */
+  const [chosenProvider, setChosenProvider] = useState<string | null>(null);
+  const [chosenKind, setChosenKind] = useState<CredentialKind | null>(null);
+
+  const selected =
+    options.find((option) => option.provider === chosenProvider) ?? options[0];
+  // A kind that the newly-selected provider does not advertise falls back to
+  // its first, so the pair on screen is always one the server would accept.
+  const kind =
+    chosenKind && selected?.kinds.includes(chosenKind)
+      ? chosenKind
+      : selected?.kinds[0];
+
   const [label, setLabel] = useState("");
   const [secret, setSecret] = useState("");
+  const [sourceFile, setSourceFile] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
 
+  if (!selected || !kind) {
+    return (
+      <div className="border-b border-border-soft bg-panel px-3 py-3">
+        <p className="text-[12.5px] leading-relaxed text-muted">
+          The server advertises no credential-backed harness, so there is
+          nothing to add yet.
+        </p>
+        {/* Deliberately not a hardcoded fallback list: offering a provider the
+            server would refuse is worse than offering none. */}
+        <p className="mt-1 text-[11px] leading-relaxed text-faint">
+          Provider options come from the agent roster. If this is unexpected,
+          check that <code className="font-mono">GET /agents</code> is reachable.
+        </p>
+        <Button className="mt-2.5" variant="ghost" size="sm" onClick={onCancel}>
+          Cancel
+        </Button>
+      </div>
+    );
+  }
+
+  const descriptor = secretDescriptor(selected.provider, kind);
   const tooShort = secret.length > 0 && secret.length < MIN_CREDENTIAL_LENGTH;
+
+  function selectProvider(next: string) {
+    setChosenProvider(next);
+    // Clearing the kind override re-derives it from the new provider's own
+    // list, which is why there is no snap-to-valid branch here any more.
+    setChosenKind(null);
+    setSecret("");
+    setSourceFile(null);
+    setError(null);
+  }
+
+  async function readFile(file: File | undefined) {
+    if (!file) return;
+    setError(null);
+    try {
+      // Read in the browser and drop straight into the secret field. The file
+      // never reaches TanStack, localStorage, or any request but the one that
+      // stores it.
+      setSecret(await file.text());
+      setSourceFile(file.name);
+    } catch {
+      setError(`Could not read ${file.name}.`);
+    }
+  }
 
   async function submit() {
     if (secret.length < MIN_CREDENTIAL_LENGTH) {
@@ -294,9 +321,11 @@ function AddCredentialForm({
     // Clear browser-owned state before the network await. The request closure
     // is the only remaining reference and TanStack never receives this draft.
     setSecret("");
+    setSourceFile(null);
+    if (fileInput.current) fileInput.current.value = "";
     try {
       await onSubmit({
-        provider,
+        provider: selected.provider,
         kind,
         label: label.trim() || "Untitled",
         secret: submittedSecret,
@@ -304,14 +333,14 @@ function AddCredentialForm({
       setLabel("");
     } catch (caught) {
       const message = caught instanceof Error ? caught.message : "Could not store it.";
+      // Verbatim, minus any echo of what was just typed. The server's refusal
+      // names the mistake and the command that fixes it; paraphrasing it here
+      // would replace the one useful sentence with a worse one.
       setError(message.split(submittedSecret).join("[redacted]"));
     } finally {
       setBusy(false);
     }
   }
-
-  const field =
-    "h-7 w-full rounded-[var(--radius)] border border-border bg-elev px-2 text-[12.5px] text-text outline-none focus:border-accent";
 
   return (
     <div className="border-b border-border-soft bg-panel px-3 py-3">
@@ -320,27 +349,13 @@ function AddCredentialForm({
           <span className="font-mono text-[10.5px] text-faint">provider</span>
           <select
             id={`${instanceId}-provider`}
-            className={field}
-            value={provider}
-            onChange={(e) => {
-              const next = e.target.value as CredentialProvider;
-              setProvider(next);
-              // Constrain the kind to what the new provider actually offers.
-              // This was `if (next === "openrouter") setKind("api_key")`, which
-              // was correct while OpenRouter was the only single-kind provider
-              // and silently wrong the moment Antigravity arrived: switching to
-              // it with `api_key` selected left a pair the form still submits
-              // and `env_for` refuses, so the user got a 422 for a combination
-              // the picker had offered them. Keeping the current kind when it
-              // is still valid means changing provider does not quietly move a
-              // deliberate OAuth choice to an API key.
-              const offered = PROVIDER_KINDS[next];
-              if (!offered.includes(kind)) setKind(offered[0]);
-            }}
+            className={FIELD}
+            value={selected.provider}
+            onChange={(e) => selectProvider(e.target.value)}
           >
-            {providers.map((value) => (
-              <option key={value} value={value}>
-                {PROVIDER_LABEL[value]}
+            {options.map((option) => (
+              <option key={option.provider} value={option.provider}>
+                {option.label}
               </option>
             ))}
           </select>
@@ -350,13 +365,17 @@ function AddCredentialForm({
           <span className="font-mono text-[10.5px] text-faint">kind</span>
           <select
             id={`${instanceId}-kind`}
-            className={field}
+            className={FIELD}
             value={kind}
-            onChange={(e) => setKind(e.target.value as CredentialKind)}
+            onChange={(e) => {
+              setChosenKind(e.target.value as CredentialKind);
+              setSecret("");
+              setSourceFile(null);
+            }}
           >
-            {PROVIDER_KINDS[provider].map((offered) => (
-              <option key={offered} value={offered}>
-                {KIND_LABEL[offered]}
+            {selected.kinds.map((value) => (
+              <option key={value} value={value}>
+                {KIND_LABEL[value]}
               </option>
             ))}
           </select>
@@ -367,32 +386,61 @@ function AddCredentialForm({
         <span className="font-mono text-[10.5px] text-faint">label</span>
         <input
           id={`${instanceId}-label`}
-          className={field}
+          className={FIELD}
           value={label}
           placeholder="work subscription"
           onChange={(e) => setLabel(e.target.value)}
         />
       </label>
 
-      <label className="mt-2.5 grid gap-1">
-        <span className="font-mono text-[10.5px] text-faint">
-          {SECRET_HINT[provider][kind]}
-        </span>
+      <div className="mt-2.5 grid gap-1">
+        <label
+          className="font-mono text-[10.5px] text-faint"
+          htmlFor={`${instanceId}-secret`}
+        >
+          {descriptor.hint}
+        </label>
+        {descriptor.entry === "file" ? (
+          <div className="flex items-center gap-2">
+            <input
+              ref={fileInput}
+              id={`${instanceId}-file`}
+              type="file"
+              aria-label="credential file"
+              accept={descriptor.accept}
+              className="text-[11.5px] text-muted file:mr-2 file:rounded-[var(--radius)] file:border file:border-border file:bg-elev file:px-2 file:py-1 file:text-[11.5px] file:text-text"
+              onChange={(e) => void readFile(e.target.files?.[0])}
+            />
+            {sourceFile ? (
+              <Chip tone="ok">{sourceFile} loaded</Chip>
+            ) : (
+              <span className="font-mono text-[10.5px] text-faint">
+                or paste below
+              </span>
+            )}
+          </div>
+        ) : null}
         <textarea
           id={`${instanceId}-secret`}
           aria-label="credential secret"
-          rows={kind === "oauth_subscription" && provider === "openai" ? 4 : 2}
+          rows={descriptor.entry === "file" ? 4 : 2}
           className={cn(
             "w-full resize-y rounded-[var(--radius)] border bg-elev px-2 py-1.5 font-mono text-[11.5px] text-text outline-none focus:border-accent",
             tooShort ? "border-warn" : "border-border",
           )}
           value={secret}
-          onChange={(e) => setSecret(e.target.value)}
+          onChange={(e) => {
+            setSecret(e.target.value);
+            setSourceFile(null);
+          }}
         />
-      </label>
+      </div>
 
       {error ? (
-        <p role="alert" className="mt-2 rounded-[var(--radius)] border border-err bg-err-dim px-2 py-1.5 text-[11.5px] leading-relaxed text-err">
+        <p
+          role="alert"
+          className="mt-2.5 whitespace-pre-wrap rounded-[var(--radius)] border border-err bg-err-dim px-3 py-2.5 text-[12.5px] font-medium leading-relaxed text-err"
+        >
           {error}
         </p>
       ) : null}

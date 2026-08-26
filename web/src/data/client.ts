@@ -112,13 +112,15 @@ export const trialWireSchema = z.object({
   ),
 });
 
-const credentialProviderWireSchema = z.enum([
-  "anthropic",
-  "openai",
-  "google",
-  "openrouter",
-  "antigravity",
-]);
+/**
+ * Any non-empty provider string, not a closed enum.
+ *
+ * This schema is reached from `agentRosterWireSchema` as well as the credential
+ * list, and the server's `CredentialProvider` grows. A closed enum meant the
+ * first provider added server-side would fail validation and take the whole
+ * agent roster down with it, which is a worse failure than an unstyled row.
+ */
+const credentialProviderWireSchema = z.string().min(1);
 const credentialKindWireSchema = z.enum(["oauth_subscription", "api_key"]);
 const credentialSourceWireSchema = z.enum([
   "platform",
@@ -223,7 +225,12 @@ const credentialWireSchema = z.object({
   fingerprint: z.string().min(1),
   hint: z.string().min(1),
   credential_source: credentialSourceWireSchema,
-  health: z.string().min(1),
+  // `.catch` rather than a bare enum for the same reason as the provider: a
+  // health value we do not know degrades to "unknown", which is both the
+  // honest reading and a state the UI already renders.
+  health: z
+    .enum(["valid", "expiring_soon", "expired", "revoked", "unsupported", "unknown"])
+    .catch("unknown"),
   usable: z.boolean(),
   unusable_reason: z.string().min(1).nullable(),
   created_at: z.string().datetime({ offset: true }),
@@ -773,6 +780,7 @@ function credentialFromWire(
     fingerprint: wire.fingerprint,
     hint: wire.hint,
     credentialSource: wire.credential_source,
+    health: wire.health,
     usable: wire.usable,
     ...(wire.unusable_reason ? { unusableReason: wire.unusable_reason } : {}),
     createdAt: wire.created_at,
