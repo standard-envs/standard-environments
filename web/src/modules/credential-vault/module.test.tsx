@@ -50,6 +50,22 @@ export function rosterEntry(
   };
 }
 
+function credential(overrides: Partial<Credential> = {}): Credential {
+  return {
+    id: "cred",
+    provider: "openrouter",
+    kind: "api_key",
+    label: "a key",
+    fingerprint: "metadata",
+    hint: "sk-or-v1…safe",
+    credentialSource: "byo_api_key",
+    health: "valid",
+    usable: true,
+    createdAt: "2026-08-24T12:00:00Z",
+    ...overrides,
+  };
+}
+
 const ROSTER: readonly AgentRosterEntry[] = [
   rosterEntry("claude-code", "anthropic", ["oauth_subscription", "api_key"]),
   rosterEntry("codex", "openai", ["oauth_subscription", "api_key"]),
@@ -272,5 +288,232 @@ describe("revoking", () => {
   it("hides revoke when a host makes the panel an inventory", () => {
     renderVault(fixtures.credentials, { allowRevoke: false });
     expect(screen.queryByRole("button", { name: "Revoke" })).not.toBeInTheDocument();
+  });
+});
+
+describe("credential status on the row", () => {
+  it("renders the server's health, including the runnable-but-notable states", () => {
+    renderVault([
+      credential({ id: "a", health: "expiring_soon", label: "expiring" }),
+      credential({ id: "b", health: "unknown", label: "no expiry" }),
+      credential({ id: "c", health: "valid", label: "fine" }),
+    ]);
+
+    expect(screen.getByText("expiring soon")).toBeInTheDocument();
+    // `unknown` must not read as `valid`: it means we have not checked.
+    expect(screen.getByText("expiry unknown")).toBeInTheDocument();
+    expect(screen.getByText("valid")).toBeInTheDocument();
+  });
+
+  it("says when a credential expires, in whole days", () => {
+    renderVault([
+      credential({
+        id: "a",
+        health: "expiring_soon",
+        expiresAt: new Date(Date.now() + 3 * 86_400_000).toISOString(),
+      }),
+    ]);
+
+    expect(screen.getByText(/expires in 3 days/)).toBeInTheDocument();
+  });
+
+  it("hides revoked credentials until asked, and never offers to revoke one twice", async () => {
+    const user = userEvent.setup();
+    renderVault([
+      credential({ id: "live", label: "live key" }),
+      credential({
+        id: "dead",
+        label: "old key",
+        health: "revoked",
+        usable: false,
+        revokedAt: "2026-08-01T12:00:00Z",
+      }),
+    ]);
+
+    expect(screen.queryByText("old key")).not.toBeInTheDocument();
+    expect(screen.getByText("1")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Show revoked (1)" }));
+
+    expect(screen.getByText("old key")).toBeInTheDocument();
+    // The row is history, not an action: one Revoke button, for the live one.
+    expect(screen.getAllByRole("button", { name: "Revoke" })).toHaveLength(1);
+  });
+});
+
+describe("what the add form offers", () => {
+  it("offers exactly the providers and kinds the roster advertises", async () => {
+    const user = userEvent.setup();
+    renderVault(fixtures.credentials, {}, {}, [
+      rosterEntry("openrouter", "openrouter", ["api_key"]),
+    ]);
+
+    await user.click(screen.getByRole("button", { name: "+ Add credential" }));
+
+    const provider = screen.getByLabelText("provider") as HTMLSelectElement;
+    expect([...provider.options].map((o) => o.textContent)).toEqual(["OpenRouter"]);
+    const kind = screen.getByLabelText("kind") as HTMLSelectElement;
+    // OpenRouter is API-key only on the server side; the form must not offer
+    // an OAuth pair the API would refuse.
+    expect([...kind.options].map((o) => o.textContent)).toEqual(["API key"]);
+  });
+
+  it("offers a provider it ships no descriptor for, under the server's own name", async () => {
+    const user = userEvent.setup();
+    renderVault(fixtures.credentials, {}, {}, [
+      rosterEntry("antigravity-cli", "antigravity", ["oauth_subscription"]),
+    ]);
+
+    await user.click(screen.getByRole("button", { name: "+ Add credential" }));
+
+    const provider = screen.getByLabelText("provider") as HTMLSelectElement;
+    expect([...provider.options].map((o) => o.textContent)).toEqual(["antigravity"]);
+    expect(screen.getByText("Paste the credential")).toBeInTheDocument();
+  });
+
+  it("says so rather than guessing when the roster advertises nothing", async () => {
+    const user = userEvent.setup();
+    renderVault(fixtures.credentials, {}, {}, []);
+
+    await user.click(screen.getByRole("button", { name: "+ Add credential" }));
+
+    expect(
+      screen.getByText(/advertises no credential-backed harness/),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText("provider")).not.toBeInTheDocument();
+  });
+
+  it("narrows to the deployment's configured providers", async () => {
+    const user = userEvent.setup();
+    renderVault(fixtures.credentials, { providers: ["openai"] });
+
+    await user.click(screen.getByRole("button", { name: "+ Add credential" }));
+
+    const provider = screen.getByLabelText("provider") as HTMLSelectElement;
+    expect([...provider.options].map((o) => o.textContent)).toEqual(["OpenAI"]);
+  });
+});
+
+describe("supplying the secret", () => {
+  it("offers a file picker where the secret is a file, and reads it in the browser", async () => {
+    const user = userEvent.setup();
+    const add = vi.fn(async () => {});
+    renderVault(fixtures.credentials, {}, { "credentials.add": add }, [
+      rosterEntry("codex", "openai", ["oauth_subscription"]),
+    ]);
+
+    await user.click(screen.getByRole("button", { name: "+ Add credential" }));
+    const contents = '{"tokens":{"access_token":"codex-token-value"}}';
+    await user.upload(
+      screen.getByLabelText("credential file"),
+      new File([contents], "auth.json", { type: "application/json" }),
+    );
+
+    expect(await screen.findByText("auth.json loaded")).toBeInTheDocument();
+    // Read client-side straight into the field: the file reaches exactly one
+    // request and nothing else.
+    expect(screen.getByLabelText("credential secret")).toHaveValue(contents);
+
+    await user.click(screen.getByRole("button", { name: "Store credential" }));
+    expect(add).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: "openai",
+        kind: "oauth_subscription",
+        secret: contents,
+      }),
+    );
+  });
+
+  it("offers no file picker for a pasted key", async () => {
+    const user = userEvent.setup();
+    renderVault(fixtures.credentials, {}, {}, [
+      rosterEntry("openrouter", "openrouter", ["api_key"]),
+    ]);
+
+    await user.click(screen.getByRole("button", { name: "+ Add credential" }));
+
+    expect(screen.queryByLabelText("credential file")).not.toBeInTheDocument();
+    expect(screen.getByText("sk-or-v1-…")).toBeInTheDocument();
+  });
+
+  it("clears a loaded file when the pair changes, so a stale secret cannot be submitted", async () => {
+    const user = userEvent.setup();
+    renderVault(fixtures.credentials, {}, {}, [
+      rosterEntry("codex", "openai", ["oauth_subscription", "api_key"]),
+    ]);
+
+    await user.click(screen.getByRole("button", { name: "+ Add credential" }));
+    await user.upload(
+      screen.getByLabelText("credential file"),
+      new File(['{"a":"b-long-enough"}'], "auth.json", { type: "application/json" }),
+    );
+    expect(await screen.findByText("auth.json loaded")).toBeInTheDocument();
+
+    await user.selectOptions(screen.getByLabelText("kind"), "api_key");
+
+    expect(screen.getByLabelText("credential secret")).toHaveValue("");
+    expect(screen.queryByText("auth.json loaded")).not.toBeInTheDocument();
+  });
+});
+
+describe("what the server says when it refuses", () => {
+  it("renders the API's refusal verbatim, as an alert", async () => {
+    const user = userEvent.setup();
+    // The shape PR 83 adds: names the wrong file AND the command that mints
+    // the right one. Paraphrasing it would replace the useful sentence.
+    const detail =
+      "that is ~/.codex/config.toml, not an auth bundle; mint one with `codex login --api-key`";
+    const add = vi.fn(async () => {
+      throw new Error(detail);
+    });
+    renderVault(fixtures.credentials, {}, { "credentials.add": add }, [
+      rosterEntry("codex", "openai", ["oauth_subscription"]),
+    ]);
+
+    await user.click(screen.getByRole("button", { name: "+ Add credential" }));
+    await user.type(
+      screen.getByLabelText("credential secret"),
+      "a-secret-long-enough-to-send",
+    );
+    await user.click(screen.getByRole("button", { name: "Store credential" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(detail);
+  });
+
+  it("never echoes the rejected secret back into the error", async () => {
+    const user = userEvent.setup();
+    const secret = "sk-or-v1-canary-value";
+    const add = vi.fn(async () => {
+      throw new Error(`refused: ${secret} is not valid`);
+    });
+    renderVault(fixtures.credentials, {}, { "credentials.add": add }, [
+      rosterEntry("openrouter", "openrouter", ["api_key"]),
+    ]);
+
+    await user.click(screen.getByRole("button", { name: "+ Add credential" }));
+    await user.type(screen.getByLabelText("credential secret"), secret);
+    await user.click(screen.getByRole("button", { name: "Store credential" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("[redacted]");
+    expect(alert.textContent).not.toContain(secret);
+  });
+
+  it("refuses a short secret before it travels, naming the scrubber", async () => {
+    const user = userEvent.setup();
+    const add = vi.fn(async () => {});
+    renderVault(fixtures.credentials, {}, { "credentials.add": add }, [
+      rosterEntry("openrouter", "openrouter", ["api_key"]),
+    ]);
+
+    await user.click(screen.getByRole("button", { name: "+ Add credential" }));
+    await user.type(screen.getByLabelText("credential secret"), "short");
+    await user.click(screen.getByRole("button", { name: "Store credential" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      `shorter than ${MIN_CREDENTIAL_LENGTH} characters`,
+    );
+    expect(add).not.toHaveBeenCalled();
   });
 });

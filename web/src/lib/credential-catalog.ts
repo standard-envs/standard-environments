@@ -224,8 +224,15 @@ export function expiryNote(
   if (!expiresAt) return null;
   const at = Date.parse(expiresAt);
   if (Number.isNaN(at)) return null;
+  // Each side floors its own magnitude. `Math.floor` on a negative rounds away
+  // from zero, so a single expression reported 25 hours ago as "2 days ago" --
+  // an off-by-one that always over-states how stale a token is.
+  if (at < now) {
+    const elapsed = Math.floor((now - at) / 86_400_000);
+    if (elapsed === 0) return "expired today";
+    return `expired ${elapsed === 1 ? "yesterday" : `${elapsed} days ago`}`;
+  }
   const days = Math.floor((at - now) / 86_400_000);
-  if (days < 0) return `expired ${-days === 1 ? "yesterday" : `${-days} days ago`}`;
   if (days === 0) return "expires today";
   return `expires in ${days === 1 ? "1 day" : `${days} days`}`;
 }
