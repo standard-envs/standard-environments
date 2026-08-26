@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * User settings — the credential vault's surface (SPEC §8.4j, ticket 101).
+ * User settings — credentials plus admin-only dataset publication controls.
  *
  * Thin, like every other host in this app: it fetches, it decides what the
  * viewer may do, and it hands a layout config to `ModuleHost`. Nothing inside
@@ -15,18 +15,24 @@
  * fixture user and looked for it as another.
  */
 
-import { Chip } from "@/components/ui/chip";
-import { useVault } from "@/data/hooks";
-import { settingsLayout } from "@/data/layouts";
-import { useIdentity } from "@/lib/identity";
-import { ModuleHost } from "@/modules/host";
+import Link from "next/link";
 
-export function SettingsSurface() {
+import { buttonVariants } from "@/components/ui/button";
+import { Chip } from "@/components/ui/chip";
+import { useIdentity } from "@/lib/identity";
+import { cn } from "@/lib/utils";
+
+import { CredentialsSettingsSection } from "./credentials-settings-section";
+import { DatasetImports } from "./dataset-imports";
+
+export type SettingsSection = "credentials" | "dataset-imports";
+
+export function SettingsSurface({ section }: { section: SettingsSection }) {
   const { identity, capabilities } = useIdentity();
-  const { resources, actions, isLoading, error } = useVault(identity.userId);
+  const canViewImports = capabilities.isAdmin;
 
   return (
-    <div className="grid h-full grid-rows-[auto_1fr] overflow-hidden">
+    <div className="grid h-full grid-rows-[auto_auto_1fr] overflow-hidden">
       <header className="flex h-[37px] shrink-0 items-center gap-2.5 border-b border-border bg-panel px-3.5">
         <span className="section-label">Settings</span>
         <Chip>SPEC §5.3c · §8.4j</Chip>
@@ -35,36 +41,51 @@ export function SettingsSurface() {
         <span className="font-mono text-[10.5px] text-faint">{identity.userId}</span>
       </header>
 
-      <div className="min-h-0 overflow-y-auto">
-        <div className="mx-auto max-w-3xl p-4">
-          <p className="mb-4 text-[13px] leading-relaxed text-muted">
-            Credentials you store here are injected into your runs as
-            environment variables and are never written into a bundle, an
-            image, or a trajectory. Nothing you store is readable back — not
-            through this page, not through the API, and not by an
-            administrator.
-          </p>
-
-          {error ? (
-            <p className="rounded-[var(--radius)] border border-err bg-err-dim p-3 font-mono text-[12px] text-err">
-              Failed to load credentials: {error.message}
-            </p>
-          ) : isLoading ? (
-            <p className="p-3 font-mono text-[11.5px] text-faint">
-              loading credentials…
-            </p>
-          ) : (
-            <div className="overflow-hidden rounded-[var(--radius-lg)] border border-border bg-panel">
-              <ModuleHost
-                layout={settingsLayout}
-                slot="main"
-                resources={resources}
-                actions={actions}
-                capabilities={capabilities}
-              />
-            </div>
+      <nav
+        aria-label="Settings sections"
+        className="flex gap-1 border-b border-border bg-panel px-4 py-2"
+      >
+        <Link
+          href="/settings"
+          aria-current={section === "credentials" ? "page" : undefined}
+          className={cn(
+            buttonVariants({
+              variant: section === "credentials" ? "default" : "ghost",
+              size: "sm",
+            }),
           )}
-        </div>
+        >
+          Credentials
+        </Link>
+        {canViewImports ? (
+          <Link
+            href="/settings?section=dataset-imports"
+            aria-current={section === "dataset-imports" ? "page" : undefined}
+            className={cn(
+              buttonVariants({
+                variant:
+                  section === "dataset-imports" ? "default" : "ghost",
+                size: "sm",
+              }),
+            )}
+          >
+            Dataset imports
+          </Link>
+        ) : null}
+      </nav>
+
+      <div className="min-h-0 overflow-y-auto">
+        {section === "dataset-imports" ? (
+          canViewImports ? (
+            <DatasetImports />
+          ) : (
+            <p role="status" className="mx-auto max-w-3xl p-4 text-[13px] text-muted">
+              Dataset imports are not available for this identity.
+            </p>
+          )
+        ) : (
+          <CredentialsSettingsSection />
+        )}
       </div>
     </div>
   );

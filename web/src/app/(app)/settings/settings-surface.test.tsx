@@ -1,0 +1,72 @@
+import { act, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import * as identityStore from "@/lib/identity-store";
+
+import { SettingsSurface } from "./settings-surface";
+
+const mocks = vi.hoisted(() => ({
+  useVault: vi.fn(() => ({
+    resources: {},
+    actions: {},
+    isLoading: true,
+    error: null,
+  })),
+  imports: vi.fn(() => <p>dataset import controls mounted</p>),
+}));
+
+vi.mock("@/data/hooks", () => ({ useVault: mocks.useVault }));
+vi.mock("./dataset-imports", () => ({ DatasetImports: mocks.imports }));
+
+beforeEach(() => {
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
+  mocks.useVault.mockClear();
+  mocks.imports.mockClear();
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("SettingsSurface", () => {
+  it("keeps credentials as the default and hides imports from non-admins", () => {
+    render(<SettingsSurface section="credentials" />);
+
+    expect(screen.getByRole("link", { name: "Credentials" })).toHaveAttribute(
+      "href",
+      "/settings",
+    );
+    expect(screen.queryByRole("link", { name: "Dataset imports" })).toBeNull();
+    expect(mocks.useVault).toHaveBeenCalledWith("dev-contributor");
+  });
+
+  it("shows a durable dataset-import link only to admins", () => {
+    const mounted = render(<SettingsSurface section="credentials" />);
+
+    act(() => identityStore.setIdentity(identityStore.PRESETS.admin));
+    mounted.rerender(<SettingsSurface section="credentials" />);
+
+    expect(screen.getByRole("link", { name: "Dataset imports" })).toHaveAttribute(
+      "href",
+      "/settings?section=dataset-imports",
+    );
+  });
+
+  it("does not mount imports or fetch credentials for a crafted non-admin URL", () => {
+    render(<SettingsSurface section="dataset-imports" />);
+
+    expect(screen.getByText(/not available for this identity/i)).toBeInTheDocument();
+    expect(mocks.imports).not.toHaveBeenCalled();
+    expect(mocks.useVault).not.toHaveBeenCalled();
+  });
+
+  it("mounts imports without loading the vault for an admin", () => {
+    act(() => identityStore.setIdentity(identityStore.PRESETS.admin));
+
+    render(<SettingsSurface section="dataset-imports" />);
+
+    expect(screen.getByText("dataset import controls mounted")).toBeInTheDocument();
+    expect(mocks.imports).toHaveBeenCalledTimes(1);
+    expect(mocks.useVault).not.toHaveBeenCalled();
+  });
+});
