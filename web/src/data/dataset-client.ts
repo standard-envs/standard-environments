@@ -18,7 +18,7 @@
 
 import { z } from "zod";
 
-import type { CriteriaSet, TaskState } from "@/contracts";
+import type { CriteriaSet, TaskProvenance, TaskState } from "@/contracts";
 
 import { criteriaWireSchema, gateWireSchema, mapCriteria } from "./authoring-client";
 import { taskPageWireSchema, taskReadWireSchema, trialWireSchema } from "./client";
@@ -273,6 +273,7 @@ export interface CorpusTask {
   readonly tags: readonly string[];
   readonly appSlugs: readonly string[];
   readonly createdAt: string;
+  readonly provenance: TaskProvenance;
 }
 
 export interface CorpusTaskPage {
@@ -285,6 +286,8 @@ export interface CorpusTaskPage {
 export interface CorpusQuery {
   readonly q?: string;
   readonly domain?: string;
+  /** Scope to one canonical publication's own membership (`?dataset_id=`). */
+  readonly datasetId?: string;
   readonly limit?: number;
   readonly offset?: number;
 }
@@ -305,6 +308,7 @@ function corpusTaskFromWire(
     tags: wire.tags,
     appSlugs: wire.app_slugs,
     createdAt: wire.created_at,
+    provenance: wire.provenance,
   };
 }
 
@@ -334,6 +338,7 @@ export async function fetchCorpusTaskPage(
   });
   if (query.q) params.set("q", query.q);
   if (query.domain) params.set("domain", query.domain);
+  if (query.datasetId) params.set("dataset_id", query.datasetId);
 
   const wire = taskPageWireSchema.parse(
     await datasetJson(`/tasks?${params.toString()}`, devUserId, signal),
@@ -386,6 +391,74 @@ const MAX_PAGE = 200;
 const MAX_DERIVED_PAGES = 10;
 
 /**
+ * Tally `domain` by paging through `scope` at the server's own page ceiling.
+ *
+ * Shared by the global derived fallback and the per-benchmark tally below —
+ * same walk, different `scope`. Bounded by `MAX_DERIVED_PAGES` either way.
+ */
+async function deriveSectorFacetsByWalking(
+  devUserId: string,
+  scope: CorpusQuery,
+  signal?: AbortSignal,
+): Promise<SectorFacets> {
+  const counts = new Map<string, number>();
+  let offset = 0;
+  let total = 0;
+  let truncated = false;
+  for (let page = 0; page < MAX_DERIVED_PAGES; page += 1) {
+    const result = await fetchCorpusTaskPage(
+      devUserId,
+      { ...scope, limit: MAX_PAGE, offset },
+      signal,
+    );
+    total = result.total;
+    for (const task of result.items) {
+      counts.set(task.domain, (counts.get(task.domain) ?? 0) + 1);
+    }
+    offset += result.items.length;
+    if (result.items.length === 0 || offset >= result.total) break;
+    // The cap is reached only if the loop is about to run past it.
+    truncated = page === MAX_DERIVED_PAGES - 1;
+  }
+
+  return {
+    items: [...counts.entries()]
+      .map(([sector, taskCount]) => ({ sector, taskCount }))
+      // Task count descending is the ranking basis the index states on screen:
+      // most-run would need trial visibility to widen past own-trials-only.
+      .sort((a, b) => b.taskCount - a.taskCount || a.sector.localeCompare(b.sector)),
+    total,
+    derived: true,
+    truncated,
+  };
+}
+
+/**
+ * The sectors one benchmark's own tasks cover, with a task count each.
+ *
+ * `GET /tasks/facets` (see `routers/tasks.py::list_task_facets`) tallies the
+ * whole shared corpus and accepts only `field` — there is no benchmark- or
+ * dataset-scoping parameter on it, so pairing its result against one
+ * benchmark row is what produced the crossed counts this replaces (a
+ * sector's *global* count shown as if it belonged to whichever benchmark the
+ * card happened to be under). Per-benchmark counts are therefore always
+ * derived by walking that benchmark's own membership (`?dataset_id=`, the
+ * same filter `GET /tasks` already exposes) and tallying `domain`
+ * client-side. The derived corpus row (no real publication yet) has no
+ * `dataset_id` to scope by; its "one benchmark" already *is* the whole
+ * walked corpus, so it is walked unscoped.
+ */
+export async function fetchBenchmarkSectorFacets(
+  datasetId: string,
+  devUserId: string,
+  signal?: AbortSignal,
+): Promise<SectorFacets> {
+  const scope: CorpusQuery =
+    datasetId === DERIVED_CORPUS_ID ? {} : { datasetId };
+  return deriveSectorFacetsByWalking(devUserId, scope, signal);
+}
+
+/**
  * The sectors the corpus covers, with a task count each.
  *
  * A sector is `tasks.domain` — APEX's vertical ("Investment Banking"), promoted
@@ -428,36 +501,7 @@ export async function fetchSectorFacets(
     };
   }
 
-  const counts = new Map<string, number>();
-  let offset = 0;
-  let total = 0;
-  let truncated = false;
-  for (let page = 0; page < MAX_DERIVED_PAGES; page += 1) {
-    const result = await fetchCorpusTaskPage(
-      devUserId,
-      { limit: MAX_PAGE, offset },
-      signal,
-    );
-    total = result.total;
-    for (const task of result.items) {
-      counts.set(task.domain, (counts.get(task.domain) ?? 0) + 1);
-    }
-    offset += result.items.length;
-    if (result.items.length === 0 || offset >= result.total) break;
-    // The cap is reached only if the loop is about to run past it.
-    truncated = page === MAX_DERIVED_PAGES - 1;
-  }
-
-  return {
-    items: [...counts.entries()]
-      .map(([sector, taskCount]) => ({ sector, taskCount }))
-      // Task count descending is the ranking basis the index states on screen:
-      // most-run would need trial visibility to widen past own-trials-only.
-      .sort((a, b) => b.taskCount - a.taskCount || a.sector.localeCompare(b.sector)),
-    total,
-    derived: true,
-    truncated,
-  };
+  return deriveSectorFacetsByWalking(devUserId, {}, signal);
 }
 
 /* ── one task's contents ──────────────────────────────────────────────── */
@@ -547,6 +591,7 @@ export interface TaskInspection {
   /** Presigned object-storage URL for the bundle archive, from the API. */
   readonly bundleUrl: string | null;
   readonly canEdit: boolean;
+  readonly provenance: TaskProvenance;
 }
 
 const taskDetailWireSchema = taskReadWireSchema.extend({
@@ -616,6 +661,7 @@ export async function fetchTaskInspection(
       : null,
     bundleUrl: detail.bundle_url,
     canEdit: workspace.can_edit,
+    provenance: detail.provenance,
   };
 }
 

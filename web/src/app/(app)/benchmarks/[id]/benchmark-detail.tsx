@@ -7,19 +7,36 @@ import { StateChip } from "@/components/state-chip";
 import { UnavailablePanel } from "@/components/unavailable-panel";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
-import { DERIVED_CORPUS_ID } from "@/data/dataset-client";
-import { useCorpusTasks, useDataset, useSectorFacets } from "@/data/hooks";
+import { DERIVED_CORPUS_ID, type DatasetSummary } from "@/data/dataset-client";
+import {
+  useBenchmarkSectorFacets,
+  useCorpusTasks,
+  useDataset,
+} from "@/data/hooks";
 import { useIdentity } from "@/lib/identity";
 
 const PAGE_SIZE = 50;
 
 /**
- * One benchmark and every task in it.
+ * The live wire already qualifies `name` with its own org prefix (see the
+ * matching helper in `benchmarks-index.tsx`), so `name` is shown as-is when
+ * it already contains a `/` rather than prepending `org` a second time.
+ */
+function qualifiedSlug(dataset: DatasetSummary): string {
+  return dataset.name.includes("/") ? dataset.name : `${dataset.org}/${dataset.name}`;
+}
+
+/**
+ * One benchmark, its own sector breakdown, and every task in it.
  *
- * "They all need to be listed" is discharged here: the whole corpus, paged, with
- * a truthful count beside it. Search and sector are the *server's* filters
- * (`routers/tasks.py` `q` / `domain`), never a client-side pass — a filter that
- * disagreed with `total` would make the count a lie.
+ * "They all need to be listed" is discharged here: the benchmark's own
+ * corpus, paged, with a truthful count beside it. Search and sector are the
+ * *server's* filters (`routers/tasks.py` `q` / `domain`), never a client-side
+ * pass — a filter that disagreed with `total` would make the count a lie.
+ * `dataset_id` scopes both the task list and the sector tally to this
+ * benchmark alone — no other benchmark's tasks or counts ever appear here.
+ * The derived corpus row (`DERIVED_CORPUS_ID`) has no real dataset id to
+ * scope by; it already *is* the whole corpus, so it is left unscoped.
  *
  * `initialSector` arrives from the index's `?sector=` link, resolved in the
  * server component rather than through `useSearchParams`, which would drag a
@@ -49,13 +66,15 @@ export function BenchmarkDetail({
   }
 
   const dataset = useDataset(datasetId, identity.userId);
-  const sectors = useSectorFacets(identity.userId);
+  const sectors = useBenchmarkSectorFacets(datasetId, identity.userId);
   const tasks = useCorpusTasks(identity.userId, {
     ...(search ? { q: search } : {}),
     ...(domain ? { domain } : {}),
+    ...(datasetId !== DERIVED_CORPUS_ID ? { datasetId } : {}),
     offset,
     limit: PAGE_SIZE,
   });
+  const hasSectors = (sectors.data?.items.length ?? 0) > 0;
 
   const page = tasks.data;
   const shown = page ? page.items.length : 0;
@@ -69,7 +88,7 @@ export function BenchmarkDetail({
         </Link>
         <span className="text-faint">/</span>
         <b className="font-mono text-[12.5px] font-medium">
-          {dataset.data ? `${dataset.data.org}/${dataset.data.name}` : datasetId}
+          {dataset.data ? qualifiedSlug(dataset.data) : datasetId}
         </b>
         {dataset.data?.version ? <Chip>v{dataset.data.version}</Chip> : null}
         {datasetId === DERIVED_CORPUS_ID ? <Chip tone="warn">derived</Chip> : null}
@@ -95,32 +114,37 @@ export function BenchmarkDetail({
         </span>
       </div>
 
-      <div
-        className="flex flex-wrap items-center gap-1.5 border-b border-border-soft px-3.5 py-2"
-        role="group"
-        aria-label="Sectors"
-      >
-        <span className="section-label mr-1">Sector</span>
-        <button type="button" onClick={() => filter({ domain: "" })}>
-          <Chip tone={domain === "" ? "accent" : "neutral"}>
-            all · {sectors.data?.total ?? "—"}
-          </Chip>
-        </button>
-        {sectors.data?.items.map((sector) => (
-          <button
-            key={sector.sector}
-            type="button"
-            aria-pressed={domain === sector.sector}
-            onClick={() =>
-              filter({ domain: domain === sector.sector ? "" : sector.sector })
-            }
-          >
-            <Chip tone={domain === sector.sector ? "accent" : "neutral"}>
-              {sector.sector} · {sector.taskCount}
+      {/* A benchmark with no sector data (its tasks' `domain` is unset, or
+          the walk found nothing) shows its tasks without the sector layer
+          rather than a lone "all" chip that filters nothing. */}
+      {hasSectors ? (
+        <div
+          className="flex flex-wrap items-center gap-1.5 border-b border-border-soft px-3.5 py-2"
+          role="group"
+          aria-label="Sectors"
+        >
+          <span className="section-label mr-1">Sector</span>
+          <button type="button" onClick={() => filter({ domain: "" })}>
+            <Chip tone={domain === "" ? "accent" : "neutral"}>
+              all · {sectors.data?.total ?? "—"}
             </Chip>
           </button>
-        ))}
-      </div>
+          {sectors.data?.items.map((sector) => (
+            <button
+              key={sector.sector}
+              type="button"
+              aria-pressed={domain === sector.sector}
+              onClick={() =>
+                filter({ domain: domain === sector.sector ? "" : sector.sector })
+              }
+            >
+              <Chip tone={domain === sector.sector ? "accent" : "neutral"}>
+                {sector.sector} · {sector.taskCount}
+              </Chip>
+            </button>
+          ))}
+        </div>
+      ) : null}
 
       {tasks.isPending ? (
         <p className="p-4 font-mono text-[11.5px] text-faint">loading…</p>
@@ -168,7 +192,7 @@ export function BenchmarkDetail({
                       </span>
                       <div className="mt-0.5 flex items-center gap-2 text-[12px] text-muted">
                         {task.title}
-                        <StateChip state={task.state} />
+                        <StateChip state={task.state} provenance={task.provenance} />
                       </div>
                     </Link>
                   </td>

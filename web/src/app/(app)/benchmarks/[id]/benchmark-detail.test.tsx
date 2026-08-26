@@ -15,13 +15,23 @@ import * as identityStore from "@/lib/identity-store";
 
 import { BenchmarkDetail } from "./benchmark-detail";
 
-const SECTORS: SectorFacets = {
+const APEX_AGENTS_ID = "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11";
+const AGENCY_BENCH_ID = "7c2a5b3d-5b2f-5b0f-9a3c-3a1a1c7eab22";
+
+const APEX_SECTORS: SectorFacets = {
   items: [
     { sector: "Investment Banking", taskCount: 37 },
     { sector: "Management Consulting", taskCount: 29 },
   ],
   total: 480,
   derived: false,
+  truncated: false,
+};
+
+const AGENCY_SECTORS: SectorFacets = {
+  items: [{ sector: "Legal", taskCount: 14 }],
+  total: 14,
+  derived: true,
   truncated: false,
 };
 
@@ -55,16 +65,19 @@ function task(index: number): CorpusTask {
     tags: ["ledger"],
     appSlugs: ["sheets"],
     createdAt: "2026-08-21T12:00:00Z",
+    provenance: "benchmark_reference",
   };
 }
 
-function corpusPage(offset: number, index: number): CorpusTaskPage {
-  return { items: [task(index)], total: 480, limit: 50, offset };
+function corpusPage(offset: number, index: number, total = 480): CorpusTaskPage {
+  return { items: [task(index)], total, limit: 50, offset };
 }
 
 beforeEach(() => {
   identityStore.setIdentity(identityStore.PRESETS.contributor);
-  vi.spyOn(datasetApi, "fetchSectorFacets").mockResolvedValue(SECTORS);
+  vi.spyOn(datasetApi, "fetchBenchmarkSectorFacets").mockResolvedValue(
+    APEX_SECTORS,
+  );
 });
 
 afterEach(() => {
@@ -150,16 +163,16 @@ describe("BenchmarkDetail", () => {
       corpusPage(0, 1),
     );
 
-    renderDetail("6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11");
+    renderDetail(APEX_AGENTS_ID);
 
     expect(
-      await screen.findByText("GET /datasets/6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11"),
+      await screen.findByText(`GET /datasets/${APEX_AGENTS_ID}`),
     ).toBeInTheDocument();
   });
 
   it("renders the publication's provenance instead of the gap when it exists", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue({
-      id: "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11",
+      id: APEX_AGENTS_ID,
       org: "mercor",
       name: "apex-agents",
       version: "1.0.0",
@@ -185,7 +198,7 @@ describe("BenchmarkDetail", () => {
       corpusPage(0, 1),
     );
 
-    renderDetail("6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11");
+    renderDetail(APEX_AGENTS_ID);
 
     expect(await screen.findByText("mercor/apex-agents")).toBeInTheDocument();
     expect(screen.getByText("ge-adapter-apex 0.4.0")).toBeInTheDocument();
@@ -204,6 +217,107 @@ describe("BenchmarkDetail", () => {
     renderDetail();
 
     expect(await screen.findByText("No tasks match this filter.")).toBeInTheDocument();
+  });
+});
+
+describe("BenchmarkDetail scoping", () => {
+  it("scopes the task list to this benchmark's own dataset id", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    const load = vi
+      .spyOn(datasetApi, "fetchCorpusTaskPage")
+      .mockResolvedValue(corpusPage(0, 1));
+
+    renderDetail(APEX_AGENTS_ID);
+    await screen.findByText("Task 1");
+
+    expect(load.mock.calls[0]?.[1]).toMatchObject({ datasetId: APEX_AGENTS_ID });
+  });
+
+  it("leaves the derived corpus row unscoped — it already is the whole corpus", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    const load = vi
+      .spyOn(datasetApi, "fetchCorpusTaskPage")
+      .mockResolvedValue(corpusPage(0, 1));
+
+    renderDetail(datasetApi.DERIVED_CORPUS_ID);
+    await screen.findByText("Task 1");
+
+    expect(load.mock.calls[0]?.[1]).not.toHaveProperty("datasetId");
+  });
+
+  it("asks for this benchmark's own sector tally, not the global one", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(corpusPage(0, 1));
+    const facets = vi
+      .spyOn(datasetApi, "fetchBenchmarkSectorFacets")
+      .mockResolvedValue(APEX_SECTORS);
+
+    renderDetail(APEX_AGENTS_ID);
+    await screen.findByText("Task 1");
+
+    expect(facets).toHaveBeenCalledWith(
+      APEX_AGENTS_ID,
+      expect.any(String),
+      expect.anything(),
+    );
+  });
+
+  it("never shows one benchmark's sectors on another benchmark's page", async () => {
+    // agencybench-style fixture: a 14-task benchmark whose only sector is
+    // Legal. It must not surface apex-agents' "Investment Banking · 37" (a
+    // count that belongs to a 480-task benchmark), and its own 14 must never
+    // be read as apex-agents' count either.
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(
+      corpusPage(0, 1, 14),
+    );
+    vi.spyOn(datasetApi, "fetchBenchmarkSectorFacets").mockImplementation(
+      async (datasetId) =>
+        datasetId === AGENCY_BENCH_ID ? AGENCY_SECTORS : APEX_SECTORS,
+    );
+
+    renderDetail(AGENCY_BENCH_ID);
+
+    expect(await screen.findByRole("button", { name: "Legal · 14" })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Investment Banking/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Management Consulting/ }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "all · 14" })).toBeInTheDocument();
+  });
+
+  it("sums a benchmark's own per-sector counts to its own total", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(
+      corpusPage(0, 1, 14),
+    );
+    vi.spyOn(datasetApi, "fetchBenchmarkSectorFacets").mockResolvedValue(
+      AGENCY_SECTORS,
+    );
+
+    renderDetail(AGENCY_BENCH_ID);
+
+    const chip = await screen.findByRole("button", { name: "Legal · 14" });
+    expect(chip).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "all · 14" })).toBeInTheDocument();
+  });
+
+  it("shows tasks without the sector layer when the benchmark has no sector data", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(corpusPage(0, 1));
+    vi.spyOn(datasetApi, "fetchBenchmarkSectorFacets").mockResolvedValue({
+      items: [],
+      total: 0,
+      derived: true,
+      truncated: false,
+    });
+
+    renderDetail(APEX_AGENTS_ID);
+
+    expect(await screen.findByText("Task 1")).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Sectors" })).not.toBeInTheDocument();
   });
 });
 
@@ -277,5 +391,79 @@ describe("BenchmarkDetail sectors", () => {
       const last = load.mock.calls.at(-1)?.[1] as CorpusQuery | undefined;
       expect(last?.domain).toBeUndefined();
     });
+  });
+});
+
+describe("BenchmarkDetail slug", () => {
+  it("never doubles the org prefix when name already carries it", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue({
+      id: AGENCY_BENCH_ID,
+      org: "gair",
+      name: "gair/agencybench",
+      version: "1.0.0",
+      taskCount: 14,
+      licenseExpression: "UNKNOWN",
+      sourceRevision: "a45098c",
+      derived: false,
+      provenance: {
+        sourceUpstream: "urn:ge:harbor-dataset:gair/agencybench",
+        sourceRevisionKind: "sha256",
+        sourceRevisionValue: "a45098c",
+        sourceDigest: null,
+        converterName: "ge-harbor-dataset-curate",
+        converterVersion: "1.0.0",
+        harborVersion: "0.21.0",
+        licenseExpression: "UNKNOWN",
+        licenseSource: null,
+        notices: [],
+        createdAt: "2026-08-26T18:54:31.968066Z",
+      },
+    });
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(
+      corpusPage(0, 1, 14),
+    );
+
+    renderDetail(AGENCY_BENCH_ID);
+
+    expect(await screen.findByText("gair/agencybench")).toBeInTheDocument();
+    expect(screen.queryByText("gair/gair/agencybench")).not.toBeInTheDocument();
+  });
+});
+
+describe("BenchmarkDetail imported-task attribution", () => {
+  it("renders no status chip for an imported benchmark task", async () => {
+    // The API serves `state: "draft"` on every benchmark_reference row (an
+    // ingest default, not a real review state) — status/lifecycle applies
+    // only to user-authored work, so this must render nothing rather than a
+    // misleading "draft" chip.
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(
+      corpusPage(0, 1),
+    );
+
+    renderDetail(APEX_AGENTS_ID);
+
+    await screen.findByText("Task 1");
+    expect(screen.queryByText("accepted")).not.toBeInTheDocument();
+    expect(screen.queryByText("draft")).not.toBeInTheDocument();
+  });
+
+  it("links each row through the API's own task_id, not a manifest digest", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(
+      corpusPage(0, 1),
+    );
+
+    renderDetail(APEX_AGENTS_ID);
+
+    const row = task(1);
+    expect(row.id).not.toBe(row.digest);
+    expect(
+      await screen.findByRole("link", { name: "Inspect" }),
+    ).toHaveAttribute("href", `/tasks/${row.id}/inspect`);
+    expect(screen.getByRole("link", { name: "Run" })).toHaveAttribute(
+      "href",
+      `/tasks/${row.id}`,
+    );
   });
 });

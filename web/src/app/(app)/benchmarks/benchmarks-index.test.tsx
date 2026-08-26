@@ -1,9 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { DatasetSummary, SectorFacets } from "@/data/dataset-client";
+import type { DatasetSummary } from "@/data/dataset-client";
 import * as datasetApi from "@/data/dataset-client";
 import * as identityStore from "@/lib/identity-store";
 
@@ -19,7 +19,7 @@ function renderPage() {
   return render(<BenchmarksPage />, { wrapper: Wrapper });
 }
 
-const PUBLISHED: DatasetSummary = {
+const APEX_AGENTS: DatasetSummary = {
   id: "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11",
   org: "mercor",
   name: "apex-agents",
@@ -27,6 +27,17 @@ const PUBLISHED: DatasetSummary = {
   taskCount: 480,
   licenseExpression: "CC-BY-4.0",
   sourceRevision: "abc1234",
+  derived: false,
+};
+
+const AGENCY_BENCH: DatasetSummary = {
+  id: "7c2a5b3d-5b2f-5b0f-9a3c-3a1a1c7eab22",
+  org: "mercor",
+  name: "agency-bench",
+  version: "0.2.0",
+  taskCount: 14,
+  licenseExpression: "CC-BY-4.0",
+  sourceRevision: "def5678",
   derived: false,
 };
 
@@ -41,19 +52,6 @@ const DERIVED: DatasetSummary = {
   derived: true,
 };
 
-function facets(overrides: Partial<SectorFacets> = {}): SectorFacets {
-  return {
-    items: [
-      { sector: "Investment Banking", taskCount: 37 },
-      { sector: "Management Consulting", taskCount: 29 },
-    ],
-    total: 480,
-    derived: false,
-    truncated: false,
-    ...overrides,
-  };
-}
-
 beforeEach(() => {
   identityStore.setIdentity(identityStore.PRESETS.contributor);
 });
@@ -63,89 +61,110 @@ afterEach(() => {
 });
 
 describe("BenchmarksPage", () => {
-  it("groups benchmarks under every sector their tasks cover", async () => {
-    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue([PUBLISHED]);
-    vi.spyOn(datasetApi, "fetchSectorFacets").mockResolvedValue(facets());
-
-    renderPage();
-
-    expect(await screen.findByText("Investment Banking")).toBeInTheDocument();
-    expect(screen.getByText("Management Consulting")).toBeInTheDocument();
-    // One benchmark, listed once per sector it covers.
-    expect(screen.getAllByText("apex-agents")).toHaveLength(2);
-    expect(screen.getByText("2 sectors · 1 benchmarks · 480 tasks")).toBeInTheDocument();
-  });
-
-  it("orders sectors by task count and links each row pre-filtered", async () => {
-    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue([PUBLISHED]);
-    vi.spyOn(datasetApi, "fetchSectorFacets").mockResolvedValue(facets());
+  it("renders one card per benchmark, not grouped by sector", async () => {
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue([
+      APEX_AGENTS,
+      AGENCY_BENCH,
+    ]);
 
     renderPage();
 
     const headings = await screen.findAllByRole("heading", { level: 2 });
     expect(headings.map((heading) => heading.textContent)).toEqual([
-      "Investment Banking",
-      "Management Consulting",
+      "Apex Agents",
+      "Agency Bench",
     ]);
-    expect(screen.getAllByRole("link")[0]).toHaveAttribute(
+    // No sector-first grouping — there is nothing tallying "domain" here.
+    expect(screen.queryByRole("group", { name: "Sectors" })).not.toBeInTheDocument();
+    expect(screen.queryByText("uncategorized")).not.toBeInTheDocument();
+  });
+
+  it("derives a pretty display name from the benchmark slug", async () => {
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue([APEX_AGENTS]);
+
+    renderPage();
+
+    expect(await screen.findByText("Apex Agents")).toBeInTheDocument();
+    expect(screen.getByText("mercor/apex-agents · v1.0.0")).toBeInTheDocument();
+  });
+
+  it("shows each benchmark's own total task count, never another's", async () => {
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue([
+      APEX_AGENTS,
+      AGENCY_BENCH,
+    ]);
+
+    renderPage();
+
+    // agencybench (14 tasks total) must never show apex-agents' 480, or any
+    // count crossed from the other benchmark, and vice versa.
+    const agencyCard = (await screen.findByText("Agency Bench")).closest("a");
+    expect(agencyCard).not.toBeNull();
+    expect(agencyCard).toHaveTextContent("14 tasks");
+    expect(agencyCard).not.toHaveTextContent("480");
+
+    const apexCard = screen.getByText("Apex Agents").closest("a");
+    expect(apexCard).not.toBeNull();
+    expect(apexCard).toHaveTextContent("480 tasks");
+    expect(apexCard).not.toHaveTextContent("14 tasks");
+  });
+
+  it("links each card straight to its own detail page, no sector query", async () => {
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue([APEX_AGENTS]);
+
+    renderPage();
+
+    expect(await screen.findByRole("link")).toHaveAttribute(
       "href",
-      "/benchmarks/6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11?sector=Investment%20Banking",
+      "/benchmarks/6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11",
     );
   });
 
-  it("states the ranking basis rather than implying a popularity signal", async () => {
-    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue([PUBLISHED]);
-    vi.spyOn(datasetApi, "fetchSectorFacets").mockResolvedValue(facets());
+  it("never doubles the org prefix when name already carries it", async () => {
+    // Live wire shape (`GET /datasets`, verified): `org` and `name` both
+    // qualify the same benchmark — org: "gair", name: "gair/agencybench" —
+    // so the slug line must show `name` as-is, not `${org}/${name}`.
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue([
+      {
+        id: "3610d952-ff91-4008-8d96-d6517423aee7",
+        org: "gair",
+        name: "gair/agencybench",
+        version: "1.0.0",
+        taskCount: 14,
+        licenseExpression: "UNKNOWN",
+        sourceRevision: "a45098c",
+        derived: false,
+      },
+    ]);
 
     renderPage();
 
-    expect(
-      await screen.findByText(/Ranked within each sector by task count/),
-    ).toBeInTheDocument();
-    expect(screen.getByText(/only the caller's own\s+trials/)).toBeInTheDocument();
+    expect(await screen.findByText("Agencybench")).toBeInTheDocument();
+    expect(screen.getByText("gair/agencybench · v1.0.0")).toBeInTheDocument();
+    expect(screen.queryByText("gair/gair/agencybench")).not.toBeInTheDocument();
   });
 
-  it("names both gaps when the sector tally and the benchmark row are derived", async () => {
+  it("shows a muted placeholder when the wire schema has no description", async () => {
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue([APEX_AGENTS]);
+
+    renderPage();
+
+    expect(await screen.findByText("No description yet.")).toBeInTheDocument();
+  });
+
+  it("names the gap when the benchmark row is derived from the task index", async () => {
     vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue([DERIVED]);
-    vi.spyOn(datasetApi, "fetchSectorFacets").mockResolvedValue(
-      facets({ derived: true }),
-    );
 
     renderPage();
 
-    expect(await screen.findByText("GET /tasks/facets?field=domain")).toBeInTheDocument();
-    expect(screen.getByText("GET /datasets")).toBeInTheDocument();
-    expect(screen.getAllByText("derived")).toHaveLength(2);
+    expect(await screen.findByText("GET /datasets")).toBeInTheDocument();
+    expect(screen.getByText("derived")).toBeInTheDocument();
   });
 
-  it("says the tally is partial when the derived walk hits its cap", async () => {
-    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue([DERIVED]);
-    vi.spyOn(datasetApi, "fetchSectorFacets").mockResolvedValue(
-      facets({ derived: true, truncated: true }),
-    );
-
-    renderPage();
-
-    expect(
-      await screen.findByText(/Sector tally is partial/),
-    ).toBeInTheDocument();
-  });
-
-  it("shows no gap panel when both endpoints answer", async () => {
-    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue([PUBLISHED]);
-    vi.spyOn(datasetApi, "fetchSectorFacets").mockResolvedValue(facets());
-
-    renderPage();
-
-    expect(await screen.findByText("Investment Banking")).toBeInTheDocument();
-    expect(screen.queryByText("api gap")).not.toBeInTheDocument();
-  });
-
-  it("reports a failure as an alert rather than an empty corpus", async () => {
+  it("reports a failure as an alert rather than an empty index", async () => {
     vi.spyOn(datasetApi, "fetchDatasets").mockRejectedValue(
       new Error("Dataset request failed with HTTP 503"),
     );
-    vi.spyOn(datasetApi, "fetchSectorFacets").mockResolvedValue(facets());
 
     renderPage();
 
@@ -155,32 +174,13 @@ describe("BenchmarksPage", () => {
     expect(screen.queryByRole("heading", { level: 2 })).not.toBeInTheDocument();
   });
 
-  it("says nothing is visible rather than rendering empty sections", async () => {
+  it("says nothing is visible rather than rendering an empty grid", async () => {
     vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue([]);
-    vi.spyOn(datasetApi, "fetchSectorFacets").mockResolvedValue(
-      facets({ items: [], total: 0 }),
-    );
 
     renderPage();
 
     expect(
       await screen.findByText("No published benchmarks are visible."),
-    ).toBeInTheDocument();
-  });
-
-  it("shows each benchmark's own task count beside the sector's", async () => {
-    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue([PUBLISHED]);
-    vi.spyOn(datasetApi, "fetchSectorFacets").mockResolvedValue(facets());
-
-    renderPage();
-
-    const section = (await screen.findByText("Investment Banking")).closest(
-      "section",
-    ) as HTMLElement;
-    expect(within(section).getByText("37 tasks")).toBeInTheDocument();
-    expect(within(section).getByText("37 here")).toBeInTheDocument();
-    expect(
-      within(section).getByText(/480 tasks in the benchmark/),
     ).toBeInTheDocument();
   });
 });
