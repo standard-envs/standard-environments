@@ -1,0 +1,34 @@
+2026-08-26 09:09:37,087 INFO  [ge_worker] worker starting kinds=['harbor_run', 'validity_gate', 'image_build'] env=docker
+2026-08-26 09:10:59,790 INFO  [ge_worker.service] launched job c35c2f1a-326f-439f-9f6b-97a6525e65ba ref=36563 output=/Users/djb/Projects/general-environments/.worktrees/wire-agy/.ge-data/agy-e2e/runs/c35c2f1a-326f-439f-9f6b-97a6525e65ba/jobs/c35c2f1a-326f-439f-9f6b-97a6525e65ba
+2026-08-26 09:10:59,817 WARNING [ge_worker.trial_watcher] live trial discovery failed safely
+Traceback (most recent call last):
+  File "/Users/djb/Projects/general-environments/.worktrees/wire-agy/services/worker/src/ge_worker/trial_watcher.py", line 173, in _discover_trials
+    output_fd = os.open(output_dir, directory_flags)
+FileNotFoundError: [Errno 2] No such file or directory: '/Users/djb/Projects/general-environments/.worktrees/wire-agy/.ge-data/agy-e2e/runs/c35c2f1a-326f-439f-9f6b-97a6525e65ba/jobs/c35c2f1a-326f-439f-9f6b-97a6525e65ba'
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/Users/djb/Projects/general-environments/.worktrees/wire-agy/services/worker/src/ge_worker/trial_watcher.py", line 73, in watch_job
+    candidates = _discover_trials(output_dir, job_id=job_id)
+  File "/Users/djb/Projects/general-environments/.worktrees/wire-agy/services/worker/src/ge_worker/trial_watcher.py", line 175, in _discover_trials
+    raise TrialDiscoveryError("output directory is unavailable") from exc
+ge_worker.trial_watcher.TrialDiscoveryError: output directory is unavailable
+2026-08-26 09:12:02,708 INFO  [ge_worker.service] job c35c2f1a-326f-439f-9f6b-97a6525e65ba finished status=succeeded trials=1 unreadable=0 quarantined=0
+2026-08-26 09:13:53,039 INFO  [ge_worker.service] launched job 689a8df0-ac14-4a9e-9121-48860830e0b5 ref=64426 output=/Users/djb/Projects/general-environments/.worktrees/wire-agy/.ge-data/agy-e2e/runs/689a8df0-ac14-4a9e-9121-48860830e0b5/jobs/689a8df0-ac14-4a9e-9121-48860830e0b5
+2026-08-26 09:13:53,051 WARNING [ge_worker.trial_watcher] live trial discovery failed safely
+Traceback (most recent call last):
+  File "/Users/djb/Projects/general-environments/.worktrees/wire-agy/services/worker/src/ge_worker/trial_watcher.py", line 173, in _discover_trials
+    output_fd = os.open(output_dir, directory_flags)
+FileNotFoundError: [Errno 2] No such file or directory: '/Users/djb/Projects/general-environments/.worktrees/wire-agy/.ge-data/agy-e2e/runs/689a8df0-ac14-4a9e-9121-48860830e0b5/jobs/689a8df0-ac14-4a9e-9121-48860830e0b5'
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/Users/djb/Projects/general-environments/.worktrees/wire-agy/services/worker/src/ge_worker/trial_watcher.py", line 73, in watch_job
+    candidates = _discover_trials(output_dir, job_id=job_id)
+  File "/Users/djb/Projects/general-environments/.worktrees/wire-agy/services/worker/src/ge_worker/trial_watcher.py", line 175, in _discover_trials
+    raise TrialDiscoveryError("output directory is unavailable") from exc
+ge_worker.trial_watcher.TrialDiscoveryError: output directory is unavailable
+2026-08-26 09:14:23,337 INFO  [ge_worker.service] job 689a8df0-ac14-4a9e-9121-48860830e0b5 finished status=succeeded trials=1 unreadable=0 quarantined=0
+2026-08-26 09:15:41,852 INFO  [ge_worker] worker stopped

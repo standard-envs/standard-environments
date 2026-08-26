@@ -1755,6 +1755,60 @@ async def test_a_legitimate_selector_still_passes_the_value_check(
     }
 
 
+def test_the_request_schema_accepts_exactly_the_registry_pairs() -> None:
+    """The third enumeration of the judge list, and the one that bit.
+
+    `REWARDKIT_JUDGE=agy` was admitted by the shared registry and by the
+    database CHECK, and still returned 422 from `POST /jobs`, because the
+    request body is a discriminated union of literal-typed variants that
+    nobody widened. Two of three agreeing is the worst case: it looks correct
+    everywhere you think to look.
+
+    So this derives the accepted pairs from the schema itself and compares
+    them to the registry, rather than restating a list a fourth time.
+    """
+    import typing
+
+    from ge_api.schemas import JobEnvSelectorVariant
+    from ge_core.models.job_env import JOB_ENV_SELECTOR_VALUES
+
+    accepted: set[tuple[str, str]] = set()
+    for variant in typing.get_args(JobEnvSelectorVariant.__value__):
+        for name, field in variant.model_fields.items():
+            for value in typing.get_args(field.annotation):
+                accepted.add((name, value))
+
+    registry = {
+        (name, value)
+        for name, values in JOB_ENV_SELECTOR_VALUES.items()
+        for value in values
+    }
+    assert accepted == registry, (
+        "the request schema and the shared selector registry disagree; "
+        f"schema-only={sorted(accepted - registry)} "
+        f"registry-only={sorted(registry - accepted)}"
+    )
+
+
+async def test_the_agy_judge_selector_is_accepted_end_to_end(
+    client: httpx.AsyncClient, users: dict[str, str], session: AsyncSession
+) -> None:
+    """Through the real route, so the schema and the CHECK are both exercised."""
+    from ge_api.schemas import JobEnvSelectors
+
+    assert JobEnvSelectors.from_mapping({"REWARDKIT_JUDGE": "agy"}).as_mapping() == {
+        "REWARDKIT_JUDGE": "agy"
+    }
+    # `agy` takes AGY_MODEL_EFFORT, not a model name -- no reviewed pairing.
+    with pytest.raises(ValueError):
+        JobEnvSelectors.from_mapping(
+            {"REWARDKIT_JUDGE": "agy", "REWARDKIT_MODEL": "gpt-5.2"}
+        )
+    # And a harness name is not a judge backend name.
+    with pytest.raises(ValueError):
+        JobEnvSelectors.from_mapping({"REWARDKIT_JUDGE": "antigravity-cli"})
+
+
 async def test_the_database_check_covers_every_live_selector_pair(
     session: AsyncSession,
 ) -> None:

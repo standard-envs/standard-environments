@@ -378,6 +378,22 @@
         "title": "AgentRosterRead",
         "type": "object"
       },
+      "AgyJobEnvSelectors": {
+        "additionalProperties": false,
+        "description": "`agy`, registered by the pinned RewardKit fork alongside the other two.\n\nNo `REWARDKIT_MODEL` variant, and that is the measured answer rather than\nan omission: the `agy` backend takes `AGY_MODEL_EFFORT`, not a model name,\nand no value of either has been exercised through the pinned transport\ntest. A selector with no reviewed consumer is process control wearing\nconfiguration's clothing.",
+        "properties": {
+          "REWARDKIT_JUDGE": {
+            "const": "agy",
+            "title": "Rewardkit Judge",
+            "type": "string"
+          }
+        },
+        "required": [
+          "REWARDKIT_JUDGE"
+        ],
+        "title": "AgyJobEnvSelectors",
+        "type": "object"
+      },
       "AppSelectionBaseImageRead": {
         "properties": {
           "image_id": {
@@ -3783,12 +3799,15 @@
           },
           {
             "$ref": "#/components/schemas/CodexJobEnvSelectors"
+          },
+          {
+            "$ref": "#/components/schemas/AgyJobEnvSelectors"
           }
         ]
       },
       "JobEnvSelectors": {
         "$ref": "#/components/schemas/JobEnvSelectorVariant",
-        "description": "The four complete selector objects accepted by API and runner.",
+        "description": "The complete selector objects accepted by API and runner.",
         "title": "JobEnvSelectors"
       },
       "JobSubmissionRead": {

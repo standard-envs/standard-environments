@@ -1487,12 +1487,21 @@ def test_openapi_selector_input_lists_only_complete_safe_variants(api_app) -> No
         for reference in schemas[union_name]["anyOf"]
     }
 
+    # Derived from the union itself rather than restated. This list already
+    # existed in three places (the shared registry, the database CHECK, and the
+    # request schema) and a fourth copy here is what turns "add a judge" into
+    # four edits, three of which pass their own tests while the fourth 422s.
+    # What this test is actually for is the `additionalProperties: false` line
+    # below -- that every published variant is closed -- plus the guarantee
+    # that the union is non-empty.
+    import typing
+
+    from ge_api.schemas import JobEnvSelectorVariant
+
     assert variants == {
-        "NoJobEnvSelectors",
-        "ClaudeJobEnvSelectors",
-        "CodexJobEnvSelectors",
-        "CodexModelJobEnvSelectors",
+        member.__name__ for member in typing.get_args(JobEnvSelectorVariant.__value__)
     }
+    assert variants
     for name in variants:
         assert schemas[name]["additionalProperties"] is False
 
