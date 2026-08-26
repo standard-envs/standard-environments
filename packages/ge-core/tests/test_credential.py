@@ -55,3 +55,87 @@ def test_openrouter_material_repr_and_ambient_application_are_secret_free() -> N
     }
     assert secret not in repr(material)
     assert secret not in str(material)
+
+
+# --- the Antigravity CLI credential (ticket 125 / the agy wiring) ------------
+
+
+def test_antigravity_materialises_the_token_blob_and_disarms_both_redirects() -> None:
+    """`agy` reads a token *file*, so the blob travels and the runner writes it.
+
+    The `unset` list carries the whole security content of this mapping.
+    `AGY_AUTH_JSON_PATH` is read before anything we set and
+    `AGY_FORCE_AUTH_JSON` sends the run at the operator's own
+    `~/.gemini/antigravity-cli/` token, so either one inherited from a shell
+    runs a contributor's job on somebody else's subscription while the platform
+    still records the contributor's tier.
+    """
+    token = "ya29.not-a-real-antigravity-oauth-token"
+
+    material = env_for(
+        CredentialProvider.ANTIGRAVITY, CredentialKind.OAUTH_SUBSCRIPTION, token
+    )
+
+    assert material.env == {"AGY_AUTH_JSON": token}
+    assert material.unset == frozenset(
+        {
+            "AGY_AUTH_JSON_PATH",
+            "AGY_FORCE_AUTH_JSON",
+            "GOOGLE_API_KEY",
+            "GEMINI_API_KEY",
+        }
+    )
+    assert material.source is CredentialSource.BYO_OAUTH
+    assert {"AGY_AUTH_JSON", "AGY_AUTH_JSON_PATH", "AGY_FORCE_AUTH_JSON"} <= (
+        PROVIDER_ENV_SURFACE
+    )
+    # Only the blob may be *set* through a role channel. The other two are
+    # process controls, and accepting a value for either would undo the mapping.
+    assert "AGY_AUTH_JSON" in PROVIDER_CREDENTIAL_ENV_NAMES
+    assert "AGY_AUTH_JSON_PATH" not in PROVIDER_CREDENTIAL_ENV_NAMES
+    assert "AGY_FORCE_AUTH_JSON" not in PROVIDER_CREDENTIAL_ENV_NAMES
+
+
+def test_antigravity_strips_inherited_gemini_keys_and_redirects() -> None:
+    """The adapter forwards these from the host `os.environ` verbatim.
+
+    `antigravity_cli.py:784-794` passes `GEMINI_API_KEY`/`GOOGLE_API_KEY`
+    through to the container. They do not authenticate `agy` -- which is
+    exactly what makes an inherited one dangerous: it bills a third party with
+    nothing in this run's provenance pointing at it.
+    """
+    token = "ya29.not-a-real-antigravity-oauth-token"
+    material = env_for(
+        CredentialProvider.ANTIGRAVITY, CredentialKind.OAUTH_SUBSCRIPTION, token
+    )
+
+    applied = material.apply(
+        {
+            "GEMINI_API_KEY": "operator-gemini-key",
+            "GOOGLE_API_KEY": "operator-google-key",
+            "AGY_FORCE_AUTH_JSON": "1",
+            "AGY_AUTH_JSON_PATH": "/operator/own-token",
+            "PATH": "/usr/bin",
+        }
+    )
+
+    assert applied == {"AGY_AUTH_JSON": token, "PATH": "/usr/bin"}
+    assert token not in repr(material)
+
+
+def test_antigravity_has_no_api_key_pair_and_says_why() -> None:
+    """Measured absent, not unresearched -- the refusal must not mislabel itself."""
+    with pytest.raises(CredentialNotMaterialisable, match="no API-key"):
+        env_for(CredentialProvider.ANTIGRAVITY, CredentialKind.API_KEY, "sk-nope")
+
+
+def test_google_oauth_stays_refused_for_its_own_reason() -> None:
+    """Adding `antigravity` must not quietly redefine a stored Google row.
+
+    A credential already registered as `google`/`oauth_subscription` was
+    registered under a pair this file refuses. Making it runnable by reusing
+    the pair would change what somebody consented to without them touching it.
+    """
+    with pytest.raises(CredentialNotMaterialisable, match="unresearched"):
+        env_for(CredentialProvider.GOOGLE, CredentialKind.OAUTH_SUBSCRIPTION, "token")
+    assert CredentialProvider.ANTIGRAVITY is not CredentialProvider.GOOGLE

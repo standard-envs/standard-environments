@@ -80,6 +80,22 @@ class CredentialProvider(StrEnum):
     OPENAI = "openai"
     GOOGLE = "google"
     OPENROUTER = "openrouter"
+    #: Google's Antigravity CLI (`agy`), which Harbor's `antigravity-cli` agent
+    #: and rewardkit's `agy` judge both drive.
+    #:
+    #: **Its own provider rather than a Google credential kind**, deliberately.
+    #: Three facts separate them and any one of them would be enough. The
+    #: credential is an Antigravity OAuth token minted by a browser sign-in
+    #: against an Antigravity subscription -- not a Gemini API key and not a
+    #: Google Cloud identity, and its terms are the ones the *principal* holds,
+    #: not the unresearched Gemini subscription terms that keep
+    #: `(GOOGLE, OAUTH_SUBSCRIPTION)` refused below. It is consumed through
+    #: `AGY_*` variables that no Google-provider agent reads. And the rows
+    #: already stored as `google`/`oauth_subscription` were registered under a
+    #: pair this file refuses to materialise; quietly redefining what they mean
+    #: would make an existing credential runnable without anybody re-consenting
+    #: to it.
+    ANTIGRAVITY = "antigravity"
 
 
 class CredentialRole(StrEnum):
@@ -270,13 +286,34 @@ class CredentialNotMaterialisable(Exception):
     be said out loud instead of producing a run that fails in a container.
     """
 
+    #: Why one particular pair has no mapping, where "unresearched" is wrong.
+    #:
+    #: The default reason -- unresearched subscription terms -- is right for
+    #: Gemini and would be a lie about `agy`, whose API-key path was not left
+    #: unexamined but measured absent. A refusal that misstates its own cause
+    #: sends someone to research terms that would not help.
+    _REASONS = {
+        (
+            "antigravity",
+            "api_key",
+        ): (
+            "the Antigravity CLI has no API-key or service-account path at "
+            "all -- only an OAuth token file (harbor's antigravity_cli.py: "
+            "216-231) -- so there is no key for this pair to carry"
+        ),
+    }
+
     def __init__(self, provider: CredentialProvider, kind: CredentialKind) -> None:
         self.provider = provider
         self.kind = kind
+        reason = self._REASONS.get(
+            (provider.value, kind.value),
+            "its subscription terms are unresearched (SPEC 5.3c), so a run "
+            "under it would be a guess about someone else's licence",
+        )
         super().__init__(
             f"no verified credential mapping for {provider.value}/{kind.value}; "
-            "its subscription terms are unresearched (SPEC 5.3c), so a run "
-            "under it would be a guess about someone else's licence"
+            f"{reason}"
         )
 
 
@@ -359,6 +396,18 @@ PROVIDER_ENV_SURFACE: frozenset[str] = frozenset(
         "CODEX_HOME",
         "GOOGLE_API_KEY",
         "GEMINI_API_KEY",
+        # The Antigravity CLI's headless-auth surface
+        # (`antigravity_cli.py:183-214`). `AGY_AUTH_JSON` is ours -- the blob
+        # the vault carries, mirroring `CODEX_AUTH_JSON`. The other two are
+        # Harbor's own and are deletion-only here: `_resolve_auth_token_path`
+        # reads `AGY_AUTH_JSON_PATH` *first*, and `AGY_FORCE_AUTH_JSON` makes
+        # it fall back to the operator's own `~/.gemini/antigravity-cli/`
+        # token. Either one inherited from a shell silently runs somebody
+        # else's job on the operator's Antigravity subscription while we still
+        # record the submitter's tier. Only the runner may set the path.
+        "AGY_AUTH_JSON",
+        "AGY_AUTH_JSON_PATH",
+        "AGY_FORCE_AUTH_JSON",
     }
 )
 
@@ -375,6 +424,7 @@ PROVIDER_CREDENTIAL_ENV_NAMES: frozenset[str] = frozenset(
         "CODEX_AUTH_JSON_B64",
         "GOOGLE_API_KEY",
         "GEMINI_API_KEY",
+        "AGY_AUTH_JSON",
     }
 )
 
@@ -499,6 +549,42 @@ def env_for(
             # verifier env declares both. Setting one is a coin flip.
             return CredentialMaterial(
                 env={"GOOGLE_API_KEY": secret, "GEMINI_API_KEY": secret},
+                source=source,
+            )
+
+        case (CredentialProvider.ANTIGRAVITY, CredentialKind.OAUTH_SUBSCRIPTION):
+            # `agy` has no API-key and no service-account path at all -- only
+            # an OAuth token file, minted once by an interactive browser
+            # sign-in and refreshed headlessly thereafter
+            # (`antigravity_cli.py:216-231`). Harbor's adapter takes it as a
+            # *path* on the host, so this follows the shape
+            # `(OPENAI, OAUTH_SUBSCRIPTION)` already established: the blob
+            # travels as `AGY_AUTH_JSON`, and `local_runner` writes the 0600
+            # file and sets `AGY_AUTH_JSON_PATH`.
+            #
+            # The `unset` list is where the interesting part is. Two of the
+            # names are Harbor's own resolution controls and are removed for
+            # the same reason `CODEX_AUTH_JSON_PATH` is: `AGY_AUTH_JSON_PATH`
+            # is read before anything we set, and `AGY_FORCE_AUTH_JSON` points
+            # the run at the *operator's* token, so either one inherited from
+            # a shell runs a contributor's job on somebody else's
+            # subscription. The two Gemini key names go with them because the
+            # adapter's `run()` forwards `GEMINI_API_KEY`/`GOOGLE_API_KEY`
+            # from the host `os.environ` into the container verbatim
+            # (`antigravity_cli.py:784-794`); they do not authenticate `agy`,
+            # which is exactly what makes an inherited one dangerous -- it
+            # would bill a third party's key with nothing in this run's
+            # provenance pointing at it.
+            return CredentialMaterial(
+                env={"AGY_AUTH_JSON": secret},
+                unset=frozenset(
+                    {
+                        "AGY_AUTH_JSON_PATH",
+                        "AGY_FORCE_AUTH_JSON",
+                        "GOOGLE_API_KEY",
+                        "GEMINI_API_KEY",
+                    }
+                ),
                 source=source,
             )
 

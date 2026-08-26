@@ -25,7 +25,7 @@ from ge_cli._gate import LocalGate, RungResult
 from ge_cli.main import app
 from ge_core.harbor import pin as pin_module
 from ge_core.harbor.errors import classify_exception
-from ge_core.harbor.pin import PinUnreadable, pinned_harbor_version
+from ge_core.harbor.pin import PinUnreadable
 from ge_core.models.task import GateError, GateOutcome, GateRung
 
 runner = CliRunner()
@@ -868,15 +868,23 @@ def test_the_pin_is_read_from_ge_cores_own_metadata():
     place, not that it is spelled `harbor==`. What the metadata reports has to
     appear verbatim in the pyproject either way.
     """
+    import re
+
     from ge_core.harbor.pin import harbor_pin
 
     pin = harbor_pin()
     declared = (
         Path(__file__).parents[2] / "packages" / "ge-core" / "pyproject.toml"
     ).read_text()
-    needle = f"harbor=={pin.version}" if pin.kind == "version" else pin.commit
-    assert needle is not None
-    assert declared.count(needle) == 1
+    if pin.kind == "version":
+        assert declared.count(f"harbor=={pin.version}") == 1
+        return
+    # The commit appears once per pinned distribution -- `harbor` and
+    # `harbor-rewardkit`, whose `agy` judge backend lives in the same tree.
+    # "Written down once" therefore becomes "one *value* written down", which
+    # is the invariant that was ever load-bearing: two SHAs here would be two
+    # Harbors in one run.
+    assert set(re.findall(r"\b[0-9a-f]{40}\b", declared)) == {pin.commit}
 
 
 @pytest.mark.parametrize(

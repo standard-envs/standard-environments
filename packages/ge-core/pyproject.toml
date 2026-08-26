@@ -32,8 +32,26 @@ dependencies = [
 # (ticket 125; contract measured in `.superpowers/agy-contract.md`). A branch or
 # tag here would be a range wearing a pin's clothing and `harbor_pin()` refuses
 # one by name.
+#
+# The second entry is the half that is easy to miss, and it was missed once
+# here before being measured. `agy`'s judge backend lives in Harbor's
+# `packages/rewardkit`, which Harbor declares as `{ workspace = true }` -- a
+# source that applies only while building inside Harbor's own repo. Installing
+# `harbor` from git therefore brings none of it, and `rewardkit.known_agents()`
+# still answered `codex, claude-code` after the first resolve. Same SHA in both
+# entries, because half a fork is not a pin.
+#
+# It belongs on *this* extra rather than replacing `ge-criteria`'s
+# `harbor-rewardkit==0.1.7`, even though that is the other declaration of the
+# same distribution. `ge-criteria` needs rewardkit only for the `@criterion`
+# decorator and is installed into task containers, which have no credential for
+# a private repo; this extra is host-side and optional. So the container keeps
+# resolving the public 0.1.7 and the host resolves the fork -- which is the
+# right answer on both sides rather than a compromise, and the reason the two
+# lines are not consolidated.
 harbor = [
     "harbor @ git+https://github.com/davidbzyk/harbor-patches@a0d8bd286d9541694fec0fb1e5e5da8969ace0c2",
+    "harbor-rewardkit @ git+https://github.com/davidbzyk/harbor-patches@a0d8bd286d9541694fec0fb1e5e5da8969ace0c2#subdirectory=packages/rewardkit",
 ]
 
 [build-system]

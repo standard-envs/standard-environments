@@ -658,7 +658,13 @@ def _declared_harbor_pin():
 
     pyproject = API_ROOT.parents[1] / "packages" / "ge-core" / "pyproject.toml"
     extras = tomllib.loads(pyproject.read_text())["project"]["optional-dependencies"]
-    (spec,) = extras["harbor"]
+    # The extra also pins `harbor-rewardkit` from the same tree; `harbor`
+    # itself is the one this conformance check is about.
+    (spec,) = [
+        entry
+        for entry in extras["harbor"]
+        if entry.split("@")[0].split("=")[0].strip().lower() == "harbor"
+    ]
     return HarborPin.parse(spec)
 
 

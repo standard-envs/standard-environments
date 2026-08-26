@@ -796,6 +796,66 @@ async def test_default_catalog_makes_unique_codex_credential_launchable(
     )
 
 
+async def test_an_antigravity_token_makes_the_agy_harness_selectable(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """The whole point of the agy wiring, asserted end to end at the roster.
+
+    `antigravity-cli` declares no `MODEL_CONNECTION`, so discovery reads no
+    provider off it and the harness was permanently unselectable. It is
+    annotated instead -- with Antigravity's own provider, because the token is
+    not a Google API credential -- and offered only under the one credential
+    kind `agy` actually has a path for.
+    """
+    credential_id = await _register(
+        client,
+        users,
+        provider="antigravity",
+        kind="oauth_subscription",
+        label="antigravity subscription",
+        secret="ya29." + "Xk3Pq7w" * 9,
+    )
+
+    response = await client.get("/agents", headers=as_user(users["contributor"]))
+
+    assert response.status_code == 200, response.text
+    by_name = {entry["name"]: entry for entry in response.json()["items"]}
+    agy = by_name["antigravity-cli"]
+    assert agy["state"] == "available"
+    assert agy["satisfying_credential_id"] == credential_id
+    assert agy["model_catalog"] == {
+        "state": "credential_derived",
+        # Gemini 3 only: the adapter raises for any 2.5 name combined with a
+        # reasoning effort, so a 2.5 route would fail at construction.
+        "choices": ["google/gemini-3-pro", "google/gemini-3-flash"],
+    }
+    # An Antigravity token drives `agy` and nothing else -- it must not make
+    # Google's or anybody else's harness look launchable.
+    assert by_name["gemini-cli"]["state"] == "unavailable"
+    assert by_name["codex"]["state"] == "unavailable"
+    assert by_name["claude-code"]["state"] == "unavailable"
+
+
+async def test_agy_is_never_offered_under_an_api_key(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """`agy` has no API-key path at all, so one must not satisfy the harness.
+
+    Offering it would put a credential in the picker that `env_for` refuses at
+    launch -- a run that dies after the user chose it, rather than a choice
+    that was never there.
+    """
+    from ge_api.adapters.harbor_roster import credential_requirement_for_agent
+    from ge_core.models.credential import CredentialKind, CredentialProvider
+
+    requirement = credential_requirement_for_agent("antigravity-cli")
+
+    assert requirement == (
+        CredentialProvider.ANTIGRAVITY,
+        frozenset({CredentialKind.OAUTH_SUBSCRIPTION}),
+    )
+
+
 async def test_api_keys_only_satisfy_matching_declared_providers(
     client: httpx.AsyncClient, users: dict[str, str]
 ) -> None:

@@ -47,9 +47,18 @@ from typing import Literal
 DISTRIBUTION = "ge-core"
 EXTRA = "harbor"
 _EXTRA_MARKER = re.compile(r"\bextra\s*==\s*(['\"])harbor\1", re.IGNORECASE)
-_HARBOR_VERSION_PIN = re.compile(r"^harbor\s*==\s*(?P<version>[^\s;]+)$", re.IGNORECASE)
-_HARBOR_DIRECT_REFERENCE = re.compile(r"^harbor\s*@\s*(?P<url>\S+)$", re.IGNORECASE)
+_REQUIREMENT_NAME = re.compile(r"^(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)")
 _FULL_COMMIT = re.compile(r"^[0-9a-f]{40}$")
+
+
+def _version_pin(distribution: str) -> re.Pattern[str]:
+    return re.compile(
+        rf"^{re.escape(distribution)}\s*==\s*(?P<version>[^\s;]+)$", re.IGNORECASE
+    )
+
+
+def _direct_reference(distribution: str) -> re.Pattern[str]:
+    return re.compile(rf"^{re.escape(distribution)}\s*@\s*(?P<url>\S+)$", re.IGNORECASE)
 
 
 class PinUnreadable(RuntimeError):
@@ -82,19 +91,21 @@ class HarborPin:
         return f"{self.url}@{self.commit}"
 
     @classmethod
-    def parse(cls, spec: str) -> HarborPin:
+    def parse(cls, spec: str, *, distribution: str = "harbor") -> HarborPin:
         """Read one requirement string, or say why it is not a pin.
 
         The marker (`; extra == "harbor"`) is stripped by the caller; this sees
-        only the specifier half.
+        only the specifier half. `distribution` names which requirement is
+        being read -- the extra also carries `harbor-rewardkit`, and the same
+        exactness rules apply to it.
         """
         spec = spec.strip()
 
-        match = _HARBOR_VERSION_PIN.fullmatch(spec)
+        match = _version_pin(distribution).fullmatch(spec)
         if match is not None:
             return cls(kind="version", version=match["version"], url=None, commit=None)
 
-        match = _HARBOR_DIRECT_REFERENCE.fullmatch(spec)
+        match = _direct_reference(distribution).fullmatch(spec)
         if match is None:
             raise PinUnreadable(f"the {EXTRA} extra must be an exact pin, got {spec!r}")
         return cls._parse_git_url(match["url"], spec)
@@ -131,12 +142,27 @@ class HarborPin:
 
 
 def harbor_pin() -> HarborPin:
-    """The Harbor this checkout declares, read from `ge-core`'s metadata."""
+    """The Harbor this checkout declares, read from `ge-core`'s metadata.
+
+    The extra carries more than one distribution -- `harbor` itself and
+    `harbor-rewardkit`, which is where the `agy` judge backend lives. They are
+    selected by name rather than by position, because `Requires-Dist` order is
+    a build-backend detail and picking the first entry happened to work only
+    while `harbor` sorted first.
+
+    Every git-pinned entry under the extra must name the *same* commit. Half a
+    fork is not a pin: an agent adapter from one tree and a judge from another
+    is two Harbors in one run, and the failure would surface as a judge that
+    grades differently rather than as anything that looks like a version
+    problem.
+    """
     try:
         declared = requires(DISTRIBUTION) or []
     except PackageNotFoundError as exc:  # pragma: no cover - broken install
         raise PinUnreadable(f"{DISTRIBUTION} is not installed") from exc
 
+    pin: HarborPin | None = None
+    companions: dict[str, HarborPin] = {}
     for requirement in declared:
         # `Requires-Dist: harbor==0.21.0; extra == "harbor"` -- the marker is
         # what distinguishes the optional pin from a mandatory dependency, so
@@ -144,11 +170,37 @@ def harbor_pin() -> HarborPin:
         spec, _, marker = requirement.partition(";")
         if _EXTRA_MARKER.search(marker) is None:
             continue
-        return HarborPin.parse(spec)
+        name = _requirement_name(spec)
+        if name == "harbor":
+            pin = HarborPin.parse(spec)
+        elif name is not None:
+            companions[name] = HarborPin.parse(spec, distribution=name)
 
-    raise PinUnreadable(
-        f"{DISTRIBUTION} declares no `{EXTRA}` extra; the Harbor pin has moved"
-    )
+    if pin is None:
+        raise PinUnreadable(
+            f"{DISTRIBUTION} declares no `harbor` requirement under the "
+            f"`{EXTRA}` extra; the Harbor pin has moved"
+        )
+
+    for name, companion in companions.items():
+        if companion.kind != "git" or pin.kind != "git":
+            continue
+        if companion.commit != pin.commit:
+            raise PinUnreadable(
+                f"the {EXTRA} extra pins harbor at {pin.commit} but {name} at "
+                f"{companion.commit}; every entry must name one fork commit, "
+                "because an agent adapter from one tree and a judge from "
+                "another is two Harbors in one run"
+            )
+    return pin
+
+
+def _requirement_name(spec: str) -> str | None:
+    """The distribution a requirement specifier names, normalised (PEP 503)."""
+    match = _REQUIREMENT_NAME.match(spec.strip())
+    if match is None:
+        return None
+    return re.sub(r"[-_.]+", "-", match["name"]).lower()
 
 
 def pinned_harbor_version() -> str:

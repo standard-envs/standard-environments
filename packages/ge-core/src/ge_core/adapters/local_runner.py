@@ -82,6 +82,30 @@ _EVIDENCE_SUBDIR = LOCAL_EVIDENCE_SUBDIR
 _EVIDENCE_HANDOFF_FILE = LOCAL_HANDOFF_FILE
 _AGENT_CHANNEL_FILE = "agent-channel.json"
 _VERIFIER_CHANNEL_FILE = "verifier-channel.json"
+
+#: Agent-side credentials Harbor consumes as a *file*, not as a variable.
+#:
+#: `(blob variable, filename under the job's secrets dir, path variable Harbor
+#: reads, variables the file supersedes)`. Written 0600 by
+#: `_materialise_agent_credential_files` and destroyed by `discard_secrets`.
+#: A table rather than two branches because the second entry proved the shape
+#: repeats, and because the *superseded* column is the part that is easy to
+#: forget: leaving the raw bundle in the agent environment beside the path
+#: hands the agent process a second, wider copy of the same secret.
+_AGENT_CREDENTIAL_FILES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
+    (
+        "CODEX_AUTH_JSON",
+        "codex-auth.json",
+        "CODEX_AUTH_JSON_PATH",
+        ("CODEX_AUTH_JSON", "CODEX_AUTH_JSON_B64"),
+    ),
+    (
+        "AGY_AUTH_JSON",
+        "agy-auth.json",
+        "AGY_AUTH_JSON_PATH",
+        ("AGY_AUTH_JSON",),
+    ),
+)
 _RUNTIME_CONFIG_FILE = ".runtime-job.yaml"
 _RUNTIME_STATE_FILE = "runtime.json"
 _PLUGIN_MODULE = "ge_harbor_plugin"
@@ -492,15 +516,22 @@ class LocalHarborRunner:
     ) -> dict[str, str]:
         """Write files required by an agent-side credential.
 
-        Exactly one exists today and it is not optional: Harbor's `codex` agent
-        takes its OAuth credential as a *file*, resolved from
-        `CODEX_AUTH_JSON_PATH` or from `CODEX_FORCE_AUTH_JSON` falling back to
-        `~/.codex/auth.json` (codex.py:1301-1322). Leaving it to the fallback
+        Two Harbor agents take their OAuth credential as a *file* rather than a
+        variable, and for both of them leaving it to Harbor's own fallback
         would mean the runner reading the operator's home directory -- the
         backdoor this vault exists to close, and worse than a backdoor because
         it silently ignores which user submitted the job.
 
-        So the blob travels as `CODEX_AUTH_JSON` and lands here as a 0600 file
+          * `codex` resolves `CODEX_AUTH_JSON_PATH`, or `CODEX_FORCE_AUTH_JSON`
+            falling back to `~/.codex/auth.json` (codex.py:1301-1322).
+          * `antigravity-cli` resolves `AGY_AUTH_JSON_PATH`, or
+            `AGY_FORCE_AUTH_JSON` falling back to
+            `~/.gemini/antigravity-cli/antigravity-oauth-token`
+            (antigravity_cli.py:183-214). Its `install()` then uploads the file
+            into the trial container, chmods it 0600 there, and scrubs it again
+            after the run -- so this file is the only copy the platform holds.
+
+        So the blob travels as an env value and lands here as a 0600 file
         inside the job directory, which already holds `job.yaml` and Harbor's
         output. This is the one place the platform writes credential material
         to disk, and it is a deliberate exception to "never persisted in
@@ -512,28 +543,29 @@ class LocalHarborRunner:
         live OAuth bundle on disk forever.
 
         There is deliberately no "already set, leave it alone" branch. An
-        inherited `CODEX_AUTH_JSON_PATH` is not a caller's choice, it is the
+        inherited `*_AUTH_JSON_PATH` is not a caller's choice, it is the
         operator's shell leaking into somebody else's run -- `env_for` unsets
-        it for exactly that reason, and honouring it here would reinstate the
-        hole one layer down.
+        both for exactly that reason, and honouring one here would reinstate
+        the hole one layer down.
         """
-        blob = env.get("CODEX_AUTH_JSON")
-        if not blob:
-            return env
-        secrets_dir = job_dir / _SECRETS_SUBDIR
-        secrets_dir.mkdir(parents=True, exist_ok=True)
-        os.chmod(secrets_dir, 0o700)  # mkdir's mode is masked by the umask
-        path = secrets_dir / "codex-auth.json"
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(blob)
         composed = dict(env)
-        # The codex agent consumes the owner-only file. Do not also expose the
-        # raw or base64 bundle as agent variables when the narrower path is
-        # sufficient. The verifier receives its own role's inline material.
-        composed.pop("CODEX_AUTH_JSON", None)
-        composed.pop("CODEX_AUTH_JSON_B64", None)
-        composed["CODEX_AUTH_JSON_PATH"] = str(path)
+        for blob_var, filename, path_var, superseded in _AGENT_CREDENTIAL_FILES:
+            blob = env.get(blob_var)
+            if not blob:
+                continue
+            secrets_dir = job_dir / _SECRETS_SUBDIR
+            secrets_dir.mkdir(parents=True, exist_ok=True)
+            os.chmod(secrets_dir, 0o700)  # mkdir's mode is masked by the umask
+            path = secrets_dir / filename
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(blob)
+            # The agent consumes the owner-only file. Do not also expose the
+            # raw or base64 bundle as agent variables when the narrower path is
+            # sufficient. The verifier receives its own role's inline material.
+            for name in superseded:
+                composed.pop(name, None)
+            composed[path_var] = str(path)
         return composed
 
     @staticmethod
@@ -576,7 +608,8 @@ class LocalHarborRunner:
         The failure this exists to prevent is quiet accumulation. Nothing else
         removes `LocalHarborRunner`'s job directories -- `grep -rn rmtree` finds
         cleanup only for gate bundles and the apex adapter -- so without this
-        the data directory grows one live OAuth bundle per codex run, forever,
+        the data directory grows one live OAuth bundle per file-credential run
+        (`_AGENT_CREDENTIAL_FILES`: codex, antigravity-cli) forever,
         and the docstring above would be asserting a lifetime nobody
         implemented.
         """

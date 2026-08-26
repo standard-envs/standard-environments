@@ -39,6 +39,29 @@ __all__ = [
 _OAUTH_AGENTS: dict[str, CredentialProvider] = {
     "claude-code": CredentialProvider.ANTHROPIC,
     "codex": CredentialProvider.OPENAI,
+    "antigravity-cli": CredentialProvider.ANTIGRAVITY,
+}
+
+#: Agents whose credential provider cannot be read off `MODEL_CONNECTION`.
+#:
+#: Discovery derives the provider from `MODEL_CONNECTION.default_provider`,
+#: which is the right default and covers every agent that declares one.
+#: `antigravity-cli` declares none at all -- its `run()` demands a
+#: `provider/model` name and then discards the prefix, because `agy`
+#: authenticates to exactly one place through an OAuth token file. Reading
+#: nothing there would leave the harness permanently unselectable, so the fact
+#: Harbor states imperatively is stated here declaratively, and
+#: `_ANNOTATED_KINDS` keeps it from being offered under a credential kind the
+#: CLI has no path for.
+_ANNOTATED_PROVIDERS: dict[str, CredentialProvider] = {
+    "antigravity-cli": CredentialProvider.ANTIGRAVITY,
+}
+
+#: Overrides the default `(API_KEY, +OAUTH if listed)` kinds. `agy` has no
+#: API-key path whatsoever (`antigravity_cli.py:216-231`), so offering one
+#: would put a credential in the picker that `env_for` refuses at launch.
+_ANNOTATED_KINDS: dict[str, tuple[CredentialKind, ...]] = {
+    "antigravity-cli": (CredentialKind.OAUTH_SUBSCRIPTION,),
 }
 
 _PINNED_PROVIDERS: dict[str, CredentialProvider] = {
@@ -46,7 +69,24 @@ _PINNED_PROVIDERS: dict[str, CredentialProvider] = {
     "codex": CredentialProvider.OPENAI,
     "gemini-cli": CredentialProvider.GOOGLE,
     "qwen-coder": CredentialProvider.OPENAI,
+    "antigravity-cli": CredentialProvider.ANTIGRAVITY,
 }
+
+
+def _credential_kinds(
+    name: str, provider: CredentialProvider | None
+) -> tuple[CredentialKind, ...]:
+    """Which credential kinds may drive *name*, given its provider."""
+    if provider is None:
+        return ()
+    annotated = _ANNOTATED_KINDS.get(name)
+    if annotated is not None:
+        return annotated
+    declared = [CredentialKind.API_KEY]
+    if _OAUTH_AGENTS.get(name) is provider:
+        declared.insert(0, CredentialKind.OAUTH_SUBSCRIPTION)
+    return tuple(declared)
+
 
 _DEGRADED_RETRY_SECONDS = 30.0
 _degraded_native_agent_definitions: tuple[NativeAgentDefinition, ...] | None = None
@@ -66,12 +106,7 @@ def _pinned_fallback_definitions() -> tuple[NativeAgentDefinition, ...]:
     definitions: list[NativeAgentDefinition] = []
     for name in HARBOR_0_21_NATIVE_AGENT_NAMES:
         provider = _PINNED_PROVIDERS.get(name)
-        kinds: tuple[CredentialKind, ...] = ()
-        if provider is not None:
-            declared = [CredentialKind.API_KEY]
-            if _OAUTH_AGENTS.get(name) is provider:
-                declared.insert(0, CredentialKind.OAUTH_SUBSCRIPTION)
-            kinds = tuple(declared)
+        kinds = _credential_kinds(name, provider)
         definitions.append(
             NativeAgentDefinition(
                 name=name,
@@ -143,13 +178,10 @@ def _load_native_agent_definitions() -> tuple[NativeAgentDefinition, ...]:
             continue
 
         connection = getattr(agent_class, "MODEL_CONNECTION", None)
-        provider = _provider(getattr(connection, "default_provider", None))
-        kinds: tuple[CredentialKind, ...] = ()
-        if provider is not None:
-            declared = [CredentialKind.API_KEY]
-            if _OAUTH_AGENTS.get(value) is provider:
-                declared.insert(0, CredentialKind.OAUTH_SUBSCRIPTION)
-            kinds = tuple(declared)
+        provider = _provider(
+            getattr(connection, "default_provider", None)
+        ) or _ANNOTATED_PROVIDERS.get(value)
+        kinds = _credential_kinds(value, provider)
 
         definitions.append(
             NativeAgentDefinition(

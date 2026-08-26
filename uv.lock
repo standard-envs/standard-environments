@@ -2,8 +2,12 @@ version = 1
 revision = 3
 requires-python = ">=3.12"
 resolution-markers = [
-    "python_full_version >= '3.14'",
-    "python_full_version < '3.14'",
+    "python_full_version >= '3.14' and sys_platform == 'win32'",
+    "python_full_version >= '3.14' and sys_platform != 'win32'",
+    "python_full_version == '3.13.*' and sys_platform == 'win32'",
+    "python_full_version == '3.13.*' and sys_platform != 'win32'",
+    "python_full_version < '3.13' and sys_platform == 'win32'",
+    "python_full_version < '3.13' and sys_platform != 'win32'",
 ]
 
 [manifest]
@@ -987,6 +991,7 @@ dependencies = [
 [package.optional-dependencies]
 harbor = [
     { name = "harbor" },
+    { name = "harbor-rewardkit" },
 ]
 
 [package.dev-dependencies]
@@ -999,6 +1004,7 @@ dev = [
 requires-dist = [
     { name = "google-cloud-storage", specifier = "==3.13.1" },
     { name = "harbor", marker = "extra == 'harbor'", git = "https://github.com/davidbzyk/harbor-patches?rev=a0d8bd286d9541694fec0fb1e5e5da8969ace0c2" },
+    { name = "harbor-rewardkit", marker = "extra == 'harbor'", git = "https://github.com/davidbzyk/harbor-patches?subdirectory=packages%2Frewardkit&rev=a0d8bd286d9541694fec0fb1e5e5da8969ace0c2" },
     { name = "httpx", specifier = "==0.28.1" },
     { name = "pydantic", specifier = "==2.13.4" },
     { name = "pydantic-settings", specifier = "==2.15.0" },
@@ -1401,13 +1407,9 @@ dependencies = [
 [[package]]
 name = "harbor-rewardkit"
 version = "0.1.7"
-source = { registry = "https://pypi.org/simple" }
+source = { git = "https://github.com/davidbzyk/harbor-patches?subdirectory=packages%2Frewardkit&rev=a0d8bd286d9541694fec0fb1e5e5da8969ace0c2#a0d8bd286d9541694fec0fb1e5e5da8969ace0c2" }
 dependencies = [
     { name = "litellm" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/8b/c2/250143b4373cf4f654e8efffa51e5058b16485769315b5ce1704c9366723/harbor_rewardkit-0.1.7.tar.gz", hash = "sha256:1afd6bf4aac87a6d95a563d6e2062df175e104ef8c3b94361b5054670ba0d278", size = 29966, upload-time = "2026-06-27T05:59:28.786Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/6a/be/b5e8a882023f420ad6636344f0cf890892f9e586fc7c370b4395f5333609/harbor_rewardkit-0.1.7-py3-none-any.whl", hash = "sha256:cb9938e551a0ac2cd21f68e819c3f6f6b3a7cebb2e8ae4a19fb3148d5514539c", size = 46396, upload-time = "2026-06-27T05:59:27.88Z" },
 ]
 
 [[package]]

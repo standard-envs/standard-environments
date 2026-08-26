@@ -1696,7 +1696,12 @@ def test_private_app_migration_descends_from_the_merged_m2_head() -> None:
 
     assert revision is not None
     assert revision.down_revision == "116a1b2c3d4e"
-    assert scripts.get_heads() == ["116b1c2d3e4f"]
+    # This revision's *parent* is what the test is about. Asserting it is also
+    # the head made the assertion expire the moment anything landed after it,
+    # and the single-head invariant already has its own enforcement in
+    # `test_exactly_one_alembic_head` -- restating it here only produced a
+    # second place to update.
+    assert len(scripts.get_heads()) == 1
 
 
 def test_authoring_migration_header_matches_the_executable_graph() -> None:
@@ -1752,7 +1757,10 @@ def test_openrouter_enum_migration_round_trip_and_lossy_downgrade_guard(
                 .scalars()
                 .all()
             )
-            assert labels == ["anthropic", "openai", "google", "openrouter"]
+            # The first four labels in order, not the whole list: this test is
+            # about `openrouter` being appended after `google`, and a later
+            # additive label (`antigravity`) is not a regression in it.
+            assert labels[:4] == ["anthropic", "openai", "google", "openrouter"]
             connection.execute(
                 sa.text(
                     "INSERT INTO users (user_id, role) VALUES (:user, 'contributor')"

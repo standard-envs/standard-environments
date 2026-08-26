@@ -71,6 +71,21 @@ def _default_credential_model_catalogs() -> list[CredentialModelCatalog]:
             kind=CredentialKind.API_KEY,
             choices=["google/gemini-2.5-pro"],
         ),
+        # `antigravity-cli` requires a `provider/model` name and then discards
+        # the prefix, passing the tail to `agy --model`. The prefix is
+        # therefore free, and `google/` is the honest one: `agy` talks to
+        # Google and nowhere else.
+        #
+        # Gemini 3 only, and that is measured rather than chosen. The adapter
+        # raises for any `2.5` name combined with a reasoning effort
+        # (`_validate_reasoning_effort`, antigravity_cli.py:128-156), and
+        # effort is how the harness is worth running at all; offering a 2.5
+        # route would put a choice in the picker that fails at construction.
+        CredentialModelCatalog(
+            provider=CredentialProvider.ANTIGRAVITY,
+            kind=CredentialKind.OAUTH_SUBSCRIPTION,
+            choices=["google/gemini-3-pro", "google/gemini-3-flash"],
+        ),
     ]
 
 

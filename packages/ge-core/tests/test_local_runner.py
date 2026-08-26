@@ -46,9 +46,11 @@ from ge_core.harbor_runtime import signal_runtime
 from ge_core.models.credential import (
     PROVIDER_ENV_SURFACE,
     CredentialKind,
+    CredentialNotMaterialisable,
     CredentialProvider,
     env_for,
 )
+from ge_core.models.job_env import JOB_ENV_SELECTOR_VALUES
 from ge_core.models.market import CredentialSource
 from ge_core.ports.model_gateway import (
     GatewayKind,
@@ -1807,6 +1809,125 @@ async def test_pinned_harbor_codex_uploads_the_host_auth_path_into_the_container
     ]
 
 
+def test_an_agy_token_lands_as_an_owner_only_file(tmp_path: Path) -> None:
+    """Harbor's antigravity-cli agent reads a path too (antigravity_cli.py:183).
+
+    Same shape as the codex case and the same hazard: without this, the only
+    way to give `agy` a credential is `AGY_FORCE_AUTH_JSON` falling back to the
+    operator's own `~/.gemini/antigravity-cli/antigravity-oauth-token`, which
+    runs a contributor's job on somebody else's Antigravity subscription while
+    the platform records the contributor's tier.
+    """
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    token = "ya29.not-a-real-antigravity-oauth-token"
+    spec = _spec(
+        credential=env_for(
+            CredentialProvider.ANTIGRAVITY,
+            CredentialKind.OAUTH_SUBSCRIPTION,
+            token,
+        )
+    )
+
+    child_env = runner._child_env(spec, runner.job_dir(spec.job_id))
+    agent_env, verifier_env = runner._credential_channels(
+        spec, runner.job_dir(spec.job_id)
+    )
+
+    path = Path(agent_env["AGY_AUTH_JSON_PATH"])
+    assert path.read_text() == token
+    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+    assert stat.S_IMODE(os.stat(path.parent).st_mode) == 0o700
+    # The two Harbor resolution controls and both Gemini key names: the first
+    # two would redirect the run at the operator's token, and the adapter
+    # forwards the latter two from the host os.environ into the container.
+    assert {
+        "AGY_AUTH_JSON_PATH",
+        "AGY_FORCE_AUTH_JSON",
+        "GOOGLE_API_KEY",
+        "GEMINI_API_KEY",
+    } <= agent_env.unset
+    assert "AGY_AUTH_JSON" not in agent_env
+    assert not verifier_env
+    assert "AGY_AUTH_JSON_PATH" not in child_env
+
+
+def test_agy_has_no_api_key_path_to_offer(tmp_path: Path) -> None:
+    """A refusal that states the real cause, not the boilerplate one.
+
+    `agy` was not left unresearched -- it was measured to have no API-key or
+    service-account path at all. Saying "terms are unresearched" here would
+    send someone to read a licence that would not help.
+    """
+    with pytest.raises(CredentialNotMaterialisable, match="no API-key"):
+        env_for(CredentialProvider.ANTIGRAVITY, CredentialKind.API_KEY, "sk-nope")
+
+
+async def test_pinned_harbor_antigravity_uploads_the_host_token_into_the_container(
+    tmp_path: Path,
+) -> None:
+    """The pinned fork's own adapter is what proves the path is the right one.
+
+    Asserting our variable names against a docstring would prove only that we
+    read the docstring. This drives `AntigravityCli.install()` with the env our
+    channel produces and watches which file it uploads where -- so a fork bump
+    that renames the variable or moves the container path fails here.
+    """
+    from harbor.agents.installed.antigravity_cli import AntigravityCli
+
+    from ge_core.harbor_process import _inject_channels
+
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    token = "ya29.not-a-real-antigravity-oauth-token"
+    spec = _spec(
+        credential=env_for(
+            CredentialProvider.ANTIGRAVITY,
+            CredentialKind.OAUTH_SUBSCRIPTION,
+            token,
+        )
+    )
+    agent_channel, _ = runner._credential_channels(spec, runner.job_dir(spec.job_id))
+    config: dict[str, Any] = {
+        "agents": [
+            {
+                "env": {
+                    # What a hostile contributor would try: point the run at a
+                    # token they control, or force the operator's own.
+                    "AGY_AUTH_JSON_PATH": "/contributor/wrong-token",
+                    "AGY_FORCE_AUTH_JSON": "1",
+                }
+            }
+        ]
+    }
+    _inject_channels(config, agent_channel, RoleCredentialChannel())
+    resolved_agent_env = config["agents"][0]["env"]
+    selected_path = Path(resolved_agent_env["AGY_AUTH_JSON_PATH"])
+
+    assert selected_path.read_text() == token
+    assert selected_path != Path("/contributor/wrong-token")
+    assert "AGY_FORCE_AUTH_JSON" not in resolved_agent_env
+
+    uploads: list[tuple[Path, str]] = []
+
+    class RecordingEnvironment:
+        default_user = "agent"
+
+        async def upload_file(self, source: Path, target: str) -> None:
+            uploads.append((Path(source), target))
+
+        async def exec(self, **_kwargs: object) -> SimpleNamespace:
+            return SimpleNamespace(return_code=0, stdout="", stderr="")
+
+    agent = AntigravityCli(
+        logs_dir=tmp_path / "logs",
+        model_name="google/gemini-3-pro",
+        extra_env=resolved_agent_env,
+    )
+
+    await agent.install(RecordingEnvironment())
+
+    assert uploads == [(selected_path, "/tmp/.agy-auth.json")]
+
+
 def test_the_recorded_tier_follows_what_was_injected(tmp_path: Path) -> None:
     """013's column comes from the spec, never from what a trial claims."""
     assert _spec().credential_source is CredentialSource.UNKNOWN
@@ -2805,6 +2926,36 @@ def test_extra_env_cannot_bypass_the_vault_with_a_provider_variable(
     assert "sk-ant-chosen-secret" not in str(excinfo.value)
 
 
+def test_the_approved_judge_selectors_are_registered_rewardkit_backends() -> None:
+    """The registry is measured against the pinned RewardKit, not asserted.
+
+    `REWARDKIT_JUDGE` reaches a host-side consumer, so a value with no backend
+    behind it is an unreviewed process-control string. Reading the live
+    registry is also what catches the failure this pin actually had: a fork
+    rebase that drops the agy patch leaves `agy` admissible here and absent
+    there, and grading would be the first thing to notice.
+    """
+    agents = pytest.importorskip("rewardkit.agents", reason="harbor extra absent")
+
+    assert JOB_ENV_SELECTOR_VALUES["REWARDKIT_JUDGE"] <= agents.known_agents()
+    assert "agy" in JOB_ENV_SELECTOR_VALUES["REWARDKIT_JUDGE"]
+
+
+def test_the_agy_judge_selector_is_accepted_without_a_model_override(
+    tmp_path: Path,
+) -> None:
+    """`agy` takes no `REWARDKIT_MODEL`; nothing reviewed one for it."""
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+
+    env = runner._child_env(_spec(extra_env={"REWARDKIT_JUDGE": "agy"}))
+    assert env["REWARDKIT_JUDGE"] == "agy"
+
+    with pytest.raises(ValueError, match="REWARDKIT_MODEL"):
+        runner._child_env(
+            _spec(extra_env={"REWARDKIT_JUDGE": "agy", "REWARDKIT_MODEL": "gpt-5.2"})
+        )
+
+
 @pytest.mark.parametrize(
     ("name", "value"),
     [
@@ -2814,6 +2965,7 @@ def test_extra_env_cannot_bypass_the_vault_with_a_provider_variable(
         ("REWARDKIT_MODEL", _PRIVATE_KEY),
         ("REWARDKIT_MODEL", "opaque-renewable-material-4f72c9a8"),
         ("REWARDKIT_JUDGE", "anthropic/claude-sonnet-4-6"),
+        ("REWARDKIT_JUDGE", "antigravity-cli"),
     ],
 )
 def test_extra_env_refuses_every_unapproved_value_under_an_allowed_name(

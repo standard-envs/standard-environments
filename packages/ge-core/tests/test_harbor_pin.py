@@ -168,7 +168,7 @@ def test_a_missing_extra_still_says_the_pin_has_moved(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _declaring("httpx==0.28.1", monkeypatch)
-    with pytest.raises(PinUnreadable, match="no `harbor` extra"):
+    with pytest.raises(PinUnreadable, match="no `harbor` requirement"):
         harbor_pin()
 
 
@@ -193,3 +193,80 @@ def test_the_declared_pin_is_the_one_this_checkout_installed() -> None:
         assert version("harbor") == pin.version
         return
     assert pin_module.installed_harbor_commit() == pin.commit
+
+
+# --- the extra carries more than one distribution ---------------------------
+
+
+def test_the_pin_is_selected_by_name_not_by_position(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`Requires-Dist` order is a build-backend detail, not a contract.
+
+    The extra also pins `harbor-rewardkit`, where `agy`'s judge backend lives.
+    Taking the first entry under the marker worked only while `harbor` sorted
+    first, and `harbor-rewardkit @ ...` does not even parse as a harbor pin.
+    """
+    monkeypatch.setattr(
+        pin_module,
+        "requires",
+        lambda _d: [
+            f"harbor-rewardkit @ git+{_FORK}@{_SHA}"
+            "#subdirectory=packages/rewardkit ; extra == 'harbor'",
+            f"harbor @ git+{_FORK}@{_SHA} ; extra == 'harbor'",
+        ],
+    )
+    assert harbor_pin().commit == _SHA
+
+
+def test_a_companion_pinned_to_a_different_commit_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Half a fork is not a pin.
+
+    An agent adapter from one tree and a judge from another is two Harbors in
+    one run, and it would surface as a judge that grades differently rather
+    than as anything resembling a version problem.
+    """
+    other = "b" * 40
+    monkeypatch.setattr(
+        pin_module,
+        "requires",
+        lambda _d: [
+            f"harbor @ git+{_FORK}@{_SHA} ; extra == 'harbor'",
+            f"harbor-rewardkit @ git+{_FORK}@{other}"
+            "#subdirectory=packages/rewardkit ; extra == 'harbor'",
+        ],
+    )
+    with pytest.raises(PinUnreadable, match="one fork commit"):
+        harbor_pin()
+
+
+def test_a_companion_must_be_exact_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        pin_module,
+        "requires",
+        lambda _d: [
+            f"harbor @ git+{_FORK}@{_SHA} ; extra == 'harbor'",
+            f"harbor-rewardkit @ git+{_FORK}@main ; extra == 'harbor'",
+        ],
+    )
+    with pytest.raises(PinUnreadable, match="exact 40-character commit"):
+        harbor_pin()
+
+
+def test_the_agy_judge_backend_is_actually_installed() -> None:
+    """The reason the second pin exists, asserted against the live registry.
+
+    Harbor declares `harbor-rewardkit` as a workspace source, which applies
+    only inside Harbor's own repo -- so installing `harbor` from git brought
+    the agent adapter and left the judge behind, and `known_agents()` still
+    answered `codex, claude-code`. Nothing about the harbor pin alone would
+    have said so.
+    """
+    agents = pytest.importorskip(
+        "rewardkit.agents", reason="harbor extra not installed"
+    )
+    assert "agy" in agents.known_agents()
+    backend = agents.get_agent("agy")
+    assert backend.cli_name == "agy"
