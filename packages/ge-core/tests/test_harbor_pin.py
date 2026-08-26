@@ -157,6 +157,41 @@ def test_pinned_harbor_version_reports_the_installed_release(
     assert pinned_harbor_version() == "0.21.0"
 
 
+def test_the_stamp_is_a_property_of_the_declaration_not_the_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The stamp mechanism: derived from the declared pin, consulting nothing installed.
+
+    **Not a claim that a Harbor-less environment is supported.** It is not
+    (principal ruling, 2026-08-26), and `pinned_harbor_version()` fails loudly
+    there -- see the test above. This is the narrower and load-bearing fact:
+    the stamp answers *what did we declare*, which the scaffold review gate
+    depends on being answerable independently of what happens to be installed.
+    If the gate read the environment, a drifted install could satisfy the
+    review of a pin it does not match, which is the failure the gate exists to
+    prevent.
+    """
+    from importlib.metadata import PackageNotFoundError
+
+    def unavailable(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("the stamp must not consult the environment")
+
+    def absent(_name: str) -> str:
+        raise PackageNotFoundError("harbor")
+
+    # Both environment readers are made hostile: one asserts if touched, and
+    # the other reproduces a genuinely missing distribution.
+    monkeypatch.setattr(pin_module, "distribution", unavailable)
+    monkeypatch.setattr(pin_module, "version", absent)
+
+    assert HarborPin.parse(f"harbor @ git+{_FORK}@{_SHA}").stamp == f"git+{_SHA[:12]}"
+    assert HarborPin.parse("harbor==0.21.0").stamp == "0.21.0"
+
+    # And through the declaration reader, which reads ge-core's metadata only.
+    _declaring(f"harbor @ git+{_FORK}@{_SHA}", monkeypatch)
+    assert harbor_pin().stamp == f"git+{_SHA[:12]}"
+
+
 def test_the_stamp_of_a_version_pin_is_the_version(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
