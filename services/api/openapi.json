@@ -1839,7 +1839,8 @@
           "anthropic",
           "openai",
           "google",
-          "openrouter"
+          "openrouter",
+          "antigravity"
         ],
         "title": "CredentialProvider",
         "type": "string"

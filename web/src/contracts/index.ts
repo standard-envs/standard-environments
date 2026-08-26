@@ -32,7 +32,8 @@ export type CredentialProvider =
   | "anthropic"
   | "openai"
   | "google"
-  | "openrouter";
+  | "openrouter"
+  | "antigravity";
 
 /** OAuth is the primary path, not the fallback (R24) — it is materially
  *  cheaper than API billing for Gemini, Claude, and Codex. R27 has users

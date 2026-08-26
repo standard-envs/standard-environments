@@ -52,6 +52,7 @@ const PROVIDER_LABEL: Record<CredentialProvider, string> = {
   openai: "OpenAI",
   google: "Google",
   openrouter: "OpenRouter",
+  antigravity: "Antigravity (agy)",
 };
 
 /** Two letters, not an icon font: the glyph has to survive a font that has not
@@ -61,6 +62,7 @@ const PROVIDER_GLYPH: Record<CredentialProvider, string> = {
   openai: "OA",
   google: "GO",
   openrouter: "OR",
+  antigravity: "AG",
 };
 
 const KIND_LABEL: Record<CredentialKind, string> = {
@@ -88,6 +90,27 @@ const SECRET_HINT: Record<CredentialProvider, Record<CredentialKind, string>> = 
     oauth_subscription: "OpenRouter OAuth is not supported",
     api_key: "sk-or-v1-…",
   },
+  antigravity: {
+    oauth_subscription:
+      "Contents of ~/.gemini/antigravity-cli/antigravity-oauth-token",
+    api_key: "The Antigravity CLI has no API-key path",
+  },
+};
+
+/** Which kinds each provider can actually be used with.
+ *
+ * Not cosmetic: offering a kind whose mapping `env_for` refuses puts a choice
+ * in the picker that fails at launch, after the user committed to it. This was
+ * `provider !== "openrouter"` inline, which stopped being the rule the moment
+ * a second single-kind provider existed. `agy` has no API-key path at all and
+ * OpenRouter has no OAuth one.
+ */
+const PROVIDER_KINDS: Record<CredentialProvider, readonly CredentialKind[]> = {
+  anthropic: ["oauth_subscription", "api_key"],
+  openai: ["oauth_subscription", "api_key"],
+  google: ["oauth_subscription", "api_key"],
+  openrouter: ["api_key"],
+  antigravity: ["oauth_subscription"],
 };
 
 const ALL_PROVIDERS: readonly CredentialProvider[] = [
@@ -95,6 +118,7 @@ const ALL_PROVIDERS: readonly CredentialProvider[] = [
   "openai",
   "google",
   "openrouter",
+  "antigravity",
 ];
 
 export default function CredentialVault({
@@ -246,7 +270,7 @@ function AddCredentialForm({
   const initialProvider = providers[0] ?? "anthropic";
   const [provider, setProvider] = useState<CredentialProvider>(initialProvider);
   const [kind, setKind] = useState<CredentialKind>(
-    initialProvider === "openrouter" ? "api_key" : "oauth_subscription",
+    PROVIDER_KINDS[initialProvider][0],
   );
   const [label, setLabel] = useState("");
   const [secret, setSecret] = useState("");
@@ -320,12 +344,11 @@ function AddCredentialForm({
             value={kind}
             onChange={(e) => setKind(e.target.value as CredentialKind)}
           >
-            {provider !== "openrouter" ? (
-              <option value="oauth_subscription">
-                {KIND_LABEL.oauth_subscription}
+            {PROVIDER_KINDS[provider].map((offered) => (
+              <option key={offered} value={offered}>
+                {KIND_LABEL[offered]}
               </option>
-            ) : null}
-            <option value="api_key">{KIND_LABEL.api_key}</option>
+            ))}
           </select>
         </label>
       </div>

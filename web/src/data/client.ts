@@ -117,6 +117,7 @@ const credentialProviderWireSchema = z.enum([
   "openai",
   "google",
   "openrouter",
+  "antigravity",
 ]);
 const credentialKindWireSchema = z.enum(["oauth_subscription", "api_key"]);
 const credentialSourceWireSchema = z.enum([
