@@ -60,6 +60,25 @@ def test_paths_follow_data_dir(tmp_path: Path) -> None:
     assert settings.runner_work_dir == tmp_path / "elsewhere" / "runs"
 
 
+def test_temporal_defaults_name_shared_and_dataset_task_queues(
+    local_settings: Settings,
+) -> None:
+    assert local_settings.temporal.endpoint == "localhost:7233"
+    assert local_settings.temporal.namespace == "default"
+    assert local_settings.temporal.run_task_queue == "ge-runs"
+    assert local_settings.temporal.dataset_task_queue == "ge-dataset-publish"
+
+
+def test_temporal_environment_is_nested(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GE_TEMPORAL__ENDPOINT", "temporal.internal:7233")
+    monkeypatch.setenv("GE_TEMPORAL__NAMESPACE", "general-environments")
+
+    settings = Settings()
+
+    assert settings.temporal.endpoint == "temporal.internal:7233"
+    assert settings.temporal.namespace == "general-environments"
+
+
 def test_factory_builds_the_local_adapters(local_settings: Settings) -> None:
     services = build_services(local_settings)
 

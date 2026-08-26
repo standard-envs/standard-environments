@@ -173,6 +173,15 @@ class QueueSettings(BaseModel):
     queue_name: str | None = None
 
 
+class TemporalSettings(BaseModel):
+    """Shared workflow control plane; payloads carry logical identities only."""
+
+    endpoint: str = "localhost:7233"
+    namespace: str = "default"
+    run_task_queue: str = "ge-runs"
+    dataset_task_queue: str = "ge-dataset-publish"
+
+
 class MeterSettings(BaseModel):
     backend: MeterBackend = MeterBackend.NOOP
     #: Per-job ceiling applied when a user has no explicit one. None means
@@ -231,6 +240,7 @@ class Settings(BaseSettings):
     identity: IdentitySettings = Field(default_factory=IdentitySettings)
     runner: RunnerSettings = Field(default_factory=RunnerSettings)
     queue: QueueSettings = Field(default_factory=QueueSettings)
+    temporal: TemporalSettings = Field(default_factory=TemporalSettings)
     meter: MeterSettings = Field(default_factory=MeterSettings)
     secrets: SecretsSettings = Field(default_factory=SecretsSettings)
     #: Operator authority only. ``None`` reads the default from the exactly

@@ -1,0 +1,195 @@
+"""Persistence and dispatch for catalog-backed dataset publication pipelines."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Literal, Protocol
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import DatasetPipelineDefinition, DatasetPipelineRun
+from ge_api.services.dataset_catalog import ParsedCatalogSnapshot
+from ge_core.dataset_pipeline import SourceIdentity, conversion_identity
+
+_GIT_COMMIT = re.compile(r"^[0-9a-f]{40}$")
+
+
+@dataclass(frozen=True, slots=True)
+class CatalogSyncReport:
+    active: int
+    blocked: int
+
+
+class DatasetWorkflowClient(Protocol):
+    async def start(self, *, run_id: UUID, definition_id: UUID) -> str: ...
+
+    async def cancel(self, *, workflow_id: str) -> None: ...
+
+
+class PipelineNotFound(LookupError):
+    pass
+
+
+class PipelineBlocked(RuntimeError):
+    def __init__(self, reasons: list[str]) -> None:
+        self.reasons = reasons
+        super().__init__("dataset pipeline is blocked")
+
+
+def _definition_id(catalog_dataset_id: str, manifest_path: str) -> UUID:
+    return uuid5(
+        NAMESPACE_URL,
+        f"ge:dataset-pipeline:{catalog_dataset_id}:{manifest_path}",
+    )
+
+
+async def replace_catalog_snapshot(
+    session: AsyncSession, snapshot: ParsedCatalogSnapshot
+) -> CatalogSyncReport:
+    """Upsert one clean snapshot and retain absent rows as inactive history."""
+
+    await session.execute(sa.update(DatasetPipelineDefinition).values(active=False))
+    blocked = 0
+    for entry in snapshot.entries:
+        contract = entry.definition
+        values: dict[str, object] = {
+            "catalog_dataset_id": contract.catalog_dataset_id,
+            "dataset_root": contract.dataset_root.as_posix(),
+            "tasks_path": contract.tasks_path.as_posix(),
+            "manifest_path": contract.manifest_path.as_posix(),
+            "source_id": contract.source_id,
+            "source_revision": contract.source_revision,
+            "family": contract.family,
+            "readiness": contract.readiness,
+            "task_count": contract.task_count,
+            "adapter_name": contract.adapter_name,
+            "adapter_version": contract.adapter_version,
+            "mapping_digest": contract.mapping_digest,
+            "catalog_commit": snapshot.catalog_commit,
+            "catalog_digest": snapshot.catalog_digest,
+            "plugin_commit": snapshot.plugin_commit,
+            "blocked_reasons": list(entry.blockers),
+            "active": True,
+            "observed_at": sa.func.now(),
+        }
+        definition_id = _definition_id(*contract.logical_key)
+        existing = await session.get(DatasetPipelineDefinition, definition_id)
+        if existing is None:
+            session.add(
+                DatasetPipelineDefinition(definition_id=definition_id, **values)
+            )
+        else:
+            for key, value in values.items():
+                setattr(existing, key, value)
+        blocked += bool(entry.blockers)
+    await session.flush()
+    return CatalogSyncReport(active=len(snapshot.entries), blocked=blocked)
+
+
+async def list_definitions(
+    session: AsyncSession, *, limit: int, offset: int
+) -> tuple[list[DatasetPipelineDefinition], int]:
+    where = DatasetPipelineDefinition.active.is_(True)
+    total = await session.scalar(
+        sa.select(sa.func.count()).select_from(DatasetPipelineDefinition).where(where)
+    )
+    rows = (
+        await session.scalars(
+            sa.select(DatasetPipelineDefinition)
+            .where(where)
+            .order_by(DatasetPipelineDefinition.catalog_dataset_id)
+            .limit(limit)
+            .offset(offset)
+        )
+    ).all()
+    return list(rows), int(total or 0)
+
+
+async def list_runs(
+    session: AsyncSession, *, limit: int, offset: int
+) -> tuple[list[DatasetPipelineRun], int]:
+    total = await session.scalar(
+        sa.select(sa.func.count()).select_from(DatasetPipelineRun)
+    )
+    rows = (
+        await session.scalars(
+            sa.select(DatasetPipelineRun)
+            .order_by(DatasetPipelineRun.created_at.desc(), DatasetPipelineRun.run_id)
+            .limit(limit)
+            .offset(offset)
+        )
+    ).all()
+    return list(rows), int(total or 0)
+
+
+async def start_run(
+    session: AsyncSession,
+    workflow: DatasetWorkflowClient,
+    *,
+    definition_id: UUID,
+    requested_by: str,
+) -> DatasetPipelineRun:
+    definition = await session.get(DatasetPipelineDefinition, definition_id)
+    if definition is None or not definition.active:
+        raise PipelineNotFound(definition_id)
+    reasons = list(definition.blocked_reasons)
+    if definition.readiness == "blocked":
+        reasons.insert(0, "catalog_readiness:blocked")
+    if reasons:
+        raise PipelineBlocked(list(dict.fromkeys(reasons)))
+
+    source_kind: Literal["git_commit", "opaque"] = (
+        "git_commit" if _GIT_COMMIT.fullmatch(definition.source_revision) else "opaque"
+    )
+    identity = conversion_identity(
+        source=SourceIdentity(kind=source_kind, value=definition.source_revision),
+        adapter_name=definition.adapter_name,
+        adapter_version=definition.adapter_version,
+        mapping_digest=definition.mapping_digest,
+        task_identity=f"catalog:{definition.catalog_dataset_id}",
+        destination_identity=f"manifest:{definition.manifest_path}",
+    )
+    run_id = uuid4()
+    workflow_id = f"dataset-publish-{run_id}"
+    run = DatasetPipelineRun(
+        run_id=run_id,
+        definition_id=definition.definition_id,
+        workflow_id=workflow_id,
+        requested_by=requested_by,
+        conversion_identity=identity,
+        status="queued",
+        stage="queued",
+    )
+    session.add(run)
+    await session.flush()
+    # Persist both identities and the queued state before dispatch. The worker
+    # may start immediately; writing `queued` after dispatch could otherwise
+    # overwrite the worker's first `running` transition.
+    await session.commit()
+    try:
+        started_workflow_id = await workflow.start(
+            run_id=run.run_id, definition_id=definition.definition_id
+        )
+        if started_workflow_id != workflow_id:
+            raise RuntimeError("workflow identity mismatch")
+    except Exception:
+        run.status = "failed"
+        run.error_code = "workflow_dispatch_failed"
+        await session.commit()
+        raise
+    return run
+
+
+__all__ = [
+    "CatalogSyncReport",
+    "DatasetWorkflowClient",
+    "PipelineBlocked",
+    "PipelineNotFound",
+    "list_definitions",
+    "list_runs",
+    "replace_catalog_snapshot",
+    "start_run",
+]

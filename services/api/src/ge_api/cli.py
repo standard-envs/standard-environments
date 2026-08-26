@@ -65,6 +65,17 @@ from ge_api.services.credentials import (
     credential_health,
     list_credentials,
 )
+from ge_api.services.dataset_catalog import (
+    CatalogCheckoutRefused,
+    load_catalog_snapshot,
+)
+from ge_api.services.dataset_pipelines import (
+    PipelineBlocked,
+    PipelineNotFound,
+    list_definitions,
+    replace_catalog_snapshot,
+    start_run,
+)
 from ge_api.services.forks import ForkRefused, fork_task
 from ge_api.services.gate import (
     NOP_AGENT,
@@ -112,6 +123,7 @@ from ge_api.services.ingest import (
     ingest_job,
 )
 from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
+from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
 from ge_api.settings import get_api_settings
 from ge_core.adapters.dev_identity import DevHeaderIdentity
 from ge_core.adapters.factory import (
@@ -337,6 +349,26 @@ def build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_OWNER,
         help=f"user_id to authorize the read as (default: {DEFAULT_OWNER}).",
     )
+
+    pipeline_sync = sub.add_parser(
+        "dataset-pipeline-sync",
+        help="Replace the pipeline registry from two clean pinned checkouts.",
+    )
+    pipeline_sync.add_argument("--catalog", type=Path, default=None)
+    pipeline_sync.add_argument("--converter", type=Path, default=None)
+    pipeline_sync.add_argument("--as-user", default=DEFAULT_OWNER)
+
+    sub.add_parser(
+        "dataset-pipeline-list",
+        help="List active logical dataset pipeline definitions.",
+    ).add_argument("--as-user", default=DEFAULT_OWNER)
+
+    pipeline_start = sub.add_parser(
+        "dataset-pipeline-start",
+        help="Start one registered dataset publication workflow.",
+    )
+    pipeline_start.add_argument("definition_id", type=UUID)
+    pipeline_start.add_argument("--as-user", default=DEFAULT_OWNER)
 
     # The operator's half of ticket 010. `POST /tasks/{id}/gate` is the same
     # call for a contributor; this one exists because gating the corpus is an
@@ -1077,6 +1109,84 @@ async def _run_dataset_attempts(args: argparse.Namespace) -> int:
         )
         for diagnostic in attempt.diagnostics:
             print("   ", diagnostic["code"], diagnostic["record_identity"])
+    return 0
+
+
+async def _pipeline_operator(user_id: str) -> Principal | None:
+    principal = await DevHeaderIdentity().principal_for(user_id)
+    if principal is None or not principal.is_admin:
+        print("dataset pipeline operation requires an admin identity", file=sys.stderr)
+        return None
+    return principal
+
+
+async def _run_dataset_pipeline_sync(args: argparse.Namespace) -> int:
+    if await _pipeline_operator(args.as_user) is None:
+        return 2
+    settings = get_api_settings()
+    catalog = args.catalog or settings.dataset_catalog_root
+    converter = args.converter or settings.dataset_converter_root
+    try:
+        snapshot = await asyncio.to_thread(load_catalog_snapshot, catalog, converter)
+    except CatalogCheckoutRefused as exc:
+        print(f"refused: {exc.code}: {exc.detail}", file=sys.stderr)
+        return 4
+    async with session_scope() as session:
+        report = await replace_catalog_snapshot(session, snapshot)
+    print(f"active={report.active}")
+    print(f"blocked={report.blocked}")
+    print(f"catalog_commit={snapshot.catalog_commit}")
+    print(f"catalog_digest={snapshot.catalog_digest}")
+    print(f"plugin_commit={snapshot.plugin_commit}")
+    return 0
+
+
+async def _run_dataset_pipeline_list(args: argparse.Namespace) -> int:
+    principal = await DevHeaderIdentity().principal_for(args.as_user)
+    if principal is None:
+        print("dataset pipeline list requires an identity", file=sys.stderr)
+        return 2
+    async with session_scope() as session:
+        rows, _ = await list_definitions(
+            session, limit=get_api_settings().max_page_size, offset=0
+        )
+    for row in rows:
+        blockers = ",".join(row.blocked_reasons) or "-"
+        print(
+            row.definition_id,
+            row.catalog_dataset_id,
+            row.readiness,
+            row.task_count,
+            blockers,
+        )
+    return 0
+
+
+async def _run_dataset_pipeline_start(args: argparse.Namespace) -> int:
+    principal = await _pipeline_operator(args.as_user)
+    if principal is None:
+        return 2
+    workflow = TemporalDatasetWorkflowClient(get_settings().temporal)
+    async with session_scope() as session:
+        stored = await _ensure_user(session, principal.user_id)
+        if not stored.is_admin:
+            print("dataset pipeline operation requires an admin row", file=sys.stderr)
+            return 2
+        try:
+            run = await start_run(
+                session,
+                workflow,
+                definition_id=args.definition_id,
+                requested_by=stored.user_id,
+            )
+        except PipelineNotFound:
+            print("dataset pipeline not found", file=sys.stderr)
+            return 3
+        except PipelineBlocked as exc:
+            print(f"dataset pipeline blocked: {','.join(exc.reasons)}", file=sys.stderr)
+            return 4
+    print(f"run_id={run.run_id}")
+    print(f"workflow_id={run.workflow_id}")
     return 0
 
 
@@ -1868,6 +1978,12 @@ async def _main(argv: list[str] | None = None) -> int:
             return _run_dataset_curate(args)
         if args.command == "dataset-attempts":
             return await _run_dataset_attempts(args)
+        if args.command == "dataset-pipeline-sync":
+            return await _run_dataset_pipeline_sync(args)
+        if args.command == "dataset-pipeline-list":
+            return await _run_dataset_pipeline_list(args)
+        if args.command == "dataset-pipeline-start":
+            return await _run_dataset_pipeline_start(args)
         if args.command == "dataset":
             return await _run_dataset(args)
         if args.command == "image":

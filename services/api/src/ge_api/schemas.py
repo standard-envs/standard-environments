@@ -659,6 +659,60 @@ class DatasetTaskRead(BaseModel):
     task: TaskRead
 
 
+class DatasetPipelineDefinitionRead(ORMModel):
+    """A logical portfolio row; worker checkout paths are intentionally absent."""
+
+    definition_id: UUID
+    catalog_dataset_id: str
+    manifest_path: str
+    source_id: str
+    source_revision: str
+    family: str
+    readiness: str
+    task_count: int
+    adapter_name: str
+    adapter_version: str
+    mapping_digest: str
+    catalog_commit: str
+    catalog_digest: str
+    plugin_commit: str
+    blocked_reasons: list[str]
+    active: bool
+    observed_at: datetime
+
+
+class DatasetPipelineRunRead(ORMModel):
+    run_id: UUID
+    definition_id: UUID
+    workflow_id: str | None
+    status: str
+    stage: str
+    requested_by: str
+    conversion_identity: str
+    manifest_digest: str | None
+    publication_dataset_id: UUID | None
+    task_total: int | None
+    failure_total: int | None
+    logical_bytes: int | None
+    unique_bytes: int | None
+    dedup_ratio: float | None
+    walk_seconds: float | None
+    upload_seconds: float | None
+    replay_verified: bool | None
+    error_code: str | None
+    created_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None
+
+
+class DatasetCatalogSyncRead(BaseModel):
+    active: int
+    blocked: int
+    catalog_commit: str
+    catalog_digest: str
+    plugin_commit: str
+
+
 # --------------------------------------------------------------------------
 # trials (category A)
 # --------------------------------------------------------------------------

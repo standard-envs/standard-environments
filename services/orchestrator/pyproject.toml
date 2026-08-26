@@ -1,0 +1,30 @@
+[project]
+name = "ge-orchestrator"
+version = "0.1.0"
+description = "Temporal workflows for durable platform runs and dataset publication."
+requires-python = ">=3.12"
+dependencies = [
+    "ge-api",
+    "ge-core",
+    "temporalio==1.31.0",
+]
+
+[project.scripts]
+ge-orchestrator = "ge_orchestrator.main:main"
+
+[build-system]
+requires = ["hatchling==1.32.0"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ge_orchestrator"]
+
+[tool.uv.sources]
+ge-api = { workspace = true }
+ge-core = { workspace = true }
+
+[dependency-groups]
+dev = [
+    "pytest==9.1.1",
+    "pytest-asyncio==1.4.0",
+]

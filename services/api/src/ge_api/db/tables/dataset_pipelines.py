@@ -1,0 +1,135 @@
+"""Durable catalog definitions and Temporal-backed publication runs."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from uuid import UUID, uuid4
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.orm import Mapped, mapped_column
+
+from ge_api.db.base import Base, Timestamp, created_at, digest_check
+
+
+class DatasetPipelineDefinition(Base):
+    """One logical catalog row, independent of a worker's checkout path."""
+
+    __tablename__ = "dataset_pipeline_definitions"
+    __table_args__ = (
+        sa.UniqueConstraint(
+            "catalog_dataset_id",
+            "manifest_path",
+            name="uq_dataset_pipeline_logical_key",
+        ),
+        sa.CheckConstraint(
+            "readiness IN ('blocked','generated','runnable','benchmark-faithful')",
+            name="readiness_closed",
+        ),
+        sa.CheckConstraint("task_count >= 0", name="task_count_nonnegative"),
+        sa.CheckConstraint(
+            "length(catalog_dataset_id) > 0 AND length(dataset_root) > 0 "
+            "AND length(tasks_path) > 0 AND length(manifest_path) > 0 "
+            "AND length(source_id) > 0 AND length(source_revision) > 0 "
+            "AND length(adapter_name) > 0 AND length(adapter_version) > 0",
+            name="definition_text_nonempty",
+        ),
+        digest_check("catalog_digest"),
+        digest_check("mapping_digest"),
+    )
+
+    definition_id: Mapped[UUID] = mapped_column(
+        sa.Uuid, primary_key=True, default=uuid4
+    )
+    catalog_dataset_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    dataset_root: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    tasks_path: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    manifest_path: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    source_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    source_revision: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    family: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    readiness: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    task_count: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    adapter_name: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    adapter_version: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    mapping_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    catalog_commit: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    catalog_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    plugin_commit: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    blocked_reasons: Mapped[list[str]] = mapped_column(ARRAY(sa.Text), nullable=False)
+    active: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.true()
+    )
+    observed_at: Mapped[datetime] = mapped_column(
+        Timestamp, nullable=False, server_default=sa.func.now()
+    )
+
+
+class DatasetPipelineRun(Base):
+    """Application projection of a Temporal publication workflow."""
+
+    __tablename__ = "dataset_pipeline_runs"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "status IN ('dispatching','queued','running','succeeded','failed',"
+            "'cancel_requested','cancelled')",
+            name="status_closed",
+        ),
+        sa.CheckConstraint(
+            "stage IN ('queued','prepare','convert','curate','publish','verify',"
+            "'replay','cleanup','complete')",
+            name="stage_closed",
+        ),
+        digest_check("conversion_identity"),
+        digest_check("manifest_digest"),
+        sa.CheckConstraint(
+            "(task_total IS NULL OR task_total >= 0) "
+            "AND (failure_total IS NULL OR failure_total >= 0) "
+            "AND (logical_bytes IS NULL OR logical_bytes >= 0) "
+            "AND (unique_bytes IS NULL OR unique_bytes >= 0) "
+            "AND (dedup_ratio IS NULL OR dedup_ratio >= 0) "
+            "AND (walk_seconds IS NULL OR walk_seconds >= 0) "
+            "AND (upload_seconds IS NULL OR upload_seconds >= 0)",
+            name="metrics_nonnegative",
+        ),
+    )
+
+    run_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True, default=uuid4)
+    definition_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey(
+            "dataset_pipeline_definitions.definition_id", ondelete="RESTRICT"
+        ),
+        nullable=False,
+        index=True,
+    )
+    workflow_id: Mapped[str | None] = mapped_column(sa.Text, unique=True)
+    status: Mapped[str] = mapped_column(
+        sa.Text, nullable=False, server_default="dispatching"
+    )
+    stage: Mapped[str] = mapped_column(sa.Text, nullable=False, server_default="queued")
+    requested_by: Mapped[str] = mapped_column(
+        sa.Text, sa.ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False
+    )
+    conversion_identity: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    manifest_digest: Mapped[str | None] = mapped_column(sa.Text)
+    publication_dataset_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("canonical_dataset_publications.dataset_id", ondelete="RESTRICT"),
+    )
+    task_total: Mapped[int | None] = mapped_column(sa.Integer)
+    failure_total: Mapped[int | None] = mapped_column(sa.Integer)
+    logical_bytes: Mapped[int | None] = mapped_column(sa.BigInteger)
+    unique_bytes: Mapped[int | None] = mapped_column(sa.BigInteger)
+    dedup_ratio: Mapped[float | None] = mapped_column(sa.Float)
+    walk_seconds: Mapped[float | None] = mapped_column(sa.Float)
+    upload_seconds: Mapped[float | None] = mapped_column(sa.Float)
+    replay_verified: Mapped[bool | None] = mapped_column(sa.Boolean)
+    error_code: Mapped[str | None] = mapped_column(sa.Text)
+    error_detail: Mapped[str | None] = mapped_column(sa.Text)
+    created_at: Mapped[datetime] = created_at()
+    started_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    finished_at: Mapped[datetime | None] = mapped_column(Timestamp)
+
+
+__all__ = ["DatasetPipelineDefinition", "DatasetPipelineRun"]

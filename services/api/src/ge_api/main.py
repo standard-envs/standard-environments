@@ -33,6 +33,7 @@ from ge_api.routers import (
     authoring,
     bundles,
     catalog,
+    dataset_pipelines,
     datasets,
     diagnostics,
     health,
@@ -220,6 +221,10 @@ def _apply_private_cache_boundary(request: Request, response: Response) -> Respo
         existing_private_read
         or _is_authoring_path(path)
         or path.startswith("/catalog/")
+        # Definitions are authenticated and run rows include `requested_by`;
+        # mutations return those same principal-bearing rows.
+        or path == "/dataset-pipelines"
+        or path.startswith("/dataset-pipelines/")
     ):
         response.headers["Cache-Control"] = "private, no-store"
         vary = {
@@ -290,6 +295,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(bundles.router)
     app.include_router(tasks.router)
     app.include_router(datasets.router)
+    app.include_router(dataset_pipelines.router)
     app.include_router(authoring.router)
     app.include_router(diagnostics.router)
     app.include_router(trials.router)

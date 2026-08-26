@@ -132,6 +132,7 @@ MAPPING_DIGEST = digest_bytes(
 #: Harbor's own dataset descriptor, and the only file the curator reads outside
 #: a task tree. Its `[[tasks]]` order is the ordinal order.
 DATASET_TOML = PurePosixPath("tasks/dataset.toml")
+DEFAULT_SOURCE_TASKS_PATH = PurePosixPath("tasks")
 
 _CHUNK = 1024 * 1024
 _STAGING = ".curate-staging"
@@ -809,6 +810,7 @@ def _curate_task(
     member: _Member,
     job: _Counters,
     limits: ImportLimits,
+    source_tasks_path: PurePosixPath,
 ) -> tuple[TaskRecord, tuple[LayerEntry, ...]]:
     source_task_id = member.name.rsplit("/", 1)[-1]
     bundle_path = f"tasks/{source_task_id}"
@@ -833,7 +835,9 @@ def _curate_task(
     entries: list[LayerEntry] = []
     task = _Counters()
     with _refusals(bundle_path):
-        source_fd = reader._open_directory(root_fd, ("tasks", source_task_id))
+        source_fd = reader._open_directory(
+            root_fd, (*source_tasks_path.parts, source_task_id)
+        )
     try:
         _walk(store, source_fd, target, bundle_path, "", entries, task, job, limits)
     finally:
@@ -938,6 +942,7 @@ def curate_dataset(
     *,
     limits: ImportLimits | None = None,
     limit: int | None = None,
+    source_tasks_path: PurePosixPath = DEFAULT_SOURCE_TASKS_PATH,
 ) -> CuratedEnvelope:
     """Turn a strict Harbor dataset tree into a V1 canonical envelope.
 
@@ -963,6 +968,14 @@ def curate_dataset(
     emitted document. `walk_seconds` is a metric, never a manifest field.
     """
     limits = limits or ImportLimits()
+    if source_tasks_path.is_absolute() or any(
+        part in {"", ".", ".."} for part in source_tasks_path.parts
+    ):
+        raise CurationRefused(
+            "path_forbidden", f"source tasks path {source_tasks_path}"
+        )
+    _relative_parts(source_tasks_path.as_posix(), limits)
+    source_manifest_path = source_tasks_path / "dataset.toml"
     started = time.monotonic()
     source = Path(source_root)
     root = Path(out_root)
@@ -975,8 +988,8 @@ def curate_dataset(
         root_fd = reader.open_root(source)
     try:
         try:
-            with _refusals(DATASET_TOML.as_posix()):
-                raw = reader.read_manifest(root_fd, DATASET_TOML, limits)
+            with _refusals(source_manifest_path.as_posix()):
+                raw = reader.read_manifest(root_fd, source_manifest_path, limits)
             dataset, members = _dataset_record(raw)
             if limit is not None:
                 if limit < 1:
@@ -1000,7 +1013,15 @@ def curate_dataset(
                     # requires `task.ordinal == index`, so a failed member has to
                     # close the gap it leaves rather than reserve an ordinal.
                     record, layer = _curate_task(
-                        reader, root_fd, store, root, len(tasks), member, job, limits
+                        reader,
+                        root_fd,
+                        store,
+                        root,
+                        len(tasks),
+                        member,
+                        job,
+                        limits,
+                        source_tasks_path,
                     )
                 except _Unconvertible as exc:
                     failures.append(_record_failure(store, root, member, exc))

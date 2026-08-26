@@ -10,6 +10,7 @@ dependencies = [
     "ge-criteria[all]",
     "ge-api",
     "ge-worker",
+    "ge-orchestrator",
     "ge-cli",
     # Un-parked 2026-08-17: the converted corpus exists, so the loader is real.
     "ge-adapter-apex",
@@ -27,6 +28,7 @@ members = ["packages/*", "services/*", "cli"]
 ge-core = { workspace = true }
 ge-api = { workspace = true }
 ge-worker = { workspace = true }
+ge-orchestrator = { workspace = true }
 ge-criteria = { workspace = true }
 ge-cli = { workspace = true }
 ge-adapter-apex = { workspace = true }
