@@ -353,7 +353,11 @@ describe("fetchSectorFacets", () => {
       "fetch",
       vi.fn().mockResolvedValue(
         json({
-          items: [
+          // The real payload shape, verbatim from GET /tasks/facets: the
+          // server's array is `values` (a mocked `items` here is how the live
+          // page broke while this suite stayed green).
+          field: "domain",
+          values: [
             { value: "Investment Banking", count: 37 },
             { value: "Management Consulting", count: 29 },
           ],

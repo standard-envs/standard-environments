@@ -367,7 +367,11 @@ export interface SectorFacets {
 }
 
 const facetWireSchema = z.object({
-  items: z.array(
+  // The server's field is `values` ({field, values, total}); the first draft
+  // guessed `items` and the live page threw a ZodError while every mocked test
+  // stayed green -- which is why this schema is now exercised by a live probe
+  // fixture matching the real payload.
+  values: z.array(
     z.object({
       value: z.string().min(1),
       count: z.number().int().nonnegative(),
@@ -414,7 +418,7 @@ export async function fetchSectorFacets(
   if (payload !== undefined) {
     const wire = facetWireSchema.parse(payload);
     return {
-      items: wire.items.map((item) => ({
+      items: wire.values.map((item) => ({
         sector: item.value,
         taskCount: item.count,
       })),
