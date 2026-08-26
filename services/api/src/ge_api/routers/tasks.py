@@ -39,6 +39,9 @@ from ge_api.schemas import (
     ShareCreate,
     ShareRead,
     TaskDetail,
+    TaskFacetField,
+    TaskFacetRead,
+    TaskFacetValueRead,
     TaskRead,
     TaskTreeEntryRead,
     TaskTreeRead,
@@ -186,6 +189,67 @@ async def list_tasks(
         total=total or 0,
         limit=limit,
         offset=offset,
+    )
+
+
+# Registered **before** `/{task_id}`, and it has to be. FastAPI matches routes
+# in registration order, so with `/{task_id}` first the literal path `/facets`
+# is captured by the UUID parameter and the request 422s on a path that exists.
+@router.get(
+    "/facets",
+    response_model=TaskFacetRead,
+    summary="Distinct values and counts for one task column",
+)
+async def list_task_facets(
+    principal: CurrentUser,
+    session: DbSession,
+    field: Annotated[
+        TaskFacetField, Query(description="Which column to tally")
+    ] = TaskFacetField.DOMAIN,
+) -> TaskFacetRead:
+    """Tally one column across the curated corpus.
+
+    This is the index a sector chip row is built from: the counts *are* the
+    navigation, and clicking a value hands it straight back as `?domain=` on
+    `GET /tasks`. Without it the frontend walks the whole task list page by
+    page to derive the same tally -- three requests for today's 480 tasks, and
+    growing with the corpus for a number the database computes in one scan.
+
+    **Scoped to `benchmark` visibility**, not to everything the caller may see.
+    A sector index is a statement about the shared corpus; folding in the
+    caller's own private drafts would make two people disagree about how many
+    tasks a sector has. `visible_to` is ANDed anyway, redundantly today because
+    `benchmark` is public to everyone (R25) -- but if that disjunct ever
+    narrows, this narrows with it instead of becoming the one read path that
+    forgot.
+
+    Superseded versions are excluded, matching `GET /tasks`'s default. A chip
+    reading "42" that filters to 37 rows is a bug report waiting to happen.
+    """
+    column = getattr(Task, field.value)
+    where = sa.and_(
+        Task.visibility == TaskVisibility.BENCHMARK,
+        visible_to(principal),
+        Task.superseded_by_task_id.is_(None),
+    )
+    total = await session.scalar(
+        sa.select(sa.func.count()).select_from(Task).where(where)
+    )
+    rows = await session.execute(
+        sa.select(column, sa.func.count().label("count"))
+        .where(sa.and_(where, column.is_not(None)))
+        .group_by(column)
+        # Count first because the chips are ranked by it; value second because
+        # `ORDER BY count` alone is not a total order and two sectors of equal
+        # size would swap places between identical requests.
+        .order_by(sa.desc("count"), column.asc())
+    )
+    return TaskFacetRead(
+        field=field,
+        values=[
+            TaskFacetValueRead(value=value, count=count) for value, count in rows.all()
+        ],
+        total=total or 0,
     )
 
 

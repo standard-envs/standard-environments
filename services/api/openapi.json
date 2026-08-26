@@ -5689,6 +5689,60 @@
         "title": "TaskDiagnosticsRead",
         "type": "object"
       },
+      "TaskFacetField": {
+        "description": "Which task columns may be tallied by `GET /tasks/facets`.\n\nA closed enum rather than a free-text column name. The value reaches a\n`GROUP BY`, so accepting an arbitrary string would be both an injection\nsurface and an enumeration one -- a caller could tally `contributor_id` and\nread off the shape of everyone's estate from the counts alone.\n\nBoth members are already `?`-filterable on `GET /tasks` and both are\nlow-cardinality, which is what makes a facet chip useful: the tally is the\nindex, and clicking a value hands it straight back as a filter.",
+        "enum": [
+          "domain",
+          "difficulty"
+        ],
+        "title": "TaskFacetField",
+        "type": "string"
+      },
+      "TaskFacetRead": {
+        "description": "A tally of one task column across the curated corpus.\n\n`total` counts every task in scope, including those whose facet value is\nnull -- so `total` and the sum of `values[].count` are allowed to differ,\nand the gap is exactly the number of tasks with no value for this field.\nReporting only the sum would quietly under-report the corpus; reporting\nonly `total` would make the chips look like they cover everything.",
+        "properties": {
+          "field": {
+            "$ref": "#/components/schemas/TaskFacetField"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "values": {
+            "items": {
+              "$ref": "#/components/schemas/TaskFacetValueRead"
+            },
+            "title": "Values",
+            "type": "array"
+          }
+        },
+        "required": [
+          "field",
+          "values",
+          "total"
+        ],
+        "title": "TaskFacetRead",
+        "type": "object"
+      },
+      "TaskFacetValueRead": {
+        "description": "One distinct value and how many tasks carry it.",
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "count"
+        ],
+        "title": "TaskFacetValueRead",
+        "type": "object"
+      },
       "TaskForkLineageRead": {
         "properties": {
           "drafts": {
@@ -10848,6 +10902,67 @@
           }
         },
         "summary": "Search tasks",
+        "tags": [
+          "tasks"
+        ]
+      }
+    },
+    "/tasks/facets": {
+      "get": {
+        "description": "Tally one column across the curated corpus.\n\nThis is the index a sector chip row is built from: the counts *are* the\nnavigation, and clicking a value hands it straight back as `?domain=` on\n`GET /tasks`. Without it the frontend walks the whole task list page by\npage to derive the same tally -- three requests for today's 480 tasks, and\ngrowing with the corpus for a number the database computes in one scan.\n\n**Scoped to `benchmark` visibility**, not to everything the caller may see.\nA sector index is a statement about the shared corpus; folding in the\ncaller's own private drafts would make two people disagree about how many\ntasks a sector has. `visible_to` is ANDed anyway, redundantly today because\n`benchmark` is public to everyone (R25) -- but if that disjunct ever\nnarrows, this narrows with it instead of becoming the one read path that\nforgot.\n\nSuperseded versions are excluded, matching `GET /tasks`'s default. A chip\nreading \"42\" that filters to 37 rows is a bug report waiting to happen.",
+        "operationId": "listTaskFacets",
+        "parameters": [
+          {
+            "description": "Which column to tally",
+            "in": "query",
+            "name": "field",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/TaskFacetField",
+              "default": "domain",
+              "description": "Which column to tally"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskFacetRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Distinct values and counts for one task column",
         "tags": [
           "tasks"
         ]

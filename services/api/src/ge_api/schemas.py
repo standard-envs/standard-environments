@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from decimal import Decimal
+from enum import StrEnum
 from typing import Literal
 from uuid import UUID
 
@@ -462,6 +463,45 @@ class BundleIngestResponse(BaseModel):
     #: thing (201 vs 200); this makes it readable without inspecting it.
     created: bool
     validity_gate: ValidityGateRead
+
+
+class TaskFacetField(StrEnum):
+    """Which task columns may be tallied by `GET /tasks/facets`.
+
+    A closed enum rather than a free-text column name. The value reaches a
+    `GROUP BY`, so accepting an arbitrary string would be both an injection
+    surface and an enumeration one -- a caller could tally `contributor_id` and
+    read off the shape of everyone's estate from the counts alone.
+
+    Both members are already `?`-filterable on `GET /tasks` and both are
+    low-cardinality, which is what makes a facet chip useful: the tally is the
+    index, and clicking a value hands it straight back as a filter.
+    """
+
+    DOMAIN = "domain"
+    DIFFICULTY = "difficulty"
+
+
+class TaskFacetValueRead(BaseModel):
+    """One distinct value and how many tasks carry it."""
+
+    value: str
+    count: int
+
+
+class TaskFacetRead(BaseModel):
+    """A tally of one task column across the curated corpus.
+
+    `total` counts every task in scope, including those whose facet value is
+    null -- so `total` and the sum of `values[].count` are allowed to differ,
+    and the gap is exactly the number of tasks with no value for this field.
+    Reporting only the sum would quietly under-report the corpus; reporting
+    only `total` would make the chips look like they cover everything.
+    """
+
+    field: TaskFacetField
+    values: list[TaskFacetValueRead]
+    total: int
 
 
 class TaskTreeEntryRead(ORMModel):
