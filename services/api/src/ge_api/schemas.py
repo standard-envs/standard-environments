@@ -464,6 +464,44 @@ class BundleIngestResponse(BaseModel):
     validity_gate: ValidityGateRead
 
 
+class TaskTreeEntryRead(ORMModel):
+    """One entry of a published task's layer manifest.
+
+    Deliberately the same field names as `AuthoringTreeEntryRead`, plus `mode`.
+    The two describe the same manifest at two points in its life -- a draft's
+    working tree and the immutable task it was published as -- so a client that
+    renders one must be able to render the other without a translation table.
+
+    `mode` is the manifest's *text* spelling (`"0644"` / `"0755"`) rather than
+    the integer the decoder hands back. JSON has no octal literal, so an
+    integer would reach the frontend as `420` and every consumer would have to
+    know to print it in base 8; the manifest already stores the text form, and
+    returning it verbatim keeps one spelling from end to end.
+    """
+
+    path: str
+    directory: bool
+    digest: str | None
+    size_bytes: int | None
+    #: Null for directories, which carry no file metadata by construction.
+    mode: str | None
+
+
+class TaskTreeRead(BaseModel):
+    """A page of a published task's file tree.
+
+    Not `Page[TaskTreeEntryRead]`, for the same reason `AuthoringTreeRead` is
+    not: the draft analogue shipped with `entries` and a client already parses
+    that name. Renaming the field for symmetry with `Page` would break the one
+    consumer this endpoint exists for.
+    """
+
+    entries: list[TaskTreeEntryRead]
+    total: int
+    limit: int
+    offset: int
+
+
 # --------------------------------------------------------------------------
 # trials (category A)
 # --------------------------------------------------------------------------

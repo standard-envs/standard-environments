@@ -26,6 +26,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import Task, TaskShare, ValidityGateResult
 from ge_api.deps import ApiConfig, CoreServices, CurrentUser, DbSession, Storage
+
+# The draft tree's page ceiling, imported rather than restated: the two routes
+# page the same manifest through the same limit, and a second literal is a
+# second thing to change.
+from ge_api.routers.authoring import MAX_TREE_PAGE
 from ge_api.schemas import (
     GateRunRead,
     GateRunRequest,
@@ -35,6 +40,8 @@ from ge_api.schemas import (
     ShareRead,
     TaskDetail,
     TaskRead,
+    TaskTreeEntryRead,
+    TaskTreeRead,
     ValidityGateRead,
     VisibilityUpdate,
 )
@@ -47,6 +54,11 @@ from ge_api.services.credentials import (
 )
 from ge_api.services.gate import GateRunRefused, enqueue_gate_run
 from ge_api.services.submission_eligibility import read_credential_provenance
+from ge_api.services.task_tree import (
+    TaskTreeNotFound,
+    TaskTreeUnavailable,
+    read_task_tree,
+)
 from ge_api.services.visibility import (
     VisibilityForbidden,
     grant_share,
@@ -203,6 +215,56 @@ async def get_task(
         await storage.url_for(task.archive_digest) if task.archive_digest else None
     )
     return detail
+
+
+@router.get(
+    "/{task_id}/tree",
+    response_model=TaskTreeRead,
+    summary="Browse a published task's file tree",
+)
+async def list_task_tree(
+    principal: CurrentUser,
+    session: DbSession,
+    storage: Storage,
+    task_id: UUID,
+    limit: Annotated[int, Query(ge=1, le=MAX_TREE_PAGE)] = 250,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> TaskTreeRead:
+    """Paths, sizes, modes, and per-file digests, straight from the manifest.
+
+    The immutable counterpart of `GET /authoring/drafts/{draft_id}/tree`, and
+    the same response shape plus `mode` -- which the manifest has always
+    recorded and the draft route simply never promoted. Reading a published
+    task's contents previously meant forking it into a draft first, which is a
+    write and therefore unavailable to a read-only identity: browsing the
+    corpus should not require the ability to author.
+
+    Nothing is downloaded or extracted. `services.task_tree` reads one small
+    object and decodes it, which is what makes browsing 480 tasks cheap.
+
+    409, not 404, when the bundle is a tarball or absent: the task exists and
+    the caller may see it, so a 404 would say something false. A client that
+    treats 404 as "this route is not deployed" -- which the frontend does while
+    the endpoint is rolling out -- would otherwise silently report a whole
+    missing feature every time it met one old bundle.
+    """
+    try:
+        entries = await read_task_tree(session, storage, principal, task_id)
+    except TaskTreeNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
+    except TaskTreeUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
+    page = entries[offset : offset + limit]
+    return TaskTreeRead(
+        entries=[TaskTreeEntryRead.model_validate(entry) for entry in page],
+        total=len(entries),
+        limit=limit,
+        offset=offset,
+    )
 
 
 @router.get(

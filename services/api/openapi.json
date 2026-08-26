@@ -5519,6 +5519,93 @@
         "title": "TaskRead",
         "type": "object"
       },
+      "TaskTreeEntryRead": {
+        "description": "One entry of a published task's layer manifest.\n\nDeliberately the same field names as `AuthoringTreeEntryRead`, plus `mode`.\nThe two describe the same manifest at two points in its life -- a draft's\nworking tree and the immutable task it was published as -- so a client that\nrenders one must be able to render the other without a translation table.\n\n`mode` is the manifest's *text* spelling (`\"0644\"` / `\"0755\"`) rather than\nthe integer the decoder hands back. JSON has no octal literal, so an\ninteger would reach the frontend as `420` and every consumer would have to\nknow to print it in base 8; the manifest already stores the text form, and\nreturning it verbatim keeps one spelling from end to end.",
+        "properties": {
+          "digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Digest"
+          },
+          "directory": {
+            "title": "Directory",
+            "type": "boolean"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
+          }
+        },
+        "required": [
+          "path",
+          "directory",
+          "digest",
+          "size_bytes",
+          "mode"
+        ],
+        "title": "TaskTreeEntryRead",
+        "type": "object"
+      },
+      "TaskTreeRead": {
+        "description": "A page of a published task's file tree.\n\nNot `Page[TaskTreeEntryRead]`, for the same reason `AuthoringTreeRead` is\nnot: the draft analogue shipped with `entries` and a client already parses\nthat name. Renaming the field for symmetry with `Page` would break the one\nconsumer this endpoint exists for.",
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/TaskTreeEntryRead"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "entries",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "TaskTreeRead",
+        "type": "object"
+      },
       "TaskVisibility": {
         "description": "Who may see a task version -- D17's ladder, as one ordered enum.\n\n**Private by default** (R1). Nothing a contributor authors is visible to\nanother contributor until they choose it, which is the opposite of the rule\nthis replaces: visibility used to be derived from `ReviewState`, so\n\"reviewed\" and \"visible\" were the same fact and an accepted task was\nworld-readable whether or not its author wanted that.\n\nThe two axes now AND rather than substitute (R1). `state` says how far\nthrough review a task is; `visibility` says who the author opened it to.\nNeither implies the other, and the one place they still meet is `LISTED` --\na marketplace listing is a review outcome, so it additionally requires\n`state = accepted`.\n\nThree of the six values are **not a user's write** (see\n`NOT_USER_SETTABLE`). They are outcomes of something else happening --\ncuration, review, an RFQ submission -- and a route that let a contributor\ntype them would let anyone publish to the catalog by PATCH.\n\n`BENCHMARK` is the one value that is deliberately public regardless of\nstate (R25): the imported corpus is meant to be opened, read, and forked as\na teaching surface (SPEC 8.4a, 8.5), and it never passes through the\ncontributor review pipeline that would otherwise mark it accepted.",
         "enum": [
@@ -10971,6 +11058,89 @@
           }
         },
         "summary": "Revoke a share",
+        "tags": [
+          "tasks"
+        ]
+      }
+    },
+    "/tasks/{task_id}/tree": {
+      "get": {
+        "description": "Paths, sizes, modes, and per-file digests, straight from the manifest.\n\nThe immutable counterpart of `GET /authoring/drafts/{draft_id}/tree`, and\nthe same response shape plus `mode` -- which the manifest has always\nrecorded and the draft route simply never promoted. Reading a published\ntask's contents previously meant forking it into a draft first, which is a\nwrite and therefore unavailable to a read-only identity: browsing the\ncorpus should not require the ability to author.\n\nNothing is downloaded or extracted. `services.task_tree` reads one small\nobject and decodes it, which is what makes browsing 480 tasks cheap.\n\n409, not 404, when the bundle is a tarball or absent: the task exists and\nthe caller may see it, so a 404 would say something false. A client that\ntreats 404 as \"this route is not deployed\" -- which the frontend does while\nthe endpoint is rolling out -- would otherwise silently report a whole\nmissing feature every time it met one old bundle.",
+        "operationId": "listTaskTree",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 250,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskTreeRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Browse a published task's file tree",
         "tags": [
           "tasks"
         ]

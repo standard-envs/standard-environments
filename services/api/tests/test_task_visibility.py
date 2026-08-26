@@ -710,6 +710,10 @@ TASK_READ_ROUTES: dict[tuple[str, str], str] = {
         "/tasks/{task_id}/workspace",
     ): "visible_to in read_task_workspace before bundle materialization",
     ("GET", "/tasks/{org}/{name}/versions"): "visible_to in list_versions",
+    (
+        "GET",
+        "/tasks/{task_id}/tree",
+    ): "visible_to in services.task_tree.read_task_tree, before any storage read",
     ("POST", "/bundles"): "ingest; the caller authored what comes back",
     ("GET", "/bundles/{digest}"): "visible_to in get_bundle",
     (
