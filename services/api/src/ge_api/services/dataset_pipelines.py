@@ -54,6 +54,10 @@ class PipelineCancellationDispatchFailed(RuntimeError):
     pass
 
 
+class PipelineWorkflowDispatchFailed(RuntimeError):
+    pass
+
+
 def _definition_id(catalog_dataset_id: str, manifest_path: str) -> UUID:
     return uuid5(
         NAMESPACE_URL,
@@ -194,11 +198,11 @@ async def start_run(
         if started_workflow_id != workflow_id:
             await workflow.cancel(workflow_id=started_workflow_id)
             raise RuntimeError("workflow identity mismatch")
-    except Exception:
+    except Exception as exc:
         run.status = "failed"
         run.error_code = "workflow_dispatch_failed"
         await session.commit()
-        raise
+        raise PipelineWorkflowDispatchFailed(str(exc)) from exc
     return run
 
 
@@ -246,6 +250,7 @@ __all__ = [
     "PipelineNotFound",
     "PipelineRunNotFound",
     "PipelineRunTerminal",
+    "PipelineWorkflowDispatchFailed",
     "list_definitions",
     "list_runs",
     "replace_catalog_snapshot",

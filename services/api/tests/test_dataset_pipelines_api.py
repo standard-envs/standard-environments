@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from uuid import UUID, uuid4
 
+import httpx
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -293,6 +294,40 @@ async def test_dispatch_identity_mismatch_cancels_the_started_workflow(
         )
 
     assert workflow.cancelled == ["unexpected-workflow"]
+    run = await session.scalar(sa.select(DatasetPipelineRun))
+    assert run is not None
+    assert run.status == "failed"
+    assert run.error_code == "workflow_dispatch_failed"
+
+
+async def test_start_route_dispatch_failure_returns_stable_service_error(
+    api_app, session, users
+) -> None:
+    entry = _entry("example/ready", manifest="ready/tasks/dataset.toml")
+    await replace_catalog_snapshot(session, _snapshot(entry))
+    definition = await session.scalar(sa.select(DatasetPipelineDefinition))
+    assert definition is not None
+
+    class FailingWorkflowClient:
+        async def start(self, *, run_id: UUID, definition_id: UUID) -> str:
+            del run_id, definition_id
+            raise RuntimeError("temporal unavailable")
+
+        async def cancel(self, *, workflow_id: str) -> None:
+            raise AssertionError(f"unexpected cancellation of {workflow_id}")
+
+    api_app.state.dataset_workflow_client = FailingWorkflowClient()
+    transport = httpx.ASGITransport(app=api_app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver"
+    ) as client:
+        response = await client.post(
+            f"/dataset-pipelines/{definition.definition_id}/runs",
+            headers={"X-Dev-User": users["admin"]},
+        )
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == {"code": "workflow_dispatch_failed"}
     run = await session.scalar(sa.select(DatasetPipelineRun))
     assert run is not None
     assert run.status == "failed"

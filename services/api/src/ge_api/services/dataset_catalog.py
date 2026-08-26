@@ -69,9 +69,8 @@ def _digest(data: bytes) -> str:
     return f"sha256:{hashlib.sha256(data).hexdigest()}"
 
 
-def _mapping_digest(dataset: _CatalogDataset, catalog_commit: str) -> str:
+def _mapping_digest(dataset: _CatalogDataset) -> str:
     projection = {
-        "catalog_commit": catalog_commit,
         "family": dataset.family,
         "id": dataset.id,
         "manifest_path": dataset.manifest_path,
@@ -107,7 +106,7 @@ def parse_catalog_snapshot(
                 task_count=dataset.task_count,
                 adapter_name=dataset.family,
                 adapter_version=f"plugin@{plugin_commit}",
-                mapping_digest=_mapping_digest(dataset, catalog_commit),
+                mapping_digest=_mapping_digest(dataset),
             )
         except ValidationError as exc:
             raise CatalogCheckoutRefused(

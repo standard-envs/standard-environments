@@ -86,6 +86,32 @@ def test_catalog_snapshot_preserves_logical_entries_sharing_a_root() -> None:
     }
 
 
+def test_mapping_digest_ignores_unrelated_catalog_commits() -> None:
+    raw = _catalog_bytes(
+        _entry(
+            dataset_id="example/stable",
+            manifest_path="example/tasks/dataset.toml",
+            tasks_path="example/tasks",
+        )
+    )
+
+    first = parse_catalog_snapshot(
+        raw,
+        catalog_commit="a" * 40,
+        plugin_commit="c" * 40,
+    )
+    second = parse_catalog_snapshot(
+        raw,
+        catalog_commit="b" * 40,
+        plugin_commit="c" * 40,
+    )
+
+    assert (
+        first.entries[0].definition.mapping_digest
+        == second.entries[0].definition.mapping_digest
+    )
+
+
 def test_catalog_snapshot_keeps_over_limit_dataset_with_typed_blocker() -> None:
     raw = _catalog_bytes(
         _entry(
