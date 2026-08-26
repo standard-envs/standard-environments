@@ -35,6 +35,7 @@ from ge_api.db.tables import (
     TrialCriterionResult,
     ValidityGateRun,
 )
+from ge_api.services.app_selection import APP_SELECTION_BASE_MARKER
 from ge_api.services.bundles import (
     BundleError,
     harbor_content_digest,
@@ -1205,6 +1206,14 @@ async def patch_draft_config(
     table (the form owns it), everything else merges per key.
     """
     file = await read_draft_file(session, storage, principal, draft_id, "task.toml")
+    if APP_SELECTION_BASE_MARKER in file.content:
+        # Same rule as the raw write path: while an app selection is active,
+        # task.toml is machine-generated content carrying a snapshot of the
+        # pre-selection base. Editing over it would be silently discarded
+        # when apps are deselected and the stale base is restored.
+        raise AuthoringValidationError(
+            "task.toml contains reserved app-selection metadata; deselect apps first"
+        )
     try:
         doc = tomlkit.parse(file.content)
     except tomlkit.exceptions.ParseError as exc:
@@ -1233,15 +1242,57 @@ async def patch_draft_config(
         verifier_table = _config_table(doc, "verifier")
         verifier_table["timeout_sec"] = patch.verifier_timeout_sec  # type: ignore[index]
 
+    environment_result = doc.get("environment")
+    if (
+        isinstance(environment_result, dict)
+        and environment_result.get("network_mode") == "allowlist"
+        and not environment_result.get("allowed_hosts")
+    ):
+        # Harbor's own schema accepts this combination (verified empirically);
+        # at runtime it means an egress allowlist that allows nothing, which
+        # no author asks for on purpose.
+        raise AuthoringValidationError(
+            "network_mode 'allowlist' requires at least one allowed host"
+        )
+
+    updated = tomlkit.dumps(doc)
+    # Validate the RESULT against Harbor's own TaskConfig before writing, so
+    # a bad combination (an allowlist with no hosts, a key Harbor refuses)
+    # fails the PATCH with a named error instead of surfacing at gate time.
+    # The [ge] profile table is ours and unknown to Harbor; TaskConfig
+    # tolerates extra tables, and tomllib re-parse guarantees the dump is
+    # well-formed TOML independent of tomlkit.
+    try:
+        _validate_against_harbor_schema(tomllib.loads(updated))
+    except tomllib.TOMLDecodeError as exc:  # pragma: no cover - tomlkit bug
+        raise AuthoringValidationError(
+            f"patched task.toml does not re-parse: {exc}"
+        ) from exc
+
     return await write_draft_file(
         session,
         storage,
         principal,
         draft_id,
         "task.toml",
-        tomlkit.dumps(doc),
+        updated,
         expected_revision=patch.expected_revision_id,
     )
+
+
+def _validate_against_harbor_schema(raw: dict) -> None:
+    from harbor.models.task.config import TaskConfig
+    from pydantic import ValidationError
+
+    try:
+        TaskConfig.model_validate(raw)
+    except ValidationError as exc:
+        first = exc.errors()[0]
+        location = ".".join(str(part) for part in first.get("loc", ()))
+        raise AuthoringValidationError(
+            f"patched task.toml fails Harbor's schema at {location}: "
+            f"{first.get('msg', 'invalid')}"
+        ) from exc
 
 
 async def delete_draft_file(

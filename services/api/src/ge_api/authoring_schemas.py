@@ -137,6 +137,15 @@ class DraftConfigPatch(BaseModel):
     agent_timeout_sec: float | None = Field(default=None, gt=0)
     verifier_timeout_sec: float | None = Field(default=None, gt=0)
 
+    @model_validator(mode="after")
+    def _require_one_change(self) -> DraftConfigPatch:
+        # Same contract as DraftCriterionUpdate: a patch that changes nothing
+        # is a caller bug, not a no-op to silently 200.
+        changed = self.model_dump(exclude={"expected_revision_id"}, exclude_none=True)
+        if not changed:
+            raise ValueError("config patch carries no changes")
+        return self
+
 
 class DraftAppSelectionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
