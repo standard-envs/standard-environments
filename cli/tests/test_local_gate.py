@@ -16,6 +16,8 @@ import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 
+from types import SimpleNamespace
+
 import pytest
 from typer.testing import CliRunner
 
@@ -912,6 +914,89 @@ def test_doctor_fails_when_the_installed_harbor_is_not_the_pinned_one(monkeypatc
     finding = main_module._check_harbor_version()
     assert finding.ok is False
     assert "9.9.9" in finding.detail
+
+
+def test_doctor_catches_a_matching_version_over_the_wrong_commit(monkeypatch, tmp_path):
+    """The drift that ran silently for a whole trial before this existed.
+
+    The binary on PATH is a *different installation* from the importable
+    distribution, and it is what actually executes trials
+    (`RunnerSettings.harbor_bin` defaults to plain `"harbor"`). Observed live: a
+    `uv tool` install of upstream 0.21.0 on PATH while the venv held the fork.
+    Every version comparison said "matches" -- a fork's `--version` prints its
+    upstream base, so the version could never have caught it.
+    """
+    from ge_core.harbor.pin import HarborPin
+
+    sha = "a" * 40
+    binary = tmp_path / "harbor"
+    binary.write_text("#!/nonexistent/python\n")
+    monkeypatch.setattr(
+        main_module, "harbor_pin", lambda: HarborPin("git", None, "https://x/y", sha)
+    )
+    monkeypatch.setattr(main_module, "pinned_harbor_version", lambda: "0.21.0")
+    monkeypatch.setattr(main_module, "installed_harbor_commit", lambda: sha)
+    monkeypatch.setattr(main_module.shutil, "which", lambda _n: str(binary))
+    monkeypatch.setattr(
+        main_module.subprocess,
+        "run",
+        lambda *a, **k: SimpleNamespace(stdout="0.21.0", stderr="", returncode=0),
+        raising=False,
+    )
+    # The PATH binary is not a git install -- exactly the upstream tool case.
+    monkeypatch.setattr(main_module, "_harbor_commit_of", lambda _p: None)
+
+    finding = main_module._check_harbor_version()
+
+    assert finding.ok is False
+    assert "not a git install" in finding.detail
+    assert "GE_RUNNER__HARBOR_BIN" in finding.detail
+
+
+def test_doctor_passes_when_the_path_binary_is_the_pinned_commit(monkeypatch, tmp_path):
+    from ge_core.harbor.pin import HarborPin
+
+    sha = "b" * 40
+    binary = tmp_path / "harbor"
+    binary.write_text("#!/nonexistent/python\n")
+    monkeypatch.setattr(
+        main_module, "harbor_pin", lambda: HarborPin("git", None, "https://x/y", sha)
+    )
+    monkeypatch.setattr(main_module, "pinned_harbor_version", lambda: "0.21.0")
+    monkeypatch.setattr(main_module, "installed_harbor_commit", lambda: sha)
+    monkeypatch.setattr(main_module.shutil, "which", lambda _n: str(binary))
+    monkeypatch.setattr(
+        main_module.subprocess,
+        "run",
+        lambda *a, **k: SimpleNamespace(stdout="0.21.0", stderr="", returncode=0),
+        raising=False,
+    )
+    monkeypatch.setattr(main_module, "_harbor_commit_of", lambda _p: sha)
+
+    assert main_module._check_harbor_version().ok is True
+
+
+def test_harbor_commit_of_reads_the_binarys_own_interpreter(tmp_path):
+    """A console script's shebang names the environment it runs in."""
+    import sys
+
+    from ge_core.harbor.pin import harbor_pin
+
+    script = tmp_path / "harbor"
+    script.write_text(f"#!{sys.executable}\n")
+    # A fabricated console script pointing at *this* interpreter reports this
+    # environment's harbor -- which is the pinned fork. That is the whole
+    # mechanism: the shebang, not the file's location, decides the answer.
+    pin = harbor_pin()
+    if pin.kind == "git":
+        assert main_module._harbor_commit_of(str(script)) == pin.commit
+
+    # Unreadable, missing, and non-script paths all fail closed.
+    assert main_module._harbor_commit_of(str(tmp_path / "missing")) is None
+
+    no_shebang = tmp_path / "plain"
+    no_shebang.write_text("not a script\n")
+    assert main_module._harbor_commit_of(str(no_shebang)) is None
 
 
 def test_doctor_says_so_when_the_pin_itself_cannot_be_read(monkeypatch):

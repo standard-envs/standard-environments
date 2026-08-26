@@ -9,7 +9,9 @@ I/O. Anyone comfortable with `harbor` can use it directly for most of the loop;
 from __future__ import annotations
 
 import json
+import pathlib
 import shutil
+import subprocess
 import tempfile
 from pathlib import Path
 
@@ -622,8 +624,6 @@ def doctor() -> None:
             rows.append(Finding(tool, False, "not on PATH"))
             continue
         detail = path
-        import subprocess
-
         out = subprocess.run([path, *args], capture_output=True, text=True)
         detail = (
             (out.stdout or out.stderr).strip().splitlines()[0]
@@ -669,24 +669,74 @@ def _check_harbor_version() -> Finding:
     if path is None:
         return Finding("harbor", False, f"not on PATH (pinned at {pin})")
 
-    import subprocess
-
     out = subprocess.run([path, "--version"], capture_output=True, text=True)
     found = (out.stdout or out.stderr).strip().splitlines()
     installed = found[0].strip() if found else ""
     # `harbor --version` prints a bare version on 0.21.0, but a prefixed form
     # is the more common CLI convention and costs one line to tolerate.
     installed = installed.rsplit(" ", 1)[-1] if installed else ""
-    if installed == pin:
+    if installed != pin:
         return Finding(
-            "harbor", True, f"{installed} at {path} (matches {declared.identity})"
+            "harbor",
+            False,
+            f"{installed or 'unknown'} at {path}, but ge-core pins harbor=={pin}; "
+            "our task digest reimplements Harbor's and drifts silently",
+        )
+
+    # The version matching is not enough, and under a git pin it is barely
+    # evidence at all. **The binary on PATH is a different installation from
+    # the importable distribution checked above**, and it is what actually
+    # executes every trial -- `RunnerSettings.harbor_bin` defaults to plain
+    # `"harbor"`. Observed live: a `uv tool` install of upstream 0.21.0 on PATH
+    # while this worktree's venv held the fork, so trials ran against upstream
+    # and every version comparison said "matches". A fork's `--version` prints
+    # its upstream base, so nothing about the version could ever have caught it.
+    on_path_commit = _harbor_commit_of(path)
+    if declared.kind == "git" and on_path_commit != declared.commit:
+        return Finding(
+            "harbor",
+            False,
+            f"{installed} at {path} is "
+            f"{on_path_commit or 'not a git install'}, but ge-core pins "
+            f"{declared.identity}; the version matches and the code does not, "
+            "which is the drift this check exists to catch. Set "
+            "GE_RUNNER__HARBOR_BIN to the pinned install, or reinstall the "
+            "tool from the pin",
         )
     return Finding(
-        "harbor",
-        False,
-        f"{installed or 'unknown'} at {path}, but ge-core pins harbor=={pin}; "
-        "our task digest reimplements Harbor's and drifts silently",
+        "harbor", True, f"{installed} at {path} (matches {declared.identity})"
     )
+
+
+def _harbor_commit_of(path: str) -> str | None:
+    """The commit of the `harbor` *binary on PATH*, via its own interpreter.
+
+    A console script's shebang names the environment it runs in, so asking that
+    interpreter for its own `direct_url.json` is what distinguishes two
+    same-version installs. Returns None when the answer cannot be obtained --
+    the caller treats that as "not the pinned commit", which fails closed.
+    """
+    try:
+        shebang = pathlib.Path(path).read_text(encoding="utf-8").splitlines()[0]
+    except (OSError, IndexError, UnicodeDecodeError):
+        return None
+    if not shebang.startswith("#!"):
+        return None
+    interpreter = shebang[2:].strip()
+    probe = (
+        "import importlib.metadata as m,json,sys;"
+        "d=m.distribution('harbor').read_text('direct_url.json');"
+        "v=(json.loads(d).get('vcs_info') or {}) if d else {};"
+        "sys.stdout.write(v.get('commit_id',''))"
+    )
+    try:
+        out = subprocess.run(
+            [interpreter, "-c", probe], capture_output=True, text=True, timeout=30
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    commit = out.stdout.strip().lower()
+    return commit or None
 
 
 if __name__ == "__main__":

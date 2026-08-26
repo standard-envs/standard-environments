@@ -1,0 +1,3 @@
+2026-08-26T13:22:35Z
+{"job_id":"69e5fca7-1e17-41ac-858b-9c894b09335b","task_id":"4057226b-16f7-447c-a67d-a1e2e8ef96a2","kind":"harbor_run","status":"pending","cancel_requested_at":null,"terminal_status":null,"terminalization_attempts":0,"estimated_usd":1.5,"trial_ids":[],"live_trial_ids":[],"submitted_by":"dev-admin","env":{},"refused_env_names":[],"refused_env_count":0,"external_ref":null,"attempts":0,"last_error":null,"submitted_at":"2026-08-26T13:22:35.902902Z","started_at":null,"finished_at":null}
+HTTP 202
