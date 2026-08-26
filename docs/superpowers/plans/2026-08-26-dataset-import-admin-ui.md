@@ -260,9 +260,7 @@ async def test_cancel_dispatch_failure_is_stable_and_retryable(
     )
 
     assert response.status_code == 503
-    assert response.json()["detail"] == {
-        "code": "cancellation_dispatch_failed"
-    }
+    assert response.json()["detail"] == {"code": "cancellation_dispatch_failed"}
     await session.refresh(run)
     assert run.status == "cancel_requested"
     assert run.error_code == "cancellation_dispatch_failed"
@@ -528,9 +526,12 @@ async def test_prepare_does_not_overwrite_a_persisted_cancel_intent(
     monkeypatch.setattr(activities, "_assert_revisions", lambda value: None)
     monkeypatch.setattr(activities, "_update", record_update)
 
-    assert await activities.prepare(
-        DatasetWorkflowInput(run_id="run", definition_id="definition")
-    ) == 0
+    assert (
+        await activities.prepare(
+            DatasetWorkflowInput(run_id="run", definition_id="definition")
+        )
+        == 0
+    )
     assert updates[0][0] is True
     assert updates[0][1]["status"] == "running"
 ```
