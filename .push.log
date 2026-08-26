@@ -1,0 +1,106 @@
+pre-push: running the local verification gate (make contracts check)
+uv lock --check
+Resolved 149 packages in 4ms
+uv run python services/api/scripts/export_openapi.py --check
+/Users/djb/Projects/general-environments/.worktrees/wire-agy/services/api/openapi.json is up to date
+uv run ruff check .
+All checks passed!
+uv run ruff format --check .
+346 files already formatted
+uv run mypy packages/ge-core/src packages/ge-criteria/src packages/ge-adapter-apex/src services/api/src services/worker/src cli/src
+Success: no issues found in 164 source files
+cd web && pnpm type-check
+
+> web@0.1.0 type-check /Users/djb/Projects/general-environments/.worktrees/wire-agy/web
+> tsc --noEmit
+
+cd web && pnpm lint
+
+> web@0.1.0 lint /Users/djb/Projects/general-environments/.worktrees/wire-agy/web
+> eslint
+
+uv run python scripts/suite_lock.py -- uv run pytest packages services cli -q -m "not docker and not apex and not gcs"
+........................................................................ [  2%]
+........................................................................ [  5%]
+........................................................................ [  7%]
+........................................................................ [ 10%]
+........................................................................ [ 13%]
+........................................................................ [ 15%]
+........................................................................ [ 18%]
+........................................................................ [ 20%]
+........................................................................ [ 23%]
+........................................................................ [ 26%]
+........................................................................ [ 28%]
+........................................................................ [ 31%]
+........................................................................ [ 33%]
+........................................................................ [ 36%]
+........................................................................ [ 39%]
+........................................................................ [ 41%]
+........................................................................ [ 44%]
+........................................................................ [ 47%]
+........................................................................ [ 49%]
+........................................................................ [ 52%]
+........................................................................ [ 54%]
+........................................................................ [ 57%]
+........................................................................ [ 60%]
+........................................................................ [ 62%]
+........................................................................ [ 65%]
+........................................................................ [ 67%]
+........................................................................ [ 70%]
+........................................................................ [ 73%]
+........................................................................ [ 75%]
+........................................................................ [ 78%]
+........................................................................ [ 80%]
+........................................................................ [ 83%]
+.........................ss............................................. [ 86%]
+........................................................................ [ 88%]
+........................................................................ [ 91%]
+........................................................................ [ 94%]
+........................................................................ [ 96%]
+........................................................................ [ 99%]
+.....................                                                    [100%]
+=============================== warnings summary ===============================
+services/api/tests/test_credentials.py::test_short_credential_is_refused
+services/api/tests/test_credentials.py::test_a_long_but_uniform_credential_is_refused
+  /Users/djb/Projects/general-environments/.worktrees/wire-agy/.venv/lib/python3.13/site-packages/fastapi/routing.py:352: StarletteDeprecationWarning: 'HTTP_422_UNPROCESSABLE_ENTITY' is deprecated. Use 'HTTP_422_UNPROCESSABLE_CONTENT' instead.
+    return await dependant.call(**values)
+
+services/api/tests/test_migrations.py::test_schema_matches_models
+  /Users/djb/Projects/general-environments/.worktrees/wire-agy/services/api/migrations/env.py:82: SAWarning: Cannot correctly sort tables; there are unresolvable cycles between tables "draft_revisions, task_drafts, tasks", which is usually caused by mutually dependent foreign key constraints.  Foreign key constraints involving these tables will not be considered; this warning may raise an error in a future release.
+    context.run_migrations()
+
+services/api/tests/test_migrations.py::test_schema_matches_models
+  /Users/djb/Projects/general-environments/.worktrees/wire-agy/.venv/lib/python3.13/site-packages/alembic/autogenerate/compare/server_defaults.py:118: UserWarning: Computed default on draft_revision_gate_results.passed cannot be modified
+    util.warn("Computed default on %s.%s cannot be modified" % (tname, cname))
+
+services/api/tests/test_migrations.py::test_schema_matches_models
+  /Users/djb/Projects/general-environments/.worktrees/wire-agy/.venv/lib/python3.13/site-packages/alembic/autogenerate/compare/server_defaults.py:118: UserWarning: Computed default on image_build_specs.is_shareable cannot be modified
+    util.warn("Computed default on %s.%s cannot be modified" % (tname, cname))
+
+services/api/tests/test_migrations.py::test_schema_matches_models
+  /Users/djb/Projects/general-environments/.worktrees/wire-agy/.venv/lib/python3.13/site-packages/alembic/autogenerate/compare/server_defaults.py:118: UserWarning: Computed default on validity_gate_results.passed cannot be modified
+    util.warn("Computed default on %s.%s cannot be modified" % (tname, cname))
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+2755 passed, 2 skipped, 31 deselected, 6 warnings in 202.48s (0:03:22)
+cd web && pnpm test
+
+> web@0.1.0 test /Users/djb/Projects/general-environments/.worktrees/wire-agy/web
+> vitest run
+
+
+ RUN  v4.1.10 /Users/djb/Projects/general-environments/.worktrees/wire-agy/web
+
+
+ Test Files  40 passed (40)
+      Tests  699 passed (699)
+   Start at  09:01:21
+   Duration  7.04s (transform 3.29s, setup 6.76s, import 5.56s, tests 19.91s, environment 21.72s)
+
+remote: 
+remote: Create a pull request for 'feat/agy-provider' on GitHub by visiting:        
+remote:      https://github.com/davidbzyk/general-environments/pull/new/feat/agy-provider        
+remote: 
+To https://github.com/davidbzyk/general-environments.git
+ * [new branch]      feat/agy-provider -> feat/agy-provider
+branch 'feat/agy-provider' set up to track 'origin/feat/agy-provider'.

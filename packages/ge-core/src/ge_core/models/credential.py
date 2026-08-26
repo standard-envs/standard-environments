@@ -40,6 +40,7 @@ way to tell why.
 from __future__ import annotations
 
 import base64
+import json
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -49,6 +50,7 @@ from pydantic import BaseModel, Field
 from ge_core.models.market import CredentialSource
 
 __all__ = [
+    "ANTIGRAVITY_REQUIRED_SCOPES",
     "EXPIRY_WARNING_WINDOW",
     "PROVIDER_CREDENTIAL_ENV_NAMES",
     "PROVIDER_ENV_SURFACE",
@@ -58,10 +60,12 @@ __all__ = [
     "CredentialNotMaterialisable",
     "CredentialProvider",
     "CredentialRole",
+    "CredentialShapeRejected",
     "conflicting_variables",
     "credential_source_for",
     "env_for",
     "health_of",
+    "reject_wrong_antigravity_token",
 ]
 
 
@@ -315,6 +319,87 @@ class CredentialNotMaterialisable(Exception):
             f"no verified credential mapping for {provider.value}/{kind.value}; "
             f"{reason}"
         )
+
+
+#: OAuth scopes the Antigravity CLI's own sign-in flow requests.
+#:
+#: Read off a live `agy` sign-in URL, not from documentation: `agy` uses OAuth
+#: client `1071006060591-tmhssin2h21lcre235vtolojh4g403ep` with redirect URI
+#: `https://antigravity.google/oauth-callback`, and the three scopes below are
+#: the Antigravity-specific ones in that request. No Gemini CLI token carries
+#: them, because Gemini CLI is a different OAuth client asking for different
+#: scopes.
+ANTIGRAVITY_REQUIRED_SCOPES: frozenset[str] = frozenset(
+    {
+        "https://www.googleapis.com/auth/aicode",
+        "https://www.googleapis.com/auth/cclog",
+        "https://www.googleapis.com/auth/experimentsandconfigs",
+    }
+)
+
+
+class CredentialShapeRejected(ValueError):
+    """The value cannot be what its provider/kind pair requires.
+
+    Distinct from `CredentialNotMaterialisable`, which is about a pair we have
+    no mapping for. This is a pair we do support, holding something that
+    demonstrably is not it.
+    """
+
+
+def reject_wrong_antigravity_token(secret: str) -> None:
+    """Refuse a Google OAuth token that `agy` cannot possibly authenticate with.
+
+    **The failure this prevents is silent and expensive.** Harbor's adapter
+    uploads whatever `AGY_AUTH_JSON_PATH` names to
+    `~/.gemini/antigravity-cli/antigravity-oauth-token` verbatim, doing no
+    conversion and no validation. Hand it the wrong Google credential and `agy`
+    does not error -- it falls through to interactive browser sign-in and waits.
+    Inside a trial container there is nobody to sign in, so the run burns its
+    timeout and returns a generic failure with nothing pointing at the
+    credential. Measured, not imagined: pointing `agy` at
+    `~/.gemini/oauth_creds.json` printed an `accounts.google.com` URL,
+    waited 60s, and exited `status=ERROR`.
+
+    `~/.gemini/oauth_creds.json` is the specific trap, because it is a Google
+    OAuth file, in the same directory tree, that a person would reasonably
+    reach for. It belongs to Harbor's *`gemini-cli`* agent
+    (`GEMINI_OAUTH_CREDS_PATH` / `GEMINI_FORCE_OAUTH`), which is a different
+    harness reading a different file.
+
+    **A necessary condition, deliberately not a sufficient one.** We have no
+    specimen of a valid `agy` token to match against, so anything unparseable
+    or without a `scope` field passes: rejecting what we cannot judge would
+    refuse valid credentials to catch invalid ones, which is the wrong trade
+    for the only auth path this harness has. What is checked is the one thing
+    that cannot be faked -- a token issued to a different OAuth client cannot
+    carry Antigravity's scopes.
+
+    Never puts the secret, or any part of it, in the exception.
+    """
+    try:
+        document = json.loads(secret)
+    except (json.JSONDecodeError, TypeError, ValueError):
+        return
+    if not isinstance(document, dict):
+        return
+    scope = document.get("scope")
+    if not isinstance(scope, str) or not scope:
+        return
+
+    granted = set(scope.split())
+    missing = ANTIGRAVITY_REQUIRED_SCOPES - granted
+    if not missing:
+        return
+    raise CredentialShapeRejected(
+        "this is a Google OAuth token, but not an Antigravity one: it is "
+        f"missing {len(missing)} of the scopes `agy` signs in with "
+        f"({', '.join(sorted(missing))}). The most common cause is reaching "
+        "for ~/.gemini/oauth_creds.json, which belongs to the `gemini-cli` "
+        "harness, not this one. Mint an Antigravity token with "
+        "`python -m harbor.agents.installed.antigravity_login` and register "
+        "the file it writes."
+    )
 
 
 class CredentialMaterial(BaseModel):

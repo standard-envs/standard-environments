@@ -44,6 +44,7 @@ from ge_api.services.credentials import (
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
     CredentialHealth,
+    CredentialShapeRejected,
     credential_source_for,
 )
 from ge_core.scrubber import CredentialTooShort
@@ -155,6 +156,13 @@ async def create_user_credential(
     except CredentialTooShort as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=exc.reason
+        ) from exc
+    except CredentialShapeRejected as exc:
+        # 422 like the shape refusal above: the request was well-formed and the
+        # value is wrong, and the detail is written to tell a person which file
+        # they reached for and which one to mint instead.
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
         ) from exc
     except CredentialConflict as exc:
         raise HTTPException(

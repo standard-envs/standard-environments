@@ -200,6 +200,67 @@ the container path fails there rather than in production.
   a table, which stopped being the rule the moment a second single-kind
   provider existed.
 
+## The credential the principal named is the wrong file
+
+He named `/Users/djb/.gemini/oauth_creds.json`. That is a Google OAuth file in
+the right directory tree owned by the **wrong Harbor agent**: `gemini_cli.py`
+reads it via `GEMINI_OAUTH_CREDS_PATH` / `GEMINI_FORCE_OAUTH` and it drives the
+`gemini-cli` harness. `antigravity-cli` reads
+`~/.gemini/antigravity-cli/antigravity-oauth-token` via `AGY_AUTH_JSON_PATH` /
+`AGY_FORCE_AUTH_JSON`.
+
+Measured two ways sharing no code, and the file's contents were never read,
+printed, copied into this repo, or put in any fixture:
+
+1. **Live probe.** A copy staged at `agy`'s expected path under an isolated
+   `HOME`; `agy --print` printed an `accounts.google.com` sign-in URL, waited
+   60s, exited `status=ERROR`. The staged copy was destroyed immediately.
+2. **Scope check.** `agy` signs in as OAuth client
+   `1071006060591-tmhssin2h21lcre235vtolojh4g403ep` against
+   `https://antigravity.google/oauth-callback`, requesting three
+   Antigravity-specific scopes (`aicode`, `cclog`, `experimentsandconfigs`). A
+   boolean-only inspection — key presence and substring tests, no values —
+   confirms `oauth_creds.json` carries none of them.
+
+Different OAuth client, different scopes. Not convertible.
+
+**No structural change was needed**, which is the useful part: the wiring built
+in Phase 3 already carries the blob as `AGY_AUTH_JSON`, materialises it 0600,
+and sets `AGY_AUTH_JSON_PATH`. Only the *file* the principal supplies changes.
+
+What the reconciliation did add is a guard, because this mistake fails
+silently. The adapter uploads whatever the path names, verbatim, with no
+conversion and no validation, and `agy` responds to a wrong credential by
+blocking on interactive sign-in — inside a trial container that is a burned
+timeout and a generic failure with nothing naming the credential.
+`reject_wrong_antigravity_token` refuses at *registration*, the one moment a
+person is present to read why, with a 422 naming both the file they reached for
+and the command that mints the right one. It is a necessary condition and
+deliberately not a sufficient one: anything unparseable or lacking a scope
+field passes, because we hold no specimen of a valid `agy` token and refusing
+what we cannot judge would reject valid credentials to catch invalid ones.
+
+Also worth recording: this machine has no `antigravity-oauth-token` on disk
+despite `agy` being signed in here. That is the desktop-keyring case, and it is
+why the containerised login helper exists rather than a file copy.
+
+## Rotation
+
+The container copy rotates and is destroyed every run — `agy` rewrites the
+token with a refreshed access token, and `run()`'s `finally` removes it. The
+vaulted copy is never written back, so what the platform holds stays as minted,
+and it stays valid as long as its *refresh* token does. An expired access token
+inside it is harmless.
+
+Whether Google rotates the refresh token itself for `agy`'s client is **not
+verified** and cannot be without a real token and two runs a day apart;
+Google's installed-app clients documentedly do not rotate per use. The risk
+worth planning for is the six-month inactivity expiry: a vaulted token nobody
+runs dies silently. The vault already has `expires_at` →
+`CredentialHealth.EXPIRING_SOON` to surface that, but nothing can populate it
+without a specimen. Recommended once the first real token exists: read its
+expiry field at registration so the settings page warns before a run dies.
+
 ## What the principal must produce
 
 **One plaintext OAuth token file per Gemini account.** Not a key, not a project
@@ -264,8 +325,9 @@ touch migrations.
 
 ## Not done, and why
 
-- **No live `agy` run.** There is no token yet, and rule 7 of the standing
-  intuitions applies: a green run that stubbed the expensive half certifies
+- **No live `agy` *task* run.** The only live `agy` execution was the auth
+  probe above, which proved the credential negative. Rule 7 of the standing
+  intuitions applies to the rest: a green run that stubbed the expensive half certifies
   something nobody checked. Everything above is measured against the real
   installed fork; nothing is measured against a real Google sign-in. The first
   thing to do with the principal's first token file is one end-to-end trial.

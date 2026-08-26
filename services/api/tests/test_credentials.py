@@ -150,6 +150,83 @@ async def test_short_credential_is_refused(
     assert "8 characters" in detail
 
 
+async def test_a_gemini_cli_token_registered_as_antigravity_is_refused(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """422 that names the file they reached for and the one to mint instead.
+
+    Every other provider's wrong credential fails loudly at the provider.
+    `agy` falls through to interactive browser sign-in and waits, so a wrong
+    token here costs a whole trial timeout and the failure says nothing about
+    the credential. Registration is the only point where a person is present
+    to read why.
+    """
+    gemini_cli_token = json.dumps(
+        {
+            "access_token": "placeholder-not-a-real-access-token",
+            "refresh_token": "placeholder-not-a-real-refresh-token",
+            "scope": (
+                "https://www.googleapis.com/auth/cloud-platform "
+                "https://www.googleapis.com/auth/userinfo.email openid"
+            ),
+            "token_type": "Bearer",
+        }
+    )
+
+    response = await client.post(
+        "/settings/credentials",
+        json=_body(
+            provider="antigravity",
+            kind="oauth_subscription",
+            label="wrong file",
+            secret=gemini_cli_token,
+        ),
+        headers=as_user(users["contributor"]),
+    )
+
+    assert response.status_code == 422, response.text
+    detail = response.json()["detail"]
+    assert "oauth_creds.json" in detail
+    assert "antigravity_login" in detail
+    assert "placeholder-not-a-real-refresh-token" not in detail
+
+
+async def test_an_antigravity_token_registers(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """The scope set `agy`'s own sign-in requests, read off a live sign-in URL."""
+    token = json.dumps(
+        {
+            "access_token": "placeholder-not-a-real-access-token",
+            "refresh_token": "placeholder-not-a-real-refresh-token",
+            "scope": (
+                "https://www.googleapis.com/auth/cloud-platform "
+                "https://www.googleapis.com/auth/userinfo.email "
+                "https://www.googleapis.com/auth/userinfo.profile "
+                "https://www.googleapis.com/auth/cclog "
+                "https://www.googleapis.com/auth/experimentsandconfigs "
+                "https://www.googleapis.com/auth/aicode openid"
+            ),
+            "token_type": "Bearer",
+        }
+    )
+
+    response = await client.post(
+        "/settings/credentials",
+        json=_body(
+            provider="antigravity",
+            kind="oauth_subscription",
+            label="antigravity subscription",
+            secret=token,
+        ),
+        headers=as_user(users["contributor"]),
+    )
+
+    assert response.status_code == 201, response.text
+    assert response.json()["provider"] == "antigravity"
+    assert "placeholder-not-a-real-refresh-token" not in response.text
+
+
 async def test_a_long_but_uniform_credential_is_refused(
     client: httpx.AsyncClient, users: dict[str, str]
 ) -> None:

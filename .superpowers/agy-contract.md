@@ -44,6 +44,44 @@ credential. But once a token file exists, agy refreshes access tokens off it
 headlessly, with no keyring — so the credential is provisioned once, out of
 band, and every run after that is non-interactive.
 
+### The wrong file, and why it is the easy mistake
+
+**`~/.gemini/oauth_creds.json` is not this credential.** It is a Google OAuth
+file, in the same directory tree, owned by a *different* Harbor agent:
+`gemini_cli.py:715-743` reads it via `GEMINI_OAUTH_CREDS_PATH` /
+`GEMINI_FORCE_OAUTH` and uploads it to `~/.gemini/oauth_creds.json` in the
+container. That drives the **`gemini-cli`** harness. `antigravity-cli` reads a
+different file at a different path through different variables.
+
+Measured twice, by two methods sharing no code:
+
+1. **Live.** Staged a copy of `oauth_creds.json` at
+   `$HOME/.gemini/antigravity-cli/antigravity-oauth-token` in an isolated
+   `HOME` and ran `agy --print`. It did not authenticate — it printed an
+   `accounts.google.com` sign-in URL, waited 60s, and exited with
+   `status=ERROR`. The staged copy was destroyed immediately afterward.
+2. **Static.** `agy`'s own sign-in URL names OAuth client
+   `1071006060591-tmhssin2h21lcre235vtolojh4g403ep`, redirect URI
+   `https://antigravity.google/oauth-callback`, and a scope set including
+   three Antigravity-specific scopes: `.../auth/aicode`, `.../auth/cclog`,
+   `.../auth/experimentsandconfigs`. A boolean-only inspection of
+   `oauth_creds.json` (no values read or printed) confirms it carries **none**
+   of the three. It is a different OAuth client with a different scope set, so
+   no amount of copying makes one into the other.
+
+**The failure mode is why this is worth a guard.** Harbor's adapter uploads
+whatever `AGY_AUTH_JSON_PATH` names, verbatim, with no conversion and no
+validation. Hand it the wrong Google credential and `agy` does not error — it
+falls through to interactive sign-in and blocks. Inside a trial container
+nobody can sign in, so the run burns its timeout and returns a generic failure
+with nothing pointing at the credential. That is the "judge cannot read the
+evidence" class of bug: expensive, and silent.
+
+Note also that this machine has **no** `antigravity-oauth-token` on disk even
+though `agy` is signed in here (`~/.gemini/antigravity-cli/` holds `brain/`,
+`conversations/`, `jetski_state.pbtxt`). That is the desktop keyring case the
+adapter docstring describes, and it is exactly why the login helper exists.
+
 ### Minting the token (the human step)
 
 `src/harbor/agents/installed/antigravity_login.py` exists for exactly this:
@@ -223,6 +261,37 @@ registered alongside `claude-code` and `codex` via `register_agent`. So
 - A `_REPLY_DISCIPLINE_SUFFIX` is appended to every prompt because live
   analyze-work found agy models sometimes save artifact-style answers to their
   own scratch dir instead of replying inline.
+
+## Rotation
+
+Three facts, and one open question stated as open.
+
+1. **The container copy rotates and is destroyed every run.** `agy` rewrites
+   the token file with a refreshed access token during the run, and `run()`'s
+   `finally` block `rm -f`s it so nothing survives in a retained container.
+2. **The vaulted copy is never written back.** There is no path from the
+   container to the vault, so what the platform holds stays as minted. That is
+   the right design — a rotating secret written back from inside a trial
+   container would be a trial container writing to the vault.
+3. **Which means the vaulted copy stays valid as long as its *refresh* token
+   does.** The access token inside it being long expired is harmless; `agy`
+   refreshes off the refresh token on use.
+
+The open question is whether Google rotates the refresh token itself for this
+OAuth client. Google's installed-app clients documentedly do not rotate per
+use, but that has **not** been verified for `agy`'s client and cannot be
+without a real token and two runs a day apart. What is documented to kill a
+Google refresh token is worth planning for regardless: six months of
+inactivity, user revocation, and exceeding the per-client/per-account token
+cap.
+
+**The practical risk is the six-month clock, not per-use rotation.** A token
+that sits in the vault unused expires silently. The vault already has the
+mechanism to surface that — `expires_at` on the credential row, which drives
+`CredentialHealth.EXPIRING_SOON` — but nothing can populate it from an
+Antigravity token without a specimen to learn the field from. Recommended once
+the first real token exists: read its expiry field and set `expires_at` at
+registration, so the settings page warns before a run dies rather than after.
 
 ## What the principal must produce
 
