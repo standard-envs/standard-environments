@@ -24,6 +24,7 @@ from ge_api.authoring_schemas import (
     AuthoringTreeRead,
     DraftAppSelectionRead,
     DraftAppSelectionRequest,
+    DraftConfigPatch,
     DraftCriteriaRead,
     DraftCriterionUpdate,
     DraftGateRunRead,
@@ -76,6 +77,7 @@ from ge_api.services.authoring import (
     get_draft,
     list_draft_tree,
     list_drafts,
+    patch_draft_config,
     read_draft_file,
     read_draft_revision_gate,
     seed_draft_gate_projection,
@@ -536,6 +538,29 @@ async def write_authoring_file(
         body.content,
         expected_revision=body.expected_revision_id,
     )
+    return _draft_response(draft)
+
+
+@router.patch(
+    "/drafts/{draft_id}/config",
+    response_model=AuthoringDraftRead,
+    responses=_ERROR_RESPONSES,
+    summary="Apply one structured edit to the draft's task.toml",
+)
+async def patch_authoring_config(
+    principal: CurrentUser,
+    session: DbSession,
+    storage: Storage,
+    draft_id: UUID,
+    body: DraftConfigPatch,
+) -> AuthoringDraftRead:
+    """The authoring form's write path: field-level edits, not raw TOML.
+
+    tomlkit round-trips the file, so form saves and raw-file edits coexist;
+    the revision, identity, and concurrency rules are `write_draft_file`'s,
+    unchanged.
+    """
+    draft = await patch_draft_config(session, storage, principal, draft_id, body)
     return _draft_response(draft)
 
 

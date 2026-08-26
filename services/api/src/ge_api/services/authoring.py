@@ -18,9 +18,12 @@ from typing import Literal, cast
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+import tomlkit
+import tomlkit.exceptions
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.authoring_schemas import DraftConfigPatch
 from ge_api.db.tables import (
     DraftQualityCheckRun,
     DraftRevision,
@@ -1174,6 +1177,71 @@ async def write_draft_file(
         session, storage, principal, draft, current, updated
     )
     return _snapshot(draft, revision)
+
+
+def _config_table(doc: tomlkit.TOMLDocument, name: str) -> object:
+    if name not in doc:
+        doc[name] = tomlkit.table()
+    table = doc[name]
+    if not isinstance(table, dict):
+        raise AuthoringValidationError(f"task.toml [{name}] is not a table")
+    return table
+
+
+async def patch_draft_config(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    draft_id: UUID,
+    patch: DraftConfigPatch,
+) -> AuthoringDraft:
+    """Apply one structured edit to the draft's task.toml.
+
+    tomlkit round-trips comments and ordering, so a form save never clobbers
+    what an author wrote in the raw file. The result lands through
+    ``write_draft_file`` -- same identity enforcement, same optimistic
+    concurrency, same revision semantics as any other task.toml edit. Only
+    fields the patch carries are touched; ``metadata`` replaces its whole
+    table (the form owns it), everything else merges per key.
+    """
+    file = await read_draft_file(session, storage, principal, draft_id, "task.toml")
+    try:
+        doc = tomlkit.parse(file.content)
+    except tomlkit.exceptions.ParseError as exc:
+        raise AuthoringValidationError(f"task.toml does not parse: {exc}") from exc
+
+    if patch.description is not None or patch.keywords is not None:
+        task_table = _config_table(doc, "task")
+        if patch.description is not None:
+            task_table["description"] = patch.description  # type: ignore[index]
+        if patch.keywords is not None:
+            task_table["keywords"] = patch.keywords  # type: ignore[index]
+    if patch.metadata is not None:
+        metadata = tomlkit.table()
+        for key, value in patch.metadata.items():
+            metadata[key] = value
+        doc["metadata"] = metadata
+    if patch.environment is not None:
+        environment = _config_table(doc, "environment")
+        updates = patch.environment.model_dump(exclude_none=True)
+        for key, value in updates.items():
+            environment[key] = value  # type: ignore[index]
+    if patch.agent_timeout_sec is not None:
+        agent_table = _config_table(doc, "agent")
+        agent_table["timeout_sec"] = patch.agent_timeout_sec  # type: ignore[index]
+    if patch.verifier_timeout_sec is not None:
+        verifier_table = _config_table(doc, "verifier")
+        verifier_table["timeout_sec"] = patch.verifier_timeout_sec  # type: ignore[index]
+
+    return await write_draft_file(
+        session,
+        storage,
+        principal,
+        draft_id,
+        "task.toml",
+        tomlkit.dumps(doc),
+        expected_revision=patch.expected_revision_id,
+    )
 
 
 async def delete_draft_file(

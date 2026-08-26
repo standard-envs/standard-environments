@@ -24,6 +24,10 @@ dependencies = [
     "psycopg[binary]==3.3.4",
     "rfc8785==0.1.4",
     "temporalio==1.31.0",
+    # Style-preserving task.toml edits for the structured draft-config PATCH.
+    # tomllib can only read; naive re-serialization would clobber an author's
+    # raw-file comments and ordering the moment a form field was saved.
+    "tomlkit==0.13.3",
 ]
 
 [project.scripts]
