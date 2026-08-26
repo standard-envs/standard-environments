@@ -455,7 +455,8 @@ async def test_five_members_rebuild_from_the_published_store_at_their_row_digest
             **record["resources"],
         }
         ledger.append(
-            f"{member}: fetched {fetched} B in {elapsed:.1f}s "
+            f"{member}: {observed[member]['harbor_digest']} "
+            f"== row {task_digest} | fetched {fetched} B in {elapsed:.1f}s "
             f"({fetched / elapsed / 1e6:.1f} MB/s)"
         )
 
