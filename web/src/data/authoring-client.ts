@@ -544,6 +544,29 @@ export async function createOrResumeForkDraft(
   };
 }
 
+export async function createNewDraft(
+  org: string,
+  name: string,
+  description: string,
+  devUserId: string,
+  signal?: AbortSignal,
+): Promise<ForkDraftResult> {
+  const wire = draftDetailWireSchema.parse(
+    await authoringJson(`/drafts`, devUserId, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ org, name, description }),
+      signal,
+    }),
+  );
+  return {
+    draftId: wire.draft_id,
+    revisionId: wire.current.revision_id,
+    org: wire.org,
+    name: wire.name,
+  };
+}
+
 function gateStatus(
   gate: z.infer<typeof gateWireSchema> | null,
   passed: boolean,

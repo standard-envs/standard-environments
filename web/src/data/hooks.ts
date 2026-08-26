@@ -34,8 +34,20 @@ import {
 } from "./trial-stream";
 
 export const queryKeys = {
-  taskList: (devUserId: string, offset: number, limit: number) =>
-    ["tasks", devUserId, offset, limit] as const,
+  taskList: (
+    devUserId: string,
+    offset: number,
+    limit: number,
+    filters?: api.TaskListFilters,
+  ) =>
+    [
+      "tasks",
+      devUserId,
+      offset,
+      limit,
+      filters?.contributorId ?? "",
+      filters?.provenance ?? "",
+    ] as const,
   task: (taskId: string | undefined) => ["task", taskId ?? ""] as const,
   authoringWorkspace: (taskId: string | undefined, devUserId: string | undefined) =>
     ["task", taskId ?? "", devUserId ?? "", "authoring"] as const,
@@ -288,15 +300,30 @@ export function useTrialAssociation(
   });
 }
 
-export function useTaskList(devUserId: string, offset: number, limit: number) {
+export function useTaskList(
+  devUserId: string,
+  offset: number,
+  limit: number,
+  filters?: api.TaskListFilters,
+) {
   const queryClient = useQueryClient();
+  const contributorId = filters?.contributorId;
+  const provenance = filters?.provenance;
   const queryKey = useMemo(
-    () => queryKeys.taskList(devUserId, offset, limit),
-    [devUserId, limit, offset],
+    () =>
+      queryKeys.taskList(devUserId, offset, limit, {
+        contributorId,
+        provenance,
+      }),
+    [contributorId, devUserId, limit, offset, provenance],
   );
   const query = useQuery({
     queryKey,
-    queryFn: ({ signal }) => api.fetchTaskList(devUserId, offset, limit, signal),
+    queryFn: ({ signal }) =>
+      api.fetchTaskList(devUserId, offset, limit, signal, {
+        contributorId,
+        provenance,
+      }),
     gcTime: 0,
   });
 
