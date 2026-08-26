@@ -164,3 +164,136 @@ Playwright was not run, per instruction. No backend code was written.
 - **No `mode` in the draft tree.** If gap 4 is implemented by reusing the draft
   tree's response model verbatim, the mode column will render `—` for every row
   even though the manifest holds the value.
+
+---
+
+# Report addendum — the benchmark hierarchy
+
+Rework after the principal's annotated-screenshot brief. Two further commits:
+`10e04c1` (docs) and `e7be764` (build). Everything above stands except where a
+conflict is recorded below.
+
+## The headline research answer: sector already exists
+
+**`tasks.domain` is the sector.** No taxonomy needed inventing and none was
+invented. The chain, verified end to end:
+
+`adapter.py:269` writes `apex_domain` into each task's `[metadata]` →
+`loader.py:193-196` reads it back, its own comment calling `domain` *"APEX's
+vertical (\"Investment Banking\")"* and `category` *"the coarser grouping"* →
+`test_loader.py:43,132` pins `domain = "Investment Banking"` →
+`services/bundles.py:312` promotes it to the `tasks.domain` column →
+`routers/tasks.py:117` exposes it as `?domain=`.
+
+So a sector is a promoted column with an exact-match server filter, today. The
+sector chips on the benchmark page pass the value straight back as `?domain=`.
+
+Two caveats worth the controller's attention:
+
+- The **coarser `category`** ("professional-services") is only a *fallback* for
+  `domain` in `bundles.py:312` and is never promoted on its own. If the
+  principal wants a two-level family (coarse category → vertical), the coarse
+  level exists in the bundle and not in the database.
+- Nothing returns the **distinct** domains with counts. That is the new gap 7.
+
+## Conflicts with Phase 1, resolved the brief's way
+
+1. **`/datasets` → `/benchmarks`.** Phase 1 named the surface after the DB
+   entity (`canonical_dataset_publications`). The principal says benchmarks and
+   the annotation labels the Bench tab "Benchmarks". Routes, components, and
+   the nav entry are renamed. The *data-layer* names (`fetchDatasets`,
+   `DatasetSummary`, `GET /datasets`) deliberately keep the entity's name — the
+   row is a dataset publication; the product concept is a benchmark.
+2. **A sector level above benchmarks**, which Phase 1 did not have at all.
+3. **Runs and traces on the task page**, which Phase 1 explicitly scoped out.
+   The brief makes them levels 4 and 5, so they are in.
+4. **Visual language.** Phase 1 extended `/tasks`'s table register. The brief
+   says Bench is the front door, so `/benchmarks` and the Runs section now use
+   `bench-index.tsx`'s section-and-row shape — bordered panel, `bg-elev`
+   header, 42px score coloured ok/err, `agent` over
+   `model · steps · tool calls · duration`, right-aligned cost, spread chip.
+
+**One conflict I did not resolve unilaterally.** The annotation's arrow points
+at the existing **Bench** nav entry and labels it "Benchmarks", which reads as
+"Bench *becomes* this". I added `Benchmarks` → `/benchmarks` and left `/bench`
+and its nav entry untouched, because silently removing another surface's front
+door is a scope call for the controller, not for me. The nav now shows both.
+`/bench` remains the trajectory reader that the Runs rows link into, so it is
+not redundant — but the duplication in the nav should be settled deliberately.
+
+## What the hierarchy does, level by level
+
+| Level | Route | Data | Status |
+|---|---|---|---|
+| Sectors | `/benchmarks` | `tasks.domain` tallied across the corpus | **real**, tally derived |
+| Benchmarks | `/benchmarks` rows | `GET /datasets` | derived fallback |
+| Tasks | `/benchmarks/[id]?sector=` | `GET /tasks?provenance=…&domain=&q=` | **real** |
+| Task composition | `/tasks/[id]/inspect` | `GET /tasks/{id}` + workspace | **real**, tree stubbed |
+| Runs | same page, Runs section | bundled corpus + `GET /trials?task_id=` | **real**, visibility-capped |
+| Traces | `/bench/[id]`, `/trials/[id]` | existing surfaces | linked, not rebuilt |
+
+The sector tally walks `GET /tasks` at the server's own `max_page_size` of 200,
+capped at 10 pages and reporting `truncated` if it hits the cap. Three requests
+cover today's 480 tasks; the walk vanishes when a facet endpoint lands.
+
+The Runs section merges two sources and keeps each row's provenance rather than
+blending them: a `trajectory` chip for a bundled corpus run (whose trace really
+renders at `/bench/{id}`) and `metadata only` for an API trial (whose transcript
+is empty by design — `data/client.ts:630` refuses to replay demo steps under a
+real UUID). A row that opens a real trajectory and one that opens an empty one
+are different things, and the chip says which.
+
+## New API gaps (7-9), added to the six above
+
+7. **`GET /tasks/facets?field=domain`** — distinct sectors with task counts.
+   Removes the corpus walk behind the sector index. Cheap: one `GROUP BY` on a
+   column that is already indexed-adjacent and already filterable.
+8. **Widen `GET /trials` visibility for the task explorer.**
+   `routers/trials.py:180` restricts every non-admin to their own trials, and
+   its own standing comment says *"Cached public trials for the task explorer
+   (SPEC 8.5) will need a broader rule."* This is the brief's level 4. Until it
+   lands, no viewer can see anyone else's runs, and **no viewer can rank
+   benchmarks by how often they have been run** — which is the ranking the brief
+   asks for. This is the single highest-value gap for the brief specifically.
+9. **ATIF trajectory on `GET /trials/{id}`.** The trial API promotes run
+   metadata and rewards but not transcript steps, so level 5 — "the traces from
+   each run" — is real only for the 14 bundled trials.
+
+A tenth, smaller: **promote `metadata.category`** as its own column if a coarse
+sector family is wanted above the vertical.
+
+## Verification
+
+Pinned Node 24 (`.nvmrc`); on Node 26 the pre-existing suite fails on
+`window.localStorage`, reproduced on the untouched base.
+
+```
+$ ./node_modules/.bin/tsc --noEmit && ./node_modules/.bin/eslint
+TYPE-CHECK + LINT GREEN
+
+$ ./node_modules/.bin/vitest run
+ Test Files  40 passed (40)
+      Tests  690 passed (690)
+```
+
+690 total, up from 669: the rework replaced the 4 index tests with 9 and added
+4 sector tests, 7 data-layer tests (facets and runs), and 5 Runs-section tests.
+Against the branch base of 625, this branch now adds **65 tests**.
+
+## Concerns, updated
+
+- **Ranking is by task count, not popularity.** The brief says "top or most
+  popular"; gap 8 is what makes that possible. The page states its actual
+  ranking basis on screen rather than implying a signal it does not have.
+- **One benchmark, many sectors.** With a single publication, every sector
+  section lists the same benchmark. That is the correct generalisation, not a
+  workaround — but it looks repetitive until a second benchmark exists, and the
+  controller should know that is expected rather than a bug.
+- **The corpus is still identified by provenance, not dataset id** (Phase 1
+  concern, unchanged). With two publications, `/benchmarks/[id]` would show the
+  union under either id. Gap 3 or 6 must close before a second import lands.
+- **Two nav entries now point at benchmark-ish surfaces** (`Bench` and
+  `Benchmarks`). See the unresolved conflict above.
+- **`/tasks/[id]` remains broken for benchmark tasks** (Phase 1 concern,
+  unchanged) — the Run link points there and will 404 for non-owners until
+  ticket 104 lands.
