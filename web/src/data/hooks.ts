@@ -51,6 +51,8 @@ export const queryKeys = {
       filters?.provenance ?? "",
     ] as const,
   task: (taskId: string | undefined) => ["task", taskId ?? ""] as const,
+  previewWorkspace: (taskId: string | undefined, devUserId: string | undefined) =>
+    ["task-preview-workspace", taskId ?? "", devUserId ?? ""] as const,
   authoringWorkspace: (taskId: string | undefined, devUserId: string | undefined) =>
     ["task", taskId ?? "", devUserId ?? "", "authoring"] as const,
   draftAuthoring: (draftId: string, devUserId: string) =>
@@ -620,6 +622,14 @@ export function useWorkspace(
   const liveReference = Boolean(trialId && isLiveTrialReference(trialId));
   const authoringMode = mode === "authoring";
   const authoringKey = queryKeys.authoringWorkspace(taskId, devUserId);
+  /* Non-authoring writes must refresh BOTH roots: the "task" prefix and the
+     preview workspace the live workbench actually displays (Devin, PR 101). */
+  const invalidateTaskView = () => {
+    void queryClient.invalidateQueries({ queryKey: queryKeys.task(taskId) });
+    void queryClient.invalidateQueries({
+      queryKey: queryKeys.previewWorkspace(taskId, devUserId),
+    });
+  };
 
   const authoring = useQuery({
     queryKey: authoringKey,
@@ -635,7 +645,7 @@ export function useWorkspace(
   const fixtureTask = taskId === fixtures.TASK_ID;
   const liveWorkspace = Boolean(taskId) && Boolean(devUserId) && !fixtureTask;
   const previewWorkspace = useQuery({
-    queryKey: ["task-preview-workspace", taskId, devUserId],
+    queryKey: queryKeys.previewWorkspace(taskId, devUserId),
     queryFn: () =>
       authoringApi.loadTaskPreviewWorkspace(
         taskId as string,
@@ -669,11 +679,13 @@ export function useWorkspace(
         null,
         devUserId,
       );
-      /* Newest-first, running (no start) on top — fetchTaskRuns is
-         agent-sorted for its own table, wrong for this list (PR 101). */
-      const ordered = [...runs.items].sort((a, b) =>
-        (b.startedAt ?? "￿").localeCompare(a.startedAt ?? "￿"),
-      );
+      /* Newest-first, unstarted (null) rows explicitly on top — a ￿
+         localeCompare sentinel is locale-dependent (Devin, PR 101). */
+      const ordered = [...runs.items].sort((a, b) => {
+        if (!a.startedAt || !b.startedAt)
+          return Number(!b.startedAt) - Number(!a.startedAt);
+        return b.startedAt.localeCompare(a.startedAt);
+      });
       return ordered.map(
         (run): TaskTrialSummary => ({
           id: run.trialId,
@@ -756,13 +768,13 @@ export function useWorkspace(
       if (authoringMode && workspace) {
         queryClient.setQueryData(authoringKey, workspace);
       } else {
-        void queryClient.invalidateQueries({ queryKey: queryKeys.task(taskId) });
+        invalidateTaskView();
       }
     },
   });
   const setTitle = useMutation({
     mutationFn: (title: string) => api.setTaskTitle(taskId as string, title),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.task(taskId) }),
+    onSuccess: () => invalidateTaskView(),
   });
   const setWeight = useMutation<
     authoringApi.AuthoringWorkspace | undefined,
@@ -789,7 +801,7 @@ export function useWorkspace(
       if (authoringMode && workspace) {
         queryClient.setQueryData(authoringKey, workspace);
       } else {
-        void queryClient.invalidateQueries({ queryKey: queryKeys.criteria(taskId) });
+        invalidateTaskView();
       }
     },
   });
@@ -818,7 +830,7 @@ export function useWorkspace(
       if (authoringMode && workspace) {
         queryClient.setQueryData(authoringKey, workspace);
       } else {
-        void queryClient.invalidateQueries({ queryKey: queryKeys.criteria(taskId) });
+        invalidateTaskView();
       }
     },
   });
@@ -842,7 +854,7 @@ export function useWorkspace(
       if (authoringMode && workspace) {
         queryClient.setQueryData(authoringKey, workspace);
       } else {
-        void queryClient.invalidateQueries({ queryKey: queryKeys.criteria(taskId) });
+        invalidateTaskView();
       }
     },
   });
@@ -900,8 +912,7 @@ export function useWorkspace(
       if (!taskId || !devUserId) throw new Error("No task to gate.");
       await api.startGateRun(taskId, devUserId);
     },
-    onSettled: () =>
-      queryClient.invalidateQueries({ queryKey: queryKeys.task(taskId) }),
+    onSettled: () => invalidateTaskView(),
   });
   const runGateAsync = runGate.mutateAsync;
 
