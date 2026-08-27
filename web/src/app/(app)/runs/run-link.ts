@@ -16,11 +16,12 @@ export function isOwnRun(run: Run, viewerUserId: string): boolean {
  *      is the only surface that can reattach to a stream. This beats the
  *      trial link even when a trial id already exists, because a trial page
  *      for a half-finished run shows the ingested record, not the run.
- *   2. **An ingested trial → `/trials/{id}`.** The finished record.
- *   3. **Anything else → `null`.** A stranger's running job is an activity
- *      row: the stream is authorized to submitter-or-admin
- *      (`services/trial_stream.py`), so a link would only ever 403. Rendering
- *      it unlinked is the honest shape of "visible, not readable".
+ *   2. **An ingested trial → `/trials/{id}`.** The finished record — for a
+ *      stranger's still-active run too: a trial already ingested from a
+ *      public task is readable even while later trials are running.
+ *   3. **Anything else → `null`.** A stranger's run with nothing ingested is
+ *      an activity row: the live stream is authorized to submitter-or-admin
+ *      (`services/trial_stream.py`), so a link would only ever 403.
  */
 export function runHref(run: Run, viewerUserId: string): string | null {
   const own = isOwnRun(run, viewerUserId);

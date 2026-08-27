@@ -58,6 +58,14 @@ describe("runHref", () => {
     );
   });
 
+  /* An ingested trial outranks the activity-row rule even mid-run: the
+     record is already public-task readable (Devin, PR 102). */
+  it("opens a stranger's already-ingested trial while the run is still active", () => {
+    expect(
+      runHref(run({ submittedBy: "someone-else", status: "running" }), VIEWER),
+    ).toBe(`/trials/${TRIAL_ID}`);
+  });
+
   /**
    * The stream authorizes submitter-or-admin, so a link on someone else's
    * running job could only ever 403. The row is an activity row instead:

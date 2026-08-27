@@ -1818,7 +1818,6 @@ describe("invalidation", () => {
     vi.spyOn(api, "startGateRun").mockResolvedValue();
     vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({
       items: [],
-      apiListingIsOwnTrialsOnly: false,
     });
     const { Wrapper } = wrapper();
     const { result } = renderHook(
