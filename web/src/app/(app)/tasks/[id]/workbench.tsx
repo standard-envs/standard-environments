@@ -520,17 +520,22 @@ export function runTargetRefusal(
     if (agent.satisfyingCredentialId !== target.credentialId) {
       return "All ordered targets must use one credential.";
     }
-    if (
-      !target.providerModelId &&
-      (agent.modelCatalog.models || agent.modelCatalog.choices.length > 0)
-    ) {
-      /* Model selects start empty on purpose (no defaults) -- name the
-         missing pick instead of the catch-all "unavailable". */
-      return "Pick a model to start the run.";
-    }
     if (agent.modelCatalog.models) {
+      /* Catalog health precedes the missing-pick nudge — "Pick a model"
+         over an empty dropdown was a dead end (Devin, PR 101). */
       if (agent.modelCatalog.freshness !== "fresh") {
         return agent.modelCatalog.reason ?? "unavailable";
+      }
+      if (!agent.modelCatalog.models.some((candidate) => candidate.available)) {
+        return (
+          agent.modelCatalog.models[0]?.availabilityReason ??
+          "No models are currently available for this harness."
+        );
+      }
+      if (!target.providerModelId) {
+        /* Model selects start empty on purpose (no defaults) -- name the
+           missing pick instead of the catch-all "unavailable". */
+        return "Pick a model to start the run.";
       }
       const model = agent.modelCatalog.models.find(
         (candidate) => candidate.providerModelId === target.providerModelId,
@@ -538,10 +543,11 @@ export function runTargetRefusal(
       if (!model?.available) {
         return model?.availabilityReason ?? "unavailable";
       }
-    } else if (
-      target.providerModelId &&
-      !agent.modelCatalog.choices.includes(target.providerModelId)
-    ) {
+    } else if (!target.providerModelId) {
+      if (agent.modelCatalog.choices.length > 0) {
+        return "Pick a model to start the run.";
+      }
+    } else if (!agent.modelCatalog.choices.includes(target.providerModelId)) {
       return "The selected model is no longer in the server roster.";
     }
   }
@@ -743,11 +749,19 @@ function EmptyRun({
 }) {
   const running = status === "pending" || status === "running";
   const selectedAgent = agents.find((agent) => agent.name === target?.harness);
+  /* Unavailable models stay listed, disabled with their reason — dropping
+     them left a "pick a model" demand with nothing to pick (Devin, PR 101). */
   const models = selectedAgent?.modelCatalog.models
-    ? selectedAgent.modelCatalog.models
-        .filter((model) => model.available)
-        .map((model) => model.providerModelId)
-    : (selectedAgent?.modelCatalog.choices ?? []);
+    ? selectedAgent.modelCatalog.models.map((model) => ({
+        id: model.providerModelId,
+        available: model.available,
+        reason: model.availabilityReason ?? "unavailable",
+      }))
+    : (selectedAgent?.modelCatalog.choices ?? []).map((id) => ({
+        id,
+        available: true,
+        reason: "",
+      }));
   /* A provider judge picks from the live credential-derived catalog the
      roster already carries; a CLI judge picks from the served judge
      catalog (codex enumerated live from the account). */
@@ -829,8 +843,12 @@ function EmptyRun({
               >
                 <option value="">choose a model…</option>
                 {models.map((model) => (
-                  <option key={model} value={model}>
-                    {model}
+                  <option
+                    key={model.id}
+                    value={model.id}
+                    disabled={!model.available}
+                  >
+                    {model.available ? model.id : `${model.id} — ${model.reason}`}
                   </option>
                 ))}
               </select>

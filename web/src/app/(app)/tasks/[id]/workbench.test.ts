@@ -141,6 +141,42 @@ describe("selectAvailableTargets", () => {
     expect(runTargetRefusal([stale], [target])).toBe("cache_expired");
   });
 
+  /* An unpicked model on a sick catalog must surface the catalog's reason,
+     never "Pick a model" over an empty dropdown (Devin, PR 101). */
+  it("names the stale-catalog reason before demanding a model pick", () => {
+    const unpicked: RunTargetSelection = {
+      harness: "aider",
+      credentialId: CREDENTIAL_ID,
+      credentialSource: "byo_api_key",
+    };
+    expect(runTargetRefusal([staleAgent("aider")], [unpicked])).toBe(
+      "cache_expired",
+    );
+  });
+
+  it("refuses a fresh catalog with no available models by reason, not a pick demand", () => {
+    const fresh = liveAgent("aider");
+    const exhausted: AgentRosterEntry = {
+      ...fresh,
+      modelCatalog: {
+        ...fresh.modelCatalog,
+        models: fresh.modelCatalog.models?.map((item) => ({
+          ...item,
+          available: false,
+          availabilityReason: "provider_rate_limited" as const,
+        })),
+      },
+    };
+    const unpicked: RunTargetSelection = {
+      harness: "aider",
+      credentialId: CREDENTIAL_ID,
+      credentialSource: "byo_api_key",
+    };
+    expect(runTargetRefusal([exhausted], [unpicked])).toBe(
+      "provider_rate_limited",
+    );
+  });
+
   it("refuses a mixed satisfying credential before the run action", () => {
     const mixed = [
       target,
