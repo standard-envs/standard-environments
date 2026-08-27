@@ -62,6 +62,7 @@ from ge_api.services.gate import (
 )
 from ge_api.services.job_env import JobEnvRefused, build_job_env
 from ge_api.settings import CredentialModelCatalog
+from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
     CredentialProvider,
@@ -70,6 +71,7 @@ from ge_core.models.credential import (
 )
 from ge_core.ports.meter import CostMeter, enforce_ceiling
 from ge_core.ports.model_gateway import (
+    CatalogFreshness,
     ModelCredentialRef,
     ModelGateway,
     ModelRoute,
@@ -130,18 +132,37 @@ async def _abandon_prepared_route(
     )
 
 
-def _validate_models_for_selected_credential(
+async def _validate_models_for_selected_credential(
     *,
     models: Sequence[str] | None,
     selected: Mapping[CredentialRole, UserCredential],
     catalogs: Sequence[CredentialModelCatalog],
+    service: ModelCatalogService | None = None,
+    agents: Sequence[str] = (),
 ) -> None:
-    """Fail closed when an explicit model cannot follow its bound credential."""
+    """Fail closed when an explicit model cannot follow its bound credential.
+
+    A harness with a provider row is checked against that provider's live
+    catalog; everything else against the configured credential-path list.
+    """
     if not models:
         return
     credential = selected.get(CredentialRole.AGENT)
     if credential is None:
         raise JobSubmissionRefused("models require one exact runnable agent credential")
+    allowed: set[str] = set()
+    sources = 0
+    unavailable: list[str] = []
+    for agent in agents if service is not None else ():
+        assert service is not None
+        row = service.provider_for_harness(agent)
+        if row is None or row.credential_provider is not credential.provider:
+            continue
+        served = await service.catalog(row.id)
+        if served.freshness is CatalogFreshness.UNAVAILABLE and served.reason:
+            unavailable.append(f"{row.id} catalog {served.reason.value}")
+        allowed |= {model.harbor_model_name for model in served.models}
+        sources += 1
     catalog = next(
         (
             item
@@ -150,18 +171,24 @@ def _validate_models_for_selected_credential(
         ),
         None,
     )
-    if catalog is None:
+    if catalog is not None:
+        allowed |= set(catalog.choices)
+        sources += 1
+    if sources == 0:
         raise JobSubmissionRefused(
             "no model catalog is configured for credential "
             f"{credential.credential_id} ({credential.provider.value}/"
             f"{credential.kind.value})"
         )
-    disallowed = sorted(set(models) - set(catalog.choices))
+    disallowed = sorted(set(models) - allowed)
     if disallowed:
+        # A dead catalog is the actual story, not "models not allowed"
+        # (Devin, PR 103) — name it so the caller retries, not re-picks.
+        detail = f" ({'; '.join(unavailable)})" if unavailable else ""
         raise JobSubmissionRefused(
             "models not allowed for credential "
             f"{credential.credential_id} ({credential.provider.value}/"
-            f"{credential.kind.value}): " + ", ".join(disallowed)
+            f"{credential.kind.value}): " + ", ".join(disallowed) + detail
         )
 
 
@@ -392,6 +419,7 @@ async def submit_task_job(
     models: list[str] | None = None,
     targets: Sequence[ModelTarget] | None = None,
     model_gateway: ModelGateway | None = None,
+    catalogs: ModelCatalogService | None = None,
     n_attempts: int = 1,
     submitted_by: str | None = None,
     estimated_usd: float | None = None,
@@ -526,8 +554,12 @@ async def submit_task_job(
                 judge_credential_id=judge_credential_id,
             )
         bindings = {role: c.credential_id for role, c in selected.items()}
-    _validate_models_for_selected_credential(
-        models=models, selected=selected, catalogs=model_catalogs
+    await _validate_models_for_selected_credential(
+        models=models,
+        selected=selected,
+        catalogs=model_catalogs,
+        service=catalogs,
+        agents=effective_agents,
     )
 
     prepared_route: ModelRoute | None = None

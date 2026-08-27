@@ -41,6 +41,7 @@ function model(
       imageUnit: "image" as const,
       observedAt: "2026-08-24T12:00:00Z",
     },
+    efforts: [],
     isFree: options.free ?? false,
     available: options.available ?? true,
     ...(options.reason ? { availabilityReason: options.reason } : {}),

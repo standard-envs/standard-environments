@@ -722,18 +722,23 @@ export function useWorkspace(
       if (recorded.steps.length > 0 || !devUserId || !api.isApiTrialId(trialId as string)) {
         return recorded;
       }
-      const trajectory = await fetchRecordedTrajectory(trialId as string, devUserId);
-      if (trajectory === null) return recorded;
+      const source = await fetchRecordedTrajectory(trialId as string, devUserId);
+      if (source === null) return recorded;
+      if (source.kind === "truncated") return truncatedTranscript(recorded, source);
       const projected = transcriptFromAtif(
         recorded.trialId,
-        trajectory,
+        source.trajectory,
         recorded.status === "queued" ? "running" : recorded.status,
         recorded.costUsd,
       );
       // The row's own metadata wins over anything derived from the document:
       // `cost_usd` is what the platform was billed, and a subscription-billed
       // run legitimately reports zero.
-      return { ...recorded, steps: projected.steps };
+      return {
+        ...recorded,
+        steps: projected.steps,
+        ...(projected.finalAnswer ? { finalAnswer: projected.finalAnswer } : {}),
+      };
     },
     enabled: Boolean(trialId) && !liveReference,
   });
@@ -1204,6 +1209,37 @@ export function useLiveTranscript(
  * a trial *error*"). The transcript's own `status` still carries the trial's
  * real outcome; this row only explains why the timeline stops where it does.
  */
+/**
+ * A trajectory too large to parse still has a timeline (140.C3).
+ *
+ * The tail goes into the terminal pane and the notice says where the rest is;
+ * before this the same trial rendered as "No transcript yet", which is the one
+ * thing it demonstrably was not.
+ */
+function truncatedTranscript(
+  recorded: Transcript,
+  source: { readonly text: string; readonly sizeBytes: number },
+): Transcript {
+  const megabytes = (source.sizeBytes / (1024 * 1024)).toFixed(1);
+  return withNotice(
+    {
+      ...recorded,
+      steps: [
+        {
+          id: "trajectory-tail",
+          kind: "output",
+          name: "agent/trajectory.json",
+          detail: redactSecrets(source.text),
+          durationMs: 0,
+        },
+      ],
+    },
+    "truncated",
+    "Trajectory truncated",
+    `${megabytes} MB on disk; this is the last 4 MiB. Download the full ATIF for the rest.`,
+  );
+}
+
 function withNotice(
   transcript: Transcript,
   id: string,
@@ -1255,8 +1291,12 @@ export function transcriptFromAtif(
   let first = Number.POSITIVE_INFINITY;
   let last = Number.NEGATIVE_INFINITY;
   let lastAgent: number | undefined;
+  let lastMessage: string | undefined;
   for (const step of trajectory.steps) {
     if (step.source === "agent") lastAgent = step.step_id;
+    // The final answer is the last agent message, tool calls or not — the
+    // toolless-last-step rule below misses it whenever a run ends on a tool.
+    if (step.source === "agent" && step.message?.trim()) lastMessage = step.message;
     const timestamp = step.timestamp ? Date.parse(step.timestamp) : Number.NaN;
     if (Number.isFinite(timestamp)) {
       first = Math.min(first, timestamp);
@@ -1349,6 +1389,12 @@ export function transcriptFromAtif(
     durationMs: Math.max(last - first, 0),
     costUsd: trajectory.final_metrics?.total_cost_usd ?? estimatedCost ?? 0,
     steps: converted,
+    // Only for a finished, structured run: a running trial's last message is
+    // its latest word, not its final one, and the raw floor has no answer to
+    // promote — the terminal pane already is the whole output.
+    ...(status === "complete" && !raw && lastMessage
+      ? { finalAnswer: redactSecrets(lastMessage) }
+      : {}),
   };
 }
 

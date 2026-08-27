@@ -90,6 +90,13 @@ export function Workbench({ taskId }: { taskId: string }) {
     () => judgeCatalogData ?? [],
     [judgeCatalogData],
   );
+  /* Provider mapping comes off the served catalog (138.A): the client holds
+     no judge metadata of its own. */
+  const judgeProviderById = useMemo(
+    () =>
+      new Map(judgeSources.map((source) => [source.id, source.credentialProvider])),
+    [judgeSources],
+  );
   const pickJudgeBackend = useCallback(
     (backend: string) => {
       setJudgeBackend(backend);
@@ -99,11 +106,11 @@ export function Workbench({ taskId }: { taskId: string }) {
       const matches = (vault.resources.credentials ?? []).filter(
         (credential) =>
           !credential.revokedAt &&
-          credential.provider === JUDGE_SOURCE_PROVIDER[backend],
+          credential.provider === judgeProviderById.get(backend),
       );
       setJudgeCredentialId(matches.length === 1 ? matches[0].id : "");
     },
-    [vault.resources.credentials],
+    [judgeProviderById, vault.resources.credentials],
   );
   /* A finished run buried the setup panel forever ("won't allow me to
      pick anything"); New run flips back. */
@@ -124,9 +131,17 @@ export function Workbench({ taskId }: { taskId: string }) {
   const startRun = useCallback(() => {
     const first = selectedTargets[0];
     if (!first) return;
-    const liveCatalog = roster.find(
-      (agent) => agent.name === first.harness,
-    )?.modelCatalog.models;
+    const firstAgent = roster.find((agent) => agent.name === first.harness);
+    /* The targets path is the openrouter ROUTE machinery; a CLI harness with
+       a live catalog is not routed — models-present was the wrong
+       discriminator and refused every CLI run (Devin, PR 103). */
+    const routed = Boolean(
+      firstAgent?.credentialProvider === "openrouter" &&
+        firstAgent.modelCatalog.models,
+    );
+    const cliModelName = firstAgent?.modelCatalog.models?.find(
+      (model) => model.providerModelId === first.providerModelId,
+    )?.harborModelName;
     setConfiguring(false);
     const judge = judgeCredentialId || undefined;
     /* Tiered agy slugs REQUIRE their measured effort; efforts[0] is safe
@@ -155,7 +170,7 @@ export function Workbench({ taskId }: { taskId: string }) {
                 : {}),
             }
           : undefined;
-    const request = liveCatalog
+    const request = routed
       ? startPlatformRun(
           selectedTargets,
           undefined,
@@ -165,7 +180,8 @@ export function Workbench({ taskId }: { taskId: string }) {
         )
       : startPlatformRun(
           first.harness,
-          first.providerModelId,
+          // Submit validates harbor-shaped names; a CLI pick is a bare slug.
+          cliModelName ?? first.providerModelId,
           selectedCredentialId,
           judge,
           judgeEnv,
@@ -505,11 +521,14 @@ export function runTargetRefusal(
   }
   if (
     chosenTargets.length > 1 &&
-    chosenTargets.some(
-      (target) =>
-        !roster.find((agent) => agent.name === target.harness)?.modelCatalog
-          .models,
-    )
+    chosenTargets.some((target) => {
+      const agent = roster.find((entry) => entry.name === target.harness);
+      // Ordered runs ride the openrouter ROUTE; a CLI catalog is not a route
+      // (Devin, PR 103 — models-present admitted CLI harnesses here).
+      return (
+        agent?.credentialProvider !== "openrouter" || !agent.modelCatalog.models
+      );
+    })
   ) {
     return "Ordered multi-harness runs require live server models.";
   }
@@ -680,35 +699,9 @@ export function GatePanel({
   );
 }
 
-/* The judge mirrors the agent block (principal, 2026-08-27: "choose either a
-   provider (openrouter) harness(agy) and model.. backend doesnt make
-   sense"): pick the judge, then its model, then a credential of the provider
-   that judge needs. A provider judge routes `openrouter/<model>` through
-   rewardkit's LLMJudge; a CLI judge names the agent plus REWARDKIT_MODEL. */
-const JUDGE_SOURCES = [
-  { id: "openrouter", label: "openrouter — provider model", provider: "openrouter" },
-  {
-    id: "agy",
-    label: "agy — Antigravity CLI",
-    provider: "antigravity",
-    /* Proven live (job 3990fc52, 2026-08-27): apex-agents-env:0.2.0 bakes a
-       rewardkit that predates the agy patch, so in-container grading fails.
-       Selectable again when the rebuilt image ships (ticket 137). */
-    disabledReason: "verifier image 0.2.0 lacks the agy judge — image rebuild pending",
-  },
-  { id: "claude-code", label: "claude-code — Claude CLI", provider: "anthropic" },
-  { id: "codex", label: "codex — Codex CLI", provider: "openai" },
-] as const;
-
-const JUDGE_SOURCE_PROVIDER: Record<string, string> = Object.fromEntries(
-  JUDGE_SOURCES.map((source) => [source.id, source.provider]),
-);
-
-/* No hardcoded judge model lists (principal, 2026-08-27: "i want the
-   list.. query the models and then use that"): GET /judges/models
-   enumerates codex live from the account (`codex debug models`) and serves
-   agy/claude from the reviewed registry; openrouter reuses the roster's
-   live catalog. The frozen gpt-5.2 this replaced rotted into a 400. */
+/* The judge mirrors the agent block: pick the judge, its model, then a
+   credential. Sources, labels, models, and disable reasons are ALL served
+   from the provider table via GET /judges/models (138.A) — zero client data. */
 
 function EmptyRun({
   agents,
@@ -762,26 +755,14 @@ function EmptyRun({
         available: true,
         reason: "",
       }));
-  /* A provider judge picks from the live credential-derived catalog the
-     roster already carries; a CLI judge picks from the served judge
-     catalog (codex enumerated live from the account). */
-  const openrouterCatalog = agents.find(
-    (agent) =>
-      agent.credentialProvider === "openrouter" &&
-      agent.modelCatalog.models &&
-      agent.modelCatalog.freshness === "fresh",
-  )?.modelCatalog.models;
+  /* Every judge source serves its own models now, openrouter included
+     (credential-scoped server-side) — the roster detour is gone (138.A). */
   const judgeSource = judgeSources.find((source) => source.id === judgeBackend);
-  const judgeModelChoices =
-    judgeBackend === "openrouter"
-      ? (openrouterCatalog ?? [])
-          .filter((model) => model.available)
-          .map((model) => ({ slug: model.providerModelId, efforts: [] as readonly string[] }))
-      : (judgeSource?.models ?? []);
+  const judgeModelChoices = judgeSource?.models ?? [];
   const judgeCredentialChoices = judgeChoices.filter(
     (credential) =>
       !credential.revokedAt &&
-      credential.provider === JUDGE_SOURCE_PROVIDER[judgeBackend],
+      credential.provider === judgeSource?.credentialProvider,
   );
   /* The run recipe lives HERE, in the space the run will fill — the top bar
      was too compact to explain itself (principal, 2026-08-26: "pick the
@@ -866,21 +847,17 @@ function EmptyRun({
               onChange={(event) => onPickJudgeBackend(event.target.value)}
             >
               <option value="">none — judge-graded runs finish unscored</option>
-              {JUDGE_SOURCES.map((source) => {
-                const reason =
-                  "disabledReason" in source ? source.disabledReason : undefined;
-                return (
-                  <option
-                    key={source.id}
-                    value={source.id}
-                    disabled={Boolean(reason)}
-                    title={reason}
-                  >
-                    {source.label}
-                    {reason ? ` — ${reason}` : ""}
-                  </option>
-                );
-              })}
+              {judgeSources.map((source) => (
+                <option
+                  key={source.id}
+                  value={source.id}
+                  disabled={Boolean(source.disabledReason)}
+                  title={source.disabledReason}
+                >
+                  {source.label}
+                  {source.disabledReason ? ` — ${source.disabledReason}` : ""}
+                </option>
+              ))}
             </select>
           </label>
           {judgeBackend ? (
@@ -891,8 +868,8 @@ function EmptyRun({
                 value={judgeModel}
                 onChange={(event) => onPickJudgeModel(event.target.value)}
               >
-                {judgeBackend === "openrouter" ? (
-                  /* A provider judge IS its model -- no CLI default exists. */
+                {judgeSource?.judgeSelector === "provider_route" ? (
+                  /* A routed judge IS its model -- no CLI default exists. */
                   <option value="">choose a judge model…</option>
                 ) : (
                   <option value="">{judgeBackend} CLI default model</option>
@@ -946,8 +923,8 @@ function EmptyRun({
           ) : null}
           {judgeBackend && judgeCredentialChoices.length === 0 ? (
             <span className="font-mono text-[10px] text-warn">
-              no {JUDGE_SOURCE_PROVIDER[judgeBackend]} credential in the vault
-              — register one in settings
+              no {judgeSource?.credentialProvider ?? judgeBackend} credential
+              in the vault — register one in settings
             </span>
           ) : null}
           {unavailableReason ? (

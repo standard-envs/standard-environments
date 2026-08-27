@@ -28,7 +28,13 @@ import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, status
 
 from ge_api.db.tables import JobSubmission, Task, Trial
-from ge_api.deps import ApiConfig, CoreServices, CurrentUser, DbSession
+from ge_api.deps import (
+    ApiConfig,
+    CoreServices,
+    CurrentUser,
+    DbSession,
+    ModelCatalogs,
+)
 from ge_api.schemas import JobEnvSelectors, JobSubmissionRead, JobSubmitRequest
 from ge_api.services.credentials import (
     CredentialForbidden,
@@ -106,6 +112,7 @@ async def create_job(
     session: DbSession,
     services: CoreServices,
     settings: ApiConfig,
+    catalogs: ModelCatalogs,
     body: JobSubmitRequest,
 ) -> JobSubmissionRead:
     """Queue one job. It is durable the moment this returns.
@@ -156,6 +163,7 @@ async def create_job(
                 else None
             ),
             model_gateway=services.model_gateway,
+            catalogs=catalogs,
             credential_id=body.credential_id,
             judge_credential_id=body.judge_credential_id,
             env=body.env.as_mapping(),

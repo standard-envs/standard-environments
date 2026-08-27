@@ -246,6 +246,89 @@ describe("payload expansion", () => {
   });
 });
 
+/**
+ * Turn-by-turn presentation (ticket 140.B).
+ *
+ * The grouping itself is pinned in `src/data/trajectory-turns.test.ts`; what
+ * is tested here is what the three registers do on screen — prose as markdown,
+ * a long tool run as one collapsed line, turn chrome only when there is more
+ * than one turn.
+ */
+describe("turn-by-turn registers", () => {
+  const toolRun = (count: number) =>
+    Array.from({ length: count }, (_, index) =>
+      step({ id: `t${index}`, kind: "tool", name: `bash`, detail: `cmd ${index}` }),
+    );
+
+  it("renders agent prose as markdown, not as escaped text", () => {
+    renderViewer(
+      transcriptWith([
+        step({
+          id: "p",
+          kind: "final",
+          name: "Final answer",
+          detail: "The **reconciled** total is `48213.66`",
+        }),
+      ]),
+    );
+
+    expect(screen.getByText("reconciled").tagName).toBe("STRONG");
+    expect(screen.getByText("48213.66").tagName).toBe("CODE");
+  });
+
+  it("collapses a run of more than three tool calls behind its count", async () => {
+    renderViewer(transcriptWith(toolRun(5)));
+
+    const summary = screen.getByRole("button", { name: /5 tool calls/ });
+    expect(summary).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("cmd 4")).not.toBeInTheDocument();
+
+    await userEvent.click(summary);
+    expect(screen.getByText("cmd 4")).toBeInTheDocument();
+  });
+
+  it("leaves a short run expanded with no collapse chrome at all", () => {
+    renderViewer(transcriptWith(toolRun(3)));
+
+    expect(screen.queryByRole("button", { name: /tool calls/ })).not.toBeInTheDocument();
+    expect(screen.getByText("cmd 2")).toBeInTheDocument();
+  });
+
+  it("shows turn chrome only once a second turn exists", () => {
+    const single = renderViewer(
+      transcriptWith([
+        step({ id: "1", kind: "setup", name: "User request" }),
+        step({ id: "2", kind: "tool", name: "bash" }),
+      ]),
+    );
+    expect(screen.queryByText("turn 1")).not.toBeInTheDocument();
+    single.unmount();
+
+    renderViewer(
+      transcriptWith([
+        step({ id: "1", kind: "setup", name: "User request" }),
+        step({ id: "2", kind: "tool", name: "bash" }),
+        step({ id: "3", kind: "setup", name: "User request" }),
+        step({ id: "4", kind: "final", name: "Final answer", detail: "done" }),
+      ]),
+    );
+    expect(screen.getByText("turn 1")).toBeInTheDocument();
+    expect(screen.getByText("turn 2")).toBeInTheDocument();
+  });
+
+  it("keeps a prose step's payload one click away", async () => {
+    renderViewer(
+      transcriptWith([
+        step({ id: "p", kind: "think", name: "Agent", detail: "planning", payload: "raw thought" }),
+      ]),
+    );
+
+    expect(screen.queryByText("raw thought")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "+ detail" }));
+    expect(screen.getByText("raw thought")).toBeInTheDocument();
+  });
+});
+
 describe("per-step metadata", () => {
   const steps = [
     step({ id: "a", kind: "tool", name: "sheets.read", durationMs: 2400, tokens: { input: 900, output: 620 } }),

@@ -169,11 +169,14 @@ const agentCatalogModelWireSchema = z.object({
   provider_model_id: z.string().min(1),
   harbor_model_name: z.string().min(1),
   display_name: z.string().min(1),
-  context_length: z.number().int().nonnegative(),
-  input_modalities: z.array(z.string()),
-  output_modalities: z.array(z.string()),
-  supported_parameters: z.array(z.string()),
-  price: agentModelPriceWireSchema,
+  /* Null for subscription-CLI catalogs: the subscription pays, not the
+     token, and requiring these emptied the whole picker (Devin, PR 103). */
+  context_length: z.number().int().nonnegative().nullable().optional(),
+  input_modalities: z.array(z.string()).default([]),
+  output_modalities: z.array(z.string()).default([]),
+  supported_parameters: z.array(z.string()).default([]),
+  price: agentModelPriceWireSchema.nullable().optional(),
+  efforts: z.array(z.string()).default([]),
   is_free: z.boolean(),
   available: z.boolean(),
   availability_reason: catalogReasonWireSchema.nullable().optional(),
@@ -580,6 +583,10 @@ const judgeSourceWireSchema = z.object({
       z.object({ slug: z.string(), efforts: z.array(z.string()).default([]) }),
     )
     .default([]),
+  label: z.string().default(""),
+  credential_provider: z.string().default(""),
+  judge_selector: z.enum(["cli_name", "provider_route"]).default("cli_name"),
+  disabled_reason: z.string().nullable().optional(),
 });
 
 const judgeCatalogWireSchema = z.object({
@@ -591,12 +598,15 @@ export interface JudgeSourceCatalog {
   readonly state: "live" | "static" | "unavailable";
   readonly reason?: string;
   readonly models: readonly { slug: string; efforts: readonly string[] }[];
+  readonly label: string;
+  readonly credentialProvider: string;
+  readonly judgeSelector: "cli_name" | "provider_route";
+  readonly disabledReason?: string;
 }
 
-/** Judge model catalogs, enumerated live where the source supports it
-    (codex via `codex debug models`; principal, 2026-08-27: "query the
-    models and then use that"). openrouter is deliberately absent — its
-    live catalog already rides the agent roster. */
+/** Every judge source with its models and metadata, from the provider table
+    (138.A) — openrouter included, credential-scoped server-side. The client
+    holds zero model data and zero provider mappings of its own. */
 export async function fetchJudgeCatalog(
   devUserId: string,
   signal?: AbortSignal,
@@ -613,6 +623,10 @@ export async function fetchJudgeCatalog(
     state: source.state,
     ...(source.reason ? { reason: source.reason } : {}),
     models: source.models,
+    label: source.label || source.id,
+    credentialProvider: source.credential_provider,
+    judgeSelector: source.judge_selector,
+    ...(source.disabled_reason ? { disabledReason: source.disabled_reason } : {}),
   }));
 }
 
@@ -657,27 +671,30 @@ export async function fetchAgentRoster(
                 providerModelId: model.provider_model_id,
                 harborModelName: model.harbor_model_name,
                 displayName: model.display_name,
-                contextLength: model.context_length,
+                contextLength: model.context_length ?? null,
                 inputModalities: model.input_modalities,
                 outputModalities: model.output_modalities,
                 supportedParameters: model.supported_parameters,
-                price: {
-                  inputUsdPerToken: model.price.input_usd_per_token,
-                  outputUsdPerToken: model.price.output_usd_per_token,
-                  requestUsd: model.price.request_usd,
-                  imageUsd: model.price.image_usd,
-                  webSearchUsd: model.price.web_search_usd,
-                  internalReasoningUsd: model.price.internal_reasoning_usd,
-                  inputCacheReadUsdPerToken:
-                    model.price.input_cache_read_usd_per_token,
-                  inputCacheWriteUsdPerToken:
-                    model.price.input_cache_write_usd_per_token,
-                  currency: model.price.currency,
-                  tokenUnit: model.price.token_unit,
-                  requestUnit: model.price.request_unit,
-                  imageUnit: model.price.image_unit,
-                  observedAt: model.price.observed_at,
-                },
+                price: model.price
+                  ? {
+                      inputUsdPerToken: model.price.input_usd_per_token,
+                      outputUsdPerToken: model.price.output_usd_per_token,
+                      requestUsd: model.price.request_usd,
+                      imageUsd: model.price.image_usd,
+                      webSearchUsd: model.price.web_search_usd,
+                      internalReasoningUsd: model.price.internal_reasoning_usd,
+                      inputCacheReadUsdPerToken:
+                        model.price.input_cache_read_usd_per_token,
+                      inputCacheWriteUsdPerToken:
+                        model.price.input_cache_write_usd_per_token,
+                      currency: model.price.currency,
+                      tokenUnit: model.price.token_unit,
+                      requestUnit: model.price.request_unit,
+                      imageUnit: model.price.image_unit,
+                      observedAt: model.price.observed_at,
+                    }
+                  : null,
+                efforts: model.efforts,
                 isFree: model.is_free,
                 available: model.available,
                 ...(model.availability_reason

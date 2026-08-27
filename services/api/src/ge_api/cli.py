@@ -132,6 +132,7 @@ from ge_core.adapters.factory import (
     build_object_storage,
     build_secret_store,
 )
+from ge_core.adapters.model_catalogs import build_model_catalog_service
 from ge_core.config import get_settings
 from ge_core.models.catalog import ImageOrigin
 from ge_core.models.job_env import JOB_ENV_SELECTOR_HELP, safe_job_env_selectors
@@ -1631,6 +1632,11 @@ async def _run_job_submit(args: argparse.Namespace) -> int:
                 agents=agents,
                 targets=targets,
                 model_gateway=build_model_gateway(settings, secrets),
+                # The CLI validates against the same live catalogs the API
+                # does — omitting this refused every CLI run (Devin, PR 103).
+                catalogs=build_model_catalog_service(
+                    build_model_gateway(settings, secrets)
+                ),
                 credential_id=UUID(args.credential_id) if args.credential_id else None,
                 judge_credential_id=(
                     UUID(args.judge_credential_id) if args.judge_credential_id else None

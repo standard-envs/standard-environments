@@ -21,19 +21,24 @@ import { useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
+import { Markdown } from "@/components/ui/markdown";
 import { TASK_ID } from "@/data/fixtures";
 import { isApiTrialId } from "@/data/client";
 import { useTrialAssociation, useWorkspace } from "@/data/hooks";
 import { trialReviewLayout } from "@/data/layouts";
 import {
   fetchTrialTrace,
+  fetchTrialTraceDownload,
   fetchTrialTraces,
   fetchTrialVerifier,
   type TrialTrace,
 } from "@/data/trial-stream";
+import { saveBlob } from "@/lib/download";
 import { useIdentity } from "@/lib/identity";
 import { cn, formatUsd } from "@/lib/utils";
 import { ModuleHost } from "@/modules/host";
+
+const TRAJECTORY = "agent/trajectory.json";
 
 export function TrialReview({ trialId }: { trialId: string }) {
   const router = useRouter();
@@ -115,6 +120,14 @@ export function TrialReview({ trialId }: { trialId: string }) {
         {transcript ? <Chip>{transcript.model}</Chip> : null}
         {transcript ? <Chip>{formatUsd(transcript.costUsd)}</Chip> : null}
         <div className="flex-1" />
+        {apiTrial && traces.data?.some((row) => row.name === TRAJECTORY) ? (
+          <DownloadTrace
+            trialId={trialId}
+            devUserId={identity.userId}
+            name={TRAJECTORY}
+            label="Download ATIF"
+          />
+        ) : null}
         {capabilities.canReview ? (
           <Chip tone="accent">can_review</Chip>
         ) : (
@@ -132,6 +145,9 @@ export function TrialReview({ trialId }: { trialId: string }) {
 
       <div className="grid min-h-0 grid-cols-1 overflow-hidden lg:grid-cols-[minmax(360px,1fr)_1px_minmax(380px,1fr)]">
         <div className="min-h-0 overflow-auto">
+          {transcript?.finalAnswer ? (
+            <FinalAnswer text={transcript.finalAnswer} />
+          ) : null}
           {transcript ? (
             <ModuleHost
               layout={trialReviewLayout}
@@ -195,6 +211,80 @@ export function TrialReview({ trialId }: { trialId: string }) {
   );
 }
 
+/**
+ * The agent's answer, above the timeline rather than inside it (140.A).
+ *
+ * Clamped to roughly six lines so it never pushes the trajectory off screen,
+ * and open by default because the whole complaint was having to hunt for it.
+ * A section label and one hairline — no card, no fill, no bubble.
+ */
+function FinalAnswer({ text }: { text: string }) {
+  const [expanded, setExpanded] = useState(false);
+
+  return (
+    <section className="border-b border-border px-3 py-2.5">
+      <div className="flex items-baseline gap-2">
+        <h3 className="section-label">final answer</h3>
+        <div className="flex-1" />
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((value) => !value)}
+          className="font-mono text-[10.5px] uppercase tracking-wide text-faint hover:text-muted"
+        >
+          {expanded ? "collapse" : "expand"}
+        </button>
+      </div>
+      <Markdown
+        className={cn(
+          "mt-1.5 text-text",
+          !expanded && "max-h-[9.5rem] overflow-hidden",
+        )}
+      >
+        {text}
+      </Markdown>
+    </section>
+  );
+}
+
+/** Fetch the whole scrubbed artifact with the caller's identity, then save it. */
+function DownloadTrace({
+  trialId,
+  devUserId,
+  name,
+  label,
+}: {
+  trialId: string;
+  devUserId: string;
+  name: string;
+  label: string;
+}) {
+  const [state, setState] = useState<"idle" | "busy" | "failed">("idle");
+
+  return (
+    <button
+      type="button"
+      disabled={state === "busy"}
+      onClick={async () => {
+        setState("busy");
+        try {
+          const file = await fetchTrialTraceDownload(trialId, name, devUserId);
+          saveBlob(file.filename, file.blob);
+          setState("idle");
+        } catch {
+          setState("failed");
+        }
+      }}
+      className={cn(
+        "shrink-0 font-mono text-[10.5px] uppercase tracking-wide",
+        state === "failed" ? "text-err" : "text-faint hover:text-muted",
+      )}
+    >
+      {state === "busy" ? "downloading…" : state === "failed" ? "download failed" : label}
+    </button>
+  );
+}
+
 function Absent({ title, detail }: { title: string; detail: string }) {
   return (
     <div className="m-3 rounded-[var(--radius)] border border-border-soft bg-panel p-3.5">
@@ -251,20 +341,30 @@ function Traces({
       ) : (
         rows.map((row) => (
           <div key={row.name} className="border-t border-border-soft">
-            <button
-              type="button"
-              aria-expanded={open === row.name}
-              onClick={() => setOpen((current) => (current === row.name ? null : row.name))}
-              className={cn(
-                "flex w-full items-baseline gap-2.5 px-3 py-2 text-left hover:bg-elev",
-              )}
-            >
-              <span className="min-w-0 flex-1 font-mono text-[12px]">{row.name}</span>
-              <span className="shrink-0 font-mono text-[10.5px] text-faint">
-                {KIND_LABEL[row.kind]} · {formatBytes(row.sizeBytes)}
-                {row.truncated ? " · tail only" : ""}
-              </span>
-            </button>
+            <div className="flex items-baseline gap-2.5 px-3 hover:bg-elev">
+              <button
+                type="button"
+                aria-expanded={open === row.name}
+                onClick={() =>
+                  setOpen((current) => (current === row.name ? null : row.name))
+                }
+                className="flex min-w-0 flex-1 items-baseline gap-2.5 py-2 text-left"
+              >
+                <span className="min-w-0 flex-1 font-mono text-[12px]">{row.name}</span>
+                <span className="shrink-0 font-mono text-[10.5px] text-faint">
+                  {KIND_LABEL[row.kind]} · {formatBytes(row.sizeBytes)}
+                  {row.truncated ? " · tail only" : ""}
+                </span>
+              </button>
+              {/* Per-artifact, because the tail the pane shows is not the file:
+                  only the download serves the whole thing. */}
+              <DownloadTrace
+                trialId={trialId}
+                devUserId={devUserId}
+                name={row.name}
+                label="download"
+              />
+            </div>
             {open === row.name ? (
               <pre className="mx-3 mb-2.5 max-h-[50vh] overflow-auto whitespace-pre-wrap break-words rounded-[var(--radius)] border border-border bg-panel px-3 py-2.5 font-mono text-[11px] leading-[1.55] text-muted">
                 {content.isPending

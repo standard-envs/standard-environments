@@ -29,6 +29,7 @@ from ge_api.services.trial_artifacts import (
     TrialArtifactContent,
     TrialArtifactRead,
     list_artifacts,
+    open_artifact_download,
     read_artifact,
     resolve_trial_artifacts,
 )
@@ -346,6 +347,40 @@ async def list_trial_artifacts(
     # owns discards uncommitted work in the same request (it silently 404s the
     # second call in a test that makes two).
     return await asyncio.to_thread(list_artifacts, resolved)
+
+
+@router.get(
+    "/{trial_id}/artifacts/{name:path}/download",
+    summary="One trace, whole and scrubbed, as a file",
+    response_class=StreamingResponse,
+)
+async def download_trial_artifact(
+    principal: CurrentUser, session: DbSession, trial_id: UUID, name: str
+) -> StreamingResponse:
+    """The whole scrubbed trace, streamed as an attachment (140.C).
+
+    Declared before the JSON route below because `{name:path}` is greedy and
+    would otherwise swallow `/download` into the artifact name.
+    """
+    resolved = await resolve_trial_artifacts(session, principal, trial_id)
+    if resolved is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
+        )
+    download = await asyncio.to_thread(open_artifact_download, resolved, name)
+    if download is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"no artifact {name!r} for trial {trial_id}",
+        )
+    # Authorization done, only file reads remain: release the pooled
+    # connection before a long download, as stream_trial does (Devin, PR 103).
+    await session.close()
+    return StreamingResponse(
+        download.chunks,
+        media_type=download.media_type,
+        headers={"Content-Disposition": f'attachment; filename="{download.filename}"'},
+    )
 
 
 @router.get(

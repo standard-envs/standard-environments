@@ -48,14 +48,15 @@ function harnessReason(
     return "already selected";
   }
   const credentialId = targets[0]?.credentialId;
+  // Same rule as runTargetRefusal: only an openrouter catalog is a ROUTE a
+  // matrix can join; a CLI catalog is models-present but not routed (PR 103).
+  const routed = (candidate?: AgentRosterEntry) =>
+    candidate?.credentialProvider === "openrouter" &&
+    Boolean(candidate.modelCatalog.models);
   const selectedUsesLiveCatalog = targets.every((target) =>
-    agents.find((candidate) => candidate.name === target.harness)?.modelCatalog
-      .models,
+    routed(agents.find((candidate) => candidate.name === target.harness)),
   );
-  if (
-    targets.length > 0 &&
-    (!selectedUsesLiveCatalog || !agent.modelCatalog.models)
-  ) {
+  if (targets.length > 0 && (!selectedUsesLiveCatalog || !routed(agent))) {
     /* Not disabled: choosing it REPLACES the current selection (see
        addHarness). Refusing here stranded the contributor whenever the
        default target used a static catalog — every other agent went grey
@@ -77,7 +78,9 @@ function harnessReason(
 
 function modelLabel(model: AgentCatalogModel): string {
   const tier = model.isFree ? "Free" : "Paid";
-  const price = `$${model.price.inputUsdPerToken} input · $${model.price.outputUsdPerToken} output / ${model.price.tokenUnit}`;
+  const price = model.price
+    ? `$${model.price.inputUsdPerToken} input · $${model.price.outputUsdPerToken} output / ${model.price.tokenUnit}`
+    : "subscription";
   const reason = model.available
     ? ""
     : ` — ${model.availabilityReason ?? "unavailable"}`;
@@ -113,14 +116,14 @@ export function AgentSelector({
     }
     const target = targetFor(agent);
     if (!target) return;
-    const selectedUsesLiveCatalog = targets.every(
-      (existing) =>
-        agents.find((candidate) => candidate.name === existing.harness)
-          ?.modelCatalog.models,
+    const routed = (candidate?: AgentRosterEntry) =>
+      candidate?.credentialProvider === "openrouter" &&
+      Boolean(candidate.modelCatalog.models);
+    const selectedUsesLiveCatalog = targets.every((existing) =>
+      routed(agents.find((candidate) => candidate.name === existing.harness)),
     );
     const canJoinOrdered =
-      targets.length === 0 ||
-      (selectedUsesLiveCatalog && Boolean(agent.modelCatalog.models));
+      targets.length === 0 || (selectedUsesLiveCatalog && routed(agent));
     // An agent that cannot join the ordered matrix replaces the selection --
     // the single-target flip is the common case, and stranding it behind a
     // remove link cost the principal a session (2026-08-26).
@@ -188,7 +191,8 @@ export function AgentSelector({
                   </select>
                   {selectedModel ? (
                     <span className="hidden text-[10px] text-faint xl:inline">
-                      {selectedModel.contextLength.toLocaleString()} context ·{" "}
+                      {(selectedModel.contextLength ?? 0).toLocaleString()}{" "}
+                      context ·{" "}
                       {selectedModel.inputModalities.join(", ")} →{" "}
                       {selectedModel.outputModalities.join(", ")}
                       {selectedModel.supportedParameters.length

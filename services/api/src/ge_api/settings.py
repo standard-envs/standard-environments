@@ -25,7 +25,6 @@ from typing import Annotated
 from pydantic import BaseModel, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from ge_core.harbor.agy_models import agy_route_names
 from ge_core.models.credential import CredentialKind, CredentialProvider
 
 
@@ -44,19 +43,17 @@ class CredentialModelCatalog(BaseModel):
 
 
 def _default_credential_model_catalogs() -> list[CredentialModelCatalog]:
-    """Models supported by the credential paths this release materialises."""
-    openai = ["openai/gpt-5.4-mini", "openai/gpt-5.4"]
+    """Credential paths with NO enumerable catalog (ticket 138.A).
+
+    Providers with a row in ``ge_core.models.model_providers`` serve their own
+    catalog for their own harness; only the rest are configured here.
+    """
     anthropic = ["anthropic/claude-sonnet-4-6"]
     return [
         CredentialModelCatalog(
             provider=CredentialProvider.OPENAI,
-            kind=CredentialKind.OAUTH_SUBSCRIPTION,
-            choices=list(openai),
-        ),
-        CredentialModelCatalog(
-            provider=CredentialProvider.OPENAI,
             kind=CredentialKind.API_KEY,
-            choices=list(openai),
+            choices=["openai/gpt-5.4-mini", "openai/gpt-5.4"],
         ),
         CredentialModelCatalog(
             provider=CredentialProvider.ANTHROPIC,
@@ -72,17 +69,6 @@ def _default_credential_model_catalogs() -> list[CredentialModelCatalog]:
             provider=CredentialProvider.GOOGLE,
             kind=CredentialKind.API_KEY,
             choices=["google/gemini-2.5-pro"],
-        ),
-        # Derived from the measured enumeration rather than restated here.
-        # `ge_core.harbor.agy_models` records what `agy models` returned and
-        # what each slug accepts for `--effort`, one probed call at a time; the
-        # first version of this list was inferred and a live trial died on
-        # `invalid model selection`. The non-Gemini models are offered on the
-        # account owner's explicit decision (principal, 2026-08-26).
-        CredentialModelCatalog(
-            provider=CredentialProvider.ANTIGRAVITY,
-            kind=CredentialKind.OAUTH_SUBSCRIPTION,
-            choices=list(agy_route_names()),
         ),
     ]
 

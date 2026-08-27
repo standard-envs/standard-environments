@@ -111,19 +111,24 @@ class ModelPrice:
 
 @dataclass(frozen=True)
 class CatalogModel:
+    #: Price and context length are absent for subscription-CLI catalogs: the
+    #: subscription pays, not the token, and inventing a price would fake it.
     provider_model_id: str
     harbor_model_name: str
     display_name: str
-    context_length: int
-    input_modalities: tuple[str, ...]
-    output_modalities: tuple[str, ...]
-    supported_parameters: tuple[str, ...]
-    price: ModelPrice
+    context_length: int | None = None
+    input_modalities: tuple[str, ...] = ()
+    output_modalities: tuple[str, ...] = ()
+    supported_parameters: tuple[str, ...] = ()
+    price: ModelPrice | None = None
+    #: Measured reasoning efforts the provider's consumer accepts for this
+    #: slug; empty when the flag is rejected or the provider has no such axis.
+    efforts: tuple[str, ...] = ()
     availability_reason: CatalogUnavailableReason | None = None
 
     @property
     def is_free(self) -> bool:
-        return self.price.is_free
+        return self.price is not None and self.price.is_free
 
     @property
     def available(self) -> bool:
@@ -133,7 +138,9 @@ class CatalogModel:
 @dataclass(frozen=True)
 class ModelCatalog:
     provider: CredentialProvider
-    credential_id: UUID
+    #: ``None`` for a host-CLI catalog: the subscription authenticates the CLI,
+    #: so the listing is not scoped to one vault credential.
+    credential_id: UUID | None
     endpoint: str
     freshness: CatalogFreshness
     models: tuple[CatalogModel, ...]
@@ -312,6 +319,17 @@ class ReconciliationResult:
     provider_reported_cost_usd: Decimal | None
     cleanup_complete: bool
     replay: ReplayDisposition
+
+
+@runtime_checkable
+class ModelCatalogSource(Protocol):
+    """One provider's catalog. ``credential`` is ``None`` for host-CLI sources."""
+
+    async def list_models(
+        self,
+        credential: ModelCredentialRef | None,
+        freshness: FreshnessRequirement,
+    ) -> ModelCatalog: ...
 
 
 @runtime_checkable

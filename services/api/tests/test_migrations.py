@@ -81,6 +81,46 @@ def test_schema_matches_models(migrated_database: str) -> None:
     command.check(_alembic_config(migrated_database))
 
 
+def test_job_env_surface_derives_from_the_provider_table(
+    migrated_database: str,
+) -> None:
+    """Migrated trigger body and ORM CHECK are byte-what the renderer emits.
+
+    Table drift goes red HERE; the fix is the next migration, authored by
+    pasting renderer output (138.A; db/job_env_sql.py).
+    """
+    import sqlalchemy as sa
+
+    from ge_api.db import tables  # noqa: F401  (populates Base.metadata)
+    from ge_api.db.base import Base
+    from ge_api.db.job_env_sql import (
+        render_exact_selector_check,
+        render_mapping_function_body,
+    )
+
+    sync_url = migrated_database.replace("+asyncpg", "+psycopg")
+    engine = sa.create_engine(sync_url)
+    try:
+        with engine.connect() as connection:
+            prosrc = connection.execute(
+                sa.text(
+                    "SELECT prosrc FROM pg_proc "
+                    "WHERE proname = 'enforce_job_env_complete_mapping'"
+                )
+            ).scalar_one()
+    finally:
+        engine.dispose()
+    assert prosrc == render_mapping_function_body()
+
+    check = next(
+        str(constraint.sqltext)
+        for constraint in Base.metadata.tables["job_env"].constraints
+        if isinstance(constraint, sa.CheckConstraint)
+        and "exact_selector" in str(constraint.name)
+    )
+    assert check == render_exact_selector_check()
+
+
 def test_draft_gate_migration_binds_legacy_history_and_restores_append_only(
     migrated_database: str,
 ) -> None:

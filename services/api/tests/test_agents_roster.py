@@ -20,17 +20,59 @@ import httpx
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.services import model_catalogs as catalogs_service
 from ge_api.services.credentials import (
     CredentialUnusable,
     select_credentials_for_job,
 )
 from ge_api.testing import as_user
+from ge_core.adapters.model_catalogs import build_model_catalog_service
 from ge_core.models.credential import (
     CredentialHealth,
     CredentialKind,
     CredentialProvider,
     CredentialRole,
 )
+
+
+def _service_with_fake_codex(slugs: list[str]):
+    """The catalog service with codex served by a hermetic fake, not the CLI."""
+    from ge_core.models.model_providers import MODEL_PROVIDERS
+    from ge_core.ports.model_gateway import (
+        CatalogFreshness,
+        CatalogModel,
+        ModelCatalog,
+    )
+
+    observed = datetime.now(UTC)
+    row = MODEL_PROVIDERS["codex"]
+
+    class _FakeCodex:
+        def __init__(self, provider) -> None:
+            del provider
+
+        async def list_models(self, credential, freshness) -> ModelCatalog:
+            del credential, freshness
+            return ModelCatalog(
+                provider=row.credential_provider,
+                credential_id=None,
+                endpoint="fake codex",
+                freshness=CatalogFreshness.FRESH,
+                models=tuple(
+                    CatalogModel(
+                        provider_model_id=slug,
+                        harbor_model_name=row.harbor_model_name(slug),
+                        display_name=slug,
+                    )
+                    for slug in slugs
+                ),
+                observed_at=observed,
+                fresh_until=observed + timedelta(seconds=300),
+                stale_until=observed + timedelta(seconds=1800),
+                provider_total=len(slugs),
+            )
+
+    return build_model_catalog_service(object(), cli_adapters={"codex": _FakeCodex})
 
 
 def _assert_private_roster(response: httpx.Response) -> None:
@@ -173,6 +215,8 @@ async def test_revoked_openrouter_credential_clears_satisfying_identity(
         kind=CredentialKind.API_KEY,
         secret_ref="opaque-ref",
         revoked=False,
+        expires_at=None,
+        revoked_at=None,
     )
     definition = SimpleNamespace(
         name="aider",
@@ -214,6 +258,9 @@ async def test_revoked_openrouter_credential_clears_satisfying_identity(
 
     monkeypatch.setattr(agents_service, "list_credentials", fake_list_credentials)
     monkeypatch.setattr(agents_service, "credential_health", fake_credential_health)
+    # The revocation re-check moved into the shared catalog seam (138.A); the
+    # fake health must rule there too or the two layers see different worlds.
+    monkeypatch.setattr(catalogs_service, "credential_health", fake_credential_health)
     monkeypatch.setattr(
         agents_service,
         "credential_source_for",
@@ -228,7 +275,7 @@ async def test_revoked_openrouter_credential_clears_satisfying_identity(
     rows = await agents_service.list_agent_roster(
         FakeSession(),
         user_id="contributor",
-        model_gateway=FakeGateway(catalog),
+        catalogs=build_model_catalog_service(FakeGateway(catalog)),
         model_catalogs=(),
     )
 
@@ -290,6 +337,8 @@ async def test_openrouter_no_compatible_models_keeps_identity_unset(
         kind=CredentialKind.API_KEY,
         secret_ref="opaque-ref",
         revoked=False,
+        expires_at=None,
+        revoked_at=None,
     )
     definition = SimpleNamespace(
         name="aider",
@@ -324,6 +373,9 @@ async def test_openrouter_no_compatible_models_keeps_identity_unset(
 
     monkeypatch.setattr(agents_service, "list_credentials", fake_list_credentials)
     monkeypatch.setattr(agents_service, "credential_health", fake_credential_health)
+    # The revocation re-check moved into the shared catalog seam (138.A); the
+    # fake health must rule there too or the two layers see different worlds.
+    monkeypatch.setattr(catalogs_service, "credential_health", fake_credential_health)
     monkeypatch.setattr(
         agents_service,
         "credential_source_for",
@@ -338,7 +390,7 @@ async def test_openrouter_no_compatible_models_keeps_identity_unset(
     rows = await agents_service.list_agent_roster(
         FakeSession(),
         user_id="contributor",
-        model_gateway=FakeGateway(catalog),
+        catalogs=build_model_catalog_service(FakeGateway(catalog)),
         model_catalogs=(),
     )
 
@@ -755,24 +807,40 @@ async def test_unique_satisfying_credential_scopes_public_model_choices(
         ),
     )
 
-    response = await client.get("/agents", headers=as_user(users["contributor"]))
+    from ge_api.deps import get_model_catalogs
+
+    api_app.dependency_overrides[get_model_catalogs] = lambda: _service_with_fake_codex(
+        ["gpt-5.4-mini", "gpt-5.4"]
+    )
+    try:
+        response = await client.get("/agents", headers=as_user(users["contributor"]))
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
 
     assert response.status_code == 200, response.text
     by_name = {entry["name"]: entry for entry in response.json()["items"]}
     assert by_name["codex"]["satisfying_credential_id"] == credential_id
-    assert by_name["codex"]["model_catalog"] == {
-        "state": "credential_derived",
-        "choices": ["openai/gpt-5.4-mini", "openai/gpt-5.4"],
-    }
+    # Live account catalog, not the settings list (138.A); the settings rows
+    # above scope OTHER paths and must not leak into codex.
+    assert by_name["codex"]["model_catalog"]["state"] == "credential_derived"
+    assert by_name["codex"]["model_catalog"]["choices"] == [
+        "openai/gpt-5.4-mini",
+        "openai/gpt-5.4",
+    ]
     assert by_name["claude-code"]["satisfying_credential_id"] is None
     assert by_name["claude-code"]["model_catalog"]["choices"] == []
 
 
 async def test_default_catalog_makes_unique_codex_credential_launchable(
+    api_app,
     client: httpx.AsyncClient,
     users: dict[str, str],
 ) -> None:
-    """Production defaults must not advertise a Codex launch with no model."""
+    """A unique codex credential launches with the LIVE account catalog; a
+    dead CLI shows unavailable-with-reason, never a stale pretend-list."""
+    from ge_api.deps import get_model_catalogs
+    from ge_core.ports.model_gateway import CatalogFreshness
+
     credential_id = await _register(
         client,
         users,
@@ -789,16 +857,45 @@ async def test_default_catalog_makes_unique_codex_credential_launchable(
         ),
     )
 
-    response = await client.get("/agents", headers=as_user(users["contributor"]))
-
-    assert response.status_code == 200, response.text
-    codex = next(item for item in response.json()["items"] if item["name"] == "codex")
+    api_app.dependency_overrides[get_model_catalogs] = lambda: _service_with_fake_codex(
+        ["gpt-5.6-sol"]
+    )
+    try:
+        live = await client.get("/agents", headers=as_user(users["contributor"]))
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+    assert live.status_code == 200, live.text
+    codex = next(item for item in live.json()["items"] if item["name"] == "codex")
     assert codex["satisfying_credential_id"] == credential_id
     assert codex["model_catalog"]["state"] == "credential_derived"
-    assert codex["model_catalog"]["choices"]
-    assert all(
-        choice.startswith("openai/") for choice in codex["model_catalog"]["choices"]
+    assert codex["model_catalog"]["choices"] == ["openai/gpt-5.6-sol"]
+
+    class _DownCodex:
+        def __init__(self, provider) -> None:
+            self._provider = provider
+
+        async def list_models(self, credential, freshness):
+            del credential, freshness
+            from ge_core.adapters.model_catalogs import unavailable_catalog
+            from ge_core.ports.model_gateway import CatalogUnavailableReason
+
+            return unavailable_catalog(
+                self._provider,
+                "codex debug models",
+                CatalogUnavailableReason.PROVIDER_UNAVAILABLE,
+            )
+
+    api_app.dependency_overrides[get_model_catalogs] = lambda: (
+        build_model_catalog_service(object(), cli_adapters={"codex": _DownCodex})
     )
+    try:
+        down = await client.get("/agents", headers=as_user(users["contributor"]))
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+    codex = next(item for item in down.json()["items"] if item["name"] == "codex")
+    assert codex["model_catalog"]["choices"] == []
+    assert codex["model_catalog"]["freshness"] == CatalogFreshness.UNAVAILABLE.value
+    assert codex["model_catalog"]["reason"] == "provider_unavailable"
 
 
 async def test_an_antigravity_token_makes_the_agy_harness_selectable(
@@ -833,17 +930,14 @@ async def test_an_antigravity_token_makes_the_agy_harness_selectable(
     # died on `invalid model selection`; the slugs are now measured from
     # `agy models` and this test's job is that the roster publishes what is
     # configured, not that anybody typed the list twice consistently.
-    from ge_api.settings import ApiSettings
+    from ge_core.models.model_providers import MODEL_PROVIDERS
 
-    configured = next(
-        catalog.choices
-        for catalog in ApiSettings().credential_model_catalogs
-        if catalog.provider is CredentialProvider.ANTIGRAVITY
-    )
-    assert agy["model_catalog"] == {
-        "state": "credential_derived",
-        "choices": configured,
-    }
+    agy_row = MODEL_PROVIDERS["agy"]
+    configured = [
+        agy_row.harbor_model_name(model.slug) for model in agy_row.frozen_models
+    ]
+    assert agy["model_catalog"]["state"] == "credential_derived"
+    assert agy["model_catalog"]["choices"] == configured
     # Every offered route is the measured enumeration, prefixed for Harbor's
     # `provider/model` split. Not "every route names an effort" -- that was
     # true only while the catalog was Gemini-only, and the two Claude slugs
