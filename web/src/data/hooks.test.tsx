@@ -1640,7 +1640,7 @@ describe("invalidation", () => {
       .spyOn(authoringApi, "loadTaskPreviewWorkspace")
       .mockResolvedValue({ task: fixtures.task, criteria: fixtures.criteria });
     vi.spyOn(api, "startGateRun").mockResolvedValue();
-    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({
+    const runs = vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({
       items: [],
       apiListingIsOwnTrialsOnly: false,
     });
@@ -1665,6 +1665,9 @@ describe("invalidation", () => {
     /* The live workbench displays the preview-workspace query; a gate run
        must invalidate that root, not only "task" (Devin, PR 101). */
     await waitFor(() => expect(load.mock.calls.length).toBeGreaterThan(1));
+    /* The runs column refetches too: its key nests under the "task" root,
+       which prefix-matching invalidation reaches (Devin, PR 101 r12). */
+    await waitFor(() => expect(runs.mock.calls.length).toBeGreaterThan(1));
   });
 
   it("makes a ground-truth write visible on the grade report", async () => {
