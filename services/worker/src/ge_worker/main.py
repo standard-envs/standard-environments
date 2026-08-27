@@ -19,6 +19,7 @@ from ge_api.db.session import dispose_engine, get_sessionmaker
 from ge_core.adapters.factory import build_services
 from ge_worker.service import JobService
 from ge_worker.settings import get_worker_settings
+from ge_worker.verifier_parity import assert_verifier_parity
 
 logger = logging.getLogger("ge_worker")
 
@@ -29,6 +30,11 @@ async def run() -> None:
         level=settings.log_level,
         format="%(asctime)s %(levelname)-5s [%(name)s] %(message)s",
     )
+
+    # Before the loop, not inside it: a judge the platform accepts and the
+    # verifier cannot run costs a whole trajectory before anything notices
+    # (job 3990fc52). Raising here means the worker never claims that job.
+    await assert_verifier_parity(settings.verifier_image)
 
     service = JobService(get_sessionmaker(), build_services(), settings)
 

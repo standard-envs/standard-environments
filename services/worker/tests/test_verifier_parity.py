@@ -1,0 +1,390 @@
+"""The startup gate that job 3990fc52 would have tripped (ticket 138.D).
+
+Two halves. The first is pure: given labels, does the worker refuse the right
+images and start on the right ones? That runs everywhere and is what most of
+this file is. The second is `docker`-marked and reads the *real* image -- its
+labels, and then its RewardKit registry from inside the container, which is the
+only measurement that can catch a label that was written correctly about an
+image that is wrong.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import logging
+import re
+import shutil
+import subprocess
+import sys
+from contextlib import contextmanager
+from pathlib import Path
+
+import pytest
+
+from ge_core.models.job_env import JOB_ENV_SELECTOR_VALUES
+from ge_worker.verifier_parity import (
+    COMMIT_LABEL,
+    JUDGES_LABEL,
+    VERSION_LABEL,
+    VerifierParityError,
+    assert_verifier_parity,
+    expected_judges,
+    parity_failure,
+    parse_manifest,
+)
+
+#: The tag this ticket builds. Nothing switches to it here -- the worker's
+#: default still points at whatever `DEFAULT_VERIFIER_IMAGE` says, and the
+#: controller moves that after review.
+PARITY_IMAGE = "ge-verifier:0.4.0"
+
+REFERENCE = "ge-verifier:test"
+
+
+def _labels(judges: str, **extra: str) -> dict[str, str]:
+    return {
+        JUDGES_LABEL: judges,
+        COMMIT_LABEL: "5197e85b4885fd67971554398579b4d6bdf06686",
+        VERSION_LABEL: "0.4.0",
+        **extra,
+    }
+
+
+# --- the host side of the comparison ----------------------------------------
+
+
+def test_expected_judges_is_the_selector_allowlist_not_a_second_list() -> None:
+    """The set compared against is the one the API validates submissions with.
+
+    Restating it would recreate the defect one layer up: a worker that agreed
+    with an image about a judge list the API had never heard of.
+    """
+    assert expected_judges() == tuple(
+        sorted(JOB_ENV_SELECTOR_VALUES["REWARDKIT_JUDGE"])
+    )
+    # Named explicitly so a silent narrowing of the allowlist is a failing test
+    # here rather than a quiet loss of a judge everywhere.
+    assert expected_judges() == ("agy", "claude-code", "codex")
+
+
+# --- parsing -----------------------------------------------------------------
+
+
+def test_labels_parse_into_a_sorted_manifest() -> None:
+    manifest = parse_manifest(_labels("codex,agy,claude-code"))
+    assert manifest.judges == ("agy", "claude-code", "codex")
+    assert manifest.image_version == "0.4.0"
+    assert manifest.rewardkit_commit == "5197e85b4885fd67971554398579b4d6bdf06686"
+    assert manifest.labelled is True
+
+
+def test_whitespace_and_empty_entries_do_not_become_judges() -> None:
+    """`docker inspect` hands back whatever was in the LABEL, verbatim."""
+    manifest = parse_manifest(_labels(" codex , agy ,, claude-code "))
+    assert manifest.judges == ("agy", "claude-code", "codex")
+
+
+def test_an_image_with_no_labels_is_unlabelled_not_judgeless() -> None:
+    """0.3.0 has no parity labels, and that is not the same as having no judges.
+
+    Collapsing the two would make every pre-0.4.0 image look like a mismatch
+    and refuse the start, which is a fleet outage wearing a safety check's
+    clothing.
+    """
+    for labels in (None, {}, {"org.opencontainers.image.title": "ge-verifier"}):
+        manifest = parse_manifest(labels)
+        assert manifest.judges == ()
+        assert manifest.labelled is False
+
+
+# --- the verdict -------------------------------------------------------------
+
+
+def test_matching_judges_pass() -> None:
+    manifest = parse_manifest(_labels(",".join(expected_judges())))
+    assert parity_failure(manifest, REFERENCE) is None
+
+
+def test_a_judge_the_platform_accepts_and_the_image_lacks_is_refused() -> None:
+    """This is 3990fc52 exactly: host says agy, image has never heard of it."""
+    manifest = parse_manifest(_labels("claude-code,codex"))
+    failure = parity_failure(manifest, REFERENCE)
+    assert failure is not None
+    assert "agy" in failure
+    assert REFERENCE in failure
+    # The message has to say what it costs, or it reads as a version nit.
+    assert "grading" in failure
+
+
+def test_a_judge_the_image_has_and_the_platform_refuses_is_also_reported() -> None:
+    """Harmless on its own, and the exact shape the first defect hid in.
+
+    An image ahead of the allowlist is a capability nobody can reach. Tolerating
+    it means tolerating the two sides disagreeing, which is the condition that
+    let an unreachable-in-the-other-direction judge survive to a paid run.
+    """
+    manifest = parse_manifest(_labels("agy,claude-code,codex,gemini-cli"))
+    failure = parity_failure(manifest, REFERENCE)
+    assert failure is not None
+    assert "gemini-cli" in failure
+
+
+def test_an_unlabelled_image_is_not_a_mismatch() -> None:
+    assert parity_failure(parse_manifest({}), REFERENCE) is None
+
+
+# --- the startup gate --------------------------------------------------------
+
+
+async def test_startup_refuses_a_labelled_mismatch(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "ge_worker.verifier_parity.inspect_labels",
+        _fake_inspect(_labels("claude-code,codex")),
+    )
+    with pytest.raises(VerifierParityError, match="agy"):
+        await assert_verifier_parity(REFERENCE)
+
+
+async def test_startup_accepts_a_labelled_match(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "ge_worker.verifier_parity.inspect_labels",
+        _fake_inspect(_labels(",".join(expected_judges()))),
+    )
+    manifest = await assert_verifier_parity(REFERENCE)
+    assert manifest is not None and manifest.judges == expected_judges()
+
+
+async def test_startup_reports_but_does_not_refuse_a_pre_parity_image(
+    monkeypatch,
+) -> None:
+    """0.3.0 must still start a worker, loudly.
+
+    Enforcement follows the image rather than a flag: the day the platform is
+    pointed at a labelled verifier, the check turns itself on with nothing for
+    anyone to remember.
+    """
+    monkeypatch.setattr("ge_worker.verifier_parity.inspect_labels", _fake_inspect({}))
+    with _captured_reports() as reports:
+        manifest = await assert_verifier_parity("ge-verifier:0.3.0")
+    assert manifest is not None and manifest.labelled is False
+    assert any("no parity labels" in line for line in reports), reports
+
+
+async def test_startup_reports_but_does_not_refuse_an_unreadable_image(
+    monkeypatch,
+) -> None:
+    """No docker, or the image not pulled, is an ordinary CI box.
+
+    Refusing there would make this check the most common reason a worker fails
+    to start, which is how a safety check gets deleted.
+    """
+    monkeypatch.setattr(
+        "ge_worker.verifier_parity.inspect_labels",
+        _fake_inspect(None, "docker is not on PATH"),
+    )
+    with _captured_reports() as reports:
+        assert await assert_verifier_parity(REFERENCE) is None
+    assert any("unchecked" in line for line in reports), reports
+
+
+@contextmanager
+def _captured_reports():
+    """Records on the module's own logger, not through the root.
+
+    Shared process state, found the hard way: these assertions passed alone and
+    failed in the full worker suite. `caplog` reads a handler pytest installs
+    on the *root* logger, so anything that reconfigures root hides the record.
+    Worse, the suite runs Alembic, whose `fileConfig` call applies
+    `disable_existing_loggers=True` -- the stdlib default -- which sets
+    `.disabled` on every logger that already exists, including this one. A
+    disabled logger drops the call before any handler is consulted, which is
+    why attaching a handler and clearing `logging.disable` both looked like
+    they should have worked and did not.
+
+    Re-enabling it here is right for a test and would be wrong in the worker:
+    if the worker ever runs migrations in-process, its logging goes silent for
+    real, and the fix belongs at that call site rather than in a helper.
+    """
+    from ge_worker import verifier_parity
+
+    captured: list[str] = []
+
+    class _Recorder(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            captured.append(record.getMessage())
+
+    logger = verifier_parity.logger
+    handler = _Recorder(level=logging.ERROR)
+    previous = (logger.level, logger.disabled, logging.root.manager.disable)
+    logger.addHandler(handler)
+    logger.setLevel(logging.ERROR)
+    logger.disabled = False
+    logging.disable(logging.NOTSET)
+    try:
+        yield captured
+    finally:
+        logger.removeHandler(handler)
+        logger.setLevel(previous[0])
+        logger.disabled = previous[1]
+        logging.disable(previous[2])
+
+
+def _fake_inspect(labels: dict[str, str] | None, unreadable: str | None = None):
+    async def _inspect(_reference: str):
+        return labels, unreadable
+
+    return _inspect
+
+
+# --- one pin, one place ------------------------------------------------------
+#
+# The parity check is the last line of defence. This is the first: the image
+# cannot be built from a RewardKit that anything other than ge-core named.
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+VERIFIER_DOCKERFILE = REPO_ROOT / "images" / "verifier" / "Dockerfile"
+
+
+def _build_script():
+    """Load `scripts/build_verifier_image.py` by path; it is not importable.
+
+    Registered in `sys.modules` before execution because its `@dataclass` is
+    resolved under `from __future__ import annotations`, and dataclasses looks
+    the defining module up by name to evaluate them.
+    """
+    name = "ge_build_verifier_image"
+    if name in sys.modules:
+        return sys.modules[name]
+    path = REPO_ROOT / "scripts" / "build_verifier_image.py"
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_build_reads_the_commit_ge_core_declares() -> None:
+    from ge_core.harbor.pin import harbor_pin
+
+    inputs = _build_script().resolve("0.4.0", "ge-verifier", stage=False)
+    assert inputs.rewardkit_commit == harbor_pin().commit
+    assert inputs.build_args()["HOST_JUDGES"] == ",".join(expected_judges())
+
+
+def test_the_dockerfile_names_no_rewardkit_version() -> None:
+    """The regression guard for the defect itself.
+
+    0.3.0 carried `harbor-rewardkit[all]==0.1.7` while ge-core pinned a fork
+    commit. Both lines read as pins; together they were two Harbors. A version
+    reappearing in this file -- in any pin shape -- puts it back, so the check
+    is on the text rather than on anything the build happens to produce.
+    """
+    text = VERIFIER_DOCKERFILE.read_text()
+    # Comments explain the history and must be allowed to quote the old pin.
+    body = "\n".join(
+        line for line in text.splitlines() if not line.lstrip().startswith("#")
+    )
+    assert not re.search(r"harbor-rewardkit\s*(\[[^\]]*\])?\s*[=<>~!]=", body), (
+        "images/verifier/Dockerfile pins a RewardKit version again; the pin "
+        "belongs to packages/ge-core/pyproject.toml and nowhere else"
+    )
+    assert not re.search(r"git\+https://\S*harbor-patches", body), (
+        "the verifier build must not resolve the private fork itself; "
+        "scripts/build_verifier_image.py stages a wheel for exactly that reason"
+    )
+
+
+# --- against the real image --------------------------------------------------
+
+
+def _image_present(reference: str) -> bool:
+    if shutil.which("docker") is None:
+        return False
+    return (
+        subprocess.run(
+            ["docker", "image", "inspect", reference],
+            capture_output=True,
+        ).returncode
+        == 0
+    )
+
+
+requires_parity_image = pytest.mark.skipif(
+    not _image_present(PARITY_IMAGE),
+    reason=(
+        f"{PARITY_IMAGE} is not on this machine; build it with "
+        "`uv run python scripts/build_verifier_image.py`"
+    ),
+)
+
+
+@pytest.mark.docker
+@requires_parity_image
+async def test_the_built_image_labels_agree_with_the_host_registry() -> None:
+    manifest = await assert_verifier_parity(PARITY_IMAGE)
+    assert manifest is not None
+    assert manifest.labelled is True
+    assert manifest.judges == expected_judges()
+
+
+@pytest.mark.docker
+@requires_parity_image
+def test_the_built_image_registry_agrees_with_its_own_label() -> None:
+    """The measurement a label cannot make about itself.
+
+    The build asserts this too, which is where it has to fail. Asserting it
+    again from outside is what makes the label trustworthy afterwards: a
+    correct label on a wrong image is the one failure the label-only check
+    cannot see.
+    """
+    completed = subprocess.run(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "--entrypoint",
+            "python",
+            PARITY_IMAGE,
+            "-c",
+            "import json;from rewardkit.agents import known_agents;"
+            "print(json.dumps(sorted(known_agents())))",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert json.loads(completed.stdout.strip()) == list(expected_judges())
+
+
+@pytest.mark.docker
+@requires_parity_image
+def test_the_built_image_has_agy_on_path_and_the_reference_fix() -> None:
+    """Registration is not the same as being able to run.
+
+    `agy` registered with no `agy` binary is 3990fc52 one step later: the judge
+    resolves, then the CLI call fails. And `AgentJudge.reference` is the other
+    half of the rebuild -- without it agent judges grade against a reference
+    solution they are never shown, silently, on every rubric that sets one.
+    """
+    completed = subprocess.run(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "--entrypoint",
+            "sh",
+            PARITY_IMAGE,
+            "-c",
+            'agy --version && python -c "'
+            "from rewardkit.models import AgentJudge;"
+            "print('reference' in AgentJudge.model_fields)\"",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    version, has_reference = completed.stdout.strip().splitlines()
+    assert version == "1.1.21", completed.stdout
+    assert has_reference == "True", completed.stdout

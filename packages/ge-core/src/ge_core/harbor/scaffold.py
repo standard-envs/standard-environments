@@ -31,7 +31,13 @@ SUPPORTED_HARBOR_VERSION = "0.21.0"
 #: a version, so comparing versions would let a fork bump through the review
 #: gate below unnoticed. Move this line in the same commit that moves the pin,
 #: having actually re-read the scaffold -- that is the whole point of the gate.
-SUPPORTED_HARBOR_PIN = "git+a0d8bd286d95"
+#:
+#: Moved to `5197e85b` for ticket 138.D. Reviewed, not waved through: the whole
+#: delta from `a0d8bd28` is `git diff --stat` = five files, every one of them
+#: under `packages/rewardkit` (the `[judge].reference` fix and its tests).
+#: Nothing this scaffold renders -- `task.toml`, the canary, the verifier
+#: Dockerfile, `test.sh` -- reads anything that changed.
+SUPPORTED_HARBOR_PIN = "git+5197e85b4885"
 HARBOR_SCHEMA_VERSION = "1.4"
 DEFAULT_AGENT_IMAGE = "ge-minimal:0.1.0"
 DEFAULT_VERIFIER_IMAGE = "ge-verifier:0.3.0"
