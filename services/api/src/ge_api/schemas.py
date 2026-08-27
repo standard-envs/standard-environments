@@ -408,6 +408,12 @@ class GateRunRequest(BaseModel):
     """
 
     estimated_usd: float | None = Field(default=None, ge=0)
+    #: The check rung's own estimate (ticket 135), metered separately because
+    #: it is a separate job queued minutes later. Null means "use the server's
+    #: configured estimate"; it is ignored entirely when the caller holds no
+    #: credential the check agent can authenticate with, since then the ladder
+    #: stops at oracle and there is nothing to price.
+    quality_estimated_usd: float | None = Field(default=None, ge=0)
     credential_policy: GateCredentialPolicy = GateCredentialPolicy.AUTO
     #: Parity with `POST /jobs` and with both CLI verbs. Without these the
     #: 409 this route returns ("name one explicitly with credential_id") named

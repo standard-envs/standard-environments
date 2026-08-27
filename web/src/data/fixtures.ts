@@ -141,11 +141,33 @@ short memo.md explaining what caused each one to a non-accountant.`,
     { id: "ledger", name: "ERPNext Books", image: "apps/erpnext:14.2", stateful: true },
   ],
   gate: [
-    { id: "schema", label: "schema", status: "pass" },
-    { id: "nop", label: "nop 0.0", status: "pass", detail: "do-nothing agent scored 0.0" },
-    { id: "oracle", label: "oracle 1.0", status: "pending", detail: "not run since last edit" },
-    { id: "quality", label: "quality check", status: "pending" },
+    { id: "schema", label: "schema valid", kind: "check", status: "pass" },
+    {
+      id: "canary",
+      label: "canary present",
+      kind: "info",
+      status: "pass",
+      detail: "Contamination provenance, not a pass/fail check.",
+    },
+    {
+      id: "nop",
+      label: "nop 0.0",
+      kind: "check",
+      status: "pass",
+      detail: "do-nothing agent scored 0.0",
+    },
+    {
+      id: "oracle",
+      label: "oracle 1.0",
+      kind: "check",
+      status: "not_run",
+      detail: "not run since last edit",
+      offerable: true,
+    },
+    { id: "check", label: "check · harbor analyze", kind: "check", status: "not_run" },
   ],
+  gateOutcome: "not_run",
+  gatePassed: false,
 };
 
 export const criteria: CriteriaSet = {

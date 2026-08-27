@@ -597,46 +597,181 @@ export async function createNewDraft(
   };
 }
 
-function gateStatus(
-  gate: z.infer<typeof gateWireSchema> | null,
-  passed: boolean,
-): GateCheck["status"] {
-  if (!gate?.checked_at) return "pending";
-  return passed ? "pass" : "fail";
+type GateWire = z.infer<typeof gateWireSchema>;
+
+/**
+ * The server's `GateError` taxonomy, rendered for a human.
+ *
+ * The wire field is a bare string on purpose — a stale enum mirror crashed the
+ * whole task page the first time the server said something new (see
+ * `gateWireSchema`). So an unknown code is shown verbatim rather than dropped:
+ * a code nobody has labelled yet is still the truest thing we know about why
+ * the rung could not answer.
+ */
+const GATE_ERROR_LABELS: Record<string, string> = {
+  image_unresolvable: "the task image could not be resolved",
+  image_pull_failed: "the task image could not be pulled",
+  verifier_failed: "the verifier produced no trustworthy score",
+  reward_file_missing: "the trial wrote no reward file",
+  judge_unavailable: "the rubric's judge could not be reached",
+  artifact_missing: "an expected artifact was missing",
+  timeout: "the trial ran out of time",
+  cancelled: "the run was cancelled",
+  harness_error: "the harness failed before a trial could answer",
+};
+
+export function gateErrorLabel(code: string | null): string | undefined {
+  if (!code) return undefined;
+  return GATE_ERROR_LABELS[code] ?? code;
 }
 
-function gateChecks(gate: z.infer<typeof gateWireSchema> | null): GateCheck[] {
+/**
+ * One rung's own state, read off its own columns.
+ *
+ * NULL reward with NULL exceptions is the rung nobody has run — distinct from
+ * a rung that ran and scored, and distinct again from one that threw. Those
+ * three were collapsed into "pending unless the whole gate finished", which is
+ * why a task whose nop had never run and a task mid-ladder looked identical.
+ */
+function rungCheck(
+  id: "nop" | "oracle",
+  label: string,
+  gate: GateWire | null,
+  reward: number | null | undefined,
+  exceptions: number | null | undefined,
+  target: number,
+  running: boolean,
+): GateCheck {
+  if (!gate || (reward === null && exceptions === null)) {
+    return {
+      id,
+      label,
+      kind: "check",
+      status: running ? "running" : "not_run",
+      offerable: !running,
+      ...(gate?.gate_error && !running
+        ? { detail: gateErrorLabel(gate.gate_error) }
+        : {}),
+    };
+  }
+  if ((exceptions ?? 0) > 0 || reward === null) {
+    return {
+      id,
+      label,
+      kind: "check",
+      status: "void",
+      detail:
+        gateErrorLabel(gate.gate_error) ??
+        "the rung produced no trustworthy score",
+    };
+  }
+  return {
+    id,
+    label,
+    kind: "check",
+    status: reward === target ? "pass" : "fail",
+    ...(reward === target ? {} : { detail: `scored ${reward}` }),
+  };
+}
+
+/**
+ * The gate as per-check facts (ticket 135).
+ *
+ * Five entries, one per thing we actually know, each with its own state:
+ * schema and canary are ingest-time facts, nop and oracle are the two run
+ * rungs, and check is Harbor's `analyze` phase (a). Canary is `kind: "info"`
+ * — contamination provenance rather than a check anyone passes, since imports
+ * legitimately lack ours (principal, 2026-08-26).
+ */
+export function gateChecks(gate: GateWire | null): GateCheck[] {
+  const nopClean = gate?.nop_reward === 0 && (gate.nop_exceptions ?? 0) === 0;
+  const oracleClean =
+    gate?.oracle_reward === 1 && (gate.oracle_exceptions ?? 0) === 0;
+  // A ladder mid-climb: the rung below answered cleanly and the verdict is
+  // still open, so the rung above is running rather than absent.
+  const climbing = !!gate && gate.checked_at === null && gate.gate_error === null;
+
   return [
     {
       id: "schema",
-      label: "schema + canary",
-      status: gateStatus(gate, !!gate?.schema_valid && !!gate.canary_present),
+      label: gate?.schema_valid ? "schema valid" : "schema",
+      kind: "check",
+      status: !gate ? "not_run" : gate.schema_valid ? "pass" : "fail",
+      ...(gate && !gate.schema_valid
+        ? { detail: "the bundle does not match Harbor's task schema" }
+        : {}),
     },
     {
-      id: "nop",
-      label: "nop 0.0",
-      status: gateStatus(
-        gate,
-        gate?.nop_reward === 0 && (gate.nop_exceptions ?? 0) === 0,
-      ),
+      id: "canary",
+      label: gate?.canary_present ? "canary present" : "canary absent",
+      kind: "info",
+      status: gate?.canary_present ? "pass" : "not_run",
+      detail:
+        "Contamination provenance, not a pass/fail check — imported bundles" +
+        " legitimately carry no canary of ours.",
     },
-    {
-      id: "oracle",
-      label: "oracle 1.0",
-      status: gateStatus(
-        gate,
-        gate?.oracle_reward === 1 && (gate.oracle_exceptions ?? 0) === 0,
-      ),
-    },
-    {
-      id: "quality",
-      label: "quality check",
-      status: gateStatus(
-        gate,
-        !!gate?.quality_check_passed && gate.gate_error === null,
-      ),
-    },
+    rungCheck(
+      "nop",
+      "nop 0.0",
+      gate,
+      gate?.nop_reward,
+      gate?.nop_exceptions,
+      0,
+      false,
+    ),
+    rungCheck(
+      "oracle",
+      "oracle 1.0",
+      gate,
+      gate?.oracle_reward,
+      gate?.oracle_exceptions,
+      1,
+      climbing && nopClean,
+    ),
+    checkRung(gate, nopClean, oracleClean, climbing),
   ];
+}
+
+/**
+ * Harbor's `analyze` phase (a): an agent checks the bundle against the pinned
+ * rubric, and reward 1.0 means a valid check was produced.
+ *
+ * The wire carries `quality_check_passed`, not "did it run" — the gate row has
+ * no column for the latter. So a finished ladder with the boolean false is
+ * rendered the way the server itself reads it (`outcome: checks_failed`)
+ * rather than as a guess about which of the two it was; the detail says
+ * exactly what is known.
+ */
+function checkRung(
+  gate: GateWire | null,
+  nopClean: boolean,
+  oracleClean: boolean,
+  climbing: boolean,
+): GateCheck {
+  const label = "check · harbor analyze";
+  if (!gate) return { id: "check", label, kind: "check", status: "not_run" };
+  if (gate.quality_check_passed) {
+    return { id: "check", label, kind: "check", status: "pass" };
+  }
+  if (!(nopClean && oracleClean)) {
+    return {
+      id: "check",
+      label,
+      kind: "check",
+      status: "not_run",
+      detail: "Runs once nop and oracle have both answered cleanly.",
+    };
+  }
+  if (climbing) {
+    return { id: "check", label, kind: "check", status: "running" };
+  }
+  return {
+    id: "check",
+    label,
+    kind: "check",
+    status: "fail",
+    detail: "No passing check is recorded for this gate.",
+  };
 }
 
 export function mapCriteria(
@@ -711,6 +846,8 @@ export async function loadAuthoringWorkspace(
       updatedAt: task.created_at,
       apps: task.app_slugs.map((slug) => ({ id: slug, name: slug })),
       gate: gateChecks(draftGate.validity_gate),
+      gateOutcome: draftGate.validity_gate?.outcome ?? null,
+      gatePassed: draftGate.validity_gate?.passed ?? false,
       state: task.state,
       provenance: task.provenance,
     },
@@ -753,6 +890,8 @@ export async function loadTaskPreviewWorkspace(
       updatedAt: task.created_at,
       apps: task.app_slugs.map((slug) => ({ id: slug, name: slug })),
       gate: gateChecks(wire.validity_gate ?? task.validity_gate),
+      gateOutcome: (wire.validity_gate ?? task.validity_gate)?.outcome ?? null,
+      gatePassed: (wire.validity_gate ?? task.validity_gate)?.passed ?? false,
       state: task.state,
       provenance: task.provenance,
     },
@@ -802,6 +941,8 @@ export async function writeAuthoringInstruction(
       digest: draft.current.harbor_digest,
       instruction,
       gate: gateChecks(draftGate.validity_gate),
+      gateOutcome: draftGate.validity_gate?.outcome ?? null,
+      gatePassed: draftGate.validity_gate?.passed ?? false,
     },
     criteria: mapCriteria(criteria),
   };
@@ -853,6 +994,8 @@ export async function updateAuthoringCriterion(
       digest: draftGate.harbor_digest,
       instruction: file.content,
       gate: gateChecks(draftGate.validity_gate),
+      gateOutcome: draftGate.validity_gate?.outcome ?? null,
+      gatePassed: draftGate.validity_gate?.passed ?? false,
     },
     criteria: mapCriteria(criteria),
   };
@@ -894,6 +1037,8 @@ export async function removeAuthoringCriterion(
       digest: draftGate.harbor_digest,
       instruction: file.content,
       gate: gateChecks(draftGate.validity_gate),
+      gateOutcome: draftGate.validity_gate?.outcome ?? null,
+      gatePassed: draftGate.validity_gate?.passed ?? false,
     },
     criteria: mapCriteria(criteria),
   };

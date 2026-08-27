@@ -56,7 +56,11 @@ from ge_api.services.credentials import (
     CredentialUnusable,
 )
 from ge_api.services.dataset_reads import dataset_membership_filter
-from ge_api.services.gate import GateRunRefused, enqueue_gate_run
+from ge_api.services.gate import (
+    GateRunRefused,
+    enqueue_gate_run,
+    quality_check_credential_id,
+)
 from ge_api.services.submission_eligibility import read_credential_provenance
 from ge_api.services.task_tree import (
     TaskTreeNotFound,
@@ -467,9 +471,12 @@ async def create_gate_run(
     task_id: UUID,
     body: GateRunRequest | None = None,
 ) -> GateRunRead:
-    """Queue the two-rung gate: nop must score 0.0, oracle must score 1.0.
+    """Queue the gate ladder: nop 0.0, then oracle 1.0, then the check rung.
 
-    202, not 200: the run is two container trials and takes as long as the task
+    The third rung is Harbor's `analyze` phase (a) and it runs only when the
+    caller holds a credential its agent can authenticate with -- see below.
+
+    202, not 200: the run is container trials and takes as long as the task
     takes. The result lands on `GET /tasks/{task_id}` under `validity_gate`,
     where `outcome` names it in SPEC 8.4b's vocabulary.
 
@@ -518,6 +525,45 @@ async def create_gate_run(
 
     requested = body.estimated_usd if body is not None else None
     estimated_usd = requested if requested is not None else settings.gate_estimated_usd
+    credential_id = body.credential_id if body is not None else None
+    judge_credential_id = body.judge_credential_id if body is not None else None
+
+    # The check rung (ticket 135) runs claude-code, so the ladder can only
+    # climb to it if the caller holds a credential that agent can authenticate
+    # with. Resolved here, once, and its presence is what budgets the rung.
+    #
+    # A caller without one is *not* refused: nop and oracle are the free and
+    # the cheap rung and both still answer real questions about the task, and
+    # refusing the whole ladder over the third rung would take the first-run
+    # gate buttons away from every user who has not registered a Claude
+    # credential. Their gate simply stops at oracle and the panel says the
+    # check has not run -- which is true.
+    quality_credential_id: UUID | None = None
+    quality_estimated_usd: float | None = None
+    try:
+        quality_credential_id = await quality_check_credential_id(
+            session,
+            user_id=principal.user_id,
+            credential_id=credential_id,
+            judge_credential_id=judge_credential_id,
+        )
+    except (
+        CredentialUnusable,
+        CredentialNotFound,
+        CredentialForbidden,
+        CredentialSelectionAmbiguous,
+        CredentialRolesConflict,
+    ):
+        quality_credential_id = None
+    if quality_credential_id is not None:
+        credential_id = quality_credential_id
+        requested_quality = body.quality_estimated_usd if body is not None else None
+        quality_estimated_usd = (
+            requested_quality
+            if requested_quality is not None
+            else settings.gate_quality_estimated_usd
+        )
+
     try:
         job = await enqueue_gate_run(
             session,
@@ -526,11 +572,10 @@ async def create_gate_run(
             bundle_root=services.settings.bundle_root,
             submitted_by=principal.user_id,
             estimated_usd=estimated_usd,
+            quality_estimated_usd=quality_estimated_usd,
             environment=services.settings.runner.environment.value,
-            credential_id=body.credential_id if body is not None else None,
-            judge_credential_id=(
-                body.judge_credential_id if body is not None else None
-            ),
+            credential_id=credential_id,
+            judge_credential_id=judge_credential_id,
             env=body.env.as_mapping() if body is not None else None,
         )
     except SpendRefused as exc:

@@ -2089,31 +2089,59 @@ async def test_the_database_check_covers_every_live_selector_pair(
     )
 
 
-async def test_the_gate_route_refuses_ambiguity_instead_of_500ing(
+async def test_the_gate_route_resolves_the_ordinary_two_provider_vault(
     client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
 ) -> None:
-    """`POST /tasks/{id}/gate` used to 500 for any user holding two credentials.
+    """The R27 setup (Anthropic + Codex) gates without naming a credential.
 
-    The gate names `nop`, which is spendless, so the fallback considers every
-    live credential — meaning the ordinary R27 setup (one Anthropic
-    subscription for the agent, one Codex for the judge) hit ambiguity on the
-    normal path. The route caught only `SpendRefused` and `GateRunRefused`, so
-    it surfaced as an unhandled 500.
+    `POST /tasks/{id}/gate` used to 500 here, then 409. Both because the gate
+    names `nop`, which is spendless, so selection fell back to "the user's
+    single live credential" and a user holding two had none.
 
-    Worse, the message it should have returned told the caller to "name one
-    explicitly with credential_id" — a field `GateRunRequest` did not have.
-    Both halves are asserted here: the status, and that the remedy works.
+    Ticket 135 removed the guess rather than the refusal: the ladder's third
+    rung runs `claude-code`, so the agent credential is *determined* by what
+    that rung needs, and one Anthropic credential beside one Codex credential
+    is no longer ambiguous — it is decided. Genuine ambiguity still refuses;
+    the test below covers it.
     """
     task = await _stored_task(session, users)
     headers = as_user(users["contributor"])
-    anthropic = await client.post(
-        "/settings/credentials", json=_body(), headers=headers
-    )
+    await client.post("/settings/credentials", json=_body(), headers=headers)
     await client.post(
         "/settings/credentials",
         json=_body(provider="openai", label="codex", secret=FAKE_CODEX_AUTH_JSON),
         headers=headers,
     )
+
+    resolved = await client.post(
+        f"/tasks/{task.task_id}/gate",
+        json={"estimated_usd": 0.0, "env": {"REWARDKIT_JUDGE": "codex"}},
+        headers=headers,
+    )
+    assert resolved.status_code in (200, 201, 202), resolved.text
+
+
+async def test_the_gate_route_refuses_real_ambiguity_instead_of_500ing(
+    client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
+) -> None:
+    """Two credentials the check rung could equally use is still a 409.
+
+    The route caught only `SpendRefused` and `GateRunRefused`, so ambiguity
+    surfaced as an unhandled 500; worse, the message it should have returned
+    told the caller to "name one explicitly with credential_id", a field
+    `GateRunRequest` did not have. Both halves are still asserted — the status,
+    and that the remedy works — on a vault where nothing can decide for the
+    caller.
+    """
+    task = await _stored_task(session, users)
+    headers = as_user(users["contributor"])
+    first = await client.post("/settings/credentials", json=_body(), headers=headers)
+    second = await client.post(
+        "/settings/credentials",
+        json=_body(label="second claude subscription", secret=FAKE_ANTHROPIC_KEY),
+        headers=headers,
+    )
+    assert second.status_code in (200, 201), second.text
 
     ambiguous = await client.post(
         f"/tasks/{task.task_id}/gate", json={"estimated_usd": 0.0}, headers=headers
@@ -2121,13 +2149,12 @@ async def test_the_gate_route_refuses_ambiguity_instead_of_500ing(
     assert ambiguous.status_code == 409, ambiguous.text
     assert "credential_id" in ambiguous.json()["detail"]
 
-    # The remedy the message names is now a field the request can carry.
+    # The remedy the message names is a field the request can carry.
     named = await client.post(
         f"/tasks/{task.task_id}/gate",
         json={
             "estimated_usd": 0.0,
-            "credential_id": anthropic.json()["credential_id"],
-            "env": {"REWARDKIT_JUDGE": "codex"},
+            "credential_id": first.json()["credential_id"],
         },
         headers=headers,
     )

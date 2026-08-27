@@ -226,11 +226,16 @@ def test_precedence_covers_every_outcome_exactly_once() -> None:
 def test_passing_means_exactly_what_passed_means() -> None:
     """`passing` mirrors the generated column rather than a friendlier bar.
 
-    `quality_check_passed` is false on every row in the database today and 010
-    does not run `harbor check`, so `passing` is currently unreachable. That is
-    a real gap in the pipeline, recorded as one -- a read model that calls a row
-    passing when the database calls it failed is the precise divergence this
-    ticket exists to prevent.
+    A read model that calls a row passing when the database calls it failed is
+    the precise divergence this ticket exists to prevent -- so every one of the
+    three boolean conjuncts must sink both readings together, and none of them
+    may be quietly downgraded to a warning.
+
+    `quality_check_passed` used to be false on every task row because nothing
+    could write it (010 did not run `harbor check`), which made `passing`
+    unreachable. Ticket 135 wired the check rung; the reachability of the
+    stored row is asserted below, and the pipeline that gets it there is in
+    `services/api/tests/test_task_check_rung.py`.
     """
     for outcome_field in ("canary_present", "schema_valid", "quality_check_passed"):
         model = GateModel(
@@ -240,6 +245,38 @@ def test_passing_means_exactly_what_passed_means() -> None:
         )
         assert model.passed is False
         assert model.outcome is not GateOutcome.PASSING
+
+
+async def test_a_stored_task_row_can_reach_passing(session, task) -> None:
+    """All five checks hold, so Postgres itself calls the row passed.
+
+    The counterpart to the `not_run` row above, and the one that could not be
+    written before ticket 135: `quality_check_passed` had no writer for a task,
+    so `passed` was false on a perfect ladder and `PASSING` was a name nothing
+    could ever be given. `passed` is read back from the generated column rather
+    than recomputed, because the point is what the *database* says.
+    """
+    gate = await _write(
+        session,
+        task,
+        nop_reward=0.0,
+        oracle_reward=1.0,
+        nop_exceptions=0,
+        oracle_exceptions=0,
+        canary_present=True,
+        schema_valid=True,
+        quality_check_passed=True,
+        checked_at=CHECKED,
+    )
+
+    stored = await session.scalar(
+        sa.select(ValidityGateResult.passed).where(
+            ValidityGateResult.task_id == task.task_id
+        )
+    )
+    assert stored is True
+    assert gate.passed is True
+    assert gate.outcome is GateOutcome.PASSING
 
 
 # --------------------------------------------------------------------------
