@@ -1,5 +1,23 @@
+"""The check rung: Harbor's `analyze` phase (a), run as a gate child.
+
+`harbor.analyze.checker` wraps the bundle under review in an ephemeral task,
+points an agent at it, and validates a structured quality result against the
+pinned rubric. `services/quality.py` owns that wrapper; this module owns the
+bookkeeping around running it -- enqueue behind a clean oracle, prepare the
+wrapper on disk, and record what came back.
+
+**One machinery, two subjects** (ticket 135). It shipped for draft revisions
+and the module name is historical: a draft revision and an immutable task are
+both just a bundle to check, so the subject is resolved once (`_QualitySubject`)
+and everything downstream is shared. Only the gate projection differs, because
+`draft_revision_gate_results` carries a `quality_check_job_id` column and
+`validity_gate_results` does not -- for a task the durable association lives
+here, on the check run's own `task_id`.
+"""
+
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -14,16 +32,19 @@ from ge_api.db.tables import (
     DraftRevisionGateResult,
     JobCredential,
     JobSubmission,
+    Task,
     TaskDraft,
     Trial,
     TrialCriterionResult,
     TrialReward,
+    ValidityGateResult,
     ValidityGateRun,
 )
 from ge_api.services.bundles import harbor_content_digest, parse_bundle
 from ge_api.services.gate import (
     GATE_KIND,
     GateEnqueueResult,
+    GateProjection,
     GateRunRefused,
     _locked_run_subject,
     _read_rungs,
@@ -48,6 +69,50 @@ def _quality_job_config(wrapper: Path, *, agent: str, model: str) -> dict[str, A
     }
 
 
+@dataclass(frozen=True, slots=True)
+class _QualitySubject:
+    """The one bundle a check run is aimed at, whichever kind it is."""
+
+    task_id: UUID | None
+    revision_id: UUID | None
+    #: Where the bundle bytes live in the object store. A draft revision
+    #: addresses them by manifest; a task by archive digest. Both are content
+    #: addresses, so `materialise_bundle` needs nothing else.
+    storage_digest: str
+    org: str
+    name: str
+
+
+async def _quality_subject(
+    session: AsyncSession, quality: DraftQualityCheckRun
+) -> _QualitySubject:
+    """Resolve and re-verify the subject a stored check run named."""
+    if quality.task_id is not None:
+        task = await session.get(Task, quality.task_id)
+        if task is None or task.digest != quality.digest or not task.archive_digest:
+            raise GateRunRefused("quality check task identity changed")
+        return _QualitySubject(
+            task_id=task.task_id,
+            revision_id=None,
+            storage_digest=task.archive_digest,
+            org=task.org,
+            name=task.name,
+        )
+    revision = await session.get(DraftRevision, quality.revision_id)
+    if revision is None or revision.harbor_digest != quality.digest:
+        raise GateRunRefused("quality check revision identity changed")
+    draft = await session.get(TaskDraft, revision.draft_id)
+    if draft is None:
+        raise GateRunRefused("quality check revision lost its draft")
+    return _QualitySubject(
+        task_id=None,
+        revision_id=revision.revision_id,
+        storage_digest=revision.manifest_digest,
+        org=draft.org,
+        name=draft.name,
+    )
+
+
 async def enqueue_draft_quality_check(
     session: AsyncSession,
     oracle_run: ValidityGateRun,
@@ -55,8 +120,18 @@ async def enqueue_draft_quality_check(
     *,
     meter: CostMeter,
 ) -> GateEnqueueResult:
-    if oracle_run.draft_revision_id is None or oracle_run.rung is not GateRung.ORACLE:
-        raise GateRunRefused("quality checks require an exact draft oracle run")
+    """Queue the check rung behind an oracle that scored a clean 1.0.
+
+    Third rung, and the second paid one: `harbor.analyze.checker` runs a real
+    agent against a copy of the bundle. It is therefore queued exactly where
+    oracle is -- behind evidence that the rung before it answered cleanly --
+    and it re-checks the ceiling against its own estimate, because minutes
+    have passed since the ladder was priced.
+    """
+    if oracle_run.rung is not GateRung.ORACLE:
+        raise GateRunRefused("quality checks require an exact oracle run")
+    if (oracle_run.task_id is None) == (oracle_run.draft_revision_id is None):
+        raise GateRunRefused("quality checks require exactly one gate subject")
     existing = await session.scalar(
         sa.select(DraftQualityCheckRun).where(
             DraftQualityCheckRun.predecessor_oracle_job_id == oracle_run.job_id
@@ -70,9 +145,9 @@ async def enqueue_draft_quality_check(
 
     credential_id = oracle_job.credential_for(CredentialRole.AGENT)
     if credential_id is None or oracle_job.submitted_by is None:
-        raise GateRunRefused("draft quality check has no verified agent credential")
+        raise GateRunRefused("quality check has no verified agent credential")
     if oracle_run.quality_estimated_usd is None:
-        raise GateRunRefused("legacy draft gate must be re-run for quality checking")
+        raise GateRunRefused("legacy gate must be re-run for quality checking")
     quality_estimate = oracle_run.quality_estimated_usd
     await enforce_ceiling(
         meter,
@@ -103,6 +178,7 @@ async def enqueue_draft_quality_check(
     session.add(
         DraftQualityCheckRun(
             job_id=job_id,
+            task_id=oracle_run.task_id,
             revision_id=oracle_run.draft_revision_id,
             digest=oracle_run.digest,
             predecessor_oracle_job_id=oracle_run.job_id,
@@ -124,21 +200,16 @@ async def prepare_draft_quality_check(
     quality = await session.get(DraftQualityCheckRun, job.job_id)
     if quality is None:
         raise GateRunRefused(f"job {job.job_id} has no quality association")
-    revision = await session.get(DraftRevision, quality.revision_id)
-    if revision is None or revision.harbor_digest != quality.digest:
-        raise GateRunRefused("quality check revision identity changed")
-    draft = await session.get(TaskDraft, revision.draft_id)
-    if draft is None:
-        raise GateRunRefused("quality check revision lost its draft")
+    subject = await _quality_subject(session, quality)
 
     wrapper = Path(job.harbor_job_config["tasks"][0]["path"])
     source = await materialise_bundle(
-        storage, revision.manifest_digest, wrapper.parent / "revisions"
+        storage, subject.storage_digest, wrapper.parent / "revisions"
     )
     if harbor_content_digest(source) != quality.digest:
         raise GateRunRefused("quality check materialised digest changed")
     metadata = parse_bundle(source)
-    if (metadata.org, metadata.name) != (draft.org, draft.name):
+    if (metadata.org, metadata.name) != (subject.org, subject.name):
         raise GateRunRefused("quality check materialised task identity changed")
     definition = assemble_quality_check_task(source, wrapper)
     if (
@@ -225,7 +296,12 @@ async def record_draft_quality_result(
     *,
     run_status: RunStatus,
     run_error: str | None = None,
-) -> DraftRevisionGateResult | None:
+) -> GateProjection | None:
+    """Write what the check rung proved, for a draft revision or a task.
+
+    Returns None when the job is not a check run, which is how
+    `record_gate_result` dispatches.
+    """
     quality = await session.get(DraftQualityCheckRun, job_id)
     if quality is None:
         return None
@@ -243,10 +319,15 @@ async def record_draft_quality_result(
         raise GateRunRefused("quality check lost its durable association")
     if (
         subject.draft_revision_id != quality.revision_id
+        or subject.task_id != quality.task_id
         or subject.digest != quality.digest
     ):
-        raise GateRunRefused("quality check no longer matches its draft oracle")
-    gate = await session.get(DraftRevisionGateResult, quality.revision_id)
+        raise GateRunRefused("quality check no longer matches its oracle")
+    gate: GateProjection | None = (
+        await session.get(ValidityGateResult, quality.task_id)
+        if quality.task_id is not None
+        else await session.get(DraftRevisionGateResult, quality.revision_id)
+    )
     if quality.result_recorded_at is not None:
         return gate
     if gate is None:
@@ -264,7 +345,12 @@ async def record_draft_quality_result(
         gate_error = GateError.HARNESS_ERROR
         detail = f"quality check invalid: {exc}"[:2000]
 
-    gate.quality_check_job_id = quality.job_id
+    # `draft_revision_gate_results` carries the association column and a check
+    # constraint that a pass names its job; `validity_gate_results` does not,
+    # so for a task the durable link is the check run's own `task_id` plus the
+    # sealed history below.
+    if isinstance(gate, DraftRevisionGateResult):
+        gate.quality_check_job_id = quality.job_id
     gate.quality_check_passed = passed
     gate.gate_error = gate_error
     gate.gate_error_detail = detail

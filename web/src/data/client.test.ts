@@ -109,8 +109,12 @@ const taskSchema = z.object({
     z.object({
       id: z.string(),
       label: z.string(),
-      status: z.enum(["pending", "running", "pass", "fail"]),
+      // Per-check facts (ticket 135): `not_run` and `void` are states of their
+      // own, and `info` marks a fact that is provenance rather than a verdict.
+      status: z.enum(["not_run", "running", "pass", "fail", "void"]),
+      kind: z.enum(["check", "info"]),
       detail: z.string().optional(),
+      offerable: z.boolean().optional(),
     }),
   ),
 });

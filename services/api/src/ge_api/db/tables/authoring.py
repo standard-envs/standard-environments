@@ -227,7 +227,22 @@ class DraftRevisionGateResult(Base):
 
 
 class DraftQualityCheckRun(Base):
-    """One durable Harbor quality child for an exact draft oracle run."""
+    """One durable Harbor quality child for an exact oracle run.
+
+    **Two subjects, one table** (ticket 135). It was born draft-only and the
+    name is historical: the check rung -- Harbor's `analyze` phase (a),
+    `harbor.analyze.checker` -- is the same wrapper task, the same evaluator
+    definition, and the same evidence rules whichever bundle it is aimed at, so
+    an immutable `Task` records its check here too rather than in a parallel
+    table that would have to be kept in step by hand. `num_nonnulls` is what
+    keeps a row from claiming both, exactly as `validity_gate_runs` does for
+    the nop/oracle rungs.
+
+    Everything that reads this table by `job_id` -- the worker's
+    non-Task-resolving carve-out for wrapper trials, `prepare_gate_run`'s
+    dispatch, `ingest_trial_result`'s replay guard -- therefore needed no
+    change to cover tasks, which is the point of not forking it.
+    """
 
     __tablename__ = "draft_quality_check_runs"
     __table_args__ = (
@@ -240,10 +255,31 @@ class DraftQualityCheckRun(Base):
         sa.UniqueConstraint(
             "job_id", "revision_id", "digest", name="uq_draft_quality_job_revision"
         ),
+        sa.CheckConstraint(
+            "num_nonnulls(task_id, revision_id) = 1",
+            name="exactly_one_quality_subject",
+        ),
         sa.ForeignKeyConstraint(
             ("revision_id", "digest"),
             ("draft_revisions.revision_id", "draft_revisions.harbor_digest"),
             name="fk_draft_quality_runs_revision_digest",
+            ondelete="RESTRICT",
+        ),
+        sa.ForeignKeyConstraint(
+            ("task_id", "digest"),
+            ("tasks.task_id", "tasks.digest"),
+            # RESTRICT, not CASCADE, and for the same reason `gate_history`
+            # restricts: a sealed check run is evidence, and the append-only
+            # trigger refuses the DELETE a cascade would issue -- so a cascade
+            # here would turn "delete this task" into an opaque trigger error
+            # instead of a foreign-key refusal that names the evidence.
+            name="fk_draft_quality_runs_task_digest",
+            ondelete="RESTRICT",
+        ),
+        sa.ForeignKeyConstraint(
+            ("evidence_history_id", "task_id"),
+            ("gate_history.history_id", "gate_history.task_id"),
+            name="fk_draft_quality_runs_history_task",
             ondelete="RESTRICT",
         ),
         sa.ForeignKeyConstraint(
@@ -265,7 +301,10 @@ class DraftQualityCheckRun(Base):
         sa.ForeignKey("job_submissions.job_id", ondelete="CASCADE"),
         primary_key=True,
     )
-    revision_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False, index=True)
+    #: Exactly one of these two is set. A draft revision is the authoring
+    #: subject; a task is the immutable one the market runs.
+    revision_id: Mapped[UUID | None] = mapped_column(sa.Uuid, nullable=True, index=True)
+    task_id: Mapped[UUID | None] = mapped_column(sa.Uuid, nullable=True, index=True)
     digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
     predecessor_oracle_job_id: Mapped[UUID] = mapped_column(
         sa.Uuid,

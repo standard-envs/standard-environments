@@ -166,23 +166,37 @@ def _emitter(definition: QualityDefinition) -> str:
 
 
 def _test_script() -> str:
-    return dedent(
-        """\
-        #!/bin/bash
-        set -u
+    r"""The check wrapper's verifier, as bytes that will be `chmod +x`-ed.
 
-        output=/logs/verifier
-        mkdir -p "$output"
-        rm -f "$output/reward.json" "$output/reward.txt" \
-          "$output/reward-details.json"
-        if python3 /tests/validate.py check-result.json && \
-          python3 /tests/emit.py check-result.json "$output"; then
-          exit 0
-        fi
-        rm -f "$output/reward-details.json" "$output/reward.txt"
-        printf '{"reward":0}\n' > "$output/reward.json"
-        exit 0
-        """
+    **Not `dedent`, and the reason is the shebang.** Harbor executes a `.sh`
+    verifier *directly* (`harbor.utils.scripts.build_execution_command`: ".sh
+    and unknown extensions: attempt direct execution"), so the kernel reads
+    `#!` from byte 0. `dedent` finds the longest common leading whitespace, and
+    the `printf '{"reward":0}\n'` line ends up containing a real newline once
+    Python parses the literal -- which puts an unindented line in the middle of
+    the block, so nothing is common, so nothing is stripped, so every line of
+    the emitted script was indented by eight spaces and `#!/bin/bash` was not a
+    shebang at all. It survived only because a shell that gets ENOEXEC falls
+    back to interpreting the file itself.
+
+    Written flat instead. `\n` is escaped so `printf` expands it in the
+    container rather than Python expanding it here.
+    """
+    return (
+        "#!/bin/bash\n"
+        "set -u\n"
+        "\n"
+        "output=/logs/verifier\n"
+        'mkdir -p "$output"\n'
+        'rm -f "$output/reward.json" "$output/reward.txt" '
+        '"$output/reward-details.json"\n'
+        "if python3 /tests/validate.py check-result.json && "
+        'python3 /tests/emit.py check-result.json "$output"; then\n'
+        "  exit 0\n"
+        "fi\n"
+        'rm -f "$output/reward-details.json" "$output/reward.txt"\n'
+        'printf \'{"reward":0}\\n\' > "$output/reward.json"\n'
+        "exit 0\n"
     )
 
 
