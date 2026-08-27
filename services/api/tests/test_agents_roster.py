@@ -832,10 +832,15 @@ async def test_unique_satisfying_credential_scopes_public_model_choices(
 
 
 async def test_default_catalog_makes_unique_codex_credential_launchable(
+    api_app,
     client: httpx.AsyncClient,
     users: dict[str, str],
 ) -> None:
-    """Production defaults must not advertise a Codex launch with no model."""
+    """A unique codex credential launches with the LIVE account catalog; a
+    dead CLI shows unavailable-with-reason, never a stale pretend-list."""
+    from ge_api.deps import get_model_catalogs
+    from ge_core.ports.model_gateway import CatalogFreshness
+
     credential_id = await _register(
         client,
         users,
@@ -852,16 +857,45 @@ async def test_default_catalog_makes_unique_codex_credential_launchable(
         ),
     )
 
-    response = await client.get("/agents", headers=as_user(users["contributor"]))
-
-    assert response.status_code == 200, response.text
-    codex = next(item for item in response.json()["items"] if item["name"] == "codex")
+    api_app.dependency_overrides[get_model_catalogs] = lambda: _service_with_fake_codex(
+        ["gpt-5.6-sol"]
+    )
+    try:
+        live = await client.get("/agents", headers=as_user(users["contributor"]))
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+    assert live.status_code == 200, live.text
+    codex = next(item for item in live.json()["items"] if item["name"] == "codex")
     assert codex["satisfying_credential_id"] == credential_id
     assert codex["model_catalog"]["state"] == "credential_derived"
-    assert codex["model_catalog"]["choices"]
-    assert all(
-        choice.startswith("openai/") for choice in codex["model_catalog"]["choices"]
+    assert codex["model_catalog"]["choices"] == ["openai/gpt-5.6-sol"]
+
+    class _DownCodex:
+        def __init__(self, provider) -> None:
+            self._provider = provider
+
+        async def list_models(self, credential, freshness):
+            del credential, freshness
+            from ge_core.adapters.model_catalogs import _unavailable
+            from ge_core.ports.model_gateway import CatalogUnavailableReason
+
+            return _unavailable(
+                self._provider,
+                "codex debug models",
+                CatalogUnavailableReason.PROVIDER_UNAVAILABLE,
+            )
+
+    api_app.dependency_overrides[get_model_catalogs] = lambda: (
+        build_model_catalog_service(object(), cli_adapters={"codex": _DownCodex})
     )
+    try:
+        down = await client.get("/agents", headers=as_user(users["contributor"]))
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+    codex = next(item for item in down.json()["items"] if item["name"] == "codex")
+    assert codex["model_catalog"]["choices"] == []
+    assert codex["model_catalog"]["freshness"] == CatalogFreshness.UNAVAILABLE.value
+    assert codex["model_catalog"]["reason"] == "provider_unavailable"
 
 
 async def test_an_antigravity_token_makes_the_agy_harness_selectable(

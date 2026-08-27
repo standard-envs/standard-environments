@@ -71,6 +71,7 @@ from ge_core.models.credential import (
 )
 from ge_core.ports.meter import CostMeter, enforce_ceiling
 from ge_core.ports.model_gateway import (
+    CatalogFreshness,
     ModelCredentialRef,
     ModelGateway,
     ModelRoute,
@@ -151,12 +152,15 @@ async def _validate_models_for_selected_credential(
         raise JobSubmissionRefused("models require one exact runnable agent credential")
     allowed: set[str] = set()
     sources = 0
+    unavailable: list[str] = []
     for agent in agents if service is not None else ():
         assert service is not None
         row = service.provider_for_harness(agent)
         if row is None or row.credential_provider is not credential.provider:
             continue
         served = await service.catalog(row.id)
+        if served.freshness is CatalogFreshness.UNAVAILABLE and served.reason:
+            unavailable.append(f"{row.id} catalog {served.reason.value}")
         allowed |= {model.harbor_model_name for model in served.models}
         sources += 1
     catalog = next(
@@ -178,10 +182,13 @@ async def _validate_models_for_selected_credential(
         )
     disallowed = sorted(set(models) - allowed)
     if disallowed:
+        # A dead catalog is the actual story, not "models not allowed"
+        # (Devin, PR 103) — name it so the caller retries, not re-picks.
+        detail = f" ({'; '.join(unavailable)})" if unavailable else ""
         raise JobSubmissionRefused(
             "models not allowed for credential "
             f"{credential.credential_id} ({credential.provider.value}/"
-            f"{credential.kind.value}): " + ", ".join(disallowed)
+            f"{credential.kind.value}): " + ", ".join(disallowed) + detail
         )
 
 
