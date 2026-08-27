@@ -84,6 +84,10 @@ def _effort_values() -> str:
     agy = MODEL_PROVIDERS["agy"]
     rows = []
     for model in agy.frozen_models:
+        if len(model.efforts) > 1:
+            # The trigger pairs each slug with ONE required effort; a
+            # multi-effort slug needs a trigger redesign first (Devin, PR 103).
+            raise ValueError(f"agy slug {model.slug!r} has multiple efforts")
         effort = f"'{next(iter(model.efforts))}'" if model.efforts else "NULL"
         rows.append(f"    ({model.slug!r}, {effort})".replace('"', "'"))
     return ",\n".join(rows)

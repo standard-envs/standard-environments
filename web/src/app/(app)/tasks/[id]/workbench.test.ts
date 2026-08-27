@@ -226,6 +226,20 @@ describe("selectAvailableTargets", () => {
     expect(runTargetRefusal(roster, legacyTargets)).toMatch(/live server models/);
   });
 
+  /* A CLI catalog is models-present but NOT an openrouter route; ordered
+     runs admitted it and the server refused the launch (Devin, PR 103). */
+  it("refuses ordered runs that include a CLI-catalog harness", () => {
+    const cli: AgentRosterEntry = {
+      ...liveAgent("codex"),
+      credentialProvider: "openai",
+    };
+    const ordered = [target, { ...target, harness: "codex" }];
+
+    expect(runTargetRefusal([liveAgent("aider"), cli], ordered)).toMatch(
+      /live server models/,
+    );
+  });
+
   it("preserves the legacy single-agent runtime-default path", () => {
     const roster: readonly AgentRosterEntry[] = [
       {

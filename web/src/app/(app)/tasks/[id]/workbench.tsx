@@ -131,9 +131,17 @@ export function Workbench({ taskId }: { taskId: string }) {
   const startRun = useCallback(() => {
     const first = selectedTargets[0];
     if (!first) return;
-    const liveCatalog = roster.find(
-      (agent) => agent.name === first.harness,
-    )?.modelCatalog.models;
+    const firstAgent = roster.find((agent) => agent.name === first.harness);
+    /* The targets path is the openrouter ROUTE machinery; a CLI harness with
+       a live catalog is not routed — models-present was the wrong
+       discriminator and refused every CLI run (Devin, PR 103). */
+    const routed = Boolean(
+      firstAgent?.credentialProvider === "openrouter" &&
+        firstAgent.modelCatalog.models,
+    );
+    const cliModelName = firstAgent?.modelCatalog.models?.find(
+      (model) => model.providerModelId === first.providerModelId,
+    )?.harborModelName;
     setConfiguring(false);
     const judge = judgeCredentialId || undefined;
     /* Tiered agy slugs REQUIRE their measured effort; efforts[0] is safe
@@ -162,7 +170,7 @@ export function Workbench({ taskId }: { taskId: string }) {
                 : {}),
             }
           : undefined;
-    const request = liveCatalog
+    const request = routed
       ? startPlatformRun(
           selectedTargets,
           undefined,
@@ -172,7 +180,8 @@ export function Workbench({ taskId }: { taskId: string }) {
         )
       : startPlatformRun(
           first.harness,
-          first.providerModelId,
+          // Submit validates harbor-shaped names; a CLI pick is a bare slug.
+          cliModelName ?? first.providerModelId,
           selectedCredentialId,
           judge,
           judgeEnv,
@@ -512,11 +521,14 @@ export function runTargetRefusal(
   }
   if (
     chosenTargets.length > 1 &&
-    chosenTargets.some(
-      (target) =>
-        !roster.find((agent) => agent.name === target.harness)?.modelCatalog
-          .models,
-    )
+    chosenTargets.some((target) => {
+      const agent = roster.find((entry) => entry.name === target.harness);
+      // Ordered runs ride the openrouter ROUTE; a CLI catalog is not a route
+      // (Devin, PR 103 — models-present admitted CLI harnesses here).
+      return (
+        agent?.credentialProvider !== "openrouter" || !agent.modelCatalog.models
+      );
+    })
   ) {
     return "Ordered multi-harness runs require live server models.";
   }
