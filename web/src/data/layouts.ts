@@ -76,6 +76,35 @@ export const trialReviewLayout: LayoutConfig = {
         },
       ],
     },
+    /**
+     * The verifier's own verdict, for a trial the platform actually ran.
+     *
+     * A separate slot rather than a third tab beside the two below, because
+     * the two below are fed from the preview fixtures and this one is fed from
+     * `GET /trials/{id}/rewards` plus the `reward-details.json` trace. A slot
+     * per data source is what lets the trial page mount the one it has: an API
+     * trial has a verifier verdict and no authored rubric, and hosting both in
+     * one slot would put a loud missing-resource card next to real content.
+     *
+     * `showGate: false` — the nop/oracle ladder is a fact about the *task*
+     * version, and it has its own panel on the task page (SPEC R9: a panel
+     * that showed one scope as the other is the confusion to prevent).
+     */
+    verifier: {
+      presentation: "stack",
+      instances: [
+        {
+          instanceId: "tr-verifier",
+          moduleId: "verifier-panel",
+          config: {
+            showGate: false,
+            collapsePassing: false,
+            showReasoning: true,
+            showWeights: true,
+          },
+        },
+      ],
+    },
     grading: {
       presentation: "tabs",
       instances: [

@@ -2,6 +2,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   TrialStreamError,
+  fetchRecordedTrajectory,
+  fetchTrialTrace,
+  fetchTrialTraces,
+  fetchTrialVerifier,
   streamTrial,
   type TrialStreamEvent,
 } from "./trial-stream";
@@ -309,5 +313,169 @@ describe("streamTrial", () => {
       "complete",
     ]);
     expect(cancelled).toBe(true);
+  });
+});
+
+describe("trial traces", () => {
+  const TRIAL = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
+
+  function routed(routes: Record<string, unknown>) {
+    return vi.fn((url: string) => {
+      const path = url.replace(/^https?:\/\/[^/]+/, "");
+      if (!(path in routes)) {
+        return Promise.resolve(new Response("null", { status: 404 }));
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify(routes[path]), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+    });
+  }
+
+  it("lists traces and maps the wire shape to camel case", async () => {
+    vi.stubGlobal(
+      "fetch",
+      routed({
+        [`/trials/${TRIAL}/artifacts`]: [
+          {
+            name: "agent/antigravity-cli.txt",
+            kind: "agent-transcript",
+            media_type: "text/plain",
+            size_bytes: 210146,
+            modified_at: "2026-08-26T22:20:00Z",
+            truncated: false,
+          },
+        ],
+      }),
+    );
+
+    const traces = await fetchTrialTraces(TRIAL, "dev-contributor");
+
+    expect(traces).toEqual([
+      {
+        name: "agent/antigravity-cli.txt",
+        kind: "agent-transcript",
+        mediaType: "text/plain",
+        sizeBytes: 210146,
+        modifiedAt: "2026-08-26T22:20:00Z",
+        truncated: false,
+      },
+    ]);
+  });
+
+  it("treats a 404 as no traces rather than as a failure", async () => {
+    vi.stubGlobal("fetch", routed({}));
+
+    await expect(fetchTrialTraces(TRIAL, "dev-contributor")).resolves.toEqual([]);
+    await expect(
+      fetchTrialTrace(TRIAL, "harbor.log", "dev-contributor"),
+    ).resolves.toBeNull();
+  });
+
+  it("reads the recorded trajectory from the sealed artifact", async () => {
+    /* The measured case: no trial in the live database carries a trajectory in
+       `harbor_payload` (`agent_result.rollout_details` is null for all eleven),
+       so the artifact is what actually makes an ingested trial render. */
+    vi.stubGlobal(
+      "fetch",
+      routed({
+        [`/trials/${TRIAL}`]: {
+          harbor_payload: { agent_result: { rollout_details: null } },
+        },
+        [`/trials/${TRIAL}/artifacts/agent/trajectory.json`]: {
+          name: "agent/trajectory.json",
+          kind: "agent-trajectory",
+          media_type: "application/json",
+          size_bytes: 120,
+          modified_at: "2026-08-26T22:20:00Z",
+          truncated: false,
+          text: JSON.stringify({
+            schema_version: "ATIF-v1.7",
+            agent: { name: "antigravity-cli" },
+            steps: [{ step_id: 1, source: "agent", message: "recorded" }],
+          }),
+        },
+      }),
+    );
+
+    const trajectory = await fetchRecordedTrajectory(TRIAL, "dev-contributor");
+
+    expect(trajectory?.agent.name).toBe("antigravity-cli");
+    expect(trajectory?.steps[0]?.message).toBe("recorded");
+  });
+
+  it("prefers a trajectory embedded in harbor_payload when one exists", async () => {
+    vi.stubGlobal(
+      "fetch",
+      routed({
+        [`/trials/${TRIAL}`]: {
+          harbor_payload: {
+            agent_result: {
+              rollout_details: {
+                schema_version: "ATIF-v1.7",
+                agent: { name: "codex" },
+                steps: [{ step_id: 1, source: "agent", message: "embedded" }],
+              },
+            },
+          },
+        },
+      }),
+    );
+
+    const trajectory = await fetchRecordedTrajectory(TRIAL, "dev-contributor");
+
+    expect(trajectory?.steps[0]?.message).toBe("embedded");
+  });
+
+  it("builds the verifier envelope from rewards plus the details trace", async () => {
+    vi.stubGlobal(
+      "fetch",
+      routed({
+        [`/trials/${TRIAL}/rewards`]: [
+          { dimension: "reward", value: 0.5, status: "scored" },
+          { dimension: "broken", value: null, status: "errored" },
+        ],
+        [`/trials/${TRIAL}`]: { exception_type: null },
+        [`/trials/${TRIAL}/artifacts/verifier/reward-details.json`]: {
+          name: "verifier/reward-details.json",
+          kind: "reward-details",
+          media_type: "application/json",
+          size_bytes: 40,
+          modified_at: "2026-08-26T22:20:00Z",
+          truncated: false,
+          text: JSON.stringify({ reward: { score: 0.5, criteria: [] } }),
+        },
+      }),
+    );
+
+    const verifier = await fetchTrialVerifier(TRIAL, "dev-contributor");
+
+    // An errored dimension is not a zero, so it never enters the reward map.
+    expect(verifier?.reward).toEqual({ reward: 0.5 });
+    expect(verifier?.rewardDetails).toEqual({
+      reward: { score: 0.5, criteria: [] },
+    });
+    expect(verifier?.exceptionType).toBeNull();
+  });
+
+  it("reports a void trial as a null reward with its exception type", async () => {
+    vi.stubGlobal(
+      "fetch",
+      routed({
+        [`/trials/${TRIAL}/rewards`]: [
+          { dimension: "reward", value: null, status: "errored" },
+        ],
+        [`/trials/${TRIAL}`]: { exception_type: "VerifierError" },
+      }),
+    );
+
+    const verifier = await fetchTrialVerifier(TRIAL, "dev-contributor");
+
+    // `null`, not `{}`: the panel prints "—" for a void trial and a zero bar
+    // for a graded one, and an empty map would make it print the zero.
+    expect(verifier?.reward).toBeNull();
+    expect(verifier?.exceptionType).toBe("VerifierError");
   });
 });

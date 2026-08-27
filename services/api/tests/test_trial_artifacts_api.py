@@ -1,0 +1,372 @@
+"""137.5: a trial's traces are listed and served, bounded and scrubbed.
+
+Three axes, because each one has already failed somewhere in this repo:
+
+1. **What is listed** -- only files Harbor actually wrote, whatever the grading
+   outcome. An ungraded trial with no `verifier/reward-details.json` still has
+   an agent transcript, and the principal's requirement is exactly that case:
+   "even if it doesnt grade it should show the trajectory if it completed".
+2. **Who may read** -- own always, benchmark-task always, succeeded-run always
+   (principal rulings round 2, items 1 and 7). The negative direction is
+   tested too: a stranger reading a *running* run on a private task is the
+   case the widening must not swallow.
+3. **What comes back** -- every byte through `ge_core.scrubber.scrub`, a name
+   outside the closed catalog refused before it reaches the filesystem, and a
+   symlinked trace refused rather than followed.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+from pathlib import Path
+from uuid import UUID, uuid4
+
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import Job, JobSubmission, Task, Trial
+from ge_api.services.trial_artifacts import MAX_ARTIFACT_BYTES
+from ge_api.testing import as_user
+from ge_core.models.market import CredentialSource
+from ge_core.models.review import ReviewState
+from ge_core.models.task import TaskProvenance, TaskVisibility
+from ge_core.ports.runner import RunStatus
+
+RUNNER = "dev-contributor"
+STRANGER = "dev-reviewer"
+ADMIN = "dev-admin"
+
+AGENT = "antigravity-cli"
+#: A real OpenAI-shaped key. The scrubber must mask this before publication --
+#: an agent echoing its own environment into its transcript is the leak the
+#: raw-tail floor would otherwise widen.
+LEAKED = "sk-proj-" + "A1b2C3d4E5f6G7h8" * 4
+
+
+def _digest(seed: str) -> str:
+    return "sha256:" + hashlib.sha256(seed.encode()).hexdigest()
+
+
+async def _task(
+    session: AsyncSession, *, name: str, visibility: TaskVisibility
+) -> Task:
+    task = Task(
+        org="acme",
+        name=name,
+        version=1,
+        digest=_digest(name),
+        contributor_id=RUNNER,
+        title=name.title(),
+        domain="office",
+        difficulty="medium",
+        state=ReviewState.DRAFT,
+        provenance=(
+            TaskProvenance.BENCHMARK_REFERENCE
+            if visibility is TaskVisibility.BENCHMARK
+            else TaskProvenance.CONTRIBUTED
+        ),
+    )
+    task.visibility = visibility
+    session.add(task)
+    await session.flush()
+    return task
+
+
+def _write_trial_tree(root: Path, job_id: UUID, trial_name: str) -> Path:
+    """The layout `ge_core.adapters.local_runner` actually produces on disk."""
+    job_dir = root / str(job_id)
+    output_dir = job_dir / "jobs" / str(job_id)
+    trial_dir = output_dir / trial_name
+    (trial_dir / "agent").mkdir(parents=True)
+    (trial_dir / "verifier").mkdir(parents=True)
+    (job_dir / "harbor.log").write_text("harbor: launching trial\n")
+    (trial_dir / "agent" / f"{AGENT}.txt").write_text(
+        f"thinking about the task\nexport OPENAI_API_KEY={LEAKED}\ndone\n"
+    )
+    (trial_dir / "agent" / "trajectory.json").write_text(
+        '{"schema_version":"ATIF-v1.7","agent":{"name":"antigravity-cli"},"steps":[]}'
+    )
+    return output_dir
+
+
+async def _run(
+    session: AsyncSession,
+    tmp_path: Path,
+    *,
+    task: Task | None,
+    submitted_by: str = RUNNER,
+    status: RunStatus = RunStatus.SUCCEEDED,
+    trial_name: str = "widget__abc1234",
+) -> Trial:
+    job_id = uuid4()
+    output_dir = _write_trial_tree(tmp_path, job_id, trial_name)
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            task_id=task.task_id if task is not None else None,
+            env=[],
+            credentials=[],
+            submitted_by=submitted_by,
+            status=status,
+            environment="docker",
+            harbor_job_config={},
+            output_dir=str(output_dir),
+            external_ref="4242",
+        )
+    )
+    await session.flush()
+    session.add(Job(job_id=job_id, n_total_trials=1))
+    await session.flush()
+    trial = Trial(
+        trial_id=uuid4(),
+        job_id=job_id,
+        trial_name=trial_name,
+        trial_uri=f"file://{output_dir}/{trial_name}",
+        task_id=task.task_id if task is not None else None,
+        task_name=f"acme/{task.name}" if task is not None else "acme/unindexed",
+        task_digest=task.digest if task is not None else None,
+        agent_name=AGENT,
+        model_name="gemini-3.7-flash-medium",
+        model_provider="antigravity",
+        cost_usd=None,
+        submitted_by=submitted_by,
+        credential_source=CredentialSource.UNKNOWN,
+        harbor_payload={},
+    )
+    session.add(trial)
+    await session.flush()
+    return trial
+
+
+async def test_listing_covers_written_traces_and_omits_the_ungraded_one(
+    client, session, users, tmp_path
+) -> None:
+    """An ungraded trial still has traces. That is the whole point of 137."""
+    task = await _task(session, name="listing", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/artifacts", headers=as_user(RUNNER)
+    )
+
+    assert response.status_code == 200, response.text
+    rows = response.json()
+    assert [row["name"] for row in rows] == [
+        f"agent/{AGENT}.txt",
+        "agent/trajectory.json",
+        "harbor.log",
+    ]
+    assert [row["kind"] for row in rows] == [
+        "agent-transcript",
+        "agent-trajectory",
+        "harbor-log",
+    ]
+    # No reward-details.json was written: the verifier never ran. A row for it
+    # would be a promise the fetch route cannot keep.
+    assert all(row["name"] != "verifier/reward-details.json" for row in rows)
+    assert all(row["size_bytes"] > 0 and not row["truncated"] for row in rows)
+
+
+async def test_reward_details_appears_once_the_verifier_writes_it(
+    client, session, users, tmp_path
+) -> None:
+    task = await _task(session, name="graded", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    details = (
+        Path(str(trial.trial_uri).removeprefix("file://"))
+        / "verifier"
+        / "reward-details.json"
+    )
+    details.write_text('{"reward":{"score":1.0,"criteria":[]}}')
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/artifacts", headers=as_user(RUNNER)
+    )
+
+    assert response.status_code == 200, response.text
+    assert "verifier/reward-details.json" in {row["name"] for row in response.json()}
+
+
+async def test_fetch_scrubs_every_byte_it_serves(
+    client, session, users, tmp_path
+) -> None:
+    task = await _task(session, name="scrubbed", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/agent/{AGENT}.txt",
+        headers=as_user(RUNNER),
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["name"] == f"agent/{AGENT}.txt"
+    assert body["media_type"] == "text/plain"
+    assert body["truncated"] is False
+    assert "thinking about the task" in body["text"]
+    assert LEAKED not in body["text"]
+    assert "[redacted:" in body["text"]
+
+
+async def test_oversized_transcript_serves_its_tail_and_says_so(
+    client, session, users, tmp_path
+) -> None:
+    """Refusing the biggest transcripts would hide exactly the longest runs."""
+    task = await _task(session, name="oversized", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    transcript = (
+        Path(str(trial.trial_uri).removeprefix("file://")) / "agent" / f"{AGENT}.txt"
+    )
+    transcript.write_bytes(b"x" * MAX_ARTIFACT_BYTES + b"THE-TAIL\n")
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/agent/{AGENT}.txt",
+        headers=as_user(RUNNER),
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["truncated"] is True
+    assert body["size_bytes"] == MAX_ARTIFACT_BYTES + 9
+    assert body["text"].endswith("THE-TAIL\n")
+    assert len(body["text"]) <= MAX_ARTIFACT_BYTES
+
+
+#: Names outside the closed catalog. `..` segments are asserted at the service
+#: level as well as over HTTP, because an HTTP client normalizes `../` away
+#: before the server ever sees it -- testing traversal only through the client
+#: would prove the client's behaviour, not ours.
+OUTSIDE_THE_CATALOG = (
+    "agent/setup",
+    "trial.log",
+    "result.json",
+    "%2e%2e/harbor.log",
+    "agent",
+    "",
+)
+
+
+@pytest.mark.parametrize("name", OUTSIDE_THE_CATALOG)
+async def test_a_name_outside_the_catalog_is_refused_over_http(
+    client, session, users, tmp_path, name
+) -> None:
+    task = await _task(
+        session, name=f"closed{abs(hash(name))}", visibility=TaskVisibility.PRIVATE
+    )
+    trial = await _run(session, tmp_path, task=task)
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/{name}", headers=as_user(RUNNER)
+    )
+
+    assert response.status_code == 404, response.text
+
+
+async def test_traversal_names_never_reach_the_filesystem(
+    session, users, tmp_path
+) -> None:
+    """The catalog is matched by exact name, so `..` has nothing to escape."""
+    from ge_api.services.trial_artifacts import read_artifact, resolve_trial_artifacts
+    from ge_core.ports.identity import Principal, Role
+
+    task = await _task(session, name="traversal", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    resolved = await resolve_trial_artifacts(
+        session, Principal(user_id=RUNNER, role=Role.CONTRIBUTOR), trial.trial_id
+    )
+    assert resolved is not None
+
+    for name in (
+        "../../harbor.log",
+        "agent/../../../../etc/passwd",
+        "/etc/passwd",
+        f"agent/{AGENT}.txt/../../harbor.log",
+    ):
+        assert read_artifact(resolved, name) is None, name
+
+
+async def test_a_symlinked_trace_is_refused_rather_than_followed(
+    client, session, users, tmp_path
+) -> None:
+    task = await _task(session, name="symlink", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    secret = tmp_path / "elsewhere.txt"
+    secret.write_text("operator material that is not this trial's trace\n")
+    log = Path(str(trial.trial_uri).removeprefix("file://")).parent.parent.parent
+    (log / "harbor.log").unlink()
+    os.symlink(secret, log / "harbor.log")
+
+    listing = await client.get(
+        f"/trials/{trial.trial_id}/artifacts", headers=as_user(RUNNER)
+    )
+    fetch = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/harbor.log", headers=as_user(RUNNER)
+    )
+
+    assert listing.status_code == 200, listing.text
+    assert "harbor.log" not in {row["name"] for row in listing.json()}
+    assert fetch.status_code == 404, fetch.text
+
+
+async def test_traces_follow_run_visibility(client, session, users, tmp_path) -> None:
+    """Own always, benchmark always, succeeded always -- and nothing else.
+
+    The fourth row is the one that proves this is a rule rather than an
+    absence of one: a stranger reading a *running* run on a private task.
+    """
+    private = await _task(session, name="private", visibility=TaskVisibility.PRIVATE)
+    curated = await _task(session, name="curated", visibility=TaskVisibility.BENCHMARK)
+    succeeded = await _run(session, tmp_path, task=private)
+    running = await _run(
+        session,
+        tmp_path,
+        task=private,
+        status=RunStatus.RUNNING,
+        trial_name="widget__running1",
+    )
+    benchmark_running = await _run(
+        session,
+        tmp_path,
+        task=curated,
+        status=RunStatus.RUNNING,
+        trial_name="widget__bench001",
+    )
+
+    async def visible(trial: Trial, user: str) -> int:
+        response = await client.get(
+            f"/trials/{trial.trial_id}/artifacts", headers=as_user(user)
+        )
+        return response.status_code
+
+    assert await visible(running, RUNNER) == 200  # own, whatever the status
+    assert await visible(succeeded, STRANGER) == 200  # succeeded runs are public
+    assert await visible(benchmark_running, STRANGER) == 200  # benchmark task
+    assert await visible(running, STRANGER) == 404  # private task, still running
+    assert await visible(running, ADMIN) == 200
+
+    # The fetch route applies the same predicate as the listing route: a
+    # widening that covered the list and not the content would be the leak.
+    hidden = await client.get(
+        f"/trials/{running.trial_id}/artifacts/agent/{AGENT}.txt",
+        headers=as_user(STRANGER),
+    )
+    assert hidden.status_code == 404, hidden.text
+
+
+async def test_a_trial_with_no_job_or_no_output_dir_has_no_traces(
+    client, session, users, tmp_path
+) -> None:
+    """`output_dir` is null until the runner starts; that is not an error."""
+    task = await _task(session, name="unstarted", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    job = await session.get(JobSubmission, trial.job_id)
+    assert job is not None
+    job.output_dir = None
+    await session.flush()
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/artifacts", headers=as_user(RUNNER)
+    )
+
+    assert response.status_code == 404, response.text
