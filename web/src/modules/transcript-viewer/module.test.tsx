@@ -167,6 +167,32 @@ describe("step filtering", () => {
     });
     expect(screen.getByText("No steps recorded for this trial.")).toBeInTheDocument();
   });
+
+  it("shows the promoted final answer only when no final step renders it", () => {
+    const answer = "## Reconciled\n4 rows unmatched";
+    const { rerender } = renderViewer(
+      transcriptWith([step({ id: "tool", kind: "tool", name: "sheets.read" })], {
+        finalAnswer: answer,
+      }),
+    );
+    expect(screen.getByRole("heading", { name: "Reconciled" })).toBeInTheDocument();
+
+    rerender(
+      <TranscriptViewer
+        instanceId="tv"
+        config={config()}
+        data={{
+          transcript: transcriptWith(
+            [step({ id: "final", kind: "final", name: "final answer", detail: answer })],
+            { finalAnswer: answer },
+          ),
+        }}
+        actions={{}}
+        capabilities={CAPS}
+      />,
+    );
+    expect(screen.getAllByRole("heading", { name: "Reconciled" })).toHaveLength(1);
+  });
 });
 
 /**

@@ -138,8 +138,9 @@ def _write_output_archive(
     return payload
 
 
-def _write_output_file(trial_dir: Path) -> bytes:
-    payload = f"# Direct answer\n\nkey={LEAKED}\n".encode()
+def _write_output_file(trial_dir: Path, *, payload: bytes | None = None) -> bytes:
+    if payload is None:
+        payload = f"# Direct answer\n\nkey={LEAKED}\n".encode()
     output = trial_dir / "artifacts" / "final.md"
     output.parent.mkdir(parents=True)
     output.write_bytes(payload)
@@ -310,7 +311,15 @@ async def test_oversized_markdown_preview_keeps_its_head_and_says_it_is_truncate
     task = await _task(session, name="largeoutput", visibility=TaskVisibility.PRIVATE)
     trial = await _run(session, tmp_path, task=task)
     trial_dir = Path(str(trial.trial_uri).removeprefix("file://"))
-    payload = b"THE-DOCUMENT-HEAD\n" + b"x" * MAX_ARTIFACT_BYTES + b"\nTHE-TAIL\n"
+    head = b"THE-DOCUMENT-HEAD\n"
+    secret_label = b"\nkey="
+    payload = (
+        head
+        + b"x" * (MAX_ARTIFACT_BYTES - len(head) - len(secret_label) - 8)
+        + secret_label
+        + LEAKED.encode()
+        + b"\nTHE-TAIL\n"
+    )
     _write_output_archive(trial_dir, payload=payload)
 
     response = await client.get(
@@ -325,6 +334,8 @@ async def test_oversized_markdown_preview_keeps_its_head_and_says_it_is_truncate
     assert response.status_code == 200, response.text
     assert response.json()["truncated"] is True
     assert response.json()["text"].startswith("THE-DOCUMENT-HEAD\n")
+    assert LEAKED[:16] not in response.json()["text"]
+    assert "[redacte" not in response.json()["text"]
     assert "THE-TAIL" not in response.json()["text"]
 
 
@@ -352,6 +363,32 @@ async def test_direct_manifest_file_uses_the_existing_read_and_download_routes(
     assert download.status_code == 200, download.text
     assert download.headers["content-type"].startswith("text/markdown")
     assert LEAKED not in download.text
+
+
+async def test_oversized_direct_output_lists_and_previews_the_head_as_truncated(
+    client, session, users, tmp_path
+) -> None:
+    task = await _task(session, name="largedirect", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    trial_dir = Path(str(trial.trial_uri).removeprefix("file://"))
+    payload = b"DIRECT-DOCUMENT-HEAD\n" + b"x" * MAX_ARTIFACT_BYTES + b"\nDIRECT-TAIL\n"
+    _write_output_file(trial_dir, payload=payload)
+
+    listing = await client.get(
+        f"/trials/{trial.trial_id}/artifacts", headers=as_user(RUNNER)
+    )
+    content = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/artifacts/final.md",
+        headers=as_user(RUNNER),
+    )
+
+    assert listing.status_code == 200, listing.text
+    row = next(item for item in listing.json() if item["name"] == "artifacts/final.md")
+    assert row["truncated"] is True
+    assert content.status_code == 200, content.text
+    assert content.json()["truncated"] is True
+    assert content.json()["text"].startswith("DIRECT-DOCUMENT-HEAD\n")
+    assert "DIRECT-TAIL" not in content.json()["text"]
 
 
 async def test_nested_archives_are_not_catalogued_or_served(

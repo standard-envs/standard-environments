@@ -133,7 +133,7 @@ class TrialArtifactRead(BaseModel):
 
 
 class TrialArtifactContent(TrialArtifactRead):
-    """One trace's text, scrubbed. ``text`` is the tail when ``truncated``."""
+    """Scrubbed text: trace tail or retained-output head when truncated."""
 
     text: str
 
@@ -500,16 +500,34 @@ def read_output_member(
     if not _readable_output(metadata.media_type):
         return None
     truncated = len(payload) > MAX_ARTIFACT_BYTES
-    if truncated:
-        payload = payload[:MAX_ARTIFACT_BYTES]
-    decoder = codecs.getincrementaldecoder("utf-8")("replace")
     return TrialOutputMemberContent(
         name=metadata.name,
         media_type=metadata.media_type,
         size_bytes=metadata.size_bytes,
         truncated=truncated,
-        text=scrub(decoder.decode(payload, final=not truncated)),
+        text=_scrubbed_output_head(payload),
     )
+
+
+def _scrubbed_output_head(payload: bytes) -> str:
+    """Scrub a complete bounded output before taking its preview head.
+
+    Output files and members are capped at 32 MiB, so inspecting the complete
+    value keeps a credential that straddles the 4 MiB preview boundary visible
+    to the scrubber. Truncating first would publish the credential's prefix.
+    """
+    scrubbed = scrub(payload.decode("utf-8", errors="replace")).encode("utf-8")
+    head = scrubbed[:MAX_ARTIFACT_BYTES]
+    decoder = codecs.getincrementaldecoder("utf-8")("replace")
+    text = decoder.decode(head, final=len(scrubbed) <= MAX_ARTIFACT_BYTES)
+    marker = text.rfind("[redacted:")
+    if marker > text.rfind("]"):
+        text = text[:marker]
+    else:
+        bracket = text.rfind("[")
+        if bracket >= 0 and "[redacted:".startswith(text[bracket:]):
+            text = text[:bracket]
+    return text
 
 
 def open_output_member_download(
@@ -569,7 +587,10 @@ def list_artifacts(resolved: ResolvedTrialArtifacts) -> list[TrialArtifactRead]:
                 media_type=_media_type(entry.name, entry.kind),
                 size_bytes=stat_result.st_size,
                 modified_at=datetime.fromtimestamp(stat_result.st_mtime, tz=UTC),
-                truncated=False,
+                truncated=(
+                    entry.kind == "output-file"
+                    and stat_result.st_size > MAX_ARTIFACT_BYTES
+                ),
                 members=members,
             )
         )
@@ -596,7 +617,11 @@ def read_artifact(
         os.close(descriptor)
         return None
     try:
-        payload, truncated = _read_tail(descriptor, file_stat)
+        if entry.kind == "output-file":
+            payload = _read_exact(descriptor, file_stat)
+            truncated = file_stat.st_size > MAX_ARTIFACT_BYTES
+        else:
+            payload, truncated = _read_tail(descriptor, file_stat)
     except OSError:
         return None
     finally:
@@ -612,7 +637,11 @@ def read_artifact(
         truncated=truncated,
         # Every byte, without exception. The raw transcript is whatever the
         # agent printed, and agents print their environment.
-        text=scrub(payload.decode("utf-8", errors="replace")),
+        text=(
+            _scrubbed_output_head(payload)
+            if entry.kind == "output-file"
+            else scrub(payload.decode("utf-8", errors="replace"))
+        ),
     )
 
 

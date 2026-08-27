@@ -60,6 +60,9 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
     [transcript.steps, config.showThinking],
   );
   const outline = useMemo(() => outlineTrajectory(steps), [steps]);
+  const needsFinalAnswerFallback =
+    transcript.finalAnswer !== undefined &&
+    !steps.some((step) => step.kind === "final");
 
   const running = transcript.status === "running";
 
@@ -122,6 +125,20 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
 
       {outline.output.length > 0 ? (
         <OutputPane instanceId={instanceId} steps={outline.output} running={running} />
+      ) : null}
+
+      {needsFinalAnswerFallback ? (
+        <div className="border-b border-border-soft px-3 py-2">
+          <div className="flex items-baseline gap-2.5">
+            <Glyph tone="ok" size="lg" className="font-normal">
+              ✓
+            </Glyph>
+            <span className="font-mono text-[12px]">Final answer</span>
+          </div>
+          <div className="mt-1 pl-[19px] text-muted">
+            <Markdown>{transcript.finalAnswer!}</Markdown>
+          </div>
+        </div>
       ) : null}
 
       {steps.length === 0 ? (

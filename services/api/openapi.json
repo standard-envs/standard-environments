@@ -7376,7 +7376,7 @@
         "type": "object"
       },
       "TrialArtifactContent": {
-        "description": "One trace's text, scrubbed. ``text`` is the tail when ``truncated``.",
+        "description": "Scrubbed text: trace tail or retained-output head when truncated.",
         "properties": {
           "kind": {
             "title": "Kind",
