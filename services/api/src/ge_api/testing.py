@@ -78,7 +78,11 @@ def worker_database_url(base: str, worker: str | None) -> str:
     url = sa.engine.make_url(base)
     if not url.database:
         return base
-    return str(url.set(database=f"{url.database}_{worker}"))
+    # str(URL) masks the password as *** in SQLAlchemy 2.0; the derived DSN
+    # must authenticate, same as everywhere else this repo renders URLs.
+    return url.set(database=f"{url.database}_{worker}").render_as_string(
+        hide_password=False
+    )
 
 
 def ensure_database(url: str) -> None:
