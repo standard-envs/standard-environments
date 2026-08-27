@@ -71,9 +71,15 @@ async def backfill_cost_metrics(
             continue
 
         values = (
-            atif_count(metrics, "total_prompt_tokens"),
-            atif_count(metrics, "total_cached_tokens"),
-            atif_count(metrics, "total_completion_tokens"),
+            trial.n_input_tokens
+            if trial.n_input_tokens is not None
+            else atif_count(metrics, "total_prompt_tokens"),
+            trial.n_cache_tokens
+            if trial.n_cache_tokens is not None
+            else atif_count(metrics, "total_cached_tokens"),
+            trial.n_output_tokens
+            if trial.n_output_tokens is not None
+            else atif_count(metrics, "total_completion_tokens"),
         )
         replaceable_false_zero = (
             trial.cost_measurement_source is CostMeasurementSource.HARBOR_CONTEXT

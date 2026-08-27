@@ -14,6 +14,7 @@ from ge_core.models.trial import CostMeasurementSource
 
 COSTED_ID = UUID("11111111-2222-4333-8444-555555555555")
 NO_COST_ID = UUID("66666666-7777-4888-8999-000000000000")
+PRESERVED_TOKENS_ID = UUID("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee")
 
 
 def test_operator_must_name_the_agent_and_can_preview() -> None:
@@ -102,3 +103,38 @@ async def test_backfill_is_selective_dry_runnable_and_idempotent(
     assert repeated.updated == 0
     assert repeated.already_current == 1
     assert repeated.skipped_no_cost == 1
+
+
+async def test_backfill_preserves_harbor_tokens_missing_from_atif(
+    session, users, tmp_path
+) -> None:
+    trial_dir = tmp_path / "preserved-tokens"
+    _trajectory(
+        trial_dir,
+        {
+            "total_cost_usd": 0.42,
+            "total_completion_tokens": 9,
+        },
+    )
+    trial = _trial(PRESERVED_TOKENS_ID, trial_dir)
+    trial.n_input_tokens = 321
+    trial.n_cache_tokens = 44
+    session.add(trial)
+    await session.commit()
+
+    report = await backfill_cost_metrics(session, agent_name="antigravity-cli")
+    await session.commit()
+
+    assert report.updated == 1
+    updated = await session.get(Trial, PRESERVED_TOKENS_ID)
+    assert (
+        updated.n_input_tokens,
+        updated.n_cache_tokens,
+        updated.n_output_tokens,
+    ) == (321, 44, 9)
+    attribution = await session.get(CostAttribution, PRESERVED_TOKENS_ID)
+    assert (
+        attribution.n_input_tokens,
+        attribution.n_cache_tokens,
+        attribution.n_output_tokens,
+    ) == (321, 44, 9)
