@@ -257,7 +257,14 @@ export function TrialOutputs({
                       Failed to read {member.name}: {(content.error as Error).message}
                     </p>
                   ) : content.data ? (
-                    <Markdown>{content.data.text}</Markdown>
+                    <>
+                      {content.data.truncated ? (
+                        <p className="mb-2 font-mono text-[10.5px] text-faint">
+                          Showing the first 4 MB. Download for the complete file.
+                        </p>
+                      ) : null}
+                      <Markdown>{content.data.text}</Markdown>
+                    </>
                   ) : (
                     <p className="text-[12px] text-faint">This output is no longer available.</p>
                   )}

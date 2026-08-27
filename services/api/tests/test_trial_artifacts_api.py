@@ -98,9 +98,14 @@ def _write_trial_tree(root: Path, job_id: UUID, trial_name: str) -> Path:
 
 
 def _write_output_archive(
-    trial_dir: Path, *, nested: bool = False, binary: bool = False
+    trial_dir: Path,
+    *,
+    nested: bool = False,
+    binary: bool = False,
+    payload: bytes | None = None,
 ) -> bytes:
-    payload = f"# Answer\n\nThe retained result.\n\nkey={LEAKED}\n".encode()
+    if payload is None:
+        payload = f"# Answer\n\nThe retained result.\n\nkey={LEAKED}\n".encode()
     archive = trial_dir / "artifacts" / "tmp" / "apex_final.tar.gz"
     archive.parent.mkdir(parents=True)
     with tarfile.open(archive, "w:gz") as bundle:
@@ -297,6 +302,30 @@ async def test_output_member_is_readable_and_downloadable_only_after_scrubbing(
     )
     assert LEAKED not in download.text
     assert "[redacted:" in download.text
+
+
+async def test_oversized_markdown_preview_keeps_its_head_and_says_it_is_truncated(
+    client, session, users, tmp_path
+) -> None:
+    task = await _task(session, name="largeoutput", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    trial_dir = Path(str(trial.trial_uri).removeprefix("file://"))
+    payload = b"THE-DOCUMENT-HEAD\n" + b"x" * MAX_ARTIFACT_BYTES + b"\nTHE-TAIL\n"
+    _write_output_archive(trial_dir, payload=payload)
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/outputs/content",
+        params={
+            "archive": "artifacts/tmp/apex_final.tar.gz",
+            "member": "app/answer.md",
+        },
+        headers=as_user(RUNNER),
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["truncated"] is True
+    assert response.json()["text"].startswith("THE-DOCUMENT-HEAD\n")
+    assert "THE-TAIL" not in response.json()["text"]
 
 
 async def test_direct_manifest_file_uses_the_existing_read_and_download_routes(

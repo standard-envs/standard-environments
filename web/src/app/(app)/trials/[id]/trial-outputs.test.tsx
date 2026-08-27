@@ -70,7 +70,7 @@ it("lists outputs, renders Markdown inline, and leaves every member downloadable
           name: "app/answer.md",
           media_type: "text/markdown",
           size_bytes: 1440,
-          truncated: false,
+          truncated: true,
           text: "# Retained answer\n\nA readable result.",
         }),
         { status: 200, headers: { "content-type": "application/json" } },
@@ -98,6 +98,7 @@ it("lists outputs, renders Markdown inline, and leaves every member downloadable
   expect(
     await screen.findByRole("heading", { name: "Retained answer" }),
   ).toBeInTheDocument();
+  expect(screen.getByText(/showing the first 4 MB/i)).toBeInTheDocument();
 });
 
 it("surfaces a direct manifest file alongside archived outputs", async () => {

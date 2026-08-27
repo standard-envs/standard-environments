@@ -501,13 +501,14 @@ def read_output_member(
         return None
     truncated = len(payload) > MAX_ARTIFACT_BYTES
     if truncated:
-        payload = _drop_partial_prefix(payload[-MAX_ARTIFACT_BYTES:])
+        payload = payload[:MAX_ARTIFACT_BYTES]
+    decoder = codecs.getincrementaldecoder("utf-8")("replace")
     return TrialOutputMemberContent(
         name=metadata.name,
         media_type=metadata.media_type,
         size_bytes=metadata.size_bytes,
         truncated=truncated,
-        text=scrub(payload.decode("utf-8", errors="replace")),
+        text=scrub(decoder.decode(payload, final=not truncated)),
     )
 
 
