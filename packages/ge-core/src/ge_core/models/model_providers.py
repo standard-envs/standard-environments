@@ -204,11 +204,6 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                     for model in AGY_MODELS
                 ),
                 effort_env="AGY_MODEL_EFFORT",
-                # Proven live (job 3990fc52, 2026-08-27): the default verifier
-                # image predates the agy judge patch (ticket 138.D).
-                disabled_reason=(
-                    "verifier image lacks the agy judge — image rollout pending"
-                ),
             ),
         )
     }

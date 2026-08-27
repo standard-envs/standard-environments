@@ -40,7 +40,7 @@ SUPPORTED_HARBOR_VERSION = "0.21.0"
 SUPPORTED_HARBOR_PIN = "git+5197e85b4885"
 HARBOR_SCHEMA_VERSION = "1.4"
 DEFAULT_AGENT_IMAGE = "ge-minimal:0.1.0"
-DEFAULT_VERIFIER_IMAGE = "ge-verifier:0.3.0"
+DEFAULT_VERIFIER_IMAGE = "ge-verifier:0.4.0"
 
 _IDENTITY = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]*/[a-zA-Z0-9][a-zA-Z0-9._-]*$")
 _GUID = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
