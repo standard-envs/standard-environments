@@ -36,6 +36,7 @@ check gets deleted.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import shutil
@@ -149,6 +150,11 @@ async def inspect_labels(reference: str) -> tuple[dict[str, str] | None, str | N
             process.communicate(), timeout=INSPECT_TIMEOUT_SECONDS
         )
     except TimeoutError:
+        # Reap the wedged inspect; a timed-out child left running is a leak
+        # against a hung daemon (Devin, PR 102).
+        with contextlib.suppress(ProcessLookupError):
+            process.kill()
+        await process.wait()
         return (
             None,
             f"docker image inspect timed out after {INSPECT_TIMEOUT_SECONDS:.0f}s",
