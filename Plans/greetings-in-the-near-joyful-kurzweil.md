@@ -307,6 +307,16 @@ CHECK/trigger derivation, `JUDGE_MODEL_VALUES` frozen sets, and the
 ModelGateway adapters all keyed off ONE provider table, migrations
 asserting against it rather than restating it.
 
+**Principal sharpening (2026-08-27): the provider record's axes.** The
+abstraction must cover ALL access modes in one shape, not per-provider
+one-offs. Each provider row declares: access mode (subscription/membership
+CLI — codex, claude, agy — vs API key — openrouter), credential provider +
+kinds, catalog source (live-enumerated / frozen-probed / shape-admitted),
+admission rule, and which surfaces consume it (run-side agents, judge-side,
+or both). Everything downstream — settings catalogs, web JUDGE_SOURCES,
+/judges/models, roster derivation, DB CHECKs — derives from these rows.
+Test: adding a provider touches exactly one row plus its adapter.
+
 ### 130 — Domain categorization (survey-grounded)
 
 **Context.** One writer: parse_bundle in services/bundles.py —
