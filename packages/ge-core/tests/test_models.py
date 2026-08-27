@@ -80,13 +80,17 @@ def _gate(**overrides) -> ValidityGateResult:
     return ValidityGateResult(**(base | overrides))
 
 
-def test_the_gate_passes_only_when_all_five_checks_pass() -> None:
+def test_the_gate_passes_only_when_every_check_passes() -> None:
+    """Canary is provenance, not a check (principal ruling, 2026-08-27):
+    counting it made PASSING unreachable for the imported corpus, whose
+    tasks legitimately carry no canary of ours. A missing canary therefore
+    no longer fails the gate; the remaining checks all still do."""
     assert _gate().passed
     assert not _gate(
         nop_reward=0.2
     ).passed  # a do-nothing agent scored: measures nothing
     assert not _gate(oracle_reward=0.9).passed  # unsolvable
-    assert not _gate(canary_present=False).passed
+    assert _gate(canary_present=False).passed  # provenance only, by ruling
     assert not _gate(schema_valid=False).passed
     assert not _gate(quality_check_passed=False).passed
 

@@ -21,15 +21,19 @@ function json(body: unknown, status = 200): Response {
 
 function runWire(overrides: Record<string, unknown> = {}) {
   return {
+    /* The landed RunRead wire (reconciled at integration, 2026-08-27):
+       task_org / dataset_id+dataset_name / agents[] / models[] /
+       best_reward replaced the planning-contract names. */
     job_id: JOB_ID,
     task_id: TASK_ID,
     task_name: "world131-ib-05",
-    org: "apex-agents",
-    dataset: "apex-agents/apex-agents",
-    agent: "codex",
-    model: "gpt-5.4",
+    task_org: "apex-agents",
+    dataset_id: "3ca16ac3-0000-4000-8000-000000000001",
+    dataset_name: "apex-agents/apex-agents",
+    agents: ["codex"],
+    models: ["gpt-5.4"],
     status: "succeeded",
-    reward: 1,
+    best_reward: 1,
     cost_usd: 0.36,
     last_error: null,
     submitted_at: "2026-08-27T02:15:00Z",
@@ -143,7 +147,7 @@ describe("fetchRuns", () => {
         page([
           runWire({
             status: "failed",
-            reward: null,
+            best_reward: null,
             finished_at: null,
             trial_ids: [],
             last_error: "worker: image pull failed for ghcr.io/ge/verifier",

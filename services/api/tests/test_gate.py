@@ -172,7 +172,9 @@ def _row(**overrides) -> dict:
         ({"nop_reward": 0.5}, GateOutcome.NOP_POSITIVE),
         ({"oracle_reward": 0.3}, GateOutcome.ORACLE_BELOW_ONE),
         ({"quality_check_passed": False}, GateOutcome.CHECKS_FAILED),
-        ({"canary_present": False}, GateOutcome.CHECKS_FAILED),
+        # canary is provenance, not a check (principal ruling, 2026-08-27):
+        # its absence no longer moves the outcome.
+        ({"canary_present": False}, GateOutcome.PASSING),
         ({"nop_exceptions": 1, "nop_reward": None}, GateOutcome.VOID),
         ({"oracle_exceptions": 2, "oracle_reward": None}, GateOutcome.VOID),
         (
@@ -237,7 +239,9 @@ def test_passing_means_exactly_what_passed_means() -> None:
     stored row is asserted below, and the pipeline that gets it there is in
     `services/api/tests/test_task_check_rung.py`.
     """
-    for outcome_field in ("canary_present", "schema_valid", "quality_check_passed"):
+    # canary_present deliberately absent from this loop: it is provenance,
+    # not a check, and no longer participates in `passed` (ruling 2026-08-27).
+    for outcome_field in ("schema_valid", "quality_check_passed"):
         model = GateModel(
             task_id=uuid4(),
             digest="sha256:" + "f" * 64,
@@ -245,6 +249,12 @@ def test_passing_means_exactly_what_passed_means() -> None:
         )
         assert model.passed is False
         assert model.outcome is not GateOutcome.PASSING
+    canary_free = GateModel(
+        task_id=uuid4(),
+        digest="sha256:" + "f" * 64,
+        **_row(canary_present=False),
+    )
+    assert canary_free.passed is True
 
 
 async def test_a_stored_task_row_can_reach_passing(session, task) -> None:
