@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import time
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import replace
 from pathlib import Path
@@ -114,9 +115,30 @@ def ensure_database(url: str) -> None:
                 return
             # The name is derived from our own configuration, never from test
             # input, and identifiers cannot be bound as parameters.
-            connection.execute(
-                sa.text(f'CREATE DATABASE "{target.database}"')  # noqa: S608
-            )
+            #
+            # Retried: under xdist every worker creates its own database at
+            # the same moment, and CREATE DATABASE fails outright while a
+            # sibling's copy holds template1 ("source database is being
+            # accessed by other users"). A duplicate-database error means a
+            # sibling won the race for OUR name, which is success.
+            for attempt in range(10):
+                try:
+                    connection.execute(
+                        sa.text(f'CREATE DATABASE "{target.database}"')  # noqa: S608
+                    )
+                    return
+                except sa.exc.OperationalError as exc:
+                    if "already exists" in str(exc):
+                        return
+                    if "being accessed by other users" not in str(exc):
+                        raise
+                    if attempt == 9:
+                        raise
+                    time.sleep(0.2 * (attempt + 1))
+                except sa.exc.ProgrammingError as exc:
+                    if "already exists" in str(exc):
+                        return
+                    raise
     finally:
         engine.dispose()
 
