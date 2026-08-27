@@ -18,7 +18,10 @@ Three axes, because each one has already failed somewhere in this repo:
 from __future__ import annotations
 
 import hashlib
+import io
+import json
 import os
+import tarfile
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -29,6 +32,7 @@ from ge_api.db.tables import Job, JobSubmission, Task, Trial
 from ge_api.services.trial_artifacts import (
     _DOWNLOAD_READ_BYTES,
     MAX_ARTIFACT_BYTES,
+    download_filename,
 )
 from ge_api.testing import as_user
 from ge_core.models.market import CredentialSource
@@ -91,6 +95,63 @@ def _write_trial_tree(root: Path, job_id: UUID, trial_name: str) -> Path:
         '{"schema_version":"ATIF-v1.7","agent":{"name":"antigravity-cli"},"steps":[]}'
     )
     return output_dir
+
+
+def _write_output_archive(
+    trial_dir: Path, *, nested: bool = False, binary: bool = False
+) -> bytes:
+    payload = f"# Answer\n\nThe retained result.\n\nkey={LEAKED}\n".encode()
+    archive = trial_dir / "artifacts" / "tmp" / "apex_final.tar.gz"
+    archive.parent.mkdir(parents=True)
+    with tarfile.open(archive, "w:gz") as bundle:
+        member = tarfile.TarInfo("app/answer.md")
+        member.size = len(payload)
+        bundle.addfile(member, io.BytesIO(payload))
+        if nested:
+            nested_payload = b"not opened"
+            nested_member = tarfile.TarInfo("app/bundle.zip")
+            nested_member.size = len(nested_payload)
+            bundle.addfile(nested_member, io.BytesIO(nested_payload))
+        if binary:
+            binary_payload = b"\x00\xffsecret=" + LEAKED.encode() + b"\x01"
+            binary_member = tarfile.TarInfo("app/result.bin")
+            binary_member.size = len(binary_payload)
+            bundle.addfile(binary_member, io.BytesIO(binary_payload))
+    (trial_dir / "artifacts" / "manifest.json").write_text(
+        json.dumps(
+            [
+                {
+                    "source": "/tmp/apex_final.tar.gz",
+                    "destination": "artifacts/tmp/apex_final.tar.gz",
+                    "type": "file",
+                    "status": "ok",
+                    "service": None,
+                }
+            ]
+        )
+    )
+    return payload
+
+
+def _write_output_file(trial_dir: Path) -> bytes:
+    payload = f"# Direct answer\n\nkey={LEAKED}\n".encode()
+    output = trial_dir / "artifacts" / "final.md"
+    output.parent.mkdir(parents=True)
+    output.write_bytes(payload)
+    (trial_dir / "artifacts" / "manifest.json").write_text(
+        json.dumps(
+            [
+                {
+                    "source": "/logs/final.md",
+                    "destination": "artifacts/final.md",
+                    "type": "file",
+                    "status": "ok",
+                    "service": None,
+                }
+            ]
+        )
+    )
+    return payload
 
 
 async def _run(
@@ -169,6 +230,191 @@ async def test_listing_covers_written_traces_and_omits_the_ungraded_one(
     # would be a promise the fetch route cannot keep.
     assert all(row["name"] != "verifier/reward-details.json" for row in rows)
     assert all(row["size_bytes"] > 0 and not row["truncated"] for row in rows)
+
+
+async def test_listing_joins_manifest_archive_members_to_the_trace_catalog(
+    client, session, users, tmp_path
+) -> None:
+    task = await _task(session, name="outputs", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    trial_dir = Path(str(trial.trial_uri).removeprefix("file://"))
+    payload = _write_output_archive(trial_dir)
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/artifacts", headers=as_user(RUNNER)
+    )
+
+    assert response.status_code == 200, response.text
+    output = next(
+        row
+        for row in response.json()
+        if row["name"] == "artifacts/tmp/apex_final.tar.gz"
+    )
+    assert output["kind"] == "output-archive"
+    assert output["media_type"] == "application/gzip"
+    assert output["members"] == [
+        {
+            "name": "app/answer.md",
+            "media_type": "text/markdown",
+            "size_bytes": len(payload),
+        }
+    ]
+
+
+async def test_output_member_is_readable_and_downloadable_only_after_scrubbing(
+    client, session, users, tmp_path
+) -> None:
+    task = await _task(session, name="outputread", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    trial_dir = Path(str(trial.trial_uri).removeprefix("file://"))
+    _write_output_archive(trial_dir)
+    params = {
+        "archive": "artifacts/tmp/apex_final.tar.gz",
+        "member": "app/answer.md",
+    }
+
+    content = await client.get(
+        f"/trials/{trial.trial_id}/outputs/content",
+        params=params,
+        headers=as_user(RUNNER),
+    )
+    download = await client.get(
+        f"/trials/{trial.trial_id}/outputs/download",
+        params=params,
+        headers=as_user(RUNNER),
+    )
+
+    assert content.status_code == 200, content.text
+    assert content.json()["name"] == "app/answer.md"
+    assert content.json()["media_type"] == "text/markdown"
+    assert "The retained result" in content.json()["text"]
+    assert LEAKED not in content.json()["text"]
+    assert "[redacted:" in content.json()["text"]
+    assert download.status_code == 200, download.text
+    assert download.headers["content-type"].startswith("text/markdown")
+    assert download.headers["content-disposition"] == (
+        f'attachment; filename="{trial.trial_id}-app-answer.md"'
+    )
+    assert LEAKED not in download.text
+    assert "[redacted:" in download.text
+
+
+async def test_direct_manifest_file_uses_the_existing_read_and_download_routes(
+    client, session, users, tmp_path
+) -> None:
+    task = await _task(session, name="directoutput", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    trial_dir = Path(str(trial.trial_uri).removeprefix("file://"))
+    _write_output_file(trial_dir)
+
+    content = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/artifacts/final.md",
+        headers=as_user(RUNNER),
+    )
+    download = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/artifacts/final.md/download",
+        headers=as_user(RUNNER),
+    )
+
+    assert content.status_code == 200, content.text
+    assert content.json()["kind"] == "output-file"
+    assert content.json()["media_type"] == "text/markdown"
+    assert LEAKED not in content.json()["text"]
+    assert download.status_code == 200, download.text
+    assert download.headers["content-type"].startswith("text/markdown")
+    assert LEAKED not in download.text
+
+
+async def test_nested_archives_are_not_catalogued_or_served(
+    client, session, users, tmp_path
+) -> None:
+    task = await _task(session, name="nested", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    trial_dir = Path(str(trial.trial_uri).removeprefix("file://"))
+    _write_output_archive(trial_dir, nested=True)
+
+    listing = await client.get(
+        f"/trials/{trial.trial_id}/artifacts", headers=as_user(RUNNER)
+    )
+    refused = await client.get(
+        f"/trials/{trial.trial_id}/outputs/download",
+        params={
+            "archive": "artifacts/tmp/apex_final.tar.gz",
+            "member": "app/bundle.zip",
+        },
+        headers=as_user(RUNNER),
+    )
+
+    archive = next(row for row in listing.json() if row["kind"] == "output-archive")
+    assert [member["name"] for member in archive["members"]] == ["app/answer.md"]
+    assert refused.status_code == 404, refused.text
+
+
+async def test_output_members_follow_run_visibility(
+    client, session, users, tmp_path
+) -> None:
+    task = await _task(session, name="privateoutput", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    trial_dir = Path(str(trial.trial_uri).removeprefix("file://"))
+    _write_output_archive(trial_dir)
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/outputs/content",
+        params={
+            "archive": "artifacts/tmp/apex_final.tar.gz",
+            "member": "app/answer.md",
+        },
+        headers=as_user(STRANGER),
+    )
+
+    assert response.status_code == 404, response.text
+
+
+async def test_binary_output_download_preserves_bytes_while_scrubbing(
+    client, session, users, tmp_path
+) -> None:
+    task = await _task(session, name="binaryoutput", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    trial_dir = Path(str(trial.trial_uri).removeprefix("file://"))
+    _write_output_archive(trial_dir, binary=True)
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/outputs/download",
+        params={
+            "archive": "artifacts/tmp/apex_final.tar.gz",
+            "member": "app/result.bin",
+        },
+        headers=as_user(RUNNER),
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.content.startswith(b"\x00\xffsecret=")
+    assert LEAKED.encode() not in response.content
+    assert b"[redacted:openai-api-key]" in response.content
+    assert response.content.endswith(b"\x01")
+
+
+async def test_output_archive_and_member_caps_are_enforced(
+    client, session, users, tmp_path, monkeypatch
+) -> None:
+    import ge_api.services.trial_artifacts as artifacts
+
+    task = await _task(session, name="outputcaps", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    trial_dir = Path(str(trial.trial_uri).removeprefix("file://"))
+    _write_output_archive(trial_dir)
+    route = f"/trials/{trial.trial_id}/artifacts"
+
+    monkeypatch.setattr(artifacts, "MAX_OUTPUT_MEMBER_BYTES", 8)
+    member_limited = await client.get(route, headers=as_user(RUNNER))
+    archive = next(
+        row for row in member_limited.json() if row["kind"] == "output-archive"
+    )
+    assert archive["members"] == []
+
+    monkeypatch.setattr(artifacts, "MAX_OUTPUT_ARCHIVE_BYTES", 1)
+    archive_limited = await client.get(route, headers=as_user(RUNNER))
+    assert all(row["kind"] != "output-archive" for row in archive_limited.json())
 
 
 async def test_reward_details_appears_once_the_verifier_writes_it(
@@ -506,3 +752,11 @@ def test_safe_cut_covers_every_multiline_scrub_shape() -> None:
         "a new multi-line scrub shape must teach trial_artifacts._safe_cut its "
         "straddle rule before streamed downloads may cut inside it"
     )
+
+
+def test_output_member_name_cannot_inject_a_download_header() -> None:
+    trial_id = uuid4()
+
+    filename = download_filename(trial_id, 'app/"answer"\r\nX-Evil: yes.md')
+
+    assert filename == f"{trial_id}-app-answer-X-Evil-yes.md"

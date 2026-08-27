@@ -1,0 +1,93 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, it, vi } from "vitest";
+
+import type { TrialTrace } from "@/data/trial-stream";
+
+import { TrialOutputs, resolveOutputHref } from "./trial-outputs";
+
+const TRIAL = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
+const ARCHIVE = "artifacts/tmp/apex_final.tar.gz";
+const ROWS: readonly TrialTrace[] = [
+  {
+    name: ARCHIVE,
+    kind: "output-archive",
+    mediaType: "application/gzip",
+    sizeBytes: 62_000_000,
+    modifiedAt: "2026-08-27T10:00:00Z",
+    truncated: false,
+    members: [
+      { name: "app/answer.md", mediaType: "text/markdown", sizeBytes: 1440 },
+      { name: "app/report.pdf", mediaType: "application/pdf", sizeBytes: 2400 },
+    ],
+  },
+];
+
+afterEach(() => vi.unstubAllGlobals());
+
+it("resolves a unique relative final-answer link to its retained output", () => {
+  expect(resolveOutputHref("answer.md", ROWS)).toMatch(/^#output-/);
+  expect(resolveOutputHref("https://example.com/answer.md", ROWS)).toBe(
+    "https://example.com/answer.md",
+  );
+});
+
+it("lists outputs, renders Markdown inline, and leaves every member downloadable", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      expect(new URL(url).searchParams.get("member")).toBe("app/answer.md");
+      return new Response(
+        JSON.stringify({
+          name: "app/answer.md",
+          media_type: "text/markdown",
+          size_bytes: 1440,
+          truncated: false,
+          text: "# Retained answer\n\nA readable result.",
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }),
+  );
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const user = userEvent.setup();
+  render(
+    <QueryClientProvider client={queryClient}>
+      <TrialOutputs trialId={TRIAL} devUserId="dev-contributor" rows={ROWS} />
+    </QueryClientProvider>,
+  );
+
+  expect(screen.getByRole("heading", { name: "outputs" })).toBeInTheDocument();
+  expect(screen.getAllByRole("button", { name: "download" })).toHaveLength(2);
+  await user.click(screen.getByRole("button", { name: "app/answer.md" }));
+  expect(
+    await screen.findByRole("heading", { name: "Retained answer" }),
+  ).toBeInTheDocument();
+});
+
+it("surfaces a direct manifest file alongside archived outputs", () => {
+  const direct: readonly TrialTrace[] = [
+    {
+      name: "artifacts/final.md",
+      kind: "output-file",
+      mediaType: "text/markdown",
+      sizeBytes: 800,
+      modifiedAt: "2026-08-27T10:00:00Z",
+      truncated: false,
+      members: [],
+    },
+  ];
+  const queryClient = new QueryClient();
+
+  render(
+    <QueryClientProvider client={queryClient}>
+      <TrialOutputs trialId={TRIAL} devUserId="dev-contributor" rows={direct} />
+    </QueryClientProvider>,
+  );
+
+  expect(screen.getByRole("button", { name: "artifacts/final.md" })).toBeInTheDocument();
+  expect(resolveOutputHref("final.md", direct)).toMatch(/^#output-/);
+});

@@ -38,6 +38,8 @@ import { useIdentity } from "@/lib/identity";
 import { cn, formatUsd } from "@/lib/utils";
 import { ModuleHost } from "@/modules/host";
 
+import { TrialOutputs, resolveOutputHref } from "./trial-outputs";
+
 const TRAJECTORY = "agent/trajectory.json";
 
 export function TrialReview({ trialId }: { trialId: string }) {
@@ -146,7 +148,14 @@ export function TrialReview({ trialId }: { trialId: string }) {
       <div className="grid min-h-0 grid-cols-1 overflow-hidden lg:grid-cols-[minmax(360px,1fr)_1px_minmax(380px,1fr)]">
         <div className="min-h-0 overflow-auto">
           {transcript?.finalAnswer ? (
-            <FinalAnswer text={transcript.finalAnswer} />
+            <FinalAnswer text={transcript.finalAnswer} outputs={traces.data} />
+          ) : null}
+          {apiTrial ? (
+            <TrialOutputs
+              trialId={trialId}
+              devUserId={identity.userId}
+              rows={traces.data}
+            />
           ) : null}
           {transcript ? (
             <ModuleHost
@@ -166,7 +175,9 @@ export function TrialReview({ trialId }: { trialId: string }) {
             <Traces
               trialId={trialId}
               devUserId={identity.userId}
-              rows={traces.data}
+              rows={traces.data?.filter(
+                (row) => row.kind !== "output-archive" && row.kind !== "output-file",
+              )}
               isPending={traces.isPending}
             />
           ) : null}
@@ -218,7 +229,13 @@ export function TrialReview({ trialId }: { trialId: string }) {
  * and open by default because the whole complaint was having to hunt for it.
  * A section label and one hairline — no card, no fill, no bubble.
  */
-function FinalAnswer({ text }: { text: string }) {
+function FinalAnswer({
+  text,
+  outputs,
+}: {
+  text: string;
+  outputs: readonly TrialTrace[] | undefined;
+}) {
   const [expanded, setExpanded] = useState(false);
 
   return (
@@ -236,6 +253,7 @@ function FinalAnswer({ text }: { text: string }) {
         </button>
       </div>
       <Markdown
+        resolveHref={(href) => resolveOutputHref(href, outputs)}
         className={cn(
           "mt-1.5 text-text",
           !expanded && "max-h-[9.5rem] overflow-hidden",
@@ -301,6 +319,8 @@ const KIND_LABEL: Record<TrialTrace["kind"], string> = {
   "agent-trajectory": "recorded trajectory",
   "harbor-log": "harbor process log",
   "reward-details": "verifier detail",
+  "output-archive": "retained output archive",
+  "output-file": "retained output",
 };
 
 /**

@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   TrialStreamError,
   fetchRecordedTrajectory,
+  fetchTrialOutput,
+  fetchTrialOutputDownload,
   fetchTrialTrace,
   fetchTrialTraceDownload,
   fetchTrialTraces,
@@ -364,6 +366,91 @@ describe("trial traces", () => {
         truncated: false,
       },
     ]);
+  });
+
+  it("maps retained archive members into output rows", async () => {
+    vi.stubGlobal(
+      "fetch",
+      routed({
+        [`/trials/${TRIAL}/artifacts`]: [
+          {
+            name: "artifacts/tmp/apex_final.tar.gz",
+            kind: "output-archive",
+            media_type: "application/gzip",
+            size_bytes: 62_000_000,
+            modified_at: "2026-08-27T10:00:00Z",
+            truncated: false,
+            members: [
+              {
+                name: "app/answer.md",
+                media_type: "text/markdown",
+                size_bytes: 1440,
+              },
+            ],
+          },
+        ],
+      }),
+    );
+
+    const rows = await fetchTrialTraces(TRIAL, "dev-contributor");
+
+    expect(rows[0]).toMatchObject({
+      kind: "output-archive",
+      members: [
+        { name: "app/answer.md", mediaType: "text/markdown", sizeBytes: 1440 },
+      ],
+    });
+  });
+
+  it("reads and downloads a retained output member with explicit selectors", async () => {
+    const fetchMock = vi.fn<
+      (url: string, init?: RequestInit) => Promise<Response>
+    >(async (url) => {
+      const parsed = new URL(url);
+      expect(parsed.searchParams.get("archive")).toBe(
+        "artifacts/tmp/apex_final.tar.gz",
+      );
+      expect(parsed.searchParams.get("member")).toBe("app/answer.md");
+      if (parsed.pathname.endsWith("/content")) {
+        return new Response(
+          JSON.stringify({
+            name: "app/answer.md",
+            media_type: "text/markdown",
+            size_bytes: 30,
+            truncated: false,
+            text: "# Answer\n\nRetained result.",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response("# Answer\n\nRetained result.", { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const content = await fetchTrialOutput(
+      TRIAL,
+      "artifacts/tmp/apex_final.tar.gz",
+      "app/answer.md",
+      "dev-contributor",
+    );
+    const file = await fetchTrialOutputDownload(
+      TRIAL,
+      "artifacts/tmp/apex_final.tar.gz",
+      "app/answer.md",
+      "dev-contributor",
+    );
+
+    expect(content).toMatchObject({
+      name: "app/answer.md",
+      mediaType: "text/markdown",
+      text: "# Answer\n\nRetained result.",
+    });
+    expect(file.filename).toBe(`${TRIAL}-app-answer.md`);
+    expect(await file.blob.text()).toContain("Retained result");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(
+      fetchMock.mock.calls[0]?.[1]?.headers,
+    ).toMatchObject({ "X-Dev-User": "dev-contributor" });
   });
 
   it("treats a 404 as no traces rather than as a failure", async () => {

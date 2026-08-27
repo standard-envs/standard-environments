@@ -34,9 +34,12 @@ from ge_api.services.runs import pick_reward, trial_reward_summaries
 from ge_api.services.trial_artifacts import (
     TrialArtifactContent,
     TrialArtifactRead,
+    TrialOutputMemberContent,
     list_artifacts,
     open_artifact_download,
+    open_output_member_download,
     read_artifact,
+    read_output_member,
     resolve_trial_artifacts,
 )
 from ge_api.services.trial_projection import trial_read
@@ -338,12 +341,12 @@ async def get_trial_rewards(
 @router.get(
     "/{trial_id}/artifacts",
     response_model=list[TrialArtifactRead],
-    summary="Traces this trial produced",
+    summary="Traces and retained outputs this trial produced",
 )
 async def list_trial_artifacts(
     principal: CurrentUser, session: DbSession, trial_id: UUID
 ) -> list[TrialArtifactRead]:
-    """Every trace on disk for this trial, whatever the grading outcome.
+    """Every catalogued run artifact on disk, whatever the grading outcome.
 
     The principal's requirement is the whole design: "even if it doesnt grade
     it should show the trajectory if it completed.. clickable and you see all
@@ -364,6 +367,65 @@ async def list_trial_artifacts(
     # owns discards uncommitted work in the same request (it silently 404s the
     # second call in a test that makes two).
     return await asyncio.to_thread(list_artifacts, resolved)
+
+
+@router.get(
+    "/{trial_id}/outputs/download",
+    summary="One retained output, scrubbed, as a file",
+    response_class=StreamingResponse,
+)
+async def download_trial_output(
+    principal: CurrentUser,
+    session: DbSession,
+    trial_id: UUID,
+    archive: Annotated[str, Query(min_length=1)],
+    member: Annotated[str, Query(min_length=1)],
+) -> StreamingResponse:
+    resolved = await resolve_trial_artifacts(session, principal, trial_id)
+    if resolved is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
+        )
+    download = await asyncio.to_thread(
+        open_output_member_download, resolved, archive, member
+    )
+    if download is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"no output {member!r} for trial {trial_id}",
+        )
+    await session.close()
+    return StreamingResponse(
+        download.chunks,
+        media_type=download.media_type,
+        headers={"Content-Disposition": f'attachment; filename="{download.filename}"'},
+    )
+
+
+@router.get(
+    "/{trial_id}/outputs/content",
+    response_model=TrialOutputMemberContent,
+    summary="One retained text output, bounded and scrubbed",
+)
+async def get_trial_output(
+    principal: CurrentUser,
+    session: DbSession,
+    trial_id: UUID,
+    archive: Annotated[str, Query(min_length=1)],
+    member: Annotated[str, Query(min_length=1)],
+) -> TrialOutputMemberContent:
+    resolved = await resolve_trial_artifacts(session, principal, trial_id)
+    if resolved is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
+        )
+    output = await asyncio.to_thread(read_output_member, resolved, archive, member)
+    if output is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"no readable output {member!r} for trial {trial_id}",
+        )
+    return output
 
 
 @router.get(

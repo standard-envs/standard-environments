@@ -70,16 +70,42 @@ const COMPONENTS: Components = {
   ),
 };
 
+function componentsWithLinks(resolveHref?: (href: string) => string): Components {
+  if (!resolveHref) return COMPONENTS;
+  return {
+    ...COMPONENTS,
+    a: ({ children, href }) => {
+      const resolved = resolveHref(href ?? "");
+      const local = resolved.startsWith("#");
+      return (
+        <a
+          href={resolved}
+          target={local ? undefined : "_blank"}
+          rel={local ? undefined : "noopener noreferrer"}
+          className="text-accent underline underline-offset-2"
+        >
+          {children}
+        </a>
+      );
+    },
+  };
+}
+
 export function Markdown({
   children,
   className,
+  resolveHref,
 }: {
   children: string;
   className?: string;
+  resolveHref?: (href: string) => string;
 }) {
   return (
     <div className={cn("text-[12.5px] leading-[1.6] break-words", className)}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={COMPONENTS}>
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        components={componentsWithLinks(resolveHref)}
+      >
         {children}
       </ReactMarkdown>
     </div>

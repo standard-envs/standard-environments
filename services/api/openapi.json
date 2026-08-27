@@ -7386,6 +7386,14 @@
             "title": "Media Type",
             "type": "string"
           },
+          "members": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/TrialArtifactMemberRead"
+            },
+            "title": "Members",
+            "type": "array"
+          },
           "modified_at": {
             "format": "date-time",
             "title": "Modified At",
@@ -7420,8 +7428,31 @@
         "title": "TrialArtifactContent",
         "type": "object"
       },
+      "TrialArtifactMemberRead": {
+        "properties": {
+          "media_type": {
+            "title": "Media Type",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "media_type",
+          "size_bytes"
+        ],
+        "title": "TrialArtifactMemberRead",
+        "type": "object"
+      },
       "TrialArtifactRead": {
-        "description": "One trace a trial produced, as a listing row.\n\nDeliberately not in ``schemas.py``: the artifact routes are the only thing\nthat returns these, and the module that computes them is the module that\nshould own their shape.",
+        "description": "One trace or retained output a trial produced, as a listing row.\n\nDeliberately not in ``schemas.py``: the artifact routes are the only thing\nthat returns these, and the module that computes them is the module that\nshould own their shape.",
         "properties": {
           "kind": {
             "title": "Kind",
@@ -7430,6 +7461,14 @@
           "media_type": {
             "title": "Media Type",
             "type": "string"
+          },
+          "members": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/TrialArtifactMemberRead"
+            },
+            "title": "Members",
+            "type": "array"
           },
           "modified_at": {
             "format": "date-time",
@@ -7948,6 +7987,39 @@
           "artifacts_digest"
         ],
         "title": "TrialDetail",
+        "type": "object"
+      },
+      "TrialOutputMemberContent": {
+        "properties": {
+          "media_type": {
+            "title": "Media Type",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "media_type",
+          "size_bytes",
+          "truncated",
+          "text"
+        ],
+        "title": "TrialOutputMemberContent",
         "type": "object"
       },
       "TrialRead": {
@@ -14965,7 +15037,7 @@
     },
     "/trials/{trial_id}/artifacts": {
       "get": {
-        "description": "Every trace on disk for this trial, whatever the grading outcome.\n\nThe principal's requirement is the whole design: \"even if it doesnt grade\nit should show the trajectory if it completed.. clickable and you see all\ntraces available in the run\". So this lists what *exists* -- an ungraded\ntrial still has an agent transcript and a harbor log -- and never invents a\nrow for a file Harbor did not write.\n\nVisibility: exactly the trial's (`trial_traces_visible_to` \u2014 own or\npublic task; rulings 7, 13-14).",
+        "description": "Every catalogued run artifact on disk, whatever the grading outcome.\n\nThe principal's requirement is the whole design: \"even if it doesnt grade\nit should show the trajectory if it completed.. clickable and you see all\ntraces available in the run\". So this lists what *exists* -- an ungraded\ntrial still has an agent transcript and a harbor log -- and never invents a\nrow for a file Harbor did not write.\n\nVisibility: exactly the trial's (`trial_traces_visible_to` \u2014 own or\npublic task; rulings 7, 13-14).",
         "operationId": "listTrialArtifacts",
         "parameters": [
           {
@@ -15021,7 +15093,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Traces this trial produced",
+        "summary": "Traces and retained outputs this trial produced",
         "tags": [
           "trials"
         ]
@@ -15153,6 +15225,157 @@
           }
         },
         "summary": "One trace, whole and scrubbed, as a file",
+        "tags": [
+          "trials"
+        ]
+      }
+    },
+    "/trials/{trial_id}/outputs/content": {
+      "get": {
+        "operationId": "getTrialOutput",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trial_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Trial Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "archive",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Archive",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "member",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Member",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrialOutputMemberContent"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "One retained text output, bounded and scrubbed",
+        "tags": [
+          "trials"
+        ]
+      }
+    },
+    "/trials/{trial_id}/outputs/download": {
+      "get": {
+        "operationId": "downloadTrialOutput",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trial_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Trial Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "archive",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Archive",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "member",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Member",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "One retained output, scrubbed, as a file",
         "tags": [
           "trials"
         ]
