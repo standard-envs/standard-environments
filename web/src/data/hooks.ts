@@ -23,6 +23,7 @@ import type { ActionEnvelope, ResourceEnvelope } from "@/modules/types";
 
 import * as api from "./client";
 import * as authoringApi from "./authoring-client";
+import * as fixtures from "./fixtures";
 import * as datasetApi from "./dataset-client";
 import * as forkComparisonApi from "./fork-comparison-client";
 import {
@@ -632,6 +633,13 @@ export function useWorkspace(
      preview reads GET /tasks/{id}/workspace — ONE call: task and criteria
      both select from this single query (each hitting the endpoint doubled
      every workbench load — Devin, PR 101). */
+  /* The demo/fixture trial view passes the fixture TASK_ID, which is not a
+     server task — fetching the workspace for it 404s and wiped the trial
+     page once an identity was present (Devin, PR 101). The fixture id is
+     the one known non-server task; everything else with an identity reads
+     the live workspace. */
+  const fixtureTask = taskId === fixtures.TASK_ID;
+  const liveWorkspace = Boolean(taskId) && Boolean(devUserId) && !fixtureTask;
   const previewWorkspace = useQuery({
     queryKey: ["task-preview-workspace", taskId, devUserId],
     queryFn: () =>
@@ -639,20 +647,20 @@ export function useWorkspace(
         taskId as string,
         devUserId as string,
       ),
-    enabled: Boolean(taskId) && Boolean(devUserId) && !authoringMode,
+    enabled: liveWorkspace && !authoringMode,
   });
   const task = useQuery({
     queryKey: queryKeys.task(taskId),
     queryFn: () => api.fetchTask(taskId as string),
-    enabled: Boolean(taskId) && !devUserId && !authoringMode,
+    enabled: Boolean(taskId) && !liveWorkspace && !authoringMode,
   });
   const criteria = useQuery({
     queryKey: queryKeys.criteria(taskId),
     queryFn: () => api.fetchCriteria(taskId as string),
-    enabled: Boolean(taskId) && !devUserId && !authoringMode,
+    enabled: Boolean(taskId) && !liveWorkspace && !authoringMode,
   });
-  const taskData = devUserId ? previewWorkspace.data?.task : task.data;
-  const criteriaData = devUserId
+  const taskData = liveWorkspace ? previewWorkspace.data?.task : task.data;
+  const criteriaData = liveWorkspace
     ? previewWorkspace.data?.criteria
     : criteria.data;
   const trials = useQuery({
