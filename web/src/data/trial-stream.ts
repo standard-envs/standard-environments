@@ -472,6 +472,38 @@ export async function fetchTrialTrace(
   return { ...toTrace(wire), text: wire.text };
 }
 
+/** The name the download route puts in `Content-Disposition`, recomputed here
+ *  because CORS does not expose that header to the browser. */
+export function traceDownloadName(trialId: string, name: string): string {
+  return `${trialId}-${name.replaceAll("/", "-")}`;
+}
+
+/** One trace as a file: the WHOLE scrubbed artifact, not the 4 MiB tail. */
+export async function fetchTrialTraceDownload(
+  trialId: string,
+  name: string,
+  devUserId: string,
+): Promise<{ readonly filename: string; readonly blob: Blob }> {
+  const path = `/trials/${encodeURIComponent(trialId)}/artifacts/${name
+    .split("/")
+    .map(encodeURIComponent)
+    .join("/")}/download`;
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    method: "GET",
+    headers: { "X-Dev-User": devUserId },
+  });
+  if (!response.ok) {
+    throw new Error(`Artifact download failed with HTTP ${response.status}`);
+  }
+  return { filename: traceDownloadName(trialId, name), blob: await response.blob() };
+}
+
+/** What the sealed trajectory read produced: a document, or a tail too big to
+ *  parse (which is still evidence, and used to render as nothing at all). */
+export type RecordedTrajectory =
+  | { readonly kind: "trajectory"; readonly trajectory: AtifTrajectory }
+  | { readonly kind: "truncated"; readonly text: string; readonly sizeBytes: number };
+
 /**
  * The recorded ATIF trajectory of an ingested trial.
  *
@@ -492,21 +524,30 @@ export async function fetchTrialTrace(
 export async function fetchRecordedTrajectory(
   trialId: string,
   devUserId: string,
-): Promise<AtifTrajectory | null> {
+): Promise<RecordedTrajectory | null> {
   const detail = await traceJson(
     `/trials/${encodeURIComponent(trialId)}`,
     devUserId,
   );
   const embedded = embeddedTrajectory(detail);
-  if (embedded) return embedded;
+  if (embedded) return { kind: "trajectory", trajectory: embedded };
   const artifact = await fetchTrialTrace(
     trialId,
     "agent/trajectory.json",
     devUserId,
   );
-  if (artifact === null || artifact.truncated) return null;
+  if (artifact === null) return null;
+  // A tail is not a document, but it is what the run left behind: reporting it
+  // as `truncated` is what lets the page render the tail plus a download link
+  // rather than an empty timeline (140.C3).
+  if (artifact.truncated) {
+    return { kind: "truncated", text: artifact.text, sizeBytes: artifact.sizeBytes };
+  }
   try {
-    return trajectorySchema.parse(JSON.parse(artifact.text));
+    return {
+      kind: "trajectory",
+      trajectory: trajectorySchema.parse(JSON.parse(artifact.text)),
+    };
   } catch {
     return null;
   }

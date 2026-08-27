@@ -4,6 +4,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { StepKind, TranscriptStep } from "@/contracts";
 import { Glyph } from "@/components/ui/chip";
+import { Markdown } from "@/components/ui/markdown";
+import {
+  TOOL_RUN_COLLAPSE_THRESHOLD,
+  outlineTrajectory,
+  type TranscriptTurn,
+} from "./trajectory-turns";
 import { cn, formatDuration, formatUsd } from "@/lib/utils";
 
 import type { ModuleProps } from "../types";
@@ -21,6 +27,15 @@ const GLYPH: Record<StepKind, { char: string; tone: "accent" | "faint" | "ok" | 
   output: { char: "›", tone: "faint" },
 };
 
+/**
+ * One trial, turn by turn (ticket 140.B).
+ *
+ * Three registers and no fourth: agent prose is markdown at full width, tool
+ * calls are one dense mono line each (a run of more than three collapses
+ * behind its count), and setup/context stays the collapsed one-liner it was.
+ * No bubbles and no cards — separation is hairlines and the mono/sans
+ * distinction, which is what keeps a forty-step run readable in one screen.
+ */
 export default function TranscriptViewer({ instanceId, config, data }: Props) {
   const transcript = data.transcript;
   const steps = useMemo(
@@ -34,8 +49,7 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
           transcript.steps.filter((s) => s.kind !== "think"),
     [transcript.steps, config.showThinking],
   );
-  const rows = useMemo(() => steps.filter((s) => s.kind !== "output"), [steps]);
-  const output = useMemo(() => steps.filter((s) => s.kind === "output"), [steps]);
+  const outline = useMemo(() => outlineTrajectory(steps), [steps]);
 
   const running = transcript.status === "running";
 
@@ -63,17 +77,18 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
         <span>{formatUsd(transcript.costUsd)}{running ? " estimated" : ""}</span>
       </div>
 
-      {rows.map((step) => (
-        <Step
-          key={step.id}
+      {outline.turns.map((turn) => (
+        <Turn
+          key={turn.id}
           instanceId={instanceId}
-          step={step}
+          turn={turn}
+          chrome={outline.multiTurn}
           config={config}
         />
       ))}
 
-      {output.length > 0 ? (
-        <OutputPane instanceId={instanceId} steps={output} running={running} />
+      {outline.output.length > 0 ? (
+        <OutputPane instanceId={instanceId} steps={outline.output} running={running} />
       ) : null}
 
       {steps.length === 0 ? (
@@ -87,6 +102,153 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
 
 function Sep() {
   return <span className="text-faint">·</span>;
+}
+
+/** A turn: its prelude, then its beats. Chrome only when there are several. */
+function Turn({
+  instanceId,
+  turn,
+  chrome,
+  config,
+}: {
+  instanceId: string;
+  turn: TranscriptTurn;
+  chrome: boolean;
+  config: TranscriptViewerConfig;
+}) {
+  return (
+    <section>
+      {chrome ? (
+        <div className="flex items-baseline gap-2 border-b border-border-soft bg-panel px-3 py-1 font-mono text-[10.5px] uppercase tracking-wide text-faint">
+          turn {turn.index}
+        </div>
+      ) : null}
+      {turn.prelude.map((step) => (
+        <Step key={step.id} instanceId={instanceId} step={step} config={config} />
+      ))}
+      {turn.blocks.map((block) =>
+        block.kind === "prose" ? (
+          <Prose
+            key={block.step.id}
+            instanceId={instanceId}
+            step={block.step}
+            config={config}
+          />
+        ) : (
+          <ToolRun
+            key={block.steps[0]?.id}
+            instanceId={instanceId}
+            steps={block.steps}
+            config={config}
+          />
+        ),
+      )}
+    </section>
+  );
+}
+
+/**
+ * Agent prose. Markdown at full width, with the step's own label above it —
+ * the label is what makes "which of these paragraphs is the final answer"
+ * answerable without a bubble or a colour.
+ */
+function Prose({
+  instanceId,
+  step,
+  config,
+}: {
+  instanceId: string;
+  step: TranscriptStep;
+  config: TranscriptViewerConfig;
+}) {
+  const [open, setOpen] = useState(config.expandPayloads);
+  const glyph = GLYPH[step.kind];
+  const dense = config.density === "dense";
+
+  return (
+    <div className={cn("border-b border-border-soft px-3", dense ? "py-1.5" : "py-2")}>
+      <div className="flex items-baseline gap-2.5">
+        <Glyph tone={glyph.tone} size="lg" className="font-normal">
+          {glyph.char}
+        </Glyph>
+        <span className="min-w-0 flex-1 font-mono text-[12px]">{step.name}</span>
+        <Meta step={step} config={config} />
+      </div>
+      {step.detail ? (
+        <div className="mt-1 pl-[19px] text-muted">
+          <Markdown>{step.detail}</Markdown>
+        </div>
+      ) : null}
+      {step.payload ? (
+        <div className="mt-1 pl-[19px]">
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={() => setOpen((v) => !v)}
+            className="font-mono text-[10.5px] uppercase tracking-wide text-faint hover:text-muted"
+          >
+            {open ? "− detail" : "+ detail"}
+          </button>
+          {open ? <Payload instanceId={instanceId} step={step} /> : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * A run of tool calls. Four or more collapse behind their count: the docx
+ * complaint was that command noise buries the narrative, and a run of forty
+ * `bash` calls is one line until someone asks for it.
+ */
+function ToolRun({
+  instanceId,
+  steps,
+  config,
+}: {
+  instanceId: string;
+  steps: readonly TranscriptStep[];
+  config: TranscriptViewerConfig;
+}) {
+  const collapsible = steps.length > TOOL_RUN_COLLAPSE_THRESHOLD;
+  const [open, setOpen] = useState(!collapsible);
+  const names = useMemo(
+    () => [...new Set(steps.map((step) => step.name))].join(" · "),
+    [steps],
+  );
+
+  return (
+    <div>
+      {collapsible ? (
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen((value) => !value)}
+          className="flex w-full items-baseline gap-2.5 border-b border-border-soft px-3 py-1.5 text-left hover:bg-elev"
+        >
+          <Glyph tone="accent" size="lg" className="font-normal">
+            ⚙
+          </Glyph>
+          <span className="shrink-0 font-mono text-[12px]">
+            {steps.length} tool calls
+          </span>
+          <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-faint">
+            {names}
+          </span>
+          <span className="shrink-0 font-mono text-[10.5px] text-faint">
+            {open ? "−" : "+"}
+          </span>
+        </button>
+      ) : null}
+      {open ? (
+        <div className={cn(collapsible && "ml-3 border-l border-border")}>
+          {steps.map((step) => (
+            <Step key={step.id} instanceId={instanceId} step={step} config={config} />
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
 }
 
 /**
@@ -146,6 +308,7 @@ function OutputPane({
   );
 }
 
+/** One dense line: glyph, name, a one-line detail, expandable to the payload. */
 function Step({
   instanceId,
   step,
@@ -184,26 +347,48 @@ function Step({
             {step.detail}
           </div>
         </div>
-        {config.showTokens && step.tokens ? (
-          <span className="shrink-0 font-mono text-[10.5px] text-faint">
-            {step.tokens.input}↓ {step.tokens.output}↑
-          </span>
-        ) : null}
-        {config.showTimings ? (
-          <span className="shrink-0 font-mono text-[10.5px] text-faint">
-            {formatDuration(step.durationMs)}
-          </span>
-        ) : null}
+        <Meta step={step} config={config} />
       </div>
 
       {open && step.payload ? (
-        <pre
-          id={`${instanceId}-${step.id}-payload`}
-          className="mx-3 mb-2.5 overflow-x-auto rounded-[var(--radius)] border border-border bg-panel px-3 py-2.5 font-mono text-[11.5px] leading-[1.7] text-muted"
-        >
-          {step.payload}
-        </pre>
+        <div className="pl-3">
+          <Payload instanceId={instanceId} step={step} />
+        </div>
       ) : null}
     </div>
+  );
+}
+
+function Meta({
+  step,
+  config,
+}: {
+  step: TranscriptStep;
+  config: TranscriptViewerConfig;
+}) {
+  return (
+    <>
+      {config.showTokens && step.tokens ? (
+        <span className="shrink-0 font-mono text-[10.5px] text-faint">
+          {step.tokens.input}↓ {step.tokens.output}↑
+        </span>
+      ) : null}
+      {config.showTimings ? (
+        <span className="shrink-0 font-mono text-[10.5px] text-faint">
+          {formatDuration(step.durationMs)}
+        </span>
+      ) : null}
+    </>
+  );
+}
+
+function Payload({ instanceId, step }: { instanceId: string; step: TranscriptStep }) {
+  return (
+    <pre
+      id={`${instanceId}-${step.id}-payload`}
+      className="mx-3 mb-2.5 overflow-x-auto rounded-[var(--radius)] border border-border bg-panel px-3 py-2.5 font-mono text-[11.5px] leading-[1.7] text-muted"
+    >
+      {step.payload}
+    </pre>
   );
 }

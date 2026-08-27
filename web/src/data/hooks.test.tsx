@@ -1583,6 +1583,98 @@ describe("useWorkspace with a live trial", () => {
     });
   });
 
+  /**
+   * The promoted final answer (ticket 140.A).
+   *
+   * The `kind: "final"` row only ever appears when the last agent step made no
+   * tool call, so a run that ends by writing a file had no visible answer at
+   * all. `finalAnswer` is the last agent *message*, whatever else that step did.
+   */
+  it("surfaces the last agent message as the final answer, tool calls or not", () => {
+    const transcript = transcriptFromAtif(
+      liveRef,
+      {
+        schema_version: "ATIF-v1.7",
+        agent: { name: "codex" },
+        steps: [
+          { step_id: 1, source: "agent", message: "## Reconciled\n4 rows unmatched" },
+          {
+            step_id: 2,
+            source: "agent",
+            tool_calls: [
+              { tool_call_id: "c1", function_name: "write_file", arguments: {} },
+            ],
+          },
+        ],
+      },
+      "complete",
+    );
+
+    expect(transcript.finalAnswer).toBe("## Reconciled\n4 rows unmatched");
+    // The timeline is unchanged: promotion adds a field, it does not restage
+    // the rows a reader already knows how to read.
+    expect(transcript.steps.map((s) => s.kind)).toEqual(["think", "tool"]);
+  });
+
+  it("promotes nothing while the trial is still running", () => {
+    const transcript = transcriptFromAtif(
+      liveRef,
+      {
+        schema_version: "ATIF-v1.7",
+        agent: { name: "codex" },
+        steps: [
+          { step_id: 1, source: "agent", message: "still working" },
+          {
+            step_id: 2,
+            source: "agent",
+            tool_calls: [{ tool_call_id: "c1", function_name: "bash", arguments: {} }],
+          },
+        ],
+      },
+      "running",
+    );
+
+    expect(transcript.finalAnswer).toBeUndefined();
+  });
+
+  it("promotes nothing on the raw floor, where the pane is the whole output", () => {
+    const transcript = transcriptFromAtif(
+      liveRef,
+      {
+        schema_version: "ATIF-v1.7-preview",
+        agent: { name: "antigravity-cli" },
+        steps: [{ step_id: 1, source: "agent", message: "patching\n" }],
+      },
+      "complete",
+    );
+
+    expect(transcript.finalAnswer).toBeUndefined();
+    expect(transcript.steps[0]?.kind).toBe("output");
+  });
+
+  it("redacts the promoted final answer like every other text path", () => {
+    const secret = `sk-ant-api03-${"W".repeat(40)}`;
+    const transcript = transcriptFromAtif(
+      liveRef,
+      {
+        schema_version: "ATIF-v1.7",
+        agent: { name: "codex" },
+        steps: [
+          {
+            step_id: 1,
+            source: "agent",
+            tool_calls: [{ tool_call_id: "c1", function_name: "bash", arguments: {} }],
+          },
+          { step_id: 2, source: "agent", message: `done, used ${secret}` },
+        ],
+      },
+      "complete",
+    );
+
+    expect(transcript.finalAnswer).not.toContain(secret);
+    expect(transcript.finalAnswer).toContain("redacted:anthropic-api-key");
+  });
+
   it("keeps step rows once a trajectory shows any structure", () => {
     const transcript = transcriptFromAtif(
       liveRef,

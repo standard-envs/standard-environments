@@ -26,7 +26,10 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import Job, JobSubmission, Task, Trial
-from ge_api.services.trial_artifacts import MAX_ARTIFACT_BYTES
+from ge_api.services.trial_artifacts import (
+    _DOWNLOAD_READ_BYTES,
+    MAX_ARTIFACT_BYTES,
+)
 from ge_api.testing import as_user
 from ge_core.models.market import CredentialSource
 from ge_core.models.review import ReviewState
@@ -350,6 +353,122 @@ async def test_traces_follow_run_visibility(client, session, users, tmp_path) ->
         headers=as_user(STRANGER),
     )
     assert hidden.status_code == 404, hidden.text
+
+
+async def test_download_serves_the_whole_file_as_a_scrubbed_attachment(
+    client, session, users, tmp_path
+) -> None:
+    """140.C: the same visibility and the same scrub, as a file rather than
+    a JSON envelope."""
+    task = await _task(session, name="download", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    trajectory = (
+        Path(str(trial.trial_uri).removeprefix("file://")) / "agent" / "trajectory.json"
+    )
+
+    transcript = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/agent/{AGENT}.txt/download",
+        headers=as_user(RUNNER),
+    )
+    recorded = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/agent/trajectory.json/download",
+        headers=as_user(RUNNER),
+    )
+
+    assert transcript.status_code == 200, transcript.text
+    assert transcript.headers["content-type"].startswith("text/plain")
+    assert transcript.headers["content-disposition"] == (
+        f'attachment; filename="{trial.trial_id}-agent-{AGENT}.txt"'
+    )
+    assert "thinking about the task" in transcript.text
+    assert LEAKED not in transcript.text
+    assert "[redacted:" in transcript.text
+    # A file with nothing to mask arrives byte-identical to the one on disk.
+    assert recorded.headers["content-type"].startswith("application/json")
+    assert recorded.content == trajectory.read_bytes()
+
+
+async def test_download_is_whole_where_the_json_route_serves_a_tail(
+    client, session, users, tmp_path
+) -> None:
+    """The 4 MiB tail bound is a property of the JSON envelope, not of the
+    artifact; a secret straddling a read boundary is still masked."""
+    task = await _task(session, name="wholefile", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    transcript = (
+        Path(str(trial.trial_uri).removeprefix("file://")) / "agent" / f"{AGENT}.txt"
+    )
+    head = b"THE-HEAD\n"
+    filler = b"y" * 79 + b"\n"
+    # The secret opens 20 bytes before the first read boundary, so its bytes
+    # arrive in two different `os.pread` results.
+    lead = filler * ((_DOWNLOAD_READ_BYTES - len(head) - 20) // len(filler))
+    pad = b"z" * (_DOWNLOAD_READ_BYTES - len(head) - len(lead) - 20)
+    body = head + lead + pad + f"export KEY={LEAKED}\n".encode()
+    transcript.write_bytes(body + filler * (MAX_ARTIFACT_BYTES // len(filler)))
+    on_disk = transcript.stat().st_size
+    assert on_disk > MAX_ARTIFACT_BYTES
+
+    downloaded = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/agent/{AGENT}.txt/download",
+        headers=as_user(RUNNER),
+    )
+    envelope = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/agent/{AGENT}.txt",
+        headers=as_user(RUNNER),
+    )
+
+    assert downloaded.status_code == 200, downloaded.text
+    assert LEAKED not in downloaded.text
+    assert downloaded.text.startswith("THE-HEAD\n")
+    assert downloaded.text.endswith("y" * 79 + "\n")
+    # Only the secret changed length, so the whole file is otherwise intact.
+    assert len(downloaded.content) == on_disk - len(LEAKED) + len(
+        "[redacted:openai-api-key]"
+    )
+    assert envelope.json()["truncated"] is True
+    assert "THE-HEAD" not in envelope.json()["text"]
+
+
+async def test_download_refuses_a_name_outside_the_catalog(
+    client, session, users, tmp_path
+) -> None:
+    task = await _task(session, name="dlclosed", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/agent/setup/download",
+        headers=as_user(RUNNER),
+    )
+
+    assert response.status_code == 404, response.text
+
+
+async def test_download_follows_run_visibility(
+    client, session, users, tmp_path
+) -> None:
+    """The new route reuses `trial_traces_visible_to`; a stranger on a private
+    task gets the same 404 the JSON route gives."""
+    private = await _task(session, name="dlprivate", visibility=TaskVisibility.PRIVATE)
+    curated = await _task(
+        session, name="dlcurated", visibility=TaskVisibility.BENCHMARK
+    )
+    mine = await _run(session, tmp_path, task=private)
+    benchmark = await _run(
+        session, tmp_path, task=curated, trial_name="widget__bench777"
+    )
+
+    async def status_for(trial: Trial, user: str) -> int:
+        response = await client.get(
+            f"/trials/{trial.trial_id}/artifacts/agent/trajectory.json/download",
+            headers=as_user(user),
+        )
+        return response.status_code
+
+    assert await status_for(mine, RUNNER) == 200
+    assert await status_for(mine, STRANGER) == 404
+    assert await status_for(mine, ADMIN) == 200
+    assert await status_for(benchmark, STRANGER) == 200
 
 
 async def test_a_trial_with_no_job_or_no_output_dir_has_no_traces(

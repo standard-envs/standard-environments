@@ -34,9 +34,11 @@ one shared public-task clause; see :func:`trial_traces_visible_to`.
 
 from __future__ import annotations
 
+import codecs
 import os
 import re
 import stat
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -65,6 +67,16 @@ MAX_ARTIFACT_BYTES = 4 * 1024 * 1024
 #: A file larger than this is not a trace we are willing to stat, open, and
 #: seek through on an API worker thread.
 MAX_SOURCE_BYTES = 512 * 1024 * 1024
+
+#: Download streaming: bytes per read, and the buffer thresholds that keep the
+#: scrubber's window bounded (140.C). `_MAX_BUFFER_CHARS` is the pathological
+#: escape hatch for a file with no safe cut point at all.
+_DOWNLOAD_READ_BYTES = 1024 * 1024
+_FLUSH_CHARS = 1024 * 1024
+_MAX_BUFFER_CHARS = 16 * 1024 * 1024
+
+#: `bearer` whose `\s+` may have swallowed the newline we want to cut at.
+_DANGLING_BEARER = re.compile(r"[Bb][Ee][Aa][Rr][Ee][Rr]\s*$")
 
 _ARTIFACT_KIND_MEDIA = {
     "agent-transcript": "text/plain",
@@ -109,6 +121,17 @@ class _Entry:
     root: Path
     segments: tuple[str, ...]
     filename: str
+
+
+@dataclass(frozen=True, slots=True)
+class ArtifactDownload:
+    """One artifact as a stream of scrubbed text, plus what to call the file."""
+
+    name: str
+    kind: str
+    media_type: str
+    filename: str
+    chunks: Iterator[str]
 
 
 @dataclass(frozen=True, slots=True)
@@ -260,6 +283,90 @@ def read_artifact(
         # agent printed, and agents print their environment.
         text=scrub(payload.decode("utf-8", errors="replace")),
     )
+
+
+def download_filename(trial_id: UUID, name: str) -> str:
+    """`<trial>-agent-trajectory.json`: two trials' trajectories must not
+    collide in one download directory."""
+    return f"{trial_id}-{name.replace('/', '-')}"
+
+
+def open_artifact_download(
+    resolved: ResolvedTrialArtifacts, name: str
+) -> ArtifactDownload | None:
+    """The FULL scrubbed artifact as a bounded-memory stream (140.C).
+
+    No 4 MiB tail cap here -- that bound exists so one JSON response stays
+    small, and the whole point of a download is the part it cuts off.
+    """
+    entry = next((item for item in _catalog(resolved) if item.name == name), None)
+    if entry is None:
+        return None
+    opened = _open_entry(entry)
+    if opened is None:
+        return None
+    descriptor, file_stat = opened
+    return ArtifactDownload(
+        name=entry.name,
+        kind=entry.kind,
+        media_type=_ARTIFACT_KIND_MEDIA[entry.kind],
+        filename=download_filename(resolved.trial_id, entry.name),
+        chunks=_scrubbed_chunks(descriptor, file_stat),
+    )
+
+
+def _scrubbed_chunks(descriptor: int, file_stat: os.stat_result) -> Iterator[str]:
+    """Read the file forwards, scrubbing each buffered window before it leaves.
+
+    Blocking; `StreamingResponse` iterates a sync generator in a threadpool.
+    """
+    decoder = codecs.getincrementaldecoder("utf-8")("replace")
+    size = file_stat.st_size
+    buffer = ""
+    offset = 0
+    try:
+        while offset < size:
+            chunk = os.pread(
+                descriptor, min(_DOWNLOAD_READ_BYTES, size - offset), offset
+            )
+            if not chunk:
+                break
+            offset += len(chunk)
+            buffer += decoder.decode(chunk)
+            if len(buffer) < _FLUSH_CHARS:
+                continue
+            cut = _safe_cut(buffer)
+            if cut is None:
+                if len(buffer) < _MAX_BUFFER_CHARS:
+                    continue
+                cut = len(buffer)
+            yield scrub(buffer[:cut])
+            buffer = buffer[cut:]
+        buffer += decoder.decode(b"", final=True)
+        if buffer:
+            yield scrub(buffer)
+    finally:
+        os.close(descriptor)
+
+
+def _safe_cut(buffer: str) -> int | None:
+    """The largest newline no scrubber pattern can straddle, or ``None``.
+
+    Only `bearer` (whitespace-separated) and PEM blocks (`[\\s\\S]*?`) span
+    lines, so a newline outside both is a cut point a secret cannot cross.
+    """
+    end = len(buffer)
+    for _ in range(4):
+        index = buffer.rfind("\n", 0, end)
+        if index < 0:
+            return None
+        head = buffer[: index + 1]
+        if head.count("-----BEGIN ") != head.count("-----END "):
+            return None
+        if not _DANGLING_BEARER.search(head[-16:]):
+            return index + 1
+        end = index
+    return None
 
 
 # -- the hardened reader ----------------------------------------------------

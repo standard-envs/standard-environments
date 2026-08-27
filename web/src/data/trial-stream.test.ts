@@ -4,6 +4,7 @@ import {
   TrialStreamError,
   fetchRecordedTrajectory,
   fetchTrialTrace,
+  fetchTrialTraceDownload,
   fetchTrialTraces,
   fetchTrialVerifier,
   streamTrial,
@@ -400,10 +401,15 @@ describe("trial traces", () => {
       }),
     );
 
-    const trajectory = await fetchRecordedTrajectory(TRIAL, "dev-contributor");
+    const source = await fetchRecordedTrajectory(TRIAL, "dev-contributor");
 
-    expect(trajectory?.agent.name).toBe("antigravity-cli");
-    expect(trajectory?.steps[0]?.message).toBe("recorded");
+    expect(source?.kind).toBe("trajectory");
+    expect(source?.kind === "trajectory" && source.trajectory.agent.name).toBe(
+      "antigravity-cli",
+    );
+    expect(
+      source?.kind === "trajectory" && source.trajectory.steps[0]?.message,
+    ).toBe("recorded");
   });
 
   it("prefers a trajectory embedded in harbor_payload when one exists", async () => {
@@ -424,9 +430,71 @@ describe("trial traces", () => {
       }),
     );
 
-    const trajectory = await fetchRecordedTrajectory(TRIAL, "dev-contributor");
+    const source = await fetchRecordedTrajectory(TRIAL, "dev-contributor");
 
-    expect(trajectory?.steps[0]?.message).toBe("embedded");
+    expect(
+      source?.kind === "trajectory" && source.trajectory.steps[0]?.message,
+    ).toBe("embedded");
+  });
+
+  /* 140.C3: a tail is not a document, but the page used to render nothing at
+     all for it — which is how a 40 MiB trajectory looked like a missing one. */
+  it("reports a truncated trajectory as a tail instead of as nothing", async () => {
+    vi.stubGlobal(
+      "fetch",
+      routed({
+        [`/trials/${TRIAL}`]: { harbor_payload: null },
+        [`/trials/${TRIAL}/artifacts/agent/trajectory.json`]: {
+          name: "agent/trajectory.json",
+          kind: "agent-trajectory",
+          media_type: "application/json",
+          size_bytes: 9_000_000,
+          modified_at: "2026-08-27T02:20:00Z",
+          truncated: true,
+          text: '…,{"step_id":41,"source":"agent","message":"the tail"}]}',
+        },
+      }),
+    );
+
+    const source = await fetchRecordedTrajectory(TRIAL, "dev-contributor");
+
+    expect(source?.kind).toBe("truncated");
+    expect(source?.kind === "truncated" && source.sizeBytes).toBe(9_000_000);
+    expect(source?.kind === "truncated" && source.text).toContain("the tail");
+  });
+
+  it("names a download the way the API's Content-Disposition does", async () => {
+    const body = '{"schema_version":"ATIF-v1.7"}';
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(body, { status: 200 })),
+    );
+
+    const file = await fetchTrialTraceDownload(
+      TRIAL,
+      "agent/trajectory.json",
+      "dev-contributor",
+    );
+
+    expect(file.filename).toBe(`${TRIAL}-agent-trajectory.json`);
+    expect(await file.blob.text()).toBe(body);
+    expect(vi.mocked(fetch).mock.calls[0]?.[0]).toContain(
+      `/trials/${TRIAL}/artifacts/agent/trajectory.json/download`,
+    );
+    expect(
+      (vi.mocked(fetch).mock.calls[0]?.[1] as RequestInit).headers,
+    ).toMatchObject({ "X-Dev-User": "dev-contributor" });
+  });
+
+  it("surfaces a refused download rather than saving an error page", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("nope", { status: 404 })),
+    );
+
+    await expect(
+      fetchTrialTraceDownload(TRIAL, "agent/trajectory.json", "dev-contributor"),
+    ).rejects.toThrow("HTTP 404");
   });
 
   it("builds the verifier envelope from rewards plus the details trace", async () => {

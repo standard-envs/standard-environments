@@ -543,6 +543,15 @@ export interface Transcript {
   /** Null on subscription-billed runs: there is no metered cost to report. */
   readonly costUsd: number | null;
   readonly steps: readonly TranscriptStep[];
+  /**
+   * The agent's last word, promoted out of the timeline (ticket 140.A).
+   *
+   * Separate from the `final` step because the two answer different questions:
+   * a trajectory whose last agent step also called a tool has no `final` row
+   * at all, and that trajectory still ended with an answer somebody came to
+   * read. Absent on the raw floor, where the whole stream is the output.
+   */
+  readonly finalAnswer?: string;
 }
 
 /* ── Grades (rewardkit reward-details.json + our GT layer) ────────────── */
