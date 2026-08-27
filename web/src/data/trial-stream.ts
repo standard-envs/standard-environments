@@ -510,7 +510,12 @@ export async function fetchTrialTrace(
 /** The name the download route puts in `Content-Disposition`, recomputed here
  *  because CORS does not expose that header to the browser. */
 export function traceDownloadName(trialId: string, name: string): string {
-  return `${trialId}-${name.replaceAll("/", "-")}`;
+  const safeName = name
+    .replaceAll("/", "-")
+    .replace(/[^A-Za-z0-9_.-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return `${trialId}-${safeName || "artifact"}`;
 }
 
 /** One trace as a file: the WHOLE scrubbed artifact, not the 4 MiB tail. */

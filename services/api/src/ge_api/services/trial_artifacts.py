@@ -510,12 +510,7 @@ def read_output_member(
 
 
 def _scrubbed_output_head(payload: bytes) -> str:
-    """Scrub a complete bounded output before taking its preview head.
-
-    Output files and members are capped at 32 MiB, so inspecting the complete
-    value keeps a credential that straddles the 4 MiB preview boundary visible
-    to the scrubber. Truncating first would publish the credential's prefix.
-    """
+    """Scrub the whole bounded output, then take its head (137.5)."""
     scrubbed = scrub(payload.decode("utf-8", errors="replace")).encode("utf-8")
     head = scrubbed[:MAX_ARTIFACT_BYTES]
     decoder = codecs.getincrementaldecoder("utf-8")("replace")

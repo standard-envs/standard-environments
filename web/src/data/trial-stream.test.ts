@@ -10,6 +10,7 @@ import {
   fetchTrialTraces,
   fetchTrialVerifier,
   streamTrial,
+  traceDownloadName,
   type TrialStreamEvent,
 } from "./trial-stream";
 
@@ -571,6 +572,13 @@ describe("trial traces", () => {
     expect(
       (vi.mocked(fetch).mock.calls[0]?.[1] as RequestInit).headers,
     ).toMatchObject({ "X-Dev-User": "dev-contributor" });
+  });
+
+  it("sanitizes unsafe and control characters from browser download names", () => {
+    expect(traceDownloadName(TRIAL, "app/\nreport\u0000final.md")).toBe(
+      `${TRIAL}-app-report-final.md`,
+    );
+    expect(traceDownloadName(TRIAL, "\n/")).toBe(`${TRIAL}-artifact`);
   });
 
   it("surfaces a refused download rather than saving an error page", async () => {
