@@ -29,12 +29,7 @@ from ge_core.live_trajectory import (
 from ge_core.scrubber import scrub as shape_scrub
 from ge_core.scrubber import scrub_structure
 from ge_worker.live_cost import estimate_live_cost
-from ge_worker.native_tail import (
-    CodexNativeTailer,
-    NativeTailResult,
-    RawTextNativeTailer,
-    TailLimitError,
-)
+from ge_worker.native_tail import CodexNativeTailer, TailLimitError
 
 Scrub = Callable[[str], str]
 _MAX_LABEL_BYTES = 1024
@@ -47,23 +42,16 @@ _TERMINAL_STATES = frozenset(
 class LiveTrialPublisher:
     """Bridge a native projector to the durable worker/SSE file contract."""
 
-    def __init__(
-        self,
-        *,
-        tailer: CodexNativeTailer | None = None,
-        raw_tailer: RawTextNativeTailer | None = None,
-    ) -> None:
+    def __init__(self, *, tailer: CodexNativeTailer | None = None) -> None:
         self._tailer = tailer or CodexNativeTailer(estimate_cost=estimate_live_cost)
-        self._raw_tailer = raw_tailer or RawTextNativeTailer()
 
     @property
     def active_tail_count(self) -> int:
-        return self._tailer.active_tail_count + self._raw_tailer.active_tail_count
+        return self._tailer.active_tail_count
 
     def evict(self, trial: Path) -> None:
         """Release speculative native state without changing durable output."""
         self._tailer.evict(trial)
-        self._raw_tailer.evict(trial)
 
     def publish_degraded(
         self,
@@ -76,7 +64,7 @@ class LiveTrialPublisher:
         publish_if_empty: bool = True,
     ) -> LiveStreamMeta | None:
         """Publish a categorical failure without rebinding durable job state."""
-        self.evict(trial)
+        self._tailer.evict(trial)
         stream_ref, previous, published, last_step_id = self._durable_state(
             trial, job_id
         )
@@ -145,13 +133,25 @@ class LiveTrialPublisher:
             trial, job_id
         )
         if previous is not None and previous.state in _TERMINAL_STATES:
-            self.evict(trial)
+            self._tailer.evict(trial)
             return previous
         safe_agent_name = _safe_label(agent_name, scrub) or "unknown"
         safe_configured_model = _safe_label(model_name, scrub)
 
+        if agent_name != "codex":
+            self._tailer.evict(trial)
+            meta = LiveStreamMeta(
+                stream_ref=stream_ref,
+                trial_name=trial.name,
+                agent_name=safe_agent_name,
+                model_name=safe_configured_model,
+                state=LiveStreamState.UNSUPPORTED,
+                last_step_id=last_step_id,
+            )
+            return write_meta(trial, meta)
+
         try:
-            result = self._tail(trial, agent_name=agent_name, last_step_id=last_step_id)
+            result = self._tailer.tail(trial, last_step_id=last_step_id)
             steps = _scrub_steps(result.projection.steps, scrub, last_step_id)
             next_last_step_id = steps[-1]["step_id"] if steps else last_step_id
             projected_model = result.projection.agent.get("model_name")
@@ -214,7 +214,7 @@ class LiveTrialPublisher:
             )
             return write_meta(trial, meta)
         except TailLimitError as exc:
-            self.evict(trial)
+            self._tailer.evict(trial)
             meta = LiveStreamMeta(
                 stream_ref=stream_ref,
                 trial_name=trial.name,
@@ -248,20 +248,8 @@ class LiveTrialPublisher:
         except Exception:
             # The projector may have consumed bytes that were not published.
             # Every storage/scrubbing failure must rebuild from durable state.
-            self.evict(trial)
+            self._tailer.evict(trial)
             raise
-
-    def _tail(
-        self, trial: Path, *, agent_name: str, last_step_id: int
-    ) -> NativeTailResult:
-        """Codex keeps its structured projector; every other agent streams text."""
-        if agent_name == "codex":
-            self._raw_tailer.evict(trial)
-            return self._tailer.tail(trial, last_step_id=last_step_id)
-        self._tailer.evict(trial)
-        return self._raw_tailer.tail(
-            trial, last_step_id=last_step_id, agent_name=agent_name
-        )
 
     def publish_terminal(
         self,
@@ -371,7 +359,7 @@ class LiveTrialPublisher:
             durable = write_meta(trial, meta)
             return durable
         finally:
-            self.evict(trial)
+            self._tailer.evict(trial)
             remove_tail_cursor(trial)
 
     def _durable_state(
@@ -381,14 +369,14 @@ class LiveTrialPublisher:
         previous = read_meta(trial)
         published = read_latest_step_batch(trial)
         if previous is not None and not _same_stream(previous.stream_ref, stream_ref):
-            self.evict(trial)
+            self._tailer.evict(trial)
             raise ValueError("live stream job identity changed")
         if (
             published is not None
             and not _same_stream(published.stream_ref, stream_ref)
             and (published.stream_ref is not None or previous is None)
         ):
-            self.evict(trial)
+            self._tailer.evict(trial)
             raise ValueError("live batch job identity changed")
         last_step_id = max(
             0,

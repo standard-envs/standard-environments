@@ -380,7 +380,7 @@
       },
       "AgyJobEnvSelectors": {
         "additionalProperties": false,
-        "description": "`agy`, registered by the pinned RewardKit fork alongside the other two.",
+        "description": "`agy`, registered by the pinned RewardKit fork alongside the other two.\n\nNo `REWARDKIT_MODEL` variant, and that is the measured answer rather than\nan omission: the `agy` backend takes `AGY_MODEL_EFFORT`, not a model name,\nand no value of either has been exercised through the pinned transport\ntest. A selector with no reviewed consumer is process control wearing\nconfiguration's clothing.",
         "properties": {
           "REWARDKIT_JUDGE": {
             "const": "agy",
@@ -392,38 +392,6 @@
           "REWARDKIT_JUDGE"
         ],
         "title": "AgyJobEnvSelectors",
-        "type": "object"
-      },
-      "AgyModelJobEnvSelectors": {
-        "additionalProperties": false,
-        "description": "agy with a pinned judge model from the measured `agy models` catalog.\n\n`AGY_MODEL_EFFORT` pairs per slug: required and exact for effort-tiered\nslugs (agy hard-rejects them without `--effort`), refused for slugs\nmeasured to reject the flag.",
-        "properties": {
-          "AGY_MODEL_EFFORT": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Agy Model Effort"
-          },
-          "REWARDKIT_JUDGE": {
-            "const": "agy",
-            "title": "Rewardkit Judge",
-            "type": "string"
-          },
-          "REWARDKIT_MODEL": {
-            "title": "Rewardkit Model",
-            "type": "string"
-          }
-        },
-        "required": [
-          "REWARDKIT_JUDGE",
-          "REWARDKIT_MODEL"
-        ],
-        "title": "AgyModelJobEnvSelectors",
         "type": "object"
       },
       "AppSelectionBaseImageRead": {
@@ -1498,27 +1466,6 @@
         "title": "ClaudeJobEnvSelectors",
         "type": "object"
       },
-      "ClaudeModelJobEnvSelectors": {
-        "additionalProperties": false,
-        "description": "claude-code with a pinned judge model (principal, 2026-08-27: \"all\njudges need to be chooseable\"). Values validate against the shared\nregistry rather than a second literal list.",
-        "properties": {
-          "REWARDKIT_JUDGE": {
-            "const": "claude-code",
-            "title": "Rewardkit Judge",
-            "type": "string"
-          },
-          "REWARDKIT_MODEL": {
-            "title": "Rewardkit Model",
-            "type": "string"
-          }
-        },
-        "required": [
-          "REWARDKIT_JUDGE",
-          "REWARDKIT_MODEL"
-        ],
-        "title": "ClaudeModelJobEnvSelectors",
-        "type": "object"
-      },
       "CodexJobEnvSelectors": {
         "additionalProperties": false,
         "properties": {
@@ -1536,7 +1483,6 @@
       },
       "CodexModelJobEnvSelectors": {
         "additionalProperties": false,
-        "description": "codex with a pinned judge model from the account catalog.\n\nThe catalog is queryable (`codex debug models`), not freezable -- the\nfrozen `gpt-5.2` literal this replaced rotted into an account-side 400.\nShape-validated here; catalog membership is the judge-catalog endpoint's\nbusiness.",
         "properties": {
           "REWARDKIT_JUDGE": {
             "const": "codex",
@@ -1544,6 +1490,7 @@
             "type": "string"
           },
           "REWARDKIT_MODEL": {
+            "const": "gpt-5.2",
             "title": "Rewardkit Model",
             "type": "string"
           }
@@ -4405,9 +4352,6 @@
             "$ref": "#/components/schemas/NoJobEnvSelectors"
           },
           {
-            "$ref": "#/components/schemas/ClaudeModelJobEnvSelectors"
-          },
-          {
             "$ref": "#/components/schemas/ClaudeJobEnvSelectors"
           },
           {
@@ -4417,13 +4361,7 @@
             "$ref": "#/components/schemas/CodexJobEnvSelectors"
           },
           {
-            "$ref": "#/components/schemas/AgyModelJobEnvSelectors"
-          },
-          {
             "$ref": "#/components/schemas/AgyJobEnvSelectors"
-          },
-          {
-            "$ref": "#/components/schemas/OpenRouterJudgeJobEnvSelectors"
           }
         ]
       },
@@ -4711,43 +4649,6 @@
         "type": "object"
       },
       "JsonValue": {},
-      "JudgeCatalogRead": {
-        "properties": {
-          "sources": {
-            "items": {
-              "$ref": "#/components/schemas/JudgeSourceRead"
-            },
-            "title": "Sources",
-            "type": "array"
-          }
-        },
-        "required": [
-          "sources"
-        ],
-        "title": "JudgeCatalogRead",
-        "type": "object"
-      },
-      "JudgeModelRead": {
-        "properties": {
-          "efforts": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "title": "Efforts",
-            "type": "array"
-          },
-          "slug": {
-            "title": "Slug",
-            "type": "string"
-          }
-        },
-        "required": [
-          "slug"
-        ],
-        "title": "JudgeModelRead",
-        "type": "object"
-      },
       "JudgeRubricRead": {
         "properties": {
           "files": {
@@ -4792,43 +4693,6 @@
           "optional"
         ],
         "title": "JudgeRubricRead",
-        "type": "object"
-      },
-      "JudgeSourceRead": {
-        "properties": {
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "models": {
-            "default": [],
-            "items": {
-              "$ref": "#/components/schemas/JudgeModelRead"
-            },
-            "title": "Models",
-            "type": "array"
-          },
-          "reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reason"
-          },
-          "state": {
-            "title": "State",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "state"
-        ],
-        "title": "JudgeSourceRead",
         "type": "object"
       },
       "McpToolIn": {
@@ -5134,21 +4998,6 @@
           }
         },
         "title": "NotMeasured",
-        "type": "object"
-      },
-      "OpenRouterJudgeJobEnvSelectors": {
-        "additionalProperties": false,
-        "description": "A provider LLM judge: `openrouter/<vendor>/<model>` goes to rewardkit's\nLLMJudge (litellm routing -- the same consumer as its shipped default).\nTakes no REWARDKIT_MODEL or effort; the route IS the model pick.",
-        "properties": {
-          "REWARDKIT_JUDGE": {
-            "title": "Rewardkit Judge",
-            "type": "string"
-          }
-        },
-        "required": [
-          "REWARDKIT_JUDGE"
-        ],
-        "title": "OpenRouterJudgeJobEnvSelectors",
         "type": "object"
       },
       "Page_AgentRosterRead_": {
@@ -11067,55 +10916,6 @@
         "summary": "Cancel a queued or running Harbor job",
         "tags": [
           "jobs"
-        ]
-      }
-    },
-    "/judges/models": {
-      "get": {
-        "operationId": "judgeModelCatalogs",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/JudgeCatalogRead"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Judge model catalogs, live where the source supports enumeration",
-        "tags": [
-          "judges"
         ]
       }
     },

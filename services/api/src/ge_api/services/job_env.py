@@ -70,10 +70,7 @@ def build_job_env(env: Mapping[str, str] | None) -> list[JobEnv]:
         names = ", ".join(sorted(refused))
         raise JobEnvRefused(
             "job environment contains an unsupported selector combination: "
-            f"{names}; REWARDKIT_MODEL must be a value reviewed for the named "
-            "REWARDKIT_JUDGE backend, and AGY_MODEL_EFFORT pairs only with "
-            "REWARDKIT_JUDGE=agy and that slug's measured effort (required "
-            "for effort-tiered agy slugs)"
+            f"{names}; REWARDKIT_MODEL requires REWARDKIT_JUDGE=codex"
         )
 
     rows: list[JobEnv] = []

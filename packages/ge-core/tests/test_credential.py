@@ -178,47 +178,32 @@ _ANTIGRAVITY_SCOPES = _GEMINI_CLI_SCOPES + (
 )
 
 
-def test_a_cloud_platform_scoped_token_is_accepted_for_antigravity() -> None:
-    """DISPROVEN refusal, kept inverted (2026-08-26, live).
+def test_a_gemini_cli_token_is_refused_for_antigravity() -> None:
+    """The exact mistake this guard exists for, and it is an easy one to make.
 
-    This test used to assert the opposite: that a gemini-cli-shaped token
-    (cloud-platform scope, none of Antigravity's three) must be refused. The
-    principal's real `~/.gemini/oauth_creds.json` was exactly that shape, was
-    refused here, and `agy models` then authenticated with that exact file.
-    agy *requests* its extra scopes at browser sign-in but does not require
-    them on API calls, so their absence proves nothing. cloud-platform is the
-    scope that carries the API calls; a token holding it must pass.
+    `~/.gemini/oauth_creds.json` is a Google OAuth file in the same directory
+    tree that a person would reasonably reach for. It belongs to Harbor's
+    `gemini-cli` agent. Verified live: pointing `agy` at one produced an
+    `accounts.google.com` sign-in URL and exited `status=ERROR` after waiting
+    60s -- inside a trial container that is a burned timeout with nothing in
+    the failure naming the credential.
     """
-    reject_wrong_antigravity_token(_google_token(_GEMINI_CLI_SCOPES))
+    with pytest.raises(CredentialShapeRejected) as excinfo:
+        reject_wrong_antigravity_token(_google_token(_GEMINI_CLI_SCOPES))
+
+    message = str(excinfo.value)
+    assert "aicode" in message
+    assert "oauth_creds.json" in message
+    assert "antigravity_login" in message
 
 
 def test_a_real_antigravity_scope_set_is_accepted() -> None:
     reject_wrong_antigravity_token(_google_token(_ANTIGRAVITY_SCOPES))
 
 
-_NO_USABLE_SCOPES = (
-    "https://www.googleapis.com/auth/userinfo.email "
-    "https://www.googleapis.com/auth/userinfo.profile openid"
-)
-
-
-def test_a_google_token_with_no_usable_scope_is_refused() -> None:
-    """Only a token that can drive NEITHER surface is a shape error.
-
-    Without cloud-platform and without any Antigravity scope, `agy` falls
-    through to interactive browser sign-in and a trial container burns its
-    timeout with nothing naming the credential.
-    """
-    with pytest.raises(CredentialShapeRejected) as excinfo:
-        reject_wrong_antigravity_token(_google_token(_NO_USABLE_SCOPES))
-
-    message = str(excinfo.value)
-    assert "antigravity_login" in message
-
-
 def test_the_refusal_never_echoes_the_secret() -> None:
     """The reason reaches a log and an HTTP response body."""
-    secret = _google_token(_NO_USABLE_SCOPES)
+    secret = _google_token(_GEMINI_CLI_SCOPES)
     with pytest.raises(CredentialShapeRejected) as excinfo:
         reject_wrong_antigravity_token(secret)
 
@@ -249,9 +234,8 @@ def test_what_cannot_be_judged_is_allowed_through(secret: str) -> None:
     reject_wrong_antigravity_token(secret)
 
 
-def test_any_antigravity_scope_alone_is_accepted() -> None:
-    """Inverted with the cloud-platform disproof: one Antigravity scope is
-    positive evidence the token was issued to Antigravity's OAuth client,
-    and refusing what can authenticate is the expensive mistake."""
-    partial = _NO_USABLE_SCOPES + " https://www.googleapis.com/auth/cclog"
-    reject_wrong_antigravity_token(_google_token(partial))
+def test_partial_scope_overlap_is_still_refused() -> None:
+    """One Antigravity scope is not the Antigravity scope set."""
+    partial = _GEMINI_CLI_SCOPES + " https://www.googleapis.com/auth/cclog"
+    with pytest.raises(CredentialShapeRejected):
+        reject_wrong_antigravity_token(_google_token(partial))

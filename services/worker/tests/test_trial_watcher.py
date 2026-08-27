@@ -89,7 +89,6 @@ def _trial(
     agent: str = "codex",
     model: str | None = "gpt-5-mini",
     message: str | None = None,
-    transcript: str | None = None,
 ) -> Path:
     trial = output / name
     trial.mkdir(parents=True)
@@ -100,10 +99,6 @@ def _trial(
         sessions = trial / "agent" / "sessions" / "2026" / "08" / "19"
         sessions.mkdir(parents=True)
         (sessions / "rollout.jsonl").write_text(_message("user", message) + "\n")
-    if transcript is not None:
-        agent_dir = trial / "agent"
-        agent_dir.mkdir(parents=True, exist_ok=True)
-        (agent_dir / f"{agent}.txt").write_text(transcript)
     return trial
 
 
@@ -112,26 +107,22 @@ def test_watch_job_discovers_trials_in_stable_order_and_publishes_states(
 ) -> None:
     output = tmp_path / "job"
     codex = _trial(output, "b-codex", message="live")
-    raw = _trial(
+    unsupported = _trial(
         output,
         "a-claude",
         agent="claude-code",
         model="claude-sonnet-5",
-        transcript="raw preview",
     )
 
     watched = TrialWatcher().watch_job(output, job_id=JOB_ID)
 
     assert [meta.trial_name for meta in watched] == ["a-claude", "b-codex"]
     assert [meta.state for meta in watched] == [
-        LiveStreamState.RUNNING,
+        LiveStreamState.UNSUPPORTED,
         LiveStreamState.RUNNING,
     ]
-    assert read_meta(raw) == watched[0]
+    assert read_meta(unsupported) == watched[0]
     assert read_meta(codex) == watched[1]
-    assert read_steps(raw) == [
-        {"step_id": 1, "timestamp": None, "source": "agent", "message": "raw preview"}
-    ]
     assert read_steps(codex) == [
         {"step_id": 1, "timestamp": "t1", "source": "user", "message": "live"}
     ]

@@ -655,12 +655,7 @@ async def test_roster_page_is_bounded_and_reports_the_unpaged_total(
         "/agents?limit=999", headers=as_user(users["contributor"])
     )
     assert oversized.status_code == 200, oversized.text
-    # The clamp is the configured cap, not a literal: the route reads
-    # `settings.max_page_size`, and pinning its then-value (200) made this
-    # test fail when the cap moved to 500 for the task tree work.
-    from ge_api.settings import get_api_settings
-
-    assert oversized.json()["limit"] == get_api_settings().max_page_size
+    assert oversized.json()["limit"] == 200
 
 
 def test_agents_openapi_contract_is_a_page() -> None:

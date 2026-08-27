@@ -2944,7 +2944,7 @@ def test_the_approved_judge_selectors_are_registered_rewardkit_backends() -> Non
 def test_the_agy_judge_selector_is_accepted_without_a_model_override(
     tmp_path: Path,
 ) -> None:
-    """Model-less `agy` stays valid; a model reviewed for codex does not move."""
+    """`agy` takes no `REWARDKIT_MODEL`; nothing reviewed one for it."""
     runner = LocalHarborRunner(tmp_path, harbor_bin="true")
 
     env = runner._child_env(_spec(extra_env={"REWARDKIT_JUDGE": "agy"}))
@@ -2954,95 +2954,6 @@ def test_the_agy_judge_selector_is_accepted_without_a_model_override(
         runner._child_env(
             _spec(extra_env={"REWARDKIT_JUDGE": "agy", "REWARDKIT_MODEL": "gpt-5.2"})
         )
-
-
-def test_every_judge_backend_takes_its_reviewed_models(tmp_path: Path) -> None:
-    """All judges are chooseable (principal, 2026-08-27) — per-backend values.
-
-    An effort-tiered agy slug carries its measured `AGY_MODEL_EFFORT`; an
-    effort-free slug refuses the flag; claude-code takes the probed CLI
-    ids/aliases.
-    """
-    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
-
-    env = runner._child_env(
-        _spec(
-            extra_env={
-                "REWARDKIT_JUDGE": "agy",
-                "REWARDKIT_MODEL": "gemini-3.7-flash-high",
-                "AGY_MODEL_EFFORT": "high",
-            }
-        )
-    )
-    assert env["REWARDKIT_MODEL"] == "gemini-3.7-flash-high"
-    assert env["AGY_MODEL_EFFORT"] == "high"
-
-    env = runner._child_env(
-        _spec(
-            extra_env={
-                "REWARDKIT_JUDGE": "claude-code",
-                "REWARDKIT_MODEL": "claude-opus-4-6",
-            }
-        )
-    )
-    assert env["REWARDKIT_MODEL"] == "claude-opus-4-6"
-
-
-def test_an_openrouter_route_is_a_reviewed_provider_llm_judge(
-    tmp_path: Path,
-) -> None:
-    """`openrouter/<vendor>/<model>` reaches rewardkit's LLMJudge (litellm
-    routing, the pinned default's own consumer) -- admitted by shape, since
-    the provider catalog rotates and cannot be frozen."""
-    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
-
-    env = runner._child_env(
-        _spec(extra_env={"REWARDKIT_JUDGE": "openrouter/x-ai/grok-4"})
-    )
-    assert env["REWARDKIT_JUDGE"] == "openrouter/x-ai/grok-4"
-
-
-@pytest.mark.parametrize(
-    "extra_env",
-    [
-        # A provider judge IS its model; a CLI model selector alongside it
-        # would reach a consumer nothing reviewed.
-        {
-            "REWARDKIT_JUDGE": "openrouter/x-ai/grok-4",
-            "REWARDKIT_MODEL": "gpt-5.2",
-        },
-        # Key-shaped route segments are the catchable accident class.
-        {"REWARDKIT_JUDGE": "openrouter/sk-or-v1-0a1b2c3d/leak"},
-        # Only the openrouter prefix is reviewed for the LLM-judge branch.
-        {"REWARDKIT_JUDGE": "anthropic/claude-sonnet-4-6"},
-        # Effort-tiered slug without its required effort: agy would hard-reject
-        # at arg-parse time inside grading; the submit refuses instead.
-        {"REWARDKIT_JUDGE": "agy", "REWARDKIT_MODEL": "gemini-3.7-flash-high"},
-        # Effort on a slug measured to reject the flag outright.
-        {
-            "REWARDKIT_JUDGE": "agy",
-            "REWARDKIT_MODEL": "claude-sonnet-4-6",
-            "AGY_MODEL_EFFORT": "high",
-        },
-        # Effort mismatching the slug's single measured tier.
-        {
-            "REWARDKIT_JUDGE": "agy",
-            "REWARDKIT_MODEL": "gemini-3.7-flash-high",
-            "AGY_MODEL_EFFORT": "low",
-        },
-        # Effort selector without the agy backend at all.
-        {"REWARDKIT_JUDGE": "codex", "AGY_MODEL_EFFORT": "high"},
-    ],
-)
-def test_judge_model_pairings_outside_the_measured_catalog_are_refused(
-    tmp_path: Path, extra_env: dict[str, str]
-) -> None:
-    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
-
-    with pytest.raises(
-        ValueError, match="REWARDKIT_MODEL|AGY_MODEL_EFFORT|REWARDKIT_JUDGE"
-    ):
-        runner._child_env(_spec(extra_env=extra_env))
 
 
 @pytest.mark.parametrize(

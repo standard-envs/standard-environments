@@ -66,12 +66,6 @@ export interface StartRunInput {
     "harness" | "providerModelId"
   >[];
   readonly credentialId?: string;
-  /** The rubric's LLM judge is never inferred, only named (services/credentials
-      doctrine) — without this, a judge-graded trial finishes unscored. */
-  readonly judgeCredentialId?: string;
-  /** Approved per-job selectors only (REWARDKIT_JUDGE=…); the server refuses
-      anything outside the reviewed set. */
-  readonly env?: Record<string, string>;
   readonly devUserId: string;
 }
 
@@ -109,18 +103,14 @@ export const trialWireSchema = z.object({
   started_at: z.string().datetime({ offset: true }).nullable(),
   finished_at: z.string().datetime({ offset: true }).nullable(),
   cost_usd: z.number().nonnegative().nullable(),
-  // The LIST endpoint (`GET /trials?task_id=`) omits rewards entirely; only
-  // the detail serves them. Defaulting keeps one schema honest for both.
-  rewards: z
-    .array(
-      z.object({
-        dimension: z.string().min(1),
-        value: z.number().nullable(),
-        status: z.enum(["scored", "errored"]),
-        error: z.string().nullable(),
-      }),
-    )
-    .default([]),
+  rewards: z.array(
+    z.object({
+      dimension: z.string().min(1),
+      value: z.number().nullable(),
+      status: z.enum(["scored", "errored"]),
+      error: z.string().nullable(),
+    }),
+  ),
 });
 
 /**
@@ -414,10 +404,6 @@ export async function startRun(input: StartRunInput): Promise<PlatformJob> {
             ...(input.model ? { models: [input.model] } : {}),
           }),
       ...(input.credentialId ? { credential_id: input.credentialId } : {}),
-      ...(input.judgeCredentialId
-        ? { judge_credential_id: input.judgeCredentialId }
-        : {}),
-      ...(input.env ? { env: input.env } : {}),
     }),
   });
 }
@@ -571,51 +557,6 @@ export async function fetchTrials(_taskId: string): Promise<readonly TrialSummar
   return delay(fixtures.trials);
 }
 
-const judgeSourceWireSchema = z.object({
-  id: z.string(),
-  state: z.enum(["live", "static", "unavailable"]),
-  reason: z.string().nullable().optional(),
-  models: z
-    .array(
-      z.object({ slug: z.string(), efforts: z.array(z.string()).default([]) }),
-    )
-    .default([]),
-});
-
-const judgeCatalogWireSchema = z.object({
-  sources: z.array(judgeSourceWireSchema),
-});
-
-export interface JudgeSourceCatalog {
-  readonly id: string;
-  readonly state: "live" | "static" | "unavailable";
-  readonly reason?: string;
-  readonly models: readonly { slug: string; efforts: readonly string[] }[];
-}
-
-/** Judge model catalogs, enumerated live where the source supports it
-    (codex via `codex debug models`; principal, 2026-08-27: "query the
-    models and then use that"). openrouter is deliberately absent — its
-    live catalog already rides the agent roster. */
-export async function fetchJudgeCatalog(
-  devUserId: string,
-  signal?: AbortSignal,
-): Promise<readonly JudgeSourceCatalog[]> {
-  const response = await fetch(`${API_BASE_URL}/judges/models`, {
-    method: "GET",
-    headers: { "X-Dev-User": devUserId },
-    signal,
-  });
-  const payload: unknown = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(jobErrorDetail(payload, response.status));
-  return judgeCatalogWireSchema.parse(payload).sources.map((source) => ({
-    id: source.id,
-    state: source.state,
-    ...(source.reason ? { reason: source.reason } : {}),
-    models: source.models,
-  }));
-}
-
 export async function fetchAgentRoster(
   devUserId: string,
   signal?: AbortSignal,
@@ -719,11 +660,7 @@ export async function fetchTranscript(
 ): Promise<Transcript> {
   if (!isApiTrialId(trialId)) return delay({ ...fixtures.transcript, trialId });
   const trial = await fetchApiTrial(trialId, devUserId);
-  /* cost_usd null is a FINISHED subscription-billed run (agy, oauth subs) --
-     no metered cost exists. Requiring it here told the principal his first
-     successful antigravity trial was "not available yet", forever
-     (2026-08-26). Only a missing start time means not-yet. */
-  if (trial.started_at === null) {
+  if (trial.started_at === null || trial.cost_usd === null) {
     throw new Error(`Authoritative trial ${trialId} is not available yet.`);
   }
   const started = Date.parse(trial.started_at);

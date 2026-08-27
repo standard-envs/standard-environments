@@ -493,8 +493,7 @@ export interface Transcript {
   readonly status: TrialStatus;
   readonly startedAt: string;
   readonly durationMs: number;
-  /** Null on subscription-billed runs: there is no metered cost to report. */
-  readonly costUsd: number | null;
+  readonly costUsd: number;
   readonly steps: readonly TranscriptStep[];
 }
 
@@ -528,8 +527,7 @@ export interface TrialSummary {
   readonly model: string;
   readonly status: TrialStatus;
   readonly score: number | null;
-  /** Null on subscription-billed runs: there is no metered cost to report. */
-  readonly costUsd: number | null;
+  readonly costUsd: number;
   readonly startedAt: string;
 }
 export * from "./atif";

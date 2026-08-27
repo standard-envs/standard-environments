@@ -19,7 +19,7 @@ principle, because there was no single machine to test.
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -286,12 +286,9 @@ async def test_every_illegal_transition_is_refused(
 @pytest.mark.parametrize(
     ("source", "target"),
     [
-        # Sorted: the targets are a frozenset, and hash-order iteration
-        # differs per process (PYTHONHASHSEED), so unsorted cases collect in
-        # different orders across xdist workers and abort the parallel suite.
         (source, target)
         for source, targets in ALLOWED_TRANSITIONS.items()
-        for target in sorted(targets, key=lambda state: state.value)
+        for target in targets
     ],
 )
 async def test_every_legal_transition_is_allowed(
@@ -442,19 +439,12 @@ async def test_submission_persists_declared_catalog_target(
     assert stored.target is SubmissionTarget.CATALOG
 
 
-#: Collection-time ids must be deterministic: a `uuid4()` inside parametrize
-#: makes every xdist worker collect DIFFERENT test ids, which aborts the
-#: whole parallel suite with "Different tests were collected" (it took the
-#: 2026-08-27 gate down). Any fixed UUID exercises the same behaviour.
-_STRAY_RFQ_ID = UUID("00000000-0000-4000-8000-00000000c0de")
-
-
 @pytest.mark.parametrize(
     ("target", "rfq_id", "message"),
     [
         (SubmissionTarget.RFQ, None, "requires rfq_id"),
-        (SubmissionTarget.REVIEW_ONLY, _STRAY_RFQ_ID, "does not accept rfq_id"),
-        (SubmissionTarget.CATALOG, _STRAY_RFQ_ID, "does not accept rfq_id"),
+        (SubmissionTarget.REVIEW_ONLY, uuid4(), "does not accept rfq_id"),
+        (SubmissionTarget.CATALOG, uuid4(), "does not accept rfq_id"),
     ],
 )
 async def test_service_refuses_an_incoherent_submission_target(
@@ -853,8 +843,8 @@ async def test_byo_evidence_submits_over_http(
     ("target", "rfq_id", "message"),
     [
         ("rfq", None, "requires rfq_id"),
-        ("review_only", str(_STRAY_RFQ_ID), "does not accept rfq_id"),
-        ("catalog", str(_STRAY_RFQ_ID), "does not accept rfq_id"),
+        ("review_only", str(uuid4()), "does not accept rfq_id"),
+        ("catalog", str(uuid4()), "does not accept rfq_id"),
     ],
 )
 async def test_http_refuses_an_incoherent_submission_target(
