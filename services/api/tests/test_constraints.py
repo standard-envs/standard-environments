@@ -45,6 +45,7 @@ from ge_api.db.tables import (
 )
 from ge_core.models.catalog import ComponentKind, McpTransport, SecurityReviewState
 from ge_core.models.market import CredentialSource, LedgerEntryKind, LicenseKind
+from ge_core.models.trial import CostMeasurementSource
 from ge_core.ports.identity import Role
 
 
@@ -134,7 +135,13 @@ async def test_gt_grade_requires_a_real_trial(session, users) -> None:
 
 async def test_cost_attribution_requires_a_real_trial(session, users) -> None:
     async with rejects(session, match="foreign key"):
-        session.add(CostAttribution(trial_id=uuid4(), cost_usd=1.0))
+        session.add(
+            CostAttribution(
+                trial_id=uuid4(),
+                cost_usd=1.0,
+                cost_measurement_source=CostMeasurementSource.HARBOR_CONTEXT,
+            )
+        )
 
 
 # --------------------------------------------------------------------------

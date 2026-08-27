@@ -1258,6 +1258,8 @@ describe("useWorkspace with a live trial", () => {
         trialId: "36af7554-ad7d-4141-b9bb-d31b12933aa0",
         status: "complete",
         costUsd: 0.3,
+        costMeasurementSource: "atif_final_metrics",
+        tokens: { input: null, cache: null, output: null },
         steps: [{ detail: "done" }],
       }),
     );

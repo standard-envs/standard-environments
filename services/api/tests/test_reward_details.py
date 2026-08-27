@@ -17,6 +17,7 @@ from ge_api.services.results import (
     _TrialCandidate,
     ingest_trial_result,
 )
+from ge_api.testing import as_user
 from ge_core.models.trial import RewardStatus
 from ge_core.scrubber import Scrubber
 
@@ -348,6 +349,55 @@ async def test_reward_details_ingest_is_per_criterion(session, users, tmp_path) 
     assert alpha.weight == 2.0
     assert alpha.passed is True
     assert alpha.reasoning == "kept"
+
+
+async def test_trial_detail_uses_retained_atif_metrics_when_harbor_omits_them(
+    client, session, users, tmp_path
+) -> None:
+    payload = _trial_payload()
+    payload["agent_result"] = {
+        "n_input_tokens": None,
+        "n_cache_tokens": None,
+        "n_output_tokens": None,
+        "cost_usd": None,
+    }
+    _write_terminal_trial(tmp_path, payload, details=_details())
+    trial_dir = tmp_path / str(payload["trial_name"])
+    agent_dir = trial_dir / "agent"
+    agent_dir.mkdir()
+    agent_dir.joinpath("trajectory.json").write_text(
+        json.dumps(
+            {
+                "schema_version": "ATIF-v1.7",
+                "final_metrics": {
+                    "total_prompt_tokens": 120,
+                    "total_cached_tokens": 40,
+                    "total_completion_tokens": 30,
+                    "total_cost_usd": 0.73,
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    candidate = _terminal_candidate(tmp_path)
+    assert isinstance(candidate.result, dict)
+    await ingest_trial_result(
+        session,
+        candidate.result,
+        submitted_by="dev-contributor",
+        _evidence=candidate.evidence,
+    )
+    await session.commit()
+
+    body = (
+        await client.get(f"/trials/{TRIAL_ID}", headers=as_user("dev-contributor"))
+    ).json()
+
+    assert body["cost_usd"] == 0.73
+    assert body["cost_measurement_source"] == "atif_final_metrics"
+    assert body["n_input_tokens"] == 120
+    assert body["n_cache_tokens"] == 40
+    assert body["n_output_tokens"] == 30
 
 
 async def test_reward_details_must_bind_to_a_terminal_dimension(

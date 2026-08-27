@@ -39,6 +39,7 @@ from ge_core.config import Settings
 from ge_core.harbor import evidence as harbor_evidence
 from ge_core.harbor.evidence import EvidenceCleanupResult
 from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.trial import CostMeasurementSource
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
 from ge_core.scrubber import Scrubber
@@ -299,6 +300,7 @@ async def test_r17a_identical_worker_replay_is_byte_count_and_timestamp_idempote
             user_id="dev-contributor",
             model_name="prior-model",
             cost_usd=1.25,
+            cost_measurement_source=CostMeasurementSource.HARBOR_CONTEXT,
         )
     )
     await session.commit()
@@ -881,6 +883,7 @@ async def test_r17a_cancellation_terminal_replay_never_relaunches_or_adds_spend(
             user_id="dev-contributor",
             model_name="already-paid-model",
             cost_usd=2.5,
+            cost_measurement_source=CostMeasurementSource.HARBOR_CONTEXT,
         )
     )
     await session.commit()

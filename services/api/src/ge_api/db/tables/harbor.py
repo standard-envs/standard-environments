@@ -41,6 +41,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import Base, Timestamp, created_at, digest_check, pg_enum
 from ge_core.models.market import CredentialSource
+from ge_core.models.trial import CostMeasurementSource
 
 #: Harbor's own fallback when `-m gpt-5.4` is passed with no `<provider>/`
 #: prefix. Reusing their sentinel rather than NULL keeps the unique constraint
@@ -156,6 +157,10 @@ class Trial(Base):
         sa.Index("ix_trials_task_id_started_at", "task_id", "started_at"),
         sa.Index("ix_trials_agent_model", "agent_name", "model_name"),
         sa.UniqueConstraint("trial_id", "job_id", name="uq_trials_trial_id_job_id"),
+        sa.CheckConstraint(
+            "(cost_usd IS NULL) = (cost_measurement_source IS NULL)",
+            name="cost_measurement_source_shape",
+        ),
         # Partial index: "which trials blew up" is a page in the workbench, and
         # the successful trials are the overwhelming majority of the table.
         sa.Index(
@@ -224,6 +229,9 @@ class Trial(Base):
     n_cache_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
     n_output_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
     cost_usd: Mapped[float | None] = mapped_column(sa.Float)
+    cost_measurement_source: Mapped[CostMeasurementSource | None] = mapped_column(
+        pg_enum(CostMeasurementSource, "cost_measurement_source")
+    )
 
     # --- ours -------------------------------------------------------------
     submitted_by: Mapped[str | None] = mapped_column(

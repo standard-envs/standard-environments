@@ -1288,6 +1288,9 @@ export function transcriptFromAtif(
   status: "running" | "complete" | "error",
   estimatedCost?: number | null,
 ): Transcript {
+  const model = trajectory.agent.model_name ?? "unknown";
+  const modelProvider = model.includes("/") ? model.split("/", 1)[0] : null;
+  const atifCost = trajectory.final_metrics?.total_cost_usd ?? null;
   let first = Number.POSITIVE_INFINITY;
   let last = Number.NEGATIVE_INFINITY;
   let lastAgent: number | undefined;
@@ -1380,14 +1383,26 @@ export function transcriptFromAtif(
   return {
     trialId,
     agent: trajectory.agent.name,
-    model: trajectory.agent.model_name ?? "unknown",
+    model,
+    modelProvider,
     status,
     startedAt:
       hasTimestamp
         ? new Date(first).toISOString()
         : "1970-01-01T00:00:00.000Z",
     durationMs: Math.max(last - first, 0),
-    costUsd: trajectory.final_metrics?.total_cost_usd ?? estimatedCost ?? 0,
+    costUsd: atifCost ?? estimatedCost ?? null,
+    costMeasurementSource:
+      atifCost !== null
+        ? "atif_final_metrics"
+        : estimatedCost != null
+          ? "harbor_context"
+          : null,
+    tokens: {
+      input: trajectory.final_metrics?.total_prompt_tokens ?? null,
+      cache: trajectory.final_metrics?.total_cached_tokens ?? null,
+      output: trajectory.final_metrics?.total_completion_tokens ?? null,
+    },
     steps: converted,
     // Only for a finished, structured run: a running trial's last message is
     // its latest word, not its final one, and the raw floor has no answer to

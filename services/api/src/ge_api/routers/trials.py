@@ -21,9 +21,15 @@ import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
 
-from ge_api.db.tables import Trial, TrialReward
+from ge_api.db.tables import Trial, TrialCriterionResult, TrialReward
 from ge_api.deps import ApiConfig, CurrentUser, DbSession
-from ge_api.schemas import Page, TrialDetail, TrialRead, TrialRewardRead
+from ge_api.schemas import (
+    Page,
+    TrialCriterionResultRead,
+    TrialDetail,
+    TrialRead,
+    TrialRewardRead,
+)
 from ge_api.services.runs import pick_reward, trial_reward_summaries
 from ge_api.services.trial_artifacts import (
     TrialArtifactContent,
@@ -283,6 +289,17 @@ async def get_trial(
     )
     detail = TrialDetail.model_validate(trial_read(trial, principal))
     detail.rewards = [TrialRewardRead.model_validate(row) for row in rewards]
+    criterion_results = await session.scalars(
+        sa.select(TrialCriterionResult)
+        .where(TrialCriterionResult.trial_id == trial_id)
+        .order_by(
+            TrialCriterionResult.dimension,
+            TrialCriterionResult.criterion_id,
+        )
+    )
+    detail.criterion_results = [
+        TrialCriterionResultRead.model_validate(row) for row in criterion_results
+    ]
     # Set here too, from the rows already fetched, so the summary a client
     # reads on a row and the summary it reads after clicking through cannot
     # disagree. One policy (`pick_reward`), two call sites.

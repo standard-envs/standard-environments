@@ -846,10 +846,31 @@ describe("fetchTranscript / fetchGrade", () => {
           n_cache_tokens: 20,
           n_output_tokens: 30,
           cost_usd: 0.42,
+          cost_measurement_source: "harbor_context",
           submitted_by: "dev-contributor",
           artifacts_digest: null,
           rewards: [
+            { dimension: "mean_score", value: 0.125, status: "scored", error: null, attempts: 1, kind: null },
             { dimension: "reward", value: 1, status: "scored", error: null, attempts: 1, kind: "programmatic" },
+          ],
+          criterion_results: [
+            {
+              dimension: "mean_score",
+              criterion_id: "ver_grounded",
+              criterion_name: "states_the_governing_rule",
+              score: 1,
+              weight: 2,
+              passed: true,
+              raw: "yes",
+              reasoning: "The answer cites the controlling rule.",
+              description: "State the governing rule",
+              status: "scored",
+              error: null,
+              attempts: 1,
+              kind: "agent",
+              judge_agent: "codex",
+              judge_model: "gpt-5.6-terra",
+            },
           ],
           harbor_payload: {},
         }),
@@ -867,11 +888,31 @@ describe("fetchTranscript / fetchGrade", () => {
       agent: "codex",
       model: "gpt-5.2",
       costUsd: 0.42,
+      costMeasurementSource: "harbor_context",
+      modelProvider: "openai",
+      tokens: { input: 100, cache: 20, output: 30 },
       steps: [],
     });
     expect(transcript.steps).not.toEqual(fixtures.transcript.steps);
-    expect(grade).toMatchObject({ trialId, total: 1, aggregation: "reported" });
-    expect(grade.entries).toEqual([]);
+    expect(grade).toMatchObject({
+      trialId,
+      total: 0.125,
+      reportedReward: 1,
+      meanScore: 0.125,
+      aggregation: "reported",
+    });
+    expect(grade.entries).toEqual([
+      {
+        dimension: "mean_score",
+        criterionId: "ver_grounded",
+        criterionName: "states_the_governing_rule",
+        score: 1,
+        weight: 2,
+        status: "scored",
+        description: "State the governing rule",
+        note: "The answer cites the controlling rule.",
+      },
+    ]);
     expect(taskId).toBe(fixtures.TASK_ID);
     expect(fetch).toHaveBeenCalledWith(
       `http://localhost:8000/trials/${trialId}`,

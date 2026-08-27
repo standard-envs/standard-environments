@@ -27,6 +27,16 @@ const GLYPH: Record<StepKind, { char: string; tone: "accent" | "faint" | "ok" | 
   output: { char: "›", tone: "faint" },
 };
 
+const COST_SOURCE_LABEL = {
+  harbor_context: "Harbor context",
+  atif_final_metrics: "ATIF final metrics",
+  model_gateway_snapshot: "Model gateway snapshot",
+} as const;
+
+function formatTokens(value: number | null, label: string) {
+  return value === null ? null : `${value.toLocaleString()} ${label}`;
+}
+
 /**
  * One trial, turn by turn (ticket 140.B).
  *
@@ -67,14 +77,37 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
         <span>{transcript.model}</span>
         <Sep />
         <span>{transcript.agent}</span>
+        {transcript.modelProvider ? (
+          <>
+            <Sep />
+            <span>{transcript.modelProvider}</span>
+          </>
+        ) : null}
         {config.showTimings ? (
           <>
             <Sep />
             <span>{formatDuration(transcript.durationMs)}</span>
           </>
         ) : null}
+        {Object.entries(transcript.tokens).map(([label, value]) => {
+          const display = formatTokens(value, label);
+          return display ? (
+            <span key={label} className="text-faint">
+              {display}
+            </span>
+          ) : null;
+        })}
         <Sep />
-        <span>{formatUsd(transcript.costUsd)}{running ? " estimated" : ""}</span>
+        {transcript.costUsd === null ? (
+          <span>cost not retained</span>
+        ) : (
+          <span>{formatUsd(transcript.costUsd)}{running ? " estimated" : ""}</span>
+        )}
+        {transcript.costMeasurementSource ? (
+          <span className="text-faint">
+            {COST_SOURCE_LABEL[transcript.costMeasurementSource]}
+          </span>
+        ) : null}
       </div>
 
       {outline.turns.map((turn) => (

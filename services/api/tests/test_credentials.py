@@ -40,6 +40,7 @@ from ge_core.models.credential import (
     env_for,
 )
 from ge_core.models.market import CredentialSource, is_delivery_eligible
+from ge_core.models.trial import CostMeasurementSource
 from ge_core.ports.secrets import SecretNotFound
 
 
@@ -542,6 +543,7 @@ async def test_revoked_credential_still_joins(
             credential_id=credential.credential_id,
             credential_source=CredentialSource.BYO_OAUTH,
             cost_usd=0.0,
+            cost_measurement_source=CostMeasurementSource.HARBOR_CONTEXT,
         )
     )
     await session.flush()

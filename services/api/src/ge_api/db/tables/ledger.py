@@ -29,6 +29,7 @@ from ge_core.models.market import (
     LedgerEntryKind,
     is_delivery_eligible,
 )
+from ge_core.models.trial import CostMeasurementSource
 
 
 class LedgerEntry(Base):
@@ -91,6 +92,10 @@ class CostAttribution(Base):
             "cost_usd IS NULL OR cost_usd >= 0", name="cost_non_negative"
         ),
         sa.CheckConstraint(
+            "(cost_usd IS NULL) = (cost_measurement_source IS NULL)",
+            name="cost_measurement_source_shape",
+        ),
+        sa.CheckConstraint(
             "compute_seconds IS NULL OR compute_seconds >= 0",
             name="compute_seconds_non_negative",
         ),
@@ -113,6 +118,9 @@ class CostAttribution(Base):
     n_cache_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
     n_output_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
     cost_usd: Mapped[float | None] = mapped_column(sa.Float)
+    cost_measurement_source: Mapped[CostMeasurementSource | None] = mapped_column(
+        pg_enum(CostMeasurementSource, "cost_measurement_source")
+    )
     compute_seconds: Mapped[float | None] = mapped_column(sa.Float)
     #: The virtual key this was attributed through, which is what makes
     #: attribution accurate rather than estimated (D10).

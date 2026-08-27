@@ -62,7 +62,11 @@ from ge_core.models.task import (
     TaskProvenance,
     TaskVisibility,
 )
-from ge_core.models.trial import RewardStatus, validate_reward_outcome
+from ge_core.models.trial import (
+    CostMeasurementSource,
+    RewardStatus,
+    validate_reward_outcome,
+)
 from ge_core.ports.identity import Capability, Role
 from ge_core.ports.model_gateway import CatalogFreshness, CatalogUnavailableReason
 
@@ -852,6 +856,26 @@ class TrialRewardRead(ORMModel):
         return self
 
 
+class TrialCriterionResultRead(ORMModel):
+    """RewardKit's scrubbed evidence for one criterion, transcribed verbatim."""
+
+    dimension: str
+    criterion_id: str
+    criterion_name: str | None
+    score: float | None
+    weight: float | None
+    passed: bool | None
+    raw: str | None
+    reasoning: str | None
+    description: str | None
+    status: RewardStatus
+    error: str | None
+    attempts: int | None
+    kind: str | None
+    judge_agent: str | None
+    judge_model: str | None
+
+
 class TrialRead(ORMModel):
     """Promoted columns only.
 
@@ -885,6 +909,7 @@ class TrialRead(ORMModel):
     n_cache_tokens: int | None
     n_output_tokens: int | None
     cost_usd: float | None
+    cost_measurement_source: CostMeasurementSource | None
     submitted_by: str | None
     artifacts_digest: str | None
     #: The trial's summary score, embedded in the list projection (ticket
@@ -926,6 +951,7 @@ class TrialDetail(TrialRead):
     """
 
     rewards: list[TrialRewardRead] = Field(default_factory=list)
+    criterion_results: list[TrialCriterionResultRead] = Field(default_factory=list)
     harbor_payload: dict = Field(default_factory=dict)
 
 
