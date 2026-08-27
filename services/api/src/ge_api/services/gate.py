@@ -924,7 +924,14 @@ async def record_gate_result(
 
     gate_error, gate_error_detail = _rung_failure(rungs, ran, run_status, run_error)
     earned_oracle = _should_climb(run.rung, rungs, gate_error)
-    chain = run.oracle_authorized and earned_oracle
+    # Meter/job folded in: chain-but-never-enqueue left checked_at NULL
+    # forever -- a phantom pending gate (Devin, PR 102).
+    chain = (
+        run.oracle_authorized
+        and earned_oracle
+        and meter is not None
+        and job is not None
+    )
     resumable = earned_oracle and not run.oracle_authorized
     quality_chain = False
     quality_job_id: UUID | None = None
