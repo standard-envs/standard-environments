@@ -2,6 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
+import type { MouseEvent, ReactNode } from "react";
 
 import { Markdown } from "@/components/ui/markdown";
 import {
@@ -28,7 +29,7 @@ function outputAnchor(archive: string | null, member: string): string {
 }
 
 function outputItems(rows: readonly TrialTrace[] | undefined): SelectedOutput[] {
-  return (rows ?? []).flatMap<SelectedOutput>((row) => {
+  const items = (rows ?? []).flatMap<SelectedOutput>((row) => {
     if (row.kind === "output-archive") {
       return (row.members ?? []).map((member) => ({ archive: row.name, member }));
     }
@@ -46,16 +47,24 @@ function outputItems(rows: readonly TrialTrace[] | undefined): SelectedOutput[] 
     }
     return [];
   });
+  return items.sort((left, right) => {
+    const leftAnswer = left.member.name.split("/").at(-1)?.toLowerCase() === "answer.md";
+    const rightAnswer =
+      right.member.name.split("/").at(-1)?.toLowerCase() === "answer.md";
+    if (leftAnswer !== rightAnswer) return leftAnswer ? -1 : 1;
+    return left.member.name.localeCompare(right.member.name);
+  });
 }
 
 export function resolveOutputHref(
   href: string,
   rows: readonly TrialTrace[] | undefined,
 ): string {
-  if (!href || href.startsWith("#") || href.startsWith("/") || href.includes(":")) {
+  if (!href || href.startsWith("#") || href.includes(":")) {
     return href;
   }
-  const relative = href.replace(/^\.\//, "").split(/[?#]/, 1)[0] ?? href;
+  const relative =
+    href.replace(/^\/+/, "").replace(/^\.\//, "").split(/[?#]/, 1)[0] ?? href;
   const matches = outputItems(rows).filter(
     ({ member }) =>
       member.name === relative || member.name.endsWith(`/${relative}`),
@@ -63,6 +72,36 @@ export function resolveOutputHref(
   return matches.length === 1
     ? `#${outputAnchor(matches[0]!.archive, matches[0]!.member.name)}`
     : href;
+}
+
+export function OutputLinkBoundary({
+  rows,
+  className,
+  children,
+}: {
+  rows: readonly TrialTrace[] | undefined;
+  className?: string;
+  children: ReactNode;
+}) {
+  const followOutput = (event: MouseEvent<HTMLDivElement>) => {
+    const element = event.target instanceof Element ? event.target : null;
+    const link = element?.closest("a");
+    const href = link?.getAttribute("href");
+    if (!href) return;
+    const resolved = resolveOutputHref(href, rows);
+    if (!resolved.startsWith("#") || resolved === href) return;
+    event.preventDefault();
+    if (window.location.hash === resolved) {
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    } else {
+      window.location.hash = resolved;
+    }
+  };
+  return (
+    <div className={className} onClickCapture={followOutput}>
+      {children}
+    </div>
+  );
 }
 
 function OutputDownload({
@@ -114,6 +153,7 @@ export function TrialOutputs({
 }) {
   const items = useMemo(() => outputItems(rows), [rows]);
   const [open, setOpen] = useState<SelectedOutput | null>(null);
+  const [expanded, setExpanded] = useState(false);
   useEffect(() => {
     const openLinkedOutput = () => {
       const target = window.location.hash.slice(1);
@@ -122,12 +162,24 @@ export function TrialOutputs({
           member.mediaType === "text/markdown" &&
           outputAnchor(archive, member.name) === target,
       );
-      if (linked) setOpen(linked);
+      if (linked) {
+        setExpanded(true);
+        setOpen(linked);
+      }
     };
     openLinkedOutput();
     window.addEventListener("hashchange", openLinkedOutput);
     return () => window.removeEventListener("hashchange", openLinkedOutput);
   }, [items]);
+  useEffect(() => {
+    if (!expanded || !open) return;
+    const frame = window.requestAnimationFrame(() => {
+      document
+        .getElementById(outputAnchor(open.archive, open.member.name))
+        ?.scrollIntoView?.({ block: "start" });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [expanded, open]);
   const content = useQuery({
     queryKey: ["trial", trialId, "output", open?.archive, open?.member.name, devUserId],
     queryFn: () =>
@@ -145,8 +197,21 @@ export function TrialOutputs({
 
   return (
     <section className="border-b border-border">
-      <h3 className="section-label px-3 py-2.5">outputs</h3>
-      {items.map(({ archive, member }) => {
+      <div className="flex items-center gap-2 px-3 py-2.5">
+        <h3 className="section-label">outputs</h3>
+        <span className="font-mono text-[10.5px] text-faint">{items.length}</span>
+        <div className="flex-1" />
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((value) => !value)}
+          className="font-mono text-[10.5px] uppercase tracking-wide text-faint hover:text-muted"
+        >
+          {expanded ? "hide" : "show"} {items.length} {items.length === 1 ? "output" : "outputs"}
+        </button>
+      </div>
+      {expanded
+        ? items.map(({ archive, member }) => {
           const selected = open?.archive === archive && open.member.name === member.name;
           const markdown = member.mediaType === "text/markdown";
           return (
@@ -201,7 +266,8 @@ export function TrialOutputs({
               ) : null}
             </div>
           );
-        })}
+          })
+        : null}
     </section>
   );
 }

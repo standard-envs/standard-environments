@@ -1,10 +1,15 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
 import type { TrialTrace } from "@/data/trial-stream";
 
-import { TrialOutputs, resolveOutputHref } from "./trial-outputs";
+import {
+  OutputLinkBoundary,
+  TrialOutputs,
+  resolveOutputHref,
+} from "./trial-outputs";
 
 const TRIAL = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
 const ARCHIVE = "artifacts/tmp/apex_final.tar.gz";
@@ -17,8 +22,8 @@ const ROWS: readonly TrialTrace[] = [
     modifiedAt: "2026-08-27T10:00:00Z",
     truncated: false,
     members: [
-      { name: "app/answer.md", mediaType: "text/markdown", sizeBytes: 1440 },
       { name: "app/report.pdf", mediaType: "application/pdf", sizeBytes: 2400 },
+      { name: "app/answer.md", mediaType: "text/markdown", sizeBytes: 1440 },
     ],
   },
 ];
@@ -30,9 +35,29 @@ afterEach(() => {
 
 it("resolves a unique relative final-answer link to its retained output", () => {
   expect(resolveOutputHref("answer.md", ROWS)).toMatch(/^#output-/);
+  expect(resolveOutputHref("/app/answer.md", ROWS)).toMatch(/^#output-/);
   expect(resolveOutputHref("https://example.com/answer.md", ROWS)).toBe(
     "https://example.com/answer.md",
   );
+});
+
+it("keeps a large output catalog collapsed until requested", async () => {
+  const queryClient = new QueryClient();
+  const user = userEvent.setup();
+  render(
+    <QueryClientProvider client={queryClient}>
+      <TrialOutputs trialId={TRIAL} devUserId="dev-contributor" rows={ROWS} />
+    </QueryClientProvider>,
+  );
+
+  expect(screen.queryByRole("button", { name: "app/answer.md" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: /show 2 outputs/i }));
+  expect(screen.getByRole("button", { name: "app/answer.md" })).toBeInTheDocument();
+  const section = screen.getByRole("heading", { name: "outputs" }).closest("section");
+  expect(section).not.toBeNull();
+  expect(
+    within(section!).getAllByText(/^app\//).map((node) => node.textContent),
+  ).toEqual(["app/answer.md", "app/report.pdf"]);
 });
 
 it("lists outputs, renders Markdown inline, and leaves every member downloadable", async () => {
@@ -55,21 +80,25 @@ it("lists outputs, renders Markdown inline, and leaves every member downloadable
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  window.location.hash = resolveOutputHref("answer.md", ROWS);
+  const user = userEvent.setup();
   render(
     <QueryClientProvider client={queryClient}>
-      <TrialOutputs trialId={TRIAL} devUserId="dev-contributor" rows={ROWS} />
+      <OutputLinkBoundary rows={ROWS}>
+        <a href="/app/answer.md">trajectory answer.md</a>
+        <TrialOutputs trialId={TRIAL} devUserId="dev-contributor" rows={ROWS} />
+      </OutputLinkBoundary>
     </QueryClientProvider>,
   );
 
   expect(screen.getByRole("heading", { name: "outputs" })).toBeInTheDocument();
+  await user.click(screen.getByRole("link", { name: "trajectory answer.md" }));
   expect(screen.getAllByRole("button", { name: "download" })).toHaveLength(2);
   expect(
     await screen.findByRole("heading", { name: "Retained answer" }),
   ).toBeInTheDocument();
 });
 
-it("surfaces a direct manifest file alongside archived outputs", () => {
+it("surfaces a direct manifest file alongside archived outputs", async () => {
   const direct: readonly TrialTrace[] = [
     {
       name: "artifacts/final.md",
@@ -82,6 +111,7 @@ it("surfaces a direct manifest file alongside archived outputs", () => {
     },
   ];
   const queryClient = new QueryClient();
+  const user = userEvent.setup();
 
   render(
     <QueryClientProvider client={queryClient}>
@@ -89,6 +119,7 @@ it("surfaces a direct manifest file alongside archived outputs", () => {
     </QueryClientProvider>,
   );
 
+  await user.click(screen.getByRole("button", { name: /show 1 output/i }));
   expect(screen.getByRole("button", { name: "artifacts/final.md" })).toBeInTheDocument();
   expect(resolveOutputHref("final.md", direct)).toMatch(/^#output-/);
 });

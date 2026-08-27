@@ -38,7 +38,11 @@ import { useIdentity } from "@/lib/identity";
 import { cn, formatUsd } from "@/lib/utils";
 import { ModuleHost } from "@/modules/host";
 
-import { TrialOutputs, resolveOutputHref } from "./trial-outputs";
+import {
+  OutputLinkBoundary,
+  TrialOutputs,
+  resolveOutputHref,
+} from "./trial-outputs";
 
 const TRAJECTORY = "agent/trajectory.json";
 
@@ -146,17 +150,10 @@ export function TrialReview({ trialId }: { trialId: string }) {
       </div>
 
       <div className="grid min-h-0 grid-cols-1 overflow-hidden lg:grid-cols-[minmax(360px,1fr)_1px_minmax(380px,1fr)]">
-        <div className="min-h-0 overflow-auto">
-          {transcript?.finalAnswer ? (
-            <FinalAnswer text={transcript.finalAnswer} outputs={traces.data} />
-          ) : null}
-          {apiTrial ? (
-            <TrialOutputs
-              trialId={trialId}
-              devUserId={identity.userId}
-              rows={traces.data}
-            />
-          ) : null}
+        <OutputLinkBoundary
+          className="min-h-0 overflow-auto"
+          rows={traces.data}
+        >
           {transcript ? (
             <ModuleHost
               layout={trialReviewLayout}
@@ -171,17 +168,28 @@ export function TrialReview({ trialId }: { trialId: string }) {
               detail="This trial has not produced a timeline. It is queued, or its recorded trajectory was never written."
             />
           )}
-          {apiTrial ? (
-            <Traces
-              trialId={trialId}
-              devUserId={identity.userId}
-              rows={traces.data?.filter(
-                (row) => row.kind !== "output-archive" && row.kind !== "output-file",
-              )}
-              isPending={traces.isPending}
-            />
+          {transcript?.finalAnswer ? (
+            <FinalAnswer text={transcript.finalAnswer} outputs={traces.data} />
           ) : null}
-        </div>
+          {apiTrial ? (
+            <>
+              <Traces
+                trialId={trialId}
+                devUserId={identity.userId}
+                rows={traces.data?.filter(
+                  (row) =>
+                    row.kind !== "output-archive" && row.kind !== "output-file",
+                )}
+                isPending={traces.isPending}
+              />
+              <TrialOutputs
+                trialId={trialId}
+                devUserId={identity.userId}
+                rows={traces.data}
+              />
+            </>
+          ) : null}
+        </OutputLinkBoundary>
         <div className="hidden bg-border lg:block" />
         <div className="min-h-0 overflow-auto border-t border-border lg:border-t-0">
           {apiTrial ? (
