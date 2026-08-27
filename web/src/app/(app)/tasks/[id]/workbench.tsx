@@ -135,7 +135,11 @@ export function Workbench({ taskId }: { taskId: string }) {
     const judge = judgeCredentialId || undefined;
     /* An effort-tiered agy slug REQUIRES its measured AGY_MODEL_EFFORT --
        agy hard-rejects the model without it, so the pick sends both. The
-       effort comes from the served catalog, never a client-side table. */
+       effort comes from the served catalog, never a client-side table.
+       efforts[0] is safe because every measured tiered slug carries exactly
+       one effort (the suffix); if a multi-effort slug ever ships, 138.A's
+       catalog service must carry the required effort explicitly rather
+       than this picking sorted-first silently (Devin, PR 101). */
     const agyEffort =
       judgeBackend === "agy"
         ? judgeSources
