@@ -1,0 +1,307 @@
+/**
+ * The runs seam — `GET /runs` and `GET /runs/active`, and nothing else.
+ *
+ * Same conventions as `client.ts` and `dataset-client.ts`: zod at the wire,
+ * snake→camel at the boundary, `X-Dev-User`, an `AbortSignal` on every read.
+ *
+ * **This file is deliberately the only thing that knows the runs wire.** The
+ * endpoints are being written by the API lane (139-A) in parallel with this
+ * page, so the schemas below are written against the contract in the plan
+ * rather than against a deployed route. Every field name the server owns is
+ * either in `runWireSchema` or in `RUN_PARAM`, so reconciling a renamed field
+ * against the landed router is an edit to this file and no other.
+ *
+ * Two liberties are taken beyond the plan's stated filter list
+ * (`status`, `task_id`, `dataset`, `agent`, `since`), both because the ticket
+ * requires them and neither can be honestly faked client-side:
+ *
+ *   • `q` — the free-text search of item 6's "searchable" table. Sent as a
+ *     server filter for the same reason the corpus browser sends its own `q`
+ *     to `GET /tasks`: a client-side pass over one page would disagree with
+ *     `total` and make the count a lie.
+ *   • `submitted_by` — the "mine only" narrowing. `GET /runs` serves every
+ *     run the caller may see — own runs at any status, plus everyone's runs
+ *     on PUBLIC (benchmark or published) tasks at any status, and nothing at
+ *     all from private or unpublished tasks (principal, 2026-08-27) — so "my
+ *     runs" is a filter over that set, not the absence of one.
+ *
+ * `trial_ids` is read as optional. A run's ingested trial is what the row
+ * links to; when the server does not carry one the row falls back to the task,
+ * which is the honest degradation rather than a dead link.
+ */
+
+import { z } from "zod";
+
+const API_BASE_URL = (
+  process.env.NEXT_PUBLIC_GE_API_URL ?? "http://localhost:8000"
+).replace(/\/$/, "");
+
+/**
+ * Every query-parameter name the server owns, in one place.
+ *
+ * Reconciliation against the landed router is this object plus the wire
+ * schema below — the pages and hooks name only the camel-cased keys.
+ */
+export const RUN_PARAM = {
+  status: "status",
+  taskId: "task_id",
+  dataset: "dataset",
+  agent: "agent",
+  since: "since",
+  submittedBy: "submitted_by",
+  q: "q",
+  sort: "sort",
+  order: "order",
+  limit: "limit",
+  offset: "offset",
+} as const;
+
+export type RunStatus =
+  | "pending"
+  | "running"
+  | "succeeded"
+  | "failed"
+  | "cancelled";
+
+export const RUN_STATUSES: readonly RunStatus[] = [
+  "pending",
+  "running",
+  "succeeded",
+  "failed",
+  "cancelled",
+];
+
+/** The two statuses `GET /runs/active` serves, named once. */
+export const ACTIVE_RUN_STATUSES: ReadonlySet<RunStatus> = new Set<RunStatus>([
+  "pending",
+  "running",
+]);
+
+export function isActiveRunStatus(status: RunStatus): boolean {
+  return ACTIVE_RUN_STATUSES.has(status);
+}
+
+/** The server's sort keys (`routers/runs.py`); the first sorted list we serve. */
+export type RunSort = "submitted_at" | "status" | "reward";
+export type RunSortOrder = "asc" | "desc";
+
+/** The server's own ceiling (`settings.max_page_size`); more is refused. */
+export const MAX_RUN_PAGE = 200;
+
+const runWireSchema = z.object({
+  job_id: z.string().uuid(),
+  task_id: z.string().uuid().nullable().default(null),
+  task_name: z.string().nullable().default(null),
+  org: z.string().nullable().default(null),
+  dataset: z.string().nullable().default(null),
+  agent: z.string().nullable().default(null),
+  model: z.string().nullable().default(null),
+  status: z.enum(["pending", "running", "succeeded", "failed", "cancelled"]),
+  reward: z.number().nullable().default(null),
+  cost_usd: z.number().nullable().default(null),
+  /**
+   * Fully public on a public run (principal ruling 5, 2026-08-27): error text
+   * and cost included, on a run against a benchmark or published task. A run
+   * on a private or unpublished task is not served to strangers at all, so
+   * there is no case where this arrives redacted-but-present by design. The
+   * client renders whatever arrives and invents nothing.
+   */
+  last_error: z.string().nullable().default(null),
+  submitted_at: z.string().datetime({ offset: true }),
+  started_at: z.string().datetime({ offset: true }).nullable().default(null),
+  finished_at: z.string().datetime({ offset: true }).nullable().default(null),
+  submitted_by: z.string().nullable().default(null),
+  trial_ids: z.array(z.string().uuid()).default([]),
+});
+
+const runPageWireSchema = z.object({
+  items: z.array(runWireSchema),
+  total: z.number().int().nonnegative(),
+  limit: z.number().int().positive(),
+  offset: z.number().int().nonnegative(),
+});
+
+export interface Run {
+  readonly jobId: string;
+  readonly taskId: string | null;
+  readonly taskName: string | null;
+  readonly org: string | null;
+  /** The benchmark this run's task belongs to; the first aggregation level. */
+  readonly dataset: string | null;
+  readonly agent: string | null;
+  readonly model: string | null;
+  readonly status: RunStatus;
+  /** Null is an ungraded run. It is drawn as a dash, never as a failing 0.00. */
+  readonly reward: number | null;
+  readonly costUsd: number | null;
+  readonly lastError: string | null;
+  readonly submittedAt: string;
+  readonly startedAt: string | null;
+  readonly finishedAt: string | null;
+  /** Who submitted it. Compared against the viewer to decide "own run". */
+  readonly submittedBy: string | null;
+  readonly trialIds: readonly string[];
+}
+
+export interface RunPage {
+  readonly items: readonly Run[];
+  readonly total: number;
+  readonly limit: number;
+  readonly offset: number;
+}
+
+export interface RunQuery {
+  readonly status?: RunStatus;
+  readonly taskId?: string;
+  readonly dataset?: string;
+  readonly agent?: string;
+  readonly since?: string;
+  readonly submittedBy?: string;
+  readonly q?: string;
+  readonly sort?: RunSort;
+  readonly order?: RunSortOrder;
+  readonly limit?: number;
+  readonly offset?: number;
+}
+
+export class RunRequestError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+    this.name = "RunRequestError";
+  }
+}
+
+/**
+ * Statuses that mean the route is not deployed yet.
+ *
+ * A *list* endpoint never 404s for an empty filter — an empty result is `200`
+ * with `items: []` — so collapsing 404 here cannot hide "no runs match".
+ * While the router is in flight this is what puts an `UnavailablePanel` on
+ * screen naming the endpoint instead of a red error the reader cannot act on.
+ */
+const ROUTE_ABSENT: ReadonlySet<number> = new Set([404, 405, 501]);
+
+function errorDetail(payload: unknown, status: number): string {
+  if (payload && typeof payload === "object" && "detail" in payload) {
+    const { detail } = payload;
+    if (typeof detail === "string") return detail;
+  }
+  return `Runs request failed with HTTP ${status}`;
+}
+
+async function runsJson(
+  path: string,
+  devUserId: string,
+  signal?: AbortSignal,
+): Promise<unknown> {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    method: "GET",
+    headers: { "X-Dev-User": devUserId },
+    signal,
+  });
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new RunRequestError(
+      errorDetail(payload, response.status),
+      response.status,
+    );
+  }
+  return payload;
+}
+
+/** `undefined` means "this route is not deployed"; everything else throws. */
+async function runsPage(
+  path: string,
+  devUserId: string,
+  signal?: AbortSignal,
+): Promise<RunPage | undefined> {
+  let payload: unknown;
+  try {
+    payload = await runsJson(path, devUserId, signal);
+  } catch (error) {
+    if (error instanceof RunRequestError && ROUTE_ABSENT.has(error.status)) {
+      return undefined;
+    }
+    throw error;
+  }
+  const wire = runPageWireSchema.parse(payload);
+  return {
+    items: wire.items.map(runFromWire),
+    total: wire.total,
+    limit: wire.limit,
+    offset: wire.offset,
+  };
+}
+
+function runFromWire(wire: z.infer<typeof runWireSchema>): Run {
+  return {
+    jobId: wire.job_id,
+    taskId: wire.task_id,
+    taskName: wire.task_name,
+    org: wire.org,
+    dataset: wire.dataset,
+    agent: wire.agent,
+    model: wire.model,
+    status: wire.status,
+    reward: wire.reward,
+    costUsd: wire.cost_usd,
+    lastError: wire.last_error,
+    submittedAt: wire.submitted_at,
+    startedAt: wire.started_at,
+    finishedAt: wire.finished_at,
+    submittedBy: wire.submitted_by,
+    trialIds: wire.trial_ids,
+  };
+}
+
+/** Exported so the page and its tests build the same string the server reads. */
+export function runQueryString(query: RunQuery): string {
+  const params = new URLSearchParams();
+  if (query.status) params.set(RUN_PARAM.status, query.status);
+  if (query.taskId) params.set(RUN_PARAM.taskId, query.taskId);
+  if (query.dataset) params.set(RUN_PARAM.dataset, query.dataset);
+  if (query.agent) params.set(RUN_PARAM.agent, query.agent);
+  if (query.since) params.set(RUN_PARAM.since, query.since);
+  if (query.submittedBy) params.set(RUN_PARAM.submittedBy, query.submittedBy);
+  if (query.q) params.set(RUN_PARAM.q, query.q);
+  if (query.sort) params.set(RUN_PARAM.sort, query.sort);
+  if (query.order) params.set(RUN_PARAM.order, query.order);
+  params.set(RUN_PARAM.limit, String(Math.min(query.limit ?? 50, MAX_RUN_PAGE)));
+  params.set(RUN_PARAM.offset, String(query.offset ?? 0));
+  return params.toString();
+}
+
+/**
+ * One page of the runs this viewer may see.
+ *
+ * Filtering, sorting, and paging are all the server's — the client owns the
+ * controls and nothing else, so `total` never disagrees with what is on
+ * screen.
+ */
+export function fetchRuns(
+  devUserId: string,
+  query: RunQuery = {},
+  signal?: AbortSignal,
+): Promise<RunPage | undefined> {
+  return runsPage(`/runs?${runQueryString(query)}`, devUserId, signal);
+}
+
+/**
+ * Every pending or running run visible to this viewer, others' included.
+ *
+ * "For user runs they should be global while running" (principal, item 3):
+ * a stranger's running job on a public task is an activity row — status,
+ * task, agent — and the server decides how much of it to serve. A run on a
+ * private or unpublished task is never global, at any status. The client
+ * never widens either rule.
+ */
+export function fetchActiveRuns(
+  devUserId: string,
+  query: RunQuery = {},
+  signal?: AbortSignal,
+): Promise<RunPage | undefined> {
+  return runsPage(`/runs/active?${runQueryString(query)}`, devUserId, signal);
+}

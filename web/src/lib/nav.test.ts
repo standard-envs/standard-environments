@@ -34,4 +34,26 @@ describe("NAV", () => {
       ).not.toContain("/bench");
     }
   });
+
+  /**
+   * "Get rid of results and put runs" (principal item 4, ticket 139). A run
+   * outlives the workbench that launched it, so it needs a destination that
+   * is not inside that workbench.
+   */
+  it("routes to Runs", () => {
+    expect(NAV.map((item) => item.href)).toContain("/runs");
+    expect(NAV.map((item) => item.label)).toContain("Runs");
+  });
+
+  it("shows Runs to every identity, not only the ones that can write", () => {
+    for (const identity of Object.values(PRESETS)) {
+      expect(
+        visibleNav(identity, {
+          canWrite: false,
+          canReview: false,
+          isAdmin: false,
+        }).map((item) => item.href),
+      ).toContain("/runs");
+    }
+  });
 });

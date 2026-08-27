@@ -574,12 +574,11 @@ describe("fetchTaskRuns", () => {
       source: "api",
       href: "/trials/9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
     });
-    expect(runs.apiListingIsOwnTrialsOnly).toBe(false);
   });
 
-  it("reads the own-trials flag off the listing, not the post-dedup count", async () => {
-    // The corpus already holds this trial, so dedup removes it — but the
-    // listing was not empty, and the page must not claim the visibility rule.
+  it("dedupes a trial the corpus already holds rather than listing it twice", async () => {
+    // The corpus already holds this trial, so the API row is dropped and the
+    // corpus row — the one with a real trajectory behind it — is kept.
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue(
@@ -601,19 +600,25 @@ describe("fetchTaskRuns", () => {
 
     const runs = await fetchTaskRuns(TASK_ID, DIGEST, "dev-contributor");
 
-    // Deduped down to the corpus row alone, but the listing was not empty.
     expect(runs.items).toHaveLength(1);
     expect(runs.items[0]?.source).toBe("corpus");
-    expect(runs.apiListingIsOwnTrialsOnly).toBe(false);
   });
 
-  it("flags an empty API half so the page never claims a task was never run", async () => {
+  /**
+   * An empty listing used to set `apiListingIsOwnTrialsOnly`, which the task
+   * page rendered as "GET /trials returns only trials you submitted". Trial
+   * visibility has been own-OR-benchmark since the redaction projection
+   * landed, so that copy was false — and an empty list could never tell "no
+   * rows" from "rows withheld" in the first place. The inference is gone; an
+   * empty half is an empty half.
+   */
+  it("returns an empty list, and no inference, when the API half is empty", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(trialsPage([])));
 
     const runs = await fetchTaskRuns(UNCOVERED_TASK_ID, null, "dev-contributor");
 
     expect(runs.items).toEqual([]);
-    expect(runs.apiListingIsOwnTrialsOnly).toBe(true);
+    expect(Object.keys(runs)).toEqual(["items"]);
   });
 
   it("reads a null aggregate reward as a void trial rather than a zero", async () => {

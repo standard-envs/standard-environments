@@ -1,0 +1,409 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+
+import { UnavailablePanel } from "@/components/unavailable-panel";
+import { Button } from "@/components/ui/button";
+import { Chip, type ChipProps } from "@/components/ui/chip";
+import { useRuns } from "@/data/runs-hooks";
+import {
+  RUN_STATUSES,
+  type Run,
+  type RunQuery,
+  type RunSort,
+  type RunSortOrder,
+  type RunStatus,
+} from "@/data/runs-client";
+import { cn, formatUsd } from "@/lib/utils";
+
+import { isOwnRun, runHref } from "./run-link";
+
+/**
+ * Every run in one table — searchable, filterable, sortable (principal item
+ * 6, 2026-08-27).
+ *
+ * Every control is a *server* parameter. The client owns the widgets and
+ * nothing else, because a client-side filter over one page would disagree
+ * with the `total` printed beside it, and a sort that only reordered the
+ * current page would silently claim to have ranked the whole set.
+ *
+ * `scope` is the caller's fixed narrowing — the benchmark tab passes its own
+ * dataset — and the controls can never widen past it: it is merged last.
+ */
+
+const PAGE_SIZE = 50;
+
+const SINCE_CHOICES = [
+  { label: "any time", hours: null },
+  { label: "24h", hours: 24 },
+  { label: "7d", hours: 24 * 7 },
+  { label: "30d", hours: 24 * 30 },
+] as const;
+
+const STATUS_TONE: Record<RunStatus, ChipProps["tone"]> = {
+  pending: "neutral",
+  running: "accent",
+  succeeded: "ok",
+  failed: "err",
+  cancelled: "warn",
+};
+
+interface SortableColumn {
+  readonly key: RunSort;
+  readonly label: string;
+}
+
+const SORTABLE: readonly SortableColumn[] = [
+  { key: "status", label: "Status" },
+  { key: "reward", label: "Reward" },
+  { key: "submitted_at", label: "Submitted" },
+];
+
+export function RunsTable({
+  devUserId,
+  scope = {},
+  title = "runs",
+}: {
+  devUserId: string;
+  scope?: RunQuery;
+  title?: string;
+}) {
+  const router = useRouter();
+  const [search, setSearch] = useState("");
+  const [status, setStatus] = useState<RunStatus | "">("");
+  const [sinceHours, setSinceHours] = useState<number | null>(null);
+  /**
+   * The cutoff is resolved once, when the control changes, and not on every
+   * render. A `Date.now()` read during render is both impure (the lint rule
+   * that caught it) and wrong here: a moving cutoff changes the query key on
+   * every render, refetches forever, and reshuffles rows out from under the
+   * page the reader is on.
+   */
+  const [since, setSince] = useState<string | undefined>(undefined);
+  const [mineOnly, setMineOnly] = useState(false);
+  const [sort, setSort] = useState<RunSort>("submitted_at");
+  const [order, setOrder] = useState<RunSortOrder>("desc");
+  const [offset, setOffset] = useState(0);
+
+  /** Every narrowing returns to the first page; see `BenchmarkDetail.filter`. */
+  function narrow(apply: () => void) {
+    apply();
+    setOffset(0);
+  }
+
+  function toggleSort(key: RunSort) {
+    narrow(() => {
+      if (sort === key) {
+        setOrder(order === "desc" ? "asc" : "desc");
+        return;
+      }
+      setSort(key);
+      setOrder("desc");
+    });
+  }
+
+  const runs = useRuns(devUserId, {
+    ...(search ? { q: search } : {}),
+    ...(status ? { status } : {}),
+    ...(since ? { since } : {}),
+    ...(mineOnly ? { submittedBy: devUserId } : {}),
+    sort,
+    order,
+    offset,
+    limit: PAGE_SIZE,
+    ...scope,
+  });
+
+  const page = runs.data;
+  const shown = page ? page.items.length : 0;
+  const window =
+    page && shown > 0 ? `${page.offset + 1}–${page.offset + shown}` : "0";
+
+  return (
+    <section className="border-b border-border-soft">
+      <div className="flex flex-wrap items-end gap-2.5 px-3.5 py-2">
+        <span className="section-label self-center">{title}</span>
+
+        <label className="grid gap-1 font-mono text-[11px] text-faint">
+          Search
+          <input
+            className="rounded border border-border bg-elev px-2 py-1 text-[12px] text-text"
+            value={search}
+            placeholder="task, agent, model"
+            onChange={(event) => narrow(() => setSearch(event.target.value))}
+          />
+        </label>
+
+        <label className="grid gap-1 font-mono text-[11px] text-faint">
+          Status
+          <select
+            className="input rounded border border-border bg-elev px-2 py-1 text-[12px] text-text"
+            value={status}
+            onChange={(event) =>
+              narrow(() => setStatus(event.target.value as RunStatus | ""))
+            }
+          >
+            <option value="">any status</option>
+            {RUN_STATUSES.map((value) => (
+              <option key={value} value={value}>
+                {value}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="grid gap-1 font-mono text-[11px] text-faint">
+          Since
+          <select
+            className="input rounded border border-border bg-elev px-2 py-1 text-[12px] text-text"
+            value={String(sinceHours ?? "")}
+            onChange={(event) =>
+              narrow(() => {
+                const hours =
+                  event.target.value === "" ? null : Number(event.target.value);
+                setSinceHours(hours);
+                setSince(
+                  hours === null
+                    ? undefined
+                    : new Date(Date.now() - hours * 3_600_000).toISOString(),
+                );
+              })
+            }
+          >
+            {SINCE_CHOICES.map((choice) => (
+              <option key={choice.label} value={String(choice.hours ?? "")}>
+                {choice.label}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="flex items-center gap-1.5 self-end py-1 font-mono text-[11px] text-faint">
+          <input
+            type="checkbox"
+            checked={mineOnly}
+            onChange={(event) => narrow(() => setMineOnly(event.target.checked))}
+          />
+          Only mine
+        </label>
+
+        <div className="flex-1" />
+        <span className="self-center font-mono text-[11px] text-faint">
+          {page ? `${window} of ${page.total}` : "—"}
+        </span>
+      </div>
+
+      {runs.error ? (
+        <p role="alert" className="p-4 font-mono text-[11.5px] text-err">
+          {runs.error.message}
+        </p>
+      ) : page === undefined ? (
+        <p className="p-4 font-mono text-[11.5px] text-faint">loading…</p>
+      ) : page === null ? (
+        <UnavailablePanel endpoint="GET /runs">
+          Every run this identity can see — its own runs including errored
+          ones, plus everyone&apos;s runs on public tasks — would be listed
+          here, filtered and sorted by the server.
+        </UnavailablePanel>
+      ) : shown === 0 ? (
+        <p className="p-4 font-mono text-[11.5px] text-faint">
+          No runs match this filter.
+        </p>
+      ) : (
+        <>
+          <table className="w-full border-collapse text-[12.5px]">
+            <thead>
+              <tr className="border-b border-border-soft text-left">
+                <SortHeader
+                  column={SORTABLE[0]!}
+                  sort={sort}
+                  order={order}
+                  onSort={toggleSort}
+                />
+                <th className="section-label px-3.5 py-2 font-semibold">Task</th>
+                <th className="section-label px-3.5 py-2 font-semibold">
+                  Benchmark
+                </th>
+                <th className="section-label px-3.5 py-2 font-semibold">
+                  Agent
+                </th>
+                <SortHeader
+                  column={SORTABLE[1]!}
+                  sort={sort}
+                  order={order}
+                  onSort={toggleSort}
+                />
+                <th className="section-label px-3.5 py-2 font-semibold">Cost</th>
+                <SortHeader
+                  column={SORTABLE[2]!}
+                  sort={sort}
+                  order={order}
+                  onSort={toggleSort}
+                />
+              </tr>
+            </thead>
+            <tbody>
+              {page.items.map((run) => (
+                <RunRow
+                  key={run.jobId}
+                  run={run}
+                  devUserId={devUserId}
+                  onOpen={(href) => router.push(href)}
+                />
+              ))}
+            </tbody>
+          </table>
+
+          <nav
+            aria-label="Run pages"
+            className="flex items-center justify-end gap-2 border-t border-border-soft px-3.5 py-2"
+          >
+            <Button
+              disabled={offset === 0}
+              onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}
+            >
+              Previous page
+            </Button>
+            <Button
+              disabled={page.offset + shown >= page.total}
+              onClick={() => setOffset(offset + PAGE_SIZE)}
+            >
+              Next page
+            </Button>
+          </nav>
+        </>
+      )}
+    </section>
+  );
+}
+
+function SortHeader({
+  column,
+  sort,
+  order,
+  onSort,
+}: {
+  column: SortableColumn;
+  sort: RunSort;
+  order: RunSortOrder;
+  onSort: (key: RunSort) => void;
+}) {
+  const active = sort === column.key;
+  return (
+    <th
+      className="section-label px-3.5 py-2 font-semibold"
+      aria-sort={active ? (order === "asc" ? "ascending" : "descending") : "none"}
+    >
+      <button
+        type="button"
+        className="section-label hover:text-text"
+        onClick={() => onSort(column.key)}
+      >
+        {column.label}
+        {active ? (order === "asc" ? " ↑" : " ↓") : ""}
+      </button>
+    </th>
+  );
+}
+
+/**
+ * One run.
+ *
+ * An errored run is a row with its error in it, never a gap: "in runs, we
+ * should show some type of an error log, or something as opposed to this"
+ * (principal item 5). `last_error` is the server's text, rendered verbatim
+ * under the row it belongs to.
+ */
+function RunRow({
+  run,
+  devUserId,
+  onOpen,
+}: {
+  run: Run;
+  devUserId: string;
+  onOpen: (href: string) => void;
+}) {
+  const href = runHref(run, devUserId);
+  const own = isOwnRun(run, devUserId);
+
+  return (
+    <>
+      <tr
+        className={cn(
+          "border-b border-border-soft",
+          href ? "cursor-pointer hover:bg-elev" : null,
+          run.lastError ? "border-b-0" : null,
+        )}
+        onClick={href ? () => onOpen(href) : undefined}
+      >
+        <td className="px-3.5 py-2.5">
+          <span className="flex items-center gap-1.5">
+            <Chip tone={STATUS_TONE[run.status]}>{run.status}</Chip>
+            {own ? null : (
+              <Chip title="Someone else's run. Its trajectory is not readable by you.">
+                activity
+              </Chip>
+            )}
+          </span>
+        </td>
+        <td className="px-3.5 py-2.5 font-mono text-[12px]">
+          {href ? (
+            <Link
+              href={href}
+              className="hover:underline"
+              onClick={(event) => event.stopPropagation()}
+            >
+              {runTaskLabel(run)}
+            </Link>
+          ) : (
+            runTaskLabel(run)
+          )}
+        </td>
+        <td className="px-3.5 py-2.5 font-mono text-[11.5px] text-muted">
+          {run.dataset ?? <span className="text-faint">—</span>}
+        </td>
+        <td className="px-3.5 py-2.5 font-mono text-[11.5px] text-muted">
+          {run.agent ?? "—"}
+          <span className="block text-[10.5px] text-faint">
+            {run.model ?? "runtime default"}
+          </span>
+        </td>
+        <td
+          className={cn(
+            "px-3.5 py-2.5 font-mono text-[12px]",
+            run.reward === null
+              ? "text-faint"
+              : run.reward >= 1
+                ? "text-ok"
+                : "text-warn",
+          )}
+        >
+          {/* An ungraded run gets a dash, never a zero. */}
+          {run.reward === null ? "—" : run.reward.toFixed(2)}
+        </td>
+        <td className="px-3.5 py-2.5 font-mono text-[11.5px] text-muted">
+          {run.costUsd === null ? "—" : formatUsd(run.costUsd)}
+        </td>
+        <td className="px-3.5 py-2.5 font-mono text-[11px] text-faint">
+          {run.submittedAt.slice(0, 16).replace("T", " ")}
+        </td>
+      </tr>
+      {run.lastError ? (
+        <tr className="border-b border-border-soft">
+          <td colSpan={7} className="px-3.5 pb-2.5">
+            <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded border border-err bg-err-dim px-2 py-1.5 font-mono text-[11px] text-err">
+              {run.lastError}
+            </pre>
+          </td>
+        </tr>
+      ) : null}
+    </>
+  );
+}
+
+export function runTaskLabel(run: Run): string {
+  if (run.taskName === null) return run.jobId.slice(0, 8);
+  return run.org ? `${run.org}/${run.taskName}` : run.taskName;
+}
