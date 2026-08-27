@@ -113,20 +113,26 @@ def test_cost_source_migration_backfills_populated_trials_with_deferred_triggers
 
         command.upgrade(config, "head")
         with engine.connect() as connection:
-            assert connection.execute(
-                sa.text(
-                    "SELECT cost_measurement_source FROM trials "
-                    "WHERE trial_id = :trial"
-                ),
-                {"trial": trial_id},
-            ).scalar_one() == "harbor_context"
-            assert connection.execute(
-                sa.text(
-                    "SELECT cost_measurement_source FROM cost_attribution "
-                    "WHERE trial_id = :trial"
-                ),
-                {"trial": trial_id},
-            ).scalar_one() == "harbor_context"
+            assert (
+                connection.execute(
+                    sa.text(
+                        "SELECT cost_measurement_source FROM trials "
+                        "WHERE trial_id = :trial"
+                    ),
+                    {"trial": trial_id},
+                ).scalar_one()
+                == "harbor_context"
+            )
+            assert (
+                connection.execute(
+                    sa.text(
+                        "SELECT cost_measurement_source FROM cost_attribution "
+                        "WHERE trial_id = :trial"
+                    ),
+                    {"trial": trial_id},
+                ).scalar_one()
+                == "harbor_context"
+            )
     finally:
         engine.dispose()
         command.upgrade(config, "head")
