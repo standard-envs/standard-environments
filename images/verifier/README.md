@@ -12,12 +12,33 @@ instead.
 ## Build
 
 ```bash
-# Context is the repo root, because the build copies ge-core and ge-criteria.
-docker build -t ge-verifier:0.3.0 -f images/verifier/Dockerfile .
+uv run python scripts/build_verifier_image.py            # builds ge-verifier:0.4.0
+uv run python scripts/build_verifier_image.py --print    # resolve only, build nothing
 ```
 
-**Size: 550 MB** (local linux/arm64 build). The breakdown, since it is worth knowing what
-you are paying for:
+A bare `docker build` no longer works, on purpose. From 0.4.0 the image installs
+the RewardKit that `packages/ge-core/pyproject.toml` pins — the fork carrying the
+`agy` judge backend and the `[judge].reference` fix — and this file names no
+version of it at all. The script reads the pin, clones that exact commit, builds
+the wheel, and passes it in. 0.3.0 carried its own
+`harbor-rewardkit[all]==0.1.7` beside a ge-core that pinned the fork; both lines
+read as pins, and the pair meant the API could accept `REWARDKIT_JUDGE=agy` and
+hand the job to a container that had never heard of `agy`. That cost a real run
+(job 3990fc52), which failed at grading with `LLM Provider NOT provided`.
+
+The build also asserts parity: the container's `rewardkit.agents.known_agents()`
+must equal `JOB_ENV_SELECTOR_VALUES["REWARDKIT_JUDGE"]` exactly, every registered
+judge must have its CLI on `PATH`, and the staged wheel's commit must be the one
+ge-core declares. It records the answers in labels
+(`com.generalenvironments.verifier.*`) so the worker can check the same thing at
+startup without starting a container — see
+`services/worker/src/ge_worker/verifier_parity.py`.
+
+**Size: 550 MB** of pinned Python dependencies (the table below); on disk the
+whole image measures 2.22 GB at 0.3.0 and 2.52 GB at 0.4.0 (`docker image ls`,
+local linux/arm64). The 300 MB is `agy`: one statically linked Go executable,
+208 MB unpacked, and there is no smaller form of it. The dependency breakdown,
+since it is worth knowing what you are paying for:
 
 | Component | Size | Removable? |
 | --- | --- | --- |
@@ -27,6 +48,7 @@ you are paying for:
 | `asyncpg`, `lxml`, `pillow`, `pypdf`, … | ~80 MB | No |
 | python:3.13-slim base + poppler | ~250 MB | No |
 | Node 24 + pinned Codex/Claude judge CLIs | build-dependent | No — approved agent judges shell out to them |
+| `agy` 1.1.21 (Antigravity CLI, 0.4.0+) | 208 MB | No — same reason; `REWARDKIT_JUDGE=agy` is an accepted selector |
 
 `markitdown` arrives with `harbor-rewardkit[all]` and is what a **judge** uses
 to read a `.docx`/`.pdf`/`.xlsx` listed in `[judge] files`. Dropping to
@@ -86,22 +108,32 @@ exec ge-rewardkit /tests
 
 Two layers, both deliberate:
 
-- **Inside the image**, every dependency is an exact `==` pin in the Dockerfile.
-  A verifier whose dependencies float is a verifier whose grades are not
-  reproducible.
+- **Inside the image**, every dependency is an exact `==` pin in the Dockerfile —
+  except RewardKit, which is pinned harder somewhere else. Its 40-hex commit
+  lives in `packages/ge-core/pyproject.toml` and appears nowhere here, because
+  two exact pins for one thing is how 0.3.0 shipped a verifier that disagreed
+  with the platform in front of it. A verifier whose dependencies float is a
+  verifier whose grades are not reproducible; a verifier with a *second* pin is
+  worse, because it looks reproducible from either file.
 - **Outside**, the task pins the image tag in `tests/Dockerfile`. `ge task
   validate` fails a task that bases on `:latest`.
 
 `/etc/ge-verifier.json` inside the image records the image version, the Python
-version, and the resolved version of all 17 pinned packages, so a stored grade
-can be traced to exactly what produced it without the registry still holding
-the tag:
+version, the resolved version of all 20 pinned packages, and — from 0.4.0 — the
+RewardKit commit, the baked `agy` version, and the judge registry, so a stored
+grade can be traced to exactly what produced it without the registry still
+holding the tag:
 
 ```bash
-docker run --rm ge-verifier:0.3.0 cat /etc/ge-verifier.json
+docker run --rm --entrypoint cat ge-verifier:0.4.0 /etc/ge-verifier.json
 ```
 
 Bump `IMAGE_VERSION` and the tag together when any pin changes.
+
+The examples on this page still say `0.3.0` because that is what
+`DEFAULT_VERIFIER_IMAGE` (`ge_core.harbor.scaffold`) writes into a scaffolded
+task. 0.4.0 is built and asserted but nothing points at it yet; moving the
+default is a deliberate, separate change.
 
 ## Self-check
 
