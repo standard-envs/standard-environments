@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { Markdown } from "@/components/ui/markdown";
 import {
@@ -112,8 +112,22 @@ export function TrialOutputs({
   devUserId: string;
   rows: readonly TrialTrace[] | undefined;
 }) {
-  const items = outputItems(rows);
+  const items = useMemo(() => outputItems(rows), [rows]);
   const [open, setOpen] = useState<SelectedOutput | null>(null);
+  useEffect(() => {
+    const openLinkedOutput = () => {
+      const target = window.location.hash.slice(1);
+      const linked = items.find(
+        ({ archive, member }) =>
+          member.mediaType === "text/markdown" &&
+          outputAnchor(archive, member.name) === target,
+      );
+      if (linked) setOpen(linked);
+    };
+    openLinkedOutput();
+    window.addEventListener("hashchange", openLinkedOutput);
+    return () => window.removeEventListener("hashchange", openLinkedOutput);
+  }, [items]);
   const content = useQuery({
     queryKey: ["trial", trialId, "output", open?.archive, open?.member.name, devUserId],
     queryFn: () =>

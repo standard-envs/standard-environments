@@ -1,6 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
 import type { TrialTrace } from "@/data/trial-stream";
@@ -24,7 +23,10 @@ const ROWS: readonly TrialTrace[] = [
   },
 ];
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  window.history.replaceState(null, "", window.location.pathname);
+});
 
 it("resolves a unique relative final-answer link to its retained output", () => {
   expect(resolveOutputHref("answer.md", ROWS)).toMatch(/^#output-/);
@@ -53,7 +55,7 @@ it("lists outputs, renders Markdown inline, and leaves every member downloadable
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  const user = userEvent.setup();
+  window.location.hash = resolveOutputHref("answer.md", ROWS);
   render(
     <QueryClientProvider client={queryClient}>
       <TrialOutputs trialId={TRIAL} devUserId="dev-contributor" rows={ROWS} />
@@ -62,7 +64,6 @@ it("lists outputs, renders Markdown inline, and leaves every member downloadable
 
   expect(screen.getByRole("heading", { name: "outputs" })).toBeInTheDocument();
   expect(screen.getAllByRole("button", { name: "download" })).toHaveLength(2);
-  await user.click(screen.getByRole("button", { name: "app/answer.md" }));
   expect(
     await screen.findByRole("heading", { name: "Retained answer" }),
   ).toBeInTheDocument();
