@@ -11,7 +11,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import type {
+import type { TrialSummary as TaskTrialSummary,
   CredentialDraft,
   RunTargetSelection,
   Transcript,
@@ -222,6 +222,8 @@ export function usePlatformRun(taskId: string, devUserId: string) {
       selection: string | readonly RunTargetSelection[],
       model?: string,
       credentialId?: string,
+      judgeCredentialId?: string,
+      env?: Record<string, string>,
     ) => {
       const requestKey = `${taskId}\u0000${devUserId}`;
       setPending((current) => ({
@@ -241,6 +243,8 @@ export function usePlatformRun(taskId: string, devUserId: string) {
                 })),
               }),
           ...(credentialId ? { credentialId } : {}),
+          ...(judgeCredentialId ? { judgeCredentialId } : {}),
+          ...(env ? { env } : {}),
           devUserId,
         });
         await queryClient.invalidateQueries({
@@ -464,6 +468,16 @@ export function useAgentRoster(devUserId: string) {
   });
 }
 
+/** Judge model catalogs — codex enumerated live from the account, agy/claude
+    served from the reviewed registry. The server caches the live query. */
+export function useJudgeCatalog(devUserId: string) {
+  return useQuery({
+    queryKey: ["judge-catalog", devUserId],
+    queryFn: ({ signal }) => api.fetchJudgeCatalog(devUserId, signal),
+    staleTime: 60_000,
+  });
+}
+
 export interface NavigationIntents {
   openTrial: (trialId: string) => void;
   openCriterion: (criterionId: string) => void;
@@ -612,19 +626,66 @@ export function useWorkspace(
     enabled: authoringMode && Boolean(taskId) && Boolean(devUserId),
   });
 
+  /* Live when an identity is present; the fixture store remains only for
+     identity-less demo rendering. Imported tasks refuse draft creation, so
+     preview reads GET /tasks/{id}/workspace — one call, no writes. */
   const task = useQuery({
     queryKey: queryKeys.task(taskId),
-    queryFn: () => api.fetchTask(taskId as string),
+    queryFn: async () =>
+      devUserId
+        ? (
+            await authoringApi.loadTaskPreviewWorkspace(
+              taskId as string,
+              devUserId,
+            )
+          ).task
+        : api.fetchTask(taskId as string),
     enabled: Boolean(taskId) && !authoringMode,
   });
   const criteria = useQuery({
     queryKey: queryKeys.criteria(taskId),
-    queryFn: () => api.fetchCriteria(taskId as string),
+    queryFn: async () =>
+      devUserId
+        ? (
+            await authoringApi.loadTaskPreviewWorkspace(
+              taskId as string,
+              devUserId,
+            )
+          ).criteria
+        : api.fetchCriteria(taskId as string),
     enabled: Boolean(taskId) && !authoringMode,
   });
   const trials = useQuery({
     queryKey: queryKeys.trials(taskId),
-    queryFn: () => api.fetchTrials(taskId as string),
+    /* Live when an identity exists: the fixture list hid every real run a
+       task had (principal, 2026-08-26: "it doesn't even show as run"). */
+    queryFn: async () => {
+      if (!devUserId) return api.fetchTrials(taskId as string);
+      const runs = await datasetApi.fetchTaskRuns(
+        taskId as string,
+        null,
+        devUserId,
+      );
+      return runs.items.map(
+        (run): TaskTrialSummary => ({
+          id: run.trialId,
+          taskId: taskId as string,
+          agent: run.agent,
+          model: run.model ?? "runtime default",
+          status: run.exceptionType
+            ? "error"
+            : run.reward === null
+              ? "running"
+              : "complete",
+          score: run.reward,
+          costUsd: run.costUsd,
+          // The run row carries the wire started_at; an empty string here
+          // parsed to NaN dates downstream (Devin, PR 99). Empty only while
+          // the trial is queued and has no start at all.
+          startedAt: run.startedAt ?? "",
+        }),
+      );
+    },
     enabled: Boolean(taskId),
   });
   const transcript = useQuery({

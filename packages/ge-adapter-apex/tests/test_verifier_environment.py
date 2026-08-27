@@ -346,8 +346,19 @@ def test_rendered_verifier_transports_model_selector_to_pinned_rewardkit(
     from rewardkit.models import AgentJudge
     from rewardkit.runner import _build_judge_from_toml
 
+    # CLI judge names still mirror the pinned registry exactly; provider
+    # LLM-judge routes ride on top by shape and are exercised elsewhere.
     assert JOB_ENV_SELECTOR_VALUES["REWARDKIT_JUDGE"] == known_agents()
-    assert JOB_ENV_SELECTOR_VALUES["REWARDKIT_MODEL"] == frozenset({"gpt-5.2"})
+    # The enumerable model surface is the per-backend reviewed sets; codex
+    # values are shape-admitted since 128 (the account catalog is queryable,
+    # and the frozen gpt-5.2 rotted into an account-side 400). The value this
+    # test transports must satisfy that shape or the seam would refuse it.
+    from ge_core.models.job_env import JUDGE_MODEL_VALUES, is_codex_judge_model
+
+    assert JOB_ENV_SELECTOR_VALUES["REWARDKIT_MODEL"] == frozenset().union(
+        *JUDGE_MODEL_VALUES.values()
+    )
+    assert is_codex_judge_model(selectors["REWARDKIT_MODEL"])
     runner = LocalHarborRunner(tmp_path / "runs", harbor_bin="true")
     child_env = runner._child_env(
         JobSpec(

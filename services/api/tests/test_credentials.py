@@ -150,18 +150,17 @@ async def test_short_credential_is_refused(
     assert "8 characters" in detail
 
 
-async def test_a_gemini_cli_token_registered_as_antigravity_is_refused(
+async def test_a_cloud_platform_scoped_google_token_is_accepted_for_antigravity(
     client: httpx.AsyncClient, users: dict[str, str]
 ) -> None:
-    """422 that names the file they reached for and the one to mint instead.
-
-    Every other provider's wrong credential fails loudly at the provider.
-    `agy` falls through to interactive browser sign-in and waits, so a wrong
-    token here costs a whole trial timeout and the failure says nothing about
-    the credential. Registration is the only point where a person is present
-    to read why.
+    """The scope-rejection rule was DISPROVEN empirically (2026-08-26): the
+    principal's cloud-platform-scoped ~/.gemini/oauth_creds.json was refused
+    by the old rule, and `agy models` then authenticated with that exact
+    file. agy requests its extra scopes at browser sign-in but does not
+    require them on API calls, so cloud-platform is accepted; a token with
+    neither cloud-platform nor any agy scope stays refused (next test).
     """
-    gemini_cli_token = json.dumps(
+    gemini_style_token = json.dumps(
         {
             "access_token": "placeholder-not-a-real-access-token",
             "refresh_token": "placeholder-not-a-real-refresh-token",
@@ -178,15 +177,43 @@ async def test_a_gemini_cli_token_registered_as_antigravity_is_refused(
         json=_body(
             provider="antigravity",
             kind="oauth_subscription",
-            label="wrong file",
-            secret=gemini_cli_token,
+            label="gemini-style token",
+            secret=gemini_style_token,
+        ),
+        headers=as_user(users["contributor"]),
+    )
+
+    assert response.status_code == 201, response.text
+
+
+async def test_a_google_token_with_no_usable_scope_is_refused_for_antigravity(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """Still refused: neither cloud-platform nor any agy sign-in scope means
+    no Google API agy talks to will take the token, and registration is the
+    only moment a person is present to read why. The secret never echoes."""
+    scopeless = json.dumps(
+        {
+            "access_token": "placeholder-not-a-real-access-token",
+            "refresh_token": "placeholder-not-a-real-refresh-token",
+            "scope": "openid https://www.googleapis.com/auth/userinfo.email",
+            "token_type": "Bearer",
+        }
+    )
+
+    response = await client.post(
+        "/settings/credentials",
+        json=_body(
+            provider="antigravity",
+            kind="oauth_subscription",
+            label="scopeless",
+            secret=scopeless,
         ),
         headers=as_user(users["contributor"]),
     )
 
     assert response.status_code == 422, response.text
     detail = response.json()["detail"]
-    assert "oauth_creds.json" in detail
     assert "antigravity_login" in detail
     assert "placeholder-not-a-real-refresh-token" not in detail
 
@@ -1927,29 +1954,83 @@ def test_the_request_schema_accepts_exactly_the_registry_pairs() -> None:
     nobody widened. Two of three agreeing is the worst case: it looks correct
     everywhere you think to look.
 
-    So this derives the accepted pairs from the schema itself and compares
-    them to the registry, rather than restating a list a fourth time.
+    So this exercises the schema against every registry pair in its reviewed
+    combination, rather than restating a list a fourth time. (The variants
+    now validate model values against the registry at runtime, so Literal
+    introspection alone would under-count what the schema accepts.)
     """
-    import typing
+    from ge_api.schemas import JobEnvSelectors
+    from ge_core.models.job_env import (
+        AGY_JUDGE_MODEL_EFFORTS,
+        JOB_ENV_SELECTOR_VALUES,
+        JUDGE_MODEL_VALUES,
+    )
 
-    from ge_api.schemas import JobEnvSelectorVariant
-    from ge_core.models.job_env import JOB_ENV_SELECTOR_VALUES
+    def accepts(env: dict[str, str]) -> bool:
+        try:
+            round_tripped = JobEnvSelectors.from_mapping(env).as_mapping()
+        except ValueError:
+            return False
+        assert round_tripped == env
+        return True
 
-    accepted: set[tuple[str, str]] = set()
-    for variant in typing.get_args(JobEnvSelectorVariant.__value__):
-        for name, field in variant.model_fields.items():
-            for value in typing.get_args(field.annotation):
-                accepted.add((name, value))
+    exercised: set[tuple[str, str]] = set()
+    for judge in JOB_ENV_SELECTOR_VALUES["REWARDKIT_JUDGE"]:
+        assert accepts({"REWARDKIT_JUDGE": judge}), judge
+        exercised.add(("REWARDKIT_JUDGE", judge))
+        if judge == "codex":
+            # codex models are shape-admitted (the account catalog is
+            # queryable, not freezable), so the negative case is a value
+            # outside the shape, not a value from another backend's list.
+            assert accepts(
+                {"REWARDKIT_JUDGE": "codex", "REWARDKIT_MODEL": "gpt-5.6-sol"}
+            )
+            assert not accepts(
+                {"REWARDKIT_JUDGE": "codex", "REWARDKIT_MODEL": "Not_A_Slug"}
+            )
+            assert not accepts(
+                {"REWARDKIT_JUDGE": "codex", "REWARDKIT_MODEL": "sk-or-v1-0a1b"}
+            )
+            continue
+        for model in JUDGE_MODEL_VALUES[judge]:
+            env = {"REWARDKIT_JUDGE": judge, "REWARDKIT_MODEL": model}
+            efforts = (
+                AGY_JUDGE_MODEL_EFFORTS.get(model, frozenset())
+                if judge == "agy"
+                else frozenset()
+            )
+            for effort in efforts:
+                env["AGY_MODEL_EFFORT"] = effort
+                exercised.add(("AGY_MODEL_EFFORT", effort))
+            assert accepts(env), env
+            exercised.add(("REWARDKIT_MODEL", model))
+        # A model reviewed for a different backend must not travel.
+        foreign = next(
+            iter(
+                frozenset().union(
+                    *(
+                        values
+                        for name, values in JUDGE_MODEL_VALUES.items()
+                        if name != judge
+                    )
+                )
+                - JUDGE_MODEL_VALUES[judge]
+            )
+        )
+        assert not accepts({"REWARDKIT_JUDGE": judge, "REWARDKIT_MODEL": foreign}), (
+            judge,
+            foreign,
+        )
 
     registry = {
         (name, value)
         for name, values in JOB_ENV_SELECTOR_VALUES.items()
         for value in values
     }
-    assert accepted == registry, (
+    assert exercised == registry, (
         "the request schema and the shared selector registry disagree; "
-        f"schema-only={sorted(accepted - registry)} "
-        f"registry-only={sorted(registry - accepted)}"
+        f"schema-only={sorted(exercised - registry)} "
+        f"registry-only={sorted(registry - exercised)}"
     )
 
 
@@ -1962,10 +2043,17 @@ async def test_the_agy_judge_selector_is_accepted_end_to_end(
     assert JobEnvSelectors.from_mapping({"REWARDKIT_JUDGE": "agy"}).as_mapping() == {
         "REWARDKIT_JUDGE": "agy"
     }
-    # `agy` takes AGY_MODEL_EFFORT, not a model name -- no reviewed pairing.
+    # `gpt-5.2` is reviewed for codex's consumer, not agy's -- values do not
+    # travel between backends.
     with pytest.raises(ValueError):
         JobEnvSelectors.from_mapping(
             {"REWARDKIT_JUDGE": "agy", "REWARDKIT_MODEL": "gpt-5.2"}
+        )
+    # An effort-tiered agy slug without its measured effort is refused here,
+    # not at agy arg-parse time inside grading.
+    with pytest.raises(ValueError):
+        JobEnvSelectors.from_mapping(
+            {"REWARDKIT_JUDGE": "agy", "REWARDKIT_MODEL": "gemini-3.7-flash-high"}
         )
     # And a harness name is not a judge backend name.
     with pytest.raises(ValueError):

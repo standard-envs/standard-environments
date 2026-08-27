@@ -168,7 +168,8 @@ def test_selector_help_uses_the_shared_exact_contract(command: str, capsys) -> N
     assert excinfo.value.code == 0
     rendered = " ".join(capsys.readouterr().out.split())
     assert " ".join(JOB_ENV_SELECTOR_HELP.split()) in rendered
-    assert "REWARDKIT_MODEL=gpt-5.2 requires REWARDKIT_JUDGE=codex" in rendered
+    assert "openrouter/<vendor>/<model> for a provider LLM judge" in rendered
+    assert "REWARDKIT_MODEL must name a value reviewed for that CLI judge" in rendered
 
 
 def test_malformed_selector_error_does_not_echo_the_supplied_text() -> None:

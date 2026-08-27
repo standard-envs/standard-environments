@@ -161,7 +161,16 @@ function CredentialRow({
   onRevoke: () => void;
 }) {
   const revoked = Boolean(credential.revokedAt);
-  const health = healthPresentation(credential.health);
+  /* An OAuth bundle's embedded expiry is the ACCESS token's (about an hour);
+     the refresh token renews it, so recording that timestamp as the
+     credential's expiry would mark a healthy credential expired within the
+     hour. "expiry unknown" was truthful but read as a gap (principal,
+     2026-08-26) — for refresh-managed subscriptions, say what actually
+     happens instead. */
+  const health =
+    credential.health === "unknown" && credential.kind === "oauth_subscription"
+      ? { label: "auto-refreshed", tone: "neutral" as const }
+      : healthPresentation(credential.health);
   const expiry = expiryNote(credential.expiresAt);
 
   return (

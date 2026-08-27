@@ -12,7 +12,9 @@ export function formatDuration(ms: number): string {
   return `${m}m ${Math.round((ms % 60_000) / 1000)}s`;
 }
 
-export function formatUsd(usd: number): string {
+export function formatUsd(usd: number | null): string {
+  // Null is a subscription-billed run: no metered cost exists to format.
+  if (usd === null) return "subscription";
   return usd < 0.01 ? `$${usd.toFixed(4)}` : `$${usd.toFixed(2)}`;
 }
 

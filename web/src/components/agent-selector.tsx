@@ -38,6 +38,11 @@ function harnessReason(
   targets: readonly RunTargetSelection[],
   agents: readonly AgentRosterEntry[],
 ): string | undefined {
+  if (agent.name === "nop" || agent.name === "oracle") {
+    // Gate probes run through the task's gate button, never as a chosen
+    // harness (ticket 135).
+    return "gate probe — use Run gate on the task";
+  }
   if (agent.state !== "available") return agent.reason;
   if (targets.some((target) => target.harness === agent.name)) {
     return "already selected";
@@ -51,7 +56,11 @@ function harnessReason(
     targets.length > 0 &&
     (!selectedUsesLiveCatalog || !agent.modelCatalog.models)
   ) {
-    return "ordered multi-harness requires live server models";
+    /* Not disabled: choosing it REPLACES the current selection (see
+       addHarness). Refusing here stranded the contributor whenever the
+       default target used a static catalog — every other agent went grey
+       with no way forward but discovering the tiny remove link. */
+    return undefined;
   }
   if (
     credentialId &&
@@ -96,12 +105,26 @@ export function AgentSelector({
     [agents, targets],
   );
 
-  function addHarness() {
-    const agent = agents.find((candidate) => candidate.name === pendingHarness);
-    if (!agent || harnessReason(agent, targets, agents)) return;
+  function addHarness(name: string) {
+    const agent = agents.find((candidate) => candidate.name === name);
+    if (!agent || harnessReason(agent, targets, agents)) {
+      setPendingHarness("");
+      return;
+    }
     const target = targetFor(agent);
     if (!target) return;
-    onTargetsChange([...targets, target]);
+    const selectedUsesLiveCatalog = targets.every(
+      (existing) =>
+        agents.find((candidate) => candidate.name === existing.harness)
+          ?.modelCatalog.models,
+    );
+    const canJoinOrdered =
+      targets.length === 0 ||
+      (selectedUsesLiveCatalog && Boolean(agent.modelCatalog.models));
+    // An agent that cannot join the ordered matrix replaces the selection --
+    // the single-target flip is the common case, and stranding it behind a
+    // remove link cost the principal a session (2026-08-26).
+    onTargetsChange(canJoinOrdered ? [...targets, target] : [target]);
     setPendingHarness("");
   }
 
@@ -238,7 +261,11 @@ export function AgentSelector({
         aria-label="Add harness"
         className="h-7 max-w-[280px] rounded-sm border border-border bg-bg px-2 font-mono text-[11px] text-muted disabled:opacity-50"
         value={pendingHarness}
-        onChange={(event) => setPendingHarness(event.target.value)}
+        onChange={(event) => {
+          // Selecting IS adding — a second "Add" button after a choice was
+          // one click of pure ceremony (principal, 2026-08-26).
+          if (event.target.value) addHarness(event.target.value);
+        }}
         disabled={isLoading || agents.length === 0}
       >
         <option value="">{isLoading ? "loading harnesses…" : "add harness…"}</option>
@@ -254,17 +281,12 @@ export function AgentSelector({
           </option>
         ))}
       </select>
-      <button
-        type="button"
-        className="h-7 rounded-sm border border-border px-2 font-mono text-[10px] text-muted disabled:opacity-50"
-        onClick={addHarness}
-        disabled={!pendingHarness}
-      >
-        Add harness
-      </button>
       {targets[0]?.credentialId ? (
-        <span className="font-mono text-[9px] text-faint">
-          Credential {targets[0].credentialId} · {targets[0].credentialSource}
+        <span
+          className="font-mono text-[9px] text-faint"
+          title={`Credential ${targets[0].credentialId}`}
+        >
+          {targets[0].credentialSource} credential
         </span>
       ) : null}
     </fieldset>
