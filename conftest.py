@@ -1,10 +1,34 @@
-"""Cross-suite isolation for process-wide runtime snapshots."""
+"""Cross-suite isolation for process-wide and destructive test resources."""
+
+import os
+import re
 
 import pytest
 
+from ge_api.testing import (
+    recreate_worker_database,
+    test_database_url,
+    worker_database_url,
+)
 from ge_core.harbor.provider_liveness import (
     _reset_docker_client_environment_for_testing,
 )
+
+_WORKER_SUFFIX_ENV = "GE_TEST_WORKER_SUFFIX"
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Give every xdist worker a stable suffix for non-fixture resources."""
+    del config
+    worker = os.environ.get("PYTEST_XDIST_WORKER")
+    if not worker or worker == "master":
+        os.environ.pop(_WORKER_SUFFIX_ENV, None)
+        return
+    if re.fullmatch(r"gw\d+", worker) is None:
+        raise pytest.UsageError(f"unsafe xdist worker identity: {worker!r}")
+    os.environ[_WORKER_SUFFIX_ENV] = f"_{worker}"
+    database_url = worker_database_url(test_database_url(), worker)
+    recreate_worker_database(database_url, worker)
 
 
 @pytest.fixture(autouse=True)

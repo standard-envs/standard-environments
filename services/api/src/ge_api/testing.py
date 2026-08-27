@@ -24,6 +24,7 @@ cannot leave a row behind for the next one to trip over.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import time
 from collections.abc import AsyncIterator, Iterator
@@ -69,7 +70,9 @@ def worker_database_url(base: str, worker: str | None) -> str:
     xdist workers are the same problem one level down, and the same answer
     applies. The name is *derived and stable* -- `ge_test_x` becomes
     `ge_test_x_gw3` on worker 3, every run -- so a run reuses last run's
-    database rather than accumulating one per invocation.
+    database rather than accumulating one per invocation. The root conftest
+    recreates that exact worker database before collection, so stable naming
+    does not preserve rows committed outside the rollback fixture.
 
     `None` or `"master"` means no xdist, and the base name is used unchanged, so
     a plain `pytest` run still lands where it always did.
@@ -92,9 +95,8 @@ def ensure_database(url: str) -> None:
     **Deliberately create-only.** Rule 10's corollary is that a dropped
     database takes another agent's in-flight run with it, and under xdist the
     same mistake would be made by a worker against its own siblings on a name
-    collision. Schema is brought current by `migrated_database` on every
-    session, which is what makes reuse safe -- an existing database is
-    upgraded, never assumed to be at head.
+    collision. Destructive reset is a separate operation that requires a
+    validated xdist worker suffix.
 
     Connects to `postgres` rather than the target, since the target is what may
     not exist, and in AUTOCOMMIT because `CREATE DATABASE` cannot run inside a
@@ -143,6 +145,38 @@ def ensure_database(url: str) -> None:
         engine.dispose()
 
 
+def recreate_worker_database(url: str, worker: str) -> None:
+    """Recreate only the database derived for one active xdist worker."""
+    target = sa.engine.make_url(url)
+    expected_suffix = f"_{worker}"
+    if (
+        re.fullmatch(r"gw\d+", worker) is None
+        or not target.database
+        or not target.database.endswith(expected_suffix)
+    ):
+        raise ValueError("refusing to recreate a non-worker test database")
+
+    admin = target.set(database="postgres").set(drivername="postgresql+psycopg")
+    engine = sa.create_engine(admin, isolation_level="AUTOCOMMIT")
+    try:
+        with engine.connect() as connection:
+            connection.execute(
+                sa.text(
+                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                    "WHERE datname = :name AND pid <> pg_backend_pid()"
+                ),
+                {"name": target.database},
+            )
+            connection.execute(
+                sa.text(  # noqa: S608 - validated worker-derived identifier
+                    f'DROP DATABASE IF EXISTS "{target.database}"'
+                )
+            )
+    finally:
+        engine.dispose()
+    ensure_database(url)
+
+
 def configure_test_database_url(url: str) -> None:
     """Point settings at the isolated test database, even after early imports."""
     from ge_api.settings import get_api_settings
@@ -177,7 +211,7 @@ def database_url() -> str:
 
 @pytest.fixture(scope="session")
 def migrated_database(database_url: str) -> str:
-    """Run alembic to head, once.
+    """Run Alembic to head once on this session's test database.
 
     Downgrade-then-upgrade is deliberately *not* done here -- that is its own
     test (`test_migrations.py`), and doing it on every run would triple the
@@ -186,12 +220,11 @@ def migrated_database(database_url: str) -> str:
     from alembic import command
     from alembic.config import Config
 
+    sync_url = database_url.replace("+asyncpg", "+psycopg")
     config = Config(str(API_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(API_ROOT / "migrations"))
     # Alembic runs sync; the application DSN is async.
-    config.set_main_option(
-        "sqlalchemy.url", database_url.replace("+asyncpg", "+psycopg")
-    )
+    config.set_main_option("sqlalchemy.url", sync_url)
     command.upgrade(config, "head")
     return database_url
 

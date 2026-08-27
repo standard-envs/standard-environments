@@ -121,6 +121,14 @@ class _FaultOps(harbor_evidence._RealOps):  # noqa: SLF001 - required private R1
         super().unlink(name, dir_fd=dir_fd)
 
 
+class _FrozenClock:
+    """Exclude an intentional ordering barrier from R12's separate GC budget."""
+
+    @staticmethod
+    def monotonic() -> float:
+        return 0.0
+
+
 def _stage(tmp_path: Path, platform_job_id: UUID):
     destination = tmp_path / f"reference-stage-{platform_job_id}"
     output = destination / "output"
@@ -291,6 +299,12 @@ async def test_r14a_cleanup_waits_for_durable_convergence_and_ack_waits_for_clea
         barrier = _Barrier("cleanup")
         ops = _FaultOps(barrier)
         monkeypatch.setattr(harbor_evidence, "_RealOps", lambda: ops)
+        # R14a owns ordering; R12 owns the independent 50 ms GC budget contract.
+        monkeypatch.setattr(
+            harbor_evidence,
+            "time",
+            _FrozenClock,
+        )
 
         runner = _TerminalRunner(harbor_result, cleanup_state, cleanup_ops=ops)
         job.output_dir = str(staged.output_dir)

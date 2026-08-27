@@ -15,6 +15,7 @@ import atexit
 import http.client
 import json
 import os
+import re
 import shutil
 import signal
 import socket
@@ -38,7 +39,11 @@ from alembic.config import Config
 from psycopg import sql
 from sqlalchemy.engine import URL, make_url
 
-DATABASE_NAME = "ge_test_p1_109_b1a"
+_WORKER_SUFFIX = os.environ.get("GE_TEST_WORKER_SUFFIX", "")
+if re.fullmatch(r"(?:_gw\d+)?", _WORKER_SUFFIX) is None:
+    raise RuntimeError(f"unsafe test worker suffix: {_WORKER_SUFFIX!r}")
+
+DATABASE_NAME = f"ge_test_p1_109_b1a{_WORKER_SUFFIX}"
 CONTRIBUTOR = "dev-contributor"
 READ_ONLY = "dev-lab"
 BENCHMARK_TASK_ID = "10900000-0000-4000-8000-000000000001"
@@ -49,7 +54,9 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 API_ROOT = REPO_ROOT / "services" / "api"
 WEB_ROOT = REPO_ROOT / "web"
 DEFAULT_DSN = "postgresql+asyncpg://ge:ge@127.0.0.1:5432/" + DATABASE_NAME
-DEFAULT_RECEIPT = Path(tempfile.gettempdir()) / "ge-p1-109-b1a-harness.json"
+DEFAULT_RECEIPT = (
+    Path(tempfile.gettempdir()) / f"ge-p1-109-b1a-harness{_WORKER_SUFFIX}.json"
+)
 
 _HOP_BY_HOP = {
     "connection",
@@ -347,7 +354,9 @@ class P1109Harness:
         self.next_port = next_port or _free_port()
         self.receipt = receipt
         self.startup_barrier = startup_barrier
-        self.storage_root = Path(tempfile.mkdtemp(prefix="ge-p1-109-b1a-"))
+        self.storage_root = Path(
+            tempfile.mkdtemp(prefix=f"ge-p1-109-b1a{_WORKER_SUFFIX}-")
+        )
         self._processes: list[subprocess.Popen[bytes]] = []
         self._recorded_process_groups: list[int] = []
         self._proxy: SharedCachingProxy | None = None

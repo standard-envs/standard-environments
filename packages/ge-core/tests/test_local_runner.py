@@ -2301,29 +2301,56 @@ def test_signal_after_observed_child_exit_does_not_rewrite_success() -> None:
 
 
 def test_signal_pending_during_wait_does_not_authorize_child_exit() -> None:
-    from ge_core.harbor_process import _poll_process
+    probe = subprocess.run(
+        (
+            sys.executable,
+            "-c",
+            textwrap.dedent(
+                """
+                import json
+                import os
+                import signal
 
-    received_signal: int | None = None
+                from ge_core.harbor_process import _poll_process
 
-    def record_signal(signum: int, _frame: object) -> None:
-        nonlocal received_signal
-        received_signal = signum
+                received_signal = None
 
-    class RacingProcess:
-        def wait(self, *, timeout: float) -> int:
-            assert timeout > 0
-            os.kill(os.getpid(), signal.SIGTERM)
-            return 0
+                def record_signal(signum, _frame):
+                    global received_signal
+                    received_signal = signum
 
-    previous_handler = signal.signal(signal.SIGTERM, record_signal)
-    try:
-        code, child_exit_observed = _poll_process(RacingProcess())  # type: ignore[arg-type]
-    finally:
-        signal.signal(signal.SIGTERM, previous_handler)
+                class RacingProcess:
+                    def wait(self, *, timeout):
+                        assert timeout > 0
+                        os.kill(os.getpid(), signal.SIGTERM)
+                        return 0
 
-    assert received_signal == signal.SIGTERM
-    assert code == 0
-    assert child_exit_observed is False
+                previous_handler = signal.signal(signal.SIGTERM, record_signal)
+                try:
+                    code, child_exit_observed = _poll_process(RacingProcess())
+                finally:
+                    signal.signal(signal.SIGTERM, previous_handler)
+
+                print(json.dumps({
+                    "received_signal": received_signal,
+                    "code": code,
+                    "child_exit_observed": child_exit_observed,
+                }))
+                """
+            ),
+        ),
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+
+    assert probe.returncode == 0, probe.stderr
+    assert json.loads(probe.stdout) == {
+        "received_signal": signal.SIGTERM,
+        "code": 0,
+        "child_exit_observed": False,
+    }
 
 
 def test_ephemeral_supervisor_runs_without_worker_runtime_arguments(
