@@ -628,33 +628,32 @@ export function useWorkspace(
 
   /* Live when an identity is present; the fixture store remains only for
      identity-less demo rendering. Imported tasks refuse draft creation, so
-     preview reads GET /tasks/{id}/workspace — one call, no writes. */
+     preview reads GET /tasks/{id}/workspace — ONE call: task and criteria
+     both select from this single query (each hitting the endpoint doubled
+     every workbench load — Devin, PR 101). */
+  const previewWorkspace = useQuery({
+    queryKey: ["task-preview-workspace", taskId, devUserId],
+    queryFn: () =>
+      authoringApi.loadTaskPreviewWorkspace(
+        taskId as string,
+        devUserId as string,
+      ),
+    enabled: Boolean(taskId) && Boolean(devUserId) && !authoringMode,
+  });
   const task = useQuery({
     queryKey: queryKeys.task(taskId),
-    queryFn: async () =>
-      devUserId
-        ? (
-            await authoringApi.loadTaskPreviewWorkspace(
-              taskId as string,
-              devUserId,
-            )
-          ).task
-        : api.fetchTask(taskId as string),
-    enabled: Boolean(taskId) && !authoringMode,
+    queryFn: () => api.fetchTask(taskId as string),
+    enabled: Boolean(taskId) && !devUserId && !authoringMode,
   });
   const criteria = useQuery({
     queryKey: queryKeys.criteria(taskId),
-    queryFn: async () =>
-      devUserId
-        ? (
-            await authoringApi.loadTaskPreviewWorkspace(
-              taskId as string,
-              devUserId,
-            )
-          ).criteria
-        : api.fetchCriteria(taskId as string),
-    enabled: Boolean(taskId) && !authoringMode,
+    queryFn: () => api.fetchCriteria(taskId as string),
+    enabled: Boolean(taskId) && !devUserId && !authoringMode,
   });
+  const taskData = devUserId ? previewWorkspace.data?.task : task.data;
+  const criteriaData = devUserId
+    ? previewWorkspace.data?.criteria
+    : criteria.data;
   const trials = useQuery({
     /* Identity-scoped fetch needs an identity-scoped key — keyed on taskId
        alone, an identity switch served the previous user's rows from cache
@@ -675,11 +674,14 @@ export function useWorkspace(
           taskId: taskId as string,
           agent: run.agent,
           model: run.model ?? "runtime default",
+          /* "running" means not finished — never "reward missing": a
+             finished unscored trial rendered as perpetually running under
+             the reward heuristic (Devin, PR 101). */
           status: run.exceptionType
             ? "error"
-            : run.reward === null
-              ? "running"
-              : "complete",
+            : run.finishedAt
+              ? "complete"
+              : "running",
           score: run.reward,
           costUsd: run.costUsd,
           // The run row carries the wire started_at; an empty string here
@@ -826,13 +828,13 @@ export function useWorkspace(
 
   const resources: ResourceEnvelope = useMemo(
     () => {
-      const workspaceTask = authoringMode ? authoring.data?.task : task.data;
+      const workspaceTask = authoringMode ? authoring.data?.task : taskData;
       return {
         task: workspaceTask,
         authoringDocument: workspaceTask
           ? { instruction: workspaceTask.instruction }
           : undefined,
-        criteria: authoringMode ? authoring.data?.criteria : criteria.data,
+        criteria: authoringMode ? authoring.data?.criteria : criteriaData,
         trials: trials.data,
         transcript: liveTranscript.transcript ?? transcript.data,
         grade: grade.data,
@@ -841,8 +843,8 @@ export function useWorkspace(
     [
       authoring.data,
       authoringMode,
-      task.data,
-      criteria.data,
+      taskData,
+      criteriaData,
       trials.data,
       transcript.data,
       liveTranscript.transcript,
@@ -918,7 +920,15 @@ export function useWorkspace(
     ],
   );
 
-  const queries = [authoring, task, criteria, trials, transcript, grade];
+  const queries = [
+    authoring,
+    previewWorkspace,
+    task,
+    criteria,
+    trials,
+    transcript,
+    grade,
+  ];
 
   return {
     isLoading:

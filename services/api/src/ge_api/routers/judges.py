@@ -63,14 +63,29 @@ class _CodexCache:
 
 
 _codex_cache: _CodexCache | None = None
+_codex_flight = asyncio.Lock()
 
 
 async def _codex_source() -> JudgeSourceRead:
-    """Enumerate the codex account catalog via the CLI, briefly cached."""
+    """Enumerate the codex account catalog via the CLI, briefly cached.
+
+    Single-flight: concurrent cold-cache requests would each spawn their own
+    subprocess (Devin, PR 101); the lock makes followers reuse the leader's
+    result via the recheck below.
+    """
     global _codex_cache
-    now = time.monotonic()
-    if _codex_cache is not None and now - _codex_cache.at < _CODEX_CACHE_TTL_SECONDS:
-        return _codex_cache.result
+    async with _codex_flight:
+        now = time.monotonic()
+        if (
+            _codex_cache is not None
+            and now - _codex_cache.at < _CODEX_CACHE_TTL_SECONDS
+        ):
+            return _codex_cache.result
+        return await _codex_enumerate()
+
+
+async def _codex_enumerate() -> JudgeSourceRead:
+    global _codex_cache
     try:
         proc = await asyncio.create_subprocess_exec(
             "codex",
