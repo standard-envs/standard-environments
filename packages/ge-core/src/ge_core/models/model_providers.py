@@ -1,0 +1,231 @@
+"""The provider table: one row per model provider, every surface derives.
+
+Adding a provider is one row here plus its catalog adapter (ticket 138.A).
+Selector registries, settings catalogs, the judge endpoint, the agent roster
+and the DB CHECK parity test all read these rows rather than restating them.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field
+from enum import StrEnum
+from types import MappingProxyType
+
+from ge_core.harbor.agy_models import AGY_MODELS, ANTIGRAVITY_ROUTE_PREFIX
+from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.model_shapes import is_codex_judge_model, is_openrouter_judge_route
+
+__all__ = [
+    "MODEL_PROVIDERS",
+    "AccessMode",
+    "CatalogSource",
+    "JudgeSelector",
+    "ModelProvider",
+    "ModelSurface",
+    "ProviderModel",
+    "provider_for_harness",
+    "providers_for_surface",
+]
+
+
+class AccessMode(StrEnum):
+    """How the account is paid for and reached."""
+
+    SUBSCRIPTION_CLI = "subscription_cli"
+    API_KEY = "api_key"
+
+
+class CatalogSource(StrEnum):
+    """Where this provider's model list comes from."""
+
+    LIVE_ENUMERATED = "live_enumerated"
+    FROZEN_PROBED = "frozen_probed"
+    SHAPE_ADMITTED = "shape_admitted"
+
+
+class ModelSurface(StrEnum):
+    RUN = "run"
+    JUDGE = "judge"
+
+
+class JudgeSelector(StrEnum):
+    """How a job names this provider's judge in ``job_env``."""
+
+    CLI_NAME = "cli_name"
+    PROVIDER_ROUTE = "provider_route"
+
+
+@dataclass(frozen=True)
+class ProviderModel:
+    """One model value a provider's consumer takes, exactly as measured."""
+
+    slug: str
+    display_name: str
+    efforts: frozenset[str] = frozenset()
+
+
+@dataclass(frozen=True)
+class ModelProvider:
+    """One provider, on every axis the platform asks about it."""
+
+    id: str
+    label: str
+    access_mode: AccessMode
+    credential_provider: CredentialProvider
+    credential_kinds: tuple[CredentialKind, ...]
+    catalog_source: CatalogSource
+    surfaces: frozenset[ModelSurface]
+    judge_selector: JudgeSelector
+    #: Harbor model names are ``<prefix>/<slug>``; the judge side takes the
+    #: bare slug (principal, 2026-08-27).
+    harbor_model_prefix: str
+    #: The Harbor agent this provider's catalog drives on the run surface.
+    harness: str | None = None
+    frozen_models: tuple[ProviderModel, ...] = ()
+    #: Shape admission for a catalog that cannot be frozen; ``None`` when the
+    #: frozen enumeration IS the admission rule.
+    admits: Callable[[str], bool] | None = field(default=None, compare=False)
+    #: Selector name carrying this provider's per-slug reasoning effort.
+    effort_env: str | None = None
+    disabled_reason: str | None = None
+
+    def __post_init__(self) -> None:
+        if not self.id or not self.id.isascii():
+            raise ValueError("provider id must be nonempty ASCII")
+        frozen = self.catalog_source is CatalogSource.FROZEN_PROBED
+        if frozen and (not self.frozen_models or self.admits is not None):
+            raise ValueError("a frozen-probed provider IS its enumeration")
+        if not frozen and (self.admits is None or self.frozen_models):
+            raise ValueError("an unfreezable catalog admits by shape only")
+        if (self.judge_selector is JudgeSelector.CLI_NAME) != (
+            self.harness is not None
+        ):
+            raise ValueError("exactly the CLI providers name a run harness")
+        if self.effort_env is not None and not any(
+            model.efforts for model in self.frozen_models
+        ):
+            raise ValueError("an effort selector needs measured per-slug efforts")
+
+    @property
+    def model_values(self) -> frozenset[str]:
+        """Exact slugs this provider admits, empty when it admits by shape."""
+        return frozenset(model.slug for model in self.frozen_models)
+
+    @property
+    def efforts_by_slug(self) -> Mapping[str, frozenset[str]]:
+        return MappingProxyType(
+            {model.slug: model.efforts for model in self.frozen_models}
+        )
+
+    def harbor_model_name(self, slug: str) -> str:
+        return f"{self.harbor_model_prefix}/{slug}"
+
+    def admits_model(self, value: str) -> bool:
+        if self.admits is not None:
+            return self.admits(value)
+        return value in self.model_values
+
+    def serves(self, surface: ModelSurface) -> bool:
+        return surface in self.surfaces
+
+
+_ALL_SURFACES = frozenset({ModelSurface.RUN, ModelSurface.JUDGE})
+
+#: Every provider, keyed by the id both surfaces use for it.
+MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
+    {
+        provider.id: provider
+        for provider in (
+            ModelProvider(
+                id="openrouter",
+                label="openrouter — provider model",
+                access_mode=AccessMode.API_KEY,
+                credential_provider=CredentialProvider.OPENROUTER,
+                credential_kinds=(CredentialKind.API_KEY,),
+                catalog_source=CatalogSource.LIVE_ENUMERATED,
+                surfaces=_ALL_SURFACES,
+                judge_selector=JudgeSelector.PROVIDER_ROUTE,
+                harbor_model_prefix=CredentialProvider.OPENROUTER.value,
+                admits=is_openrouter_judge_route,
+            ),
+            ModelProvider(
+                id="codex",
+                label="codex — Codex CLI",
+                access_mode=AccessMode.SUBSCRIPTION_CLI,
+                credential_provider=CredentialProvider.OPENAI,
+                credential_kinds=(
+                    CredentialKind.OAUTH_SUBSCRIPTION,
+                    CredentialKind.API_KEY,
+                ),
+                catalog_source=CatalogSource.LIVE_ENUMERATED,
+                surfaces=_ALL_SURFACES,
+                judge_selector=JudgeSelector.CLI_NAME,
+                harbor_model_prefix=CredentialProvider.OPENAI.value,
+                harness="codex",
+                admits=is_codex_judge_model,
+            ),
+            ModelProvider(
+                id="claude-code",
+                label="claude-code — Claude CLI",
+                access_mode=AccessMode.SUBSCRIPTION_CLI,
+                credential_provider=CredentialProvider.ANTHROPIC,
+                credential_kinds=(
+                    CredentialKind.OAUTH_SUBSCRIPTION,
+                    CredentialKind.API_KEY,
+                ),
+                catalog_source=CatalogSource.FROZEN_PROBED,
+                surfaces=_ALL_SURFACES,
+                judge_selector=JudgeSelector.CLI_NAME,
+                harbor_model_prefix=CredentialProvider.ANTHROPIC.value,
+                harness="claude-code",
+                # Each value probed live against the claude CLI on this host
+                # (``claude --model <value> --print``, 2026-08-27).
+                frozen_models=(
+                    ProviderModel("claude-sonnet-4-6", "Claude Sonnet 4.6"),
+                    ProviderModel("claude-opus-4-6", "Claude Opus 4.6"),
+                    ProviderModel("sonnet", "Sonnet (CLI alias)"),
+                    ProviderModel("opus", "Opus (CLI alias)"),
+                ),
+            ),
+            ModelProvider(
+                id="agy",
+                label="agy — Antigravity CLI",
+                access_mode=AccessMode.SUBSCRIPTION_CLI,
+                credential_provider=CredentialProvider.ANTIGRAVITY,
+                credential_kinds=(CredentialKind.OAUTH_SUBSCRIPTION,),
+                catalog_source=CatalogSource.FROZEN_PROBED,
+                surfaces=_ALL_SURFACES,
+                judge_selector=JudgeSelector.CLI_NAME,
+                harbor_model_prefix=ANTIGRAVITY_ROUTE_PREFIX,
+                harness="antigravity-cli",
+                frozen_models=tuple(
+                    ProviderModel(model.slug, model.display_name, model.efforts)
+                    for model in AGY_MODELS
+                ),
+                effort_env="AGY_MODEL_EFFORT",
+                # Proven live (job 3990fc52, 2026-08-27): the default verifier
+                # image predates the agy judge patch (ticket 138.D).
+                disabled_reason=(
+                    "verifier image lacks the agy judge — image rollout pending"
+                ),
+            ),
+        )
+    }
+)
+
+
+def providers_for_surface(surface: ModelSurface) -> tuple[ModelProvider, ...]:
+    return tuple(
+        provider for provider in MODEL_PROVIDERS.values() if provider.serves(surface)
+    )
+
+
+def provider_for_harness(
+    harness: str, providers: Iterable[ModelProvider] | None = None
+) -> ModelProvider | None:
+    """The row whose catalog drives this Harbor agent, if any."""
+    for provider in providers if providers is not None else MODEL_PROVIDERS.values():
+        if provider.harness == harness and provider.serves(ModelSurface.RUN):
+            return provider
+    return None

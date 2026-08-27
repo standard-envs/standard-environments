@@ -6,7 +6,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Query
 
-from ge_api.deps import ApiConfig, CoreServices, CurrentUser, DbSession
+from ge_api.deps import ApiConfig, CurrentUser, DbSession, ModelCatalogs
 from ge_api.schemas import AgentRosterRead, Page
 from ge_api.services.agents import list_agent_roster
 
@@ -23,7 +23,7 @@ async def list_agents(
     principal: CurrentUser,
     session: DbSession,
     settings: ApiConfig,
-    services: CoreServices,
+    catalogs: ModelCatalogs,
     limit: Annotated[int, Query(ge=1)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> Page[AgentRosterRead]:
@@ -31,7 +31,7 @@ async def list_agents(
     roster = await list_agent_roster(
         session,
         user_id=principal.user_id,
-        model_gateway=services.model_gateway,
+        catalogs=catalogs,
         model_catalogs=settings.credential_model_catalogs,
     )
     return Page(

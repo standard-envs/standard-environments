@@ -32,6 +32,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.session import get_sessionmaker
 from ge_api.settings import ApiSettings, get_api_settings
 from ge_core.adapters.factory import Services, build_services
+from ge_core.adapters.model_catalogs import (
+    ModelCatalogService,
+    build_model_catalog_service,
+)
 from ge_core.config import Settings, get_settings
 from ge_core.ports.identity import Capability, Principal, Role
 from ge_core.ports.storage import ObjectStorage
@@ -74,6 +78,11 @@ def get_object_storage(request: Request) -> ObjectStorage:
     return get_services(request).storage
 
 
+def get_model_catalogs(request: Request) -> ModelCatalogService:
+    """The one catalog service both model-listing surfaces read (138.A)."""
+    return build_model_catalog_service(get_services(request).model_gateway)
+
+
 async def get_current_user(
     request: Request,
     #: Declared so it appears in the OpenAPI document and the generated client
@@ -105,6 +114,7 @@ DbSession = Annotated[AsyncSession, Depends(get_session)]
 Storage = Annotated[ObjectStorage, Depends(get_object_storage)]
 CoreServices = Annotated[Services, Depends(get_services)]
 ApiConfig = Annotated[ApiSettings, Depends(get_api_settings)]
+ModelCatalogs = Annotated[ModelCatalogService, Depends(get_model_catalogs)]
 
 
 def require_roles(*roles: Role) -> Callable[[Principal], Principal]:

@@ -1,0 +1,350 @@
+"""One catalog service over per-provider adapters (ticket 138.A).
+
+Every surface that lists models -- agent roster, judge picker, submit
+validation -- reads catalogs from here, in the port's ``ModelCatalog`` shape,
+with reasons only from ``CatalogUnavailableReason``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from types import MappingProxyType
+from typing import Any
+
+from ge_core.models.model_providers import (
+    MODEL_PROVIDERS,
+    AccessMode,
+    CatalogSource,
+    ModelProvider,
+    ModelSurface,
+)
+from ge_core.ports.model_gateway import (
+    CatalogFreshness,
+    CatalogModel,
+    CatalogUnavailableReason,
+    FreshnessRequirement,
+    ModelCatalog,
+    ModelCatalogSource,
+    ModelCredentialRef,
+    ModelGateway,
+)
+
+__all__ = [
+    "CLI_CATALOG_ADAPTERS",
+    "CodexCliCatalog",
+    "FrozenProviderCatalog",
+    "GatewayCatalogSource",
+    "ModelCatalogService",
+    "build_model_catalog_service",
+]
+
+
+def _unavailable(
+    provider: ModelProvider, endpoint: str, reason: CatalogUnavailableReason
+) -> ModelCatalog:
+    return ModelCatalog(
+        provider=provider.credential_provider,
+        credential_id=None,
+        endpoint=endpoint,
+        freshness=CatalogFreshness.UNAVAILABLE,
+        models=(),
+        observed_at=None,
+        fresh_until=None,
+        stale_until=None,
+        reason=reason,
+    )
+
+
+class FrozenProviderCatalog:
+    """The provider row's measured enumeration, served as a catalog."""
+
+    def __init__(self, provider: ModelProvider, endpoint: str | None = None) -> None:
+        self._provider = provider
+        self._endpoint = endpoint or f"{provider.id} (frozen, probed)"
+
+    async def list_models(
+        self,
+        credential: ModelCredentialRef | None,
+        freshness: FreshnessRequirement,
+    ) -> ModelCatalog:
+        del credential, freshness  # a probed record is not credential-scoped
+        provider = self._provider
+        return ModelCatalog(
+            provider=provider.credential_provider,
+            credential_id=None,
+            endpoint=self._endpoint,
+            freshness=CatalogFreshness.FRESH,
+            models=tuple(
+                CatalogModel(
+                    provider_model_id=model.slug,
+                    harbor_model_name=provider.harbor_model_name(model.slug),
+                    display_name=model.display_name,
+                    efforts=tuple(sorted(model.efforts)),
+                )
+                for model in provider.frozen_models
+            ),
+            observed_at=None,
+            fresh_until=None,
+            stale_until=None,
+            provider_total=len(provider.frozen_models),
+        )
+
+
+@dataclass
+class _CachedCatalog:
+    at: float
+    catalog: ModelCatalog
+
+
+class CodexCliCatalog:
+    """The codex account catalog via ``codex debug models``, briefly cached.
+
+    Moved out of the judges router unchanged: bounded timeout, kill on
+    timeout, single-flight, and a short failure TTL.
+    """
+
+    ENDPOINT = "codex debug models"
+    TIMEOUT_SECONDS = 15
+    CACHE_TTL_SECONDS = 300
+    #: Failures cache briefly: long enough that a broken CLI isn't hammered on
+    #: every request, short enough that one timeout doesn't hide the catalog
+    #: for five minutes after recovery (Devin, PR 101).
+    FAILURE_TTL_SECONDS = 15
+    MAX_OUTPUT_BYTES = 4 * 1024 * 1024
+
+    _cache: _CachedCatalog | None = None
+    _flight: asyncio.Lock | None = None
+
+    def __init__(self, provider: ModelProvider) -> None:
+        self._provider = provider
+
+    @classmethod
+    def clear_cache(cls) -> None:
+        cls._cache = None
+
+    async def list_models(
+        self,
+        credential: ModelCredentialRef | None,
+        freshness: FreshnessRequirement,
+    ) -> ModelCatalog:
+        del credential, freshness  # the CLI holds its own subscription auth
+        if type(self)._flight is None:
+            type(self)._flight = asyncio.Lock()
+        flight = type(self)._flight
+        assert flight is not None
+        async with flight:
+            cached = type(self)._cache
+            if cached is not None:
+                ttl = (
+                    self.CACHE_TTL_SECONDS
+                    if cached.catalog.freshness is CatalogFreshness.FRESH
+                    else self.FAILURE_TTL_SECONDS
+                )
+                if time.monotonic() - cached.at < ttl:
+                    return cached.catalog
+            catalog = await self._enumerate()
+            # Stamp AFTER the query so the TTL measures result age, not age
+            # plus however long the CLI took to answer.
+            type(self)._cache = _CachedCatalog(at=time.monotonic(), catalog=catalog)
+            return catalog
+
+    async def _enumerate(self) -> ModelCatalog:
+        provider = self._provider
+        try:
+            payload = await self._read()
+        except FileNotFoundError:
+            return _unavailable(
+                provider, self.ENDPOINT, CatalogUnavailableReason.PROVIDER_UNAVAILABLE
+            )
+        except TimeoutError:
+            return _unavailable(
+                provider, self.ENDPOINT, CatalogUnavailableReason.PROVIDER_TIMEOUT
+            )
+        except (RuntimeError, json.JSONDecodeError, KeyError, ValueError):
+            return _unavailable(
+                provider, self.ENDPOINT, CatalogUnavailableReason.INVALID_RESPONSE
+            )
+        listed = payload.get("models", [])
+        if not isinstance(listed, list):
+            listed = []
+        models = tuple(
+            CatalogModel(
+                provider_model_id=str(item["slug"]),
+                harbor_model_name=provider.harbor_model_name(str(item["slug"])),
+                display_name=str(item.get("display_name") or item["slug"]),
+                efforts=tuple(
+                    str(level["effort"])
+                    for level in item.get("supported_reasoning_levels", [])
+                    if isinstance(level, dict) and "effort" in level
+                ),
+            )
+            for item in listed
+            # Hidden slugs are internal (codex-auto-review, gpt-reserve), and
+            # never offer a slug the submit path must refuse.
+            if isinstance(item, dict)
+            and item.get("visibility") == "list"
+            and provider.admits_model(str(item.get("slug", "")))
+        )
+        return ModelCatalog(
+            provider=provider.credential_provider,
+            credential_id=None,
+            endpoint=self.ENDPOINT,
+            freshness=CatalogFreshness.FRESH,
+            models=models,
+            observed_at=None,
+            fresh_until=None,
+            stale_until=None,
+            provider_total=len(models),
+        )
+
+    async def _read(self) -> dict[str, Any]:
+        proc = await asyncio.create_subprocess_exec(
+            "codex",
+            "debug",
+            "models",
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        try:
+            stdout, _ = await asyncio.wait_for(
+                proc.communicate(), timeout=self.TIMEOUT_SECONDS
+            )
+        except TimeoutError:
+            # wait_for cancels the wait, not the child -- without a kill the
+            # codex process outlives every timed-out request (Devin, PR 99).
+            proc.kill()
+            await proc.communicate()
+            raise
+        if proc.returncode != 0 or len(stdout) > self.MAX_OUTPUT_BYTES:
+            # stderr may carry account identifiers; report the class, not text.
+            raise RuntimeError("codex debug models did not return a usable catalog")
+        parsed = json.loads(stdout)
+        if not isinstance(parsed, dict):
+            raise ValueError("codex debug models returned a non-object payload")
+        return parsed
+
+
+class GatewayCatalogSource:
+    """A credential-scoped ``ModelGateway`` served as a catalog source."""
+
+    def __init__(self, provider: ModelProvider, gateway: ModelGateway) -> None:
+        self._provider = provider
+        self._gateway = gateway
+
+    async def list_models(
+        self,
+        credential: ModelCredentialRef | None,
+        freshness: FreshnessRequirement,
+    ) -> ModelCatalog:
+        if credential is None:
+            return _unavailable(
+                self._provider,
+                self._provider.harbor_model_prefix,
+                CatalogUnavailableReason.CREDENTIAL_UNUSABLE,
+            )
+        return await self._gateway.list_models(credential, freshness)
+
+
+class ModelCatalogService:
+    """Catalogs for every provider row, from that row's adapter."""
+
+    def __init__(
+        self,
+        sources: Mapping[str, ModelCatalogSource],
+        providers: Mapping[str, ModelProvider] = MODEL_PROVIDERS,
+    ) -> None:
+        self._sources = dict(sources)
+        self._providers = dict(providers)
+
+    @property
+    def providers(self) -> Mapping[str, ModelProvider]:
+        return self._providers
+
+    def providers_for(self, surface: ModelSurface) -> tuple[ModelProvider, ...]:
+        return tuple(
+            provider
+            for provider in self._providers.values()
+            if provider.serves(surface)
+        )
+
+    def provider_for_harness(self, harness: str) -> ModelProvider | None:
+        for provider in self._providers.values():
+            if provider.harness == harness and provider.serves(ModelSurface.RUN):
+                return provider
+        return None
+
+    async def catalog(
+        self,
+        provider_id: str,
+        *,
+        credential: ModelCredentialRef | None = None,
+        freshness: FreshnessRequirement = FreshnessRequirement.DISPLAY_ALLOW_STALE,
+    ) -> ModelCatalog:
+        provider = self._providers.get(provider_id)
+        if provider is None:
+            raise KeyError(f"no provider row named {provider_id!r}")
+        source = self._sources.get(provider_id)
+        if source is None:
+            return _unavailable(
+                provider,
+                provider.id,
+                CatalogUnavailableReason.PROVIDER_UNAVAILABLE,
+            )
+        return await source.list_models(credential, freshness)
+
+    async def catalogs(
+        self,
+        surface: ModelSurface,
+        *,
+        credentials: Mapping[str, ModelCredentialRef] | None = None,
+        freshness: FreshnessRequirement = FreshnessRequirement.DISPLAY_ALLOW_STALE,
+    ) -> dict[str, ModelCatalog]:
+        providers = self.providers_for(surface)
+        held = credentials or {}
+        results = await asyncio.gather(
+            *(
+                self.catalog(
+                    provider.id,
+                    credential=held.get(provider.id),
+                    freshness=freshness,
+                )
+                for provider in providers
+            )
+        )
+        return {
+            provider.id: catalog
+            for provider, catalog in zip(providers, results, strict=True)
+        }
+
+
+#: Live host-CLI enumerators, by provider id. A new live-enumerated CLI
+#: provider is one row in the table plus one entry here -- its adapter.
+CLI_CATALOG_ADAPTERS: Mapping[str, Callable[[ModelProvider], ModelCatalogSource]] = (
+    MappingProxyType({"codex": CodexCliCatalog})
+)
+
+
+def build_model_catalog_service(
+    model_gateway: ModelGateway,
+    providers: Mapping[str, ModelProvider] = MODEL_PROVIDERS,
+    cli_adapters: Mapping[str, Callable[[ModelProvider], ModelCatalogSource]] = (
+        CLI_CATALOG_ADAPTERS
+    ),
+) -> ModelCatalogService:
+    """One adapter per row: gateway, live CLI, or the frozen enumeration."""
+    sources: dict[str, ModelCatalogSource] = {}
+    for provider in providers.values():
+        if provider.catalog_source is CatalogSource.FROZEN_PROBED:
+            sources[provider.id] = FrozenProviderCatalog(provider)
+        elif provider.access_mode is AccessMode.API_KEY:
+            sources[provider.id] = GatewayCatalogSource(provider, model_gateway)
+        else:
+            adapter = cli_adapters.get(provider.id)
+            if adapter is not None:
+                sources[provider.id] = adapter(provider)
+    return ModelCatalogService(sources, providers)

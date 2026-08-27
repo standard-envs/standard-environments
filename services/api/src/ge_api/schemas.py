@@ -1264,14 +1264,17 @@ class AgentModelPriceRead(BaseModel):
 
 
 class AgentCatalogModelRead(BaseModel):
+    #: Price and context length are null for subscription-CLI catalogs, which
+    #: bill by subscription rather than by token (ticket 138.A).
     provider_model_id: str
     harbor_model_name: str
     display_name: str
-    context_length: int
-    input_modalities: list[str]
-    output_modalities: list[str]
-    supported_parameters: list[str]
-    price: AgentModelPriceRead
+    context_length: int | None = None
+    input_modalities: list[str] = Field(default_factory=list)
+    output_modalities: list[str] = Field(default_factory=list)
+    supported_parameters: list[str] = Field(default_factory=list)
+    price: AgentModelPriceRead | None = None
+    efforts: list[str] = Field(default_factory=list)
     is_free: bool
     available: bool
     availability_reason: CatalogUnavailableReason | None = None
