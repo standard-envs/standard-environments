@@ -286,9 +286,12 @@ async def test_every_illegal_transition_is_refused(
 @pytest.mark.parametrize(
     ("source", "target"),
     [
+        # Sorted: the targets are a frozenset, and hash-order iteration
+        # differs per process (PYTHONHASHSEED), so unsorted cases collect in
+        # different orders across xdist workers and abort the parallel suite.
         (source, target)
         for source, targets in ALLOWED_TRANSITIONS.items()
-        for target in targets
+        for target in sorted(targets, key=lambda state: state.value)
     ],
 )
 async def test_every_legal_transition_is_allowed(
