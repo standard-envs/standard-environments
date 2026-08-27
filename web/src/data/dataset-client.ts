@@ -602,7 +602,9 @@ export async function fetchTaskManifest(
   signal?: AbortSignal,
 ): Promise<readonly ManifestEntry[] | undefined> {
   const payload = await proposedJson(
-    `/tasks/${encodeURIComponent(taskId)}/tree?limit=1000`,
+    // The server caps tree pages at 500 (MAX_TREE_PAGE); asking for more
+    // is a 422, not a bigger page.
+    `/tasks/${encodeURIComponent(taskId)}/tree?limit=500`,
     devUserId,
     signal,
   );
@@ -681,7 +683,9 @@ export async function fetchTaskInspection(
   const encoded = encodeURIComponent(taskId);
   const [detailPayload, workspacePayload] = await Promise.all([
     datasetJson(`/tasks/${encoded}`, devUserId, signal),
-    datasetJson(`/authoring/tasks/${encoded}/workspace`, devUserId, signal),
+    // The authoring router mounts with NO /authoring prefix -- the wrong
+    // prefix 404'd every task page (found in the live API log, 2026-08-26).
+    datasetJson(`/tasks/${encoded}/workspace`, devUserId, signal),
   ]);
   const detail = taskDetailWireSchema.parse(detailPayload);
   const workspace = taskWorkspaceWireSchema.parse(workspacePayload);

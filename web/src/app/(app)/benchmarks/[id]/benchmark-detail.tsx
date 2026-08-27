@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 
 import { StateChip } from "@/components/state-chip";
 import { UnavailablePanel } from "@/components/unavailable-panel";
@@ -14,12 +14,16 @@ import {
   useCorpusTasks,
   useDataset,
 } from "@/data/hooks";
+import { listTaskGroups } from "@/data/real";
 import { useIdentity } from "@/lib/identity";
 import { cn } from "@/lib/utils";
 
 import { BenchmarkResults } from "./benchmark-results";
 
-const PAGE_SIZE = 50;
+/* Selectable page size (principal, 2026-08-26): up to 500, matching the
+   server's max_page_size — offering more than the API serves would clamp
+   silently and lie about the window. */
+const PAGE_SIZES = [50, 100, 200, 500] as const;
 
 /**
  * The live wire already qualifies `name` with its own org prefix (see the
@@ -63,6 +67,10 @@ export function BenchmarkDetail({
   const [search, setSearch] = useState("");
   const [domain, setDomain] = useState(initialSector);
   const [offset, setOffset] = useState(0);
+  const [pageSize, setPageSize] = useState<number>(PAGE_SIZES[0]);
+  /* Which task's runs are unfolded inline (principal, 2026-08-26: the runs
+     click shows THAT task's runs, not the whole Results tab). */
+  const [expandedRuns, setExpandedRuns] = useState<string | null>(null);
 
   /**
    * Every filter change returns to the first page. A narrower filter can leave
@@ -82,7 +90,7 @@ export function BenchmarkDetail({
     ...(domain ? { domain } : {}),
     ...(datasetId !== DERIVED_CORPUS_ID ? { datasetId } : {}),
     offset,
-    limit: PAGE_SIZE,
+    limit: pageSize,
   });
   const hasSectors = (sectors.data?.items.length ?? 0) > 0;
 
@@ -95,11 +103,10 @@ export function BenchmarkDetail({
    * sits on another page or outside the current filter.
    */
   const scoped = datasetId !== DERIVED_CORPUS_ID;
-  const membership = useBenchmarkTaskNames(
-    datasetId,
-    identity.userId,
-    view === "results" && scoped,
-  );
+  /* Membership now feeds the Tasks view's Runs column too (principal,
+     2026-08-26: results belong on the task list, aggregated per task, with
+     visible activity), so it loads with the page rather than on tab open. */
+  const membership = useBenchmarkTaskNames(datasetId, identity.userId, scoped);
 
   /**
    * `null` — the whole corpus — only for the derived row, which already is
@@ -112,6 +119,12 @@ export function BenchmarkDetail({
     : null;
 
   const page = tasks.data;
+
+  /* Aggregated runs per qualified task name, from the same membership-scoped
+     groups the Results view renders — one source, two projections. */
+  const groupsByTask = new Map(
+    listTaskGroups(resultsScope).map((group) => [group.taskName, group]),
+  );
   const shown = page ? page.items.length : 0;
   const window = page && shown > 0 ? `${page.offset + 1}–${page.offset + shown}` : "0";
 
@@ -131,9 +144,28 @@ export function BenchmarkDetail({
         {/* The window count describes the task list; on Results the panel
             reports its own tally, and two counts at once read as a bug. */}
         {view === "tasks" ? (
-          <span className="font-mono text-[11px] text-faint">
-            {page ? `${window} of ${page.total}` : "—"}
-          </span>
+          <>
+            <span className="font-mono text-[11px] text-faint">
+              {page ? `${window} of ${page.total}` : "—"}
+            </span>
+            <label className="flex items-center gap-1.5 font-mono text-[11px] text-faint">
+              per page
+              <select
+                className="input"
+                value={pageSize}
+                onChange={(event) => {
+                  setPageSize(Number(event.target.value));
+                  setOffset(0);
+                }}
+              >
+                {PAGE_SIZES.map((size) => (
+                  <option key={size} value={size}>
+                    {size}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </>
         ) : null}
       </header>
 
@@ -201,9 +233,6 @@ export function BenchmarkDetail({
           />
         </label>
         <div className="flex-1" />
-        <span className="font-mono text-[11px] text-faint">
-          filtered server-side
-        </span>
       </div>
 
       {/* A benchmark with no sector data (its tasks' `domain` is unset, or
@@ -253,7 +282,7 @@ export function BenchmarkDetail({
           <table className="w-full border-collapse text-[12.5px]">
             <thead>
               <tr className="border-b border-border-soft text-left">
-                {["Task", "Sector", "Difficulty", "Apps", "Digest", ""].map(
+                {["Task", "Sector", "Runs", "Difficulty", "Apps", "Digest", ""].map(
                   (heading, index) => (
                     <th
                       key={heading || `actions-${index}`}
@@ -267,10 +296,8 @@ export function BenchmarkDetail({
             </thead>
             <tbody>
               {page?.items.map((task) => (
-                <tr
-                  key={task.id}
-                  className="border-b border-border-soft hover:bg-elev"
-                >
+                <Fragment key={task.id}>
+                <tr className="border-b border-border-soft hover:bg-elev">
                   <td className="px-3.5 py-2.5">
                     <Link href={`/tasks/${task.id}/inspect`} className="block">
                       <span className="font-mono text-[12px] text-faint">
@@ -290,6 +317,30 @@ export function BenchmarkDetail({
                   </td>
                   <td className="px-3.5 py-2.5 font-mono text-[11.5px] text-muted">
                     {task.domain}
+                  </td>
+                  <td className="px-3.5 py-2.5 font-mono text-[11.5px]">
+                    {(() => {
+                      const qualified = `${task.org}/${task.name}`;
+                      const group = groupsByTask.get(qualified);
+                      if (!group) return <span className="text-faint">—</span>;
+                      const models = new Set(
+                        group.trials.map((trial) => trial.model),
+                      ).size;
+                      return (
+                        <button
+                          type="button"
+                          className="text-left underline decoration-dotted"
+                          aria-expanded={expandedRuns === qualified}
+                          onClick={() =>
+                            setExpandedRuns(
+                              expandedRuns === qualified ? null : qualified,
+                            )
+                          }
+                        >
+                          {group.trials.length} runs · {models} models
+                        </button>
+                      );
+                    })()}
                   </td>
                   <td className="px-3.5 py-2.5 font-mono text-[11.5px] text-muted">
                     {task.difficulty ?? <span className="text-faint">—</span>}
@@ -322,6 +373,56 @@ export function BenchmarkDetail({
                     </span>
                   </td>
                 </tr>
+                {expandedRuns === `${task.org}/${task.name}` ? (
+                  <tr className="border-b border-border-soft bg-elev/50">
+                    <td colSpan={7} className="px-3.5 py-2">
+                      {(() => {
+                        const group = groupsByTask.get(expandedRuns);
+                        if (!group) return null;
+                        const recent = [...group.trials]
+                          .sort((a, b) =>
+                            (b.startedAt ?? "").localeCompare(a.startedAt ?? ""),
+                          )
+                          .slice(0, 10);
+                        return (
+                          <div className="grid gap-1 font-mono text-[11.5px]">
+                            {recent.map((trial) => (
+                              <Link
+                                key={trial.id}
+                                href={`/bench/${trial.id}`}
+                                className="flex items-center gap-3 hover:underline"
+                              >
+                                <span className="text-muted">{trial.model}</span>
+                                <span className="text-faint">{trial.agent}</span>
+                                <span
+                                  className={
+                                    (trial.reward ?? 0) >= 0.8
+                                      ? "text-ok"
+                                      : "text-warn"
+                                  }
+                                >
+                                  {trial.reward === null
+                                    ? "—"
+                                    : trial.reward.toFixed(2)}
+                                </span>
+                                <span className="text-faint">
+                                  {trial.startedAt?.slice(0, 10) ?? ""}
+                                </span>
+                              </Link>
+                            ))}
+                            <Link
+                              href={`/benchmarks/${datasetId}/leaderboard/${encodeURIComponent(expandedRuns)}`}
+                              className="mt-1 text-accent underline"
+                            >
+                              Rolling leaderboard →
+                            </Link>
+                          </div>
+                        );
+                      })()}
+                    </td>
+                  </tr>
+                ) : null}
+                </Fragment>
               ))}
             </tbody>
           </table>
@@ -332,13 +433,13 @@ export function BenchmarkDetail({
           >
             <Button
               disabled={offset === 0}
-              onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}
+              onClick={() => setOffset(Math.max(0, offset - pageSize))}
             >
               Previous page
             </Button>
             <Button
               disabled={!page || page.offset + shown >= page.total}
-              onClick={() => setOffset(offset + PAGE_SIZE)}
+              onClick={() => setOffset(offset + pageSize)}
             >
               Next page
             </Button>
