@@ -21,7 +21,6 @@ import { useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
-import { Markdown } from "@/components/ui/markdown";
 import { TASK_ID } from "@/data/fixtures";
 import { isApiTrialId } from "@/data/client";
 import { useTrialAssociation, useWorkspace } from "@/data/hooks";
@@ -41,7 +40,6 @@ import { ModuleHost } from "@/modules/host";
 import {
   OutputLinkBoundary,
   TrialOutputs,
-  resolveOutputHref,
 } from "./trial-outputs";
 
 const TRAJECTORY = "agent/trajectory.json";
@@ -168,9 +166,6 @@ export function TrialReview({ trialId }: { trialId: string }) {
               detail="This trial has not produced a timeline. It is queued, or its recorded trajectory was never written."
             />
           )}
-          {transcript?.finalAnswer ? (
-            <FinalAnswer text={transcript.finalAnswer} outputs={traces.data} />
-          ) : null}
           {apiTrial ? (
             <>
               <Traces
@@ -227,49 +222,6 @@ export function TrialReview({ trialId }: { trialId: string }) {
         </div>
       </div>
     </div>
-  );
-}
-
-/**
- * The agent's answer, above the timeline rather than inside it (140.A).
- *
- * Clamped to roughly six lines so it never pushes the trajectory off screen,
- * and open by default because the whole complaint was having to hunt for it.
- * A section label and one hairline — no card, no fill, no bubble.
- */
-function FinalAnswer({
-  text,
-  outputs,
-}: {
-  text: string;
-  outputs: readonly TrialTrace[] | undefined;
-}) {
-  const [expanded, setExpanded] = useState(false);
-
-  return (
-    <section className="border-b border-border px-3 py-2.5">
-      <div className="flex items-baseline gap-2">
-        <h3 className="section-label">final answer</h3>
-        <div className="flex-1" />
-        <button
-          type="button"
-          aria-expanded={expanded}
-          onClick={() => setExpanded((value) => !value)}
-          className="font-mono text-[10.5px] uppercase tracking-wide text-faint hover:text-muted"
-        >
-          {expanded ? "collapse" : "expand"}
-        </button>
-      </div>
-      <Markdown
-        resolveHref={(href) => resolveOutputHref(href, outputs)}
-        className={cn(
-          "mt-1.5 text-text",
-          !expanded && "max-h-[9.5rem] overflow-hidden",
-        )}
-      >
-        {text}
-      </Markdown>
-    </section>
   );
 }
 

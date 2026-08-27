@@ -92,7 +92,9 @@ it("lists outputs, renders Markdown inline, and leaves every member downloadable
 
   expect(screen.getByRole("heading", { name: "outputs" })).toBeInTheDocument();
   await user.click(screen.getByRole("link", { name: "trajectory answer.md" }));
-  expect(screen.getAllByRole("button", { name: "download" })).toHaveLength(2);
+  expect(screen.getAllByRole("button", { name: "download" })).toHaveLength(1);
+  expect(screen.queryByText("app/report.pdf")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /show 2 outputs/i })).toBeInTheDocument();
   expect(
     await screen.findByRole("heading", { name: "Retained answer" }),
   ).toBeInTheDocument();

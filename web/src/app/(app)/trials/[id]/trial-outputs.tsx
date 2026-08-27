@@ -163,7 +163,6 @@ export function TrialOutputs({
           outputAnchor(archive, member.name) === target,
       );
       if (linked) {
-        setExpanded(true);
         setOpen(linked);
       }
     };
@@ -172,14 +171,14 @@ export function TrialOutputs({
     return () => window.removeEventListener("hashchange", openLinkedOutput);
   }, [items]);
   useEffect(() => {
-    if (!expanded || !open) return;
+    if (!open) return;
     const frame = window.requestAnimationFrame(() => {
       document
         .getElementById(outputAnchor(open.archive, open.member.name))
         ?.scrollIntoView?.({ block: "start" });
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [expanded, open]);
+  }, [open]);
   const content = useQuery({
     queryKey: ["trial", trialId, "output", open?.archive, open?.member.name, devUserId],
     queryFn: () =>
@@ -194,6 +193,7 @@ export function TrialOutputs({
     enabled: open !== null,
   });
   if (items.length === 0) return null;
+  const visibleItems = expanded ? items : open ? [open] : [];
 
   return (
     <section className="border-b border-border">
@@ -210,8 +210,7 @@ export function TrialOutputs({
           {expanded ? "hide" : "show"} {items.length} {items.length === 1 ? "output" : "outputs"}
         </button>
       </div>
-      {expanded
-        ? items.map(({ archive, member }) => {
+      {visibleItems.map(({ archive, member }) => {
           const selected = open?.archive === archive && open.member.name === member.name;
           const markdown = member.mediaType === "text/markdown";
           return (
@@ -266,8 +265,7 @@ export function TrialOutputs({
               ) : null}
             </div>
           );
-          })
-        : null}
+          })}
     </section>
   );
 }
