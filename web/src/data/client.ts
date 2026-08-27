@@ -357,7 +357,7 @@ function jobErrorDetail(payload: unknown, status: number): string {
 function requestErrorDetail(
   payload: unknown,
   status: number,
-  subject: "Job" | "Task" | "Credential",
+  subject: "Job" | "Task" | "Credential" | "Gate run",
 ): string {
   if (!payload || typeof payload !== "object" || !("detail" in payload)) {
     return `${subject} request failed with HTTP ${status}`;
@@ -432,6 +432,26 @@ export async function fetchActiveJob(
   );
   if (response.status === 404) return null;
   return parsedJobResponse(response);
+}
+
+/** Queue the validity-gate ladder (nop -> oracle) for one task. 202 on queue;
+    the result lands on GET /tasks/{id} under validity_gate. */
+export async function startGateRun(
+  taskId: string,
+  devUserId: string,
+): Promise<void> {
+  const response = await fetch(
+    `${API_BASE_URL}/tasks/${encodeURIComponent(taskId)}/gate`,
+    {
+      method: "POST",
+      headers: { "X-Dev-User": devUserId, "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    },
+  );
+  if (!response.ok) {
+    const payload: unknown = await response.json().catch(() => null);
+    throw new Error(requestErrorDetail(payload, response.status, "Gate run"));
+  }
 }
 
 export function cancelRun(jobId: string, devUserId: string): Promise<PlatformJob> {

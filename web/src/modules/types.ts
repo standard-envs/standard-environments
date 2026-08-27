@@ -130,6 +130,7 @@ export interface ActionMap {
   "credentials.add": (draft: CredentialDraft) => Promise<void>;
   "credentials.revoke": (credentialId: string) => Promise<void>;
   "draft.runGate": () => Promise<void>;
+  "task.runGate": () => Promise<void>;
   "ui.openDraft": (draftId: string) => void;
   "ui.openTrial": (trialId: string) => void;
   "ui.openCriterion": (criterionId: string) => void;
@@ -180,6 +181,7 @@ export const ACTION_CAPABILITY: Readonly<
   "credentials.add": null,
   "credentials.revoke": null,
   "draft.runGate": "canWrite",
+  "task.runGate": "canWrite",
   "ui.openDraft": null,
   "ui.openTrial": null,
   "ui.openCriterion": null,
