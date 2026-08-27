@@ -580,6 +580,10 @@ const judgeSourceWireSchema = z.object({
       z.object({ slug: z.string(), efforts: z.array(z.string()).default([]) }),
     )
     .default([]),
+  label: z.string().default(""),
+  credential_provider: z.string().default(""),
+  judge_selector: z.enum(["cli_name", "provider_route"]).default("cli_name"),
+  disabled_reason: z.string().nullable().optional(),
 });
 
 const judgeCatalogWireSchema = z.object({
@@ -591,12 +595,15 @@ export interface JudgeSourceCatalog {
   readonly state: "live" | "static" | "unavailable";
   readonly reason?: string;
   readonly models: readonly { slug: string; efforts: readonly string[] }[];
+  readonly label: string;
+  readonly credentialProvider: string;
+  readonly judgeSelector: "cli_name" | "provider_route";
+  readonly disabledReason?: string;
 }
 
-/** Judge model catalogs, enumerated live where the source supports it
-    (codex via `codex debug models`; principal, 2026-08-27: "query the
-    models and then use that"). openrouter is deliberately absent — its
-    live catalog already rides the agent roster. */
+/** Every judge source with its models and metadata, from the provider table
+    (138.A) — openrouter included, credential-scoped server-side. The client
+    holds zero model data and zero provider mappings of its own. */
 export async function fetchJudgeCatalog(
   devUserId: string,
   signal?: AbortSignal,
@@ -613,6 +620,10 @@ export async function fetchJudgeCatalog(
     state: source.state,
     ...(source.reason ? { reason: source.reason } : {}),
     models: source.models,
+    label: source.label || source.id,
+    credentialProvider: source.credential_provider,
+    judgeSelector: source.judge_selector,
+    ...(source.disabled_reason ? { disabledReason: source.disabled_reason } : {}),
   }));
 }
 

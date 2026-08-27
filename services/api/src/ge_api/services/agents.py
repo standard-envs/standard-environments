@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import replace
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,7 +22,9 @@ from ge_api.services.credentials import (
     list_credentials,
     unusable_reason,
 )
+from ge_api.services.model_catalogs import credential_scope, surface_catalogs
 from ge_api.settings import CredentialModelCatalog
+from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.harbor.provider_support import (
     HARBOR_PINNED_VERSION,
     OPENROUTER_API_KEY_ENV,
@@ -41,17 +42,16 @@ from ge_core.models.credential import (
     CredentialProvider,
     credential_source_for,
 )
+from ge_core.models.model_providers import ModelSurface
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
     CatalogModel,
-    CatalogUnavailableReason,
-    FreshnessRequirement,
     ModelCatalog,
-    ModelCredentialRef,
-    ModelGateway,
 )
 
 __all__ = ["list_agent_roster"]
+
+_OPENROUTER = CredentialProvider.OPENROUTER.value
 
 
 _UNPROVEN_CREDENTIAL_PATH = (
@@ -113,13 +113,17 @@ async def list_agent_roster(
     session: AsyncSession,
     *,
     user_id: str,
-    model_gateway: ModelGateway,
+    catalogs: ModelCatalogService,
     model_catalogs: Sequence[CredentialModelCatalog] = (),
 ) -> list[AgentRosterRead]:
     credentials = await list_credentials(session, user_id=user_id)
     catalog_by_credential_path = {
         (catalog.provider, catalog.kind): catalog for catalog in model_catalogs
     }
+    scope = credential_scope(catalogs.providers, credentials)
+    served, revoked = await surface_catalogs(
+        session, catalogs, ModelSurface.RUN, scope=scope
+    )
     openrouter_candidates = [
         credential
         for credential in credentials
@@ -131,35 +135,12 @@ async def list_agent_roster(
         for credential in openrouter_candidates
         if credential_health(credential) in RUNNABLE_HEALTH
     ]
-    openrouter_catalog: ModelCatalog | None = None
-    openrouter_catalog_revoked = False
-    if len(openrouter_runnable) == 1:
-        credential = openrouter_runnable[0]
-        openrouter_catalog = await model_gateway.list_models(
-            ModelCredentialRef(
-                credential_id=credential.credential_id,
-                owner_id=credential.user_id,
-                provider=credential.provider,
-                kind=credential.kind,
-                secret_ref=credential.secret_ref,
-                health=credential_health(credential),
-                source=credential_source_for(credential.kind),
-            ),
-            FreshnessRequirement.DISPLAY_ALLOW_STALE,
-        )
-        # Provider I/O holds no DB lock. Re-read health after the await so a
-        # concurrent revocation cannot become reachable through a valid cache fill.
-        await session.refresh(credential)
-        if credential_health(credential) not in RUNNABLE_HEALTH:
-            openrouter_catalog = replace(
-                openrouter_catalog,
-                freshness=CatalogFreshness.UNAVAILABLE,
-                models=(),
-                fresh_until=None,
-                stale_until=None,
-                reason=CatalogUnavailableReason.CREDENTIAL_UNUSABLE,
-            )
-            openrouter_catalog_revoked = True
+    # A catalog only exists once exactly one runnable credential names it; the
+    # branches below distinguish that from "fetched and unavailable".
+    openrouter_catalog: ModelCatalog | None = (
+        served.get(_OPENROUTER) if _OPENROUTER in scope.refs else None
+    )
+    openrouter_catalog_revoked = _OPENROUTER in revoked
 
     rows: list[AgentRosterRead] = []
     for definition in native_agent_definitions():
@@ -272,8 +253,15 @@ async def list_agent_roster(
             reason = None
             satisfying_id = selected.credential_id
             satisfying_source = credential_source_for(selected.kind)
+            row = catalogs.provider_for_harness(definition.name)
+            served_row = served.get(row.id) if row is not None else None
             catalog = catalog_by_credential_path.get((selected.provider, selected.kind))
-            if catalog is not None:
+            if served_row is not None:
+                # The provider's own catalog outranks the credential-path
+                # settings list; unavailability is shown, never a stale list.
+                model_catalog = _live_catalog(served_row, list(served_row.models))
+                model_choices = list(model_catalog.choices)
+            elif catalog is not None:
                 model_catalog_state = ModelCatalogState.CREDENTIAL_DERIVED
                 model_choices = list(catalog.choices)
                 model_catalog = AgentModelCatalogRead(

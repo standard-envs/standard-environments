@@ -502,7 +502,9 @@ class DirectOpenRouterGateway(ModelGateway):
         route_targets: list[ModelRouteTarget] = []
         for ordinal, selected in enumerate(selection.targets):
             model = by_id.get(selected.provider_model_id)
-            if model is None or not model.available:
+            # A priced route is the contract here; only subscription-CLI
+            # catalogs carry no price, and none of them route through this.
+            if model is None or not model.available or model.price is None:
                 raise ValueError(
                     f"OpenRouter model is unavailable: {selected.provider_model_id}"
                 )

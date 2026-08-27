@@ -1,6 +1,15 @@
 {
   "components": {
     "schemas": {
+      "AccessMode": {
+        "description": "How the account is paid for and reached.",
+        "enum": [
+          "subscription_cli",
+          "api_key"
+        ],
+        "title": "AccessMode",
+        "type": "string"
+      },
       "AgentAvailability": {
         "enum": [
           "available",
@@ -26,12 +35,26 @@
             "type": "boolean"
           },
           "context_length": {
-            "title": "Context Length",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Length"
           },
           "display_name": {
             "title": "Display Name",
             "type": "string"
+          },
+          "efforts": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Efforts",
+            "type": "array"
           },
           "harbor_model_name": {
             "title": "Harbor Model Name",
@@ -56,7 +79,14 @@
             "type": "array"
           },
           "price": {
-            "$ref": "#/components/schemas/AgentModelPriceRead"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentModelPriceRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "provider_model_id": {
             "title": "Provider Model Id",
@@ -74,11 +104,6 @@
           "provider_model_id",
           "harbor_model_name",
           "display_name",
-          "context_length",
-          "input_modalities",
-          "output_modalities",
-          "supported_parameters",
-          "price",
           "is_free",
           "available"
         ],
@@ -4806,10 +4831,48 @@
         "title": "JudgeRubricRead",
         "type": "object"
       },
+      "JudgeSelector": {
+        "description": "How a job names this provider's judge in ``job_env``.",
+        "enum": [
+          "cli_name",
+          "provider_route"
+        ],
+        "title": "JudgeSelector",
+        "type": "string"
+      },
       "JudgeSourceRead": {
         "properties": {
+          "access_mode": {
+            "$ref": "#/components/schemas/AccessMode",
+            "default": "subscription_cli"
+          },
+          "credential_provider": {
+            "default": "",
+            "title": "Credential Provider",
+            "type": "string"
+          },
+          "disabled_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disabled Reason"
+          },
           "id": {
             "title": "Id",
+            "type": "string"
+          },
+          "judge_selector": {
+            "$ref": "#/components/schemas/JudgeSelector",
+            "default": "cli_name"
+          },
+          "label": {
+            "default": "",
+            "title": "Label",
             "type": "string"
           },
           "models": {
@@ -4823,13 +4886,12 @@
           "reason": {
             "anyOf": [
               {
-                "type": "string"
+                "$ref": "#/components/schemas/CatalogUnavailableReason"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Reason"
+            ]
           },
           "state": {
             "title": "State",
@@ -11645,7 +11707,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Judge model catalogs, live where the source supports enumeration",
+        "summary": "Judge catalogs and source metadata, from the provider table",
         "tags": [
           "judges"
         ]
@@ -14697,7 +14759,7 @@
     },
     "/trials/{trial_id}/artifacts": {
       "get": {
-        "description": "Every trace on disk for this trial, whatever the grading outcome.\n\nThe principal's requirement is the whole design: \"even if it doesnt grade\nit should show the trajectory if it completed.. clickable and you see all\ntraces available in the run\". So this lists what *exists* -- an ungraded\ntrial still has an agent transcript and a harbor log -- and never invents a\nrow for a file Harbor did not write.\n\nVisibility follows the run rather than the trial row\n(`services.trial_artifacts.trial_traces_visible_to`): yours always, a\nbenchmark task's always, a succeeded run's always.",
+        "description": "Every trace on disk for this trial, whatever the grading outcome.\n\nThe principal's requirement is the whole design: \"even if it doesnt grade\nit should show the trajectory if it completed.. clickable and you see all\ntraces available in the run\". So this lists what *exists* -- an ungraded\ntrial still has an agent transcript and a harbor log -- and never invents a\nrow for a file Harbor did not write.\n\nVisibility: exactly the trial's (`trial_traces_visible_to` \u2014 own or\npublic task; rulings 7, 13-14).",
         "operationId": "listTrialArtifacts",
         "parameters": [
           {

@@ -82,21 +82,20 @@ def test_routes_are_harbor_shaped_and_derived_from_the_slugs() -> None:
 
 
 def test_the_offered_catalog_is_exactly_the_measured_enumeration() -> None:
-    """Derive-and-compare: the API offers what was measured, in that order.
+    """Derive-and-compare: the platform offers what was measured, in that order.
 
-    Not a restated list -- both sides are read from the record, so this fails
-    only if something filters or reorders the catalog without saying why.
+    Repointed at the provider table by 138.A -- the settings catalog it used to
+    read was the second copy of this list, and is gone.
     """
-    from ge_api.settings import ApiSettings
     from ge_core.models.credential import CredentialKind, CredentialProvider
+    from ge_core.models.model_providers import MODEL_PROVIDERS
 
-    catalog = next(
-        entry
-        for entry in ApiSettings().credential_model_catalogs
-        if entry.provider is CredentialProvider.ANTIGRAVITY
+    row = MODEL_PROVIDERS["agy"]
+    assert row.credential_provider is CredentialProvider.ANTIGRAVITY
+    assert row.credential_kinds == (CredentialKind.OAUTH_SUBSCRIPTION,)
+    assert [row.harbor_model_name(model.slug) for model in row.frozen_models] == list(
+        agy_route_names()
     )
-    assert catalog.kind is CredentialKind.OAUTH_SUBSCRIPTION
-    assert catalog.choices == list(agy_route_names())
 
 
 @pytest.mark.parametrize(

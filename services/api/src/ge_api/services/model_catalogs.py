@@ -1,0 +1,103 @@
+"""One catalog fetch path for every API surface (ticket 138.A).
+
+The roster and the judge picker read provider catalogs here, so a provider is
+listed, credential-scoped and revocation-checked identically on both.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import UserCredential
+from ge_api.services.credentials import credential_health
+from ge_core.adapters.model_catalogs import ModelCatalogService
+from ge_core.models.credential import RUNNABLE_HEALTH, credential_source_for
+from ge_core.models.model_providers import AccessMode, ModelProvider, ModelSurface
+from ge_core.ports.model_gateway import (
+    CatalogFreshness,
+    CatalogUnavailableReason,
+    FreshnessRequirement,
+    ModelCatalog,
+    ModelCredentialRef,
+)
+
+__all__ = ["CredentialScope", "credential_scope", "surface_catalogs"]
+
+
+@dataclass(frozen=True)
+class CredentialScope:
+    """The one runnable vault credential each API-key provider may use."""
+
+    held: Mapping[str, UserCredential]
+    refs: Mapping[str, ModelCredentialRef]
+
+
+def _ref(credential: UserCredential) -> ModelCredentialRef:
+    return ModelCredentialRef(
+        credential_id=credential.credential_id,
+        owner_id=credential.user_id,
+        provider=credential.provider,
+        kind=credential.kind,
+        secret_ref=credential.secret_ref,
+        health=credential_health(credential),
+        source=credential_source_for(credential.kind),
+    )
+
+
+def credential_scope(
+    providers: Mapping[str, ModelProvider],
+    credentials: Sequence[UserCredential],
+) -> CredentialScope:
+    """Bind each credential-scoped provider to its unique runnable credential."""
+    held: dict[str, UserCredential] = {}
+    for provider in providers.values():
+        if provider.access_mode is not AccessMode.API_KEY:
+            continue
+        runnable = [
+            credential
+            for credential in credentials
+            if credential.provider is provider.credential_provider
+            and credential.kind in provider.credential_kinds
+            and credential_health(credential) in RUNNABLE_HEALTH
+        ]
+        if len(runnable) == 1:
+            held[provider.id] = runnable[0]
+    return CredentialScope(
+        held=held, refs={key: _ref(value) for key, value in held.items()}
+    )
+
+
+async def surface_catalogs(
+    session: AsyncSession,
+    service: ModelCatalogService,
+    surface: ModelSurface,
+    *,
+    scope: CredentialScope,
+    freshness: FreshnessRequirement = FreshnessRequirement.DISPLAY_ALLOW_STALE,
+) -> tuple[dict[str, ModelCatalog], frozenset[str]]:
+    """Catalogs by provider id, plus ids revoked while the fetch was in flight."""
+    catalogs = await service.catalogs(
+        surface, credentials=scope.refs, freshness=freshness
+    )
+    revoked: set[str] = set()
+    for provider_id, credential in scope.held.items():
+        if provider_id not in catalogs:
+            continue
+        # Provider I/O holds no DB lock. Re-read health after the await so a
+        # concurrent revocation cannot become reachable through a cache fill.
+        await session.refresh(credential)
+        if credential_health(credential) in RUNNABLE_HEALTH:
+            continue
+        revoked.add(provider_id)
+        catalogs[provider_id] = replace(
+            catalogs[provider_id],
+            freshness=CatalogFreshness.UNAVAILABLE,
+            models=(),
+            fresh_until=None,
+            stale_until=None,
+            reason=CatalogUnavailableReason.CREDENTIAL_UNUSABLE,
+        )
+    return catalogs, frozenset(revoked)

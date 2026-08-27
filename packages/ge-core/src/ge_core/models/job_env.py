@@ -8,15 +8,29 @@ reads. Only selectors with a reviewed host-side consumer belong here.
 
 Adding a task/container environment channel later requires a different
 transport. It must not broaden this bootstrap-process allowlist.
+
+Every value below is DERIVED from the provider table
+(``ge_core.models.model_providers``): a new provider is one row there, never a
+second list here (ticket 138.A).
 """
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable, Mapping
 from types import MappingProxyType
 
-from ge_core.harbor.agy_models import AGY_MODELS
+from ge_core.models.model_providers import (
+    MODEL_PROVIDERS,
+    JudgeSelector,
+    ModelProvider,
+    ModelSurface,
+)
+from ge_core.models.model_shapes import (
+    CODEX_JUDGE_MODEL_PATTERN,
+    OPENROUTER_JUDGE_ROUTE_PATTERN,
+    is_codex_judge_model,
+    is_openrouter_judge_route,
+)
 
 __all__ = [
     "AGY_JUDGE_MODEL_EFFORTS",
@@ -35,106 +49,76 @@ __all__ = [
 ]
 
 
-#: ``--effort`` values the pinned rewardkit ``agy`` backend accepts per slug,
-#: from the measured catalog (``agy models`` against a real account). An empty
-#: set means the slug rejects the flag outright; a non-empty set means agy
-#: REQUIRES it (rewardkit only passes ``--effort`` when ``AGY_MODEL_EFFORT``
-#: is set, and agy hard-rejects effort-tiered models without it).
-AGY_JUDGE_MODEL_EFFORTS: Mapping[str, frozenset[str]] = MappingProxyType(
-    {model.slug: model.efforts for model in AGY_MODELS}
-)
+def _judges(selector: JudgeSelector) -> tuple[ModelProvider, ...]:
+    return tuple(
+        provider
+        for provider in MODEL_PROVIDERS.values()
+        if provider.serves(ModelSurface.JUDGE) and provider.judge_selector is selector
+    )
 
-#: Exact judge-model values reviewed per backend (principal ruling,
-#: 2026-08-27: "all judges need to be chooseable"). ``REWARDKIT_MODEL`` is
-#: generic in the pinned rewardkit -- ``runner._build_judge_from_toml`` reads
-#: it for every AgentJudge and each backend's ``model_args`` renders the CLI
-#: flag -- so the pairing below is about which VALUES each CLI consumer has
-#: been shown to accept, not about which backend can carry a model at all.
-#:
-#: Evidence per backend:
-#: - codex: NOT a frozen set -- the account catalog is queryable
-#:   (``codex debug models`` renders it as JSON; principal ruling,
-#:   2026-08-27: "i want the list.. query the models and then use that").
-#:   The original frozen value ``gpt-5.2`` proved the point by rotting: it
-#:   now 400s account-side while ``gpt-5.4`` and ``gpt-5.6-sol`` answer.
-#:   Codex model values are therefore admitted by shape here (the consumer
-#:   is ``codex exec -m``, and an unknown slug fails closed with the API's
-#:   own 400 at grading), with catalog membership checked where the catalog
-#:   is queryable -- the API layer against the live ``codex debug models``
-#:   output. See ``is_codex_judge_model``.
-#: - claude-code: each value probed live against the claude CLI on this host
-#:   (``claude --model <value> --print``, 2026-08-27) -- full ids and the
-#:   CLI's documented aliases both resolved and answered.
-#: - agy: the measured ``agy models`` enumeration; the slug IS what
-#:   ``agy --model`` takes (never constructed from parts).
-JUDGE_MODEL_VALUES: Mapping[str, frozenset[str]] = MappingProxyType(
+
+_CLI_JUDGES = _judges(JudgeSelector.CLI_NAME)
+_ROUTED_JUDGES = _judges(JudgeSelector.PROVIDER_ROUTE)
+
+#: Providers whose slugs carry a measured reasoning effort, by selector name.
+_EFFORT_JUDGES: Mapping[str, ModelProvider] = MappingProxyType(
     {
-        "claude-code": frozenset(
-            {"claude-sonnet-4-6", "claude-opus-4-6", "sonnet", "opus"}
-        ),
-        "agy": frozenset(AGY_JUDGE_MODEL_EFFORTS),
+        provider.effort_env: provider
+        for provider in _CLI_JUDGES
+        if provider.effort_env is not None
     }
 )
 
-#: Codex judge-model shape: one bounded lowercase slug (the catalog's slugs
-#: are ``gpt-5.6-sol``-style). Same containment argument as the OpenRouter
-#: route -- the value reaches ``codex exec -m`` as a single argv element,
-#: never a shell -- and the same ``sk-`` accident-class refusal.
-CODEX_JUDGE_MODEL_PATTERN = r"^[a-z0-9][a-z0-9.-]{0,48}$"
+#: ``--effort`` values the pinned rewardkit backend accepts per slug, from the
+#: measured catalog. Empty means the slug rejects the flag; non-empty means the
+#: CLI REQUIRES it.
+AGY_JUDGE_MODEL_EFFORTS: Mapping[str, frozenset[str]] = MappingProxyType(
+    {
+        slug: efforts
+        for provider in _EFFORT_JUDGES.values()
+        for slug, efforts in provider.efforts_by_slug.items()
+    }
+)
 
-_CODEX_JUDGE_MODEL = re.compile(CODEX_JUDGE_MODEL_PATTERN)
+#: Exact judge-model values reviewed per backend (principal ruling,
+#: 2026-08-27: "all judges need to be chooseable"), for the frozen-probed
+#: providers. Queryable catalogs admit by shape instead -- see
+#: ``SHAPED_JUDGE_MODELS``.
+JUDGE_MODEL_VALUES: Mapping[str, frozenset[str]] = MappingProxyType(
+    {
+        provider.id: provider.model_values
+        for provider in _CLI_JUDGES
+        if provider.frozen_models
+    }
+)
 
-
-def is_codex_judge_model(value: str) -> bool:
-    """Admissible codex judge model by reviewed shape. ``fullmatch``: Python's
-    ``$`` admits a trailing newline the DB CHECK refuses (Devin, PR 101)."""
-    return bool(_CODEX_JUDGE_MODEL.fullmatch(value)) and "sk-" not in value
-
+#: Judges whose model values are admitted by reviewed SHAPE (queryable,
+#: unfreezable catalogs). A new shaped provider is a row, not a branch.
+SHAPED_JUDGE_MODELS: Mapping[str, Callable[[str], bool]] = MappingProxyType(
+    {
+        provider.id: provider.admits
+        for provider in _CLI_JUDGES
+        if provider.admits is not None
+    }
+)
 
 #: Exact non-secret values intentionally consumed by the pinned RewardKit
 #: verifier. Names alone are not a boundary: accepting arbitrary text under an
 #: allowed name would persist opaque credentials in ``job_env`` and then pass
-#: them through the host Harbor process.
-#:
-#: The pinned RewardKit's agent registry is ``codex``, ``claude-code``, and --
-#: since the pin moved to the fork commit that carries it -- ``agy``, Google's
-#: Antigravity CLI. Each value here is admissible only because
-#: ``rewardkit.agents.register_agent`` actually registers a backend under that
-#: name in the pinned build; the suite asserts this set against
-#: ``known_agents()`` rather than trusting the comment, so a fork rebase that
-#: drops the agy patch fails here instead of at grading time.
+#: them through the host Harbor process. The suite asserts the judge names
+#: against the pinned build's ``known_agents()`` rather than trusting a comment.
 JOB_ENV_SELECTOR_VALUES: Mapping[str, frozenset[str]] = MappingProxyType(
     {
-        "REWARDKIT_JUDGE": frozenset({"claude-code", "codex", "agy"}),
+        "REWARDKIT_JUDGE": frozenset(provider.id for provider in _CLI_JUDGES),
         "REWARDKIT_MODEL": frozenset().union(*JUDGE_MODEL_VALUES.values()),
-        "AGY_MODEL_EFFORT": frozenset({"low", "medium", "high"}),
+        **{
+            name: frozenset().union(*provider.efforts_by_slug.values())
+            for name, provider in _EFFORT_JUDGES.items()
+        },
     }
 )
 
 JOB_ENV_SELECTOR_NAMES: frozenset[str] = frozenset(JOB_ENV_SELECTOR_VALUES)
-
-#: A judge name that is NOT a registered CLI agent becomes rewardkit's
-#: ``LLMJudge``: the string goes to ``litellm.acompletion(model=...)`` -- the
-#: exact consumer the pinned build's own default judge uses. That branch is
-#: model routing, not a subprocess, so the process-control rationale for
-#: frozen values does not apply; what remains is the no-secret-persistence
-#: rule, held by shape: an OpenRouter route is exactly two lowercase path
-#: segments after the provider prefix, bounded, and the app layer additionally
-#: validates membership in the live credential-derived catalog before submit.
-#: (Shape alone cannot prove a string is not a secret -- ``sk-`` is refused as
-#: the accident class we can catch -- which is why this admits only the
-#: ``openrouter/`` prefix and not arbitrary litellm routes.)
-OPENROUTER_JUDGE_ROUTE_PATTERN = (
-    r"^openrouter/[a-z0-9][a-z0-9._-]{0,48}/[a-z0-9][a-z0-9._:-]{0,48}$"
-)
-
-_OPENROUTER_JUDGE_ROUTE = re.compile(OPENROUTER_JUDGE_ROUTE_PATTERN)
-
-
-def is_openrouter_judge_route(value: str) -> bool:
-    """OpenRouter LLM-judge route by reviewed shape. ``fullmatch`` for DB
-    CHECK parity on trailing newlines (see ``is_codex_judge_model``)."""
-    return bool(_OPENROUTER_JUDGE_ROUTE.fullmatch(value)) and "sk-" not in value
 
 
 JOB_ENV_SELECTOR_HELP = (
@@ -150,16 +134,14 @@ JOB_ENV_SELECTOR_HELP = (
 )
 
 
-#: Judges whose model values are admitted by reviewed SHAPE (queryable,
-#: unfreezable catalogs). A new shaped provider is a row here, not a branch.
-SHAPED_JUDGE_MODELS: Mapping[str, Callable[[str], bool]] = MappingProxyType(
-    {"codex": is_codex_judge_model}
-)
-
 #: Name-level value shapes a selector admits besides its enumerated values:
 #: routed judge values, plus every shaped judge's model rule.
 _SELECTOR_SHAPES: tuple[tuple[str, Callable[[str], bool]], ...] = (
-    ("REWARDKIT_JUDGE", is_openrouter_judge_route),
+    *(
+        ("REWARDKIT_JUDGE", provider.admits)
+        for provider in _ROUTED_JUDGES
+        if provider.admits is not None
+    ),
     *(("REWARDKIT_MODEL", admits) for admits in SHAPED_JUDGE_MODELS.values()),
 )
 
@@ -178,12 +160,8 @@ def refused_job_env_selector_names(env: Mapping[str, str]) -> frozenset[str]:
     Entry validation alone is insufficient: every model value is reviewed only
     for one backend's command-line consumer, so a model without its backend --
     or paired with a different one -- would reach a consumer the pinned
-    transport tests never exercised. Likewise ``AGY_MODEL_EFFORT`` renders an
-    agy-only flag whose valid values are per-slug, measured, and required
-    exactly when the slug is effort-tiered.
-
-    Only names are returned so callers can explain a refusal without echoing a
-    potentially secret value from the untrusted mapping.
+    transport tests never exercised. Only names are returned so callers can
+    explain a refusal without echoing a potentially secret value.
     """
     refused = {
         name
@@ -203,26 +181,22 @@ def refused_job_env_selector_names(env: Mapping[str, str]) -> frozenset[str]:
             refused.add("REWARDKIT_MODEL")
             if "REWARDKIT_JUDGE" in env:
                 refused.add("REWARDKIT_JUDGE")
-    if "AGY_MODEL_EFFORT" in env:
-        allowed_efforts = (
-            AGY_JUDGE_MODEL_EFFORTS.get(model or "", frozenset())
-            if judge == "agy"
+    for name, provider in _EFFORT_JUDGES.items():
+        # Name the ABSENT selector, not the model (Devin, PR 101): the
+        # actionable fix is adding the effort, and a refusal naming
+        # REWARDKIT_MODEL sent the caller to change the wrong field.
+        allowed = (
+            provider.efforts_by_slug.get(model or "", frozenset())
+            if judge == provider.id
             else frozenset()
         )
-        if env["AGY_MODEL_EFFORT"] not in allowed_efforts:
-            refused.add("AGY_MODEL_EFFORT")
-    elif (
-        judge == "agy"
-        and model is not None
-        and AGY_JUDGE_MODEL_EFFORTS.get(model, frozenset())
-    ):
-        # Name the ABSENT selector, not the model (Devin, PR 101): the
-        # actionable fix is adding AGY_MODEL_EFFORT, and a refusal naming
-        # REWARDKIT_MODEL sent the caller to change the wrong field.
-        refused.add("AGY_MODEL_EFFORT")
-        # Effort-tiered agy slugs hard-reject at agy arg-parse time when
-        # --effort is absent; refusing here fails the submit instead of the
-        # grading subprocess.
+        if name in env:
+            if env[name] not in allowed:
+                refused.add(name)
+        elif allowed:
+            # Effort-tiered slugs hard-reject at the CLI's arg parse when the
+            # flag is absent; refusing here fails submit, not grading.
+            refused.add(name)
     return frozenset(refused)
 
 
