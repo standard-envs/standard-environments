@@ -79,8 +79,15 @@ def get_object_storage(request: Request) -> ObjectStorage:
 
 
 def get_model_catalogs(request: Request) -> ModelCatalogService:
-    """The one catalog service both model-listing surfaces read (138.A)."""
-    return build_model_catalog_service(get_services(request).model_gateway)
+    """The one catalog service both model-listing surfaces read (138.A).
+
+    Built once per app: adapter state must not be per-request (Devin, PR 103).
+    """
+    service = getattr(request.app.state, "model_catalogs", None)
+    if service is None:
+        service = build_model_catalog_service(get_services(request).model_gateway)
+        request.app.state.model_catalogs = service
+    return service
 
 
 async def get_current_user(

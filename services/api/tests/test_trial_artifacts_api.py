@@ -487,3 +487,22 @@ async def test_a_trial_with_no_job_or_no_output_dir_has_no_traces(
     )
 
     assert response.status_code == 404, response.text
+
+
+def test_safe_cut_covers_every_multiline_scrub_shape() -> None:
+    """Streamed downloads cut only where no scrub pattern can straddle; this
+    pins that exactly the shapes _safe_cut guards can cross a newline."""
+    import re
+
+    from ge_core.scrubber import _KEY_POLICY
+
+    newline_capable = {
+        shape["name"]
+        for shape in _KEY_POLICY["shapes"]
+        if re.search(r"\\s|\\S|\\n|\[\^", shape["pattern"])
+        or "(?s)" in shape["pattern"]
+    }
+    assert newline_capable == {"bearer", "private-key"}, (
+        "a new multi-line scrub shape must teach trial_artifacts._safe_cut its "
+        "straddle rule before streamed downloads may cut inside it"
+    )
