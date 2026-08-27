@@ -31,9 +31,13 @@ export const gateWireSchema = z.object({
   oracle_reward: z.number().nullable(),
   nop_exceptions: z.number().int().nonnegative().nullable(),
   oracle_exceptions: z.number().int().nonnegative().nullable(),
-  gate_error: z
-    .enum(["cancelled", "void_trial", "runner_error", "harness_error"])
-    .nullable(),
+  /* A string, not an enum: the server's GateError taxonomy (9 members,
+     ge_core/models/task.py:294) evolved past the 4 values once mirrored
+     here, and the stale enum made ANY real gate error throw this parse and
+     kill the whole task-detail load (survey, 2026-08-27). The UI maps known
+     codes to labels and shows unknown codes verbatim — a new server code
+     must never crash the page. */
+  gate_error: z.string().nullable(),
   canary_present: z.boolean(),
   schema_valid: z.boolean(),
   quality_check_passed: z.boolean(),

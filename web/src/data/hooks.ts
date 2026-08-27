@@ -656,7 +656,10 @@ export function useWorkspace(
     enabled: Boolean(taskId) && !authoringMode,
   });
   const trials = useQuery({
-    queryKey: queryKeys.trials(taskId),
+    /* Identity-scoped fetch needs an identity-scoped key — keyed on taskId
+       alone, an identity switch served the previous user's rows from cache
+       (Devin, PR 101). */
+    queryKey: [...queryKeys.trials(taskId), devUserId],
     /* Live when an identity exists: the fixture list hid every real run a
        task had (principal, 2026-08-26: "it doesn't even show as run"). */
     queryFn: async () => {
