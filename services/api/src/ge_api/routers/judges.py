@@ -80,9 +80,16 @@ async def _codex_source() -> JudgeSourceRead:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        stdout, stderr = await asyncio.wait_for(
-            proc.communicate(), timeout=_CODEX_TIMEOUT_SECONDS
-        )
+        try:
+            stdout, stderr = await asyncio.wait_for(
+                proc.communicate(), timeout=_CODEX_TIMEOUT_SECONDS
+            )
+        except TimeoutError:
+            # wait_for cancels the wait, not the child -- without a kill the
+            # codex process outlives every timed-out request (Devin, PR 99).
+            proc.kill()
+            await proc.communicate()
+            raise
         if proc.returncode != 0 or len(stdout) > _CODEX_MAX_OUTPUT_BYTES:
             # stderr may carry account identifiers; report the class, not
             # the text.
@@ -120,7 +127,9 @@ async def _codex_source() -> JudgeSourceRead:
         result = JudgeSourceRead(
             id="codex", state="unavailable", reason=type(exc).__name__
         )
-    _codex_cache = _CodexCache(at=now, result=result)
+    # Stamp AFTER the query so the TTL measures result age, not age plus
+    # however long the CLI took to answer.
+    _codex_cache = _CodexCache(at=time.monotonic(), result=result)
     return result
 
 

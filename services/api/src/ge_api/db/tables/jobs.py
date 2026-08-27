@@ -39,6 +39,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from ge_api.db.base import Base, Timestamp, created_at, pg_enum
 from ge_core.models.credential import CredentialRole
 from ge_core.models.job_env import (
+    CODEX_JUDGE_MODEL_PATTERN,
     JOB_ENV_SELECTOR_VALUES,
     OPENROUTER_JUDGE_ROUTE_PATTERN,
 )
@@ -84,6 +85,12 @@ class JobEnv(Base):
                     # the registry reviews (litellm routing, not a subprocess).
                     "(name = 'REWARDKIT_JUDGE'"
                     f" AND value ~ '{OPENROUTER_JUDGE_ROUTE_PATTERN}'"
+                    " AND value NOT LIKE '%%sk-%%')",
+                    # Codex judge models by shape (migration 128): omitting
+                    # this here made a metadata-built schema refuse what the
+                    # migrated schema admits (Devin, PR 99).
+                    "(name = 'REWARDKIT_MODEL'"
+                    f" AND value ~ '{CODEX_JUDGE_MODEL_PATTERN}'"
                     " AND value NOT LIKE '%%sk-%%')",
                 )
             ),

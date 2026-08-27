@@ -679,7 +679,10 @@ export function useWorkspace(
               : "complete",
           score: run.reward,
           costUsd: run.costUsd,
-          startedAt: "",
+          // The run row carries the wire started_at; an empty string here
+          // parsed to NaN dates downstream (Devin, PR 99). Empty only while
+          // the trial is queued and has no start at all.
+          startedAt: run.startedAt ?? "",
         }),
       );
     },
