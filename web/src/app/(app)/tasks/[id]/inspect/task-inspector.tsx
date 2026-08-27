@@ -340,15 +340,22 @@ function Runs({ runs }: { runs: TaskRuns }) {
         <p className="font-mono text-[11.5px] text-faint">
           No runs are visible for this task.
         </p>
-        {runs.apiListingIsOwnTrialsOnly ? (
-          <p className="mt-1 text-[12px] leading-relaxed text-faint">
-            {/* An empty list here is a visibility rule, not an absence of runs.
-                Saying "never run" would be a claim the client cannot make. */}
-            That is not the same as never having been run:{" "}
-            <code className="font-mono">GET /trials</code> returns only trials
-            you submitted, so runs by anyone else are invisible to you.
-          </p>
-        ) : null}
+        {/* This used to add "GET /trials returns only trials you submitted",
+            which stopped being true when trial visibility became
+            own-OR-benchmark (`services/visibility.py`) — the rule the
+            principal restated on 2026-08-27: own runs always, plus everyone's
+            runs on a PUBLIC task, and nothing from a private or unpublished
+            one. A private task's runs by other people are still withheld, and
+            no empty list can tell that apart from "never run", so the page
+            claims neither. */}
+        <p className="mt-1 text-[12px] leading-relaxed text-faint">
+          Every run of this task you are allowed to see would be listed here —
+          your own, plus everyone&apos;s if this task is public.{" "}
+          <Link href="/runs" className="underline">
+            All runs
+          </Link>{" "}
+          shows them across every task.
+        </p>
       </div>
     );
   }

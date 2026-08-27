@@ -1,0 +1,311 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { Run, RunPage } from "@/data/runs-client";
+import * as runsApi from "@/data/runs-client";
+import * as identityStore from "@/lib/identity-store";
+
+import RunsPage from "./page";
+
+const routerPush = vi.hoisted(() => vi.fn());
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: routerPush }),
+}));
+
+const VIEWER = "dev-contributor";
+const TASK_ID = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
+const TRIAL_ID = "9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f";
+
+const EMPTY: RunPage = { items: [], total: 0, limit: 50, offset: 0 };
+
+function run(overrides: Partial<Run> = {}): Run {
+  return {
+    jobId: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+    taskId: TASK_ID,
+    taskName: "world131-ib-05",
+    org: "apex-agents",
+    dataset: "apex-agents/apex-agents",
+    agent: "codex",
+    model: "gpt-5.4",
+    status: "succeeded",
+    reward: 1,
+    costUsd: 0.36,
+    lastError: null,
+    submittedAt: "2026-08-27T02:15:00Z",
+    startedAt: "2026-08-27T02:15:04Z",
+    finishedAt: "2026-08-27T02:17:41Z",
+    submittedBy: VIEWER,
+    trialIds: [TRIAL_ID],
+    ...overrides,
+  };
+}
+
+function pageOf(items: readonly Run[]): RunPage {
+  return { items, total: items.length, limit: 50, offset: 0 };
+}
+
+function renderRuns() {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: 0 } },
+  });
+  const Wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+  return render(<RunsPage />, { wrapper: Wrapper });
+}
+
+/** The last query object the table sent, which is the server's own filter. */
+function lastListQuery(): runsApi.RunQuery {
+  const calls = vi.mocked(runsApi.fetchRuns).mock.calls;
+  return calls[calls.length - 1]?.[1] as runsApi.RunQuery;
+}
+
+beforeEach(() => {
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
+  vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(EMPTY);
+  vi.spyOn(runsApi, "fetchActiveRuns").mockResolvedValue(EMPTY);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("RunsSurface in-progress aggregation", () => {
+  it("groups runs in flight benchmark → task → runs", async () => {
+    vi.spyOn(runsApi, "fetchActiveRuns").mockResolvedValue(
+      pageOf([
+        run({ jobId: "a", status: "running", trialIds: [] }),
+        run({
+          jobId: "b",
+          status: "pending",
+          taskName: "world226-rm-07",
+          trialIds: [],
+        }),
+        run({
+          jobId: "c",
+          status: "running",
+          dataset: "gair/agencybench",
+          org: "agencybench",
+          taskName: "legal-01",
+          trialIds: [],
+        }),
+      ]),
+    );
+
+    renderRuns();
+
+    const apex = (
+      await screen.findByRole("heading", { name: "apex-agents/apex-agents" })
+    ).closest("div");
+    expect(apex).not.toBeNull();
+    expect(apex).toHaveTextContent("apex-agents/world131-ib-05");
+    expect(apex).toHaveTextContent("apex-agents/world226-rm-07");
+    // The other benchmark's task never appears under this one.
+    expect(apex).not.toHaveTextContent("agencybench/legal-01");
+
+    expect(
+      screen.getByRole("heading", { name: "gair/agencybench" }),
+    ).toBeInTheDocument();
+  });
+
+  it("re-enters an own live run through its workbench", async () => {
+    vi.spyOn(runsApi, "fetchActiveRuns").mockResolvedValue(
+      pageOf([run({ status: "running", trialIds: [] })]),
+    );
+
+    renderRuns();
+
+    const rows = await screen.findAllByRole("link", { name: /codex/ });
+    expect(rows[0]).toHaveAttribute("href", `/tasks/${TASK_ID}`);
+  });
+
+  /**
+   * "For user runs they should be global while running" (principal item 3) —
+   * visible, but the stream authorizes submitter-or-admin, so a stranger's
+   * live run is an activity row that goes nowhere rather than a link that
+   * 403s.
+   */
+  it("shows a stranger's live run as an unlinked activity row", async () => {
+    vi.spyOn(runsApi, "fetchActiveRuns").mockResolvedValue(
+      pageOf([
+        run({ status: "running", submittedBy: "someone-else", trialIds: [] }),
+      ]),
+    );
+
+    renderRuns();
+
+    expect(await screen.findByText("activity")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /codex/ })).not.toBeInTheDocument();
+  });
+
+  it("says nothing is running rather than leaving the section blank", async () => {
+    renderRuns();
+
+    expect(
+      await screen.findByText("Nothing is running right now."),
+    ).toBeInTheDocument();
+  });
+
+  it("names the endpoint while the active route is undeployed", async () => {
+    vi.spyOn(runsApi, "fetchActiveRuns").mockResolvedValue(undefined);
+
+    renderRuns();
+
+    expect(await screen.findByText("GET /runs/active")).toBeInTheDocument();
+  });
+});
+
+describe("RunsSurface table", () => {
+  it("lists a run with its task, benchmark, agent, reward, and cost", async () => {
+    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(pageOf([run()]));
+
+    renderRuns();
+
+    const row = (
+      await screen.findByRole("link", { name: "apex-agents/world131-ib-05" })
+    ).closest("tr");
+    expect(row).not.toBeNull();
+    expect(row).toHaveTextContent("succeeded");
+    expect(row).toHaveTextContent("apex-agents/apex-agents");
+    expect(row).toHaveTextContent("codex");
+    expect(row).toHaveTextContent("1.00");
+  });
+
+  /**
+   * "In runs, we should show some type of an error log, or something as
+   * opposed to this" (principal item 5). An errored run is a row carrying its
+   * own error, not a gap and not a chip that hides the text.
+   */
+  it("shows an errored run's server error in the row", async () => {
+    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(
+      pageOf([
+        run({
+          status: "failed",
+          reward: null,
+          trialIds: [],
+          lastError: "worker: image pull failed for ghcr.io/ge/verifier",
+        }),
+      ]),
+    );
+
+    renderRuns();
+
+    expect(
+      await screen.findByText(
+        "worker: image pull failed for ghcr.io/ge/verifier",
+      ),
+    ).toBeInTheDocument();
+    // An ungraded run is a dash, never a failing zero.
+    expect(screen.queryByText("0.00")).not.toBeInTheDocument();
+  });
+
+  it("routes a finished run to its ingested trial", async () => {
+    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(pageOf([run()]));
+
+    renderRuns();
+
+    expect(
+      await screen.findByRole("link", { name: "apex-agents/world131-ib-05" }),
+    ).toHaveAttribute("href", `/trials/${TRIAL_ID}`);
+  });
+
+  it("sends the search to the server rather than filtering a page client-side", async () => {
+    renderRuns();
+
+    await userEvent.type(await screen.findByLabelText("Search"), "ledger");
+
+    await waitFor(() => expect(lastListQuery().q).toBe("ledger"));
+  });
+
+  it("sends the status filter as a server parameter", async () => {
+    renderRuns();
+
+    await userEvent.selectOptions(await screen.findByLabelText("Status"), "failed");
+
+    await waitFor(() => expect(lastListQuery().status).toBe("failed"));
+  });
+
+  it("narrows to the caller's own runs on request, without hiding the rest by default", async () => {
+    renderRuns();
+
+    expect(lastListQuery().submittedBy).toBeUndefined();
+
+    await userEvent.click(await screen.findByLabelText("Only mine"));
+
+    await waitFor(() => expect(lastListQuery().submittedBy).toBe(VIEWER));
+  });
+
+  it("sorts on the server and flips the order on a second click", async () => {
+    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(pageOf([run()]));
+
+    renderRuns();
+
+    const reward = await screen.findByRole("button", { name: /Reward/ });
+    await userEvent.click(reward);
+    await waitFor(() =>
+      expect(lastListQuery()).toMatchObject({ sort: "reward", order: "desc" }),
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: /Reward/ }));
+    await waitFor(() =>
+      expect(lastListQuery()).toMatchObject({ sort: "reward", order: "asc" }),
+    );
+
+    const header = screen.getByRole("button", { name: /Reward/ }).closest("th");
+    expect(header).toHaveAttribute("aria-sort", "ascending");
+  });
+
+  it("returns to the first page whenever a filter narrows", async () => {
+    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue({
+      items: [run()],
+      total: 500,
+      limit: 50,
+      offset: 0,
+    });
+
+    renderRuns();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Next page" }));
+    await waitFor(() => expect(lastListQuery().offset).toBe(50));
+
+    await userEvent.selectOptions(screen.getByLabelText("Status"), "running");
+    await waitFor(() => expect(lastListQuery().offset).toBe(0));
+  });
+
+  it("prints the real window against the server's own total", async () => {
+    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue({
+      items: [run()],
+      total: 500,
+      limit: 50,
+      offset: 0,
+    });
+
+    renderRuns();
+
+    expect(await screen.findByText("1–1 of 500")).toBeInTheDocument();
+  });
+
+  it("names the endpoint while the runs router is undeployed", async () => {
+    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(undefined);
+
+    renderRuns();
+
+    expect(await screen.findByText("GET /runs")).toBeInTheDocument();
+  });
+
+  it("reports a failure as an alert rather than an empty table", async () => {
+    vi.spyOn(runsApi, "fetchRuns").mockRejectedValue(
+      new Error("Runs request failed with HTTP 503"),
+    );
+
+    renderRuns();
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Runs request failed with HTTP 503");
+    expect(within(alert).queryByRole("table")).not.toBeInTheDocument();
+  });
+});

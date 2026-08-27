@@ -11,9 +11,18 @@ import type {
   SectorFacets,
 } from "@/data/dataset-client";
 import * as datasetApi from "@/data/dataset-client";
+import type { Run, RunPage } from "@/data/runs-client";
+import * as runsApi from "@/data/runs-client";
 import * as identityStore from "@/lib/identity-store";
 
 import { BenchmarkDetail } from "./benchmark-detail";
+
+/* The Runs tab's table routes a clicked row, so the App Router has to exist. */
+const routerPush = vi.hoisted(() => vi.fn());
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: routerPush }),
+}));
 
 const APEX_AGENTS_ID = "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11";
 const AGENCY_BENCH_ID = "7c2a5b3d-5b2f-5b0f-9a3c-3a1a1c7eab22";
@@ -80,6 +89,30 @@ function corpusPage(offset: number, index: number, total = 480): CorpusTaskPage 
   return { items: [task(index)], total, limit: 50, offset };
 }
 
+const EMPTY_RUN_PAGE: RunPage = { items: [], total: 0, limit: 50, offset: 0 };
+
+function run(overrides: Partial<Run> = {}): Run {
+  return {
+    jobId: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+    taskId: "00000001-ccea-4887-b7f7-d8e53cd0d2f3",
+    taskName: "apex-1",
+    org: "apex-agents",
+    dataset: "apex-agents/apex-agents",
+    agent: "codex",
+    model: "gpt-5.4",
+    status: "succeeded",
+    reward: 1,
+    costUsd: 0.36,
+    lastError: null,
+    submittedAt: "2026-08-27T02:15:00Z",
+    startedAt: "2026-08-27T02:15:04Z",
+    finishedAt: "2026-08-27T02:17:41Z",
+    submittedBy: "dev-contributor",
+    trialIds: ["9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f"],
+    ...overrides,
+  };
+}
+
 function datasetDetail(
   id: string,
   org: string,
@@ -115,6 +148,17 @@ beforeEach(() => {
   vi.spyOn(datasetApi, "fetchBenchmarkSectorFacets").mockResolvedValue(
     APEX_SECTORS,
   );
+  // Membership feeds the Tasks view's per-task run counts, so every scoped
+  // render asks for it. Stubbed here so no test reaches the network for it;
+  // the blocks that care about its content override this.
+  vi.spyOn(datasetApi, "fetchBenchmarkTaskNames").mockResolvedValue({
+    names: new Set<string>(),
+    truncated: false,
+  });
+  // The Runs tab reads the live runs API (ruling 6, 2026-08-27). Default to
+  // an empty, deployed answer; the runs block below serves real rows.
+  vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(EMPTY_RUN_PAGE);
+  vi.spyOn(runsApi, "fetchActiveRuns").mockResolvedValue(EMPTY_RUN_PAGE);
 });
 
 afterEach(() => {
@@ -506,131 +550,92 @@ describe("BenchmarkDetail imported-task attribution", () => {
 });
 
 /**
- * The bench folded in (principal ruling, 2026-08-26). The runs are a fact
- * about *this* benchmark, so the tab must never show another benchmark's
- * trials — and must say so plainly when there are none rather than falling
- * back to the whole corpus.
+ * The bench folded in (principal ruling, 2026-08-26), then went live
+ * (ruling 6, 2026-08-27): the second tab is "Runs", fed by `GET /runs`
+ * scoped to this dataset, and the snapshot "Results" view retired with its
+ * leaderboard. The scope is the server's — a client-side filter over one
+ * page would disagree with the total printed beside it.
  */
-describe("BenchmarkDetail results tab", () => {
-  /** The task names the bundled trial snapshot actually records. */
-  const SNAPSHOT_TASKS = [
-    "world-133-ge-task-3",
-    "world126-efa-04",
-    "world131-ib-05",
-    "world226-rm-07",
-    "world226-ta-01",
-    "world416-bb-01",
-    "world425-jcf-01",
-  ];
-
-  /**
-   * Membership is its own request, not a read of the task table — mocked as
-   * its own function for the same reason. `fetchBenchmarkTaskNames` walks the
-   * corpus at the server's page ceiling; that walk is covered against a
-   * stubbed wire in `dataset-client.test.ts`.
-   */
-  function mockMembership(memberTags: readonly string[]) {
-    vi.spyOn(datasetApi, "fetchBenchmarkTaskNames").mockResolvedValue({
-      names: new Set(
-        memberTags.flatMap((org) =>
-          SNAPSHOT_TASKS.map((name) => `${org}/${name}`),
-        ),
-      ),
-      truncated: false,
-    });
-  }
-
-  async function openResults(datasetId: string) {
+describe("BenchmarkDetail runs tab", () => {
+  async function openRuns(datasetId: string) {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(
       corpusPage(0, 1),
     );
     renderDetail(datasetId);
-    await screen.findByRole("tab", { name: "Results" });
-    await userEvent.click(screen.getByRole("tab", { name: "Results" }));
+    await screen.findByRole("tab", { name: "Runs" });
+    await userEvent.click(screen.getByRole("tab", { name: "Runs" }));
   }
 
-  it("shows only the trials belonging to the benchmark on screen", async () => {
-    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(
-      datasetDetail(APEX_AGENTS_ID, "apex-agents", "apex-agents/apex-agents"),
+  it("offers Runs where Results used to be", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(
+      corpusPage(0, 1),
     );
-    mockMembership(["apex-agents"]);
 
-    await openResults(APEX_AGENTS_ID);
+    renderDetail(APEX_AGENTS_ID);
 
-    // The bundled snapshot holds 7 tasks and 14 trials.
+    expect(await screen.findByRole("tab", { name: "Runs" })).toBeInTheDocument();
     expect(
-      await screen.findByText("apex-agents/world131-ib-05"),
-    ).toBeInTheDocument();
-    expect(screen.getByText("7 tasks · 14 trials")).toBeInTheDocument();
-    // The header's task-window count belongs to the Tasks view; with the
-    // Results panel reporting its own tally, showing both reads as a bug.
-    expect(screen.queryByText(/of \d+$/)).not.toBeInTheDocument();
-  });
-
-  /**
-   * The regression Devin's finding implies. gair publishes as `org: "gair"`
-   * while its tasks are tagged otherwise, so scoping by the publication org
-   * showed it an empty tab over real runs. Membership decides instead, and it
-   * must not consult the publication org at all — which is what this asserts
-   * by giving a gair-published benchmark a membership list tagged with a
-   * different org entirely. (The snapshot only holds apex-agents-tagged
-   * runs, so the divergence is exercised on the publication side.)
-   */
-  it("shows a benchmark's trials when its publication org differs from its tasks' tag", async () => {
-    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(
-      datasetDetail(AGENCY_BENCH_ID, "gair", "gair/agencybench"),
-    );
-    mockMembership(["apex-agents"]);
-
-    await openResults(AGENCY_BENCH_ID);
-
-    expect(
-      await screen.findByText("apex-agents/world131-ib-05"),
-    ).toBeInTheDocument();
-    expect(screen.queryByText("No runs recorded yet.")).not.toBeInTheDocument();
-  });
-
-  it("says no runs are recorded for a benchmark that owns none", async () => {
-    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(
-      datasetDetail(AGENCY_BENCH_ID, "gair", "gair/agencybench"),
-    );
-    // Membership this benchmark really owns, and no trial names any of it.
-    mockMembership(["agencybench"]);
-
-    await openResults(AGENCY_BENCH_ID);
-
-    expect(await screen.findByText("No runs recorded yet.")).toBeInTheDocument();
-    expect(
-      screen.queryByText("apex-agents/world131-ib-05"),
+      screen.queryByRole("tab", { name: "Results" }),
     ).not.toBeInTheDocument();
   });
 
-  it("shows nothing rather than every trial when membership comes back empty", async () => {
-    // Unknown membership must not fall back to the corpus: that would file
-    // apex-agents' runs under whichever benchmark happened to be open.
+  it("asks the server for this benchmark's own runs, both surfaces", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
-    mockMembership([]);
 
-    await openResults(AGENCY_BENCH_ID);
+    await openRuns(APEX_AGENTS_ID);
 
-    expect(await screen.findByText("No runs recorded yet.")).toBeInTheDocument();
+    await waitFor(() => expect(runsApi.fetchRuns).toHaveBeenCalled());
+    expect(runsApi.fetchRuns).toHaveBeenCalledWith(
+      "dev-contributor",
+      expect.objectContaining({ dataset: APEX_AGENTS_ID }),
+      expect.anything(),
+    );
+    expect(runsApi.fetchActiveRuns).toHaveBeenCalledWith(
+      "dev-contributor",
+      expect.objectContaining({ dataset: APEX_AGENTS_ID }),
+      expect.anything(),
+    );
+  });
+
+  it("renders live rows rather than the bundled trial snapshot", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue({
+      items: [run()],
+      total: 1,
+      limit: 50,
+      offset: 0,
+    });
+
+    await openRuns(APEX_AGENTS_ID);
+
+    expect(await screen.findByText("apex-agents/apex-1")).toBeInTheDocument();
+    // The snapshot's task names are the tell that the old view is gone.
     expect(
       screen.queryByText("apex-agents/world131-ib-05"),
     ).not.toBeInTheDocument();
+    expect(screen.queryByText("No runs recorded yet.")).not.toBeInTheDocument();
   });
 
-  it("says so rather than showing an empty state when membership cannot be read", async () => {
+  it("says the filter matched nothing rather than inventing rows", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
-    vi.spyOn(datasetApi, "fetchBenchmarkTaskNames").mockRejectedValue(
-      new Error("membership unavailable"),
-    );
 
-    await openResults(APEX_AGENTS_ID);
+    await openRuns(AGENCY_BENCH_ID);
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "membership unavailable",
-    );
-    expect(screen.queryByText("No runs recorded yet.")).not.toBeInTheDocument();
+    expect(
+      await screen.findByText("No runs match this filter."),
+    ).toBeInTheDocument();
+  });
+
+  it("names the endpoint while the runs router is undeployed", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(undefined);
+    vi.spyOn(runsApi, "fetchActiveRuns").mockResolvedValue(undefined);
+
+    await openRuns(APEX_AGENTS_ID);
+
+    expect(await screen.findByText("GET /runs")).toBeInTheDocument();
+    expect(screen.getByText("GET /runs/active")).toBeInTheDocument();
   });
 
   /**
@@ -642,20 +647,18 @@ describe("BenchmarkDetail results tab", () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(
       datasetDetail(APEX_AGENTS_ID, "apex-agents", "apex-agents/apex-agents"),
     );
-    mockMembership(["apex-agents"]);
-
-    renderDetail(APEX_AGENTS_ID);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(
       corpusPage(0, 1),
     );
+
+    renderDetail(APEX_AGENTS_ID);
 
     // Present on Tasks, the default view.
     expect(await screen.findByText("harbor")).toBeInTheDocument();
     expect(screen.getByText("0.21.0")).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole("tab", { name: "Results" }));
+    await userEvent.click(screen.getByRole("tab", { name: "Runs" }));
 
-    await screen.findByText("apex-agents/world131-ib-05");
     expect(screen.getByText("harbor")).toBeInTheDocument();
     expect(screen.getByText("0.21.0")).toBeInTheDocument();
     expect(
@@ -667,13 +670,32 @@ describe("BenchmarkDetail results tab", () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(
       datasetDetail(APEX_AGENTS_ID, "apex-agents", "apex-agents/apex-agents"),
     );
-    mockMembership(["apex-agents"]);
 
-    await openResults(APEX_AGENTS_ID);
-    await screen.findByText("apex-agents/world131-ib-05");
+    await openRuns(APEX_AGENTS_ID);
     expect(screen.queryByText("Task 1")).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("tab", { name: "Tasks" }));
     expect(await screen.findByText("Task 1")).toBeInTheDocument();
+  });
+
+  /**
+   * The membership walk survives the tab it was written for: it scopes the
+   * per-task run counts on the Tasks view. A failed walk is reported there
+   * rather than silently drawing every count as a dash.
+   */
+  it("reports a failed membership walk on the task list", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(
+      corpusPage(0, 1),
+    );
+    vi.spyOn(datasetApi, "fetchBenchmarkTaskNames").mockRejectedValue(
+      new Error("membership unavailable"),
+    );
+
+    renderDetail(APEX_AGENTS_ID);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "membership unavailable",
+    );
   });
 });

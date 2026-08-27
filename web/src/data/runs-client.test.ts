@@ -1,0 +1,239 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import {
+  MAX_RUN_PAGE,
+  RunRequestError,
+  fetchActiveRuns,
+  fetchRuns,
+  runQueryString,
+} from "./runs-client";
+
+const JOB_ID = "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10";
+const TASK_ID = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
+const TRIAL_ID = "9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f";
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+function runWire(overrides: Record<string, unknown> = {}) {
+  return {
+    job_id: JOB_ID,
+    task_id: TASK_ID,
+    task_name: "world131-ib-05",
+    org: "apex-agents",
+    dataset: "apex-agents/apex-agents",
+    agent: "codex",
+    model: "gpt-5.4",
+    status: "succeeded",
+    reward: 1,
+    cost_usd: 0.36,
+    last_error: null,
+    submitted_at: "2026-08-27T02:15:00Z",
+    started_at: "2026-08-27T02:15:04Z",
+    finished_at: "2026-08-27T02:17:41Z",
+    submitted_by: "dev-contributor",
+    trial_ids: [TRIAL_ID],
+    ...overrides,
+  };
+}
+
+function page(items: unknown[], overrides: Record<string, unknown> = {}) {
+  return json({ items, total: items.length, limit: 50, offset: 0, ...overrides });
+}
+
+function lastRequestUrl(): string {
+  const mock = vi.mocked(fetch).mock;
+  return String(mock.calls[mock.calls.length - 1]?.[0]);
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("runQueryString", () => {
+  it("names every filter, sort, and window the server owns", () => {
+    const query = runQueryString({
+      status: "failed",
+      taskId: TASK_ID,
+      dataset: "apex-agents/apex-agents",
+      agent: "codex",
+      since: "2026-08-26T00:00:00.000Z",
+      submittedBy: "dev-contributor",
+      q: "ledger",
+      sort: "reward",
+      order: "asc",
+      limit: 25,
+      offset: 50,
+    });
+
+    expect(Object.fromEntries(new URLSearchParams(query))).toEqual({
+      status: "failed",
+      task_id: TASK_ID,
+      dataset: "apex-agents/apex-agents",
+      agent: "codex",
+      since: "2026-08-26T00:00:00.000Z",
+      submitted_by: "dev-contributor",
+      q: "ledger",
+      sort: "reward",
+      order: "asc",
+      limit: "25",
+      offset: "50",
+    });
+  });
+
+  it("omits absent filters rather than sending empty ones", () => {
+    // An empty `status=` is a filter the server has to interpret; the absence
+    // of the parameter is not.
+    expect(Object.fromEntries(new URLSearchParams(runQueryString({})))).toEqual({
+      limit: "50",
+      offset: "0",
+    });
+  });
+
+  it("clamps the window to the server's own page ceiling", () => {
+    const params = new URLSearchParams(runQueryString({ limit: 5_000 }));
+    expect(params.get("limit")).toBe(String(MAX_RUN_PAGE));
+  });
+});
+
+describe("fetchRuns", () => {
+  it("maps the wire row to camel case, identity header included", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(page([runWire()]));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await fetchRuns("dev-contributor", { status: "succeeded" });
+
+    expect(lastRequestUrl()).toContain("/runs?status=succeeded");
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({
+      headers: { "X-Dev-User": "dev-contributor" },
+    });
+    expect(result?.items[0]).toEqual({
+      jobId: JOB_ID,
+      taskId: TASK_ID,
+      taskName: "world131-ib-05",
+      org: "apex-agents",
+      dataset: "apex-agents/apex-agents",
+      agent: "codex",
+      model: "gpt-5.4",
+      status: "succeeded",
+      reward: 1,
+      costUsd: 0.36,
+      lastError: null,
+      submittedAt: "2026-08-27T02:15:00Z",
+      startedAt: "2026-08-27T02:15:04Z",
+      finishedAt: "2026-08-27T02:17:41Z",
+      submittedBy: "dev-contributor",
+      trialIds: [TRIAL_ID],
+    });
+  });
+
+  /**
+   * An errored run is a row, not a gap (principal item 1). The wire carries
+   * the worker's own text and this seam passes it through untouched — a
+   * summarised error is a different error.
+   */
+  it("keeps an errored run as a row with its error text", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        page([
+          runWire({
+            status: "failed",
+            reward: null,
+            finished_at: null,
+            trial_ids: [],
+            last_error: "worker: image pull failed for ghcr.io/ge/verifier",
+          }),
+        ]),
+      ),
+    );
+
+    const result = await fetchRuns("dev-contributor");
+
+    expect(result?.items[0]).toMatchObject({
+      status: "failed",
+      reward: null,
+      lastError: "worker: image pull failed for ghcr.io/ge/verifier",
+      trialIds: [],
+    });
+  });
+
+  /**
+   * The row shape is being written against the API lane's contract while that
+   * lane is still in flight, so every field the plan lists as optional has to
+   * tolerate its absence rather than throwing the whole page away.
+   */
+  it("tolerates a row that omits the optional columns", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        page([
+          {
+            job_id: JOB_ID,
+            status: "running",
+            submitted_at: "2026-08-27T02:15:00Z",
+          },
+        ]),
+      ),
+    );
+
+    const result = await fetchRuns("dev-contributor");
+
+    expect(result?.items[0]).toMatchObject({
+      jobId: JOB_ID,
+      status: "running",
+      taskId: null,
+      dataset: null,
+      lastError: null,
+      trialIds: [],
+    });
+  });
+
+  /**
+   * A *list* endpoint never 404s for an empty filter, so a 404 here means the
+   * router is not deployed — which the page says out loud rather than
+   * rendering an error the reader cannot act on.
+   */
+  it("reads a 404 as an undeployed route, not as an empty result", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(json({ detail: "Not Found" }, 404)),
+    );
+
+    await expect(fetchRuns("dev-contributor")).resolves.toBeUndefined();
+  });
+
+  it("throws on a real failure rather than disguising it as a missing route", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(json({ detail: "forbidden" }, 403)),
+    );
+
+    await expect(fetchRuns("dev-contributor")).rejects.toBeInstanceOf(
+      RunRequestError,
+    );
+  });
+
+  it("throws rather than silently dropping a row it cannot parse", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(page([runWire({ status: "exploded" })])),
+    );
+
+    await expect(fetchRuns("dev-contributor")).rejects.toThrow();
+  });
+});
+
+describe("fetchActiveRuns", () => {
+  it("reads its own route and carries the caller's scope", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([])));
+
+    await fetchActiveRuns("dev-contributor", { dataset: "apex-agents" });
+
+    expect(lastRequestUrl()).toContain("/runs/active?dataset=apex-agents");
+  });
+});
