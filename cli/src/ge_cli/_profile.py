@@ -16,13 +16,12 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-from ge_core.harbor.scaffold import instruction_has_canary
+from ge_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE, instruction_has_canary
 
 PROFILE_VERSION = "1"
 
-#: The default platform verifier image (SPEC 5.2a). Pinned, never floating:
-#: a task graded by :latest is a task whose grade cannot be reproduced.
-DEFAULT_VERIFIER_IMAGE = "ge-verifier:0.3.0"
+# DEFAULT_VERIFIER_IMAGE is re-exported from ge_core.harbor.scaffold: ONE
+# switch, never a second copy to forget (rule 9; Devin, PR 104).
 
 REQUIRED_FILES = ("task.toml", "instruction.md")
 REQUIRED_DIRS = ("environment", "solution", "tests")
