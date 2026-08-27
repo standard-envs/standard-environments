@@ -85,13 +85,13 @@ class JobEnv(Base):
                     # the registry reviews (litellm routing, not a subprocess).
                     "(name = 'REWARDKIT_JUDGE'"
                     f" AND value ~ '{OPENROUTER_JUDGE_ROUTE_PATTERN}'"
-                    " AND value NOT LIKE '%%sk-%%')",
+                    " AND value NOT LIKE '%sk-%')",
                     # Codex judge models by shape (migration 128): omitting
                     # this here made a metadata-built schema refuse what the
                     # migrated schema admits (Devin, PR 99).
                     "(name = 'REWARDKIT_MODEL'"
                     f" AND value ~ '{CODEX_JUDGE_MODEL_PATTERN}'"
-                    " AND value NOT LIKE '%%sk-%%')",
+                    " AND value NOT LIKE '%sk-%')",
                 )
             ),
             name="exact_selector",
