@@ -959,11 +959,12 @@ export function useWorkspace(
 
   /* Only the task load is page-fatal (with identity: the preview-workspace
      query); every other resource renders its own absence. */
+  const gatingQueries = queries.filter((q) => q !== trials);
   return {
     /* Runs column is auxiliary for loading too — a slow fetch must not
        block first paint (Devin, PR 101). */
     isLoading:
-      fatalQueries.some((q) => q.isPending && q.fetchStatus !== "idle") ||
+      gatingQueries.some((q) => q.isPending && q.fetchStatus !== "idle") ||
       (liveReference && liveTranscript.isPending),
     error:
       ((authoringMode
