@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -7,7 +7,11 @@ import type { ManifestEntry, TaskInspection, TaskRuns } from "@/data/dataset-cli
 import * as datasetApi from "@/data/dataset-client";
 import * as identityStore from "@/lib/identity-store";
 
-import { TaskInspector } from "./task-inspector";
+import {
+  TaskInspector,
+  TaskInspectorController,
+  type TaskInspectorViewProps,
+} from "./task-inspector";
 
 const TASK_ID = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
 const DIGEST = `sha256:${"a".repeat(64)}`;
@@ -92,6 +96,20 @@ function renderInspector() {
   return render(<TaskInspector taskId={TASK_ID} />, { wrapper: Wrapper });
 }
 
+function ContractProbe({
+  task,
+  manifest,
+  runs: taskRuns,
+  capabilities,
+}: TaskInspectorViewProps) {
+  return (
+    <output data-testid="inspector-contract">
+      {task.name}:{manifest.data?.length ?? 0}:{taskRuns.data?.items.length ?? 0}:
+      {String(capabilities.canWrite)}
+    </output>
+  );
+}
+
 const NO_RUNS: TaskRuns = { items: [] };
 
 function runs(overrides: Partial<TaskRuns> = {}): TaskRuns {
@@ -142,6 +160,27 @@ afterEach(() => {
 });
 
 describe("TaskInspector", () => {
+  it("feeds alternate renderers the same task, manifest, runs, and permissions", async () => {
+    vi.spyOn(datasetApi, "fetchTaskInspection").mockResolvedValue(inspection());
+    vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
+    vi.mocked(datasetApi.fetchTaskRuns).mockResolvedValue(runs());
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <TaskInspectorController taskId={TASK_ID} View={ContractProbe} />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId("inspector-contract")).toHaveTextContent(
+        "apex-0001:1:2:true",
+      ),
+    );
+  });
+
   it("shows the instruction, criteria, and gate without creating a draft", async () => {
     const load = vi
       .spyOn(datasetApi, "fetchTaskInspection")
