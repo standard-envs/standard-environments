@@ -81,6 +81,57 @@ def test_schema_matches_models(migrated_database: str) -> None:
     command.check(_alembic_config(migrated_database))
 
 
+def test_cost_source_migration_backfills_populated_trials_with_deferred_triggers(
+    migrated_database: str,
+) -> None:
+    """142 upgrades retained costs after 110 installed its deferred trial guard."""
+    config = _alembic_config(migrated_database)
+    sync_url = migrated_database.replace("+asyncpg", "+psycopg")
+    engine = sa.create_engine(sync_url)
+    trial_id = uuid4()
+
+    try:
+        command.downgrade(config, "136a1b2c3d4e")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "INSERT INTO trials "
+                    "(trial_id, trial_name, task_name, agent_name, cost_usd, "
+                    "credential_source, harbor_payload) VALUES "
+                    "(:trial, 'retained-cost', 'migration-canary', 'nop', 0.61, "
+                    "'unknown'::credential_source, '{}'::jsonb)"
+                ),
+                {"trial": trial_id},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO cost_attribution (trial_id, cost_usd) "
+                    "VALUES (:trial, 0.61)"
+                ),
+                {"trial": trial_id},
+            )
+
+        command.upgrade(config, "head")
+        with engine.connect() as connection:
+            assert connection.execute(
+                sa.text(
+                    "SELECT cost_measurement_source FROM trials "
+                    "WHERE trial_id = :trial"
+                ),
+                {"trial": trial_id},
+            ).scalar_one() == "harbor_context"
+            assert connection.execute(
+                sa.text(
+                    "SELECT cost_measurement_source FROM cost_attribution "
+                    "WHERE trial_id = :trial"
+                ),
+                {"trial": trial_id},
+            ).scalar_one() == "harbor_context"
+    finally:
+        engine.dispose()
+        command.upgrade(config, "head")
+
+
 def test_job_env_surface_derives_from_the_provider_table(
     migrated_database: str,
 ) -> None:

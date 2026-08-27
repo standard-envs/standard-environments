@@ -33,6 +33,11 @@ def upgrade() -> None:
             f"UPDATE {table} SET cost_measurement_source = 'harbor_context' "
             "WHERE cost_usd IS NOT NULL"
         )
+        # 110 installed a deferred AFTER UPDATE guard on trials. PostgreSQL
+        # will not ALTER a table while that trigger still has queued events,
+        # so validate the backfill before adding the shape constraint. This is
+        # the same populated-upgrade barrier used by migration 103.
+        op.execute("SET CONSTRAINTS ALL IMMEDIATE")
         op.create_check_constraint(
             op.f(f"ck_{table}_cost_measurement_source_shape"),
             table,
