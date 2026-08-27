@@ -8,11 +8,9 @@ per-criterion verdict). The principal's round-2 note is the requirement: "even
 if it doesnt grade it should show the trajectory if it completed.. clickable
 and you see all traces available in the run".
 
-**A closed catalog, not a file browser.** The only names this module will ever
-resolve are the four computed in :func:`_catalog`. A request naming anything
-else does not reach the filesystem at all, so there is no traversal to defend
-against in the first place -- the descriptor discipline below is the second
-layer, for the case where the *job row itself* points somewhere unexpected.
+**A closed catalog, not a file browser.** Trace names come from
+:func:`_catalog`; outputs come only from the retained manifest. Archive members
+are inspected in place and never extracted onto disk.
 
 **The reader is modelled on ``ge_worker.native_tail``**, which solved this
 exact problem for the worker: descriptor-relative traversal with ``O_NOFOLLOW``
@@ -35,13 +33,16 @@ one shared public-task clause; see :func:`trial_traces_visible_to`.
 from __future__ import annotations
 
 import codecs
+import json
+import mimetypes
 import os
 import re
 import stat
+import tarfile
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -68,6 +69,12 @@ MAX_ARTIFACT_BYTES = 4 * 1024 * 1024
 #: seek through on an API worker thread.
 MAX_SOURCE_BYTES = 512 * 1024 * 1024
 
+MAX_OUTPUT_MANIFEST_BYTES = 1024 * 1024
+MAX_OUTPUT_ARCHIVE_BYTES = 256 * 1024 * 1024
+MAX_OUTPUT_MEMBER_BYTES = 32 * 1024 * 1024
+MAX_OUTPUT_EXPANDED_BYTES = 1024 * 1024 * 1024
+MAX_OUTPUT_MEMBERS = 10_000
+
 #: Download streaming: read size and scrubber-window bounds (140.C);
 #: `_MAX_BUFFER_CHARS` is the no-safe-cut-point escape hatch.
 _DOWNLOAD_READ_BYTES = 1024 * 1024
@@ -84,9 +91,30 @@ _ARTIFACT_KIND_MEDIA = {
     "reward-details": "application/json",
 }
 
+_NESTED_ARCHIVE_SUFFIXES = (
+    ".7z",
+    ".bz2",
+    ".gz",
+    ".rar",
+    ".tar",
+    ".tar.bz2",
+    ".tar.gz",
+    ".tar.xz",
+    ".tgz",
+    ".txz",
+    ".xz",
+    ".zip",
+)
+
+
+class TrialArtifactMemberRead(BaseModel):
+    name: str
+    media_type: str
+    size_bytes: int
+
 
 class TrialArtifactRead(BaseModel):
-    """One trace a trial produced, as a listing row.
+    """One trace or retained output a trial produced, as a listing row.
 
     Deliberately not in ``schemas.py``: the artifact routes are the only thing
     that returns these, and the module that computes them is the module that
@@ -101,11 +129,20 @@ class TrialArtifactRead(BaseModel):
     #: True when ``size_bytes`` exceeds what one fetch returns, so a client can
     #: say "tail of" rather than presenting a cut file as the whole thing.
     truncated: bool
+    members: tuple[TrialArtifactMemberRead, ...] = ()
 
 
 class TrialArtifactContent(TrialArtifactRead):
-    """One trace's text, scrubbed. ``text`` is the tail when ``truncated``."""
+    """Scrubbed text: trace tail or retained-output head when truncated."""
 
+    text: str
+
+
+class TrialOutputMemberContent(BaseModel):
+    name: str
+    media_type: str
+    size_bytes: int
+    truncated: bool
     text: str
 
 
@@ -130,7 +167,7 @@ class ArtifactDownload:
     kind: str
     media_type: str
     filename: str
-    chunks: Iterator[str]
+    chunks: Iterator[str | bytes]
 
 
 @dataclass(frozen=True, slots=True)
@@ -227,8 +264,291 @@ def _catalog(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
     return entries
 
 
+def _manifest_entry(resolved: ResolvedTrialArtifacts) -> _Entry:
+    return _Entry(
+        name="artifacts/manifest.json",
+        kind="output-manifest",
+        root=resolved.trial_dir,
+        segments=("artifacts",),
+        filename="manifest.json",
+    )
+
+
+def _output_catalog(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
+    opened = _open_entry(_manifest_entry(resolved))
+    if opened is None:
+        return []
+    descriptor, file_stat = opened
+    try:
+        if file_stat.st_size > MAX_OUTPUT_MANIFEST_BYTES:
+            return []
+        payload = _read_exact(descriptor, file_stat)
+    finally:
+        os.close(descriptor)
+    if payload is None:
+        return []
+    try:
+        manifest = json.loads(payload)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return []
+    if not isinstance(manifest, list):
+        return []
+    entries: list[_Entry] = []
+    seen: set[str] = set()
+    for record in manifest:
+        if not isinstance(record, dict):
+            continue
+        destination = record.get("destination")
+        if (
+            record.get("status") != "ok"
+            or record.get("type") != "file"
+            or not isinstance(destination, str)
+        ):
+            continue
+        path = PurePosixPath(destination)
+        if (
+            path.is_absolute()
+            or len(path.parts) < 2
+            or path.parts[0] != "artifacts"
+            or any(part in {"", ".", ".."} for part in path.parts)
+            or path.as_posix() != destination
+            or destination in seen
+        ):
+            continue
+        seen.add(destination)
+        kind = "output-archive" if _is_tar_archive(destination) else "output-file"
+        entries.append(
+            _Entry(
+                name=destination,
+                kind=kind,
+                root=resolved.trial_dir,
+                segments=tuple(path.parts[:-1]),
+                filename=path.name,
+            )
+        )
+    return entries
+
+
+def _is_tar_archive(name: str) -> bool:
+    lowered = name.lower()
+    return lowered.endswith((".tar", ".tar.gz", ".tgz"))
+
+
+def _media_type(name: str, kind: str) -> str:
+    if kind in _ARTIFACT_KIND_MEDIA:
+        return _ARTIFACT_KIND_MEDIA[kind]
+    lowered = name.lower()
+    if lowered.endswith(".md"):
+        return "text/markdown"
+    if lowered.endswith((".tar.gz", ".tgz")):
+        return "application/gzip"
+    guessed, _ = mimetypes.guess_type(name)
+    return guessed or "application/octet-stream"
+
+
+def _archive_members(entry: _Entry) -> tuple[TrialArtifactMemberRead, ...] | None:
+    opened = _open_entry(entry)
+    if opened is None:
+        return None
+    descriptor, file_stat = opened
+    try:
+        if file_stat.st_size > MAX_OUTPUT_ARCHIVE_BYTES:
+            return None
+        members: list[TrialArtifactMemberRead] = []
+        names: set[str] = set()
+        expanded = 0
+        regular_count = 0
+        with (
+            os.fdopen(os.dup(descriptor), "rb") as source,
+            tarfile.open(fileobj=source, mode="r:*") as archive,
+        ):
+            for member in archive:
+                if not member.isfile():
+                    continue
+                regular_count += 1
+                expanded += member.size
+                if (
+                    member.size < 0
+                    or expanded > MAX_OUTPUT_EXPANDED_BYTES
+                    or regular_count > MAX_OUTPUT_MEMBERS
+                    or member.name in names
+                ):
+                    return None
+                names.add(member.name)
+                if (
+                    member.size > MAX_OUTPUT_MEMBER_BYTES
+                    or not _safe_member_name(member.name)
+                    or _is_nested_archive(member.name)
+                ):
+                    continue
+                members.append(
+                    TrialArtifactMemberRead(
+                        name=member.name,
+                        media_type=_media_type(member.name, "output-member"),
+                        size_bytes=member.size,
+                    )
+                )
+        verified = os.fstat(descriptor)
+        if (verified.st_dev, verified.st_ino, verified.st_size) != (
+            file_stat.st_dev,
+            file_stat.st_ino,
+            file_stat.st_size,
+        ):
+            return None
+        _safe_file(verified)
+        return tuple(members)
+    except (OSError, tarfile.TarError):
+        return None
+    finally:
+        os.close(descriptor)
+
+
+def _safe_member_name(name: str) -> bool:
+    path = PurePosixPath(name)
+    return (
+        bool(name)
+        and not path.is_absolute()
+        and path.as_posix() == name
+        and all(part not in {"", ".", ".."} for part in path.parts)
+    )
+
+
+def _is_nested_archive(name: str) -> bool:
+    lowered = name.lower()
+    return any(lowered.endswith(suffix) for suffix in _NESTED_ARCHIVE_SUFFIXES)
+
+
+def _output_archive(
+    resolved: ResolvedTrialArtifacts, archive_name: str
+) -> _Entry | None:
+    return next(
+        (
+            entry
+            for entry in _output_catalog(resolved)
+            if entry.name == archive_name and entry.kind == "output-archive"
+        ),
+        None,
+    )
+
+
+def _servable_entry(resolved: ResolvedTrialArtifacts, name: str) -> _Entry | None:
+    traces = _catalog(resolved)
+    outputs = [
+        entry for entry in _output_catalog(resolved) if entry.kind == "output-file"
+    ]
+    return next((entry for entry in (*traces, *outputs) if entry.name == name), None)
+
+
+def _read_output_member_bytes(
+    resolved: ResolvedTrialArtifacts, archive_name: str, member_name: str
+) -> tuple[TrialArtifactMemberRead, bytes] | None:
+    entry = _output_archive(resolved, archive_name)
+    if entry is None:
+        return None
+    members = _archive_members(entry)
+    if members is None:
+        return None
+    metadata = next((item for item in members if item.name == member_name), None)
+    if metadata is None:
+        return None
+    opened = _open_entry(entry)
+    if opened is None:
+        return None
+    descriptor, file_stat = opened
+    try:
+        with (
+            os.fdopen(os.dup(descriptor), "rb") as source,
+            tarfile.open(fileobj=source, mode="r:*") as archive,
+        ):
+            member = archive.getmember(member_name)
+            extracted = archive.extractfile(member)
+            if extracted is None:
+                return None
+            with extracted:
+                payload = extracted.read(metadata.size_bytes + 1)
+        verified = os.fstat(descriptor)
+        if (verified.st_dev, verified.st_ino, verified.st_size) != (
+            file_stat.st_dev,
+            file_stat.st_ino,
+            file_stat.st_size,
+        ):
+            return None
+        _safe_file(verified)
+        if len(payload) != metadata.size_bytes:
+            return None
+        return metadata, payload
+    except (KeyError, OSError, tarfile.TarError):
+        return None
+    finally:
+        os.close(descriptor)
+
+
+def _readable_output(media_type: str) -> bool:
+    return media_type.startswith("text/") or media_type in {
+        "application/json",
+        "application/xml",
+    }
+
+
+def read_output_member(
+    resolved: ResolvedTrialArtifacts, archive_name: str, member_name: str
+) -> TrialOutputMemberContent | None:
+    result = _read_output_member_bytes(resolved, archive_name, member_name)
+    if result is None:
+        return None
+    metadata, payload = result
+    if not _readable_output(metadata.media_type):
+        return None
+    truncated = len(payload) > MAX_ARTIFACT_BYTES
+    return TrialOutputMemberContent(
+        name=metadata.name,
+        media_type=metadata.media_type,
+        size_bytes=metadata.size_bytes,
+        truncated=truncated,
+        text=_scrubbed_output_head(payload),
+    )
+
+
+def _scrubbed_output_head(payload: bytes) -> str:
+    """Scrub the whole bounded output, then take its head (137.5)."""
+    scrubbed = scrub(payload.decode("utf-8", errors="replace")).encode("utf-8")
+    head = scrubbed[:MAX_ARTIFACT_BYTES]
+    decoder = codecs.getincrementaldecoder("utf-8")("replace")
+    text = decoder.decode(head, final=len(scrubbed) <= MAX_ARTIFACT_BYTES)
+    if len(scrubbed) <= MAX_ARTIFACT_BYTES:
+        return text
+    marker = text.rfind("[redacted:")
+    if marker > text.rfind("]"):
+        text = text[:marker]
+    else:
+        bracket = text.rfind("[")
+        if bracket >= 0 and "[redacted:".startswith(text[bracket:]):
+            text = text[:bracket]
+    return text
+
+
+def open_output_member_download(
+    resolved: ResolvedTrialArtifacts, archive_name: str, member_name: str
+) -> ArtifactDownload | None:
+    result = _read_output_member_bytes(resolved, archive_name, member_name)
+    if result is None:
+        return None
+    metadata, payload = result
+    if _readable_output(metadata.media_type):
+        scrubbed: str | bytes = scrub(payload.decode("utf-8", errors="replace"))
+    else:
+        scrubbed = scrub(payload.decode("latin-1")).encode("latin-1")
+    return ArtifactDownload(
+        name=metadata.name,
+        kind="output-member",
+        media_type=metadata.media_type,
+        filename=download_filename(resolved.trial_id, metadata.name),
+        chunks=iter((scrubbed,)),
+    )
+
+
 def list_artifacts(resolved: ResolvedTrialArtifacts) -> list[TrialArtifactRead]:
-    """The catalog entries that exist and are safe to read. Blocking."""
+    """The trace and output entries that exist and are safe. Blocking."""
     rows: list[TrialArtifactRead] = []
     for entry in _catalog(resolved):
         stat_result = _stat_entry(entry)
@@ -238,10 +558,37 @@ def list_artifacts(resolved: ResolvedTrialArtifacts) -> list[TrialArtifactRead]:
             TrialArtifactRead(
                 name=entry.name,
                 kind=entry.kind,
-                media_type=_ARTIFACT_KIND_MEDIA[entry.kind],
+                media_type=_media_type(entry.name, entry.kind),
                 size_bytes=stat_result.st_size,
                 modified_at=datetime.fromtimestamp(stat_result.st_mtime, tz=UTC),
                 truncated=stat_result.st_size > MAX_ARTIFACT_BYTES,
+            )
+        )
+    for entry in _output_catalog(resolved):
+        stat_result = _stat_entry(entry)
+        if stat_result is None or (
+            entry.kind == "output-file"
+            and stat_result.st_size > MAX_OUTPUT_MEMBER_BYTES
+        ):
+            continue
+        members: tuple[TrialArtifactMemberRead, ...] = ()
+        if entry.kind == "output-archive":
+            discovered = _archive_members(entry)
+            if discovered is None:
+                continue
+            members = discovered
+        rows.append(
+            TrialArtifactRead(
+                name=entry.name,
+                kind=entry.kind,
+                media_type=_media_type(entry.name, entry.kind),
+                size_bytes=stat_result.st_size,
+                modified_at=datetime.fromtimestamp(stat_result.st_mtime, tz=UTC),
+                truncated=(
+                    entry.kind == "output-file"
+                    and stat_result.st_size > MAX_ARTIFACT_BYTES
+                ),
+                members=members,
             )
         )
     return rows
@@ -256,15 +603,22 @@ def read_artifact(
     safety checks" identically -- the client's remedy is the same in all three
     and distinguishing them would report on the operator's filesystem.
     """
-    entry = next((item for item in _catalog(resolved) if item.name == name), None)
+    entry = _servable_entry(resolved, name)
     if entry is None:
         return None
     opened = _open_entry(entry)
     if opened is None:
         return None
     descriptor, file_stat = opened
+    if entry.kind == "output-file" and file_stat.st_size > MAX_OUTPUT_MEMBER_BYTES:
+        os.close(descriptor)
+        return None
     try:
-        payload, truncated = _read_tail(descriptor, file_stat)
+        if entry.kind == "output-file":
+            payload = _read_exact(descriptor, file_stat)
+            truncated = file_stat.st_size > MAX_ARTIFACT_BYTES
+        else:
+            payload, truncated = _read_tail(descriptor, file_stat)
     except OSError:
         return None
     finally:
@@ -274,20 +628,26 @@ def read_artifact(
     return TrialArtifactContent(
         name=entry.name,
         kind=entry.kind,
-        media_type=_ARTIFACT_KIND_MEDIA[entry.kind],
+        media_type=_media_type(entry.name, entry.kind),
         size_bytes=file_stat.st_size,
         modified_at=datetime.fromtimestamp(file_stat.st_mtime, tz=UTC),
         truncated=truncated,
         # Every byte, without exception. The raw transcript is whatever the
         # agent printed, and agents print their environment.
-        text=scrub(payload.decode("utf-8", errors="replace")),
+        text=(
+            _scrubbed_output_head(payload)
+            if entry.kind == "output-file"
+            else scrub(payload.decode("utf-8", errors="replace"))
+        ),
     )
 
 
 def download_filename(trial_id: UUID, name: str) -> str:
     """`<trial>-agent-trajectory.json`: two trials' trajectories must not
     collide in one download directory."""
-    return f"{trial_id}-{name.replace('/', '-')}"
+    safe_name = re.sub(r"[^A-Za-z0-9_.-]+", "-", name.replace("/", "-"))
+    safe_name = re.sub(r"-+", "-", safe_name)
+    return f"{trial_id}-{safe_name.strip('-') or 'artifact'}"
 
 
 def open_artifact_download(
@@ -298,17 +658,38 @@ def open_artifact_download(
     No 4 MiB tail cap here -- that bound exists so one JSON response stays
     small, and the whole point of a download is the part it cuts off.
     """
-    entry = next((item for item in _catalog(resolved) if item.name == name), None)
+    entry = _servable_entry(resolved, name)
     if entry is None:
         return None
     opened = _open_entry(entry)
     if opened is None:
         return None
     descriptor, file_stat = opened
+    if entry.kind == "output-file":
+        try:
+            if file_stat.st_size > MAX_OUTPUT_MEMBER_BYTES:
+                return None
+            payload = _read_exact(descriptor, file_stat)
+        finally:
+            os.close(descriptor)
+        if payload is None:
+            return None
+        media_type = _media_type(entry.name, entry.kind)
+        if _readable_output(media_type):
+            scrubbed: str | bytes = scrub(payload.decode("utf-8", errors="replace"))
+        else:
+            scrubbed = scrub(payload.decode("latin-1")).encode("latin-1")
+        return ArtifactDownload(
+            name=entry.name,
+            kind=entry.kind,
+            media_type=media_type,
+            filename=download_filename(resolved.trial_id, entry.name),
+            chunks=iter((scrubbed,)),
+        )
     return ArtifactDownload(
         name=entry.name,
         kind=entry.kind,
-        media_type=_ARTIFACT_KIND_MEDIA[entry.kind],
+        media_type=_media_type(entry.name, entry.kind),
         filename=download_filename(resolved.trial_id, entry.name),
         chunks=_scrubbed_chunks(descriptor, file_stat),
     )
@@ -488,6 +869,28 @@ def _read_tail(descriptor: int, file_stat: os.stat_result) -> tuple[bytes | None
         # character at the head of every tail; drop the partial prefix instead.
         payload = bytearray(_drop_partial_prefix(bytes(payload)))
     return bytes(payload), truncated
+
+
+def _read_exact(descriptor: int, file_stat: os.stat_result) -> bytes | None:
+    payload = bytearray()
+    while len(payload) < file_stat.st_size:
+        chunk = os.pread(
+            descriptor,
+            min(1024 * 1024, file_stat.st_size - len(payload)),
+            len(payload),
+        )
+        if not chunk:
+            break
+        payload.extend(chunk)
+    verified = os.fstat(descriptor)
+    if (verified.st_dev, verified.st_ino, verified.st_size) != (
+        file_stat.st_dev,
+        file_stat.st_ino,
+        file_stat.st_size,
+    ):
+        return None
+    _safe_file(verified)
+    return bytes(payload) if len(payload) == file_stat.st_size else None
 
 
 def _drop_partial_prefix(payload: bytes) -> bytes:

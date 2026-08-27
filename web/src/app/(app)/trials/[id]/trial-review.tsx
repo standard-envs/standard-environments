@@ -21,7 +21,6 @@ import { useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
-import { Markdown } from "@/components/ui/markdown";
 import { TASK_ID } from "@/data/fixtures";
 import { isApiTrialId } from "@/data/client";
 import { useTrialAssociation, useWorkspace } from "@/data/hooks";
@@ -37,6 +36,11 @@ import { saveBlob } from "@/lib/download";
 import { useIdentity } from "@/lib/identity";
 import { cn, formatUsd } from "@/lib/utils";
 import { ModuleHost } from "@/modules/host";
+
+import {
+  OutputLinkBoundary,
+  TrialOutputs,
+} from "./trial-outputs";
 
 const TRAJECTORY = "agent/trajectory.json";
 
@@ -144,10 +148,10 @@ export function TrialReview({ trialId }: { trialId: string }) {
       </div>
 
       <div className="grid min-h-0 grid-cols-1 overflow-hidden lg:grid-cols-[minmax(360px,1fr)_1px_minmax(380px,1fr)]">
-        <div className="min-h-0 overflow-auto">
-          {transcript?.finalAnswer ? (
-            <FinalAnswer text={transcript.finalAnswer} />
-          ) : null}
+        <OutputLinkBoundary
+          className="min-h-0 overflow-auto"
+          rows={traces.data}
+        >
           {transcript ? (
             <ModuleHost
               layout={trialReviewLayout}
@@ -163,14 +167,24 @@ export function TrialReview({ trialId }: { trialId: string }) {
             />
           )}
           {apiTrial ? (
-            <Traces
-              trialId={trialId}
-              devUserId={identity.userId}
-              rows={traces.data}
-              isPending={traces.isPending}
-            />
+            <>
+              <Traces
+                trialId={trialId}
+                devUserId={identity.userId}
+                rows={traces.data?.filter(
+                  (row) =>
+                    row.kind !== "output-archive" && row.kind !== "output-file",
+                )}
+                isPending={traces.isPending}
+              />
+              <TrialOutputs
+                trialId={trialId}
+                devUserId={identity.userId}
+                rows={traces.data}
+              />
+            </>
           ) : null}
-        </div>
+        </OutputLinkBoundary>
         <div className="hidden bg-border lg:block" />
         <div className="min-h-0 overflow-auto border-t border-border lg:border-t-0">
           {apiTrial ? (
@@ -208,42 +222,6 @@ export function TrialReview({ trialId }: { trialId: string }) {
         </div>
       </div>
     </div>
-  );
-}
-
-/**
- * The agent's answer, above the timeline rather than inside it (140.A).
- *
- * Clamped to roughly six lines so it never pushes the trajectory off screen,
- * and open by default because the whole complaint was having to hunt for it.
- * A section label and one hairline — no card, no fill, no bubble.
- */
-function FinalAnswer({ text }: { text: string }) {
-  const [expanded, setExpanded] = useState(false);
-
-  return (
-    <section className="border-b border-border px-3 py-2.5">
-      <div className="flex items-baseline gap-2">
-        <h3 className="section-label">final answer</h3>
-        <div className="flex-1" />
-        <button
-          type="button"
-          aria-expanded={expanded}
-          onClick={() => setExpanded((value) => !value)}
-          className="font-mono text-[10.5px] uppercase tracking-wide text-faint hover:text-muted"
-        >
-          {expanded ? "collapse" : "expand"}
-        </button>
-      </div>
-      <Markdown
-        className={cn(
-          "mt-1.5 text-text",
-          !expanded && "max-h-[9.5rem] overflow-hidden",
-        )}
-      >
-        {text}
-      </Markdown>
-    </section>
   );
 }
 
@@ -301,6 +279,8 @@ const KIND_LABEL: Record<TrialTrace["kind"], string> = {
   "agent-trajectory": "recorded trajectory",
   "harbor-log": "harbor process log",
   "reward-details": "verifier detail",
+  "output-archive": "retained output archive",
+  "output-file": "retained output",
 };
 
 /**

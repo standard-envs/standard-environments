@@ -388,6 +388,12 @@ function parseFrame(lines: readonly string[], cursor: number): TrialStreamEvent 
 
 /* ── traces (GET /trials/{id}/artifacts) ──────────────────────────────── */
 
+const artifactMemberSchema = z.object({
+  name: z.string().min(1),
+  media_type: z.string().min(1),
+  size_bytes: z.number().int().nonnegative(),
+});
+
 const artifactSchema = z.object({
   name: z.string().min(1),
   kind: z.enum([
@@ -395,11 +401,14 @@ const artifactSchema = z.object({
     "agent-trajectory",
     "harbor-log",
     "reward-details",
+    "output-archive",
+    "output-file",
   ]),
   media_type: z.string().min(1),
   size_bytes: z.number().int().nonnegative(),
   modified_at: z.string(),
   truncated: z.boolean(),
+  members: z.array(artifactMemberSchema).optional(),
 });
 
 const artifactContentSchema = artifactSchema.extend({ text: z.string() });
@@ -411,7 +420,24 @@ export interface TrialTrace {
   readonly sizeBytes: number;
   readonly modifiedAt: string;
   readonly truncated: boolean;
+  readonly members?: readonly TrialOutputMember[];
 }
+
+export interface TrialOutputMember {
+  readonly name: string;
+  readonly mediaType: string;
+  readonly sizeBytes: number;
+}
+
+export interface TrialOutputContent extends TrialOutputMember {
+  readonly truncated: boolean;
+  readonly text: string;
+}
+
+const outputContentSchema = artifactMemberSchema.extend({
+  truncated: z.boolean(),
+  text: z.string(),
+});
 
 export interface TrialTraceContent extends TrialTrace {
   /** Scrubbed by the server. The tail of the file when `truncated`. */
@@ -438,6 +464,15 @@ function toTrace(wire: z.infer<typeof artifactSchema>): TrialTrace {
     sizeBytes: wire.size_bytes,
     modifiedAt: wire.modified_at,
     truncated: wire.truncated,
+    ...(wire.members
+      ? {
+          members: wire.members.map((member) => ({
+            name: member.name,
+            mediaType: member.media_type,
+            sizeBytes: member.size_bytes,
+          })),
+        }
+      : {}),
   };
 }
 
@@ -475,7 +510,12 @@ export async function fetchTrialTrace(
 /** The name the download route puts in `Content-Disposition`, recomputed here
  *  because CORS does not expose that header to the browser. */
 export function traceDownloadName(trialId: string, name: string): string {
-  return `${trialId}-${name.replaceAll("/", "-")}`;
+  const safeName = name
+    .replaceAll("/", "-")
+    .replace(/[^A-Za-z0-9_.-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return `${trialId}-${safeName || "artifact"}`;
 }
 
 /** One trace as a file: the WHOLE scrubbed artifact, not the 4 MiB tail. */
@@ -496,6 +536,58 @@ export async function fetchTrialTraceDownload(
     throw new Error(`Artifact download failed with HTTP ${response.status}`);
   }
   return { filename: traceDownloadName(trialId, name), blob: await response.blob() };
+}
+
+function outputPath(
+  trialId: string,
+  action: "content" | "download",
+  archive: string,
+  member: string,
+): string {
+  const query = new URLSearchParams({ archive, member });
+  return `/trials/${encodeURIComponent(trialId)}/outputs/${action}?${query}`;
+}
+
+/** One retained text output, bounded and scrubbed by the server. */
+export async function fetchTrialOutput(
+  trialId: string,
+  archive: string,
+  member: string,
+  devUserId: string,
+): Promise<TrialOutputContent | null> {
+  const payload = await traceJson(
+    outputPath(trialId, "content", archive, member),
+    devUserId,
+  );
+  if (payload === null) return null;
+  const wire = outputContentSchema.parse(payload);
+  return {
+    name: wire.name,
+    mediaType: wire.media_type,
+    sizeBytes: wire.size_bytes,
+    truncated: wire.truncated,
+    text: wire.text,
+  };
+}
+
+/** One retained output as a whole scrubbed attachment. */
+export async function fetchTrialOutputDownload(
+  trialId: string,
+  archive: string,
+  member: string,
+  devUserId: string,
+): Promise<{ readonly filename: string; readonly blob: Blob }> {
+  const response = await fetch(
+    `${API_BASE_URL}${outputPath(trialId, "download", archive, member)}`,
+    { method: "GET", headers: { "X-Dev-User": devUserId } },
+  );
+  if (!response.ok) {
+    throw new Error(`Output download failed with HTTP ${response.status}`);
+  }
+  return {
+    filename: traceDownloadName(trialId, member),
+    blob: await response.blob(),
+  };
 }
 
 /** What the sealed trajectory read produced: a document, or a tail too big to
