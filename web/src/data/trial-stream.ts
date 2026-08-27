@@ -1,4 +1,9 @@
-import type { AtifStep, AtifTrajectory } from "@/contracts/atif";
+import type {
+  AtifStep,
+  AtifTrajectory,
+  RewardDetails,
+  VerifierArtifacts,
+} from "@/contracts/atif";
 import { z } from "zod";
 
 const API_BASE_URL = (
@@ -379,6 +384,219 @@ function parseFrame(lines: readonly string[], cursor: number): TrialStreamEvent 
     if (error instanceof TrialStreamError) throw error;
     throw protocolError();
   }
+}
+
+/* ── traces (GET /trials/{id}/artifacts) ──────────────────────────────── */
+
+const artifactSchema = z.object({
+  name: z.string().min(1),
+  kind: z.enum([
+    "agent-transcript",
+    "agent-trajectory",
+    "harbor-log",
+    "reward-details",
+  ]),
+  media_type: z.string().min(1),
+  size_bytes: z.number().int().nonnegative(),
+  modified_at: z.string(),
+  truncated: z.boolean(),
+});
+
+const artifactContentSchema = artifactSchema.extend({ text: z.string() });
+
+export interface TrialTrace {
+  readonly name: string;
+  readonly kind: z.infer<typeof artifactSchema>["kind"];
+  readonly mediaType: string;
+  readonly sizeBytes: number;
+  readonly modifiedAt: string;
+  readonly truncated: boolean;
+}
+
+export interface TrialTraceContent extends TrialTrace {
+  /** Scrubbed by the server. The tail of the file when `truncated`. */
+  readonly text: string;
+}
+
+async function traceJson(path: string, devUserId: string): Promise<unknown> {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    method: "GET",
+    headers: { "X-Dev-User": devUserId },
+  });
+  if (response.status === 404) return null;
+  if (!response.ok) {
+    throw new Error(`Trial traces request failed with HTTP ${response.status}`);
+  }
+  return (await response.json()) as unknown;
+}
+
+function toTrace(wire: z.infer<typeof artifactSchema>): TrialTrace {
+  return {
+    name: wire.name,
+    kind: wire.kind,
+    mediaType: wire.media_type,
+    sizeBytes: wire.size_bytes,
+    modifiedAt: wire.modified_at,
+    truncated: wire.truncated,
+  };
+}
+
+/** Every trace this trial produced. Empty when the run left nothing on disk. */
+export async function fetchTrialTraces(
+  trialId: string,
+  devUserId: string,
+): Promise<readonly TrialTrace[]> {
+  const payload = await traceJson(
+    `/trials/${encodeURIComponent(trialId)}/artifacts`,
+    devUserId,
+  );
+  if (payload === null) return [];
+  return z.array(artifactSchema).parse(payload).map(toTrace);
+}
+
+/** One trace, bounded and scrubbed by the server. `null` when it is gone. */
+export async function fetchTrialTrace(
+  trialId: string,
+  name: string,
+  devUserId: string,
+): Promise<TrialTraceContent | null> {
+  const payload = await traceJson(
+    `/trials/${encodeURIComponent(trialId)}/artifacts/${name
+      .split("/")
+      .map(encodeURIComponent)
+      .join("/")}`,
+    devUserId,
+  );
+  if (payload === null) return null;
+  const wire = artifactContentSchema.parse(payload);
+  return { ...toTrace(wire), text: wire.text };
+}
+
+/**
+ * The recorded ATIF trajectory of an ingested trial.
+ *
+ * Two sources, in the order the plan named them. First `harbor_payload` — the
+ * whole `TrialResult`, which carries a trajectory under `rollout_details` for
+ * agents that populate it. **Measured caveat:** none of the eleven trials in
+ * the live database do (`agent_result.rollout_details` is null for every one,
+ * antigravity and grok-build alike), so the payload path is written for the
+ * agents that will and is not what makes this work today.
+ *
+ * What makes it work today is the second source: `agent/trajectory.json`, the
+ * sealed document Harbor writes into the trial directory, served through the
+ * traces API. That is the file the live stream's `complete` event carries, so
+ * this is the same evidence read after the stream is gone — which is exactly
+ * the principal's requirement, "even if it doesnt grade it should show the
+ * trajectory if it completed".
+ */
+export async function fetchRecordedTrajectory(
+  trialId: string,
+  devUserId: string,
+): Promise<AtifTrajectory | null> {
+  const detail = await traceJson(
+    `/trials/${encodeURIComponent(trialId)}`,
+    devUserId,
+  );
+  const embedded = embeddedTrajectory(detail);
+  if (embedded) return embedded;
+  const artifact = await fetchTrialTrace(
+    trialId,
+    "agent/trajectory.json",
+    devUserId,
+  );
+  if (artifact === null || artifact.truncated) return null;
+  try {
+    return trajectorySchema.parse(JSON.parse(artifact.text));
+  } catch {
+    return null;
+  }
+}
+
+const rewardRowSchema = z.object({
+  dimension: z.string().min(1),
+  value: z.number().nullable(),
+  status: z.enum(["scored", "errored"]),
+});
+
+const trialExceptionSchema = z
+  .object({ exception_type: z.string().nullable().optional() })
+  .passthrough();
+
+/**
+ * The verifier's verdict for one trial: `reward.json`'s numbers from the API,
+ * `reward-details.json`'s per-criterion detail from the traces route.
+ *
+ * The two halves are fetched separately because they live in different places
+ * for a real reason — the dimension scores are indexed rows (that is what
+ * makes "trials scoring under 0.5" a query), and the per-criterion detail is a
+ * file we deliberately did not shred into columns. Neither half is required:
+ * a scored trial with no detail file renders as a number with nothing behind
+ * it, which is exactly what it is.
+ */
+export async function fetchTrialVerifier(
+  trialId: string,
+  devUserId: string,
+): Promise<VerifierArtifacts | null> {
+  const [rewardPayload, detailPayload] = await Promise.all([
+    traceJson(`/trials/${encodeURIComponent(trialId)}/rewards`, devUserId),
+    traceJson(`/trials/${encodeURIComponent(trialId)}`, devUserId),
+  ]);
+  if (rewardPayload === null) return null;
+  const rows = z.array(rewardRowSchema).parse(rewardPayload);
+  const scored = rows.filter(
+    (row) => row.status === "scored" && row.value !== null,
+  );
+  const details = await fetchTrialTrace(
+    trialId,
+    "verifier/reward-details.json",
+    devUserId,
+  );
+  return {
+    trialId,
+    // `null`, not `{}`: an empty map is a graded trial whose every dimension
+    // errored, and the panel prints "—" for one and a zero bar for the other.
+    reward:
+      scored.length > 0
+        ? Object.fromEntries(scored.map((row) => [row.dimension, row.value as number]))
+        : null,
+    rewardDetails:
+      details === null || details.truncated
+        ? null
+        : (safeJson(details.text) as RewardDetails | null),
+    exceptionType:
+      trialExceptionSchema.safeParse(detailPayload).data?.exception_type ?? null,
+  };
+}
+
+function safeJson(text: string): unknown {
+  try {
+    const value: unknown = JSON.parse(text);
+    return typeof value === "object" && value !== null && !Array.isArray(value)
+      ? value
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function embeddedTrajectory(detail: unknown): AtifTrajectory | null {
+  if (typeof detail !== "object" || detail === null) return null;
+  const payload = (detail as { harbor_payload?: unknown }).harbor_payload;
+  if (typeof payload !== "object" || payload === null) return null;
+  const record = payload as Record<string, unknown>;
+  const agentResult = record.agent_result;
+  const candidates = [
+    record.trajectory,
+    record.rollout_details,
+    typeof agentResult === "object" && agentResult !== null
+      ? (agentResult as Record<string, unknown>).rollout_details
+      : undefined,
+  ];
+  for (const candidate of candidates) {
+    const parsed = trajectorySchema.safeParse(candidate);
+    if (parsed.success) return parsed.data;
+  }
+  return null;
 }
 
 function protocolError(): TrialStreamError {

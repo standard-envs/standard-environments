@@ -1340,13 +1340,23 @@ describe("useWorkspace with a live trial", () => {
     const fetchTranscript = vi.spyOn(api, "fetchTranscript");
     const fetchGrade = vi.spyOn(api, "fetchGrade");
     const { Wrapper } = wrapper();
+    const live = renderHook(() => useLiveTranscript(liveRef, "dev-contributor"), {
+      wrapper: Wrapper,
+    });
     const mounted = renderHook(
       () => useWorkspace(fixtures.TASK_ID, liveRef, intents, "dev-contributor"),
       { wrapper: Wrapper },
     );
 
-    await waitFor(() => expect(mounted.result.current.error).toBeInstanceOf(Error));
-    expect(stream).toHaveBeenCalledTimes(1);
+    // The stream failure is reported where it happened...
+    await waitFor(() => expect(live.result.current.error).toBeInstanceOf(Error));
+    // ...and is NOT page-fatal (ticket 137.3). A dead socket used to blank the
+    // trial page through `useWorkspace.error`; only a task that will not load
+    // does that now.
+    await waitFor(() => expect(mounted.result.current.isLoading).toBe(false));
+    expect(mounted.result.current.error).toBeNull();
+    expect(mounted.result.current.resources.transcript).toBeUndefined();
+    expect(stream).toHaveBeenCalledTimes(2);
     expect(fetchTranscript).not.toHaveBeenCalled();
     expect(fetchGrade).not.toHaveBeenCalled();
   });
@@ -1534,6 +1544,172 @@ describe("useWorkspace with a live trial", () => {
     expect(rendered).not.toContain("short-opaque-value");
     expect(rendered).toContain("redacted:anthropic-api-key");
     expect(rendered).toContain("redacted:keyed-secret");
+  });
+
+  /**
+   * The raw streaming floor (ticket 137.1).
+   *
+   * Raw-ness is read off the trajectory's shape, never off the agent's name:
+   * `agent_name !== "codex" → unsupported` is the dead-end this ticket exists
+   * to retire, and keying the terminal pane on the name would bring it back
+   * wearing different clothes.
+   */
+  it("projects a structureless agent trajectory to raw output steps", () => {
+    const transcript = transcriptFromAtif(
+      liveRef,
+      {
+        schema_version: "ATIF-v1.7-preview",
+        agent: { name: "antigravity-cli" },
+        steps: [
+          { step_id: 1, source: "user", message: "the task" },
+          { step_id: 2, source: "agent", message: "reading files\n" },
+          { step_id: 3, source: "agent", message: "patching\n" },
+        ],
+      },
+      "running",
+    );
+
+    expect(transcript.steps.map((s) => s.kind)).toEqual([
+      "setup",
+      "output",
+      "output",
+    ]);
+    // Both fields carry the whole chunk: `detail` is what the terminal pane
+    // prints, `payload` is what a step-row renderer would expand.
+    expect(transcript.steps[1]).toMatchObject({
+      detail: "reading files\n",
+      payload: "reading files\n",
+    });
+  });
+
+  it("keeps step rows once a trajectory shows any structure", () => {
+    const transcript = transcriptFromAtif(
+      liveRef,
+      {
+        schema_version: "ATIF-v1.7",
+        agent: { name: "antigravity-cli" },
+        steps: [
+          { step_id: 1, source: "agent", message: "thinking" },
+          {
+            step_id: 2,
+            source: "agent",
+            tool_calls: [
+              { tool_call_id: "c1", function_name: "bash", arguments: {} },
+            ],
+          },
+        ],
+      },
+      "complete",
+    );
+
+    expect(transcript.steps.map((s) => s.kind)).toEqual(["think", "tool"]);
+  });
+
+  it("redacts raw output as thoroughly as structured steps", () => {
+    const secret = `sk-ant-api03-${"Q".repeat(40)}`;
+    const transcript = transcriptFromAtif(
+      liveRef,
+      {
+        schema_version: "ATIF-v1.7-preview",
+        agent: { name: "antigravity-cli" },
+        steps: [{ step_id: 1, source: "agent", message: `export KEY=${secret}` }],
+      },
+      "running",
+    );
+
+    expect(JSON.stringify(transcript)).not.toContain(secret);
+    expect(transcript.steps[0]?.kind).toBe("output");
+  });
+
+  /**
+   * A gap in the stream is not a verdict on the trial (ticket 137.2). Both of
+   * these used to append `kind: "error"` — the ✗ that made every antigravity
+   * run on the trial page read as a failed trial.
+   */
+  it("renders a degraded stream as a neutral notice, still running", async () => {
+    vi.spyOn(streamApi, "streamTrial").mockImplementation(
+      async (_reference, _user, onEvent) => {
+        await onEvent({
+          type: "state",
+          data: {
+            stream_ref: liveRef,
+            trial_name: "codex-0",
+            agent_name: "antigravity-cli",
+            state: "running",
+            last_step_id: 0,
+          },
+        });
+        await onEvent({
+          type: "degraded",
+          data: {
+            stream_ref: liveRef,
+            trial_name: "codex-0",
+            agent_name: "antigravity-cli",
+            state: "degraded",
+            last_step_id: 0,
+            detail: "native tail limit exceeded",
+          },
+        });
+        await new Promise(() => {});
+      },
+    );
+    const { Wrapper } = wrapper();
+    const mounted = renderHook(
+      () => useLiveTranscript(liveRef, "dev-contributor"),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() =>
+      expect(mounted.result.current.transcript?.steps).toHaveLength(1),
+    );
+    expect(mounted.result.current.transcript).toMatchObject({
+      status: "running",
+      steps: [
+        {
+          kind: "setup",
+          name: "Live preview degraded",
+          detail: "native tail limit exceeded",
+        },
+      ],
+    });
+    mounted.unmount();
+  });
+
+  it("does not turn a legacy unsupported stream into a failed trial", async () => {
+    vi.spyOn(streamApi, "streamTrial").mockImplementation(
+      async (_reference, _user, onEvent) => {
+        await onEvent({
+          type: "unsupported",
+          data: {
+            stream_ref: liveRef,
+            trial_name: "codex-0",
+            agent_name: "claude-code",
+            state: "unsupported",
+            last_step_id: 0,
+            detail: null,
+          },
+        });
+      },
+    );
+    const { Wrapper } = wrapper();
+    const mounted = renderHook(
+      () => useLiveTranscript(liveRef, "dev-contributor"),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() =>
+      expect(mounted.result.current.transcript).toBeDefined(),
+    );
+    // The worker could not project this agent's log. The trial itself is still
+    // running, so the status comes from the job and never from the gap.
+    expect(mounted.result.current.transcript?.status).toBe("running");
+    expect(mounted.result.current.transcript?.steps).toEqual([
+      expect.objectContaining({ kind: "setup", name: "Live preview ended" }),
+    ]);
+    expect(
+      mounted.result.current.transcript?.steps.some((s) => s.kind === "error"),
+    ).toBe(false);
+    mounted.unmount();
   });
 });
 

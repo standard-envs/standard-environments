@@ -472,7 +472,16 @@ export interface CriteriaSet {
 
 /* ── Trials + transcripts (Harbor TrialResult) ────────────────────────── */
 
-export type StepKind = "setup" | "tool" | "think" | "final" | "error";
+/**
+ * `output` is raw agent stdout — the streaming floor Harbor writes for every
+ * agent as `agent/<agent>.txt`, which has no steps to speak of because nobody
+ * parsed it. It renders as a terminal pane rather than a step row (principal
+ * ruling, 2026-08-27: "Raw agent output renders as a terminal-style monospace
+ * pane; structured agents keep step rows"), and it is never filtered: hiding
+ * the only thing a floor-streamed agent ever says is how "live preview
+ * unsupported" felt true for every agent but codex.
+ */
+export type StepKind = "setup" | "tool" | "think" | "final" | "error" | "output";
 
 export interface TranscriptStep {
   readonly id: string;

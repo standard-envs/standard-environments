@@ -24,6 +24,13 @@ from fastapi.responses import StreamingResponse
 from ge_api.db.tables import Trial, TrialReward
 from ge_api.deps import ApiConfig, CurrentUser, DbSession
 from ge_api.schemas import Page, TrialDetail, TrialRead, TrialRewardRead
+from ge_api.services.trial_artifacts import (
+    TrialArtifactContent,
+    TrialArtifactRead,
+    list_artifacts,
+    read_artifact,
+    resolve_trial_artifacts,
+)
 from ge_api.services.trial_projection import trial_read
 from ge_api.services.trial_stream import (
     may_continue_trial_stream,
@@ -288,6 +295,68 @@ async def get_trial_rewards(
         .order_by(TrialReward.dimension)
     )
     return [TrialRewardRead.model_validate(row) for row in rewards]
+
+
+@router.get(
+    "/{trial_id}/artifacts",
+    response_model=list[TrialArtifactRead],
+    summary="Traces this trial produced",
+)
+async def list_trial_artifacts(
+    principal: CurrentUser, session: DbSession, trial_id: UUID
+) -> list[TrialArtifactRead]:
+    """Every trace on disk for this trial, whatever the grading outcome.
+
+    The principal's requirement is the whole design: "even if it doesnt grade
+    it should show the trajectory if it completed.. clickable and you see all
+    traces available in the run". So this lists what *exists* -- an ungraded
+    trial still has an agent transcript and a harbor log -- and never invents a
+    row for a file Harbor did not write.
+
+    Visibility follows the run rather than the trial row
+    (`services.trial_artifacts.trial_traces_visible_to`): yours always, a
+    benchmark task's always, a succeeded run's always.
+    """
+    resolved = await resolve_trial_artifacts(session, principal, trial_id)
+    if resolved is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
+        )
+    # The session stays open, unlike `stream_trial`'s: these reads are bounded
+    # and finish in milliseconds, and closing a session the dependency still
+    # owns discards uncommitted work in the same request (it silently 404s the
+    # second call in a test that makes two).
+    return await asyncio.to_thread(list_artifacts, resolved)
+
+
+@router.get(
+    "/{trial_id}/artifacts/{name:path}",
+    response_model=TrialArtifactContent,
+    summary="One trace, bounded and scrubbed",
+)
+async def get_trial_artifact(
+    principal: CurrentUser, session: DbSession, trial_id: UUID, name: str
+) -> TrialArtifactContent:
+    """One named trace as scrubbed text.
+
+    `name` is matched against the closed catalog the listing route returns, so
+    a name we did not compute never reaches the filesystem. Oversized files
+    serve their **tail** with `truncated` set: the end of an agent transcript
+    is what a reader opened it for, and refusing would hide exactly the longest
+    runs.
+    """
+    resolved = await resolve_trial_artifacts(session, principal, trial_id)
+    if resolved is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
+        )
+    artifact = await asyncio.to_thread(read_artifact, resolved, name)
+    if artifact is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"no artifact {name!r} for trial {trial_id}",
+        )
+    return artifact
 
 
 async def _get_visible_trial(session: DbSession, principal, trial_id: UUID) -> Trial:

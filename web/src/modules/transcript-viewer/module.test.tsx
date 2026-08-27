@@ -154,6 +154,64 @@ describe("step filtering", () => {
   });
 });
 
+/**
+ * Raw agent output (ticket 137, principal ruling round 2 item 8).
+ *
+ * The floor stream cuts one continuous log into chunks at whatever offset the
+ * worker happened to poll. Rendering those chunks as N truncated step rows
+ * turned a readable transcript into noise, and `showThinking: false` — which
+ * the trial-review layout sets — hid it entirely, so every non-codex run
+ * showed nothing at all.
+ */
+describe("raw agent output", () => {
+  const raw = transcriptWith([
+    step({ id: "1", kind: "output", name: "antigravity-cli", detail: "first chunk\n", payload: "first chunk\n" }),
+    step({ id: "2", kind: "output", name: "antigravity-cli", detail: "second chunk\n", payload: "second chunk\n" }),
+  ]);
+
+  it("joins chunks into one terminal pane instead of N step rows", () => {
+    const { container } = renderViewer(raw);
+    const pane = screen.getByLabelText("raw agent output");
+
+    expect(pane.textContent).toBe("first chunk\nsecond chunk\n");
+    expect(pane).toHaveClass("whitespace-pre-wrap");
+    expect(container.querySelector("#tv-output")).toBe(pane);
+  });
+
+  it("survives showThinking: false, which the trial-review layout sets", () => {
+    renderViewer(raw, { showThinking: false });
+    expect(screen.getByLabelText("raw agent output").textContent).toContain(
+      "second chunk",
+    );
+  });
+
+  it("keeps step rows for a structured agent and shows no pane", () => {
+    renderViewer(
+      transcriptWith([step({ id: "t", kind: "tool", name: "sheets.read" })]),
+    );
+    expect(screen.getByText("sheets.read")).toBeInTheDocument();
+    expect(screen.queryByLabelText("raw agent output")).not.toBeInTheDocument();
+  });
+
+  it("renders notices beside the pane as rows, never as errors", () => {
+    renderViewer(
+      transcriptWith([
+        step({ id: "1", kind: "output", detail: "output\n", payload: "output\n" }),
+        step({
+          id: "notice:degraded",
+          kind: "setup",
+          name: "Live preview degraded",
+          detail: "temporarily unavailable",
+        }),
+      ]),
+      { showThinking: false },
+    );
+
+    expect(screen.getByText("Live preview degraded")).toBeInTheDocument();
+    expect(screen.queryByText("✗")).not.toBeInTheDocument();
+  });
+});
+
 describe("payload expansion", () => {
   const withPayload = transcriptWith([
     step({ id: "p", kind: "tool", name: "sheets.read", payload: "A1: 48213.66" }),

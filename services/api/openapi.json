@@ -6749,6 +6749,91 @@
         "title": "TaskWorkspaceRead",
         "type": "object"
       },
+      "TrialArtifactContent": {
+        "description": "One trace's text, scrubbed. ``text`` is the tail when ``truncated``.",
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "media_type": {
+            "title": "Media Type",
+            "type": "string"
+          },
+          "modified_at": {
+            "format": "date-time",
+            "title": "Modified At",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "media_type",
+          "size_bytes",
+          "modified_at",
+          "truncated",
+          "text"
+        ],
+        "title": "TrialArtifactContent",
+        "type": "object"
+      },
+      "TrialArtifactRead": {
+        "description": "One trace a trial produced, as a listing row.\n\nDeliberately not in ``schemas.py``: the artifact routes are the only thing\nthat returns these, and the module that computes them is the module that\nshould own their shape.",
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "media_type": {
+            "title": "Media Type",
+            "type": "string"
+          },
+          "modified_at": {
+            "format": "date-time",
+            "title": "Modified At",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "media_type",
+          "size_bytes",
+          "modified_at",
+          "truncated"
+        ],
+        "title": "TrialArtifactRead",
+        "type": "object"
+      },
       "TrialDetail": {
         "description": "A trial with its rewards and, for the submitter, the Harbor document.\n\n`harbor_payload` is the whole validated `TrialResult`, so a client needing\na field we did not promote reads it here rather than waiting for a column.\nIt is **empty on a redacted trial**: the document embeds `trial_uri`,\n`config.trials_dir`, and the full agent configuration, and `trial_uri` is\nan absolute `file:///` path into the operator's home directory. Widening\nwho may read a benchmark's *results* is not a decision to publish the\nmachine those results were produced on.",
         "properties": {
@@ -13600,6 +13685,139 @@
           }
         },
         "summary": "Trial detail",
+        "tags": [
+          "trials"
+        ]
+      }
+    },
+    "/trials/{trial_id}/artifacts": {
+      "get": {
+        "description": "Every trace on disk for this trial, whatever the grading outcome.\n\nThe principal's requirement is the whole design: \"even if it doesnt grade\nit should show the trajectory if it completed.. clickable and you see all\ntraces available in the run\". So this lists what *exists* -- an ungraded\ntrial still has an agent transcript and a harbor log -- and never invents a\nrow for a file Harbor did not write.\n\nVisibility follows the run rather than the trial row\n(`services.trial_artifacts.trial_traces_visible_to`): yours always, a\nbenchmark task's always, a succeeded run's always.",
+        "operationId": "listTrialArtifacts",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trial_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Trial Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TrialArtifactRead"
+                  },
+                  "title": "Response Listtrialartifacts",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Traces this trial produced",
+        "tags": [
+          "trials"
+        ]
+      }
+    },
+    "/trials/{trial_id}/artifacts/{name}": {
+      "get": {
+        "description": "One named trace as scrubbed text.\n\n`name` is matched against the closed catalog the listing route returns, so\na name we did not compute never reaches the filesystem. Oversized files\nserve their **tail** with `truncated` set: the end of an agent transcript\nis what a reader opened it for, and refusing would hide exactly the longest\nruns.",
+        "operationId": "getTrialArtifact",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trial_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Trial Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrialArtifactContent"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "One trace, bounded and scrubbed",
         "tags": [
           "trials"
         ]
