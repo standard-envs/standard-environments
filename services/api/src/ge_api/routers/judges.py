@@ -37,6 +37,10 @@ router = APIRouter(prefix="/judges", tags=["judges"])
 
 _CODEX_TIMEOUT_SECONDS = 15
 _CODEX_CACHE_TTL_SECONDS = 300
+#: Failures cache briefly: long enough that a broken CLI isn't hammered on
+#: every request, short enough that one transient timeout doesn't hide the
+#: whole codex catalog for five minutes after recovery (Devin, PR 101).
+_CODEX_FAILURE_TTL_SECONDS = 15
 _CODEX_MAX_OUTPUT_BYTES = 4 * 1024 * 1024
 
 
@@ -76,11 +80,14 @@ async def _codex_source() -> JudgeSourceRead:
     global _codex_cache
     async with _codex_flight:
         now = time.monotonic()
-        if (
-            _codex_cache is not None
-            and now - _codex_cache.at < _CODEX_CACHE_TTL_SECONDS
-        ):
-            return _codex_cache.result
+        if _codex_cache is not None:
+            ttl = (
+                _CODEX_CACHE_TTL_SECONDS
+                if _codex_cache.result.state == "live"
+                else _CODEX_FAILURE_TTL_SECONDS
+            )
+            if now - _codex_cache.at < ttl:
+                return _codex_cache.result
         return await _codex_enumerate()
 
 
