@@ -5217,6 +5217,37 @@
         "title": "Page[DatasetTaskRead]",
         "type": "object"
       },
+      "Page_RunRead_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RunRead"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "Page[RunRead]",
+        "type": "object"
+      },
       "Page_ShareRead_": {
         "properties": {
           "items": {
@@ -5547,6 +5578,358 @@
         "title": "Role",
         "type": "string"
       },
+      "RunRead": {
+        "description": "One Harbor run: a `job_submissions` row read with its outcome.\n\nDistinct from `JobSubmissionRead`, which is the *submitter's* poll view of\none job and pays a filesystem scan per row to report live stream refs. This\nis the list view, and everything on it comes out of the database.\n\n**`agents` and `models` are promoted from `harbor_job_config` at read\ntime.** They exist nowhere else -- no column carries either -- and the\nround-2 survey found that to be why a runs table could not be built at all.\nThe JSONB holds the agent x model matrix Harbor was handed, so both lists\nare projections of one array, deduplicated with the config's order kept.\n\n**A row is fully public when it is visible at all** (principal ruling):\n`last_error`, `estimated_usd`, and `cost_usd` are on a stranger's row,\nbecause \"show some type of an error log\" is the round-2 item this endpoint\nexists to answer and an error only its author can read does not answer it.\n`external_ref` and `env` are withheld from non-owners -- a pid and the\nreviewed per-job selectors describe the operator's machine, not the run --\nand the `harbor_job_config` bundle paths are projected onto no row at all.\n\nWhich rows you get is `services.runs.job_visible_to`; what a row says is\n`services.runs.run_read`. Two decisions, deliberately separate, the same\nsplit `services.trial_projection` makes for trials.",
+        "properties": {
+          "agents": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Agents",
+            "type": "array"
+          },
+          "attempts": {
+            "default": 0,
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "best_reward": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Best Reward"
+          },
+          "cancel_requested_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancel Requested At"
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
+          "dataset_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Id"
+          },
+          "dataset_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Name"
+          },
+          "env": {
+            "$ref": "#/components/schemas/JobEnvSelectors"
+          },
+          "estimated_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Usd"
+          },
+          "external_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Ref"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "n_cancelled_trials": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Cancelled Trials"
+          },
+          "n_completed_trials": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Completed Trials"
+          },
+          "n_errored_trials": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Errored Trials"
+          },
+          "n_pending_trials": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Pending Trials"
+          },
+          "n_running_trials": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Running Trials"
+          },
+          "n_total_trials": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Total Trials"
+          },
+          "redacted": {
+            "default": false,
+            "title": "Redacted",
+            "type": "boolean"
+          },
+          "refused_env_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Refused Env Count",
+            "type": "integer"
+          },
+          "refused_env_names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Refused Env Names",
+            "type": "array"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "submitted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submitted At"
+          },
+          "submitted_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submitted By"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Id"
+          },
+          "task_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Name"
+          },
+          "task_org": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Org"
+          },
+          "task_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Title"
+          },
+          "task_visibility": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaskVisibility"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "terminal_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Terminal Status"
+          },
+          "trial_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Trial Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "job_id",
+          "kind",
+          "status"
+        ],
+        "title": "RunRead",
+        "type": "object"
+      },
+      "RunSort": {
+        "description": "The sortable columns. First sort parameter in this API.\n\nDeliberately a closed enum rather than a free-text column name: a string\nthat reaches `order_by` is an injection surface and an invitation to sort\nby a column whose index does not exist.",
+        "enum": [
+          "submitted_at",
+          "status",
+          "reward"
+        ],
+        "title": "RunSort",
+        "type": "string"
+      },
       "RunStatus": {
         "enum": [
           "pending",
@@ -5625,6 +6008,14 @@
         ],
         "title": "ShareRead",
         "type": "object"
+      },
+      "SortOrder": {
+        "enum": [
+          "asc",
+          "desc"
+        ],
+        "title": "SortOrder",
+        "type": "string"
       },
       "SubmissionCreate": {
         "properties": {
@@ -6903,6 +7294,28 @@
             "title": "Redacted",
             "type": "boolean"
           },
+          "reward": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reward"
+          },
+          "reward_dimension": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reward Dimension"
+          },
           "rewards": {
             "items": {
               "$ref": "#/components/schemas/TrialRewardRead"
@@ -7180,6 +7593,28 @@
             "default": false,
             "title": "Redacted",
             "type": "boolean"
+          },
+          "reward": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reward"
+          },
+          "reward_dimension": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reward Dimension"
           },
           "started_at": {
             "anyOf": [
@@ -11562,6 +11997,296 @@
         "summary": "Pinned Submission Tree",
         "tags": [
           "review"
+        ]
+      }
+    },
+    "/runs": {
+      "get": {
+        "description": "Runs you may see, filtered and sorted server-side.\n\n**Who is in the page.** Your own runs at any status -- an errored run is a\nrow carrying its `last_error`, which is the whole point -- plus every run\nof a `benchmark`-visible task, plus every succeeded run whatever its task's\nvisibility. A succeeded run is a result, and results are what a marketplace\npublishes.\n\n**What a row says.** Everything about the run, including the error text and\nthe spend, on a stranger's row as much as on yours: the ruling is that a\nvisible run row is fully public. Withheld from non-owners are the two\nfields that describe the machine rather than the run -- `external_ref` and\nthe `env` selectors -- and no row at any level carries the\n`harbor_job_config` bundle path.\n\n**Filtering and sorting are the server's job**, not a client's over a page\nit already has: filtering after pagination filters one page and reports a\ntotal for another. `status` repeats (`?status=failed&status=cancelled`)\nbecause \"everything that did not work\" is one question, not two requests.\n\nGate and image jobs share `job_submissions` and are never listed: the kind\nfilter is applied here rather than offered, because a runs table showing\nthe platform's own bookkeeping is a bug with a query parameter for a cause.",
+        "operationId": "listRunsRoute",
+        "parameters": [
+          {
+            "description": "Repeatable. Any of pending/running/succeeded/failed/cancelled",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/components/schemas/RunStatus"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Repeatable. Any of pending/running/succeeded/failed/cancelled",
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "task_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Task Id"
+            }
+          },
+          {
+            "description": "Canonical dataset (benchmark) the task belongs to",
+            "in": "query",
+            "name": "dataset",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Canonical dataset (benchmark) the task belongs to",
+              "title": "Dataset"
+            }
+          },
+          {
+            "description": "Harness name, as the run was configured",
+            "in": "query",
+            "name": "agent",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Harness name, as the run was configured",
+              "title": "Agent"
+            }
+          },
+          {
+            "description": "Submitted at or after this instant",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Submitted at or after this instant",
+              "title": "Since"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/RunSort",
+              "default": "submitted_at"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/SortOrder",
+              "default": "desc"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_RunRead_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Search runs",
+        "tags": [
+          "runs"
+        ]
+      }
+    },
+    "/runs/active": {
+      "get": {
+        "description": "Pending and running runs, newest first.\n\nThe same predicate and the same projection as `GET /runs`, narrowed by\nstatus. A separate route rather than a documented filter because \"what is\nin flight\" is the question the runs page asks on every poll, and a client\nthat has to remember two status values to ask it will eventually ask it\ndifferently in two places.\n\nOrdered by submission time and not sortable: an in-progress strip has one\nmeaningful order, and a run's reward does not exist yet.\n\n**This is not a live-stream grant.** A row here says a run is happening;\nopening its trajectory goes through `/trials/{id}/stream`, which authorizes\nsubmitter-or-admin and is unchanged.\n\nDeclared above `/runs/{...}`-shaped routes would matter if this module had\nany; it does not, and `active` is deliberately not a job id.",
+        "operationId": "listActiveRuns",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "task_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Task Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "dataset",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Dataset"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_RunRead_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Runs in flight",
+        "tags": [
+          "runs"
         ]
       }
     },

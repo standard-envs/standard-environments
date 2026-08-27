@@ -24,6 +24,7 @@ from fastapi.responses import StreamingResponse
 from ge_api.db.tables import Trial, TrialReward
 from ge_api.deps import ApiConfig, CurrentUser, DbSession
 from ge_api.schemas import Page, TrialDetail, TrialRead, TrialRewardRead
+from ge_api.services.runs import pick_reward, trial_reward_summaries
 from ge_api.services.trial_projection import trial_read
 from ge_api.services.trial_stream import (
     may_continue_trial_stream,
@@ -222,19 +223,27 @@ async def list_trials(
     total = await session.scalar(
         sa.select(sa.func.count()).select_from(Trial).where(where)
     )
-    rows = await session.scalars(
-        sa.select(Trial)
-        .where(where)
-        .order_by(Trial.started_at.desc().nullslast(), Trial.trial_id.desc())
-        .limit(limit)
-        .offset(offset)
+    rows = list(
+        await session.scalars(
+            sa.select(Trial)
+            .where(where)
+            .order_by(Trial.started_at.desc().nullslast(), Trial.trial_id.desc())
+            .limit(limit)
+            .offset(offset)
+        )
     )
-    return Page(
-        items=[trial_read(row, principal) for row in rows],
-        total=total or 0,
-        limit=limit,
-        offset=offset,
-    )
+    # The scores live in `trial_rewards`, so a `TrialRead` built from a `Trial`
+    # row carries none and every client listing trials had to fetch each one's
+    # rewards separately -- which the task page did not do, leaving its reward
+    # column empty and its status heuristic reading finished rows as "running"
+    # (ticket 139-A item 2). One `IN` over the page, not a query per row.
+    summaries = await trial_reward_summaries(session, [row.trial_id for row in rows])
+    items: list[TrialRead] = []
+    for row in rows:
+        read = trial_read(row, principal)
+        read.reward_dimension, read.reward = summaries.get(row.trial_id, (None, None))
+        items.append(read)
+    return Page(items=items, total=total or 0, limit=limit, offset=offset)
 
 
 @router.get("/{trial_id}", response_model=TrialDetail, summary="Trial detail")
@@ -261,6 +270,12 @@ async def get_trial(
     )
     detail = TrialDetail.model_validate(trial_read(trial, principal))
     detail.rewards = [TrialRewardRead.model_validate(row) for row in rewards]
+    # Set here too, from the rows already fetched, so the summary a client
+    # reads on a row and the summary it reads after clicking through cannot
+    # disagree. One policy (`pick_reward`), two call sites.
+    detail.reward_dimension, detail.reward = pick_reward(
+        (reward.dimension, reward.value) for reward in detail.rewards
+    )
     if not detail.redacted:
         detail.harbor_payload = trial.harbor_payload
     return detail

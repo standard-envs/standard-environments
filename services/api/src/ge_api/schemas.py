@@ -784,6 +784,22 @@ class TrialRead(ORMModel):
     cost_usd: float | None
     submitted_by: str | None
     artifacts_digest: str | None
+    #: The trial's summary score, embedded in the list projection (ticket
+    #: 139-A item 2). `TrialRead` is built from a `Trial` row and the scores
+    #: are rows in `trial_rewards`, so a client listing trials previously had
+    #: no reward at all -- which is why the task page's reward column was empty
+    #: and its status heuristic read finished rows as "running".
+    #:
+    #: `reward_dimension` names where the number came from: the dimension
+    #: literally called `reward` when the verifier produced one, the
+    #: highest-scoring dimension otherwise (`services.runs.pick_reward`). A
+    #: bare float under a column headed "reward" that actually came from
+    #: `accuracy` is a number that lies quietly.
+    #:
+    #: Both null when nothing scored. An errored reward row carries a null
+    #: value and must not be read as a zero.
+    reward: float | None = None
+    reward_dimension: str | None = None
     #: True when this is the *public* view of someone else's trial, readable
     #: because its task is `benchmark`-visible. `trial_uri`, `submitted_by`,
     #: and `harbor_payload` are withheld on a redacted trial; see
@@ -1198,3 +1214,105 @@ class HealthRead(BaseModel):
     #: a load balancer; `/health/ready` is the one that touches Postgres.
     database: str | None = None
     object_storage: str | None = None
+
+
+# --------------------------------------------------------------------------
+# runs (ticket 139-A) -- the job-shaped view of what has been executed
+# --------------------------------------------------------------------------
+
+
+class RunRead(BaseModel):
+    """One Harbor run: a `job_submissions` row read with its outcome.
+
+    Distinct from `JobSubmissionRead`, which is the *submitter's* poll view of
+    one job and pays a filesystem scan per row to report live stream refs. This
+    is the list view, and everything on it comes out of the database.
+
+    **`agents` and `models` are promoted from `harbor_job_config` at read
+    time.** They exist nowhere else -- no column carries either -- and the
+    round-2 survey found that to be why a runs table could not be built at all.
+    The JSONB holds the agent x model matrix Harbor was handed, so both lists
+    are projections of one array, deduplicated with the config's order kept.
+
+    **A row is fully public when it is visible at all** (principal ruling):
+    `last_error`, `estimated_usd`, and `cost_usd` are on a stranger's row,
+    because "show some type of an error log" is the round-2 item this endpoint
+    exists to answer and an error only its author can read does not answer it.
+    `external_ref` and `env` are withheld from non-owners -- a pid and the
+    reviewed per-job selectors describe the operator's machine, not the run --
+    and the `harbor_job_config` bundle paths are projected onto no row at all.
+
+    Which rows you get is `services.runs.job_visible_to`; what a row says is
+    `services.runs.run_read`. Two decisions, deliberately separate, the same
+    split `services.trial_projection` makes for trials.
+    """
+
+    job_id: UUID
+    #: Always `harbor_run` on this surface. Present so a client reading a row
+    #: out of context can tell it apart from the gate and image jobs that share
+    #: the `job_submissions` table and are never listed here.
+    kind: str
+    status: str
+    #: Durable proof Harbor finished, separate from `status`: a run stays
+    #: `running` while ingestion is retried.
+    terminal_status: str | None = None
+    cancel_requested_at: datetime | None = None
+
+    task_id: UUID | None = None
+    #: The task's own `org` and `name` columns, not Harbor's `org/name` string.
+    #: Null when the task row is gone -- `job_submissions.task_id` is
+    #: `ON DELETE SET NULL`, and a run outliving its task is still a run.
+    task_org: str | None = None
+    task_name: str | None = None
+    task_title: str | None = None
+    task_visibility: TaskVisibility | None = None
+    #: The canonical dataset this run's task belongs to, when it belongs to
+    #: one. A task in two publications reports the lower id here; `?dataset=`
+    #: still matches it under either, because the filter asks membership
+    #: rather than reading this field.
+    dataset_id: UUID | None = None
+    dataset_name: str | None = None
+
+    agents: list[str] = Field(default_factory=list)
+    models: list[str] = Field(default_factory=list)
+
+    submitted_by: str | None = None
+    submitted_at: datetime | None = None
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    attempts: int = 0
+    #: The worker or server error that ended the run. Public on every visible
+    #: row, by ruling.
+    last_error: str | None = None
+
+    estimated_usd: float | None = None
+    #: Harbor's `JobStats.cost_usd`, verbatim. Null until the job is ingested.
+    cost_usd: float | None = None
+    n_total_trials: int | None = None
+    n_completed_trials: int | None = None
+    n_errored_trials: int | None = None
+    n_running_trials: int | None = None
+    n_pending_trials: int | None = None
+    n_cancelled_trials: int | None = None
+
+    #: The best reward any of this run's trials scored -- the dimension named
+    #: `reward` when there is one, the highest scored value otherwise. A
+    #: display and sort aggregate over `trial_rewards`, not a Harbor metric:
+    #: nothing here recomputes pass@k (D11).
+    best_reward: float | None = None
+
+    #: Ingested trials, in start order. Ids only -- whether one of them opens
+    #: is `trial_visible_to`'s decision at `/trials/{id}`, not this row's.
+    trial_ids: list[UUID] = Field(default_factory=list)
+
+    #: Withheld from non-owners: a pid locally, a GKE job name in cloud.
+    external_ref: str | None = None
+    #: Withheld from non-owners; empty rather than absent so the field's shape
+    #: does not change between views.
+    env: JobEnvSelectors = Field(default_factory=JobEnvSelectors)
+    refused_env_names: list[str] = Field(default_factory=list)
+    refused_env_count: int = Field(default=0, ge=0)
+
+    #: True when this is the public view of someone else's run. Defaults to
+    #: False so only the redacting projection can claim redaction.
+    redacted: bool = False
