@@ -93,7 +93,9 @@ export function RunsActivity({
       <div className="flex items-center gap-2.5 px-3.5 py-2">
         <span className="section-label">in progress</span>
         <span className="font-mono text-[11px] text-faint">
-          {page ? `${page.total} running` : "—"}
+          {/* "in flight", not "running": the active set includes pending
+              rows, whose chips honestly say so (Devin, PR 102). */}
+          {page ? `${page.total} in flight` : "—"}
         </span>
       </div>
 
@@ -126,7 +128,7 @@ export function RunsActivity({
                 </h3>
                 <div className="flex-1" />
                 <span className="font-mono text-[11px] text-faint">
-                  {group.count} running
+                  {group.count} in flight
                 </span>
               </header>
               {group.tasks.map((task) => (
