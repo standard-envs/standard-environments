@@ -13,4 +13,3 @@ __pycache__/
 .push*.log
 .temporal-dev.db
 logs/
-.claude/worktrees/

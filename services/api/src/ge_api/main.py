@@ -38,7 +38,6 @@ from ge_api.routers import (
     diagnostics,
     health,
     jobs,
-    judges,
     review,
     tasks,
     trials,
@@ -301,7 +300,6 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(diagnostics.router)
     app.include_router(trials.router)
     app.include_router(jobs.router)
-    app.include_router(judges.router)
     app.include_router(review.router)
     app.include_router(catalog.router)
     app.include_router(settings_router.router)
