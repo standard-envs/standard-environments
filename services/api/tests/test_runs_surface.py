@@ -13,11 +13,21 @@ against a projection that published the worker's pid, and one that only
 asserted the second would pass against a predicate that showed everyone
 everything.
 
-The ruling under test: own runs always, at any status, errored included; every
-run of a `benchmark`-visible task; every *succeeded* run whatever its task's
-visibility. And a visible row is **fully public** -- error text and spend
-included -- with only the operator's machine (`external_ref`, `env`) held back
-from a non-owner.
+The rulings under test, both from 2026-08-27:
+
+* **Which rows.** Own runs always, at any status, errored included; plus the
+  runs of tasks that are themselves public -- `benchmark`, or `listed` and
+  accepted. Nothing else. *"anything private by nature shouldnt be included..
+  including a users unpublished tasks that he or she is testing and running."*
+  An earlier draft of this file pinned the opposite for succeeded runs; those
+  two tests now pin the refusal, and each says so where it stands.
+* **What a visible row says.** Fully public -- error text and spend included --
+  with only the operator's machine (`external_ref`, `env`) held back from a
+  non-owner.
+
+The two compose in one direction only: the first decides whether you see the
+row at all, and the second applies to a row you already see. Widening either
+one is not a licence to widen the other.
 """
 
 from __future__ import annotations
@@ -92,6 +102,7 @@ async def _task(
     visibility: TaskVisibility,
     provenance: TaskProvenance = TaskProvenance.CONTRIBUTED,
     contributor_id: str = RUNNER,
+    state: ReviewState = ReviewState.DRAFT,
 ) -> Task:
     task = Task(
         org="acme",
@@ -102,7 +113,7 @@ async def _task(
         title=name.title(),
         domain="office",
         difficulty="medium",
-        state=ReviewState.DRAFT,
+        state=state,
         provenance=provenance,
     )
     task.visibility = visibility
@@ -239,6 +250,8 @@ async def corpus(session: AsyncSession, users) -> dict[str, object]:
         submitted_at=NOW - timedelta(minutes=5),
     )
 
+    # The one row a stranger may read, so it carries everything the disclosure
+    # assertions need: an error, a cost, and env selectors to be withheld.
     bench_failed = await _run(
         session,
         task=benchmark,
@@ -246,7 +259,9 @@ async def corpus(session: AsyncSession, users) -> dict[str, object]:
         status=RunStatus.FAILED,
         last_error="worker: container OOM",
         submitted_at=NOW - timedelta(minutes=10),
+        with_env=True,
     )
+    await _stats(session, bench_failed, cost_usd=1.75, errored=1)
 
     private_succeeded = await _run(
         session,
@@ -357,24 +372,116 @@ async def test_a_stranger_sees_every_run_of_a_benchmark_task(client, corpus) -> 
     assert _row(page, corpus["bench_failed"])["last_error"] == "worker: container OOM"
 
 
-async def test_a_stranger_sees_a_succeeded_run_on_a_private_task(
+async def test_a_stranger_never_sees_a_succeeded_run_on_a_private_task(
     client, corpus
 ) -> None:
-    """Public-on-success, the third disjunct of the ruling."""
+    """**The ruling that removed public-on-success** (2026-08-27).
+
+    This test asserted the opposite for one commit. The first draft made every
+    `succeeded` run readable whatever its task's visibility, reasoning that a
+    finished run is a result and results are what a marketplace publishes. The
+    principal ruled it out in the case that matters most: *"anything private by
+    nature shouldnt be included.. including a users unpublished tasks that he
+    or she is testing and running."*
+
+    A contributor iterating on an unpublished task produces successful runs
+    constantly, so the old rule published their work in progress, their spend,
+    and the fact that they were working on it -- continuously, and as a
+    side effect of the work going well.
+    """
     page = await _page(client, STRANGER)
-    assert str(corpus["private_succeeded"].job_id) in _ids(page)
-    assert page["total"] == 2
+    assert str(corpus["private_succeeded"].job_id) not in _ids(page)
+    assert page["total"] == 1
+
+
+async def test_publishing_the_task_is_what_publishes_the_run(
+    client, session, users
+) -> None:
+    """The remaining public class besides `benchmark`: `listed` and accepted.
+
+    The act that publishes a task is the act that publishes its runs. This is
+    what makes the ruling actionable rather than merely restrictive: a
+    contributor who *wants* their runs seen has a way to get them seen, and it
+    is not a side effect of a run happening to succeed.
+
+    `job_visible_to` requires `state = accepted` alongside `listed`, mirroring
+    `services.visibility.visible_to`. That clause is defence in depth rather
+    than the enforcement: `TASK_VISIBILITY_TRIGGER` refuses to record the
+    combination at all, which `test_task_visibility.py`
+    ::test_listed_requires_an_accepted_review already pins. Keeping the clause
+    anyway, because the predicate is what survives a trigger being relaxed --
+    and not re-asserting the refusal here, because a second copy of someone
+    else's constraint test drifts from theirs without anyone noticing.
+    """
+    task = await _task(session, name="listed-task", visibility=TaskVisibility.PRIVATE)
+    run = await _run(
+        session, task=task, submitted_by=RUNNER, status=RunStatus.SUCCEEDED
+    )
+    assert str(run.job_id) not in _ids(await _page(client, STRANGER))
+
+    # Both halves, in the order the database permits: review first, listing
+    # second. Accepting a review alone does not publish the run either -- R1
+    # separated the two axes precisely so that being reviewed stopped meaning
+    # being visible.
+    task.state = ReviewState.ACCEPTED
+    await session.flush()
+    assert str(run.job_id) not in _ids(await _page(client, STRANGER))
+
+    task.visibility = TaskVisibility.LISTED
+    await session.flush()
+    assert str(run.job_id) in _ids(await _page(client, STRANGER))
+
+
+async def test_the_public_set_is_the_one_the_visibility_ladder_names(
+    client, session, users
+) -> None:
+    """`job_visible_to`'s public class must equal `TaskVisibility.is_public`.
+
+    The predicate restates the two public values rather than importing
+    `visible_to`, whose other disjuncts (own, shared) are about reading a task
+    and are not what a *job* inherits. A restatement can drift, so this walks
+    the ladder and asserts the run surface agrees with the property that names
+    the public rungs -- rather than agreeing with a second list of two.
+
+    `rfq_submitted` is walked past: `RFQ_SUBMISSION_TRIGGER` refuses the value
+    without an `rfq_submissions` row recording the submission it claims, so the
+    state does not exist to test. It is not public either way, and inventing a
+    submission row to prove that would be testing the trigger, not this rule.
+    """
+    task = await _task(
+        session,
+        name="ladder-task",
+        visibility=TaskVisibility.PRIVATE,
+        # Accepted throughout, so `listed` reaches its publishable state and
+        # every other rung is tested with review state ruled out as the thing
+        # doing the hiding.
+        state=ReviewState.ACCEPTED,
+    )
+    run = await _run(
+        session, task=task, submitted_by=RUNNER, status=RunStatus.SUCCEEDED
+    )
+    walked = []
+    for visibility in TaskVisibility:
+        if visibility is TaskVisibility.RFQ_SUBMITTED:
+            continue
+        task.visibility = visibility
+        await session.flush()
+        visible = str(run.job_id) in _ids(await _page(client, STRANGER))
+        assert visible is visibility.is_public, visibility
+        walked.append(visibility)
+    # The skip is one value, not a silently shrinking loop.
+    assert len(walked) == len(TaskVisibility) - 1
 
 
 async def test_the_total_agrees_with_the_rows(client, corpus) -> None:
     """The predicate is in the `WHERE`, so it counts what it returns.
 
-    A count computed without it renders "1-2 of 5" over two rows, which tells
+    A count computed without it renders "1-1 of 5" over one row, which tells
     the caller exactly how much they are not being shown -- and pages over rows
     that are then filtered away.
     """
     page = await _page(client, STRANGER)
-    assert page["total"] == len(page["items"]) == 2
+    assert page["total"] == len(page["items"]) == 1
 
 
 async def test_an_admin_sees_everything_including_the_gate_job_only_as_a_kind(
@@ -439,9 +546,15 @@ async def test_a_strangers_row_keeps_the_error_and_the_cost(client, corpus) -> N
     other way: a visible run row is fully public. The analogy was wrong because
     a trial's redacted fields are *paths and identities*, and an error message
     is the result.
+
+    Read off a benchmark task's failed run, because after the visibility ruling
+    that is the only kind of row a stranger has. The two rulings pull in
+    opposite directions and both are load-bearing: fewer rows are visible, and
+    a visible one holds nothing back.
     """
-    row = _row(await _page(client, STRANGER), corpus["private_succeeded"])
+    row = _row(await _page(client, STRANGER), corpus["bench_failed"])
     assert row["redacted"] is True
+    assert row["last_error"] == "worker: container OOM"
     assert row["estimated_usd"] == 2.5
     assert row["cost_usd"] == 1.75
     assert row["submitted_by"] == RUNNER
@@ -453,12 +566,20 @@ async def test_a_strangers_row_withholds_the_operators_machine(client, corpus) -
 
     Neither is a fact about the run's outcome, and both describe the host it
     ran on. This is the narrow reading of "fully public": public about the run.
+
+    The fixture sets both on this row, so the assertion is that they were
+    withheld rather than that they were never there.
     """
-    row = _row(await _page(client, STRANGER), corpus["private_succeeded"])
+    row = _row(await _page(client, STRANGER), corpus["bench_failed"])
     assert row["external_ref"] is None
     assert row["env"] == {}
     assert row["refused_env_names"] == []
     assert row["refused_env_count"] == 0
+    # And the owner of the same row sees both, so this is redaction rather
+    # than an empty record.
+    owner = _row(await _page(client, RUNNER), corpus["bench_failed"])
+    assert owner["external_ref"] == EXTERNAL_REF
+    assert owner["env"] == {"REWARDKIT_JUDGE": "codex"}
 
 
 async def test_the_owner_keeps_the_external_reference_and_the_selectors(
@@ -596,6 +717,96 @@ async def test_agent_filter_matches_the_configured_harness(client, corpus) -> No
     page = await _page(client, RUNNER, "?agent=codex")
     assert _ids(page) == {str(corpus["own_running"].job_id)}
     assert (await _page(client, RUNNER, "?agent=nope"))["total"] == 0
+
+
+async def test_submitted_by_narrows_and_never_widens(client, session, corpus) -> None:
+    """The "only mine" checkbox, and the thing it must not become.
+
+    Both directions in one test because they are one property. Pointing it at
+    yourself narrows to your rows; pointing it at someone else shows only the
+    rows of theirs the predicate already allowed -- it is ANDed onto
+    `job_visible_to`, never substituted for it, so a filter parameter cannot
+    become an access-control parameter.
+    """
+    stranger_private = await _task(
+        session,
+        name="stranger-task",
+        visibility=TaskVisibility.PRIVATE,
+        contributor_id=STRANGER,
+    )
+    hidden = await _run(
+        session,
+        task=stranger_private,
+        submitted_by=STRANGER,
+        status=RunStatus.SUCCEEDED,
+    )
+
+    mine = await _page(client, RUNNER, f"?submitted_by={RUNNER}")
+    assert mine["total"] == 4
+
+    theirs = await _page(client, RUNNER, f"?submitted_by={STRANGER}")
+    assert theirs["total"] == 0
+    assert str(hidden.job_id) not in _ids(theirs)
+    # And the owner of that run does see it under the same filter, so the zero
+    # above is the predicate refusing rather than the filter mismatching.
+    assert str(hidden.job_id) in _ids(
+        await _page(client, STRANGER, f"?submitted_by={STRANGER}")
+    )
+
+
+async def test_q_searches_the_task_and_the_agent_matrix(client, corpus) -> None:
+    """One box over the four things a human types into it.
+
+    Server-side, and that is the point rather than an implementation detail: a
+    client-side filter over a fetched page leaves `total` describing the
+    unfiltered set, so the table reports a count for one query beside rows from
+    another.
+    """
+    by_task = await _page(client, RUNNER, "?q=private-task")
+    assert by_task["total"] == 3
+    assert str(corpus["bench_failed"].job_id) not in _ids(by_task)
+
+    assert (await _page(client, RUNNER, "?q=ACME"))["total"] == 4, "case-insensitive"
+    assert (await _page(client, RUNNER, "?q=Private-Task"))["total"] == 3
+
+    by_agent = await _page(client, RUNNER, "?q=codex")
+    assert _ids(by_agent) == {str(corpus["own_running"].job_id)}
+
+    by_model = await _page(client, RUNNER, "?q=gpt-5.4")
+    assert _ids(by_model) == {str(corpus["own_running"].job_id)}
+
+    assert (await _page(client, RUNNER, "?q=nothing-matches-this"))["total"] == 0
+
+
+async def test_q_cannot_reach_the_bundle_path(client, corpus) -> None:
+    """The haystack is task identity and the agent matrix, and stops there.
+
+    `harbor_job_config.tasks[].path` is the worker's filesystem. It is not
+    projected onto a row, and a search that matched it would let a caller
+    confirm a path by binary search even though no response ever prints one.
+    """
+    assert (await _page(client, RUNNER, f"?q={BUNDLE_PATH}"))["total"] == 0
+    assert (await _page(client, RUNNER, "?q=datasets/bundles"))["total"] == 0
+
+
+async def test_q_and_the_visibility_predicate_compose(client, corpus) -> None:
+    """A search is a filter over what you may see, not a way to look further."""
+    page = await _page(client, STRANGER, "?q=private-task")
+    assert page["total"] == 0
+
+
+async def test_active_carries_the_same_table_controls(client, corpus) -> None:
+    """`submitted_by` and `q` work on the in-flight view too.
+
+    The same controls sit above both views in the UI, and one that silently
+    stops working when the user switches tabs is worse than one that is absent.
+    """
+    page = (
+        await client.get(
+            f"/runs/active?submitted_by={RUNNER}&q=codex", headers=as_user(RUNNER)
+        )
+    ).json()
+    assert _ids(page) == {str(corpus["own_running"].job_id)}
 
 
 async def test_since_filter(client, corpus) -> None:
@@ -870,19 +1081,23 @@ async def test_a_run_with_no_task_is_own_only(client, session, users) -> None:
     assert str(orphan.job_id) not in _ids(await _page(client, STRANGER))
 
 
-async def test_an_orphan_run_that_succeeded_is_still_public(
+async def test_an_orphan_run_that_succeeded_is_still_own_only(
     client, session, users
 ) -> None:
-    """Public-on-success does not depend on a task row surviving.
+    """**Flipped by the 2026-08-27 ruling**, and the sharpest case for it.
 
-    Stated as its own test because the succeeded disjunct is the one that does
-    not consult `tasks` at all, and a later refactor that folded all three into
-    one `EXISTS` would break exactly this case.
+    This asserted the opposite while `succeeded` was a disjunct of its own:
+    that branch never consulted `tasks`, so a run whose task row had been
+    deleted became public purely by finishing well. Now that publication is a
+    property of the task, a run with no task has nothing to inherit an audience
+    from and stays with its submitter -- which is the safe direction and the
+    same one `trial_visible_to` takes for a trial with a null `task_id`.
     """
     orphan = await _run(
         session, task=None, submitted_by=RUNNER, status=RunStatus.SUCCEEDED
     )
-    assert str(orphan.job_id) in _ids(await _page(client, STRANGER))
+    assert str(orphan.job_id) in _ids(await _page(client, RUNNER))
+    assert str(orphan.job_id) not in _ids(await _page(client, STRANGER))
 
 
 def test_the_redacted_field_list_is_stated_once() -> None:

@@ -7,8 +7,8 @@ page you launched it from, and an errored run became a gap rather than a row.
 
 Two routes, one predicate, one projection:
 
-* `GET /runs` -- the searchable, filterable, sortable table. Own runs, every
-  run of a `benchmark` task, and every succeeded run anywhere.
+* `GET /runs` -- the searchable, filterable, sortable table. Own runs at any
+  status, plus the runs of tasks that are themselves public.
 * `GET /runs/active` -- the same rows narrowed to `pending`/`running`, for the
   "what is happening right now" strip that floats in-progress runs to the top.
 
@@ -70,6 +70,13 @@ async def list_runs_route(
     agent: Annotated[
         str | None, Query(description="Harness name, as the run was configured")
     ] = None,
+    submitted_by: Annotated[
+        str | None, Query(description="Exact user id; narrows, never widens")
+    ] = None,
+    q: Annotated[
+        str | None,
+        Query(description="Substring of task org/name/title, agent, or model"),
+    ] = None,
     since: Annotated[
         datetime | None, Query(description="Submitted at or after this instant")
     ] = None,
@@ -81,22 +88,32 @@ async def list_runs_route(
     """Runs you may see, filtered and sorted server-side.
 
     **Who is in the page.** Your own runs at any status -- an errored run is a
-    row carrying its `last_error`, which is the whole point -- plus every run
-    of a `benchmark`-visible task, plus every succeeded run whatever its task's
-    visibility. A succeeded run is a result, and results are what a marketplace
-    publishes.
+    row carrying its `last_error`, which is the whole point -- plus the runs of
+    tasks that are themselves public (`benchmark`, or `listed` and accepted). A
+    run inherits its task's audience and has none of its own: a successful run
+    of an unpublished task someone is still testing stays theirs.
 
     **What a row says.** Everything about the run, including the error text and
     the spend, on a stranger's row as much as on yours: the ruling is that a
-    visible run row is fully public. Withheld from non-owners are the two
-    fields that describe the machine rather than the run -- `external_ref` and
-    the `env` selectors -- and no row at any level carries the
+    *visible* run row is fully public. The two rulings meet here -- the first
+    narrows which rows are visible, the second says a visible one holds nothing
+    back except the fields that describe the machine rather than the run
+    (`external_ref` and the `env` selectors). No row at any level carries the
     `harbor_job_config` bundle path.
 
-    **Filtering and sorting are the server's job**, not a client's over a page
-    it already has: filtering after pagination filters one page and reports a
-    total for another. `status` repeats (`?status=failed&status=cancelled`)
-    because "everything that did not work" is one question, not two requests.
+    **Filtering, searching, and sorting are the server's job**, not a client's
+    over a page it already has: filtering after pagination filters one page and
+    reports a total for another, so the table says "1-12 of 340" over three
+    matching rows. That is why `q` exists as a parameter rather than as a
+    `.filter()` in the browser.
+
+    `status` repeats (`?status=failed&status=cancelled`) because "everything
+    that did not work" is one question, not two requests. `submitted_by`
+    narrows and never widens -- it is the "only mine" checkbox, and pointing it
+    at another user shows only their runs you could already see. `q` is a
+    case-insensitive substring over task org/name/title and the agent/model
+    matrix; `?agent=` remains the exact structural filter when precision
+    matters (see `services.runs.text_search`).
 
     Gate and image jobs share `job_submissions` and are never listed: the kind
     filter is applied here rather than offered, because a runs table showing
@@ -110,6 +127,8 @@ async def list_runs_route(
         task_id=task_id,
         dataset_id=dataset,
         agent=agent,
+        submitted_by=submitted_by,
+        q=q,
         since=since,
         sort=sort,
         order=order,
@@ -131,6 +150,8 @@ async def list_active_runs(
     settings: ApiConfig,
     task_id: Annotated[UUID | None, Query()] = None,
     dataset: Annotated[UUID | None, Query()] = None,
+    submitted_by: Annotated[str | None, Query()] = None,
+    q: Annotated[str | None, Query()] = None,
     limit: Annotated[int, Query(ge=1)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> Page[RunRead]:
@@ -143,9 +164,19 @@ async def list_active_runs(
     differently in two places.
 
     Ordered by submission time and not sortable: an in-progress strip has one
-    meaningful order, and a run's reward does not exist yet.
+    meaningful order, and a run's reward does not exist yet. `submitted_by` and
+    `q` are carried over from `GET /runs` because the same table controls sit
+    above both views and a control that silently stops working when you switch
+    to "in flight" is worse than one that is absent.
 
-    **This is not a live-stream grant.** A row here says a run is happening;
+    **There is no global activity projection** (principal ruling, 2026-08-27).
+    An earlier draft of the ticket had this route add other people's running
+    jobs as anonymous activity rows on top of the predicate. It does not: a run
+    in flight on an unpublished task is exactly the "private by nature" case
+    the ruling names, and being in progress is not a weaker disclosure than
+    being finished -- it is the same task, mid-experiment.
+
+    **Nor is it a live-stream grant.** A row here says a run is happening;
     opening its trajectory goes through `/trials/{id}/stream`, which authorizes
     submitter-or-admin and is unchanged.
 
@@ -159,6 +190,8 @@ async def list_active_runs(
         statuses=ACTIVE_STATUSES,
         task_id=task_id,
         dataset_id=dataset,
+        submitted_by=submitted_by,
+        q=q,
         sort=RunSort.SUBMITTED_AT,
         order=SortOrder.DESC,
         limit=limit,

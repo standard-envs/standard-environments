@@ -56,6 +56,7 @@ from ge_core.models.job_env import (
     refused_job_env_selector_names,
     safe_job_env_selectors,
 )
+from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
@@ -126,47 +127,67 @@ class RunRow:
 def job_visible_to(principal: Principal) -> sa.ColumnElement[bool]:
     """The `WHERE` clause deciding which job rows *principal* may read.
 
-    Three disjuncts, exactly as the principal ruled:
+    Two disjuncts:
 
     1. **Your own runs**, at any status. "I currently cant see my runs when i
        exit this screen" is round 2's first complaint, and an errored run is a
        row here rather than a gap -- the failure is the thing worth reading.
-    2. **Any run of a `benchmark`-visible task**, at any status. The curated
-       corpus is public by construction (R25) and `trial_visible_to` already
-       says so about its trials; a job list that hid the runs whose trials are
-       public would disagree with itself.
-    3. **Any succeeded run**, whatever the task's visibility. This is the
-       public-on-success rule: a finished, successful run is a result, and
-       results are what the marketplace publishes.
+    2. **Runs of a task that is itself public** -- `benchmark`, or `listed` and
+       accepted. A run's audience is the task's audience.
+
+    **A run is never public on its own account** (principal ruling,
+    2026-08-27): *"anything private by nature shouldnt be included.. including
+    a users unpublished tasks that he or she is testing and running."* An
+    earlier draft of this predicate carried a third disjunct making every
+    `succeeded` run readable whatever its task's visibility, on the theory that
+    a finished run is a result and results are what a marketplace publishes.
+    That was wrong in the case that matters most: a contributor iterating on an
+    unpublished task produces successful runs constantly, and publishing them
+    publishes their work in progress, their spend, and the fact that they are
+    working on it at all. Publication is a decision someone makes about the
+    task, so it is the only thing that can carry the run.
+
+    The public set mirrors `services.visibility.visible_to`'s two public
+    disjuncts exactly -- `TaskVisibility.is_public` names the same pair -- and
+    `listed` additionally requires `state = accepted` there for the reason it
+    gives: a marketplace listing genuinely is a review outcome. Restating it
+    here rather than importing it because `visible_to` also carries `own` and
+    `shared` clauses over `tasks`, which are not what a *job* inherits; a test
+    pins the two against each other so the restatement cannot drift.
 
     An `EXISTS` on `tasks` rather than a join, for the reason
     `services.visibility` gives: a join can multiply rows and quietly break
     `count()`. `JobSubmission.task_id` is nullable -- gate and historical rows
     may carry none -- and `EXISTS` matches nothing for a null, which is the
-    safe direction.
+    safe direction: a run whose task row is gone inherits no audience and stays
+    with its submitter.
 
     Note what this does **not** grant: reading a run row is not reading its
-    trials or its live stream. `trial_visible_to` and
-    `services.trial_stream` keep their own rules, so a stranger who can see
-    that a private task's run succeeded still cannot open its trajectory. Two
-    predicates, each enforced where it belongs, rather than one that has to be
-    right about both.
+    trials or its live stream. `trial_visible_to` and `services.trial_stream`
+    keep their own rules, so seeing that a run happened is not seeing what it
+    did. Two predicates, each enforced where it belongs, rather than one that
+    has to be right about both.
     """
     if principal.is_admin:
         return sa.true()
     own = JobSubmission.submitted_by == principal.user_id
-    curated = (
+    public_task = (
         sa.exists()
         .where(
             sa.and_(
                 Task.task_id == JobSubmission.task_id,
-                Task.visibility == TaskVisibility.BENCHMARK,
+                sa.or_(
+                    Task.visibility == TaskVisibility.BENCHMARK,
+                    sa.and_(
+                        Task.visibility == TaskVisibility.LISTED,
+                        Task.state == ReviewState.ACCEPTED,
+                    ),
+                ),
             )
         )
         .correlate(JobSubmission)
     )
-    succeeded = JobSubmission.status == RunStatus.SUCCEEDED
-    return sa.or_(own, curated, succeeded)
+    return sa.or_(own, public_task)
 
 
 def viewer_owns(job: JobSubmission, principal: Principal) -> bool:
@@ -311,6 +332,40 @@ def agent_filter(agent: str) -> sa.ColumnElement[bool]:
     filter ever gets hot enough to need one.
     """
     return JobSubmission.harbor_job_config["agents"].contains([{"name": agent}])
+
+
+def text_search(q: str) -> sa.ColumnElement[bool]:
+    """`?q=` -- the one box above the table, over the four things a human types.
+
+    Task org, task name, task title, and the agent/model matrix. Case
+    insensitive substring, mirroring `routers/tasks.py::list_tasks` down to its
+    caveat: good enough for a POC catalog, and when it stops being, the
+    replacement is a tsvector column here rather than a search service.
+
+    It has to be a server-side filter and not a client one over a page already
+    fetched, which is the whole reason it exists: filtering after pagination
+    filters one page and leaves `total` describing a different set, so the
+    table reports "1-12 of 340" over three rows that matched.
+
+    **The agent half is a substring of the serialized `agents` array**, not the
+    structural `@>` that `agent_filter` uses. Two consequences, both
+    deliberate. It matches model names as well as agent names, which is what a
+    single search box should do. And it matches the array's own keys, so
+    `?q=model_name` matches everything -- the honest trade for a filter that
+    can never raise on a historical row whose `agents` is not the shape we
+    expect, which is the same tolerance `config_agents` is written for. When
+    precision matters, `?agent=` is next door and exact.
+
+    The bundle path is not in the haystack: it lives under `tasks`, a different
+    key, and is never part of any projection or filter here.
+    """
+    pattern = f"%{q}%"
+    return sa.or_(
+        Task.org.ilike(pattern),
+        Task.name.ilike(pattern),
+        Task.title.ilike(pattern),
+        JobSubmission.harbor_job_config["agents"].astext.ilike(pattern),
+    )
 
 
 # --------------------------------------------------------------------------
@@ -460,6 +515,8 @@ async def list_runs(
     task_id: UUID | None = None,
     dataset_id: UUID | None = None,
     agent: str | None = None,
+    submitted_by: str | None = None,
+    q: str | None = None,
     since: datetime | None = None,
     sort: RunSort = RunSort.SUBMITTED_AT,
     order: SortOrder = SortOrder.DESC,
@@ -472,6 +529,10 @@ async def list_runs(
     the reason `services.visibility` states: a total that disagrees with the
     rows tells the caller exactly how much they are not being shown, and a
     count computed without it would page over rows that are then filtered away.
+
+    Every filter is likewise a `WHERE` and never a pass over a fetched page,
+    which is what keeps `total` describing the same set the rows came from --
+    the property the table's "1-50 of 812" is reading out loud.
     """
     membership = _membership()
     best_reward = _best_reward_expression()
@@ -484,6 +545,14 @@ async def list_runs(
         conditions.append(JobSubmission.status.in_(list(statuses)))
     if task_id is not None:
         conditions.append(JobSubmission.task_id == task_id)
+    if submitted_by:
+        # A filter, not a widening: it narrows what the predicate already
+        # allows. Passing your own id is the "only mine" checkbox; passing
+        # someone else's shows their runs that were already public to you, and
+        # cannot show one that was not.
+        conditions.append(JobSubmission.submitted_by == submitted_by)
+    if q:
+        conditions.append(text_search(q))
     if dataset_id is not None:
         # `dataset_membership_filter` is a predicate over `tasks`, so it is
         # wrapped in the EXISTS that ties this job to its task rather than
@@ -505,24 +574,40 @@ async def list_runs(
         conditions.append(JobSubmission.submitted_at >= since)
 
     where = sa.and_(*conditions)
-    total = await session.scalar(
-        sa.select(sa.func.count()).select_from(JobSubmission).where(where)
-    )
+
+    def joined(statement: sa.Select[Any]) -> sa.Select[Any]:
+        """The one FROM, applied to the page and to the count alike.
+
+        Not an optimization -- a correctness requirement. `?q=` reaches `tasks`
+        columns, so a count taken over `job_submissions` alone would either
+        fail to compile or, worse, correlate the task join implicitly and
+        report a total for a different query than the rows came from. Every
+        join is `LEFT` and single-valued (job -> its stats, its task, that
+        task's one dataset), so counting over them cannot multiply a row.
+        """
+        return (
+            statement.select_from(JobSubmission)
+            .outerjoin(Job, Job.job_id == JobSubmission.job_id)
+            .outerjoin(Task, Task.task_id == JobSubmission.task_id)
+            .outerjoin(
+                membership,
+                sa.and_(
+                    membership.c.task_id == Task.task_id,
+                    membership.c.task_digest == Task.digest,
+                ),
+            )
+            .outerjoin(Dataset, Dataset.dataset_id == membership.c.dataset_id)
+            .where(where)
+        )
+
+    total = await session.scalar(joined(sa.select(sa.func.count())))
 
     statement = (
-        sa.select(JobSubmission, Job, Task, Dataset, best_reward.label("best_reward"))
-        .select_from(JobSubmission)
-        .outerjoin(Job, Job.job_id == JobSubmission.job_id)
-        .outerjoin(Task, Task.task_id == JobSubmission.task_id)
-        .outerjoin(
-            membership,
-            sa.and_(
-                membership.c.task_id == Task.task_id,
-                membership.c.task_digest == Task.digest,
-            ),
+        joined(
+            sa.select(
+                JobSubmission, Job, Task, Dataset, best_reward.label("best_reward")
+            )
         )
-        .outerjoin(Dataset, Dataset.dataset_id == membership.c.dataset_id)
-        .where(where)
         .order_by(*_order_by(sort, order, best_reward))
         .limit(limit)
         .offset(offset)
