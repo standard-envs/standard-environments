@@ -298,6 +298,15 @@ catalog fetch path; workbench JUDGE_SOURCES keeps only source metadata
 (labels/providers), zero model data. Tests: parity test that /judges and
 roster serve identical model sets per provider.
 
+**Forward-compat seam (principal, 2026-08-27, during PR 101 review):** the
+per-provider if-chain in `is_approved_job_env_selector` was replaced by a
+declarative registry — `SHAPED_JUDGE_MODELS` (judge → shape predicate) plus
+a `_SELECTOR_SHAPES` table — so a new provider is a row, not a branch.
+138.A extends the same move to the remaining per-provider surfaces: the DB
+CHECK/trigger derivation, `JUDGE_MODEL_VALUES` frozen sets, and the
+ModelGateway adapters all keyed off ONE provider table, migrations
+asserting against it rather than restating it.
+
 ### 130 — Domain categorization (survey-grounded)
 
 **Context.** One writer: parse_bundle in services/bundles.py —
