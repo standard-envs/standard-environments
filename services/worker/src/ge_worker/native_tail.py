@@ -1,4 +1,4 @@
-"""Bounded descriptor-relative tailing of Codex native rollout logs."""
+"""Bounded descriptor-relative tailing of Codex and raw-text agent logs."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ge_core.codex_projection import (
+    MAX_PREVIEW_STEPS,
     CostEstimator,
     IncrementalCodexProjector,
     Projection,
@@ -17,6 +18,7 @@ from ge_core.codex_projection import (
     TailLimitError,
 )
 from ge_core.live_trajectory import (
+    LiveStepBatch,
     LiveTailCursor,
     read_latest_step_batch,
     read_tail_cursor,
@@ -26,7 +28,13 @@ MAX_SOURCE_BYTES, MAX_READ_BYTES_PER_POLL = 64 * 1024 * 1024, 1024 * 1024
 MAX_LINE_BYTES, MAX_SOURCE_EVENTS, MAX_EVENTS_PER_POLL = 256 * 1024, 100_000, 10_000
 MAX_NATIVE_FILES, MAX_NATIVE_DIRECTORIES, MAX_NATIVE_ENTRIES = 256, 1_024, 4_096
 MAX_NATIVE_DEPTH, MAX_ACTIVE_TAILS = 16, 256
+# One raw poll becomes one step, so this also bounds a single step's JSON well
+# under live_trajectory's 2 MiB per-step limit even when every byte escapes.
+MAX_RAW_BYTES_PER_POLL = MAX_LINE_BYTES
+# A truncated UTF-8 sequence is never longer than three trailing bytes.
+_MAX_PARTIAL_BYTES = 3
 _CHECKPOINT_BYTES = 64
+_AGENT_TRANSCRIPT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 
 
 @dataclass(slots=True)
@@ -48,6 +56,19 @@ class _TailState:
     committed_checkpoint: str
     restored_cost: float | None
     projector: IncrementalCodexProjector
+
+
+@dataclass(slots=True)
+class _RawTailState:
+    source: Path
+    identity: tuple[int, int]
+    offset: int
+    checkpoint: str
+    partial: bytes
+    committed_offset: int
+    committed_event_count: int
+    committed_checkpoint: str
+    next_step_id: int
 
 
 class CodexNativeTailer:
@@ -215,7 +236,181 @@ class CodexNativeTailer:
         return NativeTailResult(projection=projection, cursor=_cursor_for(trial, state))
 
 
-def _cursor_for(trial: Path, state: _TailState) -> LiveTailCursor | None:
+class RawTextNativeTailer:
+    """Tail an agent's plaintext transcript for agents without a projector.
+
+    Harbor writes ``<trial>/agent/<agent_name>.txt`` for every agent and appends
+    to it during the run. The text is untrusted: it is never parsed, only cut on
+    a UTF-8 boundary and handed to the publisher's scrubber as one step.
+    """
+
+    def __init__(self) -> None:
+        self._tails: dict[Path, _RawTailState] = {}
+
+    @property
+    def active_tail_count(self) -> int:
+        return len(self._tails)
+
+    def evict(self, trial: Path) -> None:
+        self._tails.pop(trial, None)
+
+    def tail(
+        self, trial: Path, *, last_step_id: int, agent_name: str
+    ) -> NativeTailResult:
+        if last_step_id < 0:
+            raise ValueError("last_step_id cannot be negative")
+        try:
+            opened = _open_agent_transcript(trial, agent_name)
+        except TailLimitError:
+            self.evict(trial)
+            raise
+        if opened is None:
+            # The transcript appears shortly after the container starts; an
+            # absent file is a live stream with nothing published yet.
+            self.evict(trial)
+            return NativeTailResult(_raw_projection(agent_name, []), None)
+        source, descriptor, file_stat = opened
+        try:
+            return self._tail_open_file(
+                trial,
+                source,
+                descriptor,
+                file_stat,
+                last_step_id=last_step_id,
+                agent_name=agent_name,
+            )
+        except TailLimitError:
+            self.evict(trial)
+            raise
+        except OSError as exc:
+            self.evict(trial)
+            raise TailLimitError("agent transcript could not be read safely") from exc
+        except Exception as exc:
+            self.evict(trial)
+            raise TailLimitError("agent transcript projection failed safely") from exc
+        finally:
+            os.close(descriptor)
+
+    def _tail_open_file(
+        self,
+        trial: Path,
+        source: Path,
+        descriptor: int,
+        file_stat: os.stat_result,
+        *,
+        last_step_id: int,
+        agent_name: str,
+    ) -> NativeTailResult:
+        if file_stat.st_size > MAX_SOURCE_BYTES:
+            raise TailLimitError("native source size limit exceeded")
+        identity = (file_stat.st_dev, file_stat.st_ino)
+        state = self._tails.get(trial)
+        if state is not None and state.next_step_id != last_step_id + 1:
+            self.evict(trial)
+            state = None
+        if state is None:
+            if len(self._tails) >= MAX_ACTIVE_TAILS:
+                raise TailLimitError("active native tail limit exceeded")
+            state = _restore_raw_state(
+                trial,
+                source,
+                descriptor,
+                identity,
+                last_step_id=last_step_id,
+            )
+            if state is None and last_step_id:
+                raise TailLimitError("durable native cursor is unavailable")
+            if state is not None:
+                self._tails[trial] = state
+        continued = (
+            state is not None
+            and state.source == source
+            and state.identity == identity
+            and file_stat.st_size >= state.offset
+        )
+        if continued and not _checkpoint_matches(descriptor, state):
+            raise TailLimitError("native log committed history changed")
+        if not continued:
+            state = _RawTailState(
+                source=source,
+                identity=identity,
+                offset=0,
+                checkpoint=_read_checkpoint(descriptor, 0),
+                partial=b"",
+                committed_offset=0,
+                committed_event_count=0,
+                committed_checkpoint=_read_checkpoint(descriptor, 0),
+                next_step_id=last_step_id + 1,
+            )
+            self._tails[trial] = state
+        assert state is not None
+
+        read_size = min(file_stat.st_size - state.offset, MAX_RAW_BYTES_PER_POLL)
+        chunk = os.pread(descriptor, read_size, state.offset) if read_size > 0 else b""
+        state.offset += len(chunk)
+        if chunk and not _read_suffix_matches(descriptor, chunk, state.offset):
+            raise TailLimitError("native log changed while being read")
+        state.checkpoint = _read_checkpoint(descriptor, state.offset)
+        message, state.partial = _decode_to_boundary(state.partial + chunk)
+
+        steps: list[dict] = []
+        if message:
+            if state.committed_event_count >= MAX_PREVIEW_STEPS:
+                raise TailLimitError("native preview step limit exceeded")
+            steps.append(
+                {
+                    "step_id": state.next_step_id,
+                    "timestamp": None,
+                    "source": "agent",
+                    "message": message,
+                }
+            )
+            state.next_step_id += 1
+            state.committed_event_count += 1
+        state.committed_offset = state.offset - len(state.partial)
+        state.committed_checkpoint = _read_checkpoint(
+            descriptor, state.committed_offset
+        )
+        _verify_native_file(
+            descriptor,
+            identity,
+            offset=state.offset,
+            checkpoint=state.checkpoint,
+        )
+        return NativeTailResult(
+            projection=_raw_projection(agent_name, steps),
+            cursor=_cursor_for(trial, state),
+        )
+
+
+def _raw_projection(agent_name: str, steps: list[dict]) -> Projection:
+    """Raw text carries no model, version, extra, usage, or cost."""
+    return Projection(
+        state=ProjectionState.SUPPORTED,
+        agent={
+            "name": agent_name,
+            "version": None,
+            "model_name": None,
+            "extra": {},
+        },
+        steps=steps,
+    )
+
+
+def _decode_to_boundary(data: bytes) -> tuple[str, bytes]:
+    """Split at the last complete UTF-8 sequence, carrying the remainder."""
+    for keep in range(0, min(_MAX_PARTIAL_BYTES, len(data)) + 1):
+        boundary = len(data) - keep
+        try:
+            return data[:boundary].decode("utf-8"), data[boundary:]
+        except UnicodeDecodeError:
+            continue
+    raise TailLimitError("agent transcript is not valid UTF-8")
+
+
+def _cursor_for(
+    trial: Path, state: _TailState | _RawTailState
+) -> LiveTailCursor | None:
     try:
         source = str(state.source.relative_to(trial))
     except ValueError:
@@ -235,14 +430,7 @@ def _cost_inputs(projector: IncrementalCodexProjector) -> tuple[str | None, dict
 
 
 def _open_native_log(trial: Path) -> tuple[Path, int, os.stat_result] | None:
-    if (
-        not hasattr(os, "O_DIRECTORY")
-        or not hasattr(os, "O_NOFOLLOW")
-        or not hasattr(os, "O_NONBLOCK")
-        or os.open not in os.supports_dir_fd
-        or os.scandir not in os.supports_fd
-    ):
-        raise TailLimitError("descriptor-relative native log traversal unavailable")
+    _require_descriptor_traversal()
     cloexec = getattr(os, "O_CLOEXEC", 0)
     directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | cloexec
     file_flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | cloexec
@@ -337,6 +525,65 @@ def _open_native_log(trial: Path) -> tuple[Path, int, os.stat_result] | None:
     return selected
 
 
+def _open_agent_transcript(
+    trial: Path, agent_name: str
+) -> tuple[Path, int, os.stat_result] | None:
+    _require_descriptor_traversal()
+    if not _AGENT_TRANSCRIPT_NAME.fullmatch(agent_name):
+        raise TailLimitError("agent transcript name is unsafe")
+    name = f"{agent_name}.txt"
+    cloexec = getattr(os, "O_CLOEXEC", 0)
+    directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | cloexec
+    file_flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | cloexec
+    roots: list[int] = []
+    try:
+        try:
+            trial_fd = os.open(trial, directory_flags)
+        except FileNotFoundError:
+            return None
+        roots.append(trial_fd)
+        _prepare_native_directory(trial_fd)
+        try:
+            agent_fd = _open_at("agent", directory_flags, dir_fd=trial_fd)
+        except FileNotFoundError:
+            return None
+        except OSError as exc:
+            raise TailLimitError("native log is not in a safe directory") from exc
+        roots.append(agent_fd)
+        _prepare_native_directory(agent_fd)
+        try:
+            descriptor = _open_at(name, file_flags, dir_fd=agent_fd)
+        except FileNotFoundError:
+            return None
+        except OSError as exc:
+            raise TailLimitError("agent transcript cannot be read safely") from exc
+        try:
+            return (
+                trial.joinpath("agent", name),
+                descriptor,
+                _prepare_native_file(descriptor),
+            )
+        except BaseException:
+            os.close(descriptor)
+            raise
+    except OSError as exc:
+        raise TailLimitError("agent transcript cannot be read safely") from exc
+    finally:
+        for descriptor in reversed(roots):
+            os.close(descriptor)
+
+
+def _require_descriptor_traversal() -> None:
+    if (
+        not hasattr(os, "O_DIRECTORY")
+        or not hasattr(os, "O_NOFOLLOW")
+        or not hasattr(os, "O_NONBLOCK")
+        or os.open not in os.supports_dir_fd
+        or os.scandir not in os.supports_fd
+    ):
+        raise TailLimitError("descriptor-relative native log traversal unavailable")
+
+
 def _validate_native_stat(file_stat: os.stat_result) -> None:
     if (
         not stat.S_ISREG(file_stat.st_mode)
@@ -397,7 +644,9 @@ def _open_at(name: str, flags: int, *, dir_fd: int) -> int:
     return os.open(name, flags, dir_fd=dir_fd)
 
 
-def _checkpoint_matches(descriptor: int, state: _TailState | None) -> bool:
+def _checkpoint_matches(
+    descriptor: int, state: _TailState | _RawTailState | None
+) -> bool:
     return state is not None and (
         _read_checkpoint(descriptor, state.offset) == state.checkpoint
     )
@@ -417,40 +666,18 @@ def _restore_tail_state(
     last_step_id: int,
     estimate_cost: CostEstimator | None,
 ) -> _TailState | None:
-    published = read_latest_step_batch(trial)
-    if published is None and read_tail_cursor(trial) is not None:
-        raise TailLimitError("generationless native cursor cannot be resumed")
+    published = _resume_batch(trial)
     if published is None:
         return None
-    cursor = published.cursor
-    cursor_source = Path(cursor.source)
-    current_source = source.relative_to(trial)
-    checkpoint = cursor.checkpoint_sha256
-    if (
-        cursor_source.is_absolute()
-        or ".." in cursor_source.parts
-        or cursor.offset < 0
-        or cursor.event_count < 0
-        or cursor.event_count > MAX_SOURCE_EVENTS
-        or not re.fullmatch(r"sha256:[0-9a-f]{64}", checkpoint)
-    ):
-        raise TailLimitError("durable native cursor is invalid")
-    if published.last_step_id != last_step_id:
-        raise TailLimitError("durable native cursor step generation changed")
-    rotated = cursor_source != current_source or (
-        (cursor.device, cursor.inode) != identity
-        or os.fstat(descriptor).st_size < cursor.offset
+    cursor = _resume_cursor(
+        trial,
+        source,
+        descriptor,
+        identity,
+        published=published,
+        last_step_id=last_step_id,
     )
-    if rotated:
-        cursor = LiveTailCursor(
-            source=cursor.source,
-            device=identity[0],
-            inode=identity[1],
-            offset=0,
-            checkpoint_sha256=_read_checkpoint(descriptor, 0),
-            event_count=0,
-        )
-        checkpoint = cursor.checkpoint_sha256
+    checkpoint = cursor.checkpoint_sha256
     projector = IncrementalCodexProjector(
         next_step_id=last_step_id + 1,
         estimate_cost=estimate_cost,
@@ -476,6 +703,88 @@ def _restore_tail_state(
     if not _checkpoint_matches(descriptor, state):
         raise TailLimitError("durable native cursor fence changed")
     return state
+
+
+def _restore_raw_state(
+    trial: Path,
+    source: Path,
+    descriptor: int,
+    identity: tuple[int, int],
+    *,
+    last_step_id: int,
+) -> _RawTailState | None:
+    published = _resume_batch(trial)
+    if published is None:
+        return None
+    cursor = _resume_cursor(
+        trial,
+        source,
+        descriptor,
+        identity,
+        published=published,
+        last_step_id=last_step_id,
+    )
+    state = _RawTailState(
+        source=source,
+        identity=identity,
+        offset=cursor.offset,
+        checkpoint=cursor.checkpoint_sha256,
+        partial=b"",
+        committed_offset=cursor.offset,
+        committed_event_count=cursor.event_count,
+        committed_checkpoint=cursor.checkpoint_sha256,
+        next_step_id=last_step_id + 1,
+    )
+    if not _checkpoint_matches(descriptor, state):
+        raise TailLimitError("durable native cursor fence changed")
+    return state
+
+
+def _resume_batch(trial: Path) -> LiveStepBatch | None:
+    published = read_latest_step_batch(trial)
+    if published is None and read_tail_cursor(trial) is not None:
+        raise TailLimitError("generationless native cursor cannot be resumed")
+    return published
+
+
+def _resume_cursor(
+    trial: Path,
+    source: Path,
+    descriptor: int,
+    identity: tuple[int, int],
+    *,
+    published: LiveStepBatch,
+    last_step_id: int,
+) -> LiveTailCursor:
+    """Validate a durable cursor and rebase it when the source rotated."""
+    cursor = published.cursor
+    cursor_source = Path(cursor.source)
+    current_source = source.relative_to(trial)
+    if (
+        cursor_source.is_absolute()
+        or ".." in cursor_source.parts
+        or cursor.offset < 0
+        or cursor.event_count < 0
+        or cursor.event_count > MAX_SOURCE_EVENTS
+        or not re.fullmatch(r"sha256:[0-9a-f]{64}", cursor.checkpoint_sha256)
+    ):
+        raise TailLimitError("durable native cursor is invalid")
+    if published.last_step_id != last_step_id:
+        raise TailLimitError("durable native cursor step generation changed")
+    rotated = cursor_source != current_source or (
+        (cursor.device, cursor.inode) != identity
+        or os.fstat(descriptor).st_size < cursor.offset
+    )
+    if not rotated:
+        return cursor
+    return LiveTailCursor(
+        source=cursor.source,
+        device=identity[0],
+        inode=identity[1],
+        offset=0,
+        checkpoint_sha256=_read_checkpoint(descriptor, 0),
+        event_count=0,
+    )
 
 
 def _read_checkpoint(descriptor: int, offset: int) -> str:

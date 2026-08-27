@@ -744,6 +744,10 @@ export interface TaskRun {
   readonly durationMs: number | null;
   readonly costUsd: number | null;
   readonly exceptionType: string | null;
+  /** Null while the trial has not started (queued). */
+  readonly startedAt: string | null;
+  /** Null while the trial is still running. */
+  readonly finishedAt: string | null;
   readonly source: RunSource;
   /** The route that reads this run's trajectory. */
   readonly href: string;
@@ -796,6 +800,8 @@ export async function fetchTaskRuns(
       durationMs: millisBetween(entry.startedAt, entry.finishedAt),
       costUsd: entry.costUsd,
       exceptionType: entry.exceptionType,
+      startedAt: entry.startedAt,
+      finishedAt: entry.finishedAt,
       source: "corpus" as const,
       href: `/bench/${entry.id}`,
     }));
@@ -823,6 +829,8 @@ export async function fetchTaskRuns(
       durationMs: millisBetween(trial.started_at, trial.finished_at),
       costUsd: trial.cost_usd,
       exceptionType: trial.exception_type,
+      startedAt: trial.started_at,
+      finishedAt: trial.finished_at,
       source: "api" as const,
       href: `/trials/${trial.trial_id}`,
     }));

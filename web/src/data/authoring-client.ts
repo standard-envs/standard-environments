@@ -31,9 +31,13 @@ export const gateWireSchema = z.object({
   oracle_reward: z.number().nullable(),
   nop_exceptions: z.number().int().nonnegative().nullable(),
   oracle_exceptions: z.number().int().nonnegative().nullable(),
-  gate_error: z
-    .enum(["cancelled", "void_trial", "runner_error", "harness_error"])
-    .nullable(),
+  /* A string, not an enum: the server's GateError taxonomy (9 members,
+     ge_core/models/task.py:294) evolved past the 4 values once mirrored
+     here, and the stale enum made ANY real gate error throw this parse and
+     kill the whole task-detail load (survey, 2026-08-27). The UI maps known
+     codes to labels and shows unknown codes verbatim — a new server code
+     must never crash the page. */
+  gate_error: z.string().nullable(),
   canary_present: z.boolean(),
   schema_valid: z.boolean(),
   quality_check_passed: z.boolean(),
@@ -711,6 +715,51 @@ export async function loadAuthoringWorkspace(
       provenance: task.provenance,
     },
     criteria: mapCriteria(criteria),
+  };
+}
+
+/**
+ * The read-only live workspace for one immutable task — everything the run
+ * surface needs from a single GET, no draft created and none required.
+ * Imported benchmark tasks refuse draft creation (correctly), which is why
+ * the run page must never load through the authoring path.
+ */
+export async function loadTaskPreviewWorkspace(
+  taskId: string,
+  devUserId: string,
+): Promise<{ task: Task; criteria: CriteriaSet }> {
+  const wire = z
+    .object({
+      task: taskWireSchema,
+      validity_gate: gateWireSchema.nullable(),
+      instruction: z.string(),
+      criteria: taskCriteriaWireSchema,
+      can_edit: z.boolean(),
+    })
+    .parse(await authoringJson(`/tasks/${taskId}/workspace`, devUserId));
+  const task = wire.task;
+  return {
+    task: {
+      id: task.task_id,
+      org: task.org,
+      name: task.name,
+      version: String(task.version),
+      digest: task.digest,
+      title: task.title,
+      instruction: wire.instruction,
+      domain: task.domain,
+      harborVersion: task.task_format_version ?? task.profile_version ?? "unknown",
+      contributorId: task.contributor_id,
+      updatedAt: task.created_at,
+      apps: task.app_slugs.map((slug) => ({ id: slug, name: slug })),
+      gate: gateChecks(wire.validity_gate ?? task.validity_gate),
+      state: task.state,
+      provenance: task.provenance,
+    },
+    criteria: mapCriteria({
+      ...wire.criteria,
+      revision_id: "00000000-0000-0000-0000-000000000000",
+    }),
   };
 }
 

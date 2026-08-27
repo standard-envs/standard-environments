@@ -11,7 +11,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import type {
+import type { TrialSummary as TaskTrialSummary,
   CredentialDraft,
   RunTargetSelection,
   Transcript,
@@ -23,6 +23,7 @@ import type { ActionEnvelope, ResourceEnvelope } from "@/modules/types";
 
 import * as api from "./client";
 import * as authoringApi from "./authoring-client";
+import * as fixtures from "./fixtures";
 import * as datasetApi from "./dataset-client";
 import * as forkComparisonApi from "./fork-comparison-client";
 import {
@@ -49,6 +50,8 @@ export const queryKeys = {
       filters?.provenance ?? "",
     ] as const,
   task: (taskId: string | undefined) => ["task", taskId ?? ""] as const,
+  previewWorkspace: (taskId: string | undefined, devUserId: string | undefined) =>
+    ["task-preview-workspace", taskId ?? "", devUserId ?? ""] as const,
   authoringWorkspace: (taskId: string | undefined, devUserId: string | undefined) =>
     ["task", taskId ?? "", devUserId ?? "", "authoring"] as const,
   draftAuthoring: (draftId: string, devUserId: string) =>
@@ -222,6 +225,8 @@ export function usePlatformRun(taskId: string, devUserId: string) {
       selection: string | readonly RunTargetSelection[],
       model?: string,
       credentialId?: string,
+      judgeCredentialId?: string,
+      env?: Record<string, string>,
     ) => {
       const requestKey = `${taskId}\u0000${devUserId}`;
       setPending((current) => ({
@@ -241,6 +246,8 @@ export function usePlatformRun(taskId: string, devUserId: string) {
                 })),
               }),
           ...(credentialId ? { credentialId } : {}),
+          ...(judgeCredentialId ? { judgeCredentialId } : {}),
+          ...(env ? { env } : {}),
           devUserId,
         });
         await queryClient.invalidateQueries({
@@ -464,6 +471,16 @@ export function useAgentRoster(devUserId: string) {
   });
 }
 
+/** Judge model catalogs — codex enumerated live from the account, agy/claude
+    served from the reviewed registry. The server caches the live query. */
+export function useJudgeCatalog(devUserId: string) {
+  return useQuery({
+    queryKey: ["judge-catalog", devUserId],
+    queryFn: ({ signal }) => api.fetchJudgeCatalog(devUserId, signal),
+    staleTime: 60_000,
+  });
+}
+
 export interface NavigationIntents {
   openTrial: (trialId: string) => void;
   openCriterion: (criterionId: string) => void;
@@ -604,6 +621,14 @@ export function useWorkspace(
   const liveReference = Boolean(trialId && isLiveTrialReference(trialId));
   const authoringMode = mode === "authoring";
   const authoringKey = queryKeys.authoringWorkspace(taskId, devUserId);
+  /* Non-authoring writes must refresh BOTH roots: the "task" prefix and the
+     preview workspace the live workbench actually displays (Devin, PR 101). */
+  const invalidateTaskView = () => {
+    void queryClient.invalidateQueries({ queryKey: queryKeys.task(taskId) });
+    void queryClient.invalidateQueries({
+      queryKey: queryKeys.previewWorkspace(taskId, devUserId),
+    });
+  };
 
   const authoring = useQuery({
     queryKey: authoringKey,
@@ -612,19 +637,84 @@ export function useWorkspace(
     enabled: authoringMode && Boolean(taskId) && Boolean(devUserId),
   });
 
+  /* Live when an identity is present; the fixture store remains only for
+     identity-less demo rendering. Imported tasks refuse draft creation, so
+     preview reads GET /tasks/{id}/workspace — ONE call: task and criteria
+     both select from this single query (each hitting the endpoint doubled
+     every workbench load — Devin, PR 101). */
+  /* The demo/fixture trial view passes the fixture TASK_ID, which is not a
+     server task — fetching the workspace for it 404s and wiped the trial
+     page once an identity was present (Devin, PR 101). The fixture id is
+     the one known non-server task; everything else with an identity reads
+     the live workspace. */
+  const fixtureTask = taskId === fixtures.TASK_ID;
+  const liveWorkspace = Boolean(taskId) && Boolean(devUserId) && !fixtureTask;
+  const previewWorkspace = useQuery({
+    queryKey: queryKeys.previewWorkspace(taskId, devUserId),
+    queryFn: () =>
+      authoringApi.loadTaskPreviewWorkspace(
+        taskId as string,
+        devUserId as string,
+      ),
+    enabled: liveWorkspace && !authoringMode,
+  });
   const task = useQuery({
     queryKey: queryKeys.task(taskId),
     queryFn: () => api.fetchTask(taskId as string),
-    enabled: Boolean(taskId) && !authoringMode,
+    enabled: Boolean(taskId) && !liveWorkspace && !authoringMode,
   });
   const criteria = useQuery({
     queryKey: queryKeys.criteria(taskId),
     queryFn: () => api.fetchCriteria(taskId as string),
-    enabled: Boolean(taskId) && !authoringMode,
+    enabled: Boolean(taskId) && !liveWorkspace && !authoringMode,
   });
+  const taskData = liveWorkspace ? previewWorkspace.data?.task : task.data;
+  const criteriaData = liveWorkspace
+    ? previewWorkspace.data?.criteria
+    : criteria.data;
   const trials = useQuery({
-    queryKey: queryKeys.trials(taskId),
-    queryFn: () => api.fetchTrials(taskId as string),
+    /* Identity-scoped fetch needs an identity-scoped key — keyed on taskId
+       alone, an identity switch served the previous user's rows from cache
+       (Devin, PR 101). */
+    queryKey: [...queryKeys.trials(taskId), devUserId],
+    /* Live when an identity exists: the fixture list hid every real run a
+       task had (principal, 2026-08-26: "it doesn't even show as run"). */
+    queryFn: async () => {
+      if (!devUserId) return api.fetchTrials(taskId as string);
+      const runs = await datasetApi.fetchTaskRuns(
+        taskId as string,
+        null,
+        devUserId,
+      );
+      /* Newest-first, unstarted (null) rows explicitly on top — a ￿
+         localeCompare sentinel is locale-dependent (Devin, PR 101). */
+      const ordered = [...runs.items].sort((a, b) => {
+        if (!a.startedAt || !b.startedAt)
+          return Number(!b.startedAt) - Number(!a.startedAt);
+        return b.startedAt.localeCompare(a.startedAt);
+      });
+      return ordered.map(
+        (run): TaskTrialSummary => ({
+          id: run.trialId,
+          taskId: taskId as string,
+          agent: run.agent,
+          model: run.model ?? "runtime default",
+          /* "running" means not finished — never "reward missing": a
+             finished unscored trial rendered as perpetually running under
+             the reward heuristic (Devin, PR 101). */
+          status: run.exceptionType
+            ? "error"
+            : run.finishedAt
+              ? "complete"
+              : "running",
+          score: run.reward,
+          costUsd: run.costUsd,
+          // The run row carries the wire started_at; null while queued —
+          // never an empty string, which parses to NaN (Devin, PR 99/101).
+          startedAt: run.startedAt,
+        }),
+      );
+    },
     enabled: Boolean(taskId),
   });
   const transcript = useQuery({
@@ -663,13 +753,13 @@ export function useWorkspace(
       if (authoringMode && workspace) {
         queryClient.setQueryData(authoringKey, workspace);
       } else {
-        void queryClient.invalidateQueries({ queryKey: queryKeys.task(taskId) });
+        invalidateTaskView();
       }
     },
   });
   const setTitle = useMutation({
     mutationFn: (title: string) => api.setTaskTitle(taskId as string, title),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.task(taskId) }),
+    onSuccess: () => invalidateTaskView(),
   });
   const setWeight = useMutation<
     authoringApi.AuthoringWorkspace | undefined,
@@ -696,7 +786,7 @@ export function useWorkspace(
       if (authoringMode && workspace) {
         queryClient.setQueryData(authoringKey, workspace);
       } else {
-        void queryClient.invalidateQueries({ queryKey: queryKeys.criteria(taskId) });
+        invalidateTaskView();
       }
     },
   });
@@ -725,7 +815,7 @@ export function useWorkspace(
       if (authoringMode && workspace) {
         queryClient.setQueryData(authoringKey, workspace);
       } else {
-        void queryClient.invalidateQueries({ queryKey: queryKeys.criteria(taskId) });
+        invalidateTaskView();
       }
     },
   });
@@ -749,7 +839,7 @@ export function useWorkspace(
       if (authoringMode && workspace) {
         queryClient.setQueryData(authoringKey, workspace);
       } else {
-        void queryClient.invalidateQueries({ queryKey: queryKeys.criteria(taskId) });
+        invalidateTaskView();
       }
     },
   });
@@ -762,13 +852,13 @@ export function useWorkspace(
 
   const resources: ResourceEnvelope = useMemo(
     () => {
-      const workspaceTask = authoringMode ? authoring.data?.task : task.data;
+      const workspaceTask = authoringMode ? authoring.data?.task : taskData;
       return {
         task: workspaceTask,
         authoringDocument: workspaceTask
           ? { instruction: workspaceTask.instruction }
           : undefined,
-        criteria: authoringMode ? authoring.data?.criteria : criteria.data,
+        criteria: authoringMode ? authoring.data?.criteria : criteriaData,
         trials: trials.data,
         transcript: liveTranscript.transcript ?? transcript.data,
         grade: grade.data,
@@ -777,8 +867,8 @@ export function useWorkspace(
     [
       authoring.data,
       authoringMode,
-      task.data,
-      criteria.data,
+      taskData,
+      criteriaData,
       trials.data,
       transcript.data,
       liveTranscript.transcript,
@@ -807,8 +897,7 @@ export function useWorkspace(
       if (!taskId || !devUserId) throw new Error("No task to gate.");
       await api.startGateRun(taskId, devUserId);
     },
-    onSettled: () =>
-      queryClient.invalidateQueries({ queryKey: queryKeys.task(taskId) }),
+    onSettled: () => invalidateTaskView(),
   });
   const runGateAsync = runGate.mutateAsync;
 
@@ -854,14 +943,28 @@ export function useWorkspace(
     ],
   );
 
-  const queries = [authoring, task, criteria, trials, transcript, grade];
+  const queries = [
+    authoring,
+    previewWorkspace,
+    task,
+    criteria,
+    trials,
+    transcript,
+    grade,
+  ];
 
+  /* The runs column is auxiliary: its fetch failing must not blank the whole
+     workspace (Devin, PR 101) — the column renders empty and the task page
+     stands. Every other query stays page-fatal. */
+  const fatalQueries = queries.filter((q) => q !== trials);
   return {
+    /* Runs column is auxiliary for loading too — a slow fetch must not
+       block first paint (Devin, PR 101). */
     isLoading:
-      queries.some((q) => q.isPending && q.fetchStatus !== "idle") ||
+      fatalQueries.some((q) => q.isPending && q.fetchStatus !== "idle") ||
       (liveReference && liveTranscript.isPending),
     error:
-      (queries.find((q) => q.error)?.error as Error | undefined) ??
+      (fatalQueries.find((q) => q.error)?.error as Error | undefined) ??
       (liveReference ? liveTranscript.error : null),
     resources,
     actions,

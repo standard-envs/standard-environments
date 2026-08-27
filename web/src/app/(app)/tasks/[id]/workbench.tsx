@@ -13,15 +13,22 @@ import { useRouter } from "next/navigation";
 import { useCallback, useMemo, useState } from "react";
 
 import { StateChip } from "@/components/state-chip";
-import { AgentSelector } from "@/components/agent-selector";
+import type { JudgeSourceCatalog } from "@/data/client";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import type {
   AgentRosterEntry,
+  Credential,
   GateCheck,
   RunTargetSelection,
 } from "@/contracts";
-import { useAgentRoster, usePlatformRun, useWorkspace } from "@/data/hooks";
+import {
+  useAgentRoster,
+  useJudgeCatalog,
+  usePlatformRun,
+  useVault,
+  useWorkspace,
+} from "@/data/hooks";
 import { workbenchLayout } from "@/data/layouts";
 import { useIdentity } from "@/lib/identity";
 import { cn } from "@/lib/utils";
@@ -55,9 +62,56 @@ export function Workbench({ taskId }: { taskId: string }) {
     activeTrial,
     intents,
     identity.userId,
-    "authoring",
+    /* "preview", not "authoring": authoring force-creates a successor draft
+       (POST /tasks/{id}/drafts), a WRITE that imported benchmark tasks
+       refuse with 404 — which killed this page before Run could fire.
+       Running a task needs the read-only workspace; editing lives at
+       /tasks/drafts/{id}, which keeps its authoring mode. */
+    "preview",
   );
   const agents = useAgentRoster(identity.userId);
+  /* The rubric's LLM judge is never inferred, only named -- an unnamed judge
+     on a judge-graded task finishes NOT SCORED (it cost the principal his
+     first two real trials, 2026-08-26). */
+  const [judgeCredentialId, setJudgeCredentialId] = useState<string>("");
+  /* REWARDKIT_JUDGE is the approved per-job selector naming which judge
+     backend rewardkit invokes; values are the reviewed set in
+     ge_core.models.job_env. */
+  const [judgeBackend, setJudgeBackend] = useState<string>("");
+  /* Each REWARDKIT_MODEL value is reviewed for exactly one backend
+     (job_env.py refuses cross-backend pairs), so changing backend drops the
+     pinned judge model rather than shipping a refused selector. */
+  const [judgeModel, setJudgeModel] = useState<string>("");
+  const vault = useVault(identity.userId);
+  const judgeChoices = vault.resources.credentials ?? [];
+  const judgeCatalog = useJudgeCatalog(identity.userId);
+  const judgeCatalogData = judgeCatalog.data;
+  const judgeSources = useMemo(
+    () => judgeCatalogData ?? [],
+    [judgeCatalogData],
+  );
+  const pickJudgeBackend = useCallback(
+    (backend: string) => {
+      setJudgeBackend(backend);
+      setJudgeModel("");
+      /* Self-satisfy exactly like the agent roster does (principal,
+         2026-08-27: "if i dont need a credential for the antigravity [agent]
+         why do i need for the judge?"): one usable credential of the
+         provider this judge needs means it IS the credential; a select only
+         appears when the vault genuinely holds a choice. */
+      const matches = (vault.resources.credentials ?? []).filter(
+        (credential) =>
+          !credential.revokedAt &&
+          credential.provider === JUDGE_SOURCE_PROVIDER[backend],
+      );
+      setJudgeCredentialId(matches.length === 1 ? matches[0].id : "");
+    },
+    [vault.resources.credentials],
+  );
+  /* A finished run keeps its trial on screen, which used to bury the setup
+     panel forever -- "won't allow me to pick anything" (principal,
+     2026-08-26). New run flips back to the panel. */
+  const [configuring, setConfiguring] = useState(false);
   const roster = useMemo(() => agents.data ?? [], [agents.data]);
   const selectedTargets = useMemo(
     () => resolveRunTargets(roster, chosenTargets),
@@ -77,15 +131,65 @@ export function Workbench({ taskId }: { taskId: string }) {
     const liveCatalog = roster.find(
       (agent) => agent.name === first.harness,
     )?.modelCatalog.models;
+    setConfiguring(false);
+    const judge = judgeCredentialId || undefined;
+    /* An effort-tiered agy slug REQUIRES its measured AGY_MODEL_EFFORT --
+       agy hard-rejects the model without it, so the pick sends both. The
+       effort comes from the served catalog, never a client-side table.
+       efforts[0] is safe because every measured tiered slug carries exactly
+       one effort (the suffix); if a multi-effort slug ever ships, 138.A's
+       catalog service must carry the required effort explicitly rather
+       than this picking sorted-first silently (Devin, PR 101). */
+    const agyEffort =
+      judgeBackend === "agy"
+        ? judgeSources
+            .find((source) => source.id === "agy")
+            ?.models.find((model) => model.slug === judgeModel)?.efforts[0]
+        : undefined;
+    /* A provider judge is one selector: openrouter/<model> routes through
+       rewardkit's LLMJudge, so the route IS the model and REWARDKIT_MODEL
+       never accompanies it. Without a model picked there is no judge to
+       name -- the run goes out unjudged rather than half-specified. */
+    const judgeEnv =
+      judgeBackend === "openrouter"
+        ? judgeModel
+          ? { REWARDKIT_JUDGE: `openrouter/${judgeModel}` }
+          : undefined
+        : judgeBackend
+          ? {
+              REWARDKIT_JUDGE: judgeBackend,
+              ...(judgeModel ? { REWARDKIT_MODEL: judgeModel } : {}),
+              ...(judgeModel && agyEffort
+                ? { AGY_MODEL_EFFORT: agyEffort }
+                : {}),
+            }
+          : undefined;
     const request = liveCatalog
-      ? startPlatformRun(selectedTargets, undefined, selectedCredentialId)
+      ? startPlatformRun(
+          selectedTargets,
+          undefined,
+          selectedCredentialId,
+          judge,
+          judgeEnv,
+        )
       : startPlatformRun(
           first.harness,
           first.providerModelId,
           selectedCredentialId,
+          judge,
+          judgeEnv,
         );
     void request.catch(() => undefined);
-  }, [roster, selectedCredentialId, selectedTargets, startPlatformRun]);
+  }, [
+    judgeBackend,
+    judgeCredentialId,
+    judgeModel,
+    judgeSources,
+    roster,
+    selectedCredentialId,
+    selectedTargets,
+    startPlatformRun,
+  ]);
 
   const runIsActive = run.job?.status === "pending" || run.job?.status === "running";
 
@@ -110,15 +214,25 @@ export function Workbench({ taskId }: { taskId: string }) {
         <span className="text-faint">/</span>
         <b className="font-mono text-[12.5px] font-medium">{task.name}</b>
         <StateChip state={task.state} provenance={task.provenance} />
-        <Chip>harbor {task.harborVersion}</Chip>
+
         <Chip title={task.digest}>{task.digest.slice(0, 13)}…</Chip>
         <div className="flex-1" />
-        <AgentSelector
-          agents={roster}
-          targets={selectedTargets}
-          onTargetsChange={setChosenTargets}
-          isLoading={agents.isPending && agents.fetchStatus !== "idle"}
-        />
+        {/* Run configuration lives in the Set-up-a-run panel (principal,
+            2026-08-26) -- the header shows a compact summary of the picks. */}
+        {chosenTargets?.[0] ? (
+          <span className="font-mono text-[10.5px] text-faint">
+            {chosenTargets[0].harness}
+            {chosenTargets[0].providerModelId
+              ? ` · ${chosenTargets[0].providerModelId}`
+              : ""}
+            {judgeCredentialId ? " · judged" : " · unjudged"}
+          </span>
+        ) : null}
+        {activeTrial && !configuring ? (
+          <Button variant="ghost" onClick={() => setConfiguring(true)}>
+            New run
+          </Button>
+        ) : null}
         <Button
           onClick={startRun}
           disabled={
@@ -177,7 +291,7 @@ export function Workbench({ taskId }: { taskId: string }) {
         <div className="hidden bg-border lg:block" />
 
         <section className="flex min-h-0 flex-col overflow-hidden border-t border-border lg:border-t-0">
-          {activeTrial ? (
+          {activeTrial && !configuring ? (
             <ModuleHost
               layout={workbenchLayout}
               slot="run"
@@ -193,6 +307,42 @@ export function Workbench({ taskId }: { taskId: string }) {
             />
           ) : (
             <EmptyRun
+              agents={roster}
+              /* The RAW pick, not the validated one: a fresh agent pick has
+                 no model yet (no defaults), which resolveRunTargets rejects
+                 -- feeding it back here made the select snap to empty, so
+                 "when i select an agent it does nothing" (principal,
+                 2026-08-26). Validation still gates the Run button. */
+              target={chosenTargets?.[0] ?? null}
+              onPickAgent={(name) => {
+                const agent = roster.find((a) => a.name === name);
+                if (!agent) return setChosenTargets([]);
+                setChosenTargets([
+                  {
+                    harness: agent.name,
+                    // No default model either -- the model select starts
+                    // empty and the Run button waits for an explicit pick.
+                    providerModelId: undefined,
+                    credentialId: agent.satisfyingCredentialId ?? undefined,
+                    credentialSource: agent.satisfyingCredentialSource ?? undefined,
+                  },
+                ]);
+              }}
+              onPickModel={(providerModelId) =>
+                setChosenTargets((current) =>
+                  (current ?? selectedTargets).map((target, index) =>
+                    index === 0 ? { ...target, providerModelId } : target,
+                  ),
+                )
+              }
+              judgeCredentialId={judgeCredentialId}
+              onPickJudgeCredential={setJudgeCredentialId}
+              judgeBackend={judgeBackend}
+              onPickJudgeBackend={pickJudgeBackend}
+              judgeModel={judgeModel}
+              onPickJudgeModel={setJudgeModel}
+              judgeChoices={judgeChoices}
+              judgeSources={judgeSources}
               onRun={startRun}
               disabled={
                 selectedTargets.length === 0 ||
@@ -202,6 +352,7 @@ export function Workbench({ taskId }: { taskId: string }) {
                 !run.canStart
               }
               status={run.job?.status}
+              jobError={run.job?.lastError ?? null}
               unavailableReason={targetRefusal ?? run.unavailableReason}
             />
           )}
@@ -224,8 +375,15 @@ export function Workbench({ taskId }: { taskId: string }) {
   );
 }
 
+/* Gate probes, not user harnesses: nop and oracle run through the gate
+   button (ticket 135) — offering them here made "oracle" the silent default
+   the moment no live model catalog existed, which then disabled every real
+   harness via the multi-harness rule. */
+const GATE_PROBE_AGENTS = new Set(["nop", "oracle"]);
+
 function initialTarget(agent: AgentRosterEntry): RunTargetSelection | null {
   if (agent.state !== "available") return null;
+  if (GATE_PROBE_AGENTS.has(agent.name)) return null;
   const liveModels = agent.modelCatalog.models;
   const providerModelId = liveModels
     ? agent.modelCatalog.freshness === "fresh"
@@ -319,8 +477,10 @@ export function resolveRunTargets(
   roster: readonly AgentRosterEntry[],
   chosenTargets: readonly RunTargetSelection[] | null,
 ): readonly RunTargetSelection[] {
-  if (chosenTargets === null) return selectAvailableTargets(roster, []);
-  if (chosenTargets.length === 0) return [];
+  /* No silent default (principal, 2026-08-26: "nothing should default to
+     anything — it should be pick your own"). An unset selection is empty,
+     not the roster's first runnable agent. */
+  if (chosenTargets === null || chosenTargets.length === 0) return [];
   return selectAvailableTargets(roster, chosenTargets);
 }
 
@@ -362,8 +522,21 @@ export function runTargetRefusal(
       return "All ordered targets must use one credential.";
     }
     if (agent.modelCatalog.models) {
+      /* Catalog health precedes the missing-pick nudge — "Pick a model"
+         over an empty dropdown was a dead end (Devin, PR 101). */
       if (agent.modelCatalog.freshness !== "fresh") {
         return agent.modelCatalog.reason ?? "unavailable";
+      }
+      if (!agent.modelCatalog.models.some((candidate) => candidate.available)) {
+        return (
+          agent.modelCatalog.models[0]?.availabilityReason ??
+          "No models are currently available for this harness."
+        );
+      }
+      if (!target.providerModelId) {
+        /* Model selects start empty on purpose (no defaults) -- name the
+           missing pick instead of the catch-all "unavailable". */
+        return "Pick a model to start the run.";
       }
       const model = agent.modelCatalog.models.find(
         (candidate) => candidate.providerModelId === target.providerModelId,
@@ -371,10 +544,11 @@ export function runTargetRefusal(
       if (!model?.available) {
         return model?.availabilityReason ?? "unavailable";
       }
-    } else if (
-      target.providerModelId &&
-      !agent.modelCatalog.choices.includes(target.providerModelId)
-    ) {
+    } else if (!target.providerModelId) {
+      if (agent.modelCatalog.choices.length > 0) {
+        return "Pick a model to start the run.";
+      }
+    } else if (!agent.modelCatalog.choices.includes(target.providerModelId)) {
       return "The selected model is no longer in the server roster.";
     }
   }
@@ -407,29 +581,281 @@ function GateIndicator({ check }: { check: GateCheck }) {
   );
 }
 
+/* The judge mirrors the agent block (principal, 2026-08-27: "choose either a
+   provider (openrouter) harness(agy) and model.. backend doesnt make
+   sense"): pick the judge, then its model, then a credential of the provider
+   that judge needs. A provider judge routes `openrouter/<model>` through
+   rewardkit's LLMJudge; a CLI judge names the agent plus REWARDKIT_MODEL. */
+const JUDGE_SOURCES = [
+  { id: "openrouter", label: "openrouter — provider model", provider: "openrouter" },
+  {
+    id: "agy",
+    label: "agy — Antigravity CLI",
+    provider: "antigravity",
+    /* Proven live (job 3990fc52, 2026-08-27): apex-agents-env:0.2.0 bakes a
+       rewardkit that predates the agy patch, so in-container grading fails.
+       Selectable again when the rebuilt image ships (ticket 137). */
+    disabledReason: "verifier image 0.2.0 lacks the agy judge — image rebuild pending",
+  },
+  { id: "claude-code", label: "claude-code — Claude CLI", provider: "anthropic" },
+  { id: "codex", label: "codex — Codex CLI", provider: "openai" },
+] as const;
+
+const JUDGE_SOURCE_PROVIDER: Record<string, string> = Object.fromEntries(
+  JUDGE_SOURCES.map((source) => [source.id, source.provider]),
+);
+
+/* No hardcoded judge model lists (principal, 2026-08-27: "i want the
+   list.. query the models and then use that"): GET /judges/models
+   enumerates codex live from the account (`codex debug models`) and serves
+   agy/claude from the reviewed registry; openrouter reuses the roster's
+   live catalog. The frozen gpt-5.2 this replaced rotted into a 400. */
+
 function EmptyRun({
+  agents,
+  target,
+  onPickAgent,
+  onPickModel,
+  judgeCredentialId,
+  onPickJudgeCredential,
+  judgeBackend,
+  onPickJudgeBackend,
+  judgeModel,
+  onPickJudgeModel,
+  judgeChoices,
+  judgeSources,
   onRun,
   disabled,
   status,
+  jobError,
   unavailableReason,
 }: {
+  agents: readonly AgentRosterEntry[];
+  target: RunTargetSelection | null;
+  onPickAgent: (name: string) => void;
+  onPickModel: (providerModelId: string) => void;
+  judgeCredentialId: string;
+  onPickJudgeCredential: (id: string) => void;
+  judgeBackend: string;
+  onPickJudgeBackend: (backend: string) => void;
+  judgeModel: string;
+  onPickJudgeModel: (model: string) => void;
+  judgeChoices: readonly Credential[];
+  judgeSources: readonly JudgeSourceCatalog[];
   onRun: () => void;
   disabled: boolean;
   status?: string;
+  jobError?: string | null;
   unavailableReason?: string | null;
 }) {
+  const running = status === "pending" || status === "running";
+  const selectedAgent = agents.find((agent) => agent.name === target?.harness);
+  /* Unavailable models stay listed, disabled with their reason — dropping
+     them left a "pick a model" demand with nothing to pick (Devin, PR 101). */
+  const models = selectedAgent?.modelCatalog.models
+    ? selectedAgent.modelCatalog.models.map((model) => ({
+        id: model.providerModelId,
+        available: model.available,
+        reason: model.availabilityReason ?? "unavailable",
+      }))
+    : (selectedAgent?.modelCatalog.choices ?? []).map((id) => ({
+        id,
+        available: true,
+        reason: "",
+      }));
+  /* A provider judge picks from the live credential-derived catalog the
+     roster already carries; a CLI judge picks from the served judge
+     catalog (codex enumerated live from the account). */
+  const openrouterCatalog = agents.find(
+    (agent) =>
+      agent.credentialProvider === "openrouter" &&
+      agent.modelCatalog.models &&
+      agent.modelCatalog.freshness === "fresh",
+  )?.modelCatalog.models;
+  const judgeSource = judgeSources.find((source) => source.id === judgeBackend);
+  const judgeModelChoices =
+    judgeBackend === "openrouter"
+      ? (openrouterCatalog ?? [])
+          .filter((model) => model.available)
+          .map((model) => ({ slug: model.providerModelId, efforts: [] as readonly string[] }))
+      : (judgeSource?.models ?? []);
+  const judgeCredentialChoices = judgeChoices.filter(
+    (credential) =>
+      !credential.revokedAt &&
+      credential.provider === JUDGE_SOURCE_PROVIDER[judgeBackend],
+  );
+  /* The run recipe lives HERE, in the space the run will fill — the top bar
+     was too compact to explain itself (principal, 2026-08-26: "pick the
+     agent and the judge beforehand"). */
   return (
     <div className="grid flex-1 place-content-center justify-items-center gap-3 p-10 text-center text-faint">
       <div className="text-[26px] opacity-35">◈</div>
       <h3 className="text-sm font-medium text-muted">
-        {status === "pending" || status === "running" ? "Run in progress" : "No run selected"}
+        {running ? "Run in progress" : "Set up a run"}
       </h3>
-      <p className="max-w-[270px] text-[12.5px] leading-relaxed">
-        {status === "pending" || status === "running"
-          ? "Harbor is running this task. Its trial will open when ingestion finishes."
-          : unavailableReason ??
-            "Select an available agent to launch this task through Harbor."}
-      </p>
+      {/* A run that dies before producing a trial used to bounce back to
+          this form with no explanation (principal, 2026-08-27: "when i
+          clicked run it went to the setup screen instead of running"). */}
+      {!running && status === "failed" ? (
+        <p className="max-w-[340px] font-mono text-[10.5px] text-err">
+          last run failed{jobError ? `: ${jobError}` : ""}
+        </p>
+      ) : null}
+      {running ? (
+        <p className="max-w-[270px] text-[12.5px] leading-relaxed">
+          Harbor is running this task. Its trial will open when ingestion
+          finishes.
+        </p>
+      ) : (
+        <div className="grid w-[340px] gap-2 text-left">
+          <label className="grid gap-1 font-mono text-[10.5px] text-faint">
+            agent
+            <select
+              className="input"
+              value={target?.harness ?? ""}
+              onChange={(event) => onPickAgent(event.target.value)}
+            >
+              <option value="">choose an agent…</option>
+              {agents
+                .filter(
+                  (agent) =>
+                    agent.name !== "nop" &&
+                    agent.name !== "oracle" &&
+                    agent.state === "available",
+                )
+                .map((agent) => (
+                  <option key={agent.name} value={agent.name}>
+                    {agent.name}
+                  </option>
+                ))}
+            </select>
+          </label>
+          {/* Only a harness with a model catalog asks for a model — the rest
+              go straight to the judge picks (principal, 2026-08-27: "select
+              judge only as some are just models.. then pick the model if a
+              cli agent comes up"). */}
+          {selectedAgent && models.length > 0 ? (
+            <label className="grid gap-1 font-mono text-[10.5px] text-faint">
+              model
+              <select
+                className="input"
+                value={target?.providerModelId ?? ""}
+                onChange={(event) => onPickModel(event.target.value)}
+              >
+                <option value="">choose a model…</option>
+                {models.map((model) => (
+                  <option
+                    key={model.id}
+                    value={model.id}
+                    disabled={!model.available}
+                  >
+                    {model.available ? model.id : `${model.id} — ${model.reason}`}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
+          {/* The judge mirrors the agent block: pick the judge, then its
+              model, then a credential of the provider that judge needs
+              (principal, 2026-08-27: "it is not too different from the
+              agent"). */}
+          <label className="grid gap-1 font-mono text-[10.5px] text-faint">
+            judge
+            <select
+              className="input"
+              value={judgeBackend}
+              onChange={(event) => onPickJudgeBackend(event.target.value)}
+            >
+              <option value="">none — judge-graded runs finish unscored</option>
+              {JUDGE_SOURCES.map((source) => {
+                const reason =
+                  "disabledReason" in source ? source.disabledReason : undefined;
+                return (
+                  <option
+                    key={source.id}
+                    value={source.id}
+                    disabled={Boolean(reason)}
+                    title={reason}
+                  >
+                    {source.label}
+                    {reason ? ` — ${reason}` : ""}
+                  </option>
+                );
+              })}
+            </select>
+          </label>
+          {judgeBackend ? (
+            <label className="grid gap-1 font-mono text-[10.5px] text-faint">
+              judge model
+              <select
+                className="input"
+                value={judgeModel}
+                onChange={(event) => onPickJudgeModel(event.target.value)}
+              >
+                {judgeBackend === "openrouter" ? (
+                  /* A provider judge IS its model -- no CLI default exists. */
+                  <option value="">choose a judge model…</option>
+                ) : (
+                  <option value="">{judgeBackend} CLI default model</option>
+                )}
+                {judgeModelChoices.map((model) => (
+                  <option key={model.slug} value={model.slug}>
+                    {model.slug}
+                    {judgeBackend === "agy" && model.efforts.length
+                      ? ` (effort ${model.efforts[0]})`
+                      : ""}
+                  </option>
+                ))}
+              </select>
+              {judgeSource?.state === "live" ? (
+                <span className="text-[10px] text-faint">
+                  live from the account catalog
+                </span>
+              ) : null}
+              {judgeSource?.state === "unavailable" ? (
+                <span className="text-[10px] text-warn">
+                  catalog unavailable
+                  {judgeSource.reason ? ` — ${judgeSource.reason}` : ""}
+                </span>
+              ) : null}
+            </label>
+          ) : null}
+          {/* Credential self-satisfies like the agent's (one match = it IS
+              the credential); a select only for a genuine choice. */}
+          {judgeBackend && judgeCredentialChoices.length > 1 ? (
+            <label className="grid gap-1 font-mono text-[10.5px] text-faint">
+              judge credential
+              <select
+                className="input"
+                value={judgeCredentialId}
+                onChange={(event) => onPickJudgeCredential(event.target.value)}
+              >
+                <option value="">choose a judge credential…</option>
+                {judgeCredentialChoices.map((credential) => (
+                  <option key={credential.id} value={credential.id}>
+                    {credential.label} ({credential.provider})
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
+          {judgeBackend && judgeCredentialChoices.length === 1 ? (
+            <span className="font-mono text-[10px] text-faint">
+              judge credential: {judgeCredentialChoices[0].label} (
+              {judgeCredentialChoices[0].provider})
+            </span>
+          ) : null}
+          {judgeBackend && judgeCredentialChoices.length === 0 ? (
+            <span className="font-mono text-[10px] text-warn">
+              no {JUDGE_SOURCE_PROVIDER[judgeBackend]} credential in the vault
+              — register one in settings
+            </span>
+          ) : null}
+          {unavailableReason ? (
+            <p className="font-mono text-[10.5px] text-warn">{unavailableReason}</p>
+          ) : null}
+        </div>
+      )}
       <Button onClick={onRun} disabled={disabled}>
         ▸ Run
       </Button>

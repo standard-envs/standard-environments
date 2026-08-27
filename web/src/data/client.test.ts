@@ -489,7 +489,7 @@ describe("fetchCriteria / fetchTrials", () => {
   /** The workbench's Run button binds to `trials[0]`, so ordering is load-bearing. */
   it("orders trials newest-first", async () => {
     const trials = await client.fetchTrials(fixtures.TASK_ID);
-    const times = trials.map((t) => Date.parse(t.startedAt));
+    const times = trials.map((t) => Date.parse(t.startedAt ?? ""));
     expect([...times].sort((a, b) => b - a)).toEqual(times);
   });
 });

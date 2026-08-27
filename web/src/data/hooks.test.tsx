@@ -12,6 +12,7 @@ import {
 import * as fixtures from "./fixtures";
 import * as api from "./client";
 import * as authoringApi from "./authoring-client";
+import * as datasetApi from "./dataset-client";
 import * as forkComparisonApi from "./fork-comparison-client";
 import * as streamApi from "./trial-stream";
 import {
@@ -1566,6 +1567,7 @@ describe("the actions envelope", () => {
         "criteria.setStatement",
         "criteria.setWeight",
         "grade.setGroundTruth",
+        "task.runGate",
         "task.setInstruction",
         "task.setTitle",
         "ui.openCriterion",
@@ -1631,6 +1633,41 @@ describe("invalidation", () => {
           ?.weight,
       ).toBe(7),
     );
+  });
+
+  it("refreshes the live preview workspace after a gate run", async () => {
+    const load = vi
+      .spyOn(authoringApi, "loadTaskPreviewWorkspace")
+      .mockResolvedValue({ task: fixtures.task, criteria: fixtures.criteria });
+    vi.spyOn(api, "startGateRun").mockResolvedValue();
+    const runs = vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({
+      items: [],
+      apiListingIsOwnTrialsOnly: false,
+    });
+    const { Wrapper } = wrapper();
+    const { result } = renderHook(
+      () =>
+        useWorkspace(
+          "22222222-2222-4222-8222-222222222222",
+          undefined,
+          intents,
+          "u1",
+        ),
+      { wrapper: Wrapper },
+    );
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(load).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await result.current.actions["task.runGate"]?.();
+    });
+
+    /* The live workbench displays the preview-workspace query; a gate run
+       must invalidate that root, not only "task" (Devin, PR 101). */
+    await waitFor(() => expect(load.mock.calls.length).toBeGreaterThan(1));
+    /* The runs column refetches too: its key nests under the "task" root,
+       which prefix-matching invalidation reaches (Devin, PR 101 r12). */
+    await waitFor(() => expect(runs.mock.calls.length).toBeGreaterThan(1));
   });
 
   it("makes a ground-truth write visible on the grade report", async () => {
