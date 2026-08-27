@@ -692,10 +692,9 @@ export function useWorkspace(
               : "running",
           score: run.reward,
           costUsd: run.costUsd,
-          // The run row carries the wire started_at; an empty string here
-          // parsed to NaN dates downstream (Devin, PR 99). Empty only while
-          // the trial is queued and has no start at all.
-          startedAt: run.startedAt ?? "",
+          // The run row carries the wire started_at; null while queued —
+          // never an empty string, which parses to NaN (Devin, PR 99/101).
+          startedAt: run.startedAt,
         }),
       );
     },
@@ -938,12 +937,16 @@ export function useWorkspace(
     grade,
   ];
 
+  /* The runs column is auxiliary: its fetch failing must not blank the whole
+     workspace (Devin, PR 101) — the column renders empty and the task page
+     stands. Every other query stays page-fatal. */
+  const fatalQueries = queries.filter((q) => q !== trials);
   return {
     isLoading:
       queries.some((q) => q.isPending && q.fetchStatus !== "idle") ||
       (liveReference && liveTranscript.isPending),
     error:
-      (queries.find((q) => q.error)?.error as Error | undefined) ??
+      (fatalQueries.find((q) => q.error)?.error as Error | undefined) ??
       (liveReference ? liveTranscript.error : null),
     resources,
     actions,

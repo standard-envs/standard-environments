@@ -530,6 +530,8 @@ export interface TrialSummary {
   readonly score: number | null;
   /** Null on subscription-billed runs: there is no metered cost to report. */
   readonly costUsd: number | null;
-  readonly startedAt: string;
+  /** Null while the trial is queued — never an empty string, which parses
+      to NaN dates downstream (Devin, PR 101). */
+  readonly startedAt: string | null;
 }
 export * from "./atif";
