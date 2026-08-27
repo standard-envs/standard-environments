@@ -138,6 +138,10 @@ RUN test -n "${REWARDKIT_WHEEL}" \
     && test -n "${REWARDKIT_COMMIT}" \
     && uv pip install --no-cache \
         "harbor-rewardkit[all] @ file:///stage/${REWARDKIT_WHEEL}" \
+        # markitdown rides the [all] extra with an open range upstream; the
+        # == below is the version measured in the 0.4.0 build (repo rule 1:
+        # a range is a standing invitation to a hijacked patch release).
+        "markitdown==0.1.7" \
         # ge-core runtime; local packages are installed --no-deps below
         "pydantic==2.13.4" \
         "pydantic-settings==2.15.0" \
