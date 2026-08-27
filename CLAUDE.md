@@ -141,6 +141,14 @@ way these decide.
    was below the physical floor and silently mandated the design its own prose argued against.
    If a target cannot be met by a perfect implementation, the target is the bug.
 
+9. **One-offs are the debt; the registry is the design (principal, 2026-08-27).**
+   A provider, membership/subscription, catalog, or credential fact stated in
+   two places is a bug even when both places are right. Prefer one declarative
+   row a new case is added to (`SHAPED_JUDGE_MODELS` over the if-chain it
+   replaced). When a fix wants a special case, first ask which table it should
+   be a row in; if the table doesn't exist yet, note it in the 138.A debt
+   register rather than adding branch number four.
+
 11. **No comment or docstring body over 2 lines (principal ruling, 2026-08-27).**
     State the constraint, cite the ruling/PR if needed, stop. History and
     reasoning essays belong in tickets and commit messages, not the code.
