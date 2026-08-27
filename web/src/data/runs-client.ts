@@ -88,16 +88,20 @@ export type RunSortOrder = "asc" | "desc";
 /** The server's own ceiling (`settings.max_page_size`); more is refused. */
 export const MAX_RUN_PAGE = 200;
 
+/* Reconciled against the landed RunRead (integration, 2026-08-27): the API
+   serves task_org / dataset_id+dataset_name / agents[] / models[] /
+   best_reward; this seam folds them onto the page-facing Run shape. */
 const runWireSchema = z.object({
   job_id: z.string().uuid(),
   task_id: z.string().uuid().nullable().default(null),
   task_name: z.string().nullable().default(null),
-  org: z.string().nullable().default(null),
-  dataset: z.string().nullable().default(null),
-  agent: z.string().nullable().default(null),
-  model: z.string().nullable().default(null),
+  task_org: z.string().nullable().default(null),
+  dataset_id: z.string().uuid().nullable().default(null),
+  dataset_name: z.string().nullable().default(null),
+  agents: z.array(z.string()).default([]),
+  models: z.array(z.string()).default([]),
   status: z.enum(["pending", "running", "succeeded", "failed", "cancelled"]),
-  reward: z.number().nullable().default(null),
+  best_reward: z.number().nullable().default(null),
   cost_usd: z.number().nullable().default(null),
   /**
    * Fully public on a public run (principal ruling 5, 2026-08-27): error text
@@ -241,12 +245,14 @@ function runFromWire(wire: z.infer<typeof runWireSchema>): Run {
     jobId: wire.job_id,
     taskId: wire.task_id,
     taskName: wire.task_name,
-    org: wire.org,
-    dataset: wire.dataset,
-    agent: wire.agent,
-    model: wire.model,
+    org: wire.task_org,
+    /* Group by the human name, fall back to the id — a run whose task left
+       its dataset still lands in a bucket rather than vanishing. */
+    dataset: wire.dataset_name ?? wire.dataset_id,
+    agent: wire.agents.join(" + ") || null,
+    model: wire.models.join(" + ") || null,
     status: wire.status,
-    reward: wire.reward,
+    reward: wire.best_reward,
     costUsd: wire.cost_usd,
     lastError: wire.last_error,
     submittedAt: wire.submitted_at,

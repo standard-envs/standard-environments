@@ -4149,6 +4149,18 @@
               }
             ],
             "title": "Judge Credential Id"
+          },
+          "quality_estimated_usd": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quality Estimated Usd"
           }
         },
         "title": "GateRunRequest",
@@ -13852,7 +13864,7 @@
     },
     "/tasks/{task_id}/gate": {
       "post": {
-        "description": "Queue the two-rung gate: nop must score 0.0, oracle must score 1.0.\n\n202, not 200: the run is two container trials and takes as long as the task\ntakes. The result lands on `GET /tasks/{task_id}` under `validity_gate`,\nwhere `outcome` names it in SPEC 8.4b's vocabulary.\n\n**Author or admin only.** It spends metered money against the caller's\nceiling on someone else's bytes, and after 007 every contributor can see the\nwhole benchmark corpus -- so \"anyone who can read the task\" would mean any\ncontributor can queue 480 metered runs. Reviewers are deliberately not\nincluded: a reviewer who needs a gate run needs the author to ask for one,\nwhich keeps the spend attached to the person who owns the task.\n\n`SpendRefused` becomes a 402 rather than a 400. The request is well-formed\nand the caller is authorized; what is missing is budget, and that is the one\nthing a client can actually act on by topping up.",
+        "description": "Queue the gate ladder: nop 0.0, then oracle 1.0, then the check rung.\n\nThe third rung is Harbor's `analyze` phase (a) and it runs only when the\ncaller holds a credential its agent can authenticate with -- see below.\n\n202, not 200: the run is container trials and takes as long as the task\ntakes. The result lands on `GET /tasks/{task_id}` under `validity_gate`,\nwhere `outcome` names it in SPEC 8.4b's vocabulary.\n\n**Author or admin only.** It spends metered money against the caller's\nceiling on someone else's bytes, and after 007 every contributor can see the\nwhole benchmark corpus -- so \"anyone who can read the task\" would mean any\ncontributor can queue 480 metered runs. Reviewers are deliberately not\nincluded: a reviewer who needs a gate run needs the author to ask for one,\nwhich keeps the spend attached to the person who owns the task.\n\n`SpendRefused` becomes a 402 rather than a 400. The request is well-formed\nand the caller is authorized; what is missing is budget, and that is the one\nthing a client can actually act on by topping up.",
         "operationId": "createGateRun",
         "parameters": [
           {

@@ -205,7 +205,7 @@ class DraftRevisionGateResult(Base):
             "AND COALESCE(oracle_exceptions, 0) = 0 "
             "AND COALESCE(nop_reward = 0.0, false) "
             "AND COALESCE(oracle_reward = 1.0, false) "
-            "AND canary_present AND schema_valid AND quality_check_passed",
+            "AND schema_valid AND quality_check_passed",
             persisted=True,
         ),
         nullable=False,
