@@ -204,10 +204,13 @@ def refused_job_env_selector_names(env: Mapping[str, str]) -> frozenset[str]:
         and model is not None
         and AGY_JUDGE_MODEL_EFFORTS.get(model, frozenset())
     ):
+        # Name the ABSENT selector, not the model (Devin, PR 101): the
+        # actionable fix is adding AGY_MODEL_EFFORT, and a refusal naming
+        # REWARDKIT_MODEL sent the caller to change the wrong field.
+        refused.add("AGY_MODEL_EFFORT")
         # Effort-tiered agy slugs hard-reject at agy arg-parse time when
         # --effort is absent; refusing here fails the submit instead of the
         # grading subprocess.
-        refused.add("REWARDKIT_MODEL")
     return frozenset(refused)
 
 
