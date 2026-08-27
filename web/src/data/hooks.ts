@@ -693,10 +693,9 @@ export function useWorkspace(
               : "running",
           score: run.reward,
           costUsd: run.costUsd,
-          // The run row carries the wire started_at; an empty string here
-          // parsed to NaN dates downstream (Devin, PR 99). Empty only while
-          // the trial is queued and has no start at all.
-          startedAt: run.startedAt ?? "",
+          // The run row carries the wire started_at; null while queued —
+          // never an empty string, which parses to NaN (Devin, PR 99/101).
+          startedAt: run.startedAt,
         }),
       );
     },
@@ -966,18 +965,23 @@ export function useWorkspace(
    *
    * It used to be "whichever query failed first", which meant an ungraded
    * trial (`fetchGrade` throws when no aggregate reward exists yet), an
-   * unstarted transcript, or a single dropped stream socket each blanked the
-   * entire trial page — the reader lost the transcript they came for because
-   * the *grade* was missing. Every other resource is absent rather than fatal:
-   * `resources` simply has no key for it, and each surface renders its own
-   * "not graded" / "not started" state. Only a task that will not load leaves
-   * nothing to render around.
+   * unstarted transcript, a dropped stream socket, or a failed runs-column
+   * fetch each blanked the entire page. Every other resource is absent
+   * rather than fatal: `resources` simply has no key for it, and each
+   * surface renders its own "not graded" / "not started" / empty state.
+   * Only a task that will not load leaves nothing to render around — and
+   * with an identity, the task load IS the preview-workspace query.
    */
   return {
     isLoading:
       queries.some((q) => q.isPending && q.fetchStatus !== "idle") ||
       (liveReference && liveTranscript.isPending),
-    error: ((authoringMode ? authoring.error : task.error) as Error | null) ?? null,
+    error:
+      ((authoringMode
+        ? authoring.error
+        : liveWorkspace
+          ? previewWorkspace.error
+          : task.error) as Error | null) ?? null,
     resources,
     actions,
   };
