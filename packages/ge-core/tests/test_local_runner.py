@@ -3055,6 +3055,10 @@ def test_judge_model_pairings_outside_the_measured_catalog_are_refused(
         ("REWARDKIT_MODEL", "opaque-renewable-material-4f72c9a8"),
         ("REWARDKIT_JUDGE", "anthropic/claude-sonnet-4-6"),
         ("REWARDKIT_JUDGE", "antigravity-cli"),
+        # Python `$` admits a trailing newline the DB CHECK refuses; fullmatch
+        # keeps the app and database anchors in agreement (Devin, PR 101).
+        ("REWARDKIT_MODEL", "gpt-5.6\n"),
+        ("REWARDKIT_JUDGE", "openrouter/openai/gpt-5.6\n"),
     ],
 )
 def test_extra_env_refuses_every_unapproved_value_under_an_allowed_name(
@@ -3066,6 +3070,13 @@ def test_extra_env_refuses_every_unapproved_value_under_an_allowed_name(
         runner._child_env(_spec(extra_env={name: value}))
 
     assert value not in str(excinfo.value)
+
+
+def test_shape_helpers_refuse_trailing_newlines() -> None:
+    from ge_core.models.job_env import is_codex_judge_model, is_openrouter_judge_route
+
+    assert not is_codex_judge_model("gpt-5.6\n")
+    assert not is_openrouter_judge_route("openrouter/openai/gpt-5.6\n")
 
 
 def _write_interpolation_probe(tmp_path: Path) -> tuple[Path, Path]:

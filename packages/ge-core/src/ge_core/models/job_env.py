@@ -13,7 +13,7 @@ transport. It must not broaden this bootstrap-process allowlist.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from types import MappingProxyType
 
 from ge_core.harbor.agy_models import AGY_MODELS
@@ -26,6 +26,7 @@ __all__ = [
     "JOB_ENV_SELECTOR_VALUES",
     "JUDGE_MODEL_VALUES",
     "OPENROUTER_JUDGE_ROUTE_PATTERN",
+    "SHAPED_JUDGE_MODELS",
     "is_codex_judge_model",
     "is_openrouter_judge_route",
     "safe_job_env_selectors",
@@ -85,8 +86,9 @@ _CODEX_JUDGE_MODEL = re.compile(CODEX_JUDGE_MODEL_PATTERN)
 
 
 def is_codex_judge_model(value: str) -> bool:
-    """Whether *value* is an admissible codex judge model by reviewed shape."""
-    return bool(_CODEX_JUDGE_MODEL.match(value)) and "sk-" not in value
+    """Admissible codex judge model by reviewed shape. ``fullmatch``: Python's
+    ``$`` admits a trailing newline the DB CHECK refuses (Devin, PR 101)."""
+    return bool(_CODEX_JUDGE_MODEL.fullmatch(value)) and "sk-" not in value
 
 
 #: Exact non-secret values intentionally consumed by the pinned RewardKit
@@ -130,8 +132,9 @@ _OPENROUTER_JUDGE_ROUTE = re.compile(OPENROUTER_JUDGE_ROUTE_PATTERN)
 
 
 def is_openrouter_judge_route(value: str) -> bool:
-    """Whether *value* names an OpenRouter LLM-judge route by reviewed shape."""
-    return bool(_OPENROUTER_JUDGE_ROUTE.match(value)) and "sk-" not in value
+    """OpenRouter LLM-judge route by reviewed shape. ``fullmatch`` for DB
+    CHECK parity on trailing newlines (see ``is_codex_judge_model``)."""
+    return bool(_OPENROUTER_JUDGE_ROUTE.fullmatch(value)) and "sk-" not in value
 
 
 JOB_ENV_SELECTOR_HELP = (
@@ -147,16 +150,24 @@ JOB_ENV_SELECTOR_HELP = (
 )
 
 
+#: Judges whose model values are admitted by reviewed SHAPE (queryable,
+#: unfreezable catalogs). A new shaped provider is a row here, not a branch.
+SHAPED_JUDGE_MODELS: Mapping[str, Callable[[str], bool]] = MappingProxyType(
+    {"codex": is_codex_judge_model}
+)
+
+#: Name-level value shapes a selector admits besides its enumerated values:
+#: routed judge values, plus every shaped judge's model rule.
+_SELECTOR_SHAPES: tuple[tuple[str, Callable[[str], bool]], ...] = (
+    ("REWARDKIT_JUDGE", is_openrouter_judge_route),
+    *(("REWARDKIT_MODEL", admits) for admits in SHAPED_JUDGE_MODELS.values()),
+)
+
+
 def is_approved_job_env_selector(name: str, value: str) -> bool:
     """Whether ``name=value`` is a reviewed selector pair (exact or shaped).
-
-    Name-level only -- the codex shape necessarily overlaps the enumerable
-    model values, so which rule a model value must satisfy is decided by the
-    complete-mapping check, where the judge is known.
-    """
-    if name == "REWARDKIT_JUDGE" and is_openrouter_judge_route(value):
-        return True
-    if name == "REWARDKIT_MODEL" and is_codex_judge_model(value):
+    Name-level only; which judge's rule binds is the complete-mapping check."""
+    if any(shaped == name and admits(value) for shaped, admits in _SELECTOR_SHAPES):
         return True
     return value in JOB_ENV_SELECTOR_VALUES.get(name, ())
 
@@ -182,9 +193,10 @@ def refused_job_env_selector_names(env: Mapping[str, str]) -> frozenset[str]:
     judge = env.get("REWARDKIT_JUDGE")
     model = env.get("REWARDKIT_MODEL")
     if "REWARDKIT_MODEL" in env:
+        shaped = SHAPED_JUDGE_MODELS.get(judge or "")
         model_ok = (
-            is_codex_judge_model(model or "")
-            if judge == "codex"
+            shaped(model or "")
+            if shaped is not None
             else model in JUDGE_MODEL_VALUES.get(judge or "", ())
         )
         if not model_ok:
