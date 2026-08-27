@@ -76,12 +76,17 @@ async def stream_trial(
         nonlocal cursor
         previous_meta = resolved.meta
         degraded_announced = False
+        tick = 0
         yield _sse("state", _public_meta(previous_meta))
         while True:
-            if not await may_continue_trial_stream(session, principal, resolved):
+            # Re-authorize every 2nd tick (1s): halves per-stream connection
+            # churn (Devin, PR 102) inside the <=2s revocation bound its test pins.
+            if tick % 2 == 0:
+                if not await may_continue_trial_stream(session, principal, resolved):
+                    await session.close()
+                    return
                 await session.close()
-                return
-            await session.close()
+            tick += 1
             meta = await asyncio.to_thread(read_meta, resolved.trial_dir)
             if meta is None:
                 yield _sse(
