@@ -101,7 +101,9 @@ const target: RunTargetSelection = {
 };
 
 const runtimeDefaultTarget: RunTargetSelection = {
-  harness: "oracle",
+  // A real agent name: "oracle" is a gate probe now (ticket 135) and is
+  // never offered as a run target, which is its own test below.
+  harness: "goose",
   credentialId: CREDENTIAL_ID,
   credentialSource: "byo_api_key",
 };
@@ -216,13 +218,21 @@ describe("selectAvailableTargets", () => {
   });
 
   it("falls back to the first available agent when no live catalog is selectable", () => {
-    const roster = [runtimeDefaultAgent("oracle"), staleAgent("aider")];
+    const roster = [runtimeDefaultAgent("goose"), staleAgent("aider")];
+
+    expect(selectAvailableTargets(roster, [])).toEqual([runtimeDefaultTarget]);
+  });
+
+  it("never falls back to a gate probe", () => {
+    // nop/oracle run through the task's Run-gate button (ticket 135); a
+    // roster where they lead must not make them the silent default.
+    const roster = [runtimeDefaultAgent("oracle"), runtimeDefaultAgent("goose")];
 
     expect(selectAvailableTargets(roster, [])).toEqual([runtimeDefaultTarget]);
   });
 
   it("refuses a target list that mixes live and runtime-default harnesses", () => {
-    const roster = [liveAgent("aider"), runtimeDefaultAgent("oracle")];
+    const roster = [liveAgent("aider"), runtimeDefaultAgent("goose")];
     const mixed = [target, runtimeDefaultTarget];
 
     expect(selectAvailableTargets(roster, mixed)).toEqual([]);
@@ -231,10 +241,12 @@ describe("selectAvailableTargets", () => {
 });
 
 describe("resolveRunTargets", () => {
-  it("derives a default only until the contributor has chosen for themselves", () => {
+  it("never derives a default — an unset selection is empty", () => {
+    // Principal ruling (2026-08-26): "nothing should default to anything —
+    // it should be pick your own."
     const roster = [runtimeDefaultAgent("oracle"), liveAgent("aider")];
 
-    expect(resolveRunTargets(roster, null)).toEqual([target]);
+    expect(resolveRunTargets(roster, null)).toEqual([]);
     expect(resolveRunTargets(roster, [])).toEqual([]);
     expect(resolveRunTargets(roster, [target])).toEqual([target]);
   });

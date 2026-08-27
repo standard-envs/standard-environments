@@ -714,6 +714,51 @@ export async function loadAuthoringWorkspace(
   };
 }
 
+/**
+ * The read-only live workspace for one immutable task — everything the run
+ * surface needs from a single GET, no draft created and none required.
+ * Imported benchmark tasks refuse draft creation (correctly), which is why
+ * the run page must never load through the authoring path.
+ */
+export async function loadTaskPreviewWorkspace(
+  taskId: string,
+  devUserId: string,
+): Promise<{ task: Task; criteria: CriteriaSet }> {
+  const wire = z
+    .object({
+      task: taskWireSchema,
+      validity_gate: gateWireSchema.nullable(),
+      instruction: z.string(),
+      criteria: taskCriteriaWireSchema,
+      can_edit: z.boolean(),
+    })
+    .parse(await authoringJson(`/tasks/${taskId}/workspace`, devUserId));
+  const task = wire.task;
+  return {
+    task: {
+      id: task.task_id,
+      org: task.org,
+      name: task.name,
+      version: String(task.version),
+      digest: task.digest,
+      title: task.title,
+      instruction: wire.instruction,
+      domain: task.domain,
+      harborVersion: task.task_format_version ?? task.profile_version ?? "unknown",
+      contributorId: task.contributor_id,
+      updatedAt: task.created_at,
+      apps: task.app_slugs.map((slug) => ({ id: slug, name: slug })),
+      gate: gateChecks(wire.validity_gate ?? task.validity_gate),
+      state: task.state,
+      provenance: task.provenance,
+    },
+    criteria: mapCriteria({
+      ...wire.criteria,
+      revision_id: "00000000-0000-0000-0000-000000000000",
+    }),
+  };
+}
+
 export async function writeAuthoringInstruction(
   workspace: AuthoringWorkspace,
   instruction: string,

@@ -46,6 +46,12 @@ from ge_core.models.credential import (
     CredentialKind,
     CredentialProvider,
 )
+from ge_core.models.job_env import (
+    AGY_JUDGE_MODEL_EFFORTS,
+    JUDGE_MODEL_VALUES,
+    is_codex_judge_model,
+    is_openrouter_judge_route,
+)
 from ge_core.models.market import CredentialSource
 from ge_core.models.review import ReviewDecision, ReviewState, SubmissionTarget
 from ge_core.models.task import (
@@ -256,33 +262,122 @@ class CodexJobEnvSelectors(BaseModel):
 
 
 class CodexModelJobEnvSelectors(BaseModel):
+    """codex with a pinned judge model from the account catalog.
+
+    The catalog is queryable (`codex debug models`), not freezable -- the
+    frozen `gpt-5.2` literal this replaced rotted into an account-side 400.
+    Shape-validated here; catalog membership is the judge-catalog endpoint's
+    business.
+    """
+
     model_config = ConfigDict(extra="forbid")
 
     REWARDKIT_JUDGE: Literal["codex"]
-    REWARDKIT_MODEL: Literal["gpt-5.2"]
+    REWARDKIT_MODEL: str
+
+    @field_validator("REWARDKIT_MODEL")
+    @classmethod
+    def _shaped_codex_model(cls, value: str) -> str:
+        # Message must not restate any supplied value.
+        if not is_codex_judge_model(value):
+            raise ValueError(
+                "REWARDKIT_MODEL is not an admissible model slug for the "
+                "named judge backend"
+            )
+        return value
+
+
+class ClaudeModelJobEnvSelectors(BaseModel):
+    """claude-code with a pinned judge model (principal, 2026-08-27: "all
+    judges need to be chooseable"). Values validate against the shared
+    registry rather than a second literal list."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    REWARDKIT_JUDGE: Literal["claude-code"]
+    REWARDKIT_MODEL: str
+
+    @field_validator("REWARDKIT_MODEL")
+    @classmethod
+    def _reviewed_for_claude(cls, value: str) -> str:
+        # The message must not restate any supplied value (the judge name
+        # included) -- `_validation_error_without_echo` keeps `msg` verbatim.
+        if value not in JUDGE_MODEL_VALUES["claude-code"]:
+            raise ValueError(
+                "REWARDKIT_MODEL is not reviewed for the named judge backend"
+            )
+        return value
 
 
 class AgyJobEnvSelectors(BaseModel):
-    """`agy`, registered by the pinned RewardKit fork alongside the other two.
-
-    No `REWARDKIT_MODEL` variant, and that is the measured answer rather than
-    an omission: the `agy` backend takes `AGY_MODEL_EFFORT`, not a model name,
-    and no value of either has been exercised through the pinned transport
-    test. A selector with no reviewed consumer is process control wearing
-    configuration's clothing.
-    """
+    """`agy`, registered by the pinned RewardKit fork alongside the other two."""
 
     model_config = ConfigDict(extra="forbid")
 
     REWARDKIT_JUDGE: Literal["agy"]
 
 
+class AgyModelJobEnvSelectors(BaseModel):
+    """agy with a pinned judge model from the measured `agy models` catalog.
+
+    `AGY_MODEL_EFFORT` pairs per slug: required and exact for effort-tiered
+    slugs (agy hard-rejects them without `--effort`), refused for slugs
+    measured to reject the flag.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    REWARDKIT_JUDGE: Literal["agy"]
+    REWARDKIT_MODEL: str
+    AGY_MODEL_EFFORT: str | None = None
+
+    @model_validator(mode="after")
+    def _measured_pairing(self) -> AgyModelJobEnvSelectors:
+        # Messages must not restate any supplied value (the judge name
+        # included) -- `_validation_error_without_echo` keeps `msg` verbatim.
+        efforts = AGY_JUDGE_MODEL_EFFORTS.get(self.REWARDKIT_MODEL)
+        if efforts is None:
+            raise ValueError(
+                "REWARDKIT_MODEL is not a measured slug for the named judge backend"
+            )
+        if efforts and self.AGY_MODEL_EFFORT not in efforts:
+            raise ValueError("AGY_MODEL_EFFORT must be the slug's measured effort")
+        if not efforts and self.AGY_MODEL_EFFORT is not None:
+            raise ValueError("this slug rejects an effort argument")
+        return self
+
+
+class OpenRouterJudgeJobEnvSelectors(BaseModel):
+    """A provider LLM judge: `openrouter/<vendor>/<model>` goes to rewardkit's
+    LLMJudge (litellm routing -- the same consumer as its shipped default).
+    Takes no REWARDKIT_MODEL or effort; the route IS the model pick.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    REWARDKIT_JUDGE: str
+
+    @field_validator("REWARDKIT_JUDGE")
+    @classmethod
+    def _shaped_route(cls, value: str) -> str:
+        # Message must not restate the supplied value.
+        if not is_openrouter_judge_route(value):
+            raise ValueError(
+                "REWARDKIT_JUDGE must be a CLI judge name or an "
+                "openrouter/<vendor>/<model> route"
+            )
+        return value
+
+
 type JobEnvSelectorVariant = (
     NoJobEnvSelectors
+    | ClaudeModelJobEnvSelectors
     | ClaudeJobEnvSelectors
     | CodexModelJobEnvSelectors
     | CodexJobEnvSelectors
+    | AgyModelJobEnvSelectors
     | AgyJobEnvSelectors
+    | OpenRouterJudgeJobEnvSelectors
 )
 
 
@@ -292,7 +387,9 @@ class JobEnvSelectors(RootModel[JobEnvSelectorVariant]):
     root: JobEnvSelectorVariant = Field(default_factory=NoJobEnvSelectors)
 
     def as_mapping(self) -> dict[str, str]:
-        return self.root.model_dump(mode="json")
+        # exclude_none: the agy model variant's absent effort is "not sent",
+        # never AGY_MODEL_EFFORT=null in the persisted mapping.
+        return self.root.model_dump(mode="json", exclude_none=True)
 
     @classmethod
     def from_mapping(cls, env: dict[str, str]) -> JobEnvSelectors:

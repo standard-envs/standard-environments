@@ -7,6 +7,7 @@ start failing.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -39,7 +40,16 @@ from ge_core.ports.runner import JobRunner
 
 
 @pytest.fixture
-def local_settings(tmp_path: Path) -> Settings:
+def local_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Settings:
+    # Hermetic on purpose: Settings loads `.env` from the CURRENT directory,
+    # so a developer checkout whose .env configures real backends (GCS
+    # storage landed in .env with 5cf85f4) silently flips "the defaults" this
+    # fixture exists to pin. chdir into the tmp dir so only code defaults
+    # and explicit kwargs apply; GE_* process env is scrubbed for the same
+    # reason.
+    monkeypatch.chdir(tmp_path)
+    for name in [name for name in os.environ if name.startswith("GE_")]:
+        monkeypatch.delenv(name)
     return Settings(data_dir=tmp_path)
 
 

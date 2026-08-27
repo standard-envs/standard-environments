@@ -479,17 +479,23 @@ def reject_wrong_antigravity_token(secret: str) -> None:
         return
 
     granted = set(scope.split())
-    missing = ANTIGRAVITY_REQUIRED_SCOPES - granted
-    if not missing:
+    # DISPROVEN as a rejection rule (2026-08-26): the principal's
+    # cloud-platform-scoped ~/.gemini/oauth_creds.json was refused here, and
+    # `agy models` then authenticated with that exact file. agy *requests*
+    # its three extra scopes at browser sign-in but does not require them on
+    # API calls, so their absence proves nothing. cloud-platform is the one
+    # scope every working specimen carries; a token without it has no path
+    # to any Google API agy talks to.
+    if "https://www.googleapis.com/auth/cloud-platform" in granted:
+        return
+    if ANTIGRAVITY_REQUIRED_SCOPES & granted:
         return
     raise CredentialShapeRejected(
-        "this is a Google OAuth token, but not an Antigravity one: it is "
-        f"missing {len(missing)} of the scopes `agy` signs in with "
-        f"({', '.join(sorted(missing))}). The most common cause is reaching "
-        "for ~/.gemini/oauth_creds.json, which belongs to the `gemini-cli` "
-        "harness, not this one. Mint an Antigravity token with "
-        "`python -m harbor.agents.installed.antigravity_login` and register "
-        "the file it writes."
+        "this Google OAuth token carries neither the cloud-platform scope "
+        "nor any Antigravity sign-in scope, so `agy` cannot authenticate "
+        "with it. Sign in with `agy` (or `python -m "
+        "harbor.agents.installed.antigravity_login`) and register the token "
+        "file it writes."
     )
 
 

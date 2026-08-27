@@ -1566,6 +1566,7 @@ describe("the actions envelope", () => {
         "criteria.setStatement",
         "criteria.setWeight",
         "grade.setGroundTruth",
+        "task.runGate",
         "task.setInstruction",
         "task.setTitle",
         "ui.openCriterion",

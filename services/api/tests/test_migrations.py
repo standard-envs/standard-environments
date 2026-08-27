@@ -1714,7 +1714,11 @@ def test_dataset_pipeline_migration_descends_from_private_dataset_apps() -> None
 
     assert revision is not None
     assert revision.down_revision == "125b1c2d3e4f"
-    assert scripts.get_heads() == ["117a1b2c3d4e"]
+    # 117's durable claim is its parentage above. Which revision is THE head
+    # changes with every landed migration and is owned by
+    # test_exactly_one_alembic_head; pinning the then-head here made this
+    # test fail for every later migration (it broke on 126).
+    assert len(scripts.get_heads()) == 1
 
 
 def test_authoring_migration_header_matches_the_executable_graph() -> None:

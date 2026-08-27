@@ -38,6 +38,11 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from ge_api.db.base import Base, Timestamp, created_at, pg_enum
 from ge_core.models.credential import CredentialRole
+from ge_core.models.job_env import (
+    CODEX_JUDGE_MODEL_PATTERN,
+    JOB_ENV_SELECTOR_VALUES,
+    OPENROUTER_JUDGE_ROUTE_PATTERN,
+)
 from ge_core.models.market import CredentialSource
 from ge_core.ports.runner import RunStatus
 
@@ -55,15 +60,40 @@ class JobEnv(Base):
 
     The database CHECK admits only the shared registry's exact selector
     name/value pairs.  A deferred database trigger separately validates the
-    complete mapping (``REWARDKIT_MODEL`` requires the Codex judge), while the
-    application and runner repeat both rules before process launch.
+    complete mapping (each ``REWARDKIT_MODEL`` value pairs only with the judge
+    backend it was reviewed for; ``AGY_MODEL_EFFORT`` pairs per measured agy
+    slug), while the application and runner repeat both rules before process
+    launch.  The CHECK expression is derived from the registry so this table
+    cannot drift from the application surface; the migration keeps its own
+    frozen snapshot, and widening the registry without a matching migration
+    fails at row-insert time rather than silently.
     """
 
     __tablename__ = "job_env"
     __table_args__ = (
         sa.CheckConstraint(
-            "(name = 'REWARDKIT_JUDGE' AND value IN ('claude-code', 'codex', 'agy')) "
-            "OR (name = 'REWARDKIT_MODEL' AND value = 'gpt-5.2')",
+            " OR ".join(
+                (
+                    *(
+                        "(name = '{name}' AND value IN ({values}))".format(
+                            name=name,
+                            values=", ".join(f"'{value}'" for value in sorted(values)),
+                        )
+                        for name, values in sorted(JOB_ENV_SELECTOR_VALUES.items())
+                    ),
+                    # The provider LLM-judge route, admitted by the same shape
+                    # the registry reviews (litellm routing, not a subprocess).
+                    "(name = 'REWARDKIT_JUDGE'"
+                    f" AND value ~ '{OPENROUTER_JUDGE_ROUTE_PATTERN}'"
+                    " AND value NOT LIKE '%%sk-%%')",
+                    # Codex judge models by shape (migration 128): omitting
+                    # this here made a metadata-built schema refuse what the
+                    # migrated schema admits (Devin, PR 99).
+                    "(name = 'REWARDKIT_MODEL'"
+                    f" AND value ~ '{CODEX_JUDGE_MODEL_PATTERN}'"
+                    " AND value NOT LIKE '%%sk-%%')",
+                )
+            ),
             name="exact_selector",
         ),
     )
