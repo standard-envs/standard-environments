@@ -48,14 +48,15 @@ function harnessReason(
     return "already selected";
   }
   const credentialId = targets[0]?.credentialId;
+  // Same rule as runTargetRefusal: only an openrouter catalog is a ROUTE a
+  // matrix can join; a CLI catalog is models-present but not routed (PR 103).
+  const routed = (candidate?: AgentRosterEntry) =>
+    candidate?.credentialProvider === "openrouter" &&
+    Boolean(candidate.modelCatalog.models);
   const selectedUsesLiveCatalog = targets.every((target) =>
-    agents.find((candidate) => candidate.name === target.harness)?.modelCatalog
-      .models,
+    routed(agents.find((candidate) => candidate.name === target.harness)),
   );
-  if (
-    targets.length > 0 &&
-    (!selectedUsesLiveCatalog || !agent.modelCatalog.models)
-  ) {
+  if (targets.length > 0 && (!selectedUsesLiveCatalog || !routed(agent))) {
     /* Not disabled: choosing it REPLACES the current selection (see
        addHarness). Refusing here stranded the contributor whenever the
        default target used a static catalog — every other agent went grey
@@ -115,14 +116,14 @@ export function AgentSelector({
     }
     const target = targetFor(agent);
     if (!target) return;
-    const selectedUsesLiveCatalog = targets.every(
-      (existing) =>
-        agents.find((candidate) => candidate.name === existing.harness)
-          ?.modelCatalog.models,
+    const routed = (candidate?: AgentRosterEntry) =>
+      candidate?.credentialProvider === "openrouter" &&
+      Boolean(candidate.modelCatalog.models);
+    const selectedUsesLiveCatalog = targets.every((existing) =>
+      routed(agents.find((candidate) => candidate.name === existing.harness)),
     );
     const canJoinOrdered =
-      targets.length === 0 ||
-      (selectedUsesLiveCatalog && Boolean(agent.modelCatalog.models));
+      targets.length === 0 || (selectedUsesLiveCatalog && routed(agent));
     // An agent that cannot join the ordered matrix replaces the selection --
     // the single-target flip is the common case, and stranding it behind a
     // remove link cost the principal a session (2026-08-26).
