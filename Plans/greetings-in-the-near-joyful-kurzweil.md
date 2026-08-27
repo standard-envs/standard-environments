@@ -212,6 +212,14 @@ Step 0 fixes (PR 101 findings + gate_error enum) land first as one commit
 by the controller. 138.A catalogs, 130/134 importer, 138.E follow as
 wave 2. 131/133 stay research-first.
 
+## Rulings round 4 (principal, 2026-08-27, PR 102 review)
+
+13. Run attribution is public: `submitted_by` stays on a stranger's view of
+    a public run row (leaderboard-style), and the `submitted_by` filter may
+    name anyone. The trial projection's redaction of `submitted_by`
+    predates public runs; reconciling trials toward attribution is a
+    follow-up decision, not assumed.
+
 ## Rulings round 2 (principal, 2026-08-27)
 
 5. Public run rows are FULLY public (error text and cost included) on

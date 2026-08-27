@@ -382,8 +382,11 @@ def run_read(row: RunRow, principal: Principal) -> RunRead:
     `cost_usd` are on a stranger's row by ruling: "In runs, we should show some
     type of an error log, or something as opposed to this" is round 2 item 5,
     and an error hidden from everyone but its author is the state that item
-    describes. What a stranger does not get is the operator's machine --
-    `external_ref` and the reviewed `env` selectors -- and no caller at any
+    describes. `submitted_by` stays too (principal ruling, 2026-08-27):
+    attribution is part of a public run row, unlike on trials, whose
+    projection predates public runs and still redacts it. What a stranger
+    does not get is the operator's machine -- `external_ref` and the
+    reviewed `env` selectors -- and no caller at any
     level gets the `harbor_job_config` bundle paths, which are an absolute
     filesystem location on the worker host and never a fact about the run.
 
