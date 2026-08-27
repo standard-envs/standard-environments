@@ -632,14 +632,20 @@ export function GatePanel({
   onRunGate?: () => Promise<void>;
   runError: string | null;
 }) {
-  const [queued, setQueued] = useState(false);
-  const [gateError, setGateError] = useState<string | null>(null);
   /* Which rungs the button would actually run, named on the button itself so
      pressing it is not a guess about what gets spent. */
   const offered = checks
     .filter((check) => check.offerable)
     .map((check) => check.id)
     .join(" → ");
+  /* `queued` is keyed to the offered set it was queued FOR: a successful
+     queue changes the server's gate state, the offered rungs change, and
+     the flag derives back to false — no effect needed. The old boolean
+     never reset on success and left the button dead (Devin, PR 102). */
+  const [queuedFor, setQueuedFor] = useState<string | null>(null);
+  const queued = queuedFor === offered;
+  const setQueued = (value: boolean) => setQueuedFor(value ? offered : null);
+  const [gateError, setGateError] = useState<string | null>(null);
 
   return (
     <footer className="flex h-[33px] shrink-0 items-center gap-3.5 border-t border-border bg-panel px-3 font-mono text-[11px] text-faint">

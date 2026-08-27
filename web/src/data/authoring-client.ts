@@ -717,6 +717,12 @@ export function gateChecks(gate: GateWire | null): GateCheck[] {
       gate?.nop_reward,
       gate?.nop_exceptions,
       0,
+      // `false` is honest, not lazy (Devin PR 102 asked for a running
+      // state here): the wire cannot distinguish "nop queued/running" from
+      // "never asked" — both are checked_at null with null rewards. Oracle
+      // gets a running state only because a clean nop is the evidence a
+      // ladder is mid-climb. Rung-level status needs the gate-run rows on
+      // the wire (135 panel follow-up).
       false,
     ),
     rungCheck(

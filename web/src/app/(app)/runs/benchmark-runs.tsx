@@ -1,5 +1,6 @@
 "use client";
 
+import { DERIVED_CORPUS_ID } from "@/data/dataset-client";
 import { useIdentity } from "@/lib/identity";
 
 import { RunsActivity } from "./runs-activity";
@@ -20,7 +21,11 @@ import { RunsTable } from "./runs-table";
  */
 export function BenchmarkRuns({ datasetId }: { datasetId: string }) {
   const { identity } = useIdentity();
-  const scope = { dataset: datasetId } as const;
+  /* The derived-corpus sentinel ("benchmark") is not a dataset UUID — sending
+     it as a server filter 422'd the whole tab (Devin, PR 102). The derived
+     corpus IS the whole visible corpus, so its scope is simply unscoped. */
+  const scope =
+    datasetId === DERIVED_CORPUS_ID ? {} : ({ dataset: datasetId } as const);
 
   return (
     <div>
