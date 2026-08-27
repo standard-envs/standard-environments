@@ -77,7 +77,9 @@ function harnessReason(
 
 function modelLabel(model: AgentCatalogModel): string {
   const tier = model.isFree ? "Free" : "Paid";
-  const price = `$${model.price.inputUsdPerToken} input · $${model.price.outputUsdPerToken} output / ${model.price.tokenUnit}`;
+  const price = model.price
+    ? `$${model.price.inputUsdPerToken} input · $${model.price.outputUsdPerToken} output / ${model.price.tokenUnit}`
+    : "subscription";
   const reason = model.available
     ? ""
     : ` — ${model.availabilityReason ?? "unavailable"}`;
@@ -188,7 +190,8 @@ export function AgentSelector({
                   </select>
                   {selectedModel ? (
                     <span className="hidden text-[10px] text-faint xl:inline">
-                      {selectedModel.contextLength.toLocaleString()} context ·{" "}
+                      {(selectedModel.contextLength ?? 0).toLocaleString()}{" "}
+                      context ·{" "}
                       {selectedModel.inputModalities.join(", ")} →{" "}
                       {selectedModel.outputModalities.join(", ")}
                       {selectedModel.supportedParameters.length

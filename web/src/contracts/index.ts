@@ -188,11 +188,14 @@ export interface AgentCatalogModel {
   readonly providerModelId: string;
   readonly harborModelName: string;
   readonly displayName: string;
-  readonly contextLength: number;
+  /* Null for subscription-CLI catalogs — the subscription pays, not the
+     token (138.A). */
+  readonly contextLength: number | null;
   readonly inputModalities: readonly string[];
   readonly outputModalities: readonly string[];
   readonly supportedParameters: readonly string[];
-  readonly price: AgentModelPrice;
+  readonly price: AgentModelPrice | null;
+  readonly efforts: readonly string[];
   readonly isFree: boolean;
   readonly available: boolean;
   readonly availabilityReason?: CatalogUnavailableReason;

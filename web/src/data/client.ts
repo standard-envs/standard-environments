@@ -169,11 +169,14 @@ const agentCatalogModelWireSchema = z.object({
   provider_model_id: z.string().min(1),
   harbor_model_name: z.string().min(1),
   display_name: z.string().min(1),
-  context_length: z.number().int().nonnegative(),
-  input_modalities: z.array(z.string()),
-  output_modalities: z.array(z.string()),
-  supported_parameters: z.array(z.string()),
-  price: agentModelPriceWireSchema,
+  /* Null for subscription-CLI catalogs: the subscription pays, not the
+     token, and requiring these emptied the whole picker (Devin, PR 103). */
+  context_length: z.number().int().nonnegative().nullable().optional(),
+  input_modalities: z.array(z.string()).default([]),
+  output_modalities: z.array(z.string()).default([]),
+  supported_parameters: z.array(z.string()).default([]),
+  price: agentModelPriceWireSchema.nullable().optional(),
+  efforts: z.array(z.string()).default([]),
   is_free: z.boolean(),
   available: z.boolean(),
   availability_reason: catalogReasonWireSchema.nullable().optional(),
@@ -668,27 +671,30 @@ export async function fetchAgentRoster(
                 providerModelId: model.provider_model_id,
                 harborModelName: model.harbor_model_name,
                 displayName: model.display_name,
-                contextLength: model.context_length,
+                contextLength: model.context_length ?? null,
                 inputModalities: model.input_modalities,
                 outputModalities: model.output_modalities,
                 supportedParameters: model.supported_parameters,
-                price: {
-                  inputUsdPerToken: model.price.input_usd_per_token,
-                  outputUsdPerToken: model.price.output_usd_per_token,
-                  requestUsd: model.price.request_usd,
-                  imageUsd: model.price.image_usd,
-                  webSearchUsd: model.price.web_search_usd,
-                  internalReasoningUsd: model.price.internal_reasoning_usd,
-                  inputCacheReadUsdPerToken:
-                    model.price.input_cache_read_usd_per_token,
-                  inputCacheWriteUsdPerToken:
-                    model.price.input_cache_write_usd_per_token,
-                  currency: model.price.currency,
-                  tokenUnit: model.price.token_unit,
-                  requestUnit: model.price.request_unit,
-                  imageUnit: model.price.image_unit,
-                  observedAt: model.price.observed_at,
-                },
+                price: model.price
+                  ? {
+                      inputUsdPerToken: model.price.input_usd_per_token,
+                      outputUsdPerToken: model.price.output_usd_per_token,
+                      requestUsd: model.price.request_usd,
+                      imageUsd: model.price.image_usd,
+                      webSearchUsd: model.price.web_search_usd,
+                      internalReasoningUsd: model.price.internal_reasoning_usd,
+                      inputCacheReadUsdPerToken:
+                        model.price.input_cache_read_usd_per_token,
+                      inputCacheWriteUsdPerToken:
+                        model.price.input_cache_write_usd_per_token,
+                      currency: model.price.currency,
+                      tokenUnit: model.price.token_unit,
+                      requestUnit: model.price.request_unit,
+                      imageUnit: model.price.image_unit,
+                      observedAt: model.price.observed_at,
+                    }
+                  : null,
+                efforts: model.efforts,
                 isFree: model.is_free,
                 available: model.available,
                 ...(model.availability_reason

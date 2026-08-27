@@ -29,6 +29,7 @@ function liveAgent(name: string, credentialId = CREDENTIAL_ID): AgentRosterEntry
           harborModelName: "openrouter/vendor/model",
           displayName: "Server model",
           contextLength: 32_000,
+          efforts: [],
           inputModalities: ["text"],
           outputModalities: ["text"],
           supportedParameters: [],

@@ -659,9 +659,64 @@ describe("fetchAgentRoster", () => {
         imageUnit: "image",
         observedAt: "2026-08-24T12:00:00Z",
       },
+      efforts: [],
       isFree: false,
       available: true,
     });
+  });
+
+  /* A CLI credential emptied the whole picker when these were required:
+     subscription catalogs carry no price or context (Devin, PR 103). */
+  it("parses a subscription-CLI model with no price or context length", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            items: [
+              {
+                name: "codex",
+                state: "available",
+                credential_provider: "openai",
+                credential_kinds: ["oauth_subscription"],
+                satisfying_credential_id: "d13b3791-bba3-4ba8-a328-ad21f0696510",
+                satisfying_credential_source: "byo_oauth",
+                reason: null,
+                model_catalog: {
+                  state: "credential_derived",
+                  choices: ["openai/gpt-5.6-sol"],
+                  freshness: "fresh",
+                  reason: null,
+                  models: [
+                    {
+                      provider_model_id: "gpt-5.6-sol",
+                      harbor_model_name: "openai/gpt-5.6-sol",
+                      display_name: "gpt-5.6-sol",
+                      context_length: null,
+                      price: null,
+                      efforts: [],
+                      is_free: false,
+                      available: true,
+                    },
+                  ],
+                },
+              },
+            ],
+            total: 1,
+            limit: 50,
+            offset: 0,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      ),
+    );
+
+    const model = (await client.fetchAgentRoster("dev-contributor")).items[0]
+      ?.modelCatalog.models?.[0];
+
+    expect(model?.harborModelName).toBe("openai/gpt-5.6-sol");
+    expect(model?.price).toBeNull();
+    expect(model?.contextLength).toBeNull();
   });
 
   it("refuses an OpenRouter choices-only payload instead of falling back to strings", async () => {
