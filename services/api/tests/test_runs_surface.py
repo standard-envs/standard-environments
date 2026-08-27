@@ -1,0 +1,1116 @@
+"""The runs surface: who sees which runs, and what a visible run row says.
+
+Ticket 139-A. Round 2's complaint was that runs disappear -- "I currently cant
+see my runs when i exit this screen" -- and that a failed run leaves nothing
+behind: "In runs, we should show some type of an error log, or something as
+opposed to this". Both are visibility claims, so the visibility matrix is the
+body of this file.
+
+**Two axes, tested separately, because they are two decisions.**
+`job_visible_to` says which rows come back; `run_read` says what a row that
+came back contains. A test suite that only asserted the first would pass
+against a projection that published the worker's pid, and one that only
+asserted the second would pass against a predicate that showed everyone
+everything.
+
+The rulings under test, both from 2026-08-27:
+
+* **Which rows.** Own runs always, at any status, errored included; plus the
+  runs of tasks that are themselves public -- `benchmark`, or `listed` and
+  accepted. Nothing else. *"anything private by nature shouldnt be included..
+  including a users unpublished tasks that he or she is testing and running."*
+  An earlier draft of this file pinned the opposite for succeeded runs; those
+  two tests now pin the refusal, and each says so where it stands.
+* **What a visible row says.** Fully public -- error text and spend included --
+  with only the operator's machine (`external_ref`, `env`) held back from a
+  non-owner.
+
+The two compose in one direction only: the first decides whether you see the
+row at all, and the second applies to a row you already see. Widening either
+one is not a licence to widen the other.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from datetime import UTC, datetime, timedelta
+from uuid import UUID, uuid4
+
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import (
+    CanonicalDatasetPublication,
+    CanonicalDatasetTask,
+    Dataset,
+    Job,
+    JobEnv,
+    JobSubmission,
+    Task,
+    Trial,
+    TrialReward,
+)
+from ge_api.services.gate import GATE_KIND
+from ge_api.services.runs import HARBOR_RUN_KIND, config_agents, pick_reward
+from ge_api.testing import as_user
+from ge_core.models.market import CredentialSource
+from ge_core.models.review import ReviewState
+from ge_core.models.task import TaskProvenance, TaskVisibility
+from ge_core.ports.runner import RunStatus
+
+RUNNER = "dev-contributor"
+#: The stranger. Holds `can_review`, so a leak through the review capability
+#: would show up here rather than hiding behind an ordinary viewer.
+STRANGER = "dev-reviewer"
+ADMIN = "dev-admin"
+
+#: Shaped like the path a real `harbor_job_config` carries. Nothing may project
+#: it onto a row, for anyone -- it is the worker host's filesystem.
+BUNDLE_PATH = "/Users/djb/Projects/datasets/bundles/sha256-abc123"
+#: A pid, as `external_ref` actually holds one.
+EXTERNAL_REF = "48211"
+
+NOW = datetime(2026, 8, 27, 12, 0, tzinfo=UTC)
+
+
+def _digest(seed: str) -> str:
+    return "sha256:" + hashlib.sha256(seed.encode()).hexdigest()
+
+
+def _config(*, agents: list[str], models: list[str] | None = None) -> dict:
+    """A `JobConfig` in the exact shape `services.jobs.task_job_config` writes.
+
+    Including the `tasks[].path` that must never reach a row: asserting the
+    absence of a value the fixture does not contain proves nothing.
+    """
+    entries = (
+        [{"name": agent, "model_name": model} for agent in agents for model in models]
+        if models
+        else [{"name": agent} for agent in agents]
+    )
+    return {
+        "n_attempts": 1,
+        "agents": entries,
+        "tasks": [{"path": BUNDLE_PATH}],
+    }
+
+
+async def _task(
+    session: AsyncSession,
+    *,
+    name: str,
+    visibility: TaskVisibility,
+    provenance: TaskProvenance = TaskProvenance.CONTRIBUTED,
+    contributor_id: str = RUNNER,
+    state: ReviewState = ReviewState.DRAFT,
+) -> Task:
+    task = Task(
+        org="acme",
+        name=name,
+        version=1,
+        digest=_digest(name),
+        contributor_id=contributor_id,
+        title=name.title(),
+        domain="office",
+        difficulty="medium",
+        state=state,
+        provenance=provenance,
+    )
+    task.visibility = visibility
+    session.add(task)
+    await session.flush()
+    await session.refresh(task)
+    return task
+
+
+async def _run(
+    session: AsyncSession,
+    *,
+    task: Task | None,
+    submitted_by: str,
+    status: RunStatus,
+    kind: str = HARBOR_RUN_KIND,
+    agents: list[str] | None = None,
+    models: list[str] | None = None,
+    last_error: str | None = None,
+    submitted_at: datetime | None = None,
+    estimated_usd: float | None = 2.5,
+    with_env: bool = False,
+) -> JobSubmission:
+    job = JobSubmission(
+        job_id=uuid4(),
+        kind=kind,
+        submitted_by=submitted_by,
+        task_id=task.task_id if task is not None else None,
+        status=status,
+        harbor_job_config=_config(agents=agents or ["claude-code"], models=models),
+        external_ref=EXTERNAL_REF,
+        output_dir="/Users/djb/Projects/datasets/jobs/run",
+        last_error=last_error,
+        estimated_usd=estimated_usd,
+        submitted_at=submitted_at or NOW,
+    )
+    session.add(job)
+    await session.flush()
+    if with_env:
+        session.add(JobEnv(job_id=job.job_id, name="REWARDKIT_JUDGE", value="codex"))
+        await session.flush()
+    return job
+
+
+async def _stats(
+    session: AsyncSession, job: JobSubmission, *, cost_usd: float, errored: int = 0
+) -> Job:
+    stats = Job(
+        job_id=job.job_id,
+        n_total_trials=1,
+        n_completed_trials=1 - errored,
+        n_errored_trials=errored,
+        cost_usd=cost_usd,
+    )
+    session.add(stats)
+    await session.flush()
+    return stats
+
+
+async def _trial(
+    session: AsyncSession,
+    *,
+    job: JobSubmission,
+    task: Task | None,
+    submitted_by: str,
+    rewards: dict[str, float | None] | None = None,
+) -> Trial:
+    trial = Trial(
+        trial_id=uuid4(),
+        job_id=job.job_id,
+        trial_name=f"trial-{job.job_id}",
+        task_id=task.task_id if task is not None else None,
+        task_name=f"acme/{task.name}" if task is not None else "acme/unindexed",
+        task_digest=task.digest if task is not None else None,
+        agent_name="claude-code",
+        model_name="anthropic/claude-sonnet-5",
+        model_provider="anthropic",
+        submitted_by=submitted_by,
+        credential_source=CredentialSource.UNKNOWN,
+        harbor_payload={},
+    )
+    session.add(trial)
+    await session.flush()
+    for dimension, value in (rewards or {}).items():
+        session.add(
+            TrialReward(
+                trial_id=trial.trial_id,
+                dimension=dimension,
+                value=value,
+                status="scored",
+                kind=None,
+            )
+        )
+    await session.flush()
+    return trial
+
+
+@pytest.fixture
+async def corpus(session: AsyncSession, users) -> dict[str, object]:
+    """The visibility matrix, as rows.
+
+    Every job below is submitted by RUNNER, so every assertion about STRANGER
+    is about the *rule* rather than about ownership -- which is the only way to
+    tell the new predicate from "own rows only".
+    """
+    benchmark = await _task(
+        session,
+        name="benchmark-task",
+        visibility=TaskVisibility.BENCHMARK,
+        provenance=TaskProvenance.BENCHMARK_REFERENCE,
+    )
+    private = await _task(
+        session, name="private-task", visibility=TaskVisibility.PRIVATE
+    )
+
+    own_failed = await _run(
+        session,
+        task=private,
+        submitted_by=RUNNER,
+        status=RunStatus.FAILED,
+        last_error="worker: harbor exited 1 (preflight: REWARDKIT_JUDGE unset)",
+        submitted_at=NOW,
+        with_env=True,
+    )
+    await _stats(session, own_failed, cost_usd=0.42, errored=1)
+
+    own_running = await _run(
+        session,
+        task=private,
+        submitted_by=RUNNER,
+        status=RunStatus.RUNNING,
+        agents=["codex"],
+        models=["openrouter/gpt-5.4"],
+        submitted_at=NOW - timedelta(minutes=5),
+    )
+
+    # The one row a stranger may read, so it carries everything the disclosure
+    # assertions need: an error, a cost, and env selectors to be withheld.
+    bench_failed = await _run(
+        session,
+        task=benchmark,
+        submitted_by=RUNNER,
+        status=RunStatus.FAILED,
+        last_error="worker: container OOM",
+        submitted_at=NOW - timedelta(minutes=10),
+        with_env=True,
+    )
+    await _stats(session, bench_failed, cost_usd=1.75, errored=1)
+
+    private_succeeded = await _run(
+        session,
+        task=private,
+        submitted_by=RUNNER,
+        status=RunStatus.SUCCEEDED,
+        submitted_at=NOW - timedelta(minutes=15),
+    )
+    await _stats(session, private_succeeded, cost_usd=1.75)
+    succeeded_trial = await _trial(
+        session,
+        job=private_succeeded,
+        task=private,
+        submitted_by=RUNNER,
+        rewards={"reward": 0.8, "accuracy": 0.9},
+    )
+
+    gate = await _run(
+        session,
+        task=private,
+        submitted_by=RUNNER,
+        status=RunStatus.SUCCEEDED,
+        kind=GATE_KIND,
+        submitted_at=NOW - timedelta(minutes=20),
+    )
+
+    return {
+        "benchmark_task": benchmark,
+        "private_task": private,
+        "own_failed": own_failed,
+        "own_running": own_running,
+        "bench_failed": bench_failed,
+        "private_succeeded": private_succeeded,
+        "succeeded_trial": succeeded_trial,
+        "gate": gate,
+    }
+
+
+def _ids(page: dict) -> set[str]:
+    return {item["job_id"] for item in page["items"]}
+
+
+def _row(page: dict, job: JobSubmission) -> dict:
+    matches = [item for item in page["items"] if item["job_id"] == str(job.job_id)]
+    assert matches, f"{job.job_id} not in page"
+    return matches[0]
+
+
+async def _page(client, who: str, query: str = "") -> dict:
+    response = await client.get(f"/runs{query}", headers=as_user(who))
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+# --------------------------------------------------------------------------
+# the visibility matrix
+# --------------------------------------------------------------------------
+
+
+async def test_the_owner_sees_every_run_including_the_errored_one(
+    client, corpus
+) -> None:
+    """Round 2 item 1, directly: "make all users runs, even errored visible"."""
+    page = await _page(client, RUNNER)
+    assert _ids(page) == {
+        str(corpus["own_failed"].job_id),
+        str(corpus["own_running"].job_id),
+        str(corpus["bench_failed"].job_id),
+        str(corpus["private_succeeded"].job_id),
+    }
+    assert page["total"] == 4
+
+
+async def test_an_errored_run_carries_its_error(client, corpus) -> None:
+    """Item 5: "we should show some type of an error log, or something".
+
+    The error is the row's reason for existing. A runs table that lists a
+    failure without saying what failed is the state the item describes.
+    """
+    row = _row(await _page(client, RUNNER), corpus["own_failed"])
+    assert row["status"] == "failed"
+    assert row["last_error"] == (
+        "worker: harbor exited 1 (preflight: REWARDKIT_JUDGE unset)"
+    )
+
+
+async def test_a_stranger_does_not_see_a_private_tasks_unfinished_run(
+    client, corpus
+) -> None:
+    """The direction that did *not* widen.
+
+    Without this, "everyone sees everything" passes every other test here.
+    A pending or failed run of a private task is somebody's work in progress.
+    """
+    page = await _page(client, STRANGER)
+    assert str(corpus["own_failed"].job_id) not in _ids(page)
+    assert str(corpus["own_running"].job_id) not in _ids(page)
+
+
+async def test_a_stranger_sees_every_run_of_a_benchmark_task(client, corpus) -> None:
+    """Any status, failures included: the corpus is public by construction.
+
+    `trial_visible_to` already publishes a benchmark task's trials. A job list
+    that hid the runs those trials came from would disagree with itself.
+    """
+    page = await _page(client, STRANGER)
+    assert str(corpus["bench_failed"].job_id) in _ids(page)
+    assert _row(page, corpus["bench_failed"])["last_error"] == "worker: container OOM"
+
+
+async def test_a_stranger_never_sees_a_succeeded_run_on_a_private_task(
+    client, corpus
+) -> None:
+    """**The ruling that removed public-on-success** (2026-08-27).
+
+    This test asserted the opposite for one commit. The first draft made every
+    `succeeded` run readable whatever its task's visibility, reasoning that a
+    finished run is a result and results are what a marketplace publishes. The
+    principal ruled it out in the case that matters most: *"anything private by
+    nature shouldnt be included.. including a users unpublished tasks that he
+    or she is testing and running."*
+
+    A contributor iterating on an unpublished task produces successful runs
+    constantly, so the old rule published their work in progress, their spend,
+    and the fact that they were working on it -- continuously, and as a
+    side effect of the work going well.
+    """
+    page = await _page(client, STRANGER)
+    assert str(corpus["private_succeeded"].job_id) not in _ids(page)
+    assert page["total"] == 1
+
+
+async def test_publishing_the_task_is_what_publishes_the_run(
+    client, session, users
+) -> None:
+    """The remaining public class besides `benchmark`: `listed` and accepted.
+
+    The act that publishes a task is the act that publishes its runs. This is
+    what makes the ruling actionable rather than merely restrictive: a
+    contributor who *wants* their runs seen has a way to get them seen, and it
+    is not a side effect of a run happening to succeed.
+
+    `job_visible_to` requires `state = accepted` alongside `listed`, mirroring
+    `services.visibility.visible_to`. That clause is defence in depth rather
+    than the enforcement: `TASK_VISIBILITY_TRIGGER` refuses to record the
+    combination at all, which `test_task_visibility.py`
+    ::test_listed_requires_an_accepted_review already pins. Keeping the clause
+    anyway, because the predicate is what survives a trigger being relaxed --
+    and not re-asserting the refusal here, because a second copy of someone
+    else's constraint test drifts from theirs without anyone noticing.
+    """
+    task = await _task(session, name="listed-task", visibility=TaskVisibility.PRIVATE)
+    run = await _run(
+        session, task=task, submitted_by=RUNNER, status=RunStatus.SUCCEEDED
+    )
+    assert str(run.job_id) not in _ids(await _page(client, STRANGER))
+
+    # Both halves, in the order the database permits: review first, listing
+    # second. Accepting a review alone does not publish the run either -- R1
+    # separated the two axes precisely so that being reviewed stopped meaning
+    # being visible.
+    task.state = ReviewState.ACCEPTED
+    await session.flush()
+    assert str(run.job_id) not in _ids(await _page(client, STRANGER))
+
+    task.visibility = TaskVisibility.LISTED
+    await session.flush()
+    assert str(run.job_id) in _ids(await _page(client, STRANGER))
+
+
+async def test_the_public_set_is_the_one_the_visibility_ladder_names(
+    client, session, users
+) -> None:
+    """`job_visible_to`'s public class must equal `TaskVisibility.is_public`.
+
+    The predicate restates the two public values rather than importing
+    `visible_to`, whose other disjuncts (own, shared) are about reading a task
+    and are not what a *job* inherits. A restatement can drift, so this walks
+    the ladder and asserts the run surface agrees with the property that names
+    the public rungs -- rather than agreeing with a second list of two.
+
+    `rfq_submitted` is walked past: `RFQ_SUBMISSION_TRIGGER` refuses the value
+    without an `rfq_submissions` row recording the submission it claims, so the
+    state does not exist to test. It is not public either way, and inventing a
+    submission row to prove that would be testing the trigger, not this rule.
+    """
+    task = await _task(
+        session,
+        name="ladder-task",
+        visibility=TaskVisibility.PRIVATE,
+        # Accepted throughout, so `listed` reaches its publishable state and
+        # every other rung is tested with review state ruled out as the thing
+        # doing the hiding.
+        state=ReviewState.ACCEPTED,
+    )
+    run = await _run(
+        session, task=task, submitted_by=RUNNER, status=RunStatus.SUCCEEDED
+    )
+    walked = []
+    for visibility in TaskVisibility:
+        if visibility is TaskVisibility.RFQ_SUBMITTED:
+            continue
+        task.visibility = visibility
+        await session.flush()
+        visible = str(run.job_id) in _ids(await _page(client, STRANGER))
+        assert visible is visibility.is_public, visibility
+        walked.append(visibility)
+    # The skip is one value, not a silently shrinking loop.
+    assert len(walked) == len(TaskVisibility) - 1
+
+
+async def test_the_total_agrees_with_the_rows(client, corpus) -> None:
+    """The predicate is in the `WHERE`, so it counts what it returns.
+
+    A count computed without it renders "1-1 of 5" over one row, which tells
+    the caller exactly how much they are not being shown -- and pages over rows
+    that are then filtered away.
+    """
+    page = await _page(client, STRANGER)
+    assert page["total"] == len(page["items"]) == 1
+
+
+async def test_an_admin_sees_everything_including_the_gate_job_only_as_a_kind(
+    client, corpus
+) -> None:
+    """Admin bypasses the predicate; the kind filter is not a permission."""
+    page = await _page(client, ADMIN)
+    assert page["total"] == 4
+    assert str(corpus["gate"].job_id) not in _ids(page)
+
+
+async def test_visibility_follows_the_task_rather_than_snapshotting_it(
+    client, session, corpus
+) -> None:
+    """Demoting a task withdraws its runs in the same act.
+
+    A rule that copied `visibility` onto the job at submit time would pass
+    every other test in this file and fail this one.
+    """
+    page = await _page(client, STRANGER)
+    assert str(corpus["bench_failed"].job_id) in _ids(page)
+
+    task: Task = corpus["benchmark_task"]  # type: ignore[assignment]
+    task.visibility = TaskVisibility.PRIVATE
+    await session.flush()
+
+    assert str(corpus["bench_failed"].job_id) not in _ids(await _page(client, STRANGER))
+
+
+# --------------------------------------------------------------------------
+# kind: the platform's own bookkeeping is not somebody's runs
+# --------------------------------------------------------------------------
+
+
+async def test_gate_jobs_are_never_listed(client, corpus) -> None:
+    """`job_submissions` is one queue for every kind of work.
+
+    A gate run writes a verdict onto a task; it is not a run the contributor
+    asked for, and listing it turns their runs table into the worker's log.
+    """
+    for who in (RUNNER, STRANGER, ADMIN):
+        assert str(corpus["gate"].job_id) not in _ids(await _page(client, who))
+
+
+async def test_the_kind_exclusion_reaches_the_count_too(client, corpus) -> None:
+    """Filtering rows and counting all of them is the classic half-fix."""
+    page = await _page(client, RUNNER)
+    assert page["total"] == 4
+    assert all(item["kind"] == HARBOR_RUN_KIND for item in page["items"])
+
+
+# --------------------------------------------------------------------------
+# what a row says -- fully public, minus the operator's machine
+# --------------------------------------------------------------------------
+
+
+async def test_a_strangers_row_keeps_the_error_and_the_cost(client, corpus) -> None:
+    """**The ruling's disclosure half.**
+
+    An earlier draft of this plan withheld `last_error` and `estimated_usd`
+    from non-owners by analogy with `trial_projection`. The principal ruled the
+    other way: a visible run row is fully public. The analogy was wrong because
+    a trial's redacted fields are *paths and identities*, and an error message
+    is the result.
+
+    Read off a benchmark task's failed run, because after the visibility ruling
+    that is the only kind of row a stranger has. The two rulings pull in
+    opposite directions and both are load-bearing: fewer rows are visible, and
+    a visible one holds nothing back.
+    """
+    row = _row(await _page(client, STRANGER), corpus["bench_failed"])
+    assert row["redacted"] is True
+    assert row["last_error"] == "worker: container OOM"
+    assert row["estimated_usd"] == 2.5
+    assert row["cost_usd"] == 1.75
+    assert row["submitted_by"] == RUNNER
+    assert row["agents"] == ["claude-code"]
+
+
+async def test_a_strangers_row_withholds_the_operators_machine(client, corpus) -> None:
+    """`external_ref` is a pid; `env` is the reviewed selector set.
+
+    Neither is a fact about the run's outcome, and both describe the host it
+    ran on. This is the narrow reading of "fully public": public about the run.
+
+    The fixture sets both on this row, so the assertion is that they were
+    withheld rather than that they were never there.
+    """
+    row = _row(await _page(client, STRANGER), corpus["bench_failed"])
+    assert row["external_ref"] is None
+    assert row["env"] == {}
+    assert row["refused_env_names"] == []
+    assert row["refused_env_count"] == 0
+    # And the owner of the same row sees both, so this is redaction rather
+    # than an empty record.
+    owner = _row(await _page(client, RUNNER), corpus["bench_failed"])
+    assert owner["external_ref"] == EXTERNAL_REF
+    assert owner["env"] == {"REWARDKIT_JUDGE": "codex"}
+
+
+async def test_the_owner_keeps_the_external_reference_and_the_selectors(
+    client, corpus
+) -> None:
+    """Redaction is about the reader, not about the record.
+
+    Without this, "withhold from strangers" and "stop returning it at all"
+    pass the same test.
+    """
+    row = _row(await _page(client, RUNNER), corpus["own_failed"])
+    assert row["redacted"] is False
+    assert row["external_ref"] == EXTERNAL_REF
+    assert row["env"] == {"REWARDKIT_JUDGE": "codex"}
+
+
+async def test_an_admin_reads_a_row_unredacted(client, corpus) -> None:
+    """An admin who cannot see a stuck job's pid cannot go and kill it."""
+    row = _row(await _page(client, ADMIN), corpus["own_failed"])
+    assert row["redacted"] is False
+    assert row["external_ref"] == EXTERNAL_REF
+
+
+async def test_no_row_ever_carries_the_bundle_path(client, corpus) -> None:
+    """The strongest form: the worker's filesystem appears under no field name.
+
+    `harbor_job_config.tasks[].path` is an absolute path on the worker host.
+    Agent and model are promoted out of that document at read time, and a
+    future field that promoted the whole config fails here without anyone
+    remembering that it must not.
+    """
+    for who in (RUNNER, STRANGER, ADMIN):
+        page = await _page(client, who)
+        for item in page["items"]:
+            assert BUNDLE_PATH not in str(item)
+            assert "output_dir" not in item
+
+
+async def test_agent_and_model_are_promoted_out_of_the_config(client, corpus) -> None:
+    """They live in JSONB and nowhere else, which is why no table could exist.
+
+    The matrix is one array of `{name, model_name}` pairs, so both lists are
+    projections of it -- deduplicated, config order kept.
+    """
+    row = _row(await _page(client, RUNNER), corpus["own_running"])
+    assert row["agents"] == ["codex"]
+    assert row["models"] == ["openrouter/gpt-5.4"]
+
+
+def test_config_agents_survives_every_shape_a_legacy_row_can_hold() -> None:
+    """A `TypeError` here would take out the whole page, not one field.
+
+    These rows predate the key, so the tolerance is load-bearing rather than
+    defensive habit.
+    """
+    assert config_agents(None) == ([], [])
+    assert config_agents({}) == ([], [])
+    assert config_agents({"agents": "claude-code"}) == ([], [])
+    assert config_agents({"agents": ["claude-code", {"name": "codex"}]}) == (
+        ["codex"],
+        [],
+    )
+    assert config_agents(
+        {
+            "agents": [
+                {"name": "codex", "model_name": "a"},
+                {"name": "codex", "model_name": "b"},
+            ]
+        }
+    ) == (["codex"], ["a", "b"])
+
+
+async def test_the_row_names_its_task(client, corpus) -> None:
+    """A runs table with no task column is a list of opaque ids."""
+    row = _row(await _page(client, RUNNER), corpus["own_failed"])
+    assert row["task_id"] == str(corpus["private_task"].task_id)
+    assert row["task_org"] == "acme"
+    assert row["task_name"] == "private-task"
+    assert row["task_title"] == "Private-Task"
+    assert row["task_visibility"] == "private"
+
+
+async def test_ingested_trials_are_listed_as_ids(client, corpus) -> None:
+    """Ids, not contents: dereferencing is `trial_visible_to`'s decision.
+
+    Restating that rule here would create a second place for it to be wrong,
+    so the row links and `/trials/{id}` decides.
+    """
+    row = _row(await _page(client, RUNNER), corpus["private_succeeded"])
+    assert row["trial_ids"] == [str(corpus["succeeded_trial"].trial_id)]
+
+
+async def test_harbor_stats_are_passed_through(client, corpus) -> None:
+    """`JobStats` verbatim, and null before ingest rather than zero.
+
+    Zero completed trials and "not ingested yet" are different facts, and a
+    column that renders them the same makes a running job look like a failure.
+    """
+    page = await _page(client, RUNNER)
+    ingested = _row(page, corpus["own_failed"])
+    assert (ingested["n_total_trials"], ingested["n_errored_trials"]) == (1, 1)
+    pending = _row(page, corpus["own_running"])
+    assert pending["n_total_trials"] is None
+    assert pending["cost_usd"] is None
+
+
+# --------------------------------------------------------------------------
+# filters
+# --------------------------------------------------------------------------
+
+
+async def test_status_filter_repeats(client, corpus) -> None:
+    """ "Everything that did not work" is one question, not two requests."""
+    page = await _page(client, RUNNER, "?status=failed&status=cancelled")
+    assert _ids(page) == {
+        str(corpus["own_failed"].job_id),
+        str(corpus["bench_failed"].job_id),
+    }
+    assert page["total"] == 2
+
+
+async def test_task_id_filter(client, corpus) -> None:
+    """How the task page's runs column asks the question (128 item 10)."""
+    task_id = corpus["benchmark_task"].task_id
+    page = await _page(client, RUNNER, f"?task_id={task_id}")
+    assert _ids(page) == {str(corpus["bench_failed"].job_id)}
+
+
+async def test_agent_filter_matches_the_configured_harness(client, corpus) -> None:
+    """Structural containment over the JSONB, not a substring of the document.
+
+    A `LIKE` over the serialized config would match an agent name that appeared
+    in a model string or a bundle path.
+    """
+    page = await _page(client, RUNNER, "?agent=codex")
+    assert _ids(page) == {str(corpus["own_running"].job_id)}
+    assert (await _page(client, RUNNER, "?agent=nope"))["total"] == 0
+
+
+async def test_submitted_by_narrows_and_never_widens(client, session, corpus) -> None:
+    """The "only mine" checkbox, and the thing it must not become.
+
+    Both directions in one test because they are one property. Pointing it at
+    yourself narrows to your rows; pointing it at someone else shows only the
+    rows of theirs the predicate already allowed -- it is ANDed onto
+    `job_visible_to`, never substituted for it, so a filter parameter cannot
+    become an access-control parameter.
+    """
+    stranger_private = await _task(
+        session,
+        name="stranger-task",
+        visibility=TaskVisibility.PRIVATE,
+        contributor_id=STRANGER,
+    )
+    hidden = await _run(
+        session,
+        task=stranger_private,
+        submitted_by=STRANGER,
+        status=RunStatus.SUCCEEDED,
+    )
+
+    mine = await _page(client, RUNNER, f"?submitted_by={RUNNER}")
+    assert mine["total"] == 4
+
+    theirs = await _page(client, RUNNER, f"?submitted_by={STRANGER}")
+    assert theirs["total"] == 0
+    assert str(hidden.job_id) not in _ids(theirs)
+    # And the owner of that run does see it under the same filter, so the zero
+    # above is the predicate refusing rather than the filter mismatching.
+    assert str(hidden.job_id) in _ids(
+        await _page(client, STRANGER, f"?submitted_by={STRANGER}")
+    )
+
+
+async def test_q_searches_the_task_and_the_agent_matrix(client, corpus) -> None:
+    """One box over the four things a human types into it.
+
+    Server-side, and that is the point rather than an implementation detail: a
+    client-side filter over a fetched page leaves `total` describing the
+    unfiltered set, so the table reports a count for one query beside rows from
+    another.
+    """
+    by_task = await _page(client, RUNNER, "?q=private-task")
+    assert by_task["total"] == 3
+    assert str(corpus["bench_failed"].job_id) not in _ids(by_task)
+
+    assert (await _page(client, RUNNER, "?q=ACME"))["total"] == 4, "case-insensitive"
+    assert (await _page(client, RUNNER, "?q=Private-Task"))["total"] == 3
+
+    by_agent = await _page(client, RUNNER, "?q=codex")
+    assert _ids(by_agent) == {str(corpus["own_running"].job_id)}
+
+    by_model = await _page(client, RUNNER, "?q=gpt-5.4")
+    assert _ids(by_model) == {str(corpus["own_running"].job_id)}
+
+    assert (await _page(client, RUNNER, "?q=nothing-matches-this"))["total"] == 0
+
+
+async def test_q_cannot_reach_the_bundle_path(client, corpus) -> None:
+    """The haystack is task identity and the agent matrix, and stops there.
+
+    `harbor_job_config.tasks[].path` is the worker's filesystem. It is not
+    projected onto a row, and a search that matched it would let a caller
+    confirm a path by binary search even though no response ever prints one.
+    """
+    assert (await _page(client, RUNNER, f"?q={BUNDLE_PATH}"))["total"] == 0
+    assert (await _page(client, RUNNER, "?q=datasets/bundles"))["total"] == 0
+
+
+async def test_q_and_the_visibility_predicate_compose(client, corpus) -> None:
+    """A search is a filter over what you may see, not a way to look further."""
+    page = await _page(client, STRANGER, "?q=private-task")
+    assert page["total"] == 0
+
+
+async def test_active_carries_the_same_table_controls(client, corpus) -> None:
+    """`submitted_by` and `q` work on the in-flight view too.
+
+    The same controls sit above both views in the UI, and one that silently
+    stops working when the user switches tabs is worse than one that is absent.
+    """
+    page = (
+        await client.get(
+            f"/runs/active?submitted_by={RUNNER}&q=codex", headers=as_user(RUNNER)
+        )
+    ).json()
+    assert _ids(page) == {str(corpus["own_running"].job_id)}
+
+
+async def test_since_filter(client, corpus) -> None:
+    page = await _page(client, RUNNER, "?since=2026-08-27T11:52:00Z")
+    assert _ids(page) == {
+        str(corpus["own_failed"].job_id),
+        str(corpus["own_running"].job_id),
+    }
+
+
+async def test_dataset_filter_uses_canonical_membership(
+    client, session, corpus
+) -> None:
+    """`?dataset=` is `dataset_membership_filter`, not a re-implementation.
+
+    Membership pins `(task_id, digest)`, so filtering by dataset cannot return
+    a task version the publication did not pin -- and that property is
+    inherited here rather than restated.
+    """
+    dataset = Dataset(
+        name="canonical",
+        org="acme",
+        version="1",
+        description="canonical corpus",
+        content_hash=_digest("canonical"),
+        task_count=1,
+    )
+    session.add(dataset)
+    await session.flush()
+    session.add(
+        CanonicalDatasetPublication(
+            dataset_id=dataset.dataset_id,
+            name="canonical",
+            version="1",
+            source_revision_kind="git_commit",
+            source_revision_value="0" * 40,
+            manifest_digest=_digest("canonical-manifest"),
+            manifest_format="ge.harbor-dataset-manifest/v1",
+            converter_name="harbor-convert",
+            converter_version="0.4.1",
+            converter_source_commit=None,
+            converter_mapping_digest=_digest("canonical-mapping"),
+            harbor_version="1.2.3",
+            harbor_source_commit=None,
+            source_upstream="https://example.invalid/canonical",
+            source_digest=_digest("canonical-source"),
+            license_expression="Apache-2.0",
+            license_source=None,
+            notices=[],
+            created_by=ADMIN,
+        )
+    )
+    benchmark: Task = corpus["benchmark_task"]  # type: ignore[assignment]
+    session.add(
+        CanonicalDatasetTask(
+            dataset_id=dataset.dataset_id,
+            ordinal=0,
+            source_task_id="upstream-0",
+            harbor_name="harbor/benchmark-task",
+            bundle_path="tasks/canonical/0",
+            task_id=benchmark.task_id,
+            task_digest=benchmark.digest,
+            bundle_manifest_digest=_digest("canonical-bundle"),
+            step_count=3,
+            verifier_environment_mode="separate",
+            environment_type="docker",
+            criterion_count=2,
+            dimensions=["reward"],
+            app_identities=[],
+        )
+    )
+    await session.flush()
+
+    page = await _page(client, RUNNER, f"?dataset={dataset.dataset_id}")
+    assert _ids(page) == {str(corpus["bench_failed"].job_id)}
+    # And the row names the benchmark it belongs to, which is what the
+    # benchmark -> task -> runs aggregation groups on.
+    assert _row(page, corpus["bench_failed"])["dataset_name"] == "canonical"
+    assert _row(page, corpus["bench_failed"])["dataset_id"] == str(dataset.dataset_id)
+
+    assert (await _page(client, RUNNER, f"?dataset={uuid4()}"))["total"] == 0
+
+
+# --------------------------------------------------------------------------
+# sorting and paging
+# --------------------------------------------------------------------------
+
+
+async def test_default_sort_is_newest_first(client, corpus) -> None:
+    page = await _page(client, RUNNER)
+    assert page["items"][0]["job_id"] == str(corpus["own_failed"].job_id)
+    assert page["items"][-1]["job_id"] == str(corpus["private_succeeded"].job_id)
+
+
+async def test_sort_direction_reverses_it(client, corpus) -> None:
+    page = await _page(client, RUNNER, "?sort=submitted_at&order=asc")
+    assert page["items"][0]["job_id"] == str(corpus["private_succeeded"].job_id)
+
+
+async def test_sort_by_reward_puts_scored_runs_first_and_nulls_last(
+    client, corpus
+) -> None:
+    """Nulls last in both directions, deliberately.
+
+    A run with no reward yet is not the worst-scoring run, and a descending
+    leaderboard opening on a page of blanks is the version of this that gets
+    filed as a bug.
+    """
+    page = await _page(client, RUNNER, "?sort=reward&order=desc")
+    assert page["items"][0]["job_id"] == str(corpus["private_succeeded"].job_id)
+    assert page["items"][0]["best_reward"] == 0.8
+    assert [item["best_reward"] for item in page["items"][1:]] == [None, None, None]
+
+    ascending = await _page(client, RUNNER, "?sort=reward&order=asc")
+    assert ascending["items"][0]["job_id"] == str(corpus["private_succeeded"].job_id)
+
+
+async def test_sort_by_status(client, corpus) -> None:
+    """`run_status` is a Postgres enum, ordered by its declared lifecycle."""
+    page = await _page(client, RUNNER, "?sort=status&order=asc")
+    assert [item["status"] for item in page["items"]] == [
+        "running",
+        "succeeded",
+        "failed",
+        "failed",
+    ]
+
+
+async def test_an_unknown_sort_is_refused_rather_than_ignored(client, corpus) -> None:
+    """A closed enum: a column name off the wire never reaches `ORDER BY`."""
+    response = await client.get("/runs?sort=cost_usd", headers=as_user(RUNNER))
+    assert response.status_code == 422, response.text
+
+
+async def test_paging_is_stable_across_a_tie(client, corpus) -> None:
+    """Every `ORDER BY` ends in `job_id`, so the order is total.
+
+    Ordering by a non-total order makes pagination drop and repeat rows, and
+    `status` -- a five-value column over four rows -- is where that shows up.
+    """
+    seen: list[str] = []
+    for offset in range(4):
+        page = await _page(client, RUNNER, f"?sort=status&limit=1&offset={offset}")
+        assert page["total"] == 4
+        seen.extend(item["job_id"] for item in page["items"])
+    assert len(set(seen)) == 4
+
+
+async def test_limit_is_clamped_to_the_configured_maximum(client, corpus) -> None:
+    """`max_page_size` is the server's answer, not the client's request."""
+    page = await _page(client, RUNNER, "?limit=100000")
+    assert page["limit"] == 500
+
+
+# --------------------------------------------------------------------------
+# /runs/active
+# --------------------------------------------------------------------------
+
+
+async def test_active_lists_pending_and_running_only(client, session, corpus) -> None:
+    """A queued run is something the user is waiting on, so `pending` is in it.
+
+    An "in flight" strip that shows only `running` looks empty for exactly as
+    long as the worker takes to claim the row.
+    """
+    queued = await _run(
+        session,
+        task=corpus["private_task"],  # type: ignore[arg-type]
+        submitted_by=RUNNER,
+        status=RunStatus.PENDING,
+        submitted_at=NOW + timedelta(minutes=1),
+    )
+    response = await client.get("/runs/active", headers=as_user(RUNNER))
+    assert response.status_code == 200, response.text
+    page = response.json()
+    assert _ids(page) == {str(queued.job_id), str(corpus["own_running"].job_id)}
+    assert page["items"][0]["job_id"] == str(queued.job_id)
+
+
+async def test_active_uses_the_same_predicate(client, corpus) -> None:
+    """A stranger's in-flight view is empty here: nothing running is public.
+
+    Running rows become globally visible only through the benchmark disjunct
+    (a benchmark task's run at any status) -- there is no separate activity
+    projection, and adding one is a ruling, not an implementation detail.
+    """
+    page = (await client.get("/runs/active", headers=as_user(STRANGER))).json()
+    assert page["total"] == 0
+
+
+async def test_active_excludes_gate_jobs_too(client, session, corpus) -> None:
+    """One kind filter, in the service, so both routes inherit it."""
+    await _run(
+        session,
+        task=corpus["private_task"],  # type: ignore[arg-type]
+        submitted_by=RUNNER,
+        status=RunStatus.RUNNING,
+        kind=GATE_KIND,
+    )
+    page = (await client.get("/runs/active", headers=as_user(RUNNER))).json()
+    assert all(item["kind"] == HARBOR_RUN_KIND for item in page["items"])
+
+
+async def test_active_can_be_narrowed_to_one_task(client, corpus) -> None:
+    task_id = corpus["private_task"].task_id
+    page = (
+        await client.get(f"/runs/active?task_id={task_id}", headers=as_user(RUNNER))
+    ).json()
+    assert _ids(page) == {str(corpus["own_running"].job_id)}
+
+
+# --------------------------------------------------------------------------
+# item 2: /trials list gains a reward summary
+# --------------------------------------------------------------------------
+
+
+async def test_the_trials_list_carries_a_reward(client, corpus) -> None:
+    """The bug this ticket fixes en route.
+
+    `TrialRead` is built from a `Trial` row and the scores are rows in
+    `trial_rewards`, so the task page's reward column had nothing to render and
+    its status heuristic read finished rows as still running.
+    """
+    page = (await client.get("/trials", headers=as_user(RUNNER))).json()
+    row = next(
+        item
+        for item in page["items"]
+        if item["trial_id"] == str(corpus["succeeded_trial"].trial_id)
+    )
+    assert row["reward"] == 0.8
+    assert row["reward_dimension"] == "reward"
+
+
+async def test_the_trial_detail_agrees_with_the_list(client, corpus) -> None:
+    """One policy, two call sites, so a click-through cannot change the number."""
+    trial_id = corpus["succeeded_trial"].trial_id
+    body = (await client.get(f"/trials/{trial_id}", headers=as_user(RUNNER))).json()
+    assert (body["reward"], body["reward_dimension"]) == (0.8, "reward")
+
+
+def test_pick_reward_prefers_the_reward_dimension() -> None:
+    """`reward` is rewardkit's name for a one-dimension task's score.
+
+    When it is present it *is* the score; the max across dimensions is the
+    fallback so a multi-dimension task shows a number rather than a blank, and
+    the dimension travels with the value so the column cannot lie about where
+    the number came from.
+    """
+    assert pick_reward([("accuracy", 0.9), ("reward", 0.4)]) == ("reward", 0.4)
+    assert pick_reward([("accuracy", 0.9), ("speed", 0.2)]) == ("accuracy", 0.9)
+    assert pick_reward([]) == (None, None)
+    # An errored reward row carries a null value. Null is not zero.
+    assert pick_reward([("reward", None)]) == (None, None)
+
+
+# --------------------------------------------------------------------------
+# the predicate itself, away from HTTP
+# --------------------------------------------------------------------------
+
+
+async def test_a_run_with_no_task_is_own_only(client, session, users) -> None:
+    """`job_submissions.task_id` is nullable, and null inherits no visibility.
+
+    An `EXISTS` matches nothing for a null, which is the safe direction: an
+    outer join here would have published every historical run whose task row is
+    gone.
+    """
+    orphan = await _run(
+        session, task=None, submitted_by=RUNNER, status=RunStatus.FAILED
+    )
+    assert str(orphan.job_id) in _ids(await _page(client, RUNNER))
+    assert str(orphan.job_id) not in _ids(await _page(client, STRANGER))
+
+
+async def test_an_orphan_run_that_succeeded_is_still_own_only(
+    client, session, users
+) -> None:
+    """**Flipped by the 2026-08-27 ruling**, and the sharpest case for it.
+
+    This asserted the opposite while `succeeded` was a disjunct of its own:
+    that branch never consulted `tasks`, so a run whose task row had been
+    deleted became public purely by finishing well. Now that publication is a
+    property of the task, a run with no task has nothing to inherit an audience
+    from and stays with its submitter -- which is the safe direction and the
+    same one `trial_visible_to` takes for a trial with a null `task_id`.
+    """
+    orphan = await _run(
+        session, task=None, submitted_by=RUNNER, status=RunStatus.SUCCEEDED
+    )
+    assert str(orphan.job_id) in _ids(await _page(client, RUNNER))
+    assert str(orphan.job_id) not in _ids(await _page(client, STRANGER))
+
+
+def test_the_redacted_field_list_is_stated_once() -> None:
+    """The projection reads one constant, not a literal per field.
+
+    And the constant is deliberately short: the ruling is that a visible row is
+    fully public, so anything added here is a decision to publish less.
+    """
+    from ge_api.services.runs import REDACTED_FIELDS
+
+    assert set(REDACTED_FIELDS) == {"external_ref"}
+
+
+def test_run_ids_are_uuids(corpus) -> None:
+    """Guards the fixture, not the route: a str id would make `_ids` vacuous."""
+    assert isinstance(corpus["own_failed"].job_id, UUID)
