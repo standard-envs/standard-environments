@@ -33,6 +33,14 @@ from ge_core.models.common import Digest
 from ge_core.models.market import CredentialSource
 
 
+class CostMeasurementSource(StrEnum):
+    """Which retained artifact supplied a trial's measured cost."""
+
+    HARBOR_CONTEXT = "harbor_context"
+    ATIF_FINAL_METRICS = "atif_final_metrics"
+    MODEL_GATEWAY_SNAPSHOT = "model_gateway_snapshot"
+
+
 class TrialRecord(BaseModel):
     """One rollout, as we index it.
 
@@ -64,6 +72,7 @@ class TrialRecord(BaseModel):
     n_cache_tokens: int | None = None
     n_output_tokens: int | None = None
     cost_usd: float | None = None
+    cost_measurement_source: CostMeasurementSource | None = None
 
     # --- ours ---
     submitted_by: str | None = None  # -> User.user_id

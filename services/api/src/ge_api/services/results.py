@@ -86,11 +86,13 @@ from ge_core.harbor.reward_errors import (
     normalize_reward_error_kind,
 )
 from ge_core.models.market import CredentialSource
-from ge_core.models.trial import RewardStatus
+from ge_core.models.trial import CostMeasurementSource, RewardStatus
 from ge_core.scrubber import scrub as shape_scrub
 from ge_core.scrubber import scrub_structure
 
 logger = logging.getLogger(__name__)
+
+_MAX_ATIF_BYTES = 64 * 1024 * 1024
 
 
 def _scrubbed(
@@ -179,6 +181,7 @@ class _TrialEvidence:
     reward_details: Mapping[str, Any] | None = None
     reward_details_present: bool = False
     reward_errors: Mapping[str, Any] | None = None
+    atif_final_metrics: Mapping[str, Any] | None = None
     receipt_digest: str | None = None
     replay_payload_hmac: Callable[[object], str | None] | None = None
 
@@ -313,6 +316,7 @@ def _read_trial_results(
             payload["_lock_task_digest"] = digest
         reward_errors = None
         reward_details = None
+        atif_final_metrics = None
         if evidence.sidecars_allowed:
             try:
                 reward_errors = collect_reward_errors(result_path.parent) or None
@@ -323,6 +327,7 @@ def _read_trial_results(
             # An ordinary completed filesystem snapshot remains authoritative
             # even when no details file exists, so replay clears stale rows.
             reward_details = collected_details or {}
+            atif_final_metrics = collect_atif_final_metrics(result_path.parent)
         candidates.append(
             _TrialCandidate(
                 result=payload,
@@ -332,6 +337,7 @@ def _read_trial_results(
                     reward_details=reward_details,
                     reward_details_present=evidence.sidecars_allowed,
                     reward_errors=reward_errors,
+                    atif_final_metrics=atif_final_metrics,
                     receipt_digest=evidence.receipt_digest,
                     replay_payload_hmac=(
                         evidence.protected_payload_hmac
@@ -373,6 +379,21 @@ def _collect_reward_details(trial_dir: Path) -> dict[str, Any] | None:
                 return {}
             collected[namespaced] = detail
     return collected if found else None
+
+
+def collect_atif_final_metrics(trial_dir: Path) -> dict[str, Any] | None:
+    """Read bounded ATIF final metrics; absent or invalid evidence is no metric."""
+    path = trial_dir / "agent" / "trajectory.json"
+    try:
+        if not path.is_file() or path.stat().st_size > _MAX_ATIF_BYTES:
+            return None
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, RecursionError):
+        return None
+    if not isinstance(document, Mapping):
+        return None
+    metrics = document.get("final_metrics")
+    return dict(metrics) if isinstance(metrics, Mapping) else None
 
 
 def _read_lock_digest(lock_path: Path) -> str | None:
@@ -867,6 +888,13 @@ async def ingest_trial_result(
         )
 
     n_input, n_cache, n_output, cost = _token_cost_totals(scrubbed_trial)
+    n_input, n_cache, n_output, cost, cost_source = _merge_atif_metrics(
+        n_input,
+        n_cache,
+        n_output,
+        cost,
+        evidence.atif_final_metrics,
+    )
     harbor_payload = dict(scrubbed_trial)
     harbor_payload.update(evidence_projection)
 
@@ -894,6 +922,7 @@ async def ingest_trial_result(
         "n_cache_tokens": n_cache,
         "n_output_tokens": n_output,
         "cost_usd": cost,
+        "cost_measurement_source": cost_source,
         "submitted_by": submitted_by,
         "credential_source": effective_source,
         # All raw `_ge_*` fields are candidate data, never platform authority.
@@ -970,6 +999,7 @@ async def ingest_trial_result(
             "n_cache_tokens": n_cache,
             "n_output_tokens": n_output,
             "cost_usd": cost,
+            "cost_measurement_source": cost_source,
             "litellm_key": litellm_key,
             "credential_id": credential_id,
             # The trial is authoritative on replay. A costless first ingest
@@ -1317,6 +1347,53 @@ def _token_cost_totals(
         _int_or_none(totals["n_cache_tokens"]),
         _int_or_none(totals["n_output_tokens"]),
         totals["cost_usd"],
+    )
+
+
+def atif_number(metrics: Mapping[str, Any], field: str) -> float | None:
+    value = metrics.get(field)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    return number if math.isfinite(number) and number >= 0 else None
+
+
+def atif_count(metrics: Mapping[str, Any], field: str) -> int | None:
+    value = metrics.get(field)
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
+
+
+def _merge_atif_metrics(
+    n_input: int | None,
+    n_cache: int | None,
+    n_output: int | None,
+    cost: float | None,
+    metrics: Mapping[str, Any] | None,
+) -> tuple[
+    int | None,
+    int | None,
+    int | None,
+    float | None,
+    CostMeasurementSource | None,
+]:
+    """Fill missing Harbor totals from retained ATIF without inventing fields."""
+    source = CostMeasurementSource.HARBOR_CONTEXT if cost is not None else None
+    if metrics is None:
+        return n_input, n_cache, n_output, cost, source
+    atif_cost = atif_number(metrics, "total_cost_usd")
+    if atif_cost is not None and (cost is None or cost == 0):
+        cost = atif_cost
+        source = CostMeasurementSource.ATIF_FINAL_METRICS
+    return (
+        n_input if n_input is not None else atif_count(metrics, "total_prompt_tokens"),
+        n_cache if n_cache is not None else atif_count(metrics, "total_cached_tokens"),
+        n_output
+        if n_output is not None
+        else atif_count(metrics, "total_completion_tokens"),
+        cost,
+        source,
     )
 
 

@@ -27,11 +27,12 @@ from uuid import uuid4
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import Task, Trial, TrialReward
+from ge_api.db.tables import Task, Trial, TrialCriterionResult, TrialReward
 from ge_api.testing import as_user
 from ge_core.models.market import CredentialSource
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
+from ge_core.models.trial import CostMeasurementSource
 
 RUNNER = "dev-contributor"
 #: The stranger. A contributor holding `can_review`, so if visibility leaked
@@ -96,6 +97,7 @@ async def _trial(
         model_name="anthropic/claude-sonnet-5",
         model_provider="anthropic",
         cost_usd=1.25,
+        cost_measurement_source=CostMeasurementSource.HARBOR_CONTEXT,
         n_input_tokens=1000,
         n_output_tokens=250,
         submitted_by=submitted_by,
@@ -188,9 +190,62 @@ async def test_stranger_sees_scores_costs_and_agent_metadata(client, corpus) -> 
     assert body["model_name"] == "anthropic/claude-sonnet-5"
     assert body["model_provider"] == "anthropic"
     assert body["cost_usd"] == 1.25
+    assert body["cost_measurement_source"] == "harbor_context"
     assert body["n_input_tokens"] == 1000
     assert body["n_output_tokens"] == 250
     assert [(r["dimension"], r["value"]) for r in body["rewards"]] == [("reward", 0.75)]
+
+
+async def test_trial_detail_serves_the_criterion_evidence_behind_its_score(
+    client, session, corpus
+) -> None:
+    """A public score includes its scrubbed, criterion-level explanation."""
+    trial = corpus["benchmark_trial"]
+    session.add(
+        TrialCriterionResult(
+            trial_id=trial.trial_id,
+            dimension="mean_score",
+            criterion_id="ver_grounded",
+            criterion_name="states_the_governing_rule",
+            score=1.0,
+            weight=2.0,
+            passed=True,
+            raw="yes",
+            reasoning="The answer cites the controlling rule.",
+            description="State the governing rule",
+            status="scored",
+            error=None,
+            attempts=1,
+            kind="agent",
+            judge_agent="codex",
+            judge_model="gpt-5.6-terra",
+        )
+    )
+    await session.flush()
+
+    body = (
+        await client.get(f"/trials/{trial.trial_id}", headers=as_user(STRANGER))
+    ).json()
+
+    assert body["criterion_results"] == [
+        {
+            "dimension": "mean_score",
+            "criterion_id": "ver_grounded",
+            "criterion_name": "states_the_governing_rule",
+            "score": 1.0,
+            "weight": 2.0,
+            "passed": True,
+            "raw": "yes",
+            "reasoning": "The answer cites the controlling rule.",
+            "description": "State the governing rule",
+            "status": "scored",
+            "error": None,
+            "attempts": 1,
+            "kind": "agent",
+            "judge_agent": "codex",
+            "judge_model": "gpt-5.6-terra",
+        }
+    ]
 
 
 async def test_benchmark_trial_appears_in_a_strangers_list(client, corpus) -> None:

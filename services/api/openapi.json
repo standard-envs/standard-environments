@@ -1796,6 +1796,16 @@
         "title": "ComponentRead",
         "type": "object"
       },
+      "CostMeasurementSource": {
+        "description": "Which retained artifact supplied a trial's measured cost.",
+        "enum": [
+          "harbor_context",
+          "atif_final_metrics",
+          "model_gateway_snapshot"
+        ],
+        "title": "CostMeasurementSource",
+        "type": "string"
+      },
       "CredentialHealth": {
         "description": "Whether this credential will work right now, and if not, why not.\n\n**Derived on every read, never stored.** Two of these values change with\nnothing writing to the row -- a token expires by the clock, and an\n`unsupported` pair becomes usable the day somebody verifies that provider's\nterms and adds a mapping. A stored boolean would be stale in both\ndirections, and stale in the dangerous direction half the time.\n\n`unknown` is a real state and is deliberately not merged into `valid`. What\nwe store is an OAuth token with an expiry the *provider* controls; when we\nhave no `expires_at` -- a raw API key, or an OAuth bundle whose expiry we\ncould not read -- the honest answer is that we have not checked, not that\nit is fine. It is still offered for runs, because refusing every credential\nwe cannot date would refuse every API key.",
         "enum": [
@@ -7450,6 +7460,173 @@
         "title": "TrialArtifactRead",
         "type": "object"
       },
+      "TrialCriterionResultRead": {
+        "description": "RewardKit's scrubbed evidence for one criterion, transcribed verbatim.",
+        "properties": {
+          "attempts": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attempts"
+          },
+          "criterion_id": {
+            "title": "Criterion Id",
+            "type": "string"
+          },
+          "criterion_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Criterion Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "dimension": {
+            "title": "Dimension",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "judge_agent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Judge Agent"
+          },
+          "judge_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Judge Model"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "passed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passed"
+          },
+          "raw": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raw"
+          },
+          "reasoning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          },
+          "status": {
+            "$ref": "#/components/schemas/RewardStatus"
+          },
+          "weight": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight"
+          }
+        },
+        "required": [
+          "dimension",
+          "criterion_id",
+          "criterion_name",
+          "score",
+          "weight",
+          "passed",
+          "raw",
+          "reasoning",
+          "description",
+          "status",
+          "error",
+          "attempts",
+          "kind",
+          "judge_agent",
+          "judge_model"
+        ],
+        "title": "TrialCriterionResultRead",
+        "type": "object"
+      },
       "TrialDetail": {
         "description": "A trial with its rewards and, for the submitter, the Harbor document.\n\n`harbor_payload` is the whole validated `TrialResult`, so a client needing\na field we did not promote reads it here rather than waiting for a column.\nIt is **empty on a redacted trial**: the document embeds `trial_uri`,\n`config.trials_dir`, and the full agent configuration, and `trial_uri` is\nan absolute `file:///` path into the operator's home directory. Widening\nwho may read a benchmark's *results* is not a decision to publish the\nmachine those results were produced on.",
         "properties": {
@@ -7479,6 +7656,16 @@
             ],
             "title": "Artifacts Digest"
           },
+          "cost_measurement_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CostMeasurementSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "cost_usd": {
             "anyOf": [
               {
@@ -7492,6 +7679,13 @@
           },
           "credential_source": {
             "$ref": "#/components/schemas/CredentialSource"
+          },
+          "criterion_results": {
+            "items": {
+              "$ref": "#/components/schemas/TrialCriterionResultRead"
+            },
+            "title": "Criterion Results",
+            "type": "array"
           },
           "dataset_source": {
             "anyOf": [
@@ -7749,6 +7943,7 @@
           "n_cache_tokens",
           "n_output_tokens",
           "cost_usd",
+          "cost_measurement_source",
           "submitted_by",
           "artifacts_digest"
         ],
@@ -7783,6 +7978,16 @@
               }
             ],
             "title": "Artifacts Digest"
+          },
+          "cost_measurement_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CostMeasurementSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "cost_usd": {
             "anyOf": [
@@ -8042,6 +8247,7 @@
           "n_cache_tokens",
           "n_output_tokens",
           "cost_usd",
+          "cost_measurement_source",
           "submitted_by",
           "artifacts_digest"
         ],

@@ -225,29 +225,56 @@ test("open a task, start a run, see the transcript and the grade", async ({ page
   const apiRequests: Array<{ method: string; body: unknown; devUser: string | undefined }> = [];
   let launched = false;
   let terminal = false;
-  await page.route("http://localhost:8000/trials/**", async (route) => {
-    const request = route.request();
-    await route.fulfill({
-      status: 200,
-      headers: {
+  await page.route(
+    "http://localhost:8000/trials/36af7554-ad7d-4141-b9bb-d31b12933aa0",
+    async (route) => {
+      const request = route.request();
+      const headers = {
         "access-control-allow-origin": request.headers().origin ?? "*",
+        "access-control-allow-headers": "content-type,x-dev-user",
+        "access-control-allow-methods": "GET,OPTIONS",
         "content-type": "application/json",
-      },
-      body: JSON.stringify({
-        trial_id: "36af7554-ad7d-4141-b9bb-d31b12933aa0",
-        task_id: "11111111-1111-4111-8111-111111111111",
-        agent_name: "codex",
-        model_name: "gpt-5.2",
-        exception_type: null,
-        started_at: "2026-08-19T10:00:00Z",
-        finished_at: "2026-08-19T10:01:00Z",
-        cost_usd: 0.42,
-        rewards: [
-          { dimension: "reward", value: 1, status: "scored", error: null },
-        ],
-      }),
-    });
-  });
+      };
+      if (request.method() === "OPTIONS") {
+        await route.fulfill({ status: 204, headers });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        headers,
+        body: JSON.stringify({
+          trial_id: "36af7554-ad7d-4141-b9bb-d31b12933aa0",
+          task_id: "11111111-1111-4111-8111-111111111111",
+          agent_name: "codex",
+          model_name: "gpt-5.2",
+          model_provider: "openai",
+          exception_type: null,
+          started_at: "2026-08-19T10:00:00Z",
+          finished_at: "2026-08-19T10:01:00Z",
+          cost_usd: 0.42,
+          cost_measurement_source: "harbor_context",
+          n_input_tokens: 120,
+          n_cache_tokens: 40,
+          n_output_tokens: 30,
+          rewards: [
+            { dimension: "reward", value: 1, status: "scored", error: null },
+          ],
+          criterion_results: [],
+        }),
+      });
+    },
+  );
+  await page.route(
+    "http://localhost:8000/trials/36af7554-ad7d-4141-b9bb-d31b12933aa0/{stream,artifacts/**}",
+    async (route) => {
+      const request = route.request();
+      await route.fulfill({
+        status: 404,
+        headers: corsHeaders(request),
+        body: JSON.stringify({ detail: "no retained trajectory" }),
+      });
+    },
+  );
   await page.route("http://localhost:8000/jobs**", async (route) => {
     const request = route.request();
     const cors = {
@@ -294,7 +321,7 @@ test("open a task, start a run, see the transcript and the grade", async ({ page
   await page.goto("/tasks");
 
   // 1. the index
-  await expect(page.getByText("5 bundles")).toBeVisible();
+  await expect(page.getByText("5 tasks")).toBeVisible();
   await expect(page.getByRole("link", { name: new RegExp(TASK) })).toBeVisible();
 
   // 2. the workbench, before any run
@@ -302,7 +329,7 @@ test("open a task, start a run, see the transcript and the grade", async ({ page
   await expect(page).toHaveURL(
     /\/tasks\/a3f9c1d8-4be2-477c-9a1c-3d5e7f9a1b3c$/,
   );
-  await expect(page.getByText("No run selected")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Set up a run" })).toBeVisible();
 
   // The authoring pane is modules, lazily loaded, projected by the host.
   await expect(
@@ -310,8 +337,9 @@ test("open a task, start a run, see the transcript and the grade", async ({ page
   ).toBeVisible();
 
   // 3. launch the selected agent through the real HTTP client seam
+  await page.getByRole("combobox", { name: "agent" }).selectOption("claude-code");
   await page
-    .getByRole("combobox", { name: "Model" })
+    .getByRole("combobox", { name: "model" })
     .selectOption("anthropic/claude-opus-4-6");
   await page.getByRole("button", { name: "▸ Run", exact: true }).last().click();
 
@@ -348,22 +376,22 @@ test("open a task, start a run, see the transcript and the grade", async ({ page
   // The terminal job is no longer active after reload; no browser-owned
   // pointer resurrects it or exposes it to another principal.
   await page.reload();
-  await expect(page.getByText("No run selected")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Set up a run" })).toBeVisible();
   const requestCountBeforeSwitch = apiRequests.length;
   await page.getByRole("button", { name: "lab", exact: true }).click();
-  await expect(page.getByText("No run selected")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Set up a run" })).toBeVisible();
   expect(apiRequests.length).toBeGreaterThan(requestCountBeforeSwitch);
   await page.getByRole("button", { name: "contributor", exact: true }).click();
-  await expect(page.getByText("No run selected")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Set up a run" })).toBeVisible();
 
   // Nothing in the path fell back to a host error card.
   await expect(page.getByText("Unsatisfied data requirement")).toHaveCount(0);
   await expect(page.getByText("Unknown module")).toHaveCount(0);
 
-  // Review preserves the API association and never pairs the real trial with
-  // the fixture Q3 rubric.
+  // Review preserves the API association and renders retained provenance.
   await page.goto("/trials/36af7554-ad7d-4141-b9bb-d31b12933aa0");
-  await expect(page.getByText("Authoritative task rubric is unavailable in this client.")).toBeVisible();
+  await expect(page.getByText("Harbor context")).toBeVisible();
+  await expect(page.getByText("120 input")).toBeVisible();
   await expect(page.getByRole("button", { name: "Open task ↗" })).toBeVisible();
   await page.getByRole("button", { name: "Open task ↗" }).click();
   await expect(page).toHaveURL(/\/tasks\/11111111-1111-4111-8111-111111111111$/);
@@ -503,23 +531,20 @@ test("renders a server-only live model canary and disables stale metadata", asyn
 
   await page.goto(`/tasks/${TASK_ID}`);
 
-  const selector = page.getByRole("combobox", { name: "aider model" });
+  await page.getByRole("combobox", { name: "agent" }).selectOption("aider");
+  const selector = page.getByRole("combobox", { name: "model" });
   await expect(selector.getByRole("option", { name: new RegExp(serverOnlyModel) })).toBeAttached();
-  await expect(selector.getByRole("option", { name: /server response.*Free/ })).toBeEnabled();
-  const stale = selector.getByRole("option", { name: /Stale visible model.*cache_expired/ });
-  await expect(stale).toBeDisabled();
-  await expect(page.getByText(new RegExp(`${credentialId}.*byo_api_key`))).toBeAttached();
+  await selector.selectOption(serverOnlyModel);
+  await expect(selector.getByRole("option", { name: serverOnlyModel })).toBeEnabled();
+  const stale = selector.getByRole("option", { name: /provider\/stale-visible.*cache_expired/ });
+  await expect(stale).toHaveAttribute("disabled", "");
   await expect(page.getByRole("textbox", { name: /model/i })).toHaveCount(0);
 
-  await page.getByRole("combobox", { name: "Add harness" }).selectOption("goose");
-  await page.getByRole("button", { name: "Add harness" }).click();
-  await expect(page.getByRole("combobox", { name: "goose model" })).toBeEnabled();
   await page.getByRole("button", { name: "▸ Run", exact: true }).first().click();
   await expect.poll(() => submitted).toEqual({
     task_id: TASK_ID,
     targets: [
       { harness: "aider", provider_model_id: serverOnlyModel },
-      { harness: "goose", provider_model_id: serverOnlyModel },
     ],
     credential_id: credentialId,
   });
@@ -603,6 +628,14 @@ test("simultaneous tabs converge on the server-authoritative active job", async 
   const first = await context.newPage();
   const second = await context.newPage();
   await Promise.all([first.goto(`/tasks/${taskId}`), second.goto(`/tasks/${taskId}`)]);
+  await Promise.all(
+    [first, second].map(async (page) => {
+      await page.getByRole("combobox", { name: "agent" }).selectOption("claude-code");
+      await page
+        .getByRole("combobox", { name: "model" })
+        .selectOption("anthropic/claude-opus-4-6");
+    }),
+  );
   const firstClick = first.getByRole("button", { name: "▸ Run", exact: true }).last().click();
   const secondClick = second.getByRole("button", { name: "▸ Run", exact: true }).last().click();
   await expect.poll(() => posts).toBe(2);
@@ -613,7 +646,7 @@ test("simultaneous tabs converge on the server-authoritative active job", async 
   await first.reload();
   await expect(first.getByRole("button", { name: /Running/ }).first()).toBeDisabled();
   await first.getByRole("button", { name: "lab", exact: true }).click();
-  await expect(first.getByText("No run selected")).toBeVisible();
+  await expect(first.getByRole("heading", { name: "Set up a run" })).toBeVisible();
   await first.getByRole("button", { name: "contributor", exact: true }).click();
   await expect(first.getByRole("button", { name: /Running/ }).first()).toBeDisabled();
   expect(

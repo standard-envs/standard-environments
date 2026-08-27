@@ -105,10 +105,18 @@ export const trialWireSchema = z.object({
   task_id: z.string().uuid().nullable(),
   agent_name: z.string().min(1),
   model_name: z.string().nullable(),
+  model_provider: z.string().nullable().default(null),
   exception_type: z.string().nullable(),
   started_at: z.string().datetime({ offset: true }).nullable(),
   finished_at: z.string().datetime({ offset: true }).nullable(),
   cost_usd: z.number().nonnegative().nullable(),
+  n_input_tokens: z.number().int().nonnegative().nullable().default(null),
+  n_cache_tokens: z.number().int().nonnegative().nullable().default(null),
+  n_output_tokens: z.number().int().nonnegative().nullable().default(null),
+  cost_measurement_source: z
+    .enum(["harbor_context", "atif_final_metrics", "model_gateway_snapshot"])
+    .nullable()
+    .default(null),
   // The LIST endpoint (`GET /trials?task_id=`) omits rewards entirely; only
   // the detail serves them. Defaulting keeps one schema honest for both.
   rewards: z
@@ -118,6 +126,27 @@ export const trialWireSchema = z.object({
         value: z.number().nullable(),
         status: z.enum(["scored", "errored"]),
         error: z.string().nullable(),
+      }),
+    )
+    .default([]),
+  criterion_results: z
+    .array(
+      z.object({
+        dimension: z.string().min(1),
+        criterion_id: z.string().min(1),
+        criterion_name: z.string().nullable(),
+        score: z.number().nullable(),
+        weight: z.number().nonnegative().nullable(),
+        passed: z.boolean().nullable(),
+        raw: z.string().nullable(),
+        reasoning: z.string().nullable(),
+        description: z.string().nullable(),
+        status: z.enum(["scored", "errored"]),
+        error: z.string().nullable(),
+        attempts: z.number().int().nonnegative().nullable(),
+        kind: z.string().nullable(),
+        judge_agent: z.string().nullable(),
+        judge_model: z.string().nullable(),
       }),
     )
     .default([]),
@@ -749,6 +778,7 @@ export async function fetchTranscript(
     trialId: trial.trial_id,
     agent: trial.agent_name,
     model: trial.model_name ?? "runtime default",
+    modelProvider: trial.model_provider,
     status: trial.exception_type
       ? "error"
       : trial.finished_at
@@ -757,6 +787,12 @@ export async function fetchTranscript(
     startedAt: trial.started_at,
     durationMs: Math.max(0, finished - started),
     costUsd: trial.cost_usd,
+    costMeasurementSource: trial.cost_measurement_source,
+    tokens: {
+      input: trial.n_input_tokens,
+      cache: trial.n_cache_tokens,
+      output: trial.n_output_tokens,
+    },
     // The trial API currently promotes run metadata and rewards, but not ATIF
     // transcript steps. An empty authoritative timeline is honest; replaying
     // the demo steps under this UUID would manufacture evidence.
@@ -770,21 +806,34 @@ export async function fetchGrade(
 ): Promise<GradeReport> {
   if (!isApiTrialId(trialId)) return delay({ ...store.grade, trialId });
   const trial = await fetchApiTrial(trialId, devUserId);
-  const aggregate = trial.rewards.find(
+  const reportedReward = trial.rewards.find(
     (reward) => reward.dimension === "reward" && reward.status === "scored",
-  );
-  if (aggregate?.value === null || aggregate?.value === undefined) {
+  )?.value ?? null;
+  const meanScore = trial.rewards.find(
+    (reward) => reward.dimension === "mean_score" && reward.status === "scored",
+  )?.value ?? null;
+  if (reportedReward === null && meanScore === null) {
     throw new Error(`Authoritative grade for trial ${trialId} is not available yet.`);
   }
   return {
     trialId: trial.trial_id,
     aggregation: "reported",
-    total: aggregate.value,
-    // Reward dimensions are not criterion ids. The API explicitly documents
-    // per-criterion detail as a separate reward-details artifact, so mapping
-    // dimensions into criterion rows would manufacture a join that does not
-    // exist. Show the authoritative aggregate and keep detail empty.
-    entries: [],
+    total: meanScore ?? reportedReward ?? 0,
+    reportedReward,
+    meanScore,
+    entries: trial.criterion_results.map((result) => ({
+      dimension: result.dimension,
+      criterionId: result.criterion_id,
+      ...(result.criterion_name ? { criterionName: result.criterion_name } : {}),
+      score: result.score,
+      weight: result.weight ?? 1,
+      status: result.status,
+      ...(result.description ? { description: result.description } : {}),
+      ...(result.error ? { error: result.error } : {}),
+      ...(result.reasoning || result.raw
+        ? { note: result.reasoning ?? result.raw ?? undefined }
+        : {}),
+    })),
   };
 }
 

@@ -58,12 +58,27 @@ function transcriptWith(
 }
 
 describe("header", () => {
-  it("shows status, model, agent and cost", () => {
+  it("shows model, token, cost, and measurement provenance", () => {
     renderViewer(fixtures.transcript);
     expect(screen.getByText(fixtures.transcript.status)).toBeInTheDocument();
     expect(screen.getByText(fixtures.transcript.model)).toBeInTheDocument();
     expect(screen.getByText(fixtures.transcript.agent)).toBeInTheDocument();
+    expect(screen.getByText("anthropic")).toBeInTheDocument();
+    expect(screen.getByText("28,100 input")).toBeInTheDocument();
+    expect(screen.getByText("19,200 cache")).toBeInTheDocument();
+    expect(screen.getByText("4,100 output")).toBeInTheDocument();
     expect(screen.getByText("$0.18")).toBeInTheDocument();
+    expect(screen.getByText("Harbor context")).toBeInTheDocument();
+  });
+
+  it("states when cost was not retained", () => {
+    renderViewer(
+      transcriptWith(fixtures.transcript.steps, {
+        costUsd: null,
+        costMeasurementSource: null,
+      }),
+    );
+    expect(screen.getByText("cost not retained")).toBeInTheDocument();
   });
 
   it("hides the run duration when timings are off", () => {

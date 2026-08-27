@@ -54,6 +54,7 @@ from ge_api.db.tables import (
     ValidityGateRun,
 )
 from ge_api.services.bundles import BundleError
+from ge_api.services.cost_metrics_backfill import backfill_cost_metrics
 from ge_api.services.credential_import import import_credentials
 from ge_api.services.credentials import (
     CredentialForbidden,
@@ -294,6 +295,22 @@ def build_parser() -> argparse.ArgumentParser:
         "job",
         parents=[common],
         help="Ingest a Harbor job output directory (result.json + trial dirs).",
+    )
+
+    cost_backfill = sub.add_parser(
+        "cost-backfill",
+        help="Recover explicit costs from retained local ATIF trajectories.",
+    )
+    cost_backfill.add_argument(
+        "--agent",
+        required=True,
+        help="Exact agent name whose historical trials may be inspected.",
+    )
+    cost_backfill.add_argument(
+        "--limit", type=int, default=None, help="Inspect at most this many trials."
+    )
+    cost_backfill.add_argument(
+        "--dry-run", action="store_true", help="Report without changing rows."
     )
 
     # Deliberately not `parents=[common]`. Curation writes an envelope to disk
@@ -1333,6 +1350,30 @@ async def _run_job(args: argparse.Namespace) -> int:
     return 1 if report.failed else 0
 
 
+async def _run_cost_backfill(args: argparse.Namespace) -> int:
+    if args.limit is not None and args.limit <= 0:
+        print("error: --limit must be positive", file=sys.stderr)
+        return 2
+    async with session_scope() as session:
+        report = await backfill_cost_metrics(
+            session,
+            agent_name=args.agent,
+            dry_run=args.dry_run,
+            limit=args.limit,
+        )
+    for field in (
+        "scanned",
+        "would_update",
+        "updated",
+        "already_current",
+        "preserved_existing",
+        "skipped_no_cost",
+        "skipped_unreadable",
+    ):
+        print(f"{field.replace('_', ' '):20s} {getattr(report, field)}")
+    return 0
+
+
 def _validate_gate_batch(
     args: argparse.Namespace,
 ) -> tuple[UUID | None, UUID | None, dict[str, str]]:
@@ -2000,6 +2041,8 @@ async def _main(argv: list[str] | None = None) -> int:
             return await _run_gate(args)
         if args.command == "job-submit":
             return await _run_job_submit(args)
+        if args.command == "cost-backfill":
+            return await _run_cost_backfill(args)
         if args.command == "fork":
             return await _run_fork(args)
         if args.command == "credentials":

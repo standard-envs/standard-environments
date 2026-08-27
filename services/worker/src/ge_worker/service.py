@@ -73,6 +73,7 @@ from ge_core.models.credential import (
     CredentialRole,
 )
 from ge_core.models.market import CredentialSource
+from ge_core.models.trial import CostMeasurementSource
 from ge_core.ports.meter import enforce_ceiling
 from ge_core.ports.model_gateway import (
     GatewayKind,
@@ -1078,6 +1079,8 @@ class JobService:
                     and attribution.credential_source == route.credential_source
                     and attribution.cost_usd is not None
                     and attribution.cost_usd == float(result.snapshot_rated_cost_usd)
+                    and attribution.cost_measurement_source
+                    is CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
                 )
                 replay = replace(
                     result,
@@ -1105,6 +1108,9 @@ class JobService:
                 )
                 session.add(attribution)
             attribution.cost_usd = float(result.snapshot_rated_cost_usd)
+            attribution.cost_measurement_source = (
+                CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
+            )
             reconciled.append(result)
         return tuple(reconciled)
 

@@ -540,11 +540,22 @@ export interface Transcript {
   readonly trialId: string;
   readonly agent: string;
   readonly model: string;
+  readonly modelProvider: string | null;
   readonly status: TrialStatus;
   readonly startedAt: string;
   readonly durationMs: number;
   /** Null on subscription-billed runs: there is no metered cost to report. */
   readonly costUsd: number | null;
+  readonly costMeasurementSource:
+    | "harbor_context"
+    | "atif_final_metrics"
+    | "model_gateway_snapshot"
+    | null;
+  readonly tokens: {
+    readonly input: number | null;
+    readonly cache: number | null;
+    readonly output: number | null;
+  };
   readonly steps: readonly TranscriptStep[];
   /**
    * The agent's last word, promoted out of the timeline (ticket 140.A).
@@ -560,9 +571,14 @@ export interface Transcript {
 /* ── Grades (rewardkit reward-details.json + our GT layer) ────────────── */
 
 export interface GradeEntry {
+  readonly dimension: string;
   readonly criterionId: string;
-  readonly score: number;
+  readonly criterionName?: string;
+  readonly score: number | null;
   readonly weight: number;
+  readonly status: "scored" | "errored";
+  readonly description?: string;
+  readonly error?: string;
   /** Why it failed. Present only on failures — this is the actionable bit. */
   readonly failureReason?: string;
   /** Judge reasoning or a programmatic check's observation. */
@@ -577,6 +593,8 @@ export interface GradeReport {
   readonly aggregation: Aggregation | "reported";
   /** Weighted total in [0,1]. */
   readonly total: number;
+  readonly reportedReward: number | null;
+  readonly meanScore: number | null;
   readonly entries: readonly GradeEntry[];
 }
 

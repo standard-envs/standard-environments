@@ -36,7 +36,9 @@ export default function GradePanel({
     [data.grade.entries, byId],
   );
 
-  const passing = rows.filter((r) => r.entry.score >= 1).length;
+  const passing = rows.filter(
+    (r) => r.entry.status === "scored" && r.entry.score !== null && r.entry.score >= 1,
+  ).length;
   const totalWeight = data.grade.entries.reduce((s, e) => s + e.weight, 0);
   const score = useAnimatedScore(data.grade.total, config.animateScore);
 
@@ -55,7 +57,17 @@ export default function GradePanel({
           </div>
         </div>
         <div className="font-mono text-[11.5px] leading-[1.7] text-faint">
-          {data.grade.aggregation}
+          <span>
+            {data.grade.reportedReward === null
+              ? "reward not measured"
+              : `reward ${data.grade.reportedReward.toFixed(2)}`}
+          </span>
+          <br />
+          <span>
+            {data.grade.meanScore === null
+              ? "mean score not measured"
+              : `mean score ${data.grade.meanScore.toFixed(2)}`}
+          </span>
           <br />
           {passing} of {rows.length} criteria
           {config.showWeights ? ` · ${totalWeight} weight` : ""}
@@ -71,7 +83,7 @@ export default function GradePanel({
 
       {rows.map(({ entry, criterion }) => (
         <GradeRow
-          key={entry.criterionId}
+          key={`${entry.dimension}:${entry.criterionId}`}
           instanceId={instanceId}
           entry={entry}
           criterion={criterion}
@@ -105,7 +117,7 @@ function GradeRow({
   canReview: boolean;
   onGroundTruth: (score: number) => void;
 }) {
-  const pass = entry.score >= 1;
+  const pass = entry.status === "scored" && entry.score !== null && entry.score >= 1;
   const [open, setOpen] = useState(!pass || !config.collapsePassing);
 
   /**
@@ -115,14 +127,17 @@ function GradeRow({
    */
   const statement =
     criterion?.statement ??
+    entry.criterionName ??
+    entry.description ??
     `Unknown criterion "${entry.criterionId}" — graded against a different bundle version.`;
+  const detailId = `${instanceId}-${entry.dimension}-${entry.criterionId}-detail`;
 
   return (
     <div className="border-b border-border-soft">
       <button
         type="button"
         aria-expanded={open}
-        aria-controls={`${instanceId}-${entry.criterionId}-detail`}
+        aria-controls={detailId}
         onClick={() => setOpen((v) => !v)}
         className="flex w-full items-center gap-2.5 px-3 py-2.5 text-left hover:bg-elev"
       >
@@ -130,7 +145,9 @@ function GradeRow({
           {pass ? "✓" : "✗"}
         </Glyph>
         <span className="min-w-0 flex-1 text-[12.5px]">
-          <span className={cn(!criterion && "text-warn")}>{statement}</span>
+          <span className={cn(!criterion && !entry.criterionName && "text-warn")}>
+            {statement}
+          </span>
           <br />
           <span className="font-mono text-[10.5px] text-faint">
             {entry.criterionId}
@@ -145,18 +162,23 @@ function GradeRow({
             pass ? "text-ok" : "text-err",
           )}
         >
-          {entry.score.toFixed(1)}
+          {entry.score === null ? "—" : entry.score.toFixed(1)}
         </span>
       </button>
 
       {open ? (
         <div
-          id={`${instanceId}-${entry.criterionId}-detail`}
+          id={detailId}
           className="px-3 pb-3 pl-[38px] text-[12px] leading-relaxed text-muted"
         >
           {entry.failureReason ? (
             <div className="rounded-r-md border-l-2 border-err bg-err-dim px-2.5 py-2 font-mono text-[11.5px] text-text">
               {entry.failureReason}
+            </div>
+          ) : null}
+          {entry.error ? (
+            <div className="rounded-r-md border-l-2 border-err bg-err-dim px-2.5 py-2 font-mono text-[11.5px] text-text">
+              {entry.error}
             </div>
           ) : null}
           {entry.note ? <p className={cn(entry.failureReason && "mt-2")}>{entry.note}</p> : null}
