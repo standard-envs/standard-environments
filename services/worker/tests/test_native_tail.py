@@ -13,7 +13,13 @@ from ge_core.live_trajectory import (
     append_step_batch,
     write_tail_cursor,
 )
-from ge_worker.native_tail import CodexNativeTailer, TailLimitError
+from ge_worker.native_tail import (
+    CodexNativeTailer,
+    RawTextNativeTailer,
+    TailLimitError,
+)
+
+RAW_AGENT = "antigravity-cli"
 
 
 def _event(event_type: str, payload: dict, *, timestamp: str = "t1") -> str:
@@ -753,3 +759,235 @@ def test_unexpected_projection_failure_evicts_speculative_progress(
         }
     ]
     assert retried.cursor is not None and retried.cursor.event_count == 2
+
+
+def _raw_trial(
+    tmp_path: Path, name: str = "task__trial", *, agent: str = RAW_AGENT
+) -> tuple[Path, Path]:
+    trial = tmp_path / name
+    (trial / "agent").mkdir(parents=True)
+    return trial, trial / "agent" / f"{agent}.txt"
+
+
+def _raw_step(step_id: int, message: str) -> dict:
+    return {
+        "step_id": step_id,
+        "timestamp": None,
+        "source": "agent",
+        "message": message,
+    }
+
+
+def test_raw_transcript_absent_is_a_live_stream_with_no_steps(tmp_path: Path) -> None:
+    trial, transcript = _raw_trial(tmp_path)
+    assert not transcript.exists()
+
+    result = RawTextNativeTailer().tail(trial, last_step_id=0, agent_name=RAW_AGENT)
+
+    assert result.projection.steps == []
+    assert result.cursor is None
+    assert result.projection.agent == {
+        "name": RAW_AGENT,
+        "version": None,
+        "model_name": None,
+        "extra": {},
+    }
+
+
+def test_raw_growth_emits_only_appended_text_with_advancing_step_ids(
+    tmp_path: Path,
+) -> None:
+    trial, transcript = _raw_trial(tmp_path)
+    transcript.write_text("first ")
+    tailer = RawTextNativeTailer()
+
+    first = tailer.tail(trial, last_step_id=0, agent_name=RAW_AGENT)
+    assert first.projection.steps == [_raw_step(1, "first ")]
+    assert first.cursor is not None and first.cursor.offset == 6
+
+    with transcript.open("a") as stream:
+        stream.write("second ")
+    second = tailer.tail(trial, last_step_id=1, agent_name=RAW_AGENT)
+    assert second.projection.steps == [_raw_step(2, "second ")]
+
+    with transcript.open("a") as stream:
+        stream.write("third")
+    third = tailer.tail(trial, last_step_id=2, agent_name=RAW_AGENT)
+    assert third.projection.steps == [_raw_step(3, "third")]
+    assert third.cursor is not None
+    assert third.cursor.offset == len("first second third")
+    assert third.cursor.event_count == 3
+    assert third.cursor.source == f"agent/{RAW_AGENT}.txt"
+
+    idle = tailer.tail(trial, last_step_id=3, agent_name=RAW_AGENT)
+    assert idle.projection.steps == []
+    assert idle.cursor == third.cursor
+
+
+def test_raw_restart_resumes_from_durable_batch_without_replay(tmp_path: Path) -> None:
+    trial, transcript = _raw_trial(tmp_path)
+    transcript.write_text("already published")
+    published = RawTextNativeTailer().tail(trial, last_step_id=0, agent_name=RAW_AGENT)
+    assert published.cursor is not None
+    append_step_batch(
+        trial,
+        LiveStepBatch(
+            cursor=published.cursor,
+            steps=published.projection.steps,
+            last_step_id=1,
+        ),
+    )
+    with transcript.open("a") as stream:
+        stream.write(" and more")
+
+    resumed = RawTextNativeTailer().tail(trial, last_step_id=1, agent_name=RAW_AGENT)
+
+    assert resumed.projection.steps == [_raw_step(2, " and more")]
+    assert resumed.cursor is not None
+    assert resumed.cursor.offset == len("already published and more")
+    assert resumed.cursor.event_count == 2
+
+
+def test_raw_restart_without_a_durable_cursor_never_replays(tmp_path: Path) -> None:
+    trial, transcript = _raw_trial(tmp_path)
+    transcript.write_text("already published")
+
+    with pytest.raises(TailLimitError, match="durable native cursor"):
+        RawTextNativeTailer().tail(trial, last_step_id=1, agent_name=RAW_AGENT)
+
+
+def test_raw_partial_utf8_sequence_waits_for_its_remaining_bytes(
+    tmp_path: Path,
+) -> None:
+    trial, transcript = _raw_trial(tmp_path)
+    encoded = "café".encode()
+    transcript.write_bytes(encoded[:-1])
+    tailer = RawTextNativeTailer()
+
+    truncated = tailer.tail(trial, last_step_id=0, agent_name=RAW_AGENT)
+    assert truncated.projection.steps == [_raw_step(1, "caf")]
+    assert truncated.cursor is not None
+    assert truncated.cursor.offset == len(encoded) - 2
+
+    with transcript.open("ab") as stream:
+        stream.write(encoded[-1:])
+    completed = tailer.tail(trial, last_step_id=1, agent_name=RAW_AGENT)
+
+    assert completed.projection.steps == [_raw_step(2, "é")]
+    assert completed.cursor is not None
+    assert completed.cursor.offset == len(encoded)
+
+
+def test_raw_transcript_advances_in_byte_bounded_polls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trial, transcript = _raw_trial(tmp_path)
+    transcript.write_text("abcdefgh")
+    monkeypatch.setattr(native_tail_module, "MAX_RAW_BYTES_PER_POLL", 4)
+    tailer = RawTextNativeTailer()
+
+    assert tailer.tail(
+        trial, last_step_id=0, agent_name=RAW_AGENT
+    ).projection.steps == [_raw_step(1, "abcd")]
+    assert tailer.tail(
+        trial, last_step_id=1, agent_name=RAW_AGENT
+    ).projection.steps == [_raw_step(2, "efgh")]
+
+
+def test_raw_transcript_enforces_source_size_and_active_tail_bounds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first_trial, first_transcript = _raw_trial(tmp_path, "first__trial")
+    first_transcript.write_bytes(b"x" * 11)
+    monkeypatch.setattr(native_tail_module, "MAX_SOURCE_BYTES", 10)
+    with pytest.raises(TailLimitError, match="source size limit"):
+        RawTextNativeTailer().tail(first_trial, last_step_id=0, agent_name=RAW_AGENT)
+
+    monkeypatch.setattr(native_tail_module, "MAX_SOURCE_BYTES", 64 * 1024 * 1024)
+    monkeypatch.setattr(native_tail_module, "MAX_ACTIVE_TAILS", 1)
+    tailer = RawTextNativeTailer()
+    tailer.tail(first_trial, last_step_id=0, agent_name=RAW_AGENT)
+    second_trial, second_transcript = _raw_trial(tmp_path, "second__trial")
+    second_transcript.write_text("second")
+    with pytest.raises(TailLimitError, match="active native tail limit"):
+        tailer.tail(second_trial, last_step_id=0, agent_name=RAW_AGENT)
+
+    tailer.evict(first_trial)
+    assert tailer.active_tail_count == 0
+    assert tailer.tail(
+        second_trial, last_step_id=0, agent_name=RAW_AGENT
+    ).projection.steps
+
+
+def test_raw_transcript_refuses_a_step_beyond_the_preview_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trial, transcript = _raw_trial(tmp_path)
+    transcript.write_text("one")
+    monkeypatch.setattr(native_tail_module, "MAX_PREVIEW_STEPS", 1)
+    tailer = RawTextNativeTailer()
+    assert tailer.tail(trial, last_step_id=0, agent_name=RAW_AGENT).projection.steps
+
+    with transcript.open("a") as stream:
+        stream.write("two")
+    with pytest.raises(TailLimitError, match="preview step limit"):
+        tailer.tail(trial, last_step_id=1, agent_name=RAW_AGENT)
+
+
+@pytest.mark.parametrize(
+    "unsafe", ["..", "../outside", "nested/name", ".hidden", "", "a" * 65]
+)
+def test_raw_transcript_refuses_unsafe_agent_names(tmp_path: Path, unsafe: str) -> None:
+    trial, _transcript = _raw_trial(tmp_path)
+
+    with pytest.raises(TailLimitError, match="agent transcript name is unsafe"):
+        RawTextNativeTailer().tail(trial, last_step_id=0, agent_name=unsafe)
+
+
+@pytest.mark.parametrize("unsafe", ["symlink", "hardlink", "fifo"])
+def test_raw_transcript_refuses_unsafe_file_types_and_links(
+    tmp_path: Path, unsafe: str
+) -> None:
+    trial, transcript = _raw_trial(tmp_path)
+    outside = tmp_path / "outside.txt"
+    outside.write_text("outside-secret")
+    if unsafe == "symlink":
+        transcript.symlink_to(outside)
+    elif unsafe == "hardlink":
+        os.link(outside, transcript)
+    else:
+        os.mkfifo(transcript)
+
+    with pytest.raises(TailLimitError, match="safe regular file|cannot be read safely"):
+        RawTextNativeTailer().tail(trial, last_step_id=0, agent_name=RAW_AGENT)
+
+
+def test_raw_in_place_rewrite_of_committed_history_fails_closed(
+    tmp_path: Path,
+) -> None:
+    trial, transcript = _raw_trial(tmp_path)
+    transcript.write_text("before")
+    tailer = RawTextNativeTailer()
+    assert tailer.tail(trial, last_step_id=0, agent_name=RAW_AGENT).projection.steps
+    transcript.write_text("secret")
+
+    with pytest.raises(TailLimitError, match="history changed"):
+        tailer.tail(trial, last_step_id=1, agent_name=RAW_AGENT)
+
+
+def test_raw_rotation_resets_source_state_without_reusing_step_ids(
+    tmp_path: Path,
+) -> None:
+    trial, transcript = _raw_trial(tmp_path)
+    transcript.write_text("before")
+    tailer = RawTextNativeTailer()
+    assert tailer.tail(
+        trial, last_step_id=0, agent_name=RAW_AGENT
+    ).projection.steps == [_raw_step(1, "before")]
+
+    replacement = transcript.with_suffix(".new")
+    replacement.write_text("after")
+    replacement.replace(transcript)
+    rotated = tailer.tail(trial, last_step_id=1, agent_name=RAW_AGENT)
+
+    assert rotated.projection.steps == [_raw_step(2, "after")]

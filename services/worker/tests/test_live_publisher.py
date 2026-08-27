@@ -12,6 +12,7 @@ from uuid import uuid4
 import pytest
 
 import ge_worker.live_publisher as publisher_module
+import ge_worker.native_tail as native_tail_module
 from ge_core.live_trajectory import (
     LiveStreamMeta,
     LiveStreamState,
@@ -358,9 +359,100 @@ def test_default_publisher_prices_known_model_usage(tmp_path: Path) -> None:
     assert math.isfinite(meta.estimated_cost_usd)
 
 
-def test_unsupported_agent_is_explicit_and_never_tailed(tmp_path: Path) -> None:
+def _raw_trial(tmp_path: Path, *, agent: str = "claude-code") -> tuple[Path, Path]:
     trial = tmp_path / "task__trial"
-    trial.mkdir()
+    (trial / "agent").mkdir(parents=True)
+    return trial, trial / "agent" / f"{agent}.txt"
+
+
+def test_agent_without_a_projector_waits_for_its_transcript_then_streams_it(
+    tmp_path: Path,
+) -> None:
+    secret = "sk-test-raw-transcript-publisher-123456789"
+    trial, transcript = _raw_trial(tmp_path)
+    publisher = LiveTrialPublisher()
+    job_id = uuid4()
+
+    def publish() -> LiveStreamMeta:
+        return publisher.publish(
+            trial,
+            job_id=job_id,
+            agent_name="claude-code",
+            model_name="claude-sonnet-5",
+            scrub=Scrubber([secret]),
+        )
+
+    waiting = publish()
+    assert waiting.state is LiveStreamState.RUNNING
+    assert waiting.agent_name == "claude-code"
+    assert waiting.model_name == "claude-sonnet-5"
+    assert waiting.last_step_id == 0
+    assert read_meta(trial) == waiting
+    assert read_steps(trial) == []
+    assert read_latest_step_batch(trial) is None
+
+    transcript.write_text(f"thinking about {secret}")
+    first = publish()
+    assert first.state is LiveStreamState.RUNNING
+    assert first.last_step_id == 1
+    assert first.model_name == "claude-sonnet-5"
+    assert first.estimated_cost_usd is None
+    assert first.total_tokens is None
+    batch = read_latest_step_batch(trial)
+    assert batch is not None
+    assert batch.cursor.source == "agent/claude-code.txt"
+    assert batch.agent_version is None
+    assert batch.agent_extra == {}
+    assert secret not in json.dumps(batch.model_dump())
+
+    with transcript.open("a") as stream:
+        stream.write(" and then acting")
+    second = publish()
+
+    assert second.last_step_id == 2
+    assert read_steps(trial) == [
+        {
+            "step_id": 1,
+            "timestamp": None,
+            "source": "agent",
+            "message": "thinking about [redacted:openai-api-key]",
+        },
+        {
+            "step_id": 2,
+            "timestamp": None,
+            "source": "agent",
+            "message": " and then acting",
+        },
+    ]
+
+
+def test_raw_transcript_survives_a_publisher_restart_without_replay(
+    tmp_path: Path,
+) -> None:
+    trial, transcript = _raw_trial(tmp_path)
+    transcript.write_text("published before the crash")
+    job_id = uuid4()
+    LiveTrialPublisher().publish(trial, job_id=job_id, agent_name="claude-code")
+    with transcript.open("a") as stream:
+        stream.write(" and this came after")
+
+    recovered = LiveTrialPublisher().publish(
+        trial, job_id=job_id, agent_name="claude-code"
+    )
+
+    assert recovered.last_step_id == 2
+    assert [step["message"] for step in read_steps(trial)] == [
+        "published before the crash",
+        " and this came after",
+    ]
+
+
+def test_raw_transcript_limit_degrades_exactly_like_the_codex_tail_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trial, transcript = _raw_trial(tmp_path)
+    transcript.write_bytes(b"x" * 11)
+    monkeypatch.setattr(native_tail_module, "MAX_SOURCE_BYTES", 10)
     publisher = LiveTrialPublisher()
 
     meta = publisher.publish(
@@ -370,11 +462,29 @@ def test_unsupported_agent_is_explicit_and_never_tailed(tmp_path: Path) -> None:
         model_name="claude-sonnet-5",
     )
 
-    assert meta.state is LiveStreamState.UNSUPPORTED
-    assert meta.agent_name == "claude-code"
+    assert meta.state is LiveStreamState.DEGRADED
+    assert meta.detail == "native source size limit exceeded"
     assert meta.model_name == "claude-sonnet-5"
+    assert meta.last_step_id == 0
     assert read_meta(trial) == meta
+    assert read_steps(trial) == []
     assert publisher.active_tail_count == 0
+
+
+def test_codex_keeps_its_structured_projector_beside_a_raw_transcript(
+    tmp_path: Path,
+) -> None:
+    trial, native = _native_trial(tmp_path)
+    native.write_text(_message("user", "structured") + "\n")
+    (trial / "agent" / "codex.txt").write_text("raw text that must not be published")
+    publisher = LiveTrialPublisher()
+
+    meta = publisher.publish(trial, job_id=uuid4(), agent_name="codex")
+
+    assert meta.state is LiveStreamState.RUNNING
+    assert read_steps(trial) == [
+        {"step_id": 1, "timestamp": "t1", "source": "user", "message": "structured"}
+    ]
 
 
 def test_malformed_complete_native_record_degrades_categorically(

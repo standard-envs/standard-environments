@@ -186,7 +186,6 @@ describe("AgentSelector", () => {
       screen.getByRole("combobox", { name: "Add harness" }),
       "goose",
     );
-    await user.click(screen.getByRole("button", { name: "Add harness" }));
 
     expect(onTargetsChange).toHaveBeenCalledWith([
       initialTarget,
@@ -197,7 +196,9 @@ describe("AgentSelector", () => {
         credentialSource: "byo_api_key",
       },
     ]);
-    expect(screen.getByText(new RegExp(`${CREDENTIAL_ID}.*byo_api_key`))).toBeVisible();
+    // The chip is humanized (source only); the full id survives as a title.
+    expect(screen.getByText("byo_api_key credential")).toBeVisible();
+    expect(screen.getByTitle(`Credential ${CREDENTIAL_ID}`)).toBeVisible();
   });
 
   it("disables a mixed-credential harness before it can join the action", () => {
@@ -270,8 +271,28 @@ describe("AgentSelector", () => {
   });
 
   it("offers every compatible harness once the target list is empty", () => {
+    // "oracle" is a gate probe now (ticket 135): it runs through the task's
+    // Run-gate button and is never offered as a harness.
     renderSelector([runtimeDefaultAgent("oracle"), openRouterAgent("aider")], []);
 
-    expect(enabledHarnessOptions()).toEqual(["oracle", "aider"]);
+    expect(enabledHarnessOptions()).toEqual(["aider"]);
+  });
+
+  it("replaces the selection when the pick cannot join an ordered run", async () => {
+    // A static-catalog default used to grey out every other agent with no
+    // path forward but the remove link (principal hit this live, 2026-08-26).
+    const onTargetsChange = vi.fn();
+    renderSelector(
+      [runtimeDefaultAgent("codex"), runtimeDefaultAgent("antigravity-cli")],
+      [{ harness: "codex", providerModelId: undefined, credentialId: undefined }],
+      onTargetsChange,
+    );
+    await userEvent.selectOptions(
+      screen.getByRole("combobox", { name: /add harness/i }),
+      "antigravity-cli",
+    );
+    expect(onTargetsChange).toHaveBeenCalledWith([
+      expect.objectContaining({ harness: "antigravity-cli" }),
+    ]);
   });
 });
