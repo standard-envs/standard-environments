@@ -1,10 +1,11 @@
 "use client";
 
-import {
-  TaskInspectorController,
-  TaskInspectorView,
-} from "@/app/(app)/tasks/[id]/inspect/task-inspector";
+import "./hero-ui-components.css";
+
+import { TaskInspectorController } from "@/app/(app)/tasks/[id]/inspect/task-inspector";
+
+import { HeroTaskInspectorView } from "./hero-task-inspector-view";
 
 export function UiLabTaskInspector({ taskId }: { taskId: string }) {
-  return <TaskInspectorController taskId={taskId} View={TaskInspectorView} />;
+  return <TaskInspectorController taskId={taskId} View={HeroTaskInspectorView} />;
 }

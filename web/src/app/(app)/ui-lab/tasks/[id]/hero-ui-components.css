@@ -1,0 +1,16 @@
+/*
+ * HeroUI's aggregate stylesheet includes a second Tailwind preflight. The lab
+ * lives inside the existing GE shell, so load the theme and only the component
+ * contracts exercised here. This keeps HeroUI native without restyling nav,
+ * typography, or controls outside the experiment boundary.
+ */
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+@import "@heroui/styles/themes/default";
+@import "@heroui/styles/utilities";
+@import "@heroui/styles/variants";
+@import "@heroui/styles/components/button.css";
+@import "@heroui/styles/components/card.css";
+@import "@heroui/styles/components/chip.css";
+@import "@heroui/styles/components/separator.css";
+@import "@heroui/styles/components/surface.css";
