@@ -85,7 +85,11 @@ def test_apply_profile_is_idempotent(task_dir):
 
 
 def test_verifier_dockerfile_pins_the_platform_image(task_dir):
-    assert _profile.DEFAULT_VERIFIER_IMAGE == "ge-verifier:0.3.0"
+    from ge_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE
+
+    # The invariant, not the moment's value: the CLI scaffolds the ONE
+    # platform switch (rule 9; a stale copy shipped 0.3.0 — Devin, PR 104).
+    assert _profile.DEFAULT_VERIFIER_IMAGE == DEFAULT_VERIFIER_IMAGE
     _profile.write_verifier_dockerfile(task_dir)
     text = (task_dir / "tests" / "Dockerfile").read_text()
     assert f"FROM {_profile.DEFAULT_VERIFIER_IMAGE}" in text
