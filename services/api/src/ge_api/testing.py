@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import time
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import replace
 from pathlib import Path
@@ -61,6 +62,87 @@ def test_database_url() -> str:
     return os.environ.get("GE_API_TEST_DATABASE_URL", DEFAULT_TEST_DSN)
 
 
+def worker_database_url(base: str, worker: str | None) -> str:
+    """The database this xdist worker owns, derived from the configured one.
+
+    Rule 10 gives every agent its own database because the suite resets schema;
+    xdist workers are the same problem one level down, and the same answer
+    applies. The name is *derived and stable* -- `ge_test_x` becomes
+    `ge_test_x_gw3` on worker 3, every run -- so a run reuses last run's
+    database rather than accumulating one per invocation.
+
+    `None` or `"master"` means no xdist, and the base name is used unchanged, so
+    a plain `pytest` run still lands where it always did.
+    """
+    if not worker or worker == "master":
+        return base
+    url = sa.engine.make_url(base)
+    if not url.database:
+        return base
+    # str(URL) masks the password as *** in SQLAlchemy 2.0; the derived DSN
+    # must authenticate, same as everywhere else this repo renders URLs.
+    return url.set(database=f"{url.database}_{worker}").render_as_string(
+        hide_password=False
+    )
+
+
+def ensure_database(url: str) -> None:
+    """Create the database if it is absent. Never drop one.
+
+    **Deliberately create-only.** Rule 10's corollary is that a dropped
+    database takes another agent's in-flight run with it, and under xdist the
+    same mistake would be made by a worker against its own siblings on a name
+    collision. Schema is brought current by `migrated_database` on every
+    session, which is what makes reuse safe -- an existing database is
+    upgraded, never assumed to be at head.
+
+    Connects to `postgres` rather than the target, since the target is what may
+    not exist, and in AUTOCOMMIT because `CREATE DATABASE` cannot run inside a
+    transaction.
+    """
+    target = sa.engine.make_url(url)
+    if not target.database:
+        return
+    admin = target.set(database="postgres").set(drivername="postgresql+psycopg")
+    engine = sa.create_engine(admin, isolation_level="AUTOCOMMIT")
+    try:
+        with engine.connect() as connection:
+            exists = connection.execute(
+                sa.text("SELECT 1 FROM pg_database WHERE datname = :name"),
+                {"name": target.database},
+            ).scalar()
+            if exists:
+                return
+            # The name is derived from our own configuration, never from test
+            # input, and identifiers cannot be bound as parameters.
+            #
+            # Retried: under xdist every worker creates its own database at
+            # the same moment, and CREATE DATABASE fails outright while a
+            # sibling's copy holds template1 ("source database is being
+            # accessed by other users"). A duplicate-database error means a
+            # sibling won the race for OUR name, which is success.
+            for attempt in range(10):
+                try:
+                    connection.execute(
+                        sa.text(f'CREATE DATABASE "{target.database}"')  # noqa: S608
+                    )
+                    return
+                except sa.exc.OperationalError as exc:
+                    if "already exists" in str(exc):
+                        return
+                    if "being accessed by other users" not in str(exc):
+                        raise
+                    if attempt == 9:
+                        raise
+                    time.sleep(0.2 * (attempt + 1))
+                except sa.exc.ProgrammingError as exc:
+                    if "already exists" in str(exc):
+                        return
+                    raise
+    finally:
+        engine.dispose()
+
+
 def configure_test_database_url(url: str) -> None:
     """Point settings at the isolated test database, even after early imports."""
     from ge_api.settings import get_api_settings
@@ -75,7 +157,18 @@ def configure_test_database_url(url: str) -> None:
 
 @pytest.fixture(scope="session")
 def database_url() -> str:
-    url = test_database_url()
+    """The database this session owns, created if it is not there yet.
+
+    Session-scoped, and xdist gives every worker its own session, so each
+    worker resolves and creates its own database exactly once.
+    `PYTEST_XDIST_WORKER` is read from the environment rather than through
+    xdist's `worker_id` fixture, so this works identically whether or not
+    xdist is installed or active.
+    """
+    url = worker_database_url(
+        test_database_url(), os.environ.get("PYTEST_XDIST_WORKER")
+    )
+    ensure_database(url)
     # Point the application at the same database, so anything constructing a
     # session from settings rather than from a fixture still lands here.
     configure_test_database_url(url)

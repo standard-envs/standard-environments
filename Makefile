@@ -2,11 +2,13 @@
 # `contracts lint`: fast checks from a clean Linux checkout that complement,
 # rather than duplicate, the native-Postgres/unit gate.
 #
-# `check` is lint + Python + web unit tests. The hook runs `check-py` when the
-# push touches no web files, and `check` otherwise. Playwright (`test-e2e`,
-# which needs a `next build`) is deliberately outside the gate until there is a
-# substantive UI to protect; run `make check-full` by hand before UI-bearing
-# merges.
+# `check` is lint + Python + web unit tests. **The hook runs `check-py`, always
+# -- the web suites are outside the gate entirely** (principal ruling,
+# 2026-08-26: "there isn't really any behavior we are locking in yet on the
+# web"). They return to the gate when the principal says the UI is locked in.
+# Until then they live here for running by hand: `make check` for the web unit
+# tests and type-check, `make check-full` to add Playwright (`test-e2e`, which
+# needs a `next build`) before a UI-bearing merge.
 .PHONY: check check-py check-full contracts install-hooks test test-py test-web test-e2e test-docker test-apex test-gcs lint lint-py type-py lint-web fmt
 
 check: lint test
@@ -37,14 +39,28 @@ install-hooks:
 			exit 1; \
 		}
 	git config core.hooksPath .githooks
-	@echo "installed .githooks/pre-push (runs make contracts check-py, or check when web/ changed)"
+	@echo "installed .githooks/pre-push (runs make contracts check-py)"
 
 test: test-py test-web
 
 lint: lint-py type-py lint-web
 
+# `-n auto` runs the suite across one xdist worker per core. Each worker takes
+# its own database, derived from GE_API_TEST_DATABASE_URL and created on demand
+# (`ge_api.testing.worker_database_url`) -- rule 10's reason for per-agent
+# databases is the same one level down, since the suite resets schema.
+#
+# `--dist loadfile` keeps a whole file on one worker rather than scattering
+# individual tests. Files here are not independent of their own order: the
+# process-wide Docker snapshot in `LocalHarborRunner._runtime()` is frozen by
+# whichever test touches it first, and the `test_z_*` files are named to sort
+# last on purpose. loadfile preserves both for free; `--dist load` would not.
+#
+# suite_lock stays. It serializes whole suites across worktrees so two agents
+# cannot run the destructive migration tests at once; it has nothing to say
+# about workers inside one suite, which are isolated by database instead.
 test-py:
-	uv run python scripts/suite_lock.py -- uv run pytest packages services cli -q -m "not docker and not apex and not gcs"
+	uv run python scripts/suite_lock.py -- uv run pytest packages services cli -q -n auto --dist loadfile -m "not docker and not apex and not gcs"
 
 # Web unit tests (vitest + Testing Library): the API seam, the module host's
 # projection and capability gating, layout validation, and the transcript
