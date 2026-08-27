@@ -30,9 +30,11 @@ import { cn } from "@/lib/utils";
 import type { ModuleProps } from "../types";
 import type { VerifierPanelConfig } from "./manifest";
 
-type Props = ModuleProps<VerifierPanelConfig, "verifier" | "validityGate", never>;
+type Props = ModuleProps<VerifierPanelConfig, "verifier" | "validityGate", "task.runGate">;
 
-export default function VerifierPanel({ config, data }: Props) {
+export default function VerifierPanel({ config, data, actions }: Props) {
+  const [gateQueued, setGateQueued] = useState(false);
+  const [gateError, setGateError] = useState<string | null>(null);
   const verdict = deriveVerdict(data.verifier.reward, data.verifier.rewardDetails);
   const gate = presentGate(data.validityGate);
   const voided = data.verifier.reward === null && data.verifier.exceptionType !== null;
@@ -118,6 +120,37 @@ export default function VerifierPanel({ config, data }: Props) {
           </ol>
 
           <p className="mt-2.5 text-[12px] leading-relaxed text-muted">{gate.reading}</p>
+
+          {/* First-run only: a recorded gate makes rerunning the probes
+              pointless, so the button exists exactly while nothing does. */}
+          {!gateRan && gate.outcome !== null ? (
+            <div className="mt-2.5 flex items-center gap-2">
+              <button
+                type="button"
+                className="button-primary"
+                disabled={gateQueued}
+                onClick={() => {
+                  setGateError(null);
+                  setGateQueued(true);
+                  actions["task.runGate"]().catch((cause: unknown) => {
+                    setGateQueued(false);
+                    setGateError(
+                      cause instanceof Error
+                        ? cause.message
+                        : "Gate run failed to queue",
+                    );
+                  });
+                }}
+              >
+                {gateQueued ? "Gate queued…" : "Run gate (nop → oracle)"}
+              </button>
+              {gateError ? (
+                <span role="alert" className="font-mono text-[11.5px] text-danger">
+                  {gateError}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
 
           {gate.gateErrors.length > 0 ? (
             <div className="mt-2 flex flex-wrap gap-1.5">

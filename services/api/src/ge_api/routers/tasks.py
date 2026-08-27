@@ -485,7 +485,16 @@ async def create_gate_run(
     thing a client can actually act on by topping up.
     """
     task = await _own_task(session, principal, task_id)
-    if not principal.is_admin and task.contributor_id != principal.user_id:
+    if (
+        not principal.is_admin
+        and task.contributor_id != principal.user_id
+        # Imported benchmark tasks have no human author to ask (principal
+        # ruling, 2026-08-26: nop/oracle are options any user gets at first
+        # run). The spend still attaches to the caller pressing the button,
+        # so the 480-metered-runs concern the author-only rule guarded
+        # against remains bounded by the caller's own ceiling.
+        and task.provenance is not TaskProvenance.BENCHMARK_REFERENCE
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="only the task's author or an admin may queue a gate run",

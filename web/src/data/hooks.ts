@@ -800,6 +800,18 @@ export function useWorkspace(
   const removeCriterionAsync = removeCriterion.mutateAsync;
   const setGroundTruthAsync = setGroundTruth.mutateAsync;
 
+  /* The gate ladder for immutable tasks (nop -> oracle). The result lands on
+     the task row, so success invalidates the task query the gate panel reads. */
+  const runGate = useMutation({
+    mutationFn: async () => {
+      if (!taskId || !devUserId) throw new Error("No task to gate.");
+      await api.startGateRun(taskId, devUserId);
+    },
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: queryKeys.task(taskId) }),
+  });
+  const runGateAsync = runGate.mutateAsync;
+
   const actions: ActionEnvelope = useMemo(
     () => ({
       "task.setInstruction": async (instruction: string) => {
@@ -823,10 +835,14 @@ export function useWorkspace(
       "grade.setGroundTruth": async (id: string, score: number) => {
         await setGroundTruthAsync({ id, score });
       },
+      "task.runGate": async () => {
+        await runGateAsync();
+      },
       "ui.openTrial": intents.openTrial,
       "ui.openCriterion": intents.openCriterion,
     }),
     [
+      runGateAsync,
       setInstructionAsync,
       setTitleAsync,
       setWeightAsync,

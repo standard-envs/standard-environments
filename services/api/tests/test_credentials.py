@@ -2145,3 +2145,50 @@ async def test_openrouter_oauth_registration_is_refused_without_persistence(
     )
     assert count == 0
     assert FAKE_OPENROUTER_KEY not in response.text
+
+
+async def test_any_contributor_may_gate_an_imported_benchmark_task(
+    client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
+) -> None:
+    """Principal ruling (2026-08-26): nop/oracle are options any user gets at
+    a task's first run. An imported benchmark task has no human author to ask,
+    so author-only made the button unpressable for the entire corpus. The
+    spend still attaches to the caller, which keeps the 480-metered-runs
+    concern bounded by their own ceiling. Contributed tasks keep the
+    author-or-admin rule — asserted here by the reviewer's 403 on the
+    contributor's own task."""
+    from ge_api.db.tables import Task
+    from ge_core.models.task import TaskProvenance
+
+    imported = Task(
+        org="apex-agents",
+        name="world-1",
+        version=1,
+        digest="sha256:" + "c" * 64,
+        archive_digest="sha256:" + "d" * 64,
+        contributor_id=users["admin"],
+        provenance=TaskProvenance.BENCHMARK_REFERENCE,
+        title="World 1",
+        domain="law",
+    )
+    session.add(imported)
+    await session.flush()
+    headers = as_user(users["reviewer"])
+    await client.post("/settings/credentials", json=_body(), headers=headers)
+
+    queued = await client.post(
+        f"/tasks/{imported.task_id}/gate",
+        json={"estimated_usd": 0.0},
+        headers=headers,
+    )
+    # Not 403: authorization passes for benchmark_reference. (202 on a clean
+    # queue; other codes mean later stages, never the author gate.)
+    assert queued.status_code != 403, queued.text
+
+    contributed = await _stored_task(session, users)
+    refused = await client.post(
+        f"/tasks/{contributed.task_id}/gate",
+        json={"estimated_usd": 0.0},
+        headers=headers,
+    )
+    assert refused.status_code == 403, refused.text
