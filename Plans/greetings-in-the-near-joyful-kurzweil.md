@@ -212,6 +212,14 @@ Step 0 fixes (PR 101 findings + gate_error enum) land first as one commit
 by the controller. 138.A catalogs, 130/134 importer, 138.E follow as
 wave 2. 131/133 stay research-first.
 
+## Rulings round 4 (principal, 2026-08-27, PR 102 review)
+
+13. Run attribution is public: `submitted_by` stays on a stranger's view of
+    a public run row (leaderboard-style), and the `submitted_by` filter may
+    name anyone. The trial projection's redaction of `submitted_by`
+    predates public runs; reconciling trials toward attribution is a
+    follow-up decision, not assumed.
+
 ## Rulings round 2 (principal, 2026-08-27)
 
 5. Public run rows are FULLY public (error text and cost included) on
@@ -306,6 +314,16 @@ a `_SELECTOR_SHAPES` table — so a new provider is a row, not a branch.
 CHECK/trigger derivation, `JUDGE_MODEL_VALUES` frozen sets, and the
 ModelGateway adapters all keyed off ONE provider table, migrations
 asserting against it rather than restating it.
+
+**Principal sharpening (2026-08-27): the provider record's axes.** The
+abstraction must cover ALL access modes in one shape, not per-provider
+one-offs. Each provider row declares: access mode (subscription/membership
+CLI — codex, claude, agy — vs API key — openrouter), credential provider +
+kinds, catalog source (live-enumerated / frozen-probed / shape-admitted),
+admission rule, and which surfaces consume it (run-side agents, judge-side,
+or both). Everything downstream — settings catalogs, web JUDGE_SOURCES,
+/judges/models, roster derivation, DB CHECKs — derives from these rows.
+Test: adding a provider touches exactly one row plus its adapter.
 
 ### 130 — Domain categorization (survey-grounded)
 

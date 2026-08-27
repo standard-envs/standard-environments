@@ -365,9 +365,20 @@ describe("loadAuthoringWorkspace", () => {
         digest: `sha256:${"d".repeat(64)}`,
         instruction: "Reconcile the ledger.",
         apps: [{ id: "clock", name: "clock" }],
+        /* Per-check facts (ticket 135): schema and canary are separate rows,
+           and canary is provenance rather than a check — this gate has a
+           valid schema and no canary, which is exactly what an import looks
+           like, and it must not read as a schema failure. */
         gate: expect.arrayContaining([
-          expect.objectContaining({ id: "schema", status: "fail" }),
-          expect.objectContaining({ id: "quality", status: "pass" }),
+          expect.objectContaining({ id: "schema", status: "pass", kind: "check" }),
+          expect.objectContaining({
+            id: "canary",
+            status: "not_run",
+            kind: "info",
+          }),
+          expect.objectContaining({ id: "nop", status: "pass" }),
+          expect.objectContaining({ id: "oracle", status: "pass" }),
+          expect.objectContaining({ id: "check", status: "pass" }),
         ]),
       },
       criteria: {
@@ -457,9 +468,17 @@ describe("writeAuthoringInstruction", () => {
         instruction: "New instruction",
       },
     });
-    expect(updated.task.gate.every((check) => check.status === "pending")).toBe(
+    /* A revision with no gate row at all: every fact is `not_run`, which is
+       not `fail` and not `pending` — nothing has been asked of this bundle
+       yet, and the two run rungs are therefore offerable (ticket 135). */
+    expect(updated.task.gate.every((check) => check.status === "not_run")).toBe(
       true,
     );
+    expect(
+      updated.task.gate.filter((check) => check.offerable).map((c) => c.id),
+    ).toEqual(["nop", "oracle"]);
+    expect(updated.task.gatePassed).toBe(false);
+    expect(updated.task.gateOutcome).toBeNull();
     expect(fetch).toHaveBeenNthCalledWith(
       1,
       `http://localhost:8000/drafts/${DRAFT_ID}/files/instruction.md`,

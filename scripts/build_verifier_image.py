@@ -1,0 +1,272 @@
+"""Build `images/verifier` from the pin ge-core declares -- never a second copy.
+
+The image existed for months with `harbor-rewardkit[all]==0.1.7` written into
+the Dockerfile while `packages/ge-core/pyproject.toml` pinned the fork. Both
+lines looked like pins and neither was wrong on its own; together they were two
+Harbors in one system. Job 3990fc52 is what that cost: the host accepted
+`REWARDKIT_JUDGE=agy`, the container's RewardKit had never heard of `agy`, and
+the judge fell through to litellm and failed the grade with `LLM Provider NOT
+provided`. Nothing in either file was detectably stale, because neither file
+knew the other existed.
+
+So the Dockerfile no longer names a RewardKit. It takes the wheel filename and
+the commit as build arguments with no defaults, and this script is what supplies
+them -- read out of ge-core's `pyproject.toml`, parsed by the same `HarborPin`
+parser the runtime uses, so "exact" means one thing everywhere. A branch or a
+tag is refused here exactly as it is refused there.
+
+A *wheel*, not a `git+https://` requirement, because the fork is private. Making
+the image build resolve it would put a GitHub credential inside the build of a
+container that runs untrusted task code, and would need `git` in the final
+image. So the clone happens here, on a host that already holds that credential
+for `uv sync`, and the image receives a file. The clone is verified to be at the
+declared commit before anything is built from it.
+
+Two other values travel the same way, for the same reason:
+
+* `HOST_JUDGES` -- `JOB_ENV_SELECTOR_VALUES["REWARDKIT_JUDGE"]`, the set of
+  judges the API will *accept* from a user. The build asserts the container's
+  `rewardkit.agents.known_agents()` equals it exactly, so an image that cannot
+  honour a selector the platform accepts fails to build rather than failing a
+  paid run.
+* `IMAGE_VERSION` -- the tag, recorded inside the image so a stored grade can
+  be traced without the registry still holding it.
+
+Usage:
+
+    uv run python scripts/build_verifier_image.py --print     # resolve only
+    uv run python scripts/build_verifier_image.py             # docker build
+
+Everything after `--` is passed through to `docker build`, which is how you get
+`--progress=plain`, `--platform`, or `--no-cache` without this script growing a
+flag for each.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+
+from ge_core.harbor.pin import HarborPin
+from ge_core.models.job_env import JOB_ENV_SELECTOR_VALUES
+
+#: This file lives at `<repo>/scripts/`, and the docker build context is the
+#: repo root -- the build copies `packages/ge-core` and `packages/ge-criteria`
+#: out of this exact tree.
+REPO_ROOT = Path(__file__).resolve().parents[1]
+GE_CORE_PYPROJECT = REPO_ROOT / "packages" / "ge-core" / "pyproject.toml"
+DOCKERFILE = REPO_ROOT / "images" / "verifier" / "Dockerfile"
+#: Inside the build context (the repo root) and inside `.gitignore`'s `.ge-data/`.
+#: The Dockerfile copies this whole directory and deletes it in the same layer.
+STAGE_DIR = REPO_ROOT / ".ge-data" / "verifier-stage"
+
+#: The distribution whose pin the verifier installs. `harbor` itself is not in
+#: the image: the verifier grades, it does not run trials.
+REWARDKIT = "harbor-rewardkit"
+
+#: Bumped whenever the image's contents change. `0.4.0` is the first image
+#: built from the fork, and the first carrying the parity labels.
+DEFAULT_IMAGE_VERSION = "0.4.0"
+DEFAULT_REPOSITORY = "ge-verifier"
+
+
+class PinMismatch(RuntimeError):
+    """The declaration cannot produce a buildable, exact RewardKit spec."""
+
+
+@dataclass(frozen=True)
+class BuildInputs:
+    """Everything the Dockerfile needs that is derived rather than written."""
+
+    #: The repository the fork lives in, from the declared requirement.
+    rewardkit_url: str
+    #: The 40-hex commit the declaration names.
+    rewardkit_commit: str
+    #: Filename only. The Dockerfile resolves it inside the staged directory,
+    #: so a path from this machine never reaches the image.
+    rewardkit_wheel: str
+    #: Sorted, comma-joined. The Dockerfile compares against this literally.
+    host_judges: str
+    image_version: str
+    tag: str
+
+    def build_args(self) -> dict[str, str]:
+        return {
+            "REWARDKIT_WHEEL": self.rewardkit_wheel,
+            "REWARDKIT_COMMIT": self.rewardkit_commit,
+            "HOST_JUDGES": self.host_judges,
+            "IMAGE_VERSION": self.image_version,
+        }
+
+    def docker_command(self, passthrough: list[str]) -> list[str]:
+        command = ["docker", "build", "-t", self.tag, "-f", str(DOCKERFILE)]
+        for name, value in self.build_args().items():
+            command += ["--build-arg", f"{name}={value}"]
+        command += passthrough
+        command.append(str(REPO_ROOT))
+        return command
+
+
+def declared_rewardkit_spec(pyproject: Path = GE_CORE_PYPROJECT) -> str:
+    """The `harbor-rewardkit` requirement, verbatim, from ge-core's declaration.
+
+    The pyproject rather than installed metadata: this is a check on what the
+    tree *declares*, and the build happens in environments where ge-core is not
+    importable as a distribution but its source is right there.
+    """
+    declared = tomllib.loads(pyproject.read_text())["project"]["dependencies"]
+    matches = [entry for entry in declared if _requirement_name(entry) == REWARDKIT]
+    if len(matches) != 1:
+        raise PinMismatch(
+            f"{pyproject} declares {len(matches)} `{REWARDKIT}` requirements; "
+            "the verifier build reads exactly one"
+        )
+    return matches[0].strip()
+
+
+def _requirement_name(spec: str) -> str:
+    """The distribution a requirement names, lowercased with separators fused."""
+    head = spec.split("@")[0].split("==")[0].split(";")[0].strip()
+    head = head.split("[")[0]
+    return head.replace("_", "-").replace(".", "-").lower()
+
+
+def stage_wheel(url: str, commit: str, stage: Path = STAGE_DIR) -> str:
+    """Clone the declared commit, build the RewardKit wheel, return its filename.
+
+    A blobless, no-checkout clone plus a depth-1 fetch of the one commit: the
+    fork is Harbor's whole monorepo and the verifier needs one subdirectory of
+    it. `git rev-parse HEAD` is checked against the declaration afterwards
+    rather than trusted from the fetch, because a fetch that silently resolved
+    something else would produce an image that lies about its own provenance --
+    which is the failure mode this entire ticket is about.
+    """
+    if shutil.which("git") is None:
+        raise PinMismatch("git is not on PATH; the fork cannot be staged")
+
+    if stage.exists():
+        shutil.rmtree(stage)
+    stage.mkdir(parents=True)
+
+    with tempfile.TemporaryDirectory(prefix="ge-rewardkit-") as scratch:
+        checkout = Path(scratch) / "fork"
+        _git(
+            "clone",
+            "--quiet",
+            "--no-checkout",
+            "--filter=blob:none",
+            url,
+            str(checkout),
+        )
+        _git("-C", str(checkout), "fetch", "--quiet", "--depth", "1", "origin", commit)
+        _git("-C", str(checkout), "checkout", "--quiet", commit)
+
+        head = _git("-C", str(checkout), "rev-parse", "HEAD").strip().lower()
+        if head != commit:
+            raise PinMismatch(f"{url} resolved to {head}, not the declared {commit}")
+
+        source = checkout / "packages" / "rewardkit"
+        if not (source / "pyproject.toml").is_file():
+            raise PinMismatch(
+                f"{commit} has no packages/rewardkit; the fork layout moved and "
+                "the verifier build needs to be told where RewardKit lives now"
+            )
+        subprocess.run(
+            ["uv", "build", "--quiet", "--wheel", "--out-dir", str(stage)],
+            cwd=source,
+            check=True,
+        )
+
+    wheels = sorted(stage.glob("*.whl"))
+    if len(wheels) != 1:
+        raise PinMismatch(
+            f"expected exactly one wheel in {stage}, found {[w.name for w in wheels]}"
+        )
+    return wheels[0].name
+
+
+def _git(*args: str) -> str:
+    return subprocess.run(
+        ["git", *args], check=True, capture_output=True, text=True
+    ).stdout
+
+
+def host_judges() -> tuple[str, ...]:
+    """The judge names the platform accepts from a user, sorted.
+
+    Read from the selector allowlist rather than from any list of CLIs baked
+    into the image: the allowlist is what a submitted job is validated against,
+    so it is the set the container has to be able to honour.
+    """
+    return tuple(sorted(JOB_ENV_SELECTOR_VALUES["REWARDKIT_JUDGE"]))
+
+
+def resolve(image_version: str, repository: str, *, stage: bool = True) -> BuildInputs:
+    spec = declared_rewardkit_spec()
+    pin = HarborPin.parse(spec, distribution=REWARDKIT)
+    if pin.kind != "git" or pin.commit is None or pin.url is None:
+        raise PinMismatch(
+            f"{REWARDKIT} is pinned as {pin.identity}, which carries no fork; "
+            "the agy judge and the [judge].reference fix exist only on the "
+            "fork, so a released version cannot build a parity image"
+        )
+    wheel = stage_wheel(pin.url, pin.commit) if stage else ""
+    return BuildInputs(
+        rewardkit_url=pin.url,
+        rewardkit_commit=pin.commit,
+        rewardkit_wheel=wheel,
+        host_judges=",".join(host_judges()),
+        image_version=image_version,
+        tag=f"{repository}:{image_version}",
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("--image-version", default=DEFAULT_IMAGE_VERSION)
+    parser.add_argument("--repository", default=DEFAULT_REPOSITORY)
+    parser.add_argument(
+        "--print",
+        dest="print_only",
+        action="store_true",
+        help=(
+            "resolve the build arguments and print them as JSON; stage nothing, "
+            "clone nothing, build nothing"
+        ),
+    )
+    parser.add_argument("passthrough", nargs="*", help="extra `docker build` flags")
+    args = parser.parse_args(argv)
+
+    inputs = resolve(args.image_version, args.repository, stage=not args.print_only)
+
+    if args.print_only:
+        print(
+            json.dumps(
+                {
+                    "tag": inputs.tag,
+                    "build_args": inputs.build_args(),
+                    "command": shlex.join(inputs.docker_command(args.passthrough)),
+                },
+                indent=2,
+                sort_keys=True,
+            )
+        )
+        return 0
+
+    command = inputs.docker_command(args.passthrough)
+    print(shlex.join(command), flush=True)
+    return subprocess.call(command)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

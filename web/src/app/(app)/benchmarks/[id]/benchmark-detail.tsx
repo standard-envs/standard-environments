@@ -18,7 +18,7 @@ import { listTaskGroups } from "@/data/real";
 import { useIdentity } from "@/lib/identity";
 import { cn } from "@/lib/utils";
 
-import { BenchmarkResults } from "./benchmark-results";
+import { BenchmarkRuns } from "../../runs/benchmark-runs";
 
 /* Selectable page size (principal, 2026-08-26): up to 500, matching the
    server's max_page_size — offering more than the API serves would clamp
@@ -34,7 +34,7 @@ function qualifiedSlug(dataset: DatasetSummary): string {
   return dataset.name.includes("/") ? dataset.name : `${dataset.org}/${dataset.name}`;
 }
 
-type View = "tasks" | "results";
+type View = "tasks" | "runs";
 
 /** Stable identity, so it never re-triggers a render as a changed prop. */
 const EMPTY_MEMBERSHIP: ReadonlySet<string> = new Set();
@@ -95,17 +95,19 @@ export function BenchmarkDetail({
   const hasSectors = (sectors.data?.items.length ?? 0) > 0;
 
   /**
-   * The benchmark's own membership, walked once the Results tab is opened.
+   * The benchmark's own membership, for the Tasks view's Runs column.
    *
    * Not `tasks.data` above: that page is 50 rows wide and carries the user's
    * search and sector filters, so it is a view of membership rather than
    * membership itself — scoping runs by it would hide every trial whose task
    * sits on another page or outside the current filter.
+   *
+   * The Runs tab no longer needs this: it asks the server for
+   * `GET /runs?dataset=` and the server owns the membership join. Only the
+   * per-task counts on the task list still read the bundled snapshot, which
+   * is the corpus half the plan keeps until the live column reaches parity.
    */
   const scoped = datasetId !== DERIVED_CORPUS_ID;
-  /* Membership now feeds the Tasks view's Runs column too (principal,
-     2026-08-26: results belong on the task list, aggregated per task, with
-     visible activity), so it loads with the page rather than on tab open. */
   const membership = useBenchmarkTaskNames(datasetId, identity.userId, scoped);
 
   /**
@@ -114,7 +116,7 @@ export function BenchmarkDetail({
    * same reason. Every other benchmark scopes to its own task names, and an
    * unresolved walk scopes to the empty set, which matches nothing.
    */
-  const resultsScope = scoped
+  const snapshotScope = scoped
     ? (membership.data?.names ?? EMPTY_MEMBERSHIP)
     : null;
 
@@ -123,7 +125,7 @@ export function BenchmarkDetail({
   /* Aggregated runs per qualified task name, from the same membership-scoped
      groups the Results view renders — one source, two projections. */
   const groupsByTask = new Map(
-    listTaskGroups(resultsScope).map((group) => [group.taskName, group]),
+    listTaskGroups(snapshotScope).map((group) => [group.taskName, group]),
   );
   const shown = page ? page.items.length : 0;
   const window = page && shown > 0 ? `${page.offset + 1}–${page.offset + shown}` : "0";
@@ -169,10 +171,13 @@ export function BenchmarkDetail({
         ) : null}
       </header>
 
-      {/* Tasks and Results are two views of the same benchmark, not two
-          places. The runs used to live at a top-level `/bench` beside this
-          page, which said the bench was its own thing rather than something
-          every benchmark has. */}
+      {/* Tasks and Runs are two views of the same benchmark, not two places.
+          The runs used to live at a top-level `/bench` beside this page,
+          which said the bench was its own thing rather than something every
+          benchmark has. The second tab was "Results" over the bundled trial
+          snapshot until ruling 6 (2026-08-27) replaced it with the live runs
+          view; a snapshot could not contain the run that started a minute
+          ago, which is the run a reader opens this tab for. */}
       <div
         role="tablist"
         aria-label="Benchmark views"
@@ -181,7 +186,7 @@ export function BenchmarkDetail({
         {(
           [
             ["tasks", "Tasks"],
-            ["results", "Results"],
+            ["runs", "Runs"],
           ] as const
         ).map(([id, label]) => (
           <button
@@ -200,28 +205,25 @@ export function BenchmarkDetail({
         ))}
       </div>
 
-      {view === "results" ? (
-        scoped && membership.isPending ? (
-          <p className="p-4 font-mono text-[11.5px] text-faint">loading…</p>
-        ) : membership.error ? (
-          /* An empty state here would read as "this benchmark has never been
-             run", which is a different claim from "we could not read what it
-             contains". */
-          <p role="alert" className="p-4 font-mono text-[11.5px] text-err">
-            {membership.error.message}
-          </p>
-        ) : (
-          <>
-            {membership.data?.truncated ? (
-              <p className="px-4 pt-3 font-mono text-[11px] text-faint">
-                Membership walk hit its page cap; runs below may be incomplete.
-              </p>
-            ) : null}
-            <BenchmarkResults taskNames={resultsScope} />
-          </>
-        )
+      {view === "runs" ? (
+        <BenchmarkRuns datasetId={datasetId} />
       ) : (
       <>
+      {/* Membership is what the per-task Runs column below is scoped by, so
+          a failed or truncated walk is reported here rather than silently
+          drawing every row's run count as a dash. An empty state would read
+          as "this benchmark has never been run", which is a different claim
+          from "we could not read what it contains". */}
+      {membership.error ? (
+        <p role="alert" className="px-3.5 pt-2 font-mono text-[11.5px] text-err">
+          {membership.error.message}
+        </p>
+      ) : membership.data?.truncated ? (
+        <p className="px-3.5 pt-2 font-mono text-[11px] text-faint">
+          Membership walk hit its page cap; per-task run counts may be
+          incomplete.
+        </p>
+      ) : null}
       <div className="flex flex-wrap items-center gap-2 border-b border-border-soft px-3.5 py-2">
         <label className="grid gap-1 font-mono text-[11px] text-faint">
           Search
@@ -410,12 +412,12 @@ export function BenchmarkDetail({
                                 </span>
                               </Link>
                             ))}
-                            <Link
-                              href={`/benchmarks/${datasetId}/leaderboard/${encodeURIComponent(expandedRuns)}`}
-                              className="mt-1 text-accent underline"
-                            >
-                              Rolling leaderboard →
-                            </Link>
+                            {/* The rolling leaderboard used to hang off this
+                                list. It ranked models from the bundled
+                                snapshot only, so it could not see a run from
+                                tonight; it retires with the Results tab
+                                (principal ruling 6, 2026-08-27) and the Runs
+                                tab is where a benchmark's runs are read. */}
                           </div>
                         );
                       })()}

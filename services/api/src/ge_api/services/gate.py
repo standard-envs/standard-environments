@@ -41,11 +41,19 @@ as 0.0, which would be indistinguishable from a task a do-nothing agent
 legitimately failed (R9, SPEC 5.3a). A void nop also stops the ladder: a rung
 that could not answer has not established that anything is in order.
 
-**What is still not live.** `quality_check_passed` is out of scope this wave
-(`harbor check` costs tokens and picks its own model), so it stays false and the
-generated `passed` column therefore stays false even on a perfect gate run. That
-is honest rather than convenient: see `record_gate_result` for which of the five
-checks this module actually answers.
+**Three rungs now, not two** (ticket 135). `quality_check_passed` was the
+missing conjunct that made `passed` -- and therefore `GateOutcome.PASSING` --
+unreachable for every task in the index. The third rung is Harbor's `analyze`
+phase (a), `harbor.analyze.checker`: it wraps the bundle in an ephemeral
+checker task, runs an agent against it, and validates a structured quality
+result against the pinned rubric. `services/draft_quality.py` owns it and has
+since drafts shipped; this module now chains it for tasks too, behind a clean
+oracle exactly as oracle is chained behind a clean nop.
+
+It is chained only when the ladder was budgeted for it -- see `_should_check`.
+A gate queued without a `quality_estimated_usd` (the CLI's corpus sweep) still
+ends at oracle and still reports `checks_failed`, which remains true: the check
+has not run.
 """
 
 from __future__ import annotations
@@ -281,14 +289,20 @@ def _run_matches_subject(run: ValidityGateRun, subject: _GateSubject) -> bool:
     )
 
 
-async def draft_quality_credential_id(
+async def quality_check_credential_id(
     session: AsyncSession,
     *,
     user_id: str,
     credential_id: UUID | None,
     judge_credential_id: UUID | None,
 ) -> UUID:
-    """Require the exact Claude credential the future quality child will use."""
+    """Require the exact Claude credential the future quality child will use.
+
+    The check rung runs `QUALITY_AGENT` (claude-code), so the ladder's agent
+    credential has to be one that agent can authenticate with -- resolved at
+    enqueue rather than at chain time, where a refusal would land minutes later
+    inside the worker with nobody to tell.
+    """
     selected = await select_credentials_for_job(
         session,
         user_id=user_id,
@@ -299,9 +313,14 @@ async def draft_quality_credential_id(
     quality_credential = selected.get(CredentialRole.AGENT)
     if quality_credential is None:
         raise CredentialUnusable(
-            "draft gates require a verified claude-code credential"
+            "quality checks require a verified claude-code credential"
         )
     return quality_credential.credential_id
+
+
+#: The name the draft path has always called it. Kept so the authoring router
+#: reads the same either way; there is one implementation.
+draft_quality_credential_id = quality_check_credential_id
 
 
 async def enqueue_draft_gate_run_idempotent(
@@ -350,7 +369,7 @@ async def enqueue_draft_gate_run_idempotent(
     requested_submitter = kwargs.pop("submitted_by", None)
     if requested_submitter not in (None, principal.user_id):
         raise GateRunRefused("draft gate submitter must match authorized principal")
-    quality_credential_id = await draft_quality_credential_id(
+    quality_credential_id = await quality_check_credential_id(
         session,
         user_id=principal.user_id,
         credential_id=kwargs.get("credential_id"),
@@ -822,12 +841,12 @@ async def record_gate_result(
     finished -- instead of `oracle_below_one`, a claim about an oracle run that
     has not happened. The latter state is resumable by a paid batch.
 
-    **Which of the five checks this makes live.** Two: `nop_reward` and
-    `oracle_reward`, plus the exception counts 009 added. `canary_present` and
-    `schema_valid` were already answered at ingest by `_write_gate`.
-    `quality_check_passed` is out of scope this wave and stays false, so the
-    generated `passed` column stays false even on a clean run -- four of five
-    checks live, and the fifth is 016's.
+    **Which of the five checks this makes live.** Two directly -- `nop_reward`
+    and `oracle_reward`, plus the exception counts 009 added; `canary_present`
+    and `schema_valid` were already answered at ingest by `_write_gate`. The
+    fifth, `quality_check_passed`, is written by the check rung this function
+    chains (`record_draft_quality_result`), which is what finally makes the
+    generated `passed` column reachable on a task.
 
     Returns None when the job is not a gate run.
     """
@@ -881,18 +900,38 @@ async def record_gate_result(
         values[f"{rung.value}_reward"] = result.reward
         values[f"{rung.value}_exceptions"] = result.exceptions
 
+    # Whether this ladder will produce its own check verdict. A ladder that
+    # will must clear the old one first: leaving it standing would let the
+    # window between the oracle answering and the check answering read as a
+    # pass on evidence from a previous run. A ladder that will *not* leaves it
+    # untouched -- the check judges the bundle's authoring, this row is keyed
+    # by digest, and `_locked_run_subject` refuses outright if the digest
+    # moved, so an unbudgeted re-gate of the same bytes has no reason to throw
+    # away an answer that still describes them.
+    clears_check = (
+        subject.draft_revision_id is not None or run.quality_estimated_usd is not None
+    )
+
     if run.rung is GateRung.NOP:
         # New ladder: the old oracle answer described bytes this run is
         # re-judging, so it stops being an answer.
         values["oracle_reward"] = None
         values["oracle_exceptions"] = None
-        if subject.draft_revision_id is not None:
+        if clears_check:
             values["quality_check_passed"] = False
+        if subject.draft_revision_id is not None:
             values["quality_check_job_id"] = None
 
     gate_error, gate_error_detail = _rung_failure(rungs, ran, run_status, run_error)
     earned_oracle = _should_climb(run.rung, rungs, gate_error)
-    chain = run.oracle_authorized and earned_oracle
+    # Meter/job folded in: chain-but-never-enqueue left checked_at NULL
+    # forever -- a phantom pending gate (Devin, PR 102).
+    chain = (
+        run.oracle_authorized
+        and earned_oracle
+        and meter is not None
+        and job is not None
+    )
     resumable = earned_oracle and not run.oracle_authorized
     quality_chain = False
     quality_job_id: UUID | None = None
@@ -954,15 +993,7 @@ async def record_gate_result(
             gate_error = GateError.HARNESS_ERROR
             gate_error_detail = f"oracle rung has no usable credential: {exc}"[:2000]
 
-    if (
-        subject.draft_revision_id is not None
-        and run.rung is GateRung.ORACLE
-        and gate_error is None
-        and rungs[GateRung.ORACLE.value].exceptions == 0
-        and rungs[GateRung.ORACLE.value].reward == RUNG_TARGETS[GateRung.ORACLE]
-        and meter is not None
-        and job is not None
-    ):
+    if _should_check(run, rungs, gate_error) and meter is not None and job is not None:
         try:
             from ge_api.services.draft_quality import enqueue_draft_quality_check
 
@@ -976,9 +1007,12 @@ async def record_gate_result(
     values["gate_error"] = gate_error
     values["gate_error_detail"] = gate_error_detail
     values["evidence_history_id"] = None
-    if subject.draft_revision_id is not None and run.rung is GateRung.ORACLE:
+    if run.rung is GateRung.ORACLE and clears_check:
+        # The check child this rung just queued is the one that will answer;
+        # until it does, the row must not carry the previous answer.
         values["quality_check_passed"] = False
-        values["quality_check_job_id"] = quality_job_id
+        if subject.draft_revision_id is not None:
+            values["quality_check_job_id"] = quality_job_id
     # The time the evidence was produced, not the time it was written, so
     # re-recording one job is a no-op rather than a row whose only change is a
     # clock reading -- which is what "idempotent" has to mean for an
@@ -1056,6 +1090,36 @@ def _should_climb(
         return False
     nop = rungs[GateRung.NOP.value]
     return nop.exceptions == 0 and nop.reward == RUNG_TARGETS[GateRung.NOP]
+
+
+def _should_check(
+    run: ValidityGateRun,
+    rungs: dict[str, RungResult],
+    gate_error: GateError | None,
+) -> bool:
+    """Whether this oracle rung earned the check rung above it.
+
+    The same shape as `_should_climb` one rung up, and for the same reason: the
+    check rung runs a real agent, so it is only spent behind evidence that the
+    rung below it answered cleanly.
+
+    **`quality_estimated_usd` is the authorization, not a price hint.** A gate
+    queued without one is a ladder nobody budgeted a check for -- the CLI's
+    corpus sweep, or any caller written before the check rung existed. Those
+    ladders end at oracle exactly as they did, with `quality_check_passed`
+    false and the outcome honestly reading `checks_failed`; the check simply
+    has not run. Deriving it from the budget rather than a second flag means
+    the caller that pays is the caller that authorizes, and there is no way to
+    set one without the other (ticket 135; the draft path refuses instead,
+    because for a draft an unbudgeted gate is a contract violation rather than
+    a legacy sweep).
+    """
+    if run.rung is not GateRung.ORACLE or gate_error is not None:
+        return False
+    if run.task_id is not None and run.quality_estimated_usd is None:
+        return False
+    oracle = rungs[GateRung.ORACLE.value]
+    return oracle.exceptions == 0 and oracle.reward == RUNG_TARGETS[GateRung.ORACLE]
 
 
 async def _enqueue_oracle_rung(

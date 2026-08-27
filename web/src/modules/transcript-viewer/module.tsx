@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { StepKind, TranscriptStep } from "@/contracts";
 import { Glyph } from "@/components/ui/chip";
@@ -17,6 +17,8 @@ const GLYPH: Record<StepKind, { char: string; tone: "accent" | "faint" | "ok" | 
   think: { char: "◇", tone: "faint" },
   final: { char: "✓", tone: "ok" },
   error: { char: "✗", tone: "err" },
+  // Never rendered as a row: `output` steps are the terminal pane below.
+  output: { char: "›", tone: "faint" },
 };
 
 export default function TranscriptViewer({ instanceId, config, data }: Props) {
@@ -25,9 +27,15 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
     () =>
       config.showThinking
         ? transcript.steps
-        : transcript.steps.filter((s) => s.kind !== "think"),
+        : // `output` is exempt from the thinking filter on purpose. For an
+          // agent on the raw streaming floor it is the *only* thing the
+          // transcript contains, and hiding it left the trial page showing
+          // nothing for every agent but codex (ticket 137).
+          transcript.steps.filter((s) => s.kind !== "think"),
     [transcript.steps, config.showThinking],
   );
+  const rows = useMemo(() => steps.filter((s) => s.kind !== "output"), [steps]);
+  const output = useMemo(() => steps.filter((s) => s.kind === "output"), [steps]);
 
   const running = transcript.status === "running";
 
@@ -55,7 +63,7 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
         <span>{formatUsd(transcript.costUsd)}{running ? " estimated" : ""}</span>
       </div>
 
-      {steps.map((step) => (
+      {rows.map((step) => (
         <Step
           key={step.id}
           instanceId={instanceId}
@@ -63,6 +71,10 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
           config={config}
         />
       ))}
+
+      {output.length > 0 ? (
+        <OutputPane instanceId={instanceId} steps={output} running={running} />
+      ) : null}
 
       {steps.length === 0 ? (
         <p className="px-3 py-6 text-center text-[12.5px] text-faint">
@@ -75,6 +87,63 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
 
 function Sep() {
   return <span className="text-faint">·</span>;
+}
+
+/**
+ * Raw agent output, as a terminal.
+ *
+ * Principal ruling, 2026-08-27: "Raw agent output renders as a terminal-style
+ * monospace pane; structured agents keep step rows." So the chunks are joined
+ * back into the one continuous stream they were cut out of rather than being
+ * presented as N truncated rows — the cut points are an artifact of how often
+ * the worker polled the file, and they carry no meaning at all.
+ *
+ * It follows the tail while the trial runs, and stops following the moment the
+ * reader scrolls up: a pane that yanks you back to the bottom while you are
+ * reading is worse than one that does not move.
+ */
+function OutputPane({
+  instanceId,
+  steps,
+  running,
+}: {
+  instanceId: string;
+  steps: readonly TranscriptStep[];
+  running: boolean;
+}) {
+  const pane = useRef<HTMLPreElement>(null);
+  const follow = useRef(true);
+  const text = useMemo(
+    () => steps.map((step) => step.payload ?? step.detail).join(""),
+    [steps],
+  );
+
+  useEffect(() => {
+    const node = pane.current;
+    if (node && follow.current) node.scrollTop = node.scrollHeight;
+  }, [text]);
+
+  return (
+    <div className="border-b border-border-soft">
+      <div className="flex items-center gap-2 px-3 pt-2.5 font-mono text-[10.5px] uppercase tracking-wide text-faint">
+        <span>agent output</span>
+        {running ? <span className="pulse-dot h-1 w-1 rounded-full bg-accent" /> : null}
+      </div>
+      <pre
+        ref={pane}
+        id={`${instanceId}-output`}
+        aria-label="raw agent output"
+        onScroll={(event) => {
+          const node = event.currentTarget;
+          follow.current =
+            node.scrollHeight - node.scrollTop - node.clientHeight < 24;
+        }}
+        className="mx-3 my-2.5 max-h-[60vh] overflow-auto whitespace-pre-wrap break-words rounded-[var(--radius)] border border-border bg-panel px-3 py-2.5 font-mono text-[11.5px] leading-[1.55] text-muted"
+      >
+        {text}
+      </pre>
+    </div>
+  );
 }
 
 function Step({

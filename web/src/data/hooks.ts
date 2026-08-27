@@ -27,6 +27,7 @@ import * as fixtures from "./fixtures";
 import * as datasetApi from "./dataset-client";
 import * as forkComparisonApi from "./fork-comparison-client";
 import {
+  fetchRecordedTrajectory,
   isLiveTrialReference,
   streamTrial,
   TrialStreamError,
@@ -637,16 +638,10 @@ export function useWorkspace(
     enabled: authoringMode && Boolean(taskId) && Boolean(devUserId),
   });
 
-  /* Live when an identity is present; the fixture store remains only for
-     identity-less demo rendering. Imported tasks refuse draft creation, so
-     preview reads GET /tasks/{id}/workspace — ONE call: task and criteria
-     both select from this single query (each hitting the endpoint doubled
-     every workbench load — Devin, PR 101). */
-  /* The demo/fixture trial view passes the fixture TASK_ID, which is not a
-     server task — fetching the workspace for it 404s and wiped the trial
-     page once an identity was present (Devin, PR 101). The fixture id is
-     the one known non-server task; everything else with an identity reads
-     the live workspace. */
+  /* One workspace fetch per load: task and criteria select from this
+     single query (a query each doubled the load — Devin, PR 101). */
+  /* Fixture TASK_ID is not a server task — the live workspace fetch 404s
+     and wiped the demo trial view (Devin, PR 101). */
   const fixtureTask = taskId === fixtures.TASK_ID;
   const liveWorkspace = Boolean(taskId) && Boolean(devUserId) && !fixtureTask;
   const previewWorkspace = useQuery({
@@ -673,9 +668,7 @@ export function useWorkspace(
     ? previewWorkspace.data?.criteria
     : criteria.data;
   const trials = useQuery({
-    /* Identity-scoped fetch needs an identity-scoped key — keyed on taskId
-       alone, an identity switch served the previous user's rows from cache
-       (Devin, PR 101). */
+    /* Identity-scoped fetch, identity-scoped key (Devin, PR 101). */
     queryKey: [...queryKeys.trials(taskId), devUserId],
     /* Live when an identity exists: the fixture list hid every real run a
        task had (principal, 2026-08-26: "it doesn't even show as run"). */
@@ -719,7 +712,29 @@ export function useWorkspace(
   });
   const transcript = useQuery({
     queryKey: queryKeys.transcript(trialId ?? "", devUserId),
-    queryFn: () => api.fetchTranscript(trialId as string, devUserId),
+    queryFn: async () => {
+      const recorded = await api.fetchTranscript(trialId as string, devUserId);
+      // `fetchTranscript` returns authoritative run metadata with an empty
+      // timeline: the trials API promotes rewards, never ATIF steps. The
+      // recorded trajectory does exist — sealed in the trial directory — so an
+      // ingested trial shows its trajectory whether or not it ever graded,
+      // which is the principal's round-2 requirement verbatim.
+      if (recorded.steps.length > 0 || !devUserId || !api.isApiTrialId(trialId as string)) {
+        return recorded;
+      }
+      const trajectory = await fetchRecordedTrajectory(trialId as string, devUserId);
+      if (trajectory === null) return recorded;
+      const projected = transcriptFromAtif(
+        recorded.trialId,
+        trajectory,
+        recorded.status === "queued" ? "running" : recorded.status,
+        recorded.costUsd,
+      );
+      // The row's own metadata wins over anything derived from the document:
+      // `cost_usd` is what the platform was billed, and a subscription-billed
+      // run legitimately reports zero.
+      return { ...recorded, steps: projected.steps };
+    },
     enabled: Boolean(trialId) && !liveReference,
   });
   const liveTranscript = useLiveTranscript(trialId, devUserId);
@@ -953,19 +968,30 @@ export function useWorkspace(
     grade,
   ];
 
-  /* The runs column is auxiliary: its fetch failing must not blank the whole
-     workspace (Devin, PR 101) — the column renders empty and the task page
-     stands. Every other query stays page-fatal. */
-  const fatalQueries = queries.filter((q) => q !== trials);
+  /* Only the task load is page-fatal (with identity: the preview-workspace
+     query); every other resource renders its own absence. */
+  const gatingQueries = queries.filter((q) => q !== trials);
   return {
     /* Runs column is auxiliary for loading too — a slow fetch must not
        block first paint (Devin, PR 101). */
     isLoading:
-      fatalQueries.some((q) => q.isPending && q.fetchStatus !== "idle") ||
+      gatingQueries.some((q) => q.isPending && q.fetchStatus !== "idle") ||
       (liveReference && liveTranscript.isPending),
     error:
-      (fatalQueries.find((q) => q.error)?.error as Error | undefined) ??
-      (liveReference ? liveTranscript.error : null),
+      ((authoringMode
+        ? authoring.error
+        : liveWorkspace
+          ? previewWorkspace.error
+          : task.error) as Error | null) ??
+      /* A stream that FAILS with nothing rendered is fatal; a hidden/absent
+         stream (404) is not — job state still renders (PR 102 + 137). */
+      (liveReference &&
+      !liveTranscript.transcript &&
+      liveTranscript.error &&
+      !(liveTranscript.error instanceof TrialStreamError &&
+        liveTranscript.error.status === 404)
+        ? liveTranscript.error
+        : null),
     resources,
     actions,
   };
@@ -1058,19 +1084,14 @@ export function useLiveTranscript(
           "running",
           state.estimated_cost_usd,
         );
-        publish({
-          ...preview,
-          steps: [
-            ...preview.steps,
-            {
-              id: "degraded",
-              kind: "error",
-              name: "Live preview degraded",
-              detail: event.data.detail ?? "Live preview temporarily unavailable.",
-              durationMs: 0,
-            },
-          ],
-        });
+        publish(
+          withNotice(
+            preview,
+            "degraded",
+            "Live preview degraded",
+            event.data.detail ?? "Live preview temporarily unavailable.",
+          ),
+        );
         return;
       }
 
@@ -1097,28 +1118,27 @@ export function useLiveTranscript(
       const preview = transcriptFromAtif(
         trialId,
         previewTrajectory(eventState, steps),
-        "error",
+        // The status comes from the *job*, never from the gap in our view of
+        // it. `unsupported` says the worker could not project this agent's
+        // log — it says nothing about the trial, which is still running, so
+        // claiming an error there is the ✗ that made every non-codex run look
+        // broken. `failed`/`cancelled` are the job's own terminal states and
+        // are reported as such.
+        event.type === "unsupported" ? "running" : "error",
         eventState?.estimated_cost_usd,
       );
-      publish({
-        ...preview,
-        steps: [
-          ...preview.steps,
-          {
-            id: event.type,
-            kind: "error",
-            name:
-              event.type === "unsupported"
-                ? "Live preview unsupported"
-                : "Trial stream ended",
-            detail:
-              "detail" in event.data && event.data.detail
-                ? event.data.detail
-                : `The trial stream ended with state: ${event.type}.`,
-            durationMs: 0,
-          },
-        ],
-      });
+      publish(
+        withNotice(
+          preview,
+          event.type,
+          event.type === "unsupported" ? "Live preview ended" : "Trial stream ended",
+          "detail" in event.data && event.data.detail
+            ? event.data.detail
+            : event.type === "unsupported"
+              ? "This agent has no structured projector; reload for the recorded transcript."
+              : `The trial stream ended with state: ${event.type}.`,
+        ),
+      );
     };
 
     const run = async () => {
@@ -1129,15 +1149,29 @@ export function useLiveTranscript(
         } catch (error) {
           if (!active || controller.signal.aborted) return;
           if (!(error instanceof TrialStreamError) || !error.retryable) {
-            setSnapshot({
-              key,
-              transcript: latest,
-              error:
-                error instanceof TrialStreamError
-                  ? error
-                  : new Error("Live trial stream failed"),
-              isPending: false,
-            });
+            const cause =
+              error instanceof TrialStreamError
+                ? error
+                : new Error("Live trial stream failed");
+            // A dead socket is a gap in our view, not a verdict on the trial.
+            // Where steps already arrived, keep them and say the stream
+            // stopped; only a stream that never produced anything surfaces as
+            // an error, and even then the page renders around it.
+            if (latest) {
+              setSnapshot({
+                key,
+                transcript: withNotice(
+                  latest,
+                  "disconnected",
+                  "Live stream disconnected",
+                  cause.message,
+                ),
+                error: null,
+                isPending: false,
+              });
+              return;
+            }
+            setSnapshot({ key, transcript: latest, error: cause, isPending: false });
             return;
           }
           retry += 1;
@@ -1157,6 +1191,32 @@ export function useLiveTranscript(
     return { error: null, isPending: streamable };
   }
   return snapshot;
+}
+
+/**
+ * Append a neutral notice row.
+ *
+ * Deliberately `kind: "setup"` rather than `"error"`. A gap in the *stream* —
+ * degraded, unsupported, a dead socket, a terminal event with no sealed
+ * trajectory — is a fact about our view of the trial, and painting it with the
+ * ✗ made every antigravity run on the trial page read as a failed trial
+ * (ticket 137: "The trial page must also stop painting a preview-stream gap as
+ * a trial *error*"). The transcript's own `status` still carries the trial's
+ * real outcome; this row only explains why the timeline stops where it does.
+ */
+function withNotice(
+  transcript: Transcript,
+  id: string,
+  name: string,
+  detail: string,
+): Transcript {
+  return {
+    ...transcript,
+    steps: [
+      ...transcript.steps,
+      { id: `notice:${id}`, kind: "setup", name, detail, durationMs: 0 },
+    ],
+  };
 }
 
 function previewTrajectory(
@@ -1205,6 +1265,21 @@ export function transcriptFromAtif(
   }
   const hasTimestamp = Number.isFinite(first);
   if (!hasTimestamp) first = last = 0;
+  /**
+   * Is this a raw floor stream or a structured projection?
+   *
+   * Answered from the trajectory's own shape rather than from the agent's
+   * name. `agent_name !== "codex" → unsupported` is precisely the dead-end
+   * ticket 137 retires, and it would come straight back as
+   * `agent_name !== "codex" → terminal pane`. A raw stream is one that never
+   * produced a tool call or an observation, because that is what "nobody
+   * parsed this log" *means* — Harbor's `agent/<agent>.txt` is text and only
+   * text. A structured agent keeps its step rows (principal ruling, round 2
+   * item 8) from its first tool call onward.
+   */
+  const raw = !trajectory.steps.some(
+    (step) => step.tool_calls?.length || parseObservation(step.observation).length,
+  );
   const converted: TranscriptStep[] = trajectory.steps.map((step) => {
     if (step.source === "system" || step.source === "user") {
       return {
@@ -1219,6 +1294,20 @@ export function transcriptFromAtif(
     const observations = parseObservation(step.observation);
     const final = status === "complete" && step.step_id === lastAgent;
     const tool = Boolean(step.tool_calls?.length || observations.length);
+    if (raw) {
+      // The whole chunk, both times: `detail` is what the terminal pane
+      // prints, `payload` is what a step-row renderer expands. Redaction is
+      // applied here as it is everywhere else on this path.
+      const text = step.message ? redactSecrets(step.message) : "";
+      return {
+        id: String(step.step_id),
+        kind: "output",
+        name: trajectory.agent.name,
+        detail: text,
+        durationMs: 0,
+        ...(text ? { payload: text } : {}),
+      };
+    }
     const payload = [
       step.tool_calls?.length
         ? JSON.stringify(redactArtifact(step.tool_calls))

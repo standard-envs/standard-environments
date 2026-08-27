@@ -1,0 +1,102 @@
+import { describe, expect, it } from "vitest";
+
+import type { Run } from "@/data/runs-client";
+
+import { isOwnRun, runHref } from "./run-link";
+
+const VIEWER = "dev-contributor";
+const TASK_ID = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
+const TRIAL_ID = "9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f";
+
+function run(overrides: Partial<Run> = {}): Run {
+  return {
+    jobId: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
+    taskId: TASK_ID,
+    taskName: "world131-ib-05",
+    org: "apex-agents",
+    dataset: "apex-agents/apex-agents",
+    agent: "codex",
+    model: "gpt-5.4",
+    status: "succeeded",
+    reward: 1,
+    costUsd: 0.36,
+    lastError: null,
+    submittedAt: "2026-08-27T02:15:00Z",
+    startedAt: "2026-08-27T02:15:04Z",
+    finishedAt: "2026-08-27T02:17:41Z",
+    submittedBy: VIEWER,
+    trialIds: [TRIAL_ID],
+    ...overrides,
+  };
+}
+
+describe("runHref", () => {
+  it("sends an own live run back to its workbench, not to a half-written trial", () => {
+    // The workbench is the only surface that can reattach to a live stream
+    // (it rediscovers through `/jobs/active`), so it wins even once a trial
+    // id exists.
+    expect(runHref(run({ status: "running" }), VIEWER)).toBe(
+      `/tasks/${TASK_ID}`,
+    );
+    expect(runHref(run({ status: "pending" }), VIEWER)).toBe(
+      `/tasks/${TASK_ID}`,
+    );
+  });
+
+  it("opens the ingested trial for a finished run", () => {
+    expect(runHref(run(), VIEWER)).toBe(`/trials/${TRIAL_ID}`);
+  });
+
+  /**
+   * A stranger's row only reaches this client when the server's predicate
+   * served it, which is when the task is public. Given such a row, the
+   * finished trial is readable — the client does not second-guess it.
+   */
+  it("opens a stranger's finished run on a public task", () => {
+    expect(runHref(run({ submittedBy: "someone-else" }), VIEWER)).toBe(
+      `/trials/${TRIAL_ID}`,
+    );
+  });
+
+  /* An ingested trial outranks the activity-row rule even mid-run: the
+     record is already public-task readable (Devin, PR 102). */
+  it("opens a stranger's already-ingested trial while the run is still active", () => {
+    expect(
+      runHref(run({ submittedBy: "someone-else", status: "running" }), VIEWER),
+    ).toBe(`/trials/${TRIAL_ID}`);
+  });
+
+  /**
+   * The stream authorizes submitter-or-admin, so a link on someone else's
+   * running job could only ever 403. The row is an activity row instead:
+   * visible, not readable.
+   */
+  it("leaves a stranger's running run unlinked", () => {
+    expect(
+      runHref(
+        run({ submittedBy: "someone-else", status: "running", trialIds: [] }),
+        VIEWER,
+      ),
+    ).toBeNull();
+  });
+
+  it("still re-enters an own errored run, which is the row that has to be re-enterable", () => {
+    expect(
+      runHref(
+        run({ status: "failed", trialIds: [], lastError: "boom" }),
+        VIEWER,
+      ),
+    ).toBe(`/tasks/${TASK_ID}`);
+  });
+
+  it("goes nowhere rather than to a broken route when the task is unknown", () => {
+    expect(runHref(run({ taskId: null, trialIds: [] }), VIEWER)).toBeNull();
+  });
+
+  it("never treats an unattributed run as the viewer's own", () => {
+    expect(isOwnRun(run({ submittedBy: null }), VIEWER)).toBe(false);
+    expect(
+      runHref(run({ submittedBy: null, status: "running", trialIds: [] }), VIEWER),
+    ).toBeNull();
+  });
+});

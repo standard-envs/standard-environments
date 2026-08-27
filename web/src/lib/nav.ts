@@ -29,6 +29,18 @@ export const NAV: readonly NavItem[] = [
     visible: always,
   },
   {
+    // "Get rid of results and put runs" (principal item 4, ticket 139). Runs
+    // are their own destination because a run outlives the workbench that
+    // launched it: leaving that page used to lose it, and an errored run
+    // vanished entirely. Visible to everyone — the page shows the caller's
+    // own runs plus everyone's runs on public tasks, and the server decides
+    // which rows those are (`job_visible_to`), so gating the entrance would
+    // hide the surface without hiding the data.
+    href: "/runs",
+    label: "Runs",
+    visible: always,
+  },
+  {
     href: "/catalog",
     label: "Catalog",
     // Customer-visible, never public (VISION_RFC §6).
@@ -41,9 +53,11 @@ export const NAV: readonly NavItem[] = [
   },
   // No "Bench" entry. The bench was a top-level page listing every trial we
   // hold; it now renders inside the benchmark that owns those trials, as the
-  // Results tab of `/benchmarks/[id]`. "Every benchmark should have that --
+  // Runs tab of `/benchmarks/[id]`. "Every benchmark should have that --
   // you can run with whatever model you want, that's the point of the
-  // benchmark -- so it is dead weight" (principal ruling, 2026-08-26).
+  // benchmark -- so it is dead weight" (principal ruling, 2026-08-26). That
+  // tab reads the live runs API as of ruling 6 (2026-08-27); the snapshot
+  // Results view and its leaderboard are retired.
   { href: "/registry", label: "Registry", visible: always },
   {
     href: "/settings",

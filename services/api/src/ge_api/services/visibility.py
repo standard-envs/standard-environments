@@ -132,13 +132,24 @@ def trial_visible_to(principal: Principal) -> sa.ColumnElement[bool]:
     if principal.is_admin:
         return sa.true()
     own = Trial.submitted_by == principal.user_id
-    curated = sa.exists().where(
+    return sa.or_(own, public_task_trial_clause())
+
+
+def public_task_trial_clause() -> sa.ColumnElement[bool]:
+    """THE public-task set (benchmark, or listed+accepted) for Trial rows;
+    shared so trials/traces/runs cannot drift apart again (PR 102)."""
+    return sa.exists().where(
         sa.and_(
             Task.task_id == Trial.task_id,
-            Task.visibility == TaskVisibility.BENCHMARK,
+            sa.or_(
+                Task.visibility == TaskVisibility.BENCHMARK,
+                sa.and_(
+                    Task.visibility == TaskVisibility.LISTED,
+                    Task.state == ReviewState.ACCEPTED,
+                ),
+            ),
         )
     )
-    return sa.or_(own, curated)
 
 
 async def may_edit(session: AsyncSession, task: Task, principal: Principal) -> bool:

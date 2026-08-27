@@ -24,6 +24,14 @@ from fastapi.responses import StreamingResponse
 from ge_api.db.tables import Trial, TrialReward
 from ge_api.deps import ApiConfig, CurrentUser, DbSession
 from ge_api.schemas import Page, TrialDetail, TrialRead, TrialRewardRead
+from ge_api.services.runs import pick_reward, trial_reward_summaries
+from ge_api.services.trial_artifacts import (
+    TrialArtifactContent,
+    TrialArtifactRead,
+    list_artifacts,
+    read_artifact,
+    resolve_trial_artifacts,
+)
 from ge_api.services.trial_projection import trial_read
 from ge_api.services.trial_stream import (
     may_continue_trial_stream,
@@ -68,12 +76,17 @@ async def stream_trial(
         nonlocal cursor
         previous_meta = resolved.meta
         degraded_announced = False
+        tick = 0
         yield _sse("state", _public_meta(previous_meta))
         while True:
-            if not await may_continue_trial_stream(session, principal, resolved):
+            # Re-authorize every 2nd tick (1s): halves per-stream connection
+            # churn (Devin, PR 102) inside the <=2s revocation bound its test pins.
+            if tick % 2 == 0:
+                if not await may_continue_trial_stream(session, principal, resolved):
+                    await session.close()
+                    return
                 await session.close()
-                return
-            await session.close()
+            tick += 1
             meta = await asyncio.to_thread(read_meta, resolved.trial_dir)
             if meta is None:
                 yield _sse(
@@ -222,19 +235,27 @@ async def list_trials(
     total = await session.scalar(
         sa.select(sa.func.count()).select_from(Trial).where(where)
     )
-    rows = await session.scalars(
-        sa.select(Trial)
-        .where(where)
-        .order_by(Trial.started_at.desc().nullslast(), Trial.trial_id.desc())
-        .limit(limit)
-        .offset(offset)
+    rows = list(
+        await session.scalars(
+            sa.select(Trial)
+            .where(where)
+            .order_by(Trial.started_at.desc().nullslast(), Trial.trial_id.desc())
+            .limit(limit)
+            .offset(offset)
+        )
     )
-    return Page(
-        items=[trial_read(row, principal) for row in rows],
-        total=total or 0,
-        limit=limit,
-        offset=offset,
-    )
+    # The scores live in `trial_rewards`, so a `TrialRead` built from a `Trial`
+    # row carries none and every client listing trials had to fetch each one's
+    # rewards separately -- which the task page did not do, leaving its reward
+    # column empty and its status heuristic reading finished rows as "running"
+    # (ticket 139-A item 2). One `IN` over the page, not a query per row.
+    summaries = await trial_reward_summaries(session, [row.trial_id for row in rows])
+    items: list[TrialRead] = []
+    for row in rows:
+        read = trial_read(row, principal)
+        read.reward_dimension, read.reward = summaries.get(row.trial_id, (None, None))
+        items.append(read)
+    return Page(items=items, total=total or 0, limit=limit, offset=offset)
 
 
 @router.get("/{trial_id}", response_model=TrialDetail, summary="Trial detail")
@@ -261,6 +282,12 @@ async def get_trial(
     )
     detail = TrialDetail.model_validate(trial_read(trial, principal))
     detail.rewards = [TrialRewardRead.model_validate(row) for row in rewards]
+    # Set here too, from the rows already fetched, so the summary a client
+    # reads on a row and the summary it reads after clicking through cannot
+    # disagree. One policy (`pick_reward`), two call sites.
+    detail.reward_dimension, detail.reward = pick_reward(
+        (reward.dimension, reward.value) for reward in detail.rewards
+    )
     if not detail.redacted:
         detail.harbor_payload = trial.harbor_payload
     return detail
@@ -288,6 +315,67 @@ async def get_trial_rewards(
         .order_by(TrialReward.dimension)
     )
     return [TrialRewardRead.model_validate(row) for row in rewards]
+
+
+@router.get(
+    "/{trial_id}/artifacts",
+    response_model=list[TrialArtifactRead],
+    summary="Traces this trial produced",
+)
+async def list_trial_artifacts(
+    principal: CurrentUser, session: DbSession, trial_id: UUID
+) -> list[TrialArtifactRead]:
+    """Every trace on disk for this trial, whatever the grading outcome.
+
+    The principal's requirement is the whole design: "even if it doesnt grade
+    it should show the trajectory if it completed.. clickable and you see all
+    traces available in the run". So this lists what *exists* -- an ungraded
+    trial still has an agent transcript and a harbor log -- and never invents a
+    row for a file Harbor did not write.
+
+    Visibility: exactly the trial's (`trial_traces_visible_to` — own or
+    public task; rulings 7, 13-14).
+    """
+    resolved = await resolve_trial_artifacts(session, principal, trial_id)
+    if resolved is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
+        )
+    # The session stays open, unlike `stream_trial`'s: these reads are bounded
+    # and finish in milliseconds, and closing a session the dependency still
+    # owns discards uncommitted work in the same request (it silently 404s the
+    # second call in a test that makes two).
+    return await asyncio.to_thread(list_artifacts, resolved)
+
+
+@router.get(
+    "/{trial_id}/artifacts/{name:path}",
+    response_model=TrialArtifactContent,
+    summary="One trace, bounded and scrubbed",
+)
+async def get_trial_artifact(
+    principal: CurrentUser, session: DbSession, trial_id: UUID, name: str
+) -> TrialArtifactContent:
+    """One named trace as scrubbed text.
+
+    `name` is matched against the closed catalog the listing route returns, so
+    a name we did not compute never reaches the filesystem. Oversized files
+    serve their **tail** with `truncated` set: the end of an agent transcript
+    is what a reader opened it for, and refusing would hide exactly the longest
+    runs.
+    """
+    resolved = await resolve_trial_artifacts(session, principal, trial_id)
+    if resolved is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
+        )
+    artifact = await asyncio.to_thread(read_artifact, resolved, name)
+    if artifact is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"no artifact {name!r} for trial {trial_id}",
+        )
+    return artifact
 
 
 async def _get_visible_trial(session: DbSession, principal, trial_id: UUID) -> Trial:

@@ -94,11 +94,8 @@ export function Workbench({ taskId }: { taskId: string }) {
     (backend: string) => {
       setJudgeBackend(backend);
       setJudgeModel("");
-      /* Self-satisfy exactly like the agent roster does (principal,
-         2026-08-27: "if i dont need a credential for the antigravity [agent]
-         why do i need for the judge?"): one usable credential of the
-         provider this judge needs means it IS the credential; a select only
-         appears when the vault genuinely holds a choice. */
+      /* Self-satisfy like the agent roster: one matching credential IS the
+         credential; a select appears only for a real choice. */
       const matches = (vault.resources.credentials ?? []).filter(
         (credential) =>
           !credential.revokedAt &&
@@ -108,9 +105,8 @@ export function Workbench({ taskId }: { taskId: string }) {
     },
     [vault.resources.credentials],
   );
-  /* A finished run keeps its trial on screen, which used to bury the setup
-     panel forever -- "won't allow me to pick anything" (principal,
-     2026-08-26). New run flips back to the panel. */
+  /* A finished run buried the setup panel forever ("won't allow me to
+     pick anything"); New run flips back. */
   const [configuring, setConfiguring] = useState(false);
   const roster = useMemo(() => agents.data ?? [], [agents.data]);
   const selectedTargets = useMemo(
@@ -133,13 +129,8 @@ export function Workbench({ taskId }: { taskId: string }) {
     )?.modelCatalog.models;
     setConfiguring(false);
     const judge = judgeCredentialId || undefined;
-    /* An effort-tiered agy slug REQUIRES its measured AGY_MODEL_EFFORT --
-       agy hard-rejects the model without it, so the pick sends both. The
-       effort comes from the served catalog, never a client-side table.
-       efforts[0] is safe because every measured tiered slug carries exactly
-       one effort (the suffix); if a multi-effort slug ever ships, 138.A's
-       catalog service must carry the required effort explicitly rather
-       than this picking sorted-first silently (Devin, PR 101). */
+    /* Tiered agy slugs REQUIRE their measured effort; efforts[0] is safe
+       only while slugs are single-effort (multi-effort → 138.A). */
     const agyEffort =
       judgeBackend === "agy"
         ? judgeSources
@@ -193,7 +184,20 @@ export function Workbench({ taskId }: { taskId: string }) {
 
   const runIsActive = run.job?.status === "pending" || run.job?.status === "running";
 
-  const gatePassed = task?.gate.every((c) => c.status === "pass") ?? false;
+  /* The server's `passed`, not a client-side recount of the chips. The
+     database defines that column (all five checks, canary and schema
+     included) and Submit is the one place a disagreement would matter --
+     ticket 135 kept the derived verdict on the wire precisely so the UI
+     would not have to invent a second one. */
+  const gatePassed = task?.gatePassed ?? false;
+
+  /* One gate action exists: POST /tasks/{id}/gate queues the ladder from the
+     free rung. It is offered while any rung has never run (principal,
+     2026-08-26: a clean prior result makes re-running pointless, so the
+     button gives way to the recorded result). */
+  const runGate = actions["task.runGate"];
+  const gateOfferable =
+    task?.gate.some((check) => check.offerable) ?? false;
 
   if (error) {
     return (
@@ -359,18 +363,13 @@ export function Workbench({ taskId }: { taskId: string }) {
         </section>
       </div>
 
-      <footer className="flex h-[33px] shrink-0 items-center gap-3.5 border-t border-border bg-panel px-3 font-mono text-[11px] text-faint">
-        {task.gate.map((check) => (
-          <GateIndicator key={check.id} check={check} />
-        ))}
-        <div className="flex-1" />
-        {run.error ? <span className="text-err">{run.error.message}</span> : null}
-        <span>
-          {gatePassed
-            ? "all checks passed · ready to submit"
-            : `${task.gate.filter((c) => c.status !== "pass").length} checks must pass before submit`}
-        </span>
-      </footer>
+      <GatePanel
+        checks={task.gate}
+        outcome={task.gateOutcome ?? null}
+        canRun={capabilities.canWrite && gateOfferable && runGate !== undefined}
+        onRunGate={runGate}
+        runError={run.error?.message ?? null}
+      />
     </div>
   );
 }
@@ -555,29 +554,129 @@ export function runTargetRefusal(
   return null;
 }
 
-function GateIndicator({ check }: { check: GateCheck }) {
-  const tone =
-    check.status === "pass"
-      ? "text-ok"
-      : check.status === "fail"
-        ? "text-err"
-        : check.status === "running"
-          ? "text-accent"
-          : "text-warn";
-  const dot =
-    check.status === "pass"
-      ? "bg-ok"
-      : check.status === "fail"
-        ? "bg-err"
-        : check.status === "running"
-          ? "bg-accent pulse-dot"
-          : "bg-warn";
+/* Per-check tone. `not_run` is muted rather than warning-coloured: a rung
+   nobody has asked has told us nothing, and painting it amber made every
+   imported task read as broken (ticket 135). `info` is never a verdict. */
+const GATE_TONE: Record<GateCheck["status"], { text: string; dot: string }> = {
+  pass: { text: "text-ok", dot: "bg-ok" },
+  fail: { text: "text-err", dot: "bg-err" },
+  void: { text: "text-warn", dot: "bg-warn" },
+  running: { text: "text-accent", dot: "bg-accent pulse-dot" },
+  not_run: { text: "text-faint", dot: "bg-faint" },
+};
+
+const GATE_STATUS_WORD: Record<GateCheck["status"], string> = {
+  pass: "passed",
+  fail: "failed",
+  void: "void",
+  running: "running",
+  not_run: "not run",
+};
+
+export function GateIndicator({ check }: { check: GateCheck }) {
+  const tone = GATE_TONE[check.status];
+  const title = [
+    check.kind === "info" ? null : GATE_STATUS_WORD[check.status],
+    check.detail,
+  ]
+    .filter(Boolean)
+    .join(" — ");
 
   return (
-    <span className={cn("flex items-center gap-1.5", tone)} title={check.detail}>
-      <span className={cn("h-1.5 w-1.5 rounded-full", dot)} />
+    <span
+      className={cn(
+        "flex items-center gap-1.5",
+        check.kind === "info" ? "text-faint" : tone.text,
+      )}
+      title={title || undefined}
+      data-check={check.id}
+      data-status={check.status}
+    >
+      <span
+        className={cn(
+          "h-1.5 w-1.5 rounded-full",
+          check.kind === "info" ? "bg-faint" : tone.dot,
+        )}
+      />
       {check.label}
     </span>
+  );
+}
+
+/* The server's own reading, in its own vocabulary. Kept as a footnote rather
+   than the headline (ticket 135 ruling 12): a task many people run with many
+   models is not summarised by one verdict, but the derived field is still the
+   thing Submit is gated on, so it is shown rather than hidden. */
+const GATE_OUTCOME_WORDS: Record<string, string> = {
+  passing: "server outcome: passing",
+  not_run: "server outcome: gate not finished",
+  nop_positive: "server outcome: nop scored above zero",
+  oracle_below_one: "server outcome: oracle scored below one",
+  checks_failed: "server outcome: a check is unsatisfied",
+  void: "server outcome: void — a rung could not answer",
+};
+
+export function GatePanel({
+  checks,
+  outcome,
+  canRun,
+  onRunGate,
+  runError,
+}: {
+  checks: readonly GateCheck[];
+  outcome: string | null;
+  canRun: boolean;
+  onRunGate?: () => Promise<void>;
+  runError: string | null;
+}) {
+  /* Which rungs the button would actually run, named on the button itself so
+     pressing it is not a guess about what gets spent. */
+  const offered = checks
+    .filter((check) => check.offerable)
+    .map((check) => check.id)
+    .join(" → ");
+  /* Keyed to the offered set it was queued FOR — success changes the set
+     and the flag derives false (plain boolean never reset; PR 102). */
+  const [queuedFor, setQueuedFor] = useState<string | null>(null);
+  const queued = queuedFor === offered;
+  const setQueued = (value: boolean) => setQueuedFor(value ? offered : null);
+  const [gateError, setGateError] = useState<string | null>(null);
+
+  return (
+    <footer className="flex h-[33px] shrink-0 items-center gap-3.5 border-t border-border bg-panel px-3 font-mono text-[11px] text-faint">
+      {checks.map((check) => (
+        <GateIndicator key={check.id} check={check} />
+      ))}
+      {canRun && offered ? (
+        <Button
+          variant="ghost"
+          onClick={() => {
+            if (!onRunGate) return;
+            setGateError(null);
+            setQueued(true);
+            onRunGate().catch((cause: unknown) => {
+              setQueued(false);
+              setGateError(
+                cause instanceof Error ? cause.message : "Gate run failed to queue",
+              );
+            });
+          }}
+          disabled={queued}
+        >
+          {queued ? "Gate queued…" : `Run ${offered}`}
+        </Button>
+      ) : null}
+      {gateError ? (
+        <span role="alert" className="text-err">
+          {gateError}
+        </span>
+      ) : null}
+      <div className="flex-1" />
+      {runError ? <span className="text-err">{runError}</span> : null}
+      <span title="Derived from the per-check facts by the server.">
+        {outcome ? (GATE_OUTCOME_WORDS[outcome] ?? `server outcome: ${outcome}`) : "no gate row yet"}
+      </span>
+    </footer>
   );
 }
 

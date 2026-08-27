@@ -91,7 +91,7 @@ function renderInspector() {
   return render(<TaskInspector taskId={TASK_ID} />, { wrapper: Wrapper });
 }
 
-const NO_RUNS: TaskRuns = { items: [], apiListingIsOwnTrialsOnly: true };
+const NO_RUNS: TaskRuns = { items: [] };
 
 function runs(overrides: Partial<TaskRuns> = {}): TaskRuns {
   return {
@@ -127,7 +127,6 @@ function runs(overrides: Partial<TaskRuns> = {}): TaskRuns {
         href: "/trials/9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
       },
     ],
-    apiListingIsOwnTrialsOnly: false,
     ...overrides,
   };
 }
@@ -303,7 +302,15 @@ describe("TaskInspector runs", () => {
     expect(await screen.findByText("agents split")).toBeInTheDocument();
   });
 
-  it("says an empty list is a visibility rule, never that the task was never run", async () => {
+  /**
+   * The copy here used to claim `GET /trials` returns only trials you
+   * submitted. That stopped being true when trial visibility became
+   * own-OR-benchmark (`services/visibility.py`) — the rule the principal
+   * restated on 2026-08-27 as own runs plus everyone's on a public task — so
+   * the page now states the real rule and points at the surface that lists
+   * runs across every task.
+   */
+  it("states the real visibility rule and routes to the runs surface", async () => {
     vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue(NO_RUNS);
 
     renderInspector();
@@ -312,8 +319,13 @@ describe("TaskInspector runs", () => {
       await screen.findByText("No runs are visible for this task."),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/not the same as never having been run/),
-    ).toBeInTheDocument();
+      screen.queryByText(/returns only trials\s+you submitted/),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText(/if this task is public/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "All runs" })).toHaveAttribute(
+      "href",
+      "/runs",
+    );
   });
 
   it("draws a void run as a dash rather than a failing zero", async () => {
@@ -368,7 +380,6 @@ describe("TaskInspector partial rewards", () => {
         source: "corpus" as const,
         href: `/bench/t${index}`,
       })),
-      apiListingIsOwnTrialsOnly: false,
     };
   }
 

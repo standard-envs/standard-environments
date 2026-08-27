@@ -90,12 +90,16 @@ ATTESTED = "host_attested"
 
 @pytest.fixture(autouse=True)
 def _absent_provider_sessions(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Staged trees have no live Docker session, so absence is deterministic."""
-    monkeypatch.setattr(
+    """Staged trees cannot consult host Docker state for absence proof."""
+    for operations in (
         harbor_evidence._RealOps,  # noqa: SLF001 - staged absence proof
-        "provider_session_state",
-        lambda _self, _session_id: "absent",
-    )
+        shim._FilesystemOps,  # noqa: SLF001 - staged absence proof
+    ):
+        monkeypatch.setattr(
+            operations,
+            "provider_session_state",
+            lambda _self, _session_id: "absent",
+        )
 
 
 def _trial_dir(capture: Path) -> Path:

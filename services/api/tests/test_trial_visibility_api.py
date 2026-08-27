@@ -382,3 +382,55 @@ async def test_visibility_change_moves_trial_visibility_with_it(
     assert (
         await client.get(f"/trials/{trial_id}", headers=as_user(STRANGER))
     ).status_code == 404
+
+
+async def test_a_published_tasks_trials_are_public_like_its_runs(
+    client, session, users
+) -> None:
+    """The run predicate and the trial predicate name the same public set.
+
+    Added with PR 102 (Devin): `job_visible_to` gained the listed+accepted
+    class first, which let a stranger see a published task's run rows while
+    every trial id on them 404'd — and traces follow run visibility by the
+    principal's ruling 7, so the trial page was the one closed door in an
+    otherwise open corridor.
+    """
+    from uuid import uuid4
+
+    from ge_api.db.tables import Task, Trial
+    from ge_core.models.market import CredentialSource
+    from ge_core.models.review import ReviewState
+    from ge_core.models.task import TaskVisibility
+
+    task = Task(
+        org="acme",
+        name=f"published-{uuid4().hex[:8]}",
+        version=1,
+        digest="sha256:" + "d" * 64,
+        contributor_id="dev-contributor",
+        title="Published task",
+        domain="office",
+        visibility=TaskVisibility.LISTED,
+        state=ReviewState.ACCEPTED,
+    )
+    session.add(task)
+    await session.flush()
+    trial = Trial(
+        trial_id=uuid4(),
+        task_id=task.task_id,
+        trial_name="t-published",
+        task_name=f"{task.org}/{task.name}",
+        agent_name="claude-code",
+        submitted_by="dev-contributor",
+        harbor_payload={},
+        credential_source=CredentialSource.UNKNOWN,
+    )
+    session.add(trial)
+    await session.commit()
+
+    # Any authenticated stranger reads it, redacted.
+    stranger = await client.get(
+        f"/trials/{trial.trial_id}", headers={"X-Dev-User": "dev-lab"}
+    )
+    assert stranger.status_code == 200, stranger.text
+    assert stranger.json()["redacted"] is True

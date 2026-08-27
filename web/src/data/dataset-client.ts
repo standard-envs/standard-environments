@@ -755,13 +755,6 @@ export interface TaskRun {
 
 export interface TaskRuns {
   readonly items: readonly TaskRun[];
-  /**
-   * True when the API half returned nothing *because of the visibility rule*
-   * rather than because no runs exist. `GET /trials` is own-trials-only for
-   * non-admins (`routers/trials.py:180`), so an empty list is not evidence
-   * that a task has never been run, and the page must not imply that it is.
-   */
-  readonly apiListingIsOwnTrialsOnly: boolean;
 }
 
 function millisBetween(startedAt: string | null, finishedAt: string | null) {
@@ -773,10 +766,21 @@ function millisBetween(startedAt: string | null, finishedAt: string | null) {
  * Every run of one task that this viewer can see, from both sources.
  *
  * The bundled corpus (`data/real`) holds recorded trials whose trajectories
- * actually render at `/bench/{id}`; the API half holds the caller's own runs
- * and links to `/trials/{id}`. They are merged but each row keeps its `source`,
- * because a row that opens a real trajectory and a row that opens an empty one
- * are different things and blending them silently would hide that.
+ * actually render at `/bench/{id}`; the API half serves every trial this
+ * viewer may see and links to `/trials/{id}`. They are merged but each row
+ * keeps its `source`, because a row that opens a real trajectory and a row
+ * that opens an empty one are different things and blending them silently
+ * would hide that.
+ *
+ * The API half is **not** own-trials-only. `GET /trials` has been
+ * own-OR-benchmark since the visibility projection landed
+ * (`services/visibility.py`, `services/trial_projection.py`), which is the
+ * rule the principal restated on 2026-08-27: own runs always, plus everyone's
+ * runs on a PUBLIC task — benchmark or published — at any status, and nothing
+ * from a private or unpublished one. An empty list here therefore means what
+ * it says. The inference that once read it as "hidden rows" is gone with it —
+ * `apiListingIsOwnTrialsOnly` conflated "no rows" with "rows withheld", and
+ * an empty list has never been able to tell those apart.
  */
 export async function fetchTaskRuns(
   taskId: string,
@@ -837,9 +841,5 @@ export async function fetchTaskRuns(
 
   return {
     items: [...corpus, ...api].sort((a, b) => a.agent.localeCompare(b.agent)),
-    // The *listing* is what carries the visibility rule, so this reads the
-    // pre-dedup response. `api.length` is post-dedup and would claim an empty
-    // listing whenever every returned trial was already in the corpus.
-    apiListingIsOwnTrialsOnly: wire.items.length === 0,
   };
 }

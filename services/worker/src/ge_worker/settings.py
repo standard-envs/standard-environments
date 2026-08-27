@@ -14,6 +14,8 @@ from functools import lru_cache
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from ge_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE
+
 
 class WorkerSettings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -56,6 +58,15 @@ class WorkerSettings(BaseSettings):
     #: second retry policy here would multiply with theirs.
     max_attempts: int = 3
     retry_backoff_seconds: int = 30
+
+    #: The verifier image whose judge registry must agree with ours before this
+    #: worker will run anything (`verifier_parity`). Defaults to the same
+    #: constant task scaffolding writes into every generated `task.toml`, so the
+    #: check follows the platform's own answer to "which verifier" rather than
+    #: adding a second one that can be set to something nothing else uses.
+    #: Override per deployment (`GE_WORKER_VERIFIER_IMAGE=...`) when a pool runs
+    #: against a staged image before the scaffold default moves.
+    verifier_image: str = DEFAULT_VERIFIER_IMAGE
 
     log_level: str = "INFO"
 

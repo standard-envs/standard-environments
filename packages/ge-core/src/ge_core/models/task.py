@@ -417,7 +417,8 @@ def gate_passed(
         and gate_exceptions_clear(nop_exceptions, oracle_exceptions)
         and nop_reward == 0.0
         and oracle_reward == 1.0
-        and canary_present
+        # canary is provenance, not a check (ruling 2026-08-27) -- counting
+        # it made PASSING unreachable for the whole imported corpus.
         and schema_valid
         and quality_check_passed
     )
@@ -456,7 +457,8 @@ def gate_outcome(
         return GateOutcome.NOP_POSITIVE
     if oracle_reward != 1.0:
         return GateOutcome.ORACLE_BELOW_ONE
-    if not (canary_present and schema_valid and quality_check_passed):
+    # canary excluded from checks per the same ruling as gate_passed.
+    if not (schema_valid and quality_check_passed):
         return GateOutcome.CHECKS_FAILED
     return GateOutcome.PASSING
 

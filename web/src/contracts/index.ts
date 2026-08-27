@@ -261,12 +261,39 @@ export type TaskState =
  */
 export type TaskProvenance = "contributed" | "benchmark_reference";
 
-/** One check in the validity gate (SPEC §3.4 — nop 0.0 / oracle 1.0). */
+/**
+ * One fact about the validity gate (SPEC §3.4 — nop 0.0 / oracle 1.0, plus
+ * the check rung Harbor calls `analyze` phase (a)).
+ *
+ * Facts, not one verdict (ticket 135, principal 2026-08-26: "many users will
+ * collectively run a task with many models — a singular gate outcome doesn't
+ * fit the platform model"). Each entry carries its own state, so a task whose
+ * nop has run and whose check has not says exactly that instead of collapsing
+ * to a single chip.
+ *
+ * `kind` is what keeps canary out of the verdict. It is contamination
+ * provenance, not a check anyone passes or fails — imports legitimately lack
+ * ours — so it renders as neutral information and is excluded from "is this
+ * gate satisfied".
+ */
 export interface GateCheck {
   readonly id: string;
   readonly label: string;
-  readonly status: "pending" | "running" | "pass" | "fail";
+  /**
+   * `not_run` is not `fail`: a rung that has never been asked has told us
+   * nothing, and drawing it as a failure is what made the old panel read like
+   * every task was broken.
+   */
+  readonly status: "not_run" | "running" | "pass" | "fail" | "void";
+  /** `info` facts are provenance, never conjuncts of the gate verdict. */
+  readonly kind: "check" | "info";
   readonly detail?: string;
+  /**
+   * Whether this rung has never been recorded and can therefore be offered as
+   * a first-run option. A clean prior result makes re-running it pointless
+   * (principal, 2026-08-26), so the button gives way to the result.
+   */
+  readonly offerable?: boolean;
 }
 
 /** A catalog app installed into the agent container (SPEC §5.3). */
@@ -300,6 +327,17 @@ export interface Task {
   readonly updatedAt: string;
   readonly apps: readonly AppRef[];
   readonly gate: readonly GateCheck[];
+  /**
+   * The server's own reading of the gate row, demoted to a footnote (ticket
+   * 135 ruling 12: the singular outcome stays on the wire as derived data and
+   * the UI stops leading with it). Carried rather than re-derived from
+   * `gate`, so the button that blocks Submit and the database that defines
+   * `passed` cannot drift. Optional because fixtures and list rows have no
+   * gate row to read it from.
+   */
+  readonly gateOutcome?: string | null;
+  /** The server's `passed`, the same generated column Submit is gated on. */
+  readonly gatePassed?: boolean;
   readonly provenance: TaskProvenance;
 }
 
@@ -472,7 +510,16 @@ export interface CriteriaSet {
 
 /* ── Trials + transcripts (Harbor TrialResult) ────────────────────────── */
 
-export type StepKind = "setup" | "tool" | "think" | "final" | "error";
+/**
+ * `output` is raw agent stdout — the streaming floor Harbor writes for every
+ * agent as `agent/<agent>.txt`, which has no steps to speak of because nobody
+ * parsed it. It renders as a terminal pane rather than a step row (principal
+ * ruling, 2026-08-27: "Raw agent output renders as a terminal-style monospace
+ * pane; structured agents keep step rows"), and it is never filtered: hiding
+ * the only thing a floor-streamed agent ever says is how "live preview
+ * unsupported" felt true for every agent but codex.
+ */
+export type StepKind = "setup" | "tool" | "think" | "final" | "error" | "output";
 
 export interface TranscriptStep {
   readonly id: string;

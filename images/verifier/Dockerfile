@@ -9,9 +9,36 @@
 # So everything is baked in here instead. A task's tests/ directory supplies only
 # its own criteria files, and verification runs offline against a pinned image.
 #
-# Build:
-#   docker build -t ge-verifier:0.3.0 -f images/verifier/Dockerfile .
-#   (context is the repo root -- the build copies ge-core and ge-criteria)
+# TAG 0.4.0 -- what changed from 0.3.0 (ticket 138.D):
+#   * RewardKit comes from the fork ge-core pins, not from PyPI. 0.3.0 installed
+#     `harbor-rewardkit[all]==0.1.7` while ge-core pinned a fork commit; both
+#     lines looked like pins, and the pair meant the host could accept a judge
+#     the container had never heard of. Job 3990fc52 is the receipt: an accepted
+#     `REWARDKIT_JUDGE=agy` fell through to litellm inside the container and died
+#     with `LLM Provider NOT provided ... model=agy`.
+#   * `agy` (Google's Antigravity CLI) is baked alongside codex and claude-code,
+#     pinned by release tag AND by sha256 of the downloaded archive.
+#   * The build asserts container/host judge parity and refuses to produce an
+#     image that cannot honour a selector the API accepts.
+#   * Parity labels are attached for the worker's startup check to read without
+#     starting a container (`services/worker/src/ge_worker/verifier_parity.py`).
+#
+# `ARG REWARDKIT_VERSION` is GONE, deliberately. There is no version of RewardKit
+# named in this file at all: `REWARDKIT_WHEEL` and `REWARDKIT_COMMIT` are supplied
+# by the build script, which reads them out of `packages/ge-core/pyproject.toml`.
+# A default here would be exactly the second copy that caused 3990fc52.
+#
+# Build (the only supported way -- a bare `docker build` has no pin to install):
+#   uv run python scripts/build_verifier_image.py
+#   uv run python scripts/build_verifier_image.py --print   # resolve, build nothing
+#
+# Why the script stages a wheel instead of this file installing `git+https://...`:
+# the fork is a *private* repository. Resolving it here would put a GitHub
+# credential inside the build of a container that runs untrusted task code, and
+# would need `git` in the final image. The script clones the pinned commit on the
+# host -- which already holds the credential it needs for `uv sync` -- builds the
+# wheel, and hands over a file. Nothing in this image resolves a URL it holds no
+# credential for, which is the property 0.3.0 had and this keeps.
 
 FROM node:24.14.0-trixie-slim@sha256:8c8f12cedb96c3b59642cf30d713943c2b223990c9919b96a141681f62e6e292 AS node-runtime
 
@@ -45,9 +72,24 @@ ENV UV_SYSTEM_PYTHON=1 \
 # Every version is exact. A verifier image whose dependency floats is a verifier
 # whose grades are not reproducible, which defeats the point of pinning the
 # image at all. Bump these deliberately and ship a new image tag.
-ARG REWARDKIT_VERSION=0.1.7
 ARG CODEX_CLI_VERSION=0.147.0
 ARG CLAUDE_CODE_VERSION=2.1.234
+
+# agy has no npm package and no `==` to pin: the vendor's own installer
+# (`curl https://antigravity.google/cli/install.sh | bash`) asks an auto-updater
+# for "latest" and the binary then self-updates in the background, which is a
+# range wearing a pin's clothing twice over. The GitHub release assets under a
+# tag are the one immutable, publicly addressable form of the same build, so
+# that is what is fetched -- and the sha256 below is checked before the archive
+# is unpacked, so the tag alone is not what is trusted.
+#
+# 1.1.21 is the version measured on the host that authored the agy backend
+# (`agy --version` -> 1.1.21), which is the CLI surface `AntigravityCLI` in the
+# pinned RewardKit was written against.
+ARG AGY_CLI_VERSION=1.1.21
+ARG AGY_SHA256_AMD64=4806a347119d36be6d8ab5cc3f03319bc6aa8407a8d9203de7976a42954cabde
+ARG AGY_SHA256_ARM64=8626b97aec1ef96abdabd234c0b8259a2fdf2a3f3918c927641f8c821342d5e4
+ARG TARGETARCH
 
 # RewardKit's approved judges shell out to their respective CLIs. Keep those
 # executables in the same versioned image as ge-rewardkit so every generated
@@ -61,8 +103,45 @@ RUN test "$(node --version)" = "v24.14.0" \
     && test "$(claude --version)" = "${CLAUDE_CODE_VERSION} (Claude Code)" \
     && rm -rf /root/.npm
 
-RUN uv pip install --no-cache \
-        "harbor-rewardkit[all]==${REWARDKIT_VERSION}" \
+# The archive holds a single executable named `antigravity`; RewardKit invokes
+# it as `agy` (`AntigravityCLI.cli_name`), so it is installed under that name.
+# Downloaded with Python rather than curl so the image gains no new package for
+# a build-time-only fetch, and so the digest check is in the same expression as
+# the download.
+RUN python -c "\
+import hashlib, os, sys, tarfile, urllib.request;\
+arch = os.environ.get('TARGETARCH') or 'amd64';\
+assets = {'amd64': ('agy_cli_linux_x64.tar.gz', os.environ['AGY_SHA256_AMD64']),\
+          'arm64': ('agy_cli_linux_arm64.tar.gz', os.environ['AGY_SHA256_ARM64'])};\
+sys.exit(f'unsupported TARGETARCH={arch}') if arch not in assets else None;\
+asset, expected = assets[arch];\
+url = 'https://github.com/google-antigravity/antigravity-cli/releases/download/'\
+      + os.environ['AGY_CLI_VERSION'] + '/' + asset;\
+payload = urllib.request.urlopen(url, timeout=300).read();\
+actual = hashlib.sha256(payload).hexdigest();\
+sys.exit(f'agy {asset}: sha256 {actual} != pinned {expected}') if actual != expected else None;\
+open('/tmp/agy.tar.gz','wb').write(payload);\
+tarfile.open('/tmp/agy.tar.gz').extract('antigravity', '/tmp', filter='data');\
+print('agy archive verified:', asset, actual)" \
+    && install -m 0755 /tmp/antigravity /usr/local/bin/agy \
+    && rm -f /tmp/agy.tar.gz /tmp/antigravity \
+    && test "$(agy --version)" = "${AGY_CLI_VERSION}"
+
+# The RewardKit wheel is built from the commit ge-core declares and staged into
+# the build context by `scripts/build_verifier_image.py`. No version appears
+# here; `REWARDKIT_COMMIT` is carried only so the self-check below can prove the
+# staged wheel is the declared one, and so the label can say which it was.
+ARG REWARDKIT_WHEEL
+ARG REWARDKIT_COMMIT
+COPY .ge-data/verifier-stage/ /stage/
+RUN test -n "${REWARDKIT_WHEEL}" \
+    && test -n "${REWARDKIT_COMMIT}" \
+    && uv pip install --no-cache \
+        "harbor-rewardkit[all] @ file:///stage/${REWARDKIT_WHEEL}" \
+        # markitdown rides the [all] extra with an open range upstream; the
+        # == below is the version measured in the 0.4.0 build (repo rule 1:
+        # a range is a standing invitation to a hijacked patch release).
+        "markitdown==0.1.7" \
         # ge-core runtime; local packages are installed --no-deps below
         "pydantic==2.13.4" \
         "pydantic-settings==2.15.0" \
@@ -84,7 +163,8 @@ RUN uv pip install --no-cache \
         # structured output
         "jsonschema==4.26.0" \
         "jsonpath-ng==1.8.0" \
-        "icalendar==7.2.2"
+        "icalendar==7.2.2" \
+    && rm -rf /stage
 
 # The verifier scrubber delegates to ge-core's packaged credential policy so
 # platform ingestion and grading cannot drift. Both local packages are copied
@@ -94,13 +174,49 @@ COPY packages/ge-criteria /src/ge-criteria
 RUN uv pip install --no-cache --no-deps /src/ge-core /src/ge-criteria \
     && rm -rf /src/ge-core /src/ge-criteria /usr/local/bin/uv
 
+# --- pin agreement -----------------------------------------------------------
+# The one assertion 0.3.0 could not have made. ge-core's *metadata* travels into
+# the image with the wheel (Requires-Dist survives `--no-deps`), so the image can
+# read the declaration for itself and compare it with the commit the staged wheel
+# was built from. If someone hand-builds with a stale `--build-arg`, or the
+# script is bypassed, the build stops here rather than shipping a verifier that
+# disagrees with the platform that dispatches to it.
+RUN python -c "\
+import os;\
+from ge_core.harbor.pin import harbor_pin;\
+declared = harbor_pin();\
+staged = os.environ['REWARDKIT_COMMIT'].lower();\
+assert declared.kind == 'git', f'ge-core declares {declared.identity}, not a fork commit';\
+assert declared.commit == staged, \
+    f'staged rewardkit is {staged} but ge-core declares {declared.commit}';\
+print('pin agreement ok:', declared.identity)"
+
+# --- judge parity ------------------------------------------------------------
+# `HOST_JUDGES` is `JOB_ENV_SELECTOR_VALUES['REWARDKIT_JUDGE']` -- the judges the
+# API accepts from a user. Equality, not containment, in both directions: a judge
+# the API accepts and the container cannot run is 3990fc52 again, and a judge the
+# container registers that the API will not accept is a capability nobody can
+# reach, which is how the first one hid for as long as it did.
+ARG HOST_JUDGES
+RUN test -n "${HOST_JUDGES}" && python -c "\
+import os;\
+from rewardkit.agents import known_agents;\
+container = sorted(known_agents());\
+host = sorted(v for v in os.environ['HOST_JUDGES'].split(',') if v);\
+assert container == host, f'judge registry parity: container={container} host={host}';\
+missing = [j for j in container if not __import__('shutil').which(\
+    {'claude-code': 'claude'}.get(j, j))];\
+assert not missing, f'registered judges with no CLI in the image: {missing}';\
+print('judge parity ok:', container)"
+
 # --- provenance --------------------------------------------------------------
 # Written into the image so a stored grade can be traced back to exactly what
 # produced it, without needing the registry to still hold the tag.
-ARG IMAGE_VERSION=0.3.0
+ARG IMAGE_VERSION=0.4.0
 ENV GE_VERIFIER_VERSION=${IMAGE_VERSION}
 RUN python -c "\
 import json, importlib.metadata as md, os;\
+from rewardkit.agents import known_agents;\
 pkgs = ['harbor-rewardkit','ge-core','ge-criteria','pydantic','pydantic-settings','pyyaml',\
 'openpyxl','xlrd','xls2xlsx','python-docx',\
 'python-pptx','pypdf','pdf2image','pillow','duckdb','asyncpg','sqlglot',\
@@ -108,6 +224,9 @@ pkgs = ['harbor-rewardkit','ge-core','ge-criteria','pydantic','pydantic-settings
 open('/etc/ge-verifier.json','w').write(json.dumps({\
 'image_version': os.environ['GE_VERIFIER_VERSION'],\
 'python': __import__('platform').python_version(),\
+'rewardkit_commit': os.environ['REWARDKIT_COMMIT'].lower(),\
+'judges': sorted(known_agents()),\
+'agy_version': os.environ['AGY_CLI_VERSION'],\
 'packages': {p: md.version(p) for p in pkgs}}, indent=2, sort_keys=True))"
 
 # --- self-check --------------------------------------------------------------
@@ -122,6 +241,10 @@ ours = {n for names in ge_criteria.CRITERIA.values() for n in names};\
 assert not (ours & _builtin_names), f'criteria shadow built-ins: {ours & _builtin_names}';\
 missing = ours - set(_factory_registry);\
 assert not missing, f'unregistered: {missing}';\
+from rewardkit.models import AgentJudge;\
+assert 'reference' in AgentJudge.model_fields, \
+    'AgentJudge has no reference field: this tree predates the [judge].reference fix, '\
+    'and agent judges will grade against a reference solution they are never shown';\
 print(f'ok: {len(_builtin_names)} built-in + {len(ours)} ge-criteria')" \
     && rewardkit --help > /dev/null \
     && ge-rewardkit --help > /dev/null \
@@ -129,8 +252,19 @@ print(f'ok: {len(_builtin_names)} built-in + {len(ours)} ge-criteria')" \
 
 # Harbor mounts the task's tests/ here and runs tests/test.sh.
 WORKDIR /app
+# The parity labels are what the worker reads at startup, before it will run a
+# paid job. Labels rather than the JSON file alone because `docker image inspect`
+# answers without starting a container -- a check that had to run the verifier to
+# find out whether the verifier was right would be its own small paid run. They
+# are safe to trust because every one of them was asserted above: the build
+# cannot reach this line with a label that disagrees with the image.
 LABEL org.opencontainers.image.title="ge-verifier" \
       org.opencontainers.image.description="Platform verifier image: rewardkit + ge-criteria with all grading dependencies preinstalled." \
-      org.opencontainers.image.source="https://github.com/general-environments/general-environments"
+      org.opencontainers.image.source="https://github.com/general-environments/general-environments" \
+      org.opencontainers.image.version="${IMAGE_VERSION}" \
+      com.generalenvironments.verifier.image-version="${IMAGE_VERSION}" \
+      com.generalenvironments.verifier.judges="${HOST_JUDGES}" \
+      com.generalenvironments.verifier.rewardkit-commit="${REWARDKIT_COMMIT}" \
+      com.generalenvironments.verifier.agy-version="${AGY_CLI_VERSION}"
 
 CMD ["/tests/test.sh"]
