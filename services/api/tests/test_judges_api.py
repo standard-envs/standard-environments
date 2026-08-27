@@ -39,6 +39,10 @@ async def test_judges_endpoint_serves_every_judge_row_with_metadata(
         if provider.catalog_source is CatalogSource.FROZEN_PROBED:
             assert {model["slug"] for model in row["models"]} == provider.model_values
             assert row["state"] == "static"
+    # No credentials here: the live CLI enumeration is SKIPPED, never spawned
+    # for a caller who cannot launch it (Devin, PR 103).
+    assert sources["codex"]["state"] == "unavailable"
+    assert sources["codex"]["reason"] == "credential_unusable"
 
 
 async def test_judges_and_roster_serve_the_same_codex_catalog(

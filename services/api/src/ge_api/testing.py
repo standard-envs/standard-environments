@@ -351,8 +351,17 @@ def api_app(session: AsyncSession, bundle_storage):
     app = create_app()
     app.state.services = replace(build_services(), storage=bundle_storage)
 
+    class _SuiteSession:
+        # Routes releasing their connection pre-stream call close(); in the
+        # suite that would roll back the fixture transaction (PR 103).
+        def __getattr__(self, name: str):
+            return getattr(session, name)
+
+        async def close(self) -> None:
+            return None
+
     async def _session_override() -> AsyncIterator[AsyncSession]:
-        yield session
+        yield _SuiteSession()  # type: ignore[misc]
 
     app.dependency_overrides[get_session] = _session_override
     return app

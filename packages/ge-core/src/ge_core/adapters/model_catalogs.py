@@ -40,12 +40,14 @@ __all__ = [
     "GatewayCatalogSource",
     "ModelCatalogService",
     "build_model_catalog_service",
+    "unavailable_catalog",
 ]
 
 
-def _unavailable(
+def unavailable_catalog(
     provider: ModelProvider, endpoint: str, reason: CatalogUnavailableReason
 ) -> ModelCatalog:
+    """An empty catalog carrying only its reason — the honest absent state."""
     return ModelCatalog(
         provider=provider.credential_provider,
         credential_id=None,
@@ -110,9 +112,8 @@ class CodexCliCatalog:
     ENDPOINT = "codex debug models"
     TIMEOUT_SECONDS = 15
     CACHE_TTL_SECONDS = 300
-    #: Failures cache briefly: long enough that a broken CLI isn't hammered on
-    #: every request, short enough that one timeout doesn't hide the catalog
-    #: for five minutes after recovery (Devin, PR 101).
+    #: Failures cache briefly — no hammering a broken CLI, and no hiding the
+    #: catalog for five minutes after recovery (Devin, PR 101).
     FAILURE_TTL_SECONDS = 15
     MAX_OUTPUT_BYTES = 4 * 1024 * 1024
 
@@ -157,15 +158,15 @@ class CodexCliCatalog:
         try:
             payload = await self._read()
         except FileNotFoundError:
-            return _unavailable(
+            return unavailable_catalog(
                 provider, self.ENDPOINT, CatalogUnavailableReason.PROVIDER_UNAVAILABLE
             )
         except TimeoutError:
-            return _unavailable(
+            return unavailable_catalog(
                 provider, self.ENDPOINT, CatalogUnavailableReason.PROVIDER_TIMEOUT
             )
         except (RuntimeError, json.JSONDecodeError, KeyError, ValueError):
-            return _unavailable(
+            return unavailable_catalog(
                 provider, self.ENDPOINT, CatalogUnavailableReason.INVALID_RESPONSE
             )
         listed = payload.get("models", [])
@@ -242,7 +243,7 @@ class GatewayCatalogSource:
         freshness: FreshnessRequirement,
     ) -> ModelCatalog:
         if credential is None:
-            return _unavailable(
+            return unavailable_catalog(
                 self._provider,
                 self._provider.harbor_model_prefix,
                 CatalogUnavailableReason.CREDENTIAL_UNUSABLE,
@@ -290,7 +291,7 @@ class ModelCatalogService:
             raise KeyError(f"no provider row named {provider_id!r}")
         source = self._sources.get(provider_id)
         if source is None:
-            return _unavailable(
+            return unavailable_catalog(
                 provider,
                 provider.id,
                 CatalogUnavailableReason.PROVIDER_UNAVAILABLE,
@@ -303,8 +304,13 @@ class ModelCatalogService:
         *,
         credentials: Mapping[str, ModelCredentialRef] | None = None,
         freshness: FreshnessRequirement = FreshnessRequirement.DISPLAY_ALLOW_STALE,
+        only: frozenset[str] | None = None,
     ) -> dict[str, ModelCatalog]:
-        providers = self.providers_for(surface)
+        providers = tuple(
+            provider
+            for provider in self.providers_for(surface)
+            if only is None or provider.id in only
+        )
         held = credentials or {}
         results = await asyncio.gather(
             *(

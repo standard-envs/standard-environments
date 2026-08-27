@@ -13,9 +13,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import UserCredential
 from ge_api.services.credentials import credential_health
-from ge_core.adapters.model_catalogs import ModelCatalogService
+from ge_core.adapters.model_catalogs import ModelCatalogService, unavailable_catalog
 from ge_core.models.credential import RUNNABLE_HEALTH, credential_source_for
-from ge_core.models.model_providers import AccessMode, ModelProvider, ModelSurface
+from ge_core.models.model_providers import (
+    AccessMode,
+    CatalogSource,
+    ModelProvider,
+    ModelSurface,
+)
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
     CatalogUnavailableReason,
@@ -29,10 +34,12 @@ __all__ = ["CredentialScope", "credential_scope", "surface_catalogs"]
 
 @dataclass(frozen=True)
 class CredentialScope:
-    """The one runnable vault credential each API-key provider may use."""
+    """The one runnable vault credential each API-key provider may use,
+    plus which subscription-CLI providers the caller can actually launch."""
 
     held: Mapping[str, UserCredential]
     refs: Mapping[str, ModelCredentialRef]
+    cli_ready: frozenset[str]
 
 
 def _ref(credential: UserCredential) -> ModelCredentialRef:
@@ -53,8 +60,16 @@ def credential_scope(
 ) -> CredentialScope:
     """Bind each credential-scoped provider to its unique runnable credential."""
     held: dict[str, UserCredential] = {}
+    cli_ready: set[str] = set()
     for provider in providers.values():
         if provider.access_mode is not AccessMode.API_KEY:
+            if any(
+                credential.provider is provider.credential_provider
+                and credential.kind in provider.credential_kinds
+                and credential_health(credential) in RUNNABLE_HEALTH
+                for credential in credentials
+            ):
+                cli_ready.add(provider.id)
             continue
         runnable = [
             credential
@@ -66,7 +81,9 @@ def credential_scope(
         if len(runnable) == 1:
             held[provider.id] = runnable[0]
     return CredentialScope(
-        held=held, refs={key: _ref(value) for key, value in held.items()}
+        held=held,
+        refs={key: _ref(value) for key, value in held.items()},
+        cli_ready=frozenset(cli_ready),
     )
 
 
@@ -79,9 +96,28 @@ async def surface_catalogs(
     freshness: FreshnessRequirement = FreshnessRequirement.DISPLAY_ALLOW_STALE,
 ) -> tuple[dict[str, ModelCatalog], frozenset[str]]:
     """Catalogs by provider id, plus ids revoked while the fetch was in flight."""
+    # A live CLI enumeration is host I/O; never spawn it for a caller who
+    # holds no runnable credential for that path (Devin, PR 103).
+    skipped = {
+        provider.id: unavailable_catalog(
+            provider, provider.id, CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+        )
+        for provider in service.providers_for(surface)
+        if provider.access_mode is not AccessMode.API_KEY
+        and provider.catalog_source is CatalogSource.LIVE_ENUMERATED
+        and provider.id not in scope.cli_ready
+    }
     catalogs = await service.catalogs(
-        surface, credentials=scope.refs, freshness=freshness
+        surface,
+        credentials=scope.refs,
+        freshness=freshness,
+        only=frozenset(
+            provider.id
+            for provider in service.providers_for(surface)
+            if provider.id not in skipped
+        ),
     )
+    catalogs.update(skipped)
     revoked: set[str] = set()
     for provider_id, credential in scope.held.items():
         if provider_id not in catalogs:

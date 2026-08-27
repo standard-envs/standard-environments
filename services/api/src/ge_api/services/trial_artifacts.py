@@ -68,9 +68,8 @@ MAX_ARTIFACT_BYTES = 4 * 1024 * 1024
 #: seek through on an API worker thread.
 MAX_SOURCE_BYTES = 512 * 1024 * 1024
 
-#: Download streaming: bytes per read, and the buffer thresholds that keep the
-#: scrubber's window bounded (140.C). `_MAX_BUFFER_CHARS` is the pathological
-#: escape hatch for a file with no safe cut point at all.
+#: Download streaming: read size and scrubber-window bounds (140.C);
+#: `_MAX_BUFFER_CHARS` is the no-safe-cut-point escape hatch.
 _DOWNLOAD_READ_BYTES = 1024 * 1024
 _FLUSH_CHARS = 1024 * 1024
 _MAX_BUFFER_CHARS = 16 * 1024 * 1024

@@ -876,10 +876,10 @@ async def test_default_catalog_makes_unique_codex_credential_launchable(
 
         async def list_models(self, credential, freshness):
             del credential, freshness
-            from ge_core.adapters.model_catalogs import _unavailable
+            from ge_core.adapters.model_catalogs import unavailable_catalog
             from ge_core.ports.model_gateway import CatalogUnavailableReason
 
-            return _unavailable(
+            return unavailable_catalog(
                 self._provider,
                 "codex debug models",
                 CatalogUnavailableReason.PROVIDER_UNAVAILABLE,

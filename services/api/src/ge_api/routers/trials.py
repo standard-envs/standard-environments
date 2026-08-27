@@ -373,6 +373,9 @@ async def download_trial_artifact(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"no artifact {name!r} for trial {trial_id}",
         )
+    # Authorization done, only file reads remain: release the pooled
+    # connection before a long download, as stream_trial does (Devin, PR 103).
+    await session.close()
     return StreamingResponse(
         download.chunks,
         media_type=download.media_type,
