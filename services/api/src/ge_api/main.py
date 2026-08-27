@@ -209,7 +209,12 @@ def _apply_private_cache_boundary(request: Request, response: Response) -> Respo
         or path == "/tasks"
         or path.startswith("/tasks/")
         or path.startswith("/jobs/")
-        or (path.startswith("/trials/") and path.endswith("/stream"))
+        # One URL, per-user bodies: runs and trials are visibility-scoped
+        # (Devin, PR 102 flagged /runs; widened to /trials — only its stream had it).
+        or path == "/runs"
+        or path.startswith("/runs/")
+        or path == "/trials"
+        or path.startswith("/trials/")
         # `/datasets/{id}/tasks` is `visible_to`-filtered, so two principals
         # get different bodies from one URL -- exactly R0's shared-cache
         # hazard. The publication routes carry no principal-scoped body, but

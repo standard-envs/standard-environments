@@ -321,6 +321,18 @@ async def _page(client, who: str, query: str = "") -> dict:
 # --------------------------------------------------------------------------
 
 
+async def test_runs_and_trials_responses_stay_out_of_shared_caches(
+    client, corpus
+) -> None:
+    """R0: per-user bodies carry the private cache boundary (Devin, PR 102)."""
+    for url in ("/runs", "/runs/active", "/trials"):
+        response = await client.get(url, headers=as_user(RUNNER))
+        assert response.status_code == 200, url
+        cache = response.headers.get("cache-control", "").casefold()
+        assert "private" in cache and "no-store" in cache, url
+        assert "x-dev-user" in response.headers.get("vary", "").casefold(), url
+
+
 async def test_the_owner_sees_every_run_including_the_errored_one(
     client, corpus
 ) -> None:
