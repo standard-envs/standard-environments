@@ -604,15 +604,17 @@ type GateWire = z.infer<typeof gateWireSchema>;
  * a code nobody has labelled yet is still the truest thing we know about why
  * the rung could not answer.
  */
+/* Mirrors ge_core GateError's nine members exactly (PR 102: two invented
+   codes drifted in); unknown codes render verbatim by design. */
 const GATE_ERROR_LABELS: Record<string, string> = {
-  image_unresolvable: "the task image could not be resolved",
-  image_pull_failed: "the task image could not be pulled",
-  verifier_failed: "the verifier produced no trustworthy score",
   reward_file_missing: "the trial wrote no reward file",
+  image_unresolvable: "the task image could not be resolved or pulled",
+  verifier_failed: "the verifier crashed rather than scoring",
+  artifact_missing: "an expected artifact handoff was absent",
   judge_unavailable: "the rubric's judge could not be reached",
-  artifact_missing: "an expected artifact was missing",
-  timeout: "the trial ran out of time",
-  cancelled: "the run was cancelled",
+  timeout: "the trial ran out of wall clock",
+  container_crashed: "the container died mid-trial",
+  credentials_failed: "credentials failed at run time",
   harness_error: "the harness failed before a trial could answer",
 };
 

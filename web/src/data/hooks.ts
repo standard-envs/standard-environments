@@ -971,7 +971,16 @@ export function useWorkspace(
         ? authoring.error
         : liveWorkspace
           ? previewWorkspace.error
-          : task.error) as Error | null) ?? null,
+          : task.error) as Error | null) ??
+      /* A stream that FAILS with nothing rendered is fatal; a hidden/absent
+         stream (404) is not — job state still renders (PR 102 + 137). */
+      (liveReference &&
+      !liveTranscript.transcript &&
+      liveTranscript.error &&
+      !(liveTranscript.error instanceof TrialStreamError &&
+        liveTranscript.error.status === 404)
+        ? liveTranscript.error
+        : null),
     resources,
     actions,
   };

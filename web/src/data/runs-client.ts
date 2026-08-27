@@ -309,5 +309,15 @@ export function fetchActiveRuns(
   query: RunQuery = {},
   signal?: AbortSignal,
 ): Promise<RunPage | undefined> {
-  return runsPage(`/runs/active?${runQueryString(query)}`, devUserId, signal);
+  /* /runs/active ignores sort/order/status/since — send only what it reads
+     (PR 102). */
+  const active: RunQuery = {
+    taskId: query.taskId,
+    dataset: query.dataset,
+    submittedBy: query.submittedBy,
+    q: query.q,
+    limit: query.limit,
+    offset: query.offset,
+  };
+  return runsPage(`/runs/active?${runQueryString(active)}`, devUserId, signal);
 }

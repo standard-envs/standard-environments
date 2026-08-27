@@ -328,9 +328,8 @@ async def list_trial_artifacts(
     trial still has an agent transcript and a harbor log -- and never invents a
     row for a file Harbor did not write.
 
-    Visibility follows the run rather than the trial row
-    (`services.trial_artifacts.trial_traces_visible_to`): yours always, a
-    benchmark task's always, a succeeded run's always.
+    Visibility: exactly the trial's (`trial_traces_visible_to` — own or
+    public task; rulings 7, 13-14).
     """
     resolved = await resolve_trial_artifacts(session, principal, trial_id)
     if resolved is None:
