@@ -14890,6 +14890,68 @@
         ]
       }
     },
+    "/trials/{trial_id}/artifacts/{name}/download": {
+      "get": {
+        "description": "The whole scrubbed trace, streamed as an attachment (140.C).\n\nDeclared before the JSON route below because `{name:path}` is greedy and\nwould otherwise swallow `/download` into the artifact name.",
+        "operationId": "downloadTrialArtifact",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trial_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Trial Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "One trace, whole and scrubbed, as a file",
+        "tags": [
+          "trials"
+        ]
+      }
+    },
     "/trials/{trial_id}/rewards": {
       "get": {
         "description": "`VerifierResult.rewards`, one row per dimension.\n\n`dimension` is rewardkit's reward name -- the subdirectory under `tests/`,\nor `\"reward\"` for a single-dimension task. It is not a criterion id;\nper-criterion detail is in `reward-details.json` and joins to GT grades\nthrough the criterion id (SPEC 3.3).",
