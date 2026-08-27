@@ -117,15 +117,15 @@ class CodexCliCatalog:
     FAILURE_TTL_SECONDS = 15
     MAX_OUTPUT_BYTES = 4 * 1024 * 1024
 
-    _cache: _CachedCatalog | None = None
-    _flight: asyncio.Lock | None = None
-
     def __init__(self, provider: ModelProvider) -> None:
         self._provider = provider
+        # Instance state: the app memoizes one service, and a class-level
+        # asyncio.Lock binds to its first event loop (Devin, PR 103).
+        self._cache: _CachedCatalog | None = None
+        self._flight: asyncio.Lock | None = None
 
-    @classmethod
-    def clear_cache(cls) -> None:
-        cls._cache = None
+    def clear_cache(self) -> None:
+        self._cache = None
 
     async def list_models(
         self,
@@ -133,12 +133,10 @@ class CodexCliCatalog:
         freshness: FreshnessRequirement,
     ) -> ModelCatalog:
         del credential, freshness  # the CLI holds its own subscription auth
-        if type(self)._flight is None:
-            type(self)._flight = asyncio.Lock()
-        flight = type(self)._flight
-        assert flight is not None
-        async with flight:
-            cached = type(self)._cache
+        if self._flight is None:
+            self._flight = asyncio.Lock()
+        async with self._flight:
+            cached = self._cache
             if cached is not None:
                 ttl = (
                     self.CACHE_TTL_SECONDS
@@ -150,7 +148,7 @@ class CodexCliCatalog:
             catalog = await self._enumerate()
             # Stamp AFTER the query so the TTL measures result age, not age
             # plus however long the CLI took to answer.
-            type(self)._cache = _CachedCatalog(at=time.monotonic(), catalog=catalog)
+            self._cache = _CachedCatalog(at=time.monotonic(), catalog=catalog)
             return catalog
 
     async def _enumerate(self) -> ModelCatalog:

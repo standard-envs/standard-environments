@@ -81,6 +81,11 @@ def _pairing_branches() -> str:
 
 
 def _effort_values() -> str:
+    effort_judges = [p.id for p in _cli_judges() if p.effort_env is not None]
+    if effort_judges != ["agy"]:
+        # The trigger's effort branch renders agy alone; a second effort-tiered
+        # provider needs a trigger redesign first (Devin, PR 103).
+        raise ValueError(f"trigger renders agy only, table has {effort_judges}")
     agy = MODEL_PROVIDERS["agy"]
     rows = []
     for model in agy.frozen_models:
