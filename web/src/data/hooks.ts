@@ -676,7 +676,12 @@ export function useWorkspace(
         null,
         devUserId,
       );
-      return runs.items.map(
+      /* Newest-first, running (no start) on top — fetchTaskRuns is
+         agent-sorted for its own table, wrong for this list (PR 101). */
+      const ordered = [...runs.items].sort((a, b) =>
+        (b.startedAt ?? "￿").localeCompare(a.startedAt ?? "￿"),
+      );
+      return ordered.map(
         (run): TaskTrialSummary => ({
           id: run.trialId,
           taskId: taskId as string,
@@ -942,8 +947,10 @@ export function useWorkspace(
      stands. Every other query stays page-fatal. */
   const fatalQueries = queries.filter((q) => q !== trials);
   return {
+    /* Runs column is auxiliary for loading too — a slow fetch must not
+       block first paint (Devin, PR 101). */
     isLoading:
-      queries.some((q) => q.isPending && q.fetchStatus !== "idle") ||
+      fatalQueries.some((q) => q.isPending && q.fetchStatus !== "idle") ||
       (liveReference && liveTranscript.isPending),
     error:
       (fatalQueries.find((q) => q.error)?.error as Error | undefined) ??
