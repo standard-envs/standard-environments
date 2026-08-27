@@ -339,6 +339,29 @@ async def test_oversized_markdown_preview_keeps_its_head_and_says_it_is_truncate
     assert "THE-TAIL" not in response.json()["text"]
 
 
+async def test_complete_output_keeps_a_literal_partial_redaction_marker(
+    client, session, users, tmp_path
+) -> None:
+    task = await _task(session, name="literalmarker", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    trial_dir = Path(str(trial.trial_uri).removeprefix("file://"))
+    payload = b"The document literally ends with [redacted:"
+    _write_output_archive(trial_dir, payload=payload)
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/outputs/content",
+        params={
+            "archive": "artifacts/tmp/apex_final.tar.gz",
+            "member": "app/answer.md",
+        },
+        headers=as_user(RUNNER),
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["truncated"] is False
+    assert response.json()["text"] == payload.decode()
+
+
 async def test_direct_manifest_file_uses_the_existing_read_and_download_routes(
     client, session, users, tmp_path
 ) -> None:

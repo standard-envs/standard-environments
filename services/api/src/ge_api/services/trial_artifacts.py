@@ -515,6 +515,8 @@ def _scrubbed_output_head(payload: bytes) -> str:
     head = scrubbed[:MAX_ARTIFACT_BYTES]
     decoder = codecs.getincrementaldecoder("utf-8")("replace")
     text = decoder.decode(head, final=len(scrubbed) <= MAX_ARTIFACT_BYTES)
+    if len(scrubbed) <= MAX_ARTIFACT_BYTES:
+        return text
     marker = text.rfind("[redacted:")
     if marker > text.rfind("]"):
         text = text[:marker]
