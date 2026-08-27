@@ -37,12 +37,8 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from ge_api.db.base import Base, Timestamp, created_at, pg_enum
+from ge_api.db.job_env_sql import render_exact_selector_check
 from ge_core.models.credential import CredentialRole
-from ge_core.models.job_env import (
-    CODEX_JUDGE_MODEL_PATTERN,
-    JOB_ENV_SELECTOR_VALUES,
-    OPENROUTER_JUDGE_ROUTE_PATTERN,
-)
 from ge_core.models.market import CredentialSource
 from ge_core.ports.runner import RunStatus
 
@@ -71,31 +67,9 @@ class JobEnv(Base):
 
     __tablename__ = "job_env"
     __table_args__ = (
-        sa.CheckConstraint(
-            " OR ".join(
-                (
-                    *(
-                        "(name = '{name}' AND value IN ({values}))".format(
-                            name=name,
-                            values=", ".join(f"'{value}'" for value in sorted(values)),
-                        )
-                        for name, values in sorted(JOB_ENV_SELECTOR_VALUES.items())
-                    ),
-                    # The provider LLM-judge route, admitted by the same shape
-                    # the registry reviews (litellm routing, not a subprocess).
-                    "(name = 'REWARDKIT_JUDGE'"
-                    f" AND value ~ '{OPENROUTER_JUDGE_ROUTE_PATTERN}'"
-                    " AND value NOT LIKE '%sk-%')",
-                    # Codex judge models by shape (migration 128): omitting
-                    # this here made a metadata-built schema refuse what the
-                    # migrated schema admits (Devin, PR 99).
-                    "(name = 'REWARDKIT_MODEL'"
-                    f" AND value ~ '{CODEX_JUDGE_MODEL_PATTERN}'"
-                    " AND value NOT LIKE '%sk-%')",
-                )
-            ),
-            name="exact_selector",
-        ),
+        # Rendered from the provider table — one source for ORM, migrations,
+        # and the mapping trigger (138.A; see db/job_env_sql.py).
+        sa.CheckConstraint(render_exact_selector_check(), name="exact_selector"),
     )
 
     job_id: Mapped[UUID] = mapped_column(

@@ -19,10 +19,6 @@ from ge_core.models.model_providers import (
     ModelSurface,
     ProviderModel,
 )
-from ge_core.models.model_shapes import (
-    CODEX_JUDGE_MODEL_PATTERN,
-    OPENROUTER_JUDGE_ROUTE_PATTERN,
-)
 from ge_core.ports.model_gateway import CatalogFreshness, ModelGateway
 
 #: The migration whose trigger restates provider membership as SQL literals.
@@ -113,33 +109,9 @@ def test_an_effort_selector_needs_measured_efforts() -> None:
         _row(effort_env="FAKE_EFFORT")
 
 
-# -- migration-literal drift alarm ------------------------------------------
-
-
-def test_migration_128_trigger_agrees_with_the_provider_table() -> None:
-    source = MIGRATION_128.read_text()
-    # Adjacent Python string literals split the SQL patterns mid-regex;
-    # condensing whitespace and quotes makes the comparison literal again.
-    condensed = "".join(source.split()).replace('"', "")
-    missing = [
-        f"{provider.id}:{model.slug}"
-        for provider in MODEL_PROVIDERS.values()
-        if provider.catalog_source is CatalogSource.FROZEN_PROBED
-        for model in provider.frozen_models
-        if model.slug not in source
-    ]
-    patterns = [
-        name
-        for name, pattern in (
-            ("codex", CODEX_JUDGE_MODEL_PATTERN),
-            ("openrouter", OPENROUTER_JUDGE_ROUTE_PATTERN),
-        )
-        if pattern.strip("^$") not in condensed
-    ]
-    assert not missing and not patterns, (
-        f"provider table drifted from {MIGRATION_128.name}: slugs {missing}, "
-        f"patterns {patterns} — update the trigger migration alongside the table"
-    )
+# The migration-literal substring alarm that lived here is RETIRED: the
+# byte-parity test in services/api/tests/test_migrations.py
+# (test_job_env_surface_derives_from_the_provider_table) supersedes it.
 
 
 # -- acceptance: a provider is one row plus its adapter ----------------------
