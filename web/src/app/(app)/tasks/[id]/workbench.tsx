@@ -94,11 +94,8 @@ export function Workbench({ taskId }: { taskId: string }) {
     (backend: string) => {
       setJudgeBackend(backend);
       setJudgeModel("");
-      /* Self-satisfy exactly like the agent roster does (principal,
-         2026-08-27: "if i dont need a credential for the antigravity [agent]
-         why do i need for the judge?"): one usable credential of the
-         provider this judge needs means it IS the credential; a select only
-         appears when the vault genuinely holds a choice. */
+      /* Self-satisfy like the agent roster: one matching credential IS the
+         credential; a select appears only for a real choice. */
       const matches = (vault.resources.credentials ?? []).filter(
         (credential) =>
           !credential.revokedAt &&
@@ -108,9 +105,8 @@ export function Workbench({ taskId }: { taskId: string }) {
     },
     [vault.resources.credentials],
   );
-  /* A finished run keeps its trial on screen, which used to bury the setup
-     panel forever -- "won't allow me to pick anything" (principal,
-     2026-08-26). New run flips back to the panel. */
+  /* A finished run buried the setup panel forever ("won't allow me to
+     pick anything"); New run flips back. */
   const [configuring, setConfiguring] = useState(false);
   const roster = useMemo(() => agents.data ?? [], [agents.data]);
   const selectedTargets = useMemo(
@@ -133,13 +129,8 @@ export function Workbench({ taskId }: { taskId: string }) {
     )?.modelCatalog.models;
     setConfiguring(false);
     const judge = judgeCredentialId || undefined;
-    /* An effort-tiered agy slug REQUIRES its measured AGY_MODEL_EFFORT --
-       agy hard-rejects the model without it, so the pick sends both. The
-       effort comes from the served catalog, never a client-side table.
-       efforts[0] is safe because every measured tiered slug carries exactly
-       one effort (the suffix); if a multi-effort slug ever ships, 138.A's
-       catalog service must carry the required effort explicitly rather
-       than this picking sorted-first silently (Devin, PR 101). */
+    /* Tiered agy slugs REQUIRE their measured effort; efforts[0] is safe
+       only while slugs are single-effort (multi-effort → 138.A). */
     const agyEffort =
       judgeBackend === "agy"
         ? judgeSources
@@ -638,10 +629,8 @@ export function GatePanel({
     .filter((check) => check.offerable)
     .map((check) => check.id)
     .join(" → ");
-  /* `queued` is keyed to the offered set it was queued FOR: a successful
-     queue changes the server's gate state, the offered rungs change, and
-     the flag derives back to false — no effect needed. The old boolean
-     never reset on success and left the button dead (Devin, PR 102). */
+  /* Keyed to the offered set it was queued FOR — success changes the set
+     and the flag derives false (plain boolean never reset; PR 102). */
   const [queuedFor, setQueuedFor] = useState<string | null>(null);
   const queued = queuedFor === offered;
   const setQueued = (value: boolean) => setQueuedFor(value ? offered : null);

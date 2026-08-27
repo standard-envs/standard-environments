@@ -28,11 +28,8 @@ whatever the agent printed, which routinely includes its own environment.
 Publication without the scrubber would widen the secret-leak surface that the
 worker's own preview path is careful to close.
 
-**Visibility follows the run, not the trial row** (principal ruling, round 2:
-"Traces follow run visibility -- public runs expose scrubbed traces"). That is
-deliberately wider than ``services.visibility.trial_visible_to``: a succeeded
-run is public (ruling 1, "ALL successful runs are public"), so its traces are
-too. See :func:`trial_traces_visible_to`.
+**Visibility is the trial's visibility, exactly** (rulings 7, 13-14) --
+one shared public-task clause; see :func:`trial_traces_visible_to`.
 """
 
 from __future__ import annotations
@@ -49,11 +46,10 @@ import sqlalchemy as sa
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import JobSubmission, Task, Trial
+from ge_api.db.tables import JobSubmission, Trial
+from ge_api.services.visibility import public_task_trial_clause
 from ge_core.live_trajectory import safe_trial_directory
-from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal
-from ge_core.ports.runner import RunStatus
 from ge_core.scrubber import scrub
 
 #: The same shape ``ge_worker.native_tail`` accepts for an agent transcript.
@@ -124,38 +120,12 @@ class ResolvedTrialArtifacts:
 
 
 def trial_traces_visible_to(principal: Principal) -> sa.ColumnElement[bool]:
-    """Who may read a trial's traces (principal rulings, round 2 items 1, 7).
-
-    Three disjuncts, and the third is the one that differs from
-    ``trial_visible_to``:
-
-    1. **Your own trials**, always.
-    2. **Trials of a ``benchmark`` task**, always -- the curated corpus is
-       public by construction, in progress or errored alike.
-    3. **Trials of a succeeded run**, always. "ALL successful runs are public"
-       is a ruling about runs, and a public run whose traces nobody may open is
-       a run nobody can check.
-
-    An ``EXISTS`` per disjunct rather than a join, for the reason
-    ``services.visibility`` gives: a join matching more than once multiplies
-    rows and quietly breaks any ``count()`` built on the same predicate.
-    """
+    """Traces are readable exactly where the trial is (rulings 7, 13-14;
+    the old succeeded-run disjunct leaked private transcripts -- PR 102)."""
     if principal.is_admin:
         return sa.true()
     own = Trial.submitted_by == principal.user_id
-    curated = sa.exists().where(
-        sa.and_(
-            Task.task_id == Trial.task_id,
-            Task.visibility == TaskVisibility.BENCHMARK,
-        )
-    )
-    succeeded = sa.exists().where(
-        sa.and_(
-            JobSubmission.job_id == Trial.job_id,
-            JobSubmission.status == RunStatus.SUCCEEDED,
-        )
-    )
-    return sa.or_(own, curated, succeeded)
+    return sa.or_(own, public_task_trial_clause())
 
 
 async def resolve_trial_artifacts(

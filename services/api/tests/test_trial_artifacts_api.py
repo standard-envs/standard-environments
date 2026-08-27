@@ -6,8 +6,8 @@ Three axes, because each one has already failed somewhere in this repo:
    outcome. An ungraded trial with no `verifier/reward-details.json` still has
    an agent transcript, and the principal's requirement is exactly that case:
    "even if it doesnt grade it should show the trajectory if it completed".
-2. **Who may read** -- own always, benchmark-task always, succeeded-run always
-   (principal rulings round 2, items 1 and 7). The negative direction is
+2. **Who may read** -- own always, public-task always, nothing private at
+   any status (rulings 7 and 13-14). The negative direction is
    tested too: a stranger reading a *running* run on a private task is the
    case the widening must not swallow.
 3. **What comes back** -- every byte through `ge_core.scrubber.scrub`, a name
@@ -310,11 +310,8 @@ async def test_a_symlinked_trace_is_refused_rather_than_followed(
 
 
 async def test_traces_follow_run_visibility(client, session, users, tmp_path) -> None:
-    """Own always, benchmark always, succeeded always -- and nothing else.
-
-    The fourth row is the one that proves this is a rule rather than an
-    absence of one: a stranger reading a *running* run on a private task.
-    """
+    """Own always, public-task always, nothing private at any status
+    (flipped per rulings 13-14: succeeded no longer publicizes)."""
     private = await _task(session, name="private", visibility=TaskVisibility.PRIVATE)
     curated = await _task(session, name="curated", visibility=TaskVisibility.BENCHMARK)
     succeeded = await _run(session, tmp_path, task=private)
@@ -340,7 +337,8 @@ async def test_traces_follow_run_visibility(client, session, users, tmp_path) ->
         return response.status_code
 
     assert await visible(running, RUNNER) == 200  # own, whatever the status
-    assert await visible(succeeded, STRANGER) == 200  # succeeded runs are public
+    assert await visible(succeeded, RUNNER) == 200  # own succeeded, likewise
+    assert await visible(succeeded, STRANGER) == 404  # private stays private
     assert await visible(benchmark_running, STRANGER) == 200  # benchmark task
     assert await visible(running, STRANGER) == 404  # private task, still running
     assert await visible(running, ADMIN) == 200

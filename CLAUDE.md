@@ -140,3 +140,7 @@ way these decide.
 8. **An acceptance number is a design decision wearing a number's clothing.** 005's "under 5 GB"
    was below the physical floor and silently mandated the design its own prose argued against.
    If a target cannot be met by a perfect implementation, the target is the bug.
+
+11. **No comment or docstring body over 2 lines (principal ruling, 2026-08-27).**
+    State the constraint, cite the ruling/PR if needed, stop. History and
+    reasoning essays belong in tickets and commit messages, not the code.

@@ -628,16 +628,10 @@ export function useWorkspace(
     enabled: authoringMode && Boolean(taskId) && Boolean(devUserId),
   });
 
-  /* Live when an identity is present; the fixture store remains only for
-     identity-less demo rendering. Imported tasks refuse draft creation, so
-     preview reads GET /tasks/{id}/workspace — ONE call: task and criteria
-     both select from this single query (each hitting the endpoint doubled
-     every workbench load — Devin, PR 101). */
-  /* The demo/fixture trial view passes the fixture TASK_ID, which is not a
-     server task — fetching the workspace for it 404s and wiped the trial
-     page once an identity was present (Devin, PR 101). The fixture id is
-     the one known non-server task; everything else with an identity reads
-     the live workspace. */
+  /* One workspace fetch per load: task and criteria select from this
+     single query (a query each doubled the load — Devin, PR 101). */
+  /* Fixture TASK_ID is not a server task — the live workspace fetch 404s
+     and wiped the demo trial view (Devin, PR 101). */
   const fixtureTask = taskId === fixtures.TASK_ID;
   const liveWorkspace = Boolean(taskId) && Boolean(devUserId) && !fixtureTask;
   const previewWorkspace = useQuery({
@@ -664,9 +658,7 @@ export function useWorkspace(
     ? previewWorkspace.data?.criteria
     : criteria.data;
   const trials = useQuery({
-    /* Identity-scoped fetch needs an identity-scoped key — keyed on taskId
-       alone, an identity switch served the previous user's rows from cache
-       (Devin, PR 101). */
+    /* Identity-scoped fetch, identity-scoped key (Devin, PR 101). */
     queryKey: [...queryKeys.trials(taskId), devUserId],
     /* Live when an identity exists: the fixture list hid every real run a
        task had (principal, 2026-08-26: "it doesn't even show as run"). */
@@ -960,18 +952,8 @@ export function useWorkspace(
     grade,
   ];
 
-  /**
-   * `error` is the *fatal* one, and only the task load qualifies.
-   *
-   * It used to be "whichever query failed first", which meant an ungraded
-   * trial (`fetchGrade` throws when no aggregate reward exists yet), an
-   * unstarted transcript, a dropped stream socket, or a failed runs-column
-   * fetch each blanked the entire page. Every other resource is absent
-   * rather than fatal: `resources` simply has no key for it, and each
-   * surface renders its own "not graded" / "not started" / empty state.
-   * Only a task that will not load leaves nothing to render around — and
-   * with an identity, the task load IS the preview-workspace query.
-   */
+  /* Only the task load is page-fatal (with identity: the preview-workspace
+     query); every other resource renders its own absence. */
   return {
     isLoading:
       queries.some((q) => q.isPending && q.fetchStatus !== "idle") ||

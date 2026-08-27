@@ -417,10 +417,8 @@ def gate_passed(
         and gate_exceptions_clear(nop_exceptions, oracle_exceptions)
         and nop_reward == 0.0
         and oracle_reward == 1.0
-        # canary_present is provenance, not a check (principal ruling,
-        # 2026-08-27): imported benchmarks legitimately carry no canary of
-        # ours, and counting it made PASSING unreachable for the entire
-        # imported corpus. The field stays recorded and displayed.
+        # canary is provenance, not a check (ruling 2026-08-27) -- counting
+        # it made PASSING unreachable for the whole imported corpus.
         and schema_valid
         and quality_check_passed
     )

@@ -132,15 +132,13 @@ def trial_visible_to(principal: Principal) -> sa.ColumnElement[bool]:
     if principal.is_admin:
         return sa.true()
     own = Trial.submitted_by == principal.user_id
-    # The public-task pair, matching `services.runs.job_visible_to` exactly:
-    # benchmark, or listed-and-accepted (a listing is a review outcome; the
-    # visibility trigger refuses listed-without-accepted). Added 2026-08-27
-    # (Devin, PR 102): the run predicate gained the published class first,
-    # which left a stranger seeing a published task's run rows while every
-    # trial id on them 404'd -- and traces already follow run visibility by
-    # ruling 7, so a fetchable transcript behind an unfetchable trial page
-    # was incoherent.
-    public_task = sa.exists().where(
+    return sa.or_(own, public_task_trial_clause())
+
+
+def public_task_trial_clause() -> sa.ColumnElement[bool]:
+    """THE public-task set (benchmark, or listed+accepted) for Trial rows;
+    shared so trials/traces/runs cannot drift apart again (PR 102)."""
+    return sa.exists().where(
         sa.and_(
             Task.task_id == Trial.task_id,
             sa.or_(
@@ -152,7 +150,6 @@ def trial_visible_to(principal: Principal) -> sa.ColumnElement[bool]:
             ),
         )
     )
-    return sa.or_(own, public_task)
 
 
 async def may_edit(session: AsyncSession, task: Task, principal: Principal) -> bool:

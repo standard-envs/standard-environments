@@ -31,12 +31,8 @@ export const gateWireSchema = z.object({
   oracle_reward: z.number().nullable(),
   nop_exceptions: z.number().int().nonnegative().nullable(),
   oracle_exceptions: z.number().int().nonnegative().nullable(),
-  /* A string, not an enum: the server's GateError taxonomy (9 members,
-     ge_core/models/task.py:294) evolved past the 4 values once mirrored
-     here, and the stale enum made ANY real gate error throw this parse and
-     kill the whole task-detail load (survey, 2026-08-27). The UI maps known
-     codes to labels and shows unknown codes verbatim — a new server code
-     must never crash the page. */
+  /* String, not enum: a stale enum mirror crashed the task page on any
+     real gate error; the UI maps known codes, shows unknown verbatim. */
   gate_error: z.string().nullable(),
   canary_present: z.boolean(),
   schema_valid: z.boolean(),
@@ -717,12 +713,8 @@ export function gateChecks(gate: GateWire | null): GateCheck[] {
       gate?.nop_reward,
       gate?.nop_exceptions,
       0,
-      // `false` is honest, not lazy (Devin PR 102 asked for a running
-      // state here): the wire cannot distinguish "nop queued/running" from
-      // "never asked" — both are checked_at null with null rewards. Oracle
-      // gets a running state only because a clean nop is the evidence a
-      // ladder is mid-climb. Rung-level status needs the gate-run rows on
-      // the wire (135 panel follow-up).
+      // The wire can't tell nop-running from never-asked (both null);
+      // rung-level status is the 135 follow-up. (Devin PR 102: declined.)
       false,
     ),
     rungCheck(
