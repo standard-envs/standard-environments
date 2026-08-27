@@ -125,7 +125,9 @@ BEGIN
                     AND model_value IN ({_CLAUDE_MODELS}))
                 OR (judge_value = 'agy'
                     AND model_value IN ({_AGY_MODEL_LIST}));
-            IF NOT pair_ok THEN
+            -- IS NOT TRUE: with no judge row every comparison is NULL and a
+            -- plain `IF NOT pair_ok` admits a model without its judge.
+            IF pair_ok IS NOT TRUE THEN
                 RAISE EXCEPTION
                     'job environment mapping refused; selector name(s): '
                     'REWARDKIT_JUDGE, REWARDKIT_MODEL'
