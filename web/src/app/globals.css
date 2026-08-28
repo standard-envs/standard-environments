@@ -84,12 +84,15 @@
 }
 
 [data-theme="light"] {
-  --bg: oklch(0.975 0.012 230);
-  --panel: oklch(0.995 0.005 230);
-  --elev: oklch(0.955 0.018 230);
-  --elev2: oklch(0.925 0.028 230);
-  --border: oklch(0.855 0.038 230);
-  --border-soft: oklch(0.91 0.025 230);
+  /* Light mode is a white working canvas. Baby blue remains the signal color
+     for navigation, focus, headers, borders, and selected controls rather
+     than tinting every transcript and split pane. */
+  --bg: oklch(1 0 0);
+  --panel: oklch(0.995 0.002 230);
+  --elev: oklch(0.975 0.006 230);
+  --elev2: oklch(0.945 0.012 230);
+  --border: oklch(0.86 0.025 230);
+  --border-soft: oklch(0.925 0.014 230);
   --text: oklch(0.21 0.035 240);
   --muted: oklch(0.48 0.035 238);
   --faint: oklch(0.55 0.035 235);
@@ -161,6 +164,10 @@
     -webkit-font-smoothing: antialiased;
   }
 
+  [data-theme="light"] body {
+    background: var(--bg);
+  }
+
   /* Dense dev-tool register: thin, low-contrast scrollbars that do not
      compete with content. */
   * {
@@ -225,6 +232,14 @@
       linear-gradient(90deg, var(--border-soft) 1px, transparent 1px);
     background-size: 42px 42px;
     mask-image: linear-gradient(to bottom, black, transparent 36%);
+  }
+
+  [data-theme="light"] .app-atmosphere {
+    background: var(--bg);
+  }
+
+  [data-theme="light"] .app-atmosphere::before {
+    opacity: 0.14;
   }
 
   .workspace-header {
