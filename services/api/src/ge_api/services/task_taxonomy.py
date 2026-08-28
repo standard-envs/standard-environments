@@ -255,9 +255,16 @@ async def set_taxonomy_alias(
         )
     if term is None:
         raise ValueError(f"unknown {kind} canonical label: {canonical_label}")
+    normalized_alias = normalize_taxonomy_key(alias)
+    existing = await session.get(TaskTaxonomyAlias, (kind, normalized_alias))
+    if existing is not None:
+        existing.canonical_key = term.normalized_key
+        existing.created_by = created_by
+        await session.flush()
+        return existing
     row = TaskTaxonomyAlias(
         kind=kind,
-        normalized_alias=normalize_taxonomy_key(alias),
+        normalized_alias=normalized_alias,
         canonical_key=term.normalized_key,
         created_by=created_by,
     )

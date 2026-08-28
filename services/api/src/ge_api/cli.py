@@ -124,6 +124,8 @@ from ge_api.services.ingest import (
     ingest_job,
 )
 from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
+from ge_api.services.task_taxonomy import set_taxonomy_alias
+from ge_api.services.task_taxonomy_backfill import backfill_task_taxonomy
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
 from ge_api.settings import get_api_settings
 from ge_core.adapters.dev_identity import DevHeaderIdentity
@@ -386,6 +388,24 @@ def build_parser() -> argparse.ArgumentParser:
     )
     pipeline_start.add_argument("definition_id", type=UUID)
     pipeline_start.add_argument("--as-user", default=DEFAULT_OWNER)
+
+    taxonomy = sub.add_parser(
+        "dataset-taxonomy-backfill",
+        help="Audit or backfill benchmark task domain/category from the local catalog.",
+    )
+    taxonomy.add_argument("--catalog", type=Path, default=None)
+    taxonomy.add_argument("--report-json", type=Path, required=True)
+    taxonomy.add_argument("--apply", action="store_true")
+    taxonomy.add_argument("--as-user", default=DEFAULT_OWNER)
+
+    alias = sub.add_parser(
+        "dataset-taxonomy-alias-set",
+        help="Confirm one domain/category alias to an existing canonical term.",
+    )
+    alias.add_argument("kind", choices=("domain", "category"))
+    alias.add_argument("alias")
+    alias.add_argument("canonical_label")
+    alias.add_argument("--as-user", default=DEFAULT_OWNER)
 
     # The operator's half of ticket 010. `POST /tasks/{id}/gate` is the same
     # call for a contributor; this one exists because gating the corpus is an
@@ -1201,6 +1221,64 @@ async def _run_dataset_pipeline_start(args: argparse.Namespace) -> int:
             return 4
     print(f"run_id={run.run_id}")
     print(f"workflow_id={run.workflow_id}")
+    return 0
+
+
+async def _run_dataset_taxonomy_backfill(args: argparse.Namespace) -> int:
+    principal = await _pipeline_operator(args.as_user)
+    if principal is None:
+        return 2
+    catalog = args.catalog or get_api_settings().dataset_catalog_root
+    try:
+        async with session_scope() as session:
+            stored = await _ensure_user(session, principal.user_id)
+            if not stored.is_admin:
+                print(
+                    "dataset taxonomy operation requires an admin row", file=sys.stderr
+                )
+                return 2
+            report = await backfill_task_taxonomy(
+                session, catalog_root=catalog, apply=args.apply
+            )
+    except CatalogCheckoutRefused as exc:
+        print(f"refused: {exc.code}: {exc.detail}", file=sys.stderr)
+        return 4
+    args.report_json.write_text(
+        json.dumps(report.to_dict(), sort_keys=True, separators=(",", ":")) + "\n",
+        encoding="utf-8",
+    )
+    print(f"datasets={len(report.datasets)}")
+    print(f"changed={report.changed}")
+    print(f"unchanged={report.unchanged}")
+    print(f"missing={len(report.missing)}")
+    print(f"suggestions={len(report.suggestions)}")
+    print(f"errors={len(report.errors)}")
+    return 0
+
+
+async def _run_dataset_taxonomy_alias_set(args: argparse.Namespace) -> int:
+    principal = await _pipeline_operator(args.as_user)
+    if principal is None:
+        return 2
+    async with session_scope() as session:
+        stored = await _ensure_user(session, principal.user_id)
+        if not stored.is_admin:
+            print("dataset taxonomy operation requires an admin row", file=sys.stderr)
+            return 2
+        try:
+            alias = await set_taxonomy_alias(
+                session,
+                kind=args.kind,
+                alias=args.alias,
+                canonical_label=args.canonical_label,
+                created_by=stored.user_id,
+            )
+        except ValueError as exc:
+            print(f"refused: {exc}", file=sys.stderr)
+            return 4
+    print(f"kind={alias.kind}")
+    print(f"alias={alias.normalized_alias}")
+    print(f"canonical_key={alias.canonical_key}")
     return 0
 
 
@@ -2027,6 +2105,10 @@ async def _main(argv: list[str] | None = None) -> int:
             return await _run_dataset_pipeline_list(args)
         if args.command == "dataset-pipeline-start":
             return await _run_dataset_pipeline_start(args)
+        if args.command == "dataset-taxonomy-backfill":
+            return await _run_dataset_taxonomy_backfill(args)
+        if args.command == "dataset-taxonomy-alias-set":
+            return await _run_dataset_taxonomy_alias_set(args)
         if args.command == "dataset":
             return await _run_dataset(args)
         if args.command == "image":

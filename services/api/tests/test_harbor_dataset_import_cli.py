@@ -171,6 +171,51 @@ async def test_canonical_dry_run_refuses_non_admin_identity_before_importer_or_i
     assert "admin" in capsys.readouterr().err.lower()
 
 
+def test_taxonomy_backfill_cli_parses_audit_arguments(tmp_path: Path) -> None:
+    report = tmp_path / "taxonomy.json"
+
+    args = cli.build_parser().parse_args(
+        [
+            "dataset-taxonomy-backfill",
+            "--catalog",
+            str(tmp_path),
+            "--report-json",
+            str(report),
+            "--apply",
+            "--as-user",
+            "dev-admin",
+        ]
+    )
+
+    assert args.catalog == tmp_path
+    assert args.report_json == report
+    assert args.apply is True
+
+
+async def test_taxonomy_backfill_cli_refuses_non_admin_before_opening_catalog(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    def forbidden(*args: object, **kwargs: object) -> object:
+        pytest.fail("unauthorized taxonomy audit opened state")
+
+    monkeypatch.setattr(cli, "session_scope", forbidden)
+    monkeypatch.setattr(cli, "backfill_task_taxonomy", forbidden)
+    args = cli.build_parser().parse_args(
+        [
+            "dataset-taxonomy-backfill",
+            "--catalog",
+            str(tmp_path),
+            "--report-json",
+            str(tmp_path / "report.json"),
+            "--as-user",
+            "dev-contributor",
+        ]
+    )
+
+    assert await cli._run_dataset_taxonomy_backfill(args) == 2
+
+
 def admin_report(status: str = "accepted") -> Any:
     module = harbor_dataset_module()
     return module.ImportReport(
