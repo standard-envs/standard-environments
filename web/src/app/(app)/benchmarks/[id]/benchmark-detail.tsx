@@ -7,6 +7,7 @@ import { StateChip } from "@/components/state-chip";
 import { UnavailablePanel } from "@/components/unavailable-panel";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
+import { WorkspaceHeader } from "@/components/workspace-header";
 import { DERIVED_CORPUS_ID, type DatasetSummary } from "@/data/dataset-client";
 import {
   useBenchmarkTaxonomyFacets,
@@ -142,44 +143,47 @@ export function BenchmarkDetail({
 
   return (
     <div className="h-full overflow-y-auto">
-      <header className="flex h-[37px] items-center gap-2.5 border-b border-border bg-panel px-3.5">
-        <Link href="/benchmarks" className="section-label hover:text-muted">
-          Benchmarks
-        </Link>
-        <span className="text-faint">/</span>
-        <b className="font-mono text-[12.5px] font-medium">
-          {dataset.data ? qualifiedSlug(dataset.data) : datasetId}
-        </b>
-        {dataset.data?.version ? <Chip>v{dataset.data.version}</Chip> : null}
-        {datasetId === DERIVED_CORPUS_ID ? <Chip tone="warn">derived</Chip> : null}
-        <div className="flex-1" />
-        {/* The window count describes the task list; on Results the panel
-            reports its own tally, and two counts at once read as a bug. */}
-        {view === "tasks" ? (
+      <WorkspaceHeader
+        eyebrow={
+          <Link href="/benchmarks" className="hover:text-text">
+            benchmark / detail
+          </Link>
+        }
+        title={dataset.data ? qualifiedSlug(dataset.data) : datasetId}
+        description={dataset.data?.description ?? "Task inventory, sector coverage, and execution history."}
+        meta={
           <>
-            <span className="font-mono text-[11px] text-faint">
-              {page ? `${window} of ${page.total}` : "—"}
-            </span>
-            <label className="flex items-center gap-1.5 font-mono text-[11px] text-faint">
-              per page
-              <select
-                className="input"
-                value={pageSize}
-                onChange={(event) => {
-                  setPageSize(Number(event.target.value));
-                  setOffset(0);
-                }}
-              >
-                {PAGE_SIZES.map((size) => (
-                  <option key={size} value={size}>
-                    {size}
-                  </option>
-                ))}
-              </select>
-            </label>
+            {dataset.data?.version ? <Chip>v{dataset.data.version}</Chip> : null}
+            {datasetId === DERIVED_CORPUS_ID ? <Chip tone="warn">derived</Chip> : null}
           </>
-        ) : null}
-      </header>
+        }
+        actions={
+          view === "tasks" ? (
+            <>
+              <span className="font-mono text-[11px] text-faint">
+                {page ? `${window} of ${page.total}` : "—"}
+              </span>
+              <label className="hidden items-center gap-1.5 font-mono text-[11px] text-faint sm:flex">
+                per page
+                <select
+                  className="input"
+                  value={pageSize}
+                  onChange={(event) => {
+                    setPageSize(Number(event.target.value));
+                    setOffset(0);
+                  }}
+                >
+                  {PAGE_SIZES.map((size) => (
+                    <option key={size} value={size}>
+                      {size}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </>
+          ) : undefined
+        }
+      />
 
       {/* Tasks and Runs are two views of the same benchmark, not two places.
           The runs used to live at a top-level `/bench` beside this page,
@@ -191,7 +195,7 @@ export function BenchmarkDetail({
       <div
         role="tablist"
         aria-label="Benchmark views"
-        className="flex items-center gap-1 border-b border-border-soft px-3.5 py-1.5"
+        className="flex items-center gap-1 border-b border-border-soft bg-panel/55 px-4 py-2 backdrop-blur"
       >
         {(
           [
@@ -207,7 +211,9 @@ export function BenchmarkDetail({
             onClick={() => setView(id)}
             className={cn(
               "rounded px-2 py-1 font-mono text-[11.5px]",
-              view === id ? "bg-elev text-text" : "text-faint hover:text-muted",
+              view === id
+                ? "bg-accent-dim text-accent shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--accent)_25%,transparent)]"
+                : "text-faint hover:bg-elev hover:text-muted",
             )}
           >
             {label}

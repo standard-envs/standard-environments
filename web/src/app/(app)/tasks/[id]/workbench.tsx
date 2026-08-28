@@ -16,6 +16,7 @@ import { StateChip } from "@/components/state-chip";
 import type { JudgeSourceCatalog } from "@/data/client";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
+import { EntityChip } from "@/components/ui/entity-chip";
 import type {
   AgentRosterEntry,
   Credential,
@@ -229,7 +230,7 @@ export function Workbench({ taskId }: { taskId: string }) {
 
   return (
     <div className="grid h-full grid-rows-[auto_1fr_auto] overflow-hidden">
-      <div className="flex h-[37px] shrink-0 items-center gap-2.5 border-b border-border bg-panel px-3.5">
+      <div className="workspace-header flex h-[45px] shrink-0 items-center gap-2.5 px-3.5">
         <span className="text-[13px] text-muted">{task.org}</span>
         <span className="text-faint">/</span>
         <b className="font-mono text-[12.5px] font-medium">{task.name}</b>
@@ -240,13 +241,13 @@ export function Workbench({ taskId }: { taskId: string }) {
         {/* Run configuration lives in the Set-up-a-run panel (principal,
             2026-08-26) -- the header shows a compact summary of the picks. */}
         {chosenTargets?.[0] ? (
-          <span className="font-mono text-[10.5px] text-faint">
-            {chosenTargets[0].harness}
-            {chosenTargets[0].providerModelId
-              ? ` · ${chosenTargets[0].providerModelId}`
-              : ""}
-            {judgeCredentialId ? " · judged" : " · unjudged"}
-          </span>
+          <div className="flex items-center gap-1.5">
+            <EntityChip kind="harness" value={chosenTargets[0].harness} />
+            {chosenTargets[0].providerModelId ? (
+              <EntityChip kind="model" value={chosenTargets[0].providerModelId} />
+            ) : null}
+            <Chip>{judgeCredentialId ? "judged" : "unjudged"}</Chip>
+          </div>
         ) : null}
         {activeTrial && !configuring ? (
           <Button variant="ghost" onClick={() => setConfiguring(true)}>
@@ -292,7 +293,7 @@ export function Workbench({ taskId }: { taskId: string }) {
 
       <div className="grid min-h-0 grid-cols-1 overflow-hidden lg:grid-cols-[minmax(360px,1fr)_1px_minmax(400px,1.1fr)]">
         <section className="flex min-h-0 flex-col overflow-hidden">
-          <div className="flex h-[37px] shrink-0 items-center gap-2 border-b border-border bg-panel px-3">
+          <div className="workspace-header flex h-[40px] shrink-0 items-center gap-2 px-3">
             <span className="section-label">Task definition</span>
             <div className="flex-1" />
             <Chip>task.toml</Chip>
@@ -320,9 +321,16 @@ export function Workbench({ taskId }: { taskId: string }) {
               capabilities={capabilities}
               className="h-full"
               toolbar={
-                <Chip>
-                  {resources.transcript?.model ?? "—"} · {resources.transcript?.agent ?? "—"}
-                </Chip>
+                <div className="flex items-center gap-1.5">
+                  <EntityChip
+                    kind="agent"
+                    value={resources.transcript?.agent ?? "unknown agent"}
+                  />
+                  <EntityChip
+                    kind="model"
+                    value={resources.transcript?.model ?? "unknown model"}
+                  />
+                </div>
               }
             />
           ) : (

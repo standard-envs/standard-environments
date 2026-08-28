@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo } from "react";
+import { useMemo, type ComponentType } from "react";
 
 import { FileTree } from "@/components/file-tree";
 import { StateChip } from "@/components/state-chip";
@@ -13,6 +13,21 @@ import { useTaskInspection, useTaskManifest, useTaskRuns } from "@/data/hooks";
 import { useIdentity } from "@/lib/identity";
 import { readTaskToml } from "@/lib/task-toml";
 import { cn, formatDuration, formatUsd } from "@/lib/utils";
+import type { ModuleCapabilities } from "@/modules/types";
+
+import { HeroTaskInspectorView } from "./hero-task-inspector-view";
+
+export interface TaskInspectorViewProps {
+  readonly task: TaskInspection;
+  readonly manifest: ReturnType<typeof useTaskManifest>;
+  readonly runs: ReturnType<typeof useTaskRuns>;
+  readonly capabilities: ModuleCapabilities;
+}
+
+interface TaskInspectorControllerProps {
+  readonly taskId: string;
+  readonly View: ComponentType<TaskInspectorViewProps>;
+}
 
 /**
  * A published task, read-only (SPEC §8.5 task explorer).
@@ -23,6 +38,15 @@ import { cn, formatDuration, formatUsd } from "@/lib/utils";
  * stays one click away for the people who can use it.
  */
 export function TaskInspector({ taskId }: { taskId: string }) {
+  return <TaskInspectorController taskId={taskId} View={HeroTaskInspectorView} />;
+}
+
+/** One data and permission contract for task-inspector renderers.
+ * Views may change chrome, never data or viewer permissions. */
+export function TaskInspectorController({
+  taskId,
+  View,
+}: TaskInspectorControllerProps) {
   const { identity, capabilities } = useIdentity();
   const inspection = useTaskInspection(taskId, identity.userId);
   const manifest = useTaskManifest(taskId, identity.userId);
@@ -47,8 +71,24 @@ export function TaskInspector({ taskId }: { taskId: string }) {
   }
 
   return (
+    <View
+      task={task}
+      manifest={manifest}
+      runs={runs}
+      capabilities={capabilities}
+    />
+  );
+}
+
+export function TaskInspectorView({
+  task,
+  manifest,
+  runs,
+  capabilities,
+}: TaskInspectorViewProps) {
+  return (
     <div className="grid h-full grid-rows-[auto_1fr] overflow-hidden">
-      <div className="flex h-[37px] shrink-0 items-center gap-2.5 border-b border-border bg-panel px-3.5">
+      <div className="workspace-header flex h-[45px] shrink-0 items-center gap-2.5 px-3.5">
         <span className="text-[13px] text-muted">{task.org}</span>
         <span className="text-faint">/</span>
         <b className="font-mono text-[12.5px] font-medium">{task.name}</b>

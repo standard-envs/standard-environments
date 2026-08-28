@@ -4,7 +4,7 @@ import type { ComponentProps } from "react";
 import { cn } from "@/lib/utils";
 
 const chipVariants = cva(
-  "inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-[7px] py-[2px] text-[11px] tracking-[0.02em]",
+  "inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-[2px] text-[10.5px] font-medium tracking-[0.025em] shadow-sm",
   {
     variants: {
       tone: {

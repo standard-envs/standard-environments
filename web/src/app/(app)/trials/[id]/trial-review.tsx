@@ -21,6 +21,7 @@ import { useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
+import { EntityChip } from "@/components/ui/entity-chip";
 import { TASK_ID } from "@/data/fixtures";
 import { isApiTrialId } from "@/data/client";
 import {
@@ -121,7 +122,7 @@ export function TrialReview({ trialId }: { trialId: string }) {
 
   return (
     <div className="grid h-full grid-rows-[auto_1fr] overflow-hidden">
-      <div className="flex h-[37px] shrink-0 items-center gap-2.5 border-b border-border bg-panel px-3.5">
+      <div className="workspace-header flex h-[45px] shrink-0 items-center gap-2.5 px-3.5">
         <span className="text-[13px] text-muted">trial</span>
         <span className="text-faint">/</span>
         <b className="font-mono text-[12.5px] font-medium">{trialId}</b>
@@ -140,7 +141,12 @@ export function TrialReview({ trialId }: { trialId: string }) {
         >
           {transcript?.status ?? "queued"}
         </Chip>
-        {transcript ? <Chip tone="model">{transcript.model}</Chip> : null}
+        {transcript ? (
+          <>
+            <EntityChip kind="agent" value={transcript.agent} />
+            <EntityChip kind="model" value={transcript.model} />
+          </>
+        ) : null}
         {transcript ? <Chip tone="cost">{formatUsd(transcript.costUsd)}</Chip> : null}
         <div className="flex-1" />
         {shouldOfferTrialAnalysis(apiTrial, transcript) ? (

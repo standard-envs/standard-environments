@@ -14,9 +14,9 @@ const buttonVariants = cva(
     variants: {
       variant: {
         default:
-          "border border-border bg-elev text-text hover:border-faint hover:bg-elev2",
+          "border border-border bg-elev text-text shadow-sm hover:-translate-y-px hover:border-accent/60 hover:bg-elev2",
         primary:
-          "border border-accent bg-accent text-accent-fg hover:brightness-110",
+          "border border-accent bg-accent text-accent-fg shadow-[0_8px_22px_var(--accent-dim)] hover:-translate-y-px hover:brightness-110",
         ghost:
           "border border-transparent bg-transparent text-muted hover:bg-elev hover:text-text",
         danger:

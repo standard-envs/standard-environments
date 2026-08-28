@@ -89,7 +89,7 @@ export function RunsActivity({
   const groups = groupRunsByBenchmark(page?.items ?? []);
 
   return (
-    <section className="border-b border-border-soft">
+    <section className="surface-card m-4 mb-0 overflow-hidden sm:m-5 sm:mb-0">
       <div className="flex items-center gap-2.5 px-3.5 py-2">
         <span className="section-label">in progress</span>
         <span className="font-mono text-[11px] text-faint">
@@ -120,7 +120,7 @@ export function RunsActivity({
           {groups.map((group) => (
             <div
               key={group.key}
-              className="overflow-hidden rounded-[var(--radius)] border border-border bg-panel"
+              className="surface-card overflow-hidden"
             >
               <header className="flex items-center gap-2 border-b border-border-soft bg-elev px-3 py-1.5">
                 <h3 className="font-mono text-[12px] font-medium">

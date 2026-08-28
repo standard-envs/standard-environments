@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const webRoot = path.dirname(fileURLToPath(import.meta.url));
+const apiProxy = process.env.GE_API_PROXY_URL?.replace(/\/$/, "");
 
 const nextConfig: NextConfig = {
   // Credential key policy is shared with ge-core rather than duplicated in
@@ -10,6 +11,18 @@ const nextConfig: NextConfig = {
   // that package-owned source remains resolvable in production builds.
   turbopack: {
     root: path.resolve(webRoot, ".."),
+  },
+  // Isolated dev servers sit outside the API's narrow CORS allowlist.
+  // This opt-in proxy keeps live reads same-origin.
+  async rewrites() {
+    return apiProxy
+      ? [
+          {
+            source: "/__ge_api/:path*",
+            destination: `${apiProxy}/:path*`,
+          },
+        ]
+      : [];
   },
 };
 

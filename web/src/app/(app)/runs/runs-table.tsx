@@ -122,7 +122,7 @@ export function RunsTable({
     page && shown > 0 ? `${page.offset + 1}–${page.offset + shown}` : "0";
 
   return (
-    <section className="border-b border-border-soft">
+    <section className="surface-card m-4 overflow-hidden sm:m-5">
       <div className="flex flex-wrap items-end gap-2.5 px-3.5 py-2">
         <span className="section-label self-center">{title}</span>
 

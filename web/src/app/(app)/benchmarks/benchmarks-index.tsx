@@ -4,6 +4,7 @@ import Link from "next/link";
 
 import { UnavailablePanel } from "@/components/unavailable-panel";
 import { Chip } from "@/components/ui/chip";
+import { WorkspaceHeader } from "@/components/workspace-header";
 import type { DatasetSummary } from "@/data/dataset-client";
 import { useDatasets } from "@/data/hooks";
 import { useIdentity } from "@/lib/identity";
@@ -29,16 +30,19 @@ export function BenchmarksIndex() {
 
   return (
     <div className="h-full overflow-y-auto">
-      <header className="sticky top-0 z-10 flex h-[37px] items-center gap-2.5 border-b border-border bg-panel px-3.5">
-        <span className="section-label">benchmarks</span>
-        <Chip>SPEC §8.4a</Chip>
-        <div className="flex-1" />
-        <span className="font-mono text-[11px] text-faint">
-          {rows ? `${rows.length} benchmarks` : "—"}
-        </span>
-      </header>
+      <WorkspaceHeader
+        eyebrow="benchmark library"
+        title="Choose the work that matters"
+        description="Published benchmark suites, their sectors, task inventory, and live run history."
+        spec="SPEC §8.4a"
+        actions={
+          <span className="font-mono text-[11px] text-faint">
+            {rows ? `${rows.length} benchmarks` : "—"}
+          </span>
+        }
+      />
 
-      <div className="mx-auto max-w-5xl p-4">
+      <div className="mx-auto max-w-5xl p-5">
         <p className="max-w-2xl text-[13px] leading-relaxed text-muted">
           Every published benchmark. Open one to see its domain and category breakdown and
           every task in it; open a task to see what it is comprised of and
@@ -127,10 +131,10 @@ function BenchmarkCard({ benchmark }: { benchmark: DatasetSummary }) {
   return (
     <Link
       href={`/benchmarks/${encodeURIComponent(benchmark.id)}`}
-      className="flex flex-col gap-1.5 rounded-[var(--radius-lg)] border border-border bg-panel p-3.5 hover:bg-elev"
+      className="surface-card group relative flex flex-col gap-2 overflow-hidden p-5 pl-6 transition-all before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-gradient-to-b before:from-accent before:to-transparent hover:-translate-y-0.5 hover:border-accent/55 hover:bg-elev"
     >
       <div className="flex items-start justify-between gap-2">
-        <h2 className="text-[13.5px] font-medium">
+        <h2 className="text-[16px] font-semibold tracking-[-0.02em] transition-colors group-hover:text-accent">
           {prettyBenchmarkName(benchmark)}
         </h2>
         {benchmark.derived ? <Chip tone="warn">derived</Chip> : null}

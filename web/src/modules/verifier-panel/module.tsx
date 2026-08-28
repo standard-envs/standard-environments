@@ -16,6 +16,7 @@
 import { useState } from "react";
 
 import { Chip, Glyph } from "@/components/ui/chip";
+import { EntityChip } from "@/components/ui/entity-chip";
 import { Provenance } from "@/components/ui/provenance";
 import {
   deriveVerdict,
@@ -249,7 +250,9 @@ function Dimension({
         </span>
         <div className="flex-1" />
         {dimension.kind ? <Chip>{dimension.kind} judge</Chip> : null}
-        {dimension.judgeAgent ? <Chip>{dimension.judgeAgent}</Chip> : null}
+        {dimension.judgeAgent ? (
+          <EntityChip kind="agent" value={dimension.judgeAgent} />
+        ) : null}
         {config.showWeights && dimension.totalWeight > 0 ? (
           <span className="font-mono text-[10.5px] text-faint">w {dimension.totalWeight}</span>
         ) : null}

@@ -27,7 +27,7 @@ export function CredentialsSettingsSection() {
           loading credentials…
         </p>
       ) : (
-        <div className="overflow-hidden rounded-[var(--radius-lg)] border border-border bg-panel">
+        <div className="surface-card overflow-hidden">
           <ModuleHost
             layout={settingsLayout}
             slot="main"

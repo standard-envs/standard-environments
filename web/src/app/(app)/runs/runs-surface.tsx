@@ -1,6 +1,7 @@
 "use client";
 
 import { Chip } from "@/components/ui/chip";
+import { WorkspaceHeader } from "@/components/workspace-header";
 import { useIdentity } from "@/lib/identity";
 
 import { RunsActivity } from "./runs-activity";
@@ -43,23 +44,18 @@ export function RunsSurface() {
 
   return (
     <div className="h-full overflow-y-auto">
-      <header className="sticky top-0 z-10 flex h-[37px] items-center gap-2.5 border-b border-border bg-panel px-3.5">
-        <span className="section-label">runs</span>
-        <Chip>SPEC §8.4d</Chip>
-        <div className="flex-1" />
-      </header>
+      <WorkspaceHeader
+        eyebrow="execution control"
+        title="Run activity"
+        description="Track live execution, recover errored work, and re-enter completed trials without losing context."
+        spec="SPEC §8.4d"
+        actions={<Chip tone="accent">live index</Chip>}
+      />
 
-      <p className="max-w-2xl px-3.5 pt-3 text-[13px] leading-relaxed text-muted">
-        Every run you can see. Your own runs are always here, including the
-        ones that errored. Everyone&apos;s runs are here for public tasks —
-        benchmark and published ones — at any status; runs on private and
-        unpublished tasks stay with the person testing them. Click a run to
-        re-enter it: a live run of your own reopens in its workbench, a
-        finished one opens its trial.
-      </p>
-
-      <RunsActivity devUserId={identity.userId} />
-      <RunsTable devUserId={identity.userId} title="all runs" />
+      <div className="mx-auto max-w-[1440px]">
+        <RunsActivity devUserId={identity.userId} />
+        <RunsTable devUserId={identity.userId} title="all runs" />
+      </div>
     </div>
   );
 }

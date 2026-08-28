@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -7,7 +7,18 @@ import type { ManifestEntry, TaskInspection, TaskRuns } from "@/data/dataset-cli
 import * as datasetApi from "@/data/dataset-client";
 import * as identityStore from "@/lib/identity-store";
 
-import { TaskInspector } from "./task-inspector";
+import {
+  TaskInspector,
+  TaskInspectorController,
+  TaskInspectorView,
+  type TaskInspectorViewProps,
+} from "./task-inspector";
+
+const routerPush = vi.hoisted(() => vi.fn());
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: routerPush }),
+}));
 
 const TASK_ID = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
 const DIGEST = `sha256:${"a".repeat(64)}`;
@@ -89,7 +100,35 @@ function renderInspector() {
   const Wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
-  return render(<TaskInspector taskId={TASK_ID} />, { wrapper: Wrapper });
+  return render(
+    <TaskInspectorController taskId={TASK_ID} View={TaskInspectorView} />,
+    { wrapper: Wrapper },
+  );
+}
+
+function renderHeroInspector() {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: 0 } },
+  });
+  return render(
+    <QueryClientProvider client={client}>
+      <TaskInspector taskId={TASK_ID} />
+    </QueryClientProvider>,
+  );
+}
+
+function ContractProbe({
+  task,
+  manifest,
+  runs: taskRuns,
+  capabilities,
+}: TaskInspectorViewProps) {
+  return (
+    <output data-testid="inspector-contract">
+      {task.name}:{manifest.data?.length ?? 0}:{taskRuns.data?.items.length ?? 0}:
+      {String(capabilities.canWrite)}
+    </output>
+  );
 }
 
 const NO_RUNS: TaskRuns = { items: [] };
@@ -142,6 +181,27 @@ afterEach(() => {
 });
 
 describe("TaskInspector", () => {
+  it("feeds alternate renderers the same task, manifest, runs, and permissions", async () => {
+    vi.spyOn(datasetApi, "fetchTaskInspection").mockResolvedValue(inspection());
+    vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
+    vi.mocked(datasetApi.fetchTaskRuns).mockResolvedValue(runs());
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <TaskInspectorController taskId={TASK_ID} View={ContractProbe} />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId("inspector-contract")).toHaveTextContent(
+        "apex-0001:1:2:true",
+      ),
+    );
+  });
+
   it("shows the instruction, criteria, and gate without creating a draft", async () => {
     const load = vi
       .spyOn(datasetApi, "fetchTaskInspection")
@@ -167,10 +227,12 @@ describe("TaskInspector", () => {
     );
     vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
 
-    renderInspector();
+    renderHeroInspector();
 
     await screen.findByText("Reconcile every ledger entry against the bank statement.");
     expect(screen.queryByText("draft")).not.toBeInTheDocument();
+    expect(document.querySelector("[data-task-inspector='heroui']")).toBeInTheDocument();
+    expect(document.querySelector("main[data-task-inspector='heroui']")).toBeNull();
   });
 
   it("shows the status chip for a contributed task", async () => {
@@ -179,9 +241,21 @@ describe("TaskInspector", () => {
     );
     vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
 
-    renderInspector();
+    renderHeroInspector();
 
     expect(await screen.findByText("accepted")).toBeInTheDocument();
+  });
+
+  it("renders an empty taxonomy domain without breaking the inspector", async () => {
+    vi.spyOn(datasetApi, "fetchTaskInspection").mockResolvedValue(
+      inspection({ domain: null }),
+    );
+    vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
+
+    renderHeroInspector();
+
+    const domain = await screen.findByText("Domain");
+    expect(domain.parentElement).toHaveTextContent("Domain—");
   });
 
   it("uses semantic pill colors for taxonomy and tools", async () => {
@@ -259,12 +333,15 @@ describe("TaskInspector", () => {
     vi.spyOn(datasetApi, "fetchTaskInspection").mockResolvedValue(inspection());
     vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
 
-    renderInspector();
+    renderHeroInspector();
 
-    const run = await screen.findByRole("button", { name: "▸ Run" });
+    const run = await screen.findByRole("button", { name: "Run task" });
     expect(run).toBeDisabled();
-    expect(run).toHaveAttribute(
+    expect(run.parentElement).toHaveAttribute(
       "title",
+      "Read-only identity — launching a run needs an authoring identity",
+    );
+    expect(run).toHaveAccessibleDescription(
       "Read-only identity — launching a run needs an authoring identity",
     );
   });

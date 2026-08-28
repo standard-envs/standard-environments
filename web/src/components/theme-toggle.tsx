@@ -1,5 +1,7 @@
 "use client";
 
+import { SunMoon } from "lucide-react";
+
 import { Button } from "@/components/ui/button";
 
 const STORAGE_KEY = "ge.theme";
@@ -27,7 +29,7 @@ export function ThemeToggle() {
 
   return (
     <Button variant="ghost" size="icon" onClick={toggle} aria-label="Toggle theme">
-      ◐
+      <SunMoon size={14} />
     </Button>
   );
 }

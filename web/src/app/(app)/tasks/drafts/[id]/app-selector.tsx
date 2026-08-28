@@ -111,7 +111,7 @@ export function AppSelector({
             );
             const blocked = requiredCredentials.length > 0;
             return (
-              <article key={app.appId} className="rounded border border-border bg-panel p-3">
+              <article key={app.appId} className="surface-card p-3">
                 <div className="flex items-start gap-2">
                   <label className="flex min-w-0 flex-1 items-start gap-2">
                     <input

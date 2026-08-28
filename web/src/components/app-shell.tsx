@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { Boxes, Command, Sparkles } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { CommandPalette, openCommandPalette } from "@/components/command-palette";
@@ -18,16 +19,19 @@ export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const { identity, capabilities, setRole } = useIdentity();
   const nav = visibleNav(identity, capabilities);
+  const nextRole = ROLES[(ROLES.indexOf(identity.role) + 1) % ROLES.length]!;
 
   return (
-    <div className="grid h-screen grid-rows-[auto_1fr] overflow-hidden">
-      <header className="flex h-[46px] shrink-0 items-center gap-3.5 border-b border-border bg-panel px-3.5">
-        <Link href="/tasks" className="flex items-center gap-2 font-semibold tracking-[-0.01em]">
-          <span className="h-4 w-4 rounded-[4px] bg-gradient-to-br from-accent to-accent-dim" />
-          ge
+    <div className="app-atmosphere grid h-screen w-full min-w-0 max-w-full grid-rows-[auto_1fr] overflow-hidden">
+      <header className="relative z-30 flex h-[62px] w-full min-w-0 max-w-full shrink-0 items-center gap-2 overflow-hidden border-b border-border bg-panel/80 px-2 shadow-[0_12px_36px_color-mix(in_oklab,var(--bg)_62%,transparent)] backdrop-blur-xl sm:gap-4 sm:px-4">
+        <Link href="/tasks" className="group flex items-center gap-2.5 font-semibold tracking-[-0.02em]">
+          <span className="grid h-8 w-8 place-items-center rounded-xl border border-accent/45 bg-accent-dim text-accent shadow-[0_0_26px_var(--accent-dim)] transition-transform group-hover:-rotate-3 group-hover:scale-105">
+            <Boxes size={16} strokeWidth={2.2} />
+          </span>
+          <span className="hidden text-[15px] sm:block">general environments</span>
         </Link>
 
-        <nav className="flex items-center gap-0.5">
+        <nav className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
           {nav.map((item) => {
             const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
             return (
@@ -35,21 +39,25 @@ export function AppShell({ children }: { children: ReactNode }) {
                 key={item.href}
                 href={item.href}
                 className={cn(
-                  "rounded-md px-2.5 py-1 text-[13px] font-medium transition-colors duration-100",
-                  active ? "bg-elev2 text-text" : "text-muted hover:bg-elev hover:text-text",
+                  "relative rounded-lg px-2.5 py-1.5 text-[12px] font-medium transition-all duration-150",
+                  active
+                    ? "bg-accent-dim text-accent shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--accent)_22%,transparent)]"
+                    : "text-muted hover:bg-elev hover:text-text",
                 )}
               >
                 {item.label}
+                {active ? (
+                  <span className="absolute inset-x-2 -bottom-[11px] h-px bg-accent shadow-[0_0_10px_var(--accent)]" />
+                ) : null}
               </Link>
             );
           })}
         </nav>
 
-        <div className="flex-1" />
-
         {/* Dev identity switcher (SPEC D2). Flips capabilities live so the
             host's write-stripping is observable without an auth provider. */}
-        <div className="flex items-center gap-0.5 rounded-[var(--radius)] border border-border bg-elev p-0.5">
+        <div className="hidden items-center gap-0.5 rounded-[var(--radius)] border border-border bg-elev/80 p-0.5 lg:flex">
+          <Sparkles size={12} className="ml-1.5 text-accent" />
           {ROLES.map((role) => (
             <button
               key={role}
@@ -68,13 +76,32 @@ export function AppShell({ children }: { children: ReactNode }) {
           ))}
         </div>
 
-        <Button variant="ghost" onClick={openCommandPalette}>
-          ⌘K
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={() => setRole(nextRole)}
+          aria-label={`Switch identity role; current role ${identity.role}`}
+          title={`Current: ${identity.role}. Switch to ${nextRole}.`}
+          className="shrink-0 lg:hidden"
+        >
+          <Sparkles size={13} />
         </Button>
-        <ThemeToggle />
+
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={openCommandPalette}
+          aria-label="Open command palette"
+          className="shrink-0"
+        >
+          <Command size={13} />
+        </Button>
+        <div className="shrink-0">
+          <ThemeToggle />
+        </div>
       </header>
 
-      <main className="min-h-0 overflow-hidden">{children}</main>
+      <main className="min-h-0 min-w-0 max-w-full overflow-hidden">{children}</main>
       <CommandPalette />
     </div>
   );

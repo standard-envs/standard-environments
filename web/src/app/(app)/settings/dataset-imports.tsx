@@ -143,7 +143,7 @@ export function DatasetImports() {
         the canonical publication record.
       </p>
 
-      <section className="rounded-[var(--radius-lg)] border border-border bg-panel p-3">
+      <section className="surface-card p-4">
         <div className="flex flex-wrap items-center gap-3">
           <div className="min-w-0 flex-1">
             <h2 className="text-[12.5px] font-medium">Catalog snapshot</h2>
@@ -172,7 +172,7 @@ export function DatasetImports() {
         ) : null}
       </section>
 
-      <section className="overflow-hidden rounded-[var(--radius-lg)] border border-border bg-panel">
+      <section className="surface-card overflow-hidden">
         <header className="flex items-center gap-2 border-b border-border-soft bg-elev px-3 py-2">
           <h2 className="text-[12.5px] font-medium">Catalog definitions</h2>
           <div className="flex-1" />
@@ -236,7 +236,7 @@ export function DatasetImports() {
         />
       </section>
 
-      <section className="overflow-hidden rounded-[var(--radius-lg)] border border-border bg-panel">
+      <section className="surface-card overflow-hidden">
         <header className="flex items-center gap-2 border-b border-border-soft bg-elev px-3 py-2">
           <h2 className="text-[12.5px] font-medium">Recent runs</h2>
           <div className="flex-1" />
