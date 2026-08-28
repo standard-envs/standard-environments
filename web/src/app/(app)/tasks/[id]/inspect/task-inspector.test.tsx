@@ -35,6 +35,7 @@ function inspection(overrides: Partial<TaskInspection> = {}): TaskInspection {
     title: "Reconcile the Q3 ledger",
     summary: null,
     domain: "finance",
+    category: "Research",
     difficulty: "hard",
     state: "accepted",
     tags: ["ledger"],

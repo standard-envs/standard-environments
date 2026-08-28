@@ -7,7 +7,7 @@ import {
   fetchCorpusTaskPage,
   fetchDataset,
   fetchDatasets,
-  fetchSectorFacets,
+  fetchTaxonomyFacets,
   fetchTaskInspection,
   fetchTaskManifest,
   fetchTaskRuns,
@@ -71,6 +71,7 @@ function taskWire(overrides: Record<string, unknown> = {}) {
     title: "Reconcile the Q3 ledger",
     summary: null,
     domain: "finance",
+    category: "Research",
     difficulty: "hard",
     tags: ["ledger"],
     profile_version: "1",
@@ -206,19 +207,20 @@ describe("fetchDataset", () => {
 });
 
 describe("fetchCorpusTaskPage", () => {
-  it("sends search and domain as server filters and keeps the window", async () => {
+  it("sends search, domain, and category as server filters", async () => {
     const fetch = vi.fn().mockResolvedValue(json(taskPageWire(480)));
     vi.stubGlobal("fetch", fetch);
 
     const page = await fetchCorpusTaskPage("dev-contributor", {
       q: "ledger",
       domain: "finance",
+      category: "Research",
       offset: 0,
       limit: 50,
     });
 
     expect(fetch).toHaveBeenCalledWith(
-      "http://localhost:8000/tasks?provenance=benchmark_reference&limit=50&offset=0&q=ledger&domain=finance",
+      "http://localhost:8000/tasks?provenance=benchmark_reference&limit=50&offset=0&q=ledger&domain=finance&category=Research",
       { method: "GET", headers: { "X-Dev-User": "dev-contributor" }, signal: undefined },
     );
     expect(page.total).toBe(480);
@@ -354,7 +356,7 @@ describe("fetchTaskInspection", () => {
   });
 });
 
-describe("fetchSectorFacets", () => {
+describe("fetchTaxonomyFacets", () => {
   it("maps served facets and reports them as not derived", async () => {
     vi.stubGlobal(
       "fetch",
@@ -373,10 +375,10 @@ describe("fetchSectorFacets", () => {
       ),
     );
 
-    await expect(fetchSectorFacets("dev-contributor")).resolves.toEqual({
+    await expect(fetchTaxonomyFacets("domain", "dev-contributor")).resolves.toEqual({
       items: [
-        { sector: "Investment Banking", taskCount: 37 },
-        { sector: "Management Consulting", taskCount: 29 },
+        { value: "Investment Banking", taskCount: 37 },
+        { value: "Management Consulting", taskCount: 29 },
       ],
       total: 480,
       derived: false,
@@ -409,12 +411,12 @@ describe("fetchSectorFacets", () => {
       );
     vi.stubGlobal("fetch", fetch);
 
-    const result = await fetchSectorFacets("dev-contributor");
+    const result = await fetchTaxonomyFacets("domain", "dev-contributor");
 
     // Ranked by task count descending — the basis the index states on screen.
     expect(result.items).toEqual([
-      { sector: "Investment Banking", taskCount: 2 },
-      { sector: "Legal", taskCount: 1 },
+      { value: "Investment Banking", taskCount: 2 },
+      { value: "Legal", taskCount: 1 },
     ]);
     expect(result).toMatchObject({ total: 3, derived: true, truncated: false });
     expect(fetch.mock.calls[1]?.[0]).toContain("limit=200&offset=0");
@@ -440,9 +442,9 @@ describe("fetchSectorFacets", () => {
       .mockResolvedValueOnce(page(1));
     vi.stubGlobal("fetch", fetch);
 
-    const result = await fetchSectorFacets("dev-contributor");
+    const result = await fetchTaxonomyFacets("domain", "dev-contributor");
 
-    expect(result.items).toEqual([{ sector: "Legal", taskCount: 2 }]);
+    expect(result.items).toEqual([{ value: "Legal", taskCount: 2 }]);
     expect(fetch).toHaveBeenCalledTimes(3);
   });
 
@@ -503,10 +505,10 @@ describe("fetchSectorFacets", () => {
       );
     vi.stubGlobal("fetch", fetch);
 
-    const result = await fetchSectorFacets("dev-contributor");
+    const result = await fetchTaxonomyFacets("domain", "dev-contributor");
 
     expect(result).toMatchObject({ derived: true });
-    expect(result.items).toEqual([{ sector: "Legal", taskCount: 1 }]);
+    expect(result.items).toEqual([{ value: "Legal", taskCount: 1 }]);
   });
 
   it("keeps 422 scoped to the facets probe and never widens it globally", async () => {
@@ -530,7 +532,7 @@ describe("fetchSectorFacets", () => {
       vi.fn().mockResolvedValue(json({ detail: "forbidden" }, 403)),
     );
 
-    await expect(fetchSectorFacets("dev-lab")).rejects.toBeInstanceOf(
+    await expect(fetchTaxonomyFacets("domain", "dev-lab")).rejects.toBeInstanceOf(
       DatasetRequestError,
     );
   });

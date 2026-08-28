@@ -326,7 +326,8 @@ export interface Task {
   readonly digest: string;
   readonly title: string;
   readonly instruction: string;
-  readonly domain: string;
+  readonly domain: string | null;
+  readonly category?: string | null;
   readonly state: TaskState;
   readonly harborVersion: string;
   readonly contributorId: string;
@@ -352,7 +353,8 @@ export interface TaskSummary {
   readonly org: string;
   readonly name: string;
   readonly title: string;
-  readonly domain: string;
+  readonly domain: string | null;
+  readonly category?: string | null;
   readonly state: TaskState;
   readonly version: string;
   readonly updatedAt: string;

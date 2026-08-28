@@ -11,13 +11,13 @@ import { useIdentity } from "@/lib/identity";
 /**
  * Benchmarks — the front door of the hierarchy. One card per BENCHMARK.
  *
- * This used to group by sector at the top level: every benchmark appeared
- * once per sector its tasks covered, next to a *global* sector tally
+ * This used to group by domain at the top level: every benchmark appeared
+ * once per domain its tasks covered, next to a *global* domain tally
  * (`GET /tasks/facets?field=domain`) that had no idea which benchmark the row
  * was under. Pairing a global count against a per-benchmark row is how
  * "Investment Banking · 160" ended up next to a 14-task benchmark — the 160
- * belonged to whichever benchmark actually owned that sector, not the one on
- * screen. A sector breakdown is a fact about one benchmark, so it now lives
+ * belonged to whichever benchmark actually owned that domain, not the one on
+ * screen. A taxonomy breakdown is a fact about one benchmark, so it now lives
  * one click away at `/benchmarks/[id]`, computed from that benchmark's own
  * tasks only.
  */
@@ -40,7 +40,7 @@ export function BenchmarksIndex() {
 
       <div className="mx-auto max-w-5xl p-4">
         <p className="max-w-2xl text-[13px] leading-relaxed text-muted">
-          Every published benchmark. Open one to see its sector breakdown and
+          Every published benchmark. Open one to see its domain and category breakdown and
           every task in it; open a task to see what it is comprised of and
           every run recorded against it.
         </p>
@@ -84,11 +84,18 @@ export function BenchmarksIndex() {
  * from the basename after the last `/`, never the whole qualified string
  * (which would title-case to something like "Gair/agencybench").
  *
- * "apex-agents/apex-agents" -> "Apex Agents"; "gair/agencybench" (no `-`/`_`
- * in the basename to split on) -> "Agencybench".
+ * "apex-agents/apex-agents" -> "Apex Agents". AgencyBench also keeps its
+ * product spelling when an older publication identifies its edition as `lite`.
  */
-function prettyBenchmarkName(name: string): string {
+function prettyBenchmarkName(benchmark: DatasetSummary): string {
+  const { name } = benchmark;
   const basename = name.includes("/") ? name.slice(name.lastIndexOf("/") + 1) : name;
+  if (
+    benchmark.org.toLowerCase() === "gair" &&
+    ["agencybench", "lite"].includes(basename.toLowerCase())
+  ) {
+    return "AgencyBench";
+  }
   const words = basename.split(/[-_]+/).filter(Boolean);
   if (words.length === 0) return basename;
   return words.map((word) => word[0]!.toUpperCase() + word.slice(1)).join(" ");
@@ -124,7 +131,7 @@ function BenchmarkCard({ benchmark }: { benchmark: DatasetSummary }) {
     >
       <div className="flex items-start justify-between gap-2">
         <h2 className="text-[13.5px] font-medium">
-          {prettyBenchmarkName(benchmark.name)}
+          {prettyBenchmarkName(benchmark)}
         </h2>
         {benchmark.derived ? <Chip tone="warn">derived</Chip> : null}
       </div>

@@ -98,6 +98,7 @@ export const queryKeys = {
       devUserId,
       query.q ?? "",
       query.domain ?? "",
+      query.category ?? "",
       query.datasetId ?? "",
       query.offset ?? 0,
       query.limit ?? 0,
@@ -106,9 +107,13 @@ export const queryKeys = {
     ["task", taskId, devUserId, "inspection"] as const,
   taskManifest: (taskId: string, devUserId: string) =>
     ["task", taskId, devUserId, "manifest"] as const,
-  sectorFacets: (devUserId: string) => ["sector-facets", devUserId] as const,
-  benchmarkSectorFacets: (datasetId: string, devUserId: string) =>
-    ["benchmark-sector-facets", datasetId, devUserId] as const,
+  taxonomyFacets: (field: datasetApi.TaxonomyField, devUserId: string) =>
+    ["taxonomy-facets", field, devUserId] as const,
+  benchmarkTaxonomyFacets: (
+    datasetId: string,
+    field: datasetApi.TaxonomyField,
+    devUserId: string,
+  ) => ["benchmark-taxonomy-facets", datasetId, field, devUserId] as const,
   benchmarkTaskNames: (datasetId: string, devUserId: string) =>
     ["benchmark-task-names", datasetId, devUserId] as const,
   taskRuns: (taskId: string, devUserId: string) =>
@@ -405,10 +410,14 @@ export function useTaskManifest(taskId: string, devUserId: string) {
   });
 }
 
-export function useSectorFacets(devUserId: string) {
+export function useTaxonomyFacets(
+  field: datasetApi.TaxonomyField,
+  devUserId: string,
+) {
   return useQuery({
-    queryKey: queryKeys.sectorFacets(devUserId),
-    queryFn: ({ signal }) => datasetApi.fetchSectorFacets(devUserId, signal),
+    queryKey: queryKeys.taxonomyFacets(field, devUserId),
+    queryFn: ({ signal }) =>
+      datasetApi.fetchTaxonomyFacets(field, devUserId, signal),
     // The derived path walks the whole corpus, so re-tallying it on every
     // navigation back to the index is real waste for a set that changes only
     // when a benchmark is published.
@@ -416,12 +425,21 @@ export function useSectorFacets(devUserId: string) {
   });
 }
 
-export function useBenchmarkSectorFacets(datasetId: string, devUserId: string) {
+export function useBenchmarkTaxonomyFacets(
+  datasetId: string,
+  field: datasetApi.TaxonomyField,
+  devUserId: string,
+) {
   return useQuery({
-    queryKey: queryKeys.benchmarkSectorFacets(datasetId, devUserId),
+    queryKey: queryKeys.benchmarkTaxonomyFacets(datasetId, field, devUserId),
     queryFn: ({ signal }) =>
-      datasetApi.fetchBenchmarkSectorFacets(datasetId, devUserId, signal),
-    // Same rationale as `useSectorFacets`: this always walks the benchmark's
+      datasetApi.fetchBenchmarkTaxonomyFacets(
+        datasetId,
+        field,
+        devUserId,
+        signal,
+      ),
+    // Same rationale as the corpus taxonomy facets: this reads the benchmark's
     // own membership, so it is worth holding onto between visits.
     staleTime: 5 * 60_000,
   });
@@ -445,7 +463,7 @@ export function useBenchmarkTaskNames(
       datasetApi.fetchBenchmarkTaskNames(datasetId, devUserId, signal),
     enabled,
     // Membership changes only when a benchmark is republished; the same
-    // rationale the sector tally beside it already runs on.
+    // rationale the taxonomy tally beside it already runs on.
     staleTime: 5 * 60_000,
   });
 }

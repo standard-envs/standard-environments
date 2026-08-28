@@ -238,6 +238,7 @@ function IdentityTasksPage({
                 {[
                   "Task",
                   "Domain",
+                  "Category",
                   "State",
                   "Criteria",
                   "Last score",
@@ -276,7 +277,10 @@ function IdentityTasksPage({
                     </Link>
                   </td>
                   <td className="px-3.5 py-2.5 font-mono text-[11.5px] text-muted">
-                    {task.domain}
+                    {task.domain ?? <span className="text-faint">—</span>}
+                  </td>
+                  <td className="px-3.5 py-2.5 font-mono text-[11.5px] text-muted">
+                    {task.category ?? <span className="text-faint">—</span>}
                   </td>
                   <td className="px-3.5 py-2.5">
                     <StateChip state={task.state} provenance={task.provenance} />
