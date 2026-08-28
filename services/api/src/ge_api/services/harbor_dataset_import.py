@@ -16,6 +16,7 @@ import time
 import tomllib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from functools import partial
 from operator import attrgetter
 from pathlib import Path, PurePosixPath
@@ -150,6 +151,7 @@ class ProvenanceRecord(_ClosedModel):
     license_expression: NonEmpty
     license_source: str | None
     source_digest: Digest | None
+    source_published_at: datetime | None = None
     notices: list[str]
 
     @model_validator(mode="after")

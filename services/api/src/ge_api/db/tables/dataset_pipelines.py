@@ -124,6 +124,7 @@ class DatasetPipelineRun(Base):
     dedup_ratio: Mapped[float | None] = mapped_column(sa.Float)
     walk_seconds: Mapped[float | None] = mapped_column(sa.Float)
     upload_seconds: Mapped[float | None] = mapped_column(sa.Float)
+    source_published_at: Mapped[datetime | None] = mapped_column(Timestamp)
     replay_verified: Mapped[bool | None] = mapped_column(sa.Boolean)
     error_code: Mapped[str | None] = mapped_column(sa.Text)
     error_detail: Mapped[str | None] = mapped_column(sa.Text)

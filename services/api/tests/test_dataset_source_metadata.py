@@ -1,0 +1,79 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+import httpx
+
+from ge_api.services.dataset_source_metadata import resolve_source_metadata
+
+
+async def test_hugging_face_initial_release_in_changelog_beats_repo_creation() -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/CHANGELOG.md"):
+            return httpx.Response(
+                200,
+                text=(
+                    "# Changelog\n\n## v11 (2026-07-06)\nRefresh.\n\n"
+                    "## v8 (2026-04-28)\nInitial public release (99 problems).\n"
+                ),
+            )
+        return httpx.Response(
+            200,
+            json={
+                "id": "Anthropic/BioMysteryBench-preview",
+                "sha": "a" * 40,
+                "createdAt": "2026-04-29T02:55:57.000Z",
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        result = await resolve_source_metadata(
+            "Anthropic/BioMysteryBench-preview", "a" * 40, client=client
+        )
+
+    assert result.upstream == (
+        "https://huggingface.co/datasets/Anthropic/BioMysteryBench-preview"
+    )
+    assert result.published_at == datetime(2026, 4, 28, tzinfo=UTC)
+
+
+async def test_hugging_face_repo_creation_is_fallback_for_pinned_revision() -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/CHANGELOG.md"):
+            return httpx.Response(404)
+        return httpx.Response(
+            200,
+            json={
+                "id": "ArtificialAnalysis/AA-Briefcase-Lite",
+                "sha": "b" * 40,
+                "createdAt": "2026-06-18T21:09:53.000Z",
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        result = await resolve_source_metadata(
+            "ArtificialAnalysis/AA-Briefcase-Lite", "b" * 40, client=client
+        )
+
+    assert result.published_at == datetime(2026, 6, 18, 21, 9, 53, tzinfo=UTC)
+
+
+async def test_source_metadata_mismatch_does_not_claim_a_date() -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/CHANGELOG.md"):
+            return httpx.Response(404)
+        return httpx.Response(
+            200,
+            json={
+                "id": "example/dataset",
+                "sha": "c" * 40,
+                "createdAt": "2026-01-02T03:04:05Z",
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        result = await resolve_source_metadata(
+            "example/dataset", "d" * 40, client=client
+        )
+
+    assert result.published_at is None

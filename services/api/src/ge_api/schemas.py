@@ -695,9 +695,11 @@ class DatasetRead(ORMModel):
     name: str
     version: str
     task_count: int
+    description: str | None
     license_expression: str
     source_revision_kind: str
     source_revision_value: str
+    source_published_at: datetime | None
     created_at: datetime
 
 

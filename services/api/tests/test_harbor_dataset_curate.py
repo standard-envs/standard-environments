@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import time
+from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
 import pytest
@@ -162,6 +163,44 @@ def test_logical_dataset_can_select_a_nondefault_catalog_tasks_directory(
     ]
     assert all(
         task.bundle_path.startswith("tasks/") for task in envelope.manifest.tasks
+    )
+
+
+def test_curator_synthesizes_description_from_task_metadata_when_missing(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha", "beta"), shared_payload=b"world\n")
+    manifest = source / "tasks/dataset.toml"
+    manifest.write_text(
+        manifest.read_text().replace(
+            'description = "Strict Harbor fixture dataset."\n', ""
+        )
+    )
+
+    envelope = curate_dataset(source, tmp_path / "envelope")
+
+    assert envelope.manifest.dataset.description == (
+        "Strict Harbor is a Fixture benchmark containing 2 tasks."
+    )
+
+
+def test_curator_records_resolved_source_publication_metadata(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"world\n")
+
+    envelope = curate_dataset(
+        source,
+        tmp_path / "envelope",
+        source_upstream="https://huggingface.co/datasets/example/strict-harbor",
+        source_published_at=datetime(2026, 6, 18, 21, 9, 53, tzinfo=UTC),
+    )
+
+    assert envelope.manifest.provenance.upstream == (
+        "https://huggingface.co/datasets/example/strict-harbor"
+    )
+    assert envelope.manifest.provenance.source_published_at == datetime(
+        2026, 6, 18, 21, 9, 53, tzinfo=UTC
     )
 
 

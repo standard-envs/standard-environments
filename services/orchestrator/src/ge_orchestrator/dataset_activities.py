@@ -29,6 +29,10 @@ from ge_api.db.tables import (
     User,
 )
 from ge_api.services.dataset_catalog import CatalogCheckoutRefused, clean_git_revision
+from ge_api.services.dataset_source_metadata import (
+    resolve_source_metadata,
+    source_upstream_url,
+)
 from ge_api.services.harbor_dataset_curate import (
     CuratedEnvelope,
     CurationRefused,
@@ -86,6 +90,8 @@ def _curate_atomically(context: _Context) -> CuratedEnvelope:
             context.source_root,
             attempt_root,
             source_tasks_path=context.source_tasks_path,
+            source_upstream=source_upstream_url(context.definition.source_id),
+            source_published_at=context.run.source_published_at,
         )
         if final_root.exists() or final_root.is_symlink():
             raise CurationRefused(
@@ -247,12 +253,17 @@ class DatasetActivities:
                 type="catalog_task_count_drift",
                 non_retryable=True,
             )
+        source_metadata = await resolve_source_metadata(
+            context.definition.source_id,
+            context.definition.source_revision,
+        )
         await self._update(
             request.run_id,
             preserve_cancel_requested=True,
             status="running",
             stage="prepare",
             started_at=datetime.now(UTC),
+            source_published_at=source_metadata.published_at,
         )
         return total
 

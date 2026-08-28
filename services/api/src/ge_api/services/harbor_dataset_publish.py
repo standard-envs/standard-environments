@@ -105,6 +105,7 @@ from ge_api.services.bundles import (
     PreparedBundle,
     TaskIdentityInAuthoring,
     index_prepared_bundle,
+    infer_dataset_domain,
     lock_task_identity,
     prepare_bundle,
 )
@@ -849,8 +850,19 @@ class PostgresDatasetPublisher:
         if manifest_receipt.size_bytes != len(validated.manifest_bytes):
             raise PublicationRefused("publication_conflict", kind="storage")
         prepared_tasks: list[PreparedBundle] = []
+        dataset_family = validated.manifest.dataset.name.partition("/")[0]
+        dataset_domain = infer_dataset_domain(
+            validated.manifest.dataset.description,
+            [task.snapshot for task in validated.tasks],
+            fallback=dataset_family,
+        )
         for task in validated.tasks:
-            prepared = await prepare_bundle(self._storage, task.snapshot, layered=True)
+            prepared = await prepare_bundle(
+                self._storage,
+                task.snapshot,
+                layered=True,
+                fallback_domain=dataset_domain,
+            )
             _require_receipt(prepared.digest, task.record.bundle_digest)
             _require_receipt(
                 prepared.archive_digest, task.record.bundle_manifest_digest
@@ -1029,6 +1041,7 @@ class PostgresDatasetPublisher:
                 harbor_source_commit=manifest.harbor.source_commit,
                 source_upstream=manifest.provenance.upstream,
                 source_digest=manifest.provenance.source_digest,
+                source_published_at=manifest.provenance.source_published_at,
                 license_expression=manifest.provenance.license_expression,
                 license_source=manifest.provenance.license_source,
                 notices=list(manifest.provenance.notices),

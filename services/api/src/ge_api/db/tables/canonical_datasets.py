@@ -34,7 +34,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from ge_api.db.base import PG_DIGEST_REGEX, Base, created_at, digest_check
+from ge_api.db.base import PG_DIGEST_REGEX, Base, Timestamp, created_at, digest_check
 
 
 class CanonicalDatasetPublication(Base):
@@ -134,6 +134,7 @@ class CanonicalDatasetPublication(Base):
     harbor_source_commit: Mapped[str | None] = mapped_column(sa.Text)
     source_upstream: Mapped[str] = mapped_column(sa.Text, nullable=False)
     source_digest: Mapped[str | None] = mapped_column(sa.Text)
+    source_published_at: Mapped[datetime | None] = mapped_column(Timestamp)
     license_expression: Mapped[str] = mapped_column(sa.Text, nullable=False)
     license_source: Mapped[str | None] = mapped_column(sa.Text)
     notices: Mapped[list[str]] = mapped_column(ARRAY(sa.Text), nullable=False)

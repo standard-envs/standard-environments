@@ -32,6 +32,7 @@ from ge_api.services.bundles import (
     extract_upload,
     harbor_content_digest,
     index_prepared_bundle,
+    infer_dataset_domain,
     ingest_bundle,
     parse_bundle,
     prepare_bundle,
@@ -119,6 +120,87 @@ def test_parse_promotes_only_queryable_metadata(bundle_dir: Path) -> None:
     assert metadata.app_slugs == ["sheets"]
     assert metadata.canary_present is True
     assert metadata.schema_valid is True
+
+
+def test_parse_derives_domain_from_structured_task_description(
+    bundle_dir: Path,
+) -> None:
+    task_toml = bundle_dir / "task.toml"
+    document = task_toml.read_text()
+    document = document.replace(
+        'description = "Q3 ledger reconciliation"',
+        'description = "Bioinformatics / hb002: identify the organism"',
+    )
+    document = document.replace('category = "accounting"\n', "")
+    task_toml.write_text(document)
+
+    assert parse_bundle(bundle_dir).domain == "Bioinformatics"
+
+
+def test_parse_promotes_upstream_domain_metadata(bundle_dir: Path) -> None:
+    task_toml = bundle_dir / "task.toml"
+    document = task_toml.read_text().replace(
+        'category = "accounting"', 'upstream_domain = "Backend"'
+    )
+    task_toml.write_text(document)
+
+    assert parse_bundle(bundle_dir).domain == "Backend"
+
+
+def test_dataset_domain_uses_description_and_shared_task_keywords(
+    tmp_path: Path,
+) -> None:
+    roots: list[Path] = []
+    for name in ("w1-t1", "w1-t2"):
+        root = write_bundle(tmp_path / name, name=f"aa-briefcase/{name}")
+        task_toml = root / "task.toml"
+        task_toml.write_text(
+            task_toml.read_text()
+            .replace('category = "accounting"\n', "")
+            .replace(
+                'keywords = ["reconciliation", "spreadsheets"]',
+                'keywords = ["aa-briefcase", '
+                '"private-equity-commercial-due-diligence", '
+                '"private-equity-vice-president"]',
+            )
+        )
+        roots.append(root)
+
+    assert (
+        infer_dataset_domain(
+            "AA-Briefcase-Lite is a private-equity commercial-due-diligence scenario.",
+            roots,
+            fallback="aa-briefcase",
+        )
+        == "Private Equity"
+    )
+    assert (
+        "commercial-due-diligence"
+        in parse_bundle(roots[0], fallback_domain="Private Equity").tags
+    )
+
+
+def test_dataset_domain_keeps_fallback_when_keyword_evidence_is_ambiguous(
+    bundle_dir: Path,
+) -> None:
+    task_toml = bundle_dir / "task.toml"
+    task_toml.write_text(
+        task_toml.read_text()
+        .replace('category = "accounting"\n', "")
+        .replace(
+            'keywords = ["reconciliation", "spreadsheets"]',
+            'keywords = ["financial-analysis", "risk-assessment"]',
+        )
+    )
+
+    assert (
+        infer_dataset_domain(
+            "A benchmark for financial analysis and risk assessment.",
+            [bundle_dir],
+            fallback="deliverable-rubric",
+        )
+        == "deliverable-rubric"
+    )
 
 
 def test_parse_canary_is_strict_and_instruction_only(tmp_path: Path) -> None:

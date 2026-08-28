@@ -106,6 +106,16 @@ function slugLine(benchmark: DatasetSummary): string {
   return benchmark.version ? `${qualified} · v${benchmark.version}` : qualified;
 }
 
+function publishedLine(value: string): string {
+  const date = new Date(value);
+  return `Published ${new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(date)}`;
+}
+
 function BenchmarkCard({ benchmark }: { benchmark: DatasetSummary }) {
   return (
     <Link
@@ -127,10 +137,19 @@ function BenchmarkCard({ benchmark }: { benchmark: DatasetSummary }) {
         {benchmark.taskCount} tasks
       </span>
 
-      {/* The wire schema (`DatasetRead`, services/api/src/ge_api/schemas.py)
-          has no description column yet, so this is a placeholder rather than
-          an invented value -- it disappears the moment the field exists. */}
-      <p className="text-[12px] italic text-faint">No description yet.</p>
+      {benchmark.sourcePublishedAt ? (
+        <span className="font-mono text-[10.5px] text-faint">
+          {publishedLine(benchmark.sourcePublishedAt)}
+        </span>
+      ) : null}
+
+      {benchmark.description ? (
+        <p className="text-[12px] leading-relaxed text-muted">
+          {benchmark.description}
+        </p>
+      ) : (
+        <p className="text-[12px] italic text-faint">No description yet.</p>
+      )}
     </Link>
   );
 }

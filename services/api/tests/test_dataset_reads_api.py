@@ -20,6 +20,7 @@ whether the publisher writes them.
 from __future__ import annotations
 
 import hashlib
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import pytest
@@ -71,6 +72,7 @@ async def _publication(
     seed: str,
     task_count: int,
     revision_value: str | None = None,
+    source_published_at: datetime | None = datetime(2026, 6, 18, 21, 9, 53, tzinfo=UTC),
 ) -> UUID:
     """One legacy `datasets` row and the publication that projects it.
 
@@ -109,6 +111,7 @@ async def _publication(
             license_expression="Apache-2.0",
             license_source="https://example.invalid/LICENSE",
             notices=[f"{name} notice"],
+            source_published_at=source_published_at,
             created_by=CURATOR,
         )
     )
@@ -205,6 +208,8 @@ async def test_list_datasets_returns_both_publications(
     assert alpha["task_count"] == 3
     assert alpha["license_expression"] == "Apache-2.0"
     assert alpha["source_revision_kind"] == "git_commit"
+    assert alpha["description"] == "alpha corpus"
+    assert alpha["source_published_at"] == "2026-06-18T21:09:53Z"
 
 
 async def test_list_datasets_is_newest_first_and_paginates(
@@ -291,6 +296,8 @@ async def test_dataset_detail_exposes_the_whole_provenance_record(
     assert body["license_source"] == "https://example.invalid/LICENSE"
     assert body["notices"] == ["alpha notice"]
     assert body["created_by"] == CURATOR
+    assert body["description"] == "alpha corpus"
+    assert body["source_published_at"] == "2026-06-18T21:09:53Z"
     # The summary fields are still there: detail extends the list row rather
     # than replacing it, so one client model parses both.
     assert body["name"] == "alpha"
