@@ -13,7 +13,7 @@ describe("light theme design contract", () => {
 
   it("does not use the accent for light-mode section headings", () => {
     expect(css).toMatch(
-      /\[data-theme="light"\] \.section-label\s*\{\s*color:\s*var\(--text\)/,
+      /\.section-label\s*\{[^}]*color:\s*var\(--text\)/,
     );
   });
 });

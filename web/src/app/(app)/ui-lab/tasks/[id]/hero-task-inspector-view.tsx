@@ -67,7 +67,11 @@ export function HeroTaskInspectorView({ task, manifest, runs, capabilities }: Ta
             <div className={styles.slugline}><span>{task.org}</span><span>/</span><strong>{task.name}</strong></div>
             <h1>{task.title}</h1>
             <div className={styles.heroChips}>
-              <Chip color={task.state === "accepted" ? "success" : "warning"} size="sm"><Chip.Label>{task.state}</Chip.Label></Chip>
+              {task.provenance !== "benchmark_reference" ? (
+                <Chip color={task.state === "accepted" ? "success" : "warning"} size="sm">
+                  <Chip.Label>{task.state}</Chip.Label>
+                </Chip>
+              ) : null}
               <Chip color="accent" variant="soft" size="sm"><Chip.Label>{task.provenance.replaceAll("_", " ")}</Chip.Label></Chip>
               {task.tags.slice(0, 4).map((tag) => <Chip key={tag} variant="tertiary" size="sm"><Chip.Label>{tag}</Chip.Label></Chip>)}
               {task.tags.length > 4 ? <Chip variant="tertiary" size="sm"><Chip.Label>+{task.tags.length - 4}</Chip.Label></Chip> : null}

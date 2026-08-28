@@ -90,9 +90,8 @@
 }
 
 [data-theme="light"] {
-  /* Light mode is a white working canvas. Baby blue remains the signal color
-     for navigation, focus, headers, borders, and selected controls rather
-     than tinting every transcript and split pane. */
+  /* Light mode is a white working canvas. Baby blue signals navigation,
+     focus, borders, and selected controls instead of tinting every pane. */
   --bg: oklch(1 0 0);
   --panel: oklch(0.995 0.002 230);
   --elev: oklch(0.975 0.006 230);
@@ -222,10 +221,6 @@
     font-weight: 600;
     letter-spacing: 0.07em;
     text-transform: uppercase;
-    color: var(--accent);
-  }
-
-  [data-theme="light"] .section-label {
     color: var(--text);
   }
 

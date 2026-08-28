@@ -3,6 +3,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { HeroTaskInspectorView } from "@/app/(app)/ui-lab/tasks/[id]/hero-task-inspector-view";
 import type { ManifestEntry, TaskInspection, TaskRuns } from "@/data/dataset-client";
 import * as datasetApi from "@/data/dataset-client";
 import * as identityStore from "@/lib/identity-store";
@@ -12,6 +13,12 @@ import {
   TaskInspectorController,
   type TaskInspectorViewProps,
 } from "./task-inspector";
+
+const routerPush = vi.hoisted(() => vi.fn());
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: routerPush }),
+}));
 
 const TASK_ID = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
 const DIGEST = `sha256:${"a".repeat(64)}`;
@@ -94,6 +101,17 @@ function renderInspector() {
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
   return render(<TaskInspector taskId={TASK_ID} />, { wrapper: Wrapper });
+}
+
+function renderHeroInspector() {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: 0 } },
+  });
+  return render(
+    <QueryClientProvider client={client}>
+      <TaskInspectorController taskId={TASK_ID} View={HeroTaskInspectorView} />
+    </QueryClientProvider>,
+  );
 }
 
 function ContractProbe({
@@ -206,7 +224,7 @@ describe("TaskInspector", () => {
     );
     vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
 
-    renderInspector();
+    renderHeroInspector();
 
     await screen.findByText("Reconcile every ledger entry against the bank statement.");
     expect(screen.queryByText("draft")).not.toBeInTheDocument();
@@ -218,7 +236,7 @@ describe("TaskInspector", () => {
     );
     vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
 
-    renderInspector();
+    renderHeroInspector();
 
     expect(await screen.findByText("accepted")).toBeInTheDocument();
   });

@@ -12,9 +12,8 @@ const nextConfig: NextConfig = {
   turbopack: {
     root: path.resolve(webRoot, ".."),
   },
-  // UI-lab previews run on ports outside the API's deliberately narrow CORS
-  // allowlist. Opting into this at build time keeps the API private and lets
-  // each isolated preview use the exact same live reads through its own origin.
+  // UI-lab previews sit outside the API's narrow CORS allowlist. This opt-in
+  // keeps the API private while isolated previews use same-origin live reads.
   async rewrites() {
     return uiLabApiProxy
       ? [

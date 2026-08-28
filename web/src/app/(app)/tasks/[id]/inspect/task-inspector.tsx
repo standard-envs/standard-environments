@@ -39,11 +39,8 @@ export function TaskInspector({ taskId }: { taskId: string }) {
   return <TaskInspectorController taskId={taskId} View={TaskInspectorView} />;
 }
 
-/**
- * One data and permission contract for the production inspector and every
- * UI-lab renderer. Framework experiments may change hierarchy and chrome,
- * never what the page knows or what the viewer is allowed to do.
- */
+/** One data and permission contract for production and UI-lab renderers.
+ * Experiments may change chrome, never data or viewer permissions. */
 export function TaskInspectorController({
   taskId,
   View,

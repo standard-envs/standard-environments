@@ -25,9 +25,8 @@ type EntityChipProps = Omit<ComponentProps<"span">, "children"> & {
   children?: ReactNode;
 };
 
-/** Identity, not status. Status chips keep semantic success/warn/error tones;
- * this component gives models, harnesses, agents, and providers a consistent
- * visual identity wherever they reappear. */
+/** Identity, not status: status chips retain their semantic tones while this
+ * gives models, harnesses, agents, and providers a consistent visual identity. */
 export function EntityChip({
   kind,
   value,
