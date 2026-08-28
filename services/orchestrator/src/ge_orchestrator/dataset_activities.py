@@ -28,7 +28,6 @@ from ge_api.db.tables import (
     DatasetPipelineRun,
     User,
 )
-from ge_api.services.dataset_catalog import CatalogCheckoutRefused, clean_git_revision
 from ge_api.services.dataset_source_metadata import (
     resolve_source_metadata,
     source_upstream_url,
@@ -225,26 +224,9 @@ class DatasetActivities:
                     non_retryable=True,
                 )
 
-    def _assert_revisions(self, context: _Context) -> None:
-        try:
-            catalog_commit = clean_git_revision(self._settings.dataset_catalog_root)
-            plugin_commit = clean_git_revision(self._settings.dataset_converter_root)
-        except CatalogCheckoutRefused as exc:
-            raise ApplicationError(exc.code, type=exc.code, non_retryable=True) from exc
-        if (
-            catalog_commit != context.definition.catalog_commit
-            or plugin_commit != context.definition.plugin_commit
-        ):
-            raise ApplicationError(
-                "checkout_revision_drift",
-                type="checkout_revision_drift",
-                non_retryable=True,
-            )
-
     @activity.defn(name="dataset_prepare")
     async def prepare(self, request: DatasetWorkflowInput) -> int:
         context = await self._context(request)
-        self._assert_revisions(context)
         manifest = context.source_root / context.source_tasks_path / "dataset.toml"
         total = await asyncio.to_thread(_task_total, manifest)
         if total != context.definition.task_count:
@@ -269,18 +251,13 @@ class DatasetActivities:
 
     @activity.defn(name="dataset_convert")
     async def convert(self, request: DatasetWorkflowInput) -> int:
-        """Adopt the exact generated tree pinned by the clean catalog snapshot."""
         context = await self._context(request)
-        self._assert_revisions(context)
-        manifest = context.source_root / context.source_tasks_path / "dataset.toml"
-        total = await asyncio.to_thread(_task_total, manifest)
         await self._update(request.run_id, stage="convert")
-        return total
+        return context.definition.task_count
 
     @activity.defn(name="dataset_curate")
     async def curate(self, request: DatasetWorkflowInput) -> CurationResult:
         context = await self._context(request)
-        self._assert_revisions(context)
         manifest_path = context.envelope_root / "harbor-dataset-manifest.v1.json"
         if manifest_path.is_file():
             raw = await asyncio.to_thread(manifest_path.read_bytes)
@@ -319,10 +296,6 @@ class DatasetActivities:
             envelope = await asyncio.to_thread(_curate_atomically, context)
         except CurationRefused as exc:
             raise ApplicationError(exc.code, type=exc.code, non_retryable=True) from exc
-        # Bind the finished envelope to the same clean revisions checked before
-        # the walk. A checkout change during a long curation must not be
-        # published under the earlier commit identities.
-        self._assert_revisions(context)
         metrics = envelope.metrics
         failures = len(envelope.manifest.conversion_failures)
         await self._update(

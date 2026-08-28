@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { DERIVED_CORPUS_ID, type DatasetSummary } from "@/data/dataset-client";
 import {
-  useBenchmarkSectorFacets,
+  useBenchmarkTaxonomyFacets,
   useBenchmarkTaskNames,
   useCorpusTasks,
   useDataset,
@@ -40,32 +40,34 @@ type View = "tasks" | "runs";
 const EMPTY_MEMBERSHIP: ReadonlySet<string> = new Set();
 
 /**
- * One benchmark, its own sector breakdown, and every task in it.
+ * One benchmark, its own domain/category breakdown, and every task in it.
  *
  * "They all need to be listed" is discharged here: the benchmark's own
- * corpus, paged, with a truthful count beside it. Search and sector are the
+ * corpus, paged, with a truthful count beside it. Search and taxonomy are the
  * *server's* filters (`routers/tasks.py` `q` / `domain`), never a client-side
  * pass — a filter that disagreed with `total` would make the count a lie.
- * `dataset_id` scopes both the task list and the sector tally to this
+ * `dataset_id` scopes both the task list and the taxonomy tallies to this
  * benchmark alone — no other benchmark's tasks or counts ever appear here.
  * The derived corpus row (`DERIVED_CORPUS_ID`) has no real dataset id to
  * scope by; it already *is* the whole corpus, so it is left unscoped.
  *
- * `initialSector` arrives from the index's `?sector=` link, resolved in the
- * server component rather than through `useSearchParams`, which would drag a
- * Suspense boundary in for one string.
+ * Initial taxonomy arrives from the server component rather than through
+ * `useSearchParams`, which would drag a Suspense boundary in for two strings.
  */
 export function BenchmarkDetail({
   datasetId,
-  initialSector = "",
+  initialDomain = "",
+  initialCategory = "",
 }: {
   datasetId: string;
-  initialSector?: string;
+  initialDomain?: string;
+  initialCategory?: string;
 }) {
   const { identity } = useIdentity();
   const [view, setView] = useState<View>("tasks");
   const [search, setSearch] = useState("");
-  const [domain, setDomain] = useState(initialSector);
+  const [domain, setDomain] = useState(initialDomain);
+  const [category, setCategory] = useState(initialCategory);
   const [offset, setOffset] = useState(0);
   const [pageSize, setPageSize] = useState<number>(PAGE_SIZES[0]);
   /* Which task's runs are unfolded inline (principal, 2026-08-26: the runs
@@ -77,28 +79,36 @@ export function BenchmarkDetail({
    * the current offset past the end of the result, which renders an empty page
    * beside a non-zero total and no obvious way back.
    */
-  function filter(next: { search?: string; domain?: string }) {
+  function filter(next: { search?: string; domain?: string; category?: string }) {
     if (next.search !== undefined) setSearch(next.search);
     if (next.domain !== undefined) setDomain(next.domain);
+    if (next.category !== undefined) setCategory(next.category);
     setOffset(0);
   }
 
   const dataset = useDataset(datasetId, identity.userId);
-  const sectors = useBenchmarkSectorFacets(datasetId, identity.userId);
+  const domains = useBenchmarkTaxonomyFacets(datasetId, "domain", identity.userId);
+  const categories = useBenchmarkTaxonomyFacets(
+    datasetId,
+    "category",
+    identity.userId,
+  );
   const tasks = useCorpusTasks(identity.userId, {
     ...(search ? { q: search } : {}),
     ...(domain ? { domain } : {}),
+    ...(category ? { category } : {}),
     ...(datasetId !== DERIVED_CORPUS_ID ? { datasetId } : {}),
     offset,
     limit: pageSize,
   });
-  const hasSectors = (sectors.data?.items.length ?? 0) > 0;
+  const hasDomains = (domains.data?.items.length ?? 0) > 0;
+  const hasCategories = (categories.data?.items.length ?? 0) > 0;
 
   /**
    * The benchmark's own membership, for the Tasks view's Runs column.
    *
    * Not `tasks.data` above: that page is 50 rows wide and carries the user's
-   * search and sector filters, so it is a view of membership rather than
+   * search and taxonomy filters, so it is a view of membership rather than
    * membership itself — scoping runs by it would hide every trial whose task
    * sits on another page or outside the current filter.
    *
@@ -237,32 +247,60 @@ export function BenchmarkDetail({
         <div className="flex-1" />
       </div>
 
-      {/* A benchmark with no sector data (its tasks' `domain` is unset, or
-          the walk found nothing) shows its tasks without the sector layer
+      {/* A benchmark with no domain data shows its tasks without that layer
           rather than a lone "all" chip that filters nothing. */}
-      {hasSectors ? (
+      {hasDomains ? (
         <div
           className="flex flex-wrap items-center gap-1.5 border-b border-border-soft px-3.5 py-2"
           role="group"
-          aria-label="Sectors"
+          aria-label="Domains"
         >
-          <span className="section-label mr-1">Sector</span>
+          <span className="section-label mr-1">Domain</span>
           <button type="button" onClick={() => filter({ domain: "" })}>
             <Chip tone={domain === "" ? "accent" : "neutral"}>
-              all · {sectors.data?.total ?? "—"}
+              all · {domains.data?.total ?? "—"}
             </Chip>
           </button>
-          {sectors.data?.items.map((sector) => (
+          {domains.data?.items.map((item) => (
             <button
-              key={sector.sector}
+              key={item.value}
               type="button"
-              aria-pressed={domain === sector.sector}
+              aria-pressed={domain === item.value}
               onClick={() =>
-                filter({ domain: domain === sector.sector ? "" : sector.sector })
+                filter({ domain: domain === item.value ? "" : item.value })
               }
             >
-              <Chip tone={domain === sector.sector ? "accent" : "neutral"}>
-                {sector.sector} · {sector.taskCount}
+              <Chip tone={domain === item.value ? "accent" : "neutral"}>
+                {item.value} · {item.taskCount}
+              </Chip>
+            </button>
+          ))}
+        </div>
+      ) : null}
+
+      {hasCategories ? (
+        <div
+          className="flex flex-wrap items-center gap-1.5 border-b border-border-soft px-3.5 py-2"
+          role="group"
+          aria-label="Categories"
+        >
+          <span className="section-label mr-1">Category</span>
+          <button type="button" onClick={() => filter({ category: "" })}>
+            <Chip tone={category === "" ? "accent" : "neutral"}>
+              all · {categories.data?.total ?? "—"}
+            </Chip>
+          </button>
+          {categories.data?.items.map((item) => (
+            <button
+              key={item.value}
+              type="button"
+              aria-pressed={category === item.value}
+              onClick={() =>
+                filter({ category: category === item.value ? "" : item.value })
+              }
+            >
+              <Chip tone={category === item.value ? "accent" : "neutral"}>
+                {item.value} · {item.taskCount}
               </Chip>
             </button>
           ))}
@@ -284,7 +322,7 @@ export function BenchmarkDetail({
           <table className="w-full border-collapse text-[12.5px]">
             <thead>
               <tr className="border-b border-border-soft text-left">
-                {["Task", "Sector", "Runs", "Difficulty", "Apps", "Digest", ""].map(
+                {["Task", "Domain", "Category", "Runs", "Difficulty", "Apps", "Digest", ""].map(
                   (heading, index) => (
                     <th
                       key={heading || `actions-${index}`}
@@ -318,7 +356,10 @@ export function BenchmarkDetail({
                     </Link>
                   </td>
                   <td className="px-3.5 py-2.5 font-mono text-[11.5px] text-muted">
-                    {task.domain}
+                    {task.domain ?? <span className="text-faint">—</span>}
+                  </td>
+                  <td className="px-3.5 py-2.5 font-mono text-[11.5px] text-muted">
+                    {task.category ?? <span className="text-faint">—</span>}
                   </td>
                   <td className="px-3.5 py-2.5 font-mono text-[11.5px]">
                     {(() => {
@@ -377,7 +418,7 @@ export function BenchmarkDetail({
                 </tr>
                 {expandedRuns === `${task.org}/${task.name}` ? (
                   <tr className="border-b border-border-soft bg-elev/50">
-                    <td colSpan={7} className="px-3.5 py-2">
+                    <td colSpan={8} className="px-3.5 py-2">
                       {(() => {
                         const group = groupsByTask.get(expandedRuns);
                         if (!group) return null;

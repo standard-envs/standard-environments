@@ -34,11 +34,9 @@ const DEFINITION: DatasetPipelineDefinition = {
   readiness: "runnable",
   taskCount: 14,
   adapterName: "archipelago-to-harbor",
-  adapterVersion: "plugin@converter",
+  adapterVersion: "1",
   mappingDigest: `sha256:${"b".repeat(64)}`,
-  catalogCommit: "c".repeat(40),
   catalogDigest: `sha256:${"d".repeat(64)}`,
-  pluginCommit: "e".repeat(40),
   blockedReasons: [],
   active: true,
   observedAt: "2026-08-26T12:00:00Z",
@@ -47,9 +45,7 @@ const DEFINITION: DatasetPipelineDefinition = {
 const SYNC_REPORT: DatasetCatalogSync = {
   active: 76,
   blocked: 8,
-  catalogCommit: "a".repeat(40),
   catalogDigest: `sha256:${"b".repeat(64)}`,
-  pluginCommit: "c".repeat(40),
 };
 
 function run(status: DatasetPipelineRunStatus): DatasetPipelineRun {

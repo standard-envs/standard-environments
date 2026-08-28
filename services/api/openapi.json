@@ -2329,25 +2329,15 @@
             "title": "Blocked",
             "type": "integer"
           },
-          "catalog_commit": {
-            "title": "Catalog Commit",
-            "type": "string"
-          },
           "catalog_digest": {
             "title": "Catalog Digest",
-            "type": "string"
-          },
-          "plugin_commit": {
-            "title": "Plugin Commit",
             "type": "string"
           }
         },
         "required": [
           "active",
           "blocked",
-          "catalog_commit",
-          "catalog_digest",
-          "plugin_commit"
+          "catalog_digest"
         ],
         "title": "DatasetCatalogSyncRead",
         "type": "object"
@@ -2599,10 +2589,6 @@
             "title": "Blocked Reasons",
             "type": "array"
           },
-          "catalog_commit": {
-            "title": "Catalog Commit",
-            "type": "string"
-          },
           "catalog_dataset_id": {
             "title": "Catalog Dataset Id",
             "type": "string"
@@ -2631,10 +2617,6 @@
           "observed_at": {
             "format": "date-time",
             "title": "Observed At",
-            "type": "string"
-          },
-          "plugin_commit": {
-            "title": "Plugin Commit",
             "type": "string"
           },
           "readiness": {
@@ -2666,9 +2648,7 @@
           "adapter_name",
           "adapter_version",
           "mapping_digest",
-          "catalog_commit",
           "catalog_digest",
-          "plugin_commit",
           "blocked_reasons",
           "active",
           "observed_at"
@@ -7110,6 +7090,17 @@
             ],
             "title": "Bundle Url"
           },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
           "contributor_id": {
             "title": "Contributor Id",
             "type": "string"
@@ -7138,8 +7129,15 @@
             "type": "string"
           },
           "domain": {
-            "title": "Domain",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Domain"
           },
           "forked_from_digest": {
             "anyOf": [
@@ -7268,6 +7266,7 @@
           "title",
           "summary",
           "domain",
+          "category",
           "difficulty",
           "tags",
           "profile_version",
@@ -7405,6 +7404,7 @@
         "description": "Which task columns may be tallied by `GET /tasks/facets`.\n\nA closed enum rather than a free-text column name. The value reaches a\n`GROUP BY`, so accepting an arbitrary string would be both an injection\nsurface and an enumeration one -- a caller could tally `contributor_id` and\nread off the shape of everyone's estate from the counts alone.\n\nBoth members are already `?`-filterable on `GET /tasks` and both are\nlow-cardinality, which is what makes a facet chip useful: the tally is the\nindex, and clicking a value hands it straight back as a filter.",
         "enum": [
           "domain",
+          "category",
           "difficulty"
         ],
         "title": "TaskFacetField",
@@ -7519,6 +7519,17 @@
             ],
             "title": "Archive Digest"
           },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
           "contributor_id": {
             "title": "Contributor Id",
             "type": "string"
@@ -7544,8 +7555,15 @@
             "type": "string"
           },
           "domain": {
-            "title": "Domain",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Domain"
           },
           "forked_from_digest": {
             "anyOf": [
@@ -7664,6 +7682,7 @@
           "title",
           "summary",
           "domain",
+          "category",
           "difficulty",
           "tags",
           "profile_version",
@@ -14172,6 +14191,22 @@
           },
           {
             "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category"
+            }
+          },
+          {
+            "in": "query",
             "name": "difficulty",
             "required": false,
             "schema": {
@@ -14434,6 +14469,23 @@
               "$ref": "#/components/schemas/TaskFacetField",
               "default": "domain",
               "description": "Which column to tally"
+            }
+          },
+          {
+            "in": "query",
+            "name": "dataset_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Dataset Id"
             }
           },
           {

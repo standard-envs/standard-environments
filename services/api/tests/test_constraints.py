@@ -32,6 +32,7 @@ from ge_api.db.tables import (
     CatalogApp,
     Contributor,
     CostAttribution,
+    DatasetPipelineDefinition,
     GtGrade,
     Identity,
     LedgerEntry,
@@ -40,6 +41,9 @@ from ge_api.db.tables import (
     RegistryComponent,
     Rfq,
     Task,
+    TaskTaxonomyAlias,
+    TaskTaxonomySuggestion,
+    TaskTaxonomyTerm,
     Trial,
     TrialReward,
 )
@@ -114,6 +118,145 @@ async def test_task_requires_a_real_contributor(session, users) -> None:
                 domain="office",
             )
         )
+
+
+async def test_pipeline_definition_accepts_digest_only_authority(session) -> None:
+    definition_id = uuid4()
+    definition = DatasetPipelineDefinition(
+        definition_id=definition_id,
+        catalog_dataset_id=f"example/{definition_id}",
+        dataset_root="example",
+        tasks_path="example/tasks",
+        manifest_path="example/tasks/dataset.toml",
+        source_id="example/source",
+        source_revision="release-1",
+        family="example",
+        readiness="runnable",
+        task_count=1,
+        adapter_name="catalog-adoption",
+        adapter_version="1",
+        mapping_digest="sha256:" + "a" * 64,
+        catalog_commit=None,
+        catalog_digest="sha256:" + "b" * 64,
+        plugin_commit=None,
+        blocked_reasons=[],
+    )
+    session.add(definition)
+
+    await session.flush()
+
+    assert definition.catalog_commit is None
+    assert definition.plugin_commit is None
+
+
+async def test_task_taxonomy_is_nullable_and_namespaces_are_independent(
+    session, users
+) -> None:
+    task = Task(
+        org="example",
+        name=f"missing-taxonomy-{uuid4()}",
+        version=1,
+        digest="sha256:" + "1" * 64,
+        contributor_id=users["admin"],
+        title="Missing taxonomy",
+        domain=None,
+        category=None,
+    )
+    session.add(task)
+    session.add_all(
+        [
+            TaskTaxonomyTerm(
+                kind="domain", normalized_key="research", canonical_label="Research"
+            ),
+            TaskTaxonomyTerm(
+                kind="category", normalized_key="research", canonical_label="Research"
+            ),
+        ]
+    )
+
+    await session.flush()
+
+    assert task.domain is None
+    assert task.category is None
+
+
+async def test_task_taxonomy_rejects_an_invalid_kind(session) -> None:
+    async with rejects(session, match="kind_closed"):
+        session.add(
+            TaskTaxonomyTerm(
+                kind="sector", normalized_key="research", canonical_label="Research"
+            )
+        )
+
+
+async def test_task_taxonomy_alias_requires_a_same_kind_term(session, users) -> None:
+    session.add(
+        TaskTaxonomyTerm(
+            kind="domain", normalized_key="research", canonical_label="Research"
+        )
+    )
+    await session.flush()
+
+    async with rejects(session, match="foreign key"):
+        session.add(
+            TaskTaxonomyAlias(
+                kind="category",
+                normalized_alias="investigation",
+                canonical_key="research",
+                created_by=users["admin"],
+            )
+        )
+
+
+async def test_task_taxonomy_aliases_are_unique_within_a_kind(session, users) -> None:
+    session.add(
+        TaskTaxonomyTerm(
+            kind="domain", normalized_key="research", canonical_label="Research"
+        )
+    )
+    await session.flush()
+    session.add(
+        TaskTaxonomyAlias(
+            kind="domain",
+            normalized_alias="investigation",
+            canonical_key="research",
+            created_by=users["admin"],
+        )
+    )
+    await session.flush()
+
+    async with rejects(session, match="duplicate key"):
+        session.add(
+            TaskTaxonomyAlias(
+                kind="domain",
+                normalized_alias="investigation",
+                canonical_key="research",
+                created_by=users["admin"],
+            )
+        )
+
+
+async def test_task_taxonomy_suggestion_identity_is_unique(session) -> None:
+    session.add(
+        TaskTaxonomyTerm(
+            kind="category", normalized_key="research", canonical_label="Research"
+        )
+    )
+    await session.flush()
+    suggestion = {
+        "kind": "category",
+        "catalog_dataset_id": "example/benchmark",
+        "source_task_id": "task-1",
+        "raw_value": "Researching",
+        "normalized_value": "researching",
+        "proposed_key": "research",
+        "reason": "sequence_similarity:0.90",
+    }
+    session.add(TaskTaxonomySuggestion(**suggestion))
+    await session.flush()
+
+    async with rejects(session, match="duplicate key"):
+        session.add(TaskTaxonomySuggestion(**suggestion))
 
 
 async def test_gt_grade_requires_a_real_trial(session, users) -> None:

@@ -35,6 +35,7 @@ function inspection(overrides: Partial<TaskInspection> = {}): TaskInspection {
     title: "Reconcile the Q3 ledger",
     summary: null,
     domain: "finance",
+    category: "Research",
     difficulty: "hard",
     state: "accepted",
     tags: ["ledger"],
@@ -189,7 +190,8 @@ describe("TaskInspector", () => {
 
     renderInspector();
 
-    expect(await screen.findByText("finance")).toHaveClass("text-model");
+    expect(await screen.findByText("Domain · finance")).toHaveClass("text-model");
+    expect(screen.getByText("Category · Research")).toHaveClass("text-model");
     expect(screen.getByText("ledger")).toHaveClass("text-model");
     expect(screen.getByText("sheets")).toHaveClass("text-cost");
     expect(

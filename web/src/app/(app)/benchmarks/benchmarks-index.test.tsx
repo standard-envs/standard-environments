@@ -41,7 +41,7 @@ const AGENCY_BENCH: DatasetSummary = {
   licenseExpression: "CC-BY-4.0",
   sourceRevision: "def5678",
   description: "Backend, code, MCP, and research agency tasks.",
-  sourcePublishedAt: null,
+  sourcePublishedAt: "2026-01-19T10:43:31Z",
   derived: false,
 };
 
@@ -147,13 +147,27 @@ describe("BenchmarksPage", () => {
 
     renderPage();
 
-    expect(await screen.findByText("Agencybench")).toBeInTheDocument();
+    expect(await screen.findByText("AgencyBench")).toBeInTheDocument();
     expect(screen.getByText("gair/agencybench · v1.0.0")).toBeInTheDocument();
     expect(screen.queryByText("gair/gair/agencybench")).not.toBeInTheDocument();
   });
 
+  it("never uses Lite as the AgencyBench card title", async () => {
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue([
+      { ...AGENCY_BENCH, org: "gair", name: "lite" },
+    ]);
+
+    renderPage();
+
+    expect(await screen.findByText("AgencyBench")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Lite" })).not.toBeInTheDocument();
+  });
+
   it("shows the publication date immediately above the description", async () => {
-    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue([APEX_AGENTS]);
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue([
+      APEX_AGENTS,
+      AGENCY_BENCH,
+    ]);
 
     renderPage();
 
@@ -164,6 +178,15 @@ describe("BenchmarksPage", () => {
     expect(
       screen.getByText("Published Jun 18, 2026").compareDocumentPosition(description) &
         Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    const agencyDescription = screen.getByText(
+      "Backend, code, MCP, and research agency tasks.",
+    );
+    expect(screen.getByText("Published Jan 19, 2026")).toBeInTheDocument();
+    expect(
+      screen
+        .getByText("Published Jan 19, 2026")
+        .compareDocumentPosition(agencyDescription) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
   });
 

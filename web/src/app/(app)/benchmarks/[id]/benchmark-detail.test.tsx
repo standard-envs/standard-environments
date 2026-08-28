@@ -8,7 +8,7 @@ import type {
   CorpusQuery,
   CorpusTask,
   CorpusTaskPage,
-  SectorFacets,
+  TaxonomyFacets,
 } from "@/data/dataset-client";
 import * as datasetApi from "@/data/dataset-client";
 import type { Run, RunPage } from "@/data/runs-client";
@@ -27,26 +27,33 @@ vi.mock("next/navigation", () => ({
 const APEX_AGENTS_ID = "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11";
 const AGENCY_BENCH_ID = "7c2a5b3d-5b2f-5b0f-9a3c-3a1a1c7eab22";
 
-const APEX_SECTORS: SectorFacets = {
+const APEX_SECTORS: TaxonomyFacets = {
   items: [
-    { sector: "Investment Banking", taskCount: 37 },
-    { sector: "Management Consulting", taskCount: 29 },
+    { value: "Investment Banking", taskCount: 37 },
+    { value: "Management Consulting", taskCount: 29 },
   ],
   total: 480,
   derived: false,
   truncated: false,
 };
 
-const AGENCY_SECTORS: SectorFacets = {
-  items: [{ sector: "Legal", taskCount: 14 }],
+const AGENCY_SECTORS: TaxonomyFacets = {
+  items: [{ value: "Legal", taskCount: 14 }],
   total: 14,
   derived: true,
   truncated: false,
 };
 
+const CATEGORIES: TaxonomyFacets = {
+  items: [{ value: "Research", taskCount: 12 }],
+  total: 480,
+  derived: false,
+  truncated: false,
+};
+
 function renderDetail(
   datasetId = datasetApi.DERIVED_CORPUS_ID,
-  initialSector = "",
+  initialDomain = "",
 ) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
@@ -55,7 +62,7 @@ function renderDetail(
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
   return render(
-    <BenchmarkDetail datasetId={datasetId} initialSector={initialSector} />,
+    <BenchmarkDetail datasetId={datasetId} initialDomain={initialDomain} />,
     { wrapper: Wrapper },
   );
 }
@@ -74,6 +81,7 @@ function task(index: number, org = "apex-agents"): CorpusTask {
     name: `apex-${index}`,
     title: `Task ${index}`,
     domain: "finance",
+    category: null,
     difficulty: "hard",
     state: "accepted",
     version: 1,
@@ -147,8 +155,11 @@ function datasetDetail(
 
 beforeEach(() => {
   identityStore.setIdentity(identityStore.PRESETS.contributor);
-  vi.spyOn(datasetApi, "fetchBenchmarkSectorFacets").mockResolvedValue(
-    APEX_SECTORS,
+  vi.spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets").mockImplementation(
+    async (_datasetId, field) =>
+      field === "domain"
+        ? APEX_SECTORS
+        : { items: [], total: 480, derived: false, truncated: false },
   );
   // Membership feeds the Tasks view's per-task run counts, so every scoped
   // render asks for it. Stubbed here so no test reaches the network for it;
@@ -196,6 +207,29 @@ describe("BenchmarkDetail", () => {
       "href",
       "/tasks/00000001-ccea-4887-b7f7-d8e53cd0d2f3",
     );
+  });
+
+  it("spans every task-table column when runs are expanded", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [{ ...task(1), name: "world131-ib-05" }],
+      total: 1,
+      limit: 50,
+      offset: 0,
+    });
+    vi.spyOn(datasetApi, "fetchBenchmarkTaskNames").mockResolvedValue({
+      names: new Set(["apex-agents/world131-ib-05"]),
+      truncated: false,
+    });
+    const user = userEvent.setup();
+
+    renderDetail(APEX_AGENTS_ID);
+    await user.click(await screen.findByRole("button", { name: /runs ·/i }));
+
+    const expandedRun = await screen.findByRole("link", {
+      name: /gpt-5\.4-mini/i,
+    });
+    expect(expandedRun.closest("td")).toHaveAttribute("colspan", "8");
   });
 
   it("pages through the corpus and keeps the window honest", async () => {
@@ -334,7 +368,7 @@ describe("BenchmarkDetail scoping", () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(corpusPage(0, 1));
     const facets = vi
-      .spyOn(datasetApi, "fetchBenchmarkSectorFacets")
+      .spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets")
       .mockResolvedValue(APEX_SECTORS);
 
     renderDetail(APEX_AGENTS_ID);
@@ -342,6 +376,7 @@ describe("BenchmarkDetail scoping", () => {
 
     expect(facets).toHaveBeenCalledWith(
       APEX_AGENTS_ID,
+      "domain",
       expect.any(String),
       expect.anything(),
     );
@@ -356,9 +391,13 @@ describe("BenchmarkDetail scoping", () => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(
       corpusPage(0, 1, 14),
     );
-    vi.spyOn(datasetApi, "fetchBenchmarkSectorFacets").mockImplementation(
-      async (datasetId) =>
-        datasetId === AGENCY_BENCH_ID ? AGENCY_SECTORS : APEX_SECTORS,
+    vi.spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets").mockImplementation(
+      async (datasetId, field) =>
+        field === "category"
+          ? { items: [], total: 14, derived: false, truncated: false }
+          : datasetId === AGENCY_BENCH_ID
+            ? AGENCY_SECTORS
+            : APEX_SECTORS,
     );
 
     renderDetail(AGENCY_BENCH_ID);
@@ -378,8 +417,11 @@ describe("BenchmarkDetail scoping", () => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(
       corpusPage(0, 1, 14),
     );
-    vi.spyOn(datasetApi, "fetchBenchmarkSectorFacets").mockResolvedValue(
-      AGENCY_SECTORS,
+    vi.spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets").mockImplementation(
+      async (_datasetId, field) =>
+        field === "domain"
+          ? AGENCY_SECTORS
+          : { items: [], total: 14, derived: false, truncated: false },
     );
 
     renderDetail(AGENCY_BENCH_ID);
@@ -392,7 +434,7 @@ describe("BenchmarkDetail scoping", () => {
   it("shows tasks without the sector layer when the benchmark has no sector data", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(corpusPage(0, 1));
-    vi.spyOn(datasetApi, "fetchBenchmarkSectorFacets").mockResolvedValue({
+    vi.spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets").mockResolvedValue({
       items: [],
       total: 0,
       derived: true,
@@ -402,11 +444,40 @@ describe("BenchmarkDetail scoping", () => {
     renderDetail(APEX_AGENTS_ID);
 
     expect(await screen.findByText("Task 1")).toBeInTheDocument();
-    expect(screen.queryByRole("group", { name: "Sectors" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Domains" })).not.toBeInTheDocument();
   });
 });
 
 describe("BenchmarkDetail sectors", () => {
+  it("renders independent domain and category controls that compose", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets").mockImplementation(
+      async (_datasetId, field) =>
+        field === "domain" ? APEX_SECTORS : CATEGORIES,
+    );
+    const load = vi
+      .spyOn(datasetApi, "fetchCorpusTaskPage")
+      .mockImplementation(async (_devUserId, query) =>
+        corpusPage(query?.offset ?? 0, 1),
+      );
+    const user = userEvent.setup();
+
+    renderDetail();
+    await user.click(
+      await screen.findByRole("button", { name: "Investment Banking · 37" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Research · 12" }));
+
+    expect(screen.getByRole("group", { name: "Domains" })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Categories" })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(load.mock.calls.at(-1)?.[1]).toMatchObject({
+        domain: "Investment Banking",
+        category: "Research",
+      });
+    });
+  });
+
   it("renders one toggle chip per sector, with its task count", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(corpusPage(0, 1));

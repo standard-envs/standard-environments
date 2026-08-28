@@ -142,7 +142,8 @@ class TaskRead(ORMModel):
     forked_from_digest: str | None
     title: str
     summary: str | None
-    domain: str
+    domain: str | None
+    category: str | None
     difficulty: str | None
     tags: list[str]
     profile_version: str | None
@@ -615,6 +616,7 @@ class TaskFacetField(StrEnum):
     """
 
     DOMAIN = "domain"
+    CATEGORY = "category"
     DIFFICULTY = "difficulty"
 
 
@@ -795,9 +797,7 @@ class DatasetPipelineDefinitionRead(ORMModel):
     adapter_name: str
     adapter_version: str
     mapping_digest: str
-    catalog_commit: str
     catalog_digest: str
-    plugin_commit: str
     blocked_reasons: list[str]
     active: bool
     observed_at: datetime
@@ -830,9 +830,7 @@ class DatasetPipelineRunRead(ORMModel):
 class DatasetCatalogSyncRead(BaseModel):
     active: int
     blocked: int
-    catalog_commit: str
     catalog_digest: str
-    plugin_commit: str
 
 
 # --------------------------------------------------------------------------

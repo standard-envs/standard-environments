@@ -106,6 +106,11 @@ from ge_api.db.tables.market import (
 )
 from ge_api.db.tables.model_routes import JobModelRoute, JobModelTarget
 from ge_api.db.tables.review import Review, ReviewComment, Submission
+from ge_api.db.tables.task_taxonomy import (
+    TaskTaxonomyAlias,
+    TaskTaxonomySuggestion,
+    TaskTaxonomyTerm,
+)
 from ge_api.db.tables.tasks import (
     LISTING_PROVENANCE_TRIGGER,
     TASK_VISIBILITY_TRIGGER,
@@ -192,6 +197,9 @@ __all__ = [
     "TaskDraft",
     "TaskEnvironmentImage",
     "TaskShare",
+    "TaskTaxonomyAlias",
+    "TaskTaxonomySuggestion",
+    "TaskTaxonomyTerm",
     "Trial",
     "TrialCriterionResult",
     "TrialReward",

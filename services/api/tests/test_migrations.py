@@ -18,6 +18,7 @@ from __future__ import annotations
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from queue import Queue
 from uuid import uuid4
 
@@ -79,6 +80,265 @@ def test_schema_matches_models(migrated_database: str) -> None:
     which is precisely the failure this test exists to catch.
     """
     command.check(_alembic_config(migrated_database))
+
+
+def test_pipeline_git_evidence_nullability_round_trips(
+    migrated_database: str,
+) -> None:
+    config = _alembic_config(migrated_database)
+    sync_url = migrated_database.replace("+asyncpg", "+psycopg")
+    engine = sa.create_engine(sync_url)
+    definition_id = uuid4()
+
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "INSERT INTO dataset_pipeline_definitions "
+                    "(definition_id, catalog_dataset_id, dataset_root, tasks_path, "
+                    "manifest_path, source_id, source_revision, family, readiness, "
+                    "task_count, adapter_name, adapter_version, mapping_digest, "
+                    "catalog_commit, catalog_digest, plugin_commit, blocked_reasons) "
+                    "VALUES (:definition_id, :catalog_dataset_id, 'example', "
+                    "'example/tasks', :manifest_path, 'example/source', "
+                    "'release-1', 'example', 'runnable', 1, 'catalog-adoption', '1', "
+                    ":mapping_digest, NULL, :catalog_digest, NULL, '{}')"
+                ),
+                {
+                    "definition_id": definition_id,
+                    "catalog_dataset_id": f"example/{definition_id}",
+                    "manifest_path": f"example/{definition_id}/dataset.toml",
+                    "mapping_digest": "sha256:" + "a" * 64,
+                    "catalog_digest": "sha256:" + "b" * 64,
+                },
+            )
+
+        command.downgrade(config, "149a1b2c3d4e")
+
+        with engine.connect() as connection:
+            row = connection.execute(
+                sa.text(
+                    "SELECT catalog_commit, plugin_commit "
+                    "FROM dataset_pipeline_definitions "
+                    "WHERE definition_id = :definition_id"
+                ),
+                {"definition_id": definition_id},
+            ).one()
+            nullability = dict(
+                connection.execute(
+                    sa.text(
+                        "SELECT column_name, is_nullable "
+                        "FROM information_schema.columns "
+                        "WHERE table_schema = 'public' "
+                        "AND table_name = 'dataset_pipeline_definitions' "
+                        "AND column_name IN ('catalog_commit', 'plugin_commit')"
+                    )
+                ).all()
+            )
+
+        assert row == ("legacy-unavailable", "legacy-unavailable")
+        assert nullability == {
+            "catalog_commit": "NO",
+            "plugin_commit": "NO",
+        }
+
+        command.upgrade(config, "head")
+        with engine.connect() as connection:
+            upgraded_nullability = dict(
+                connection.execute(
+                    sa.text(
+                        "SELECT column_name, is_nullable "
+                        "FROM information_schema.columns "
+                        "WHERE table_schema = 'public' "
+                        "AND table_name = 'dataset_pipeline_definitions' "
+                        "AND column_name IN ('catalog_commit', 'plugin_commit')"
+                    )
+                ).all()
+            )
+        assert upgraded_nullability == {
+            "catalog_commit": "YES",
+            "plugin_commit": "YES",
+        }
+    finally:
+        command.upgrade(config, "head")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "DELETE FROM dataset_pipeline_definitions "
+                    "WHERE definition_id = :definition_id"
+                ),
+                {"definition_id": definition_id},
+            )
+        engine.dispose()
+
+
+def test_task_taxonomy_and_source_date_migration_round_trip(
+    migrated_database: str,
+) -> None:
+    config = _alembic_config(migrated_database)
+    sync_url = migrated_database.replace("+asyncpg", "+psycopg")
+    engine = sa.create_engine(sync_url)
+    marker = uuid4().hex
+    user_id = f"taxonomy-migration-{marker}"
+    task_id = uuid4()
+    publication_ids = [uuid4(), uuid4()]
+    names = ["apex-agents/apex-agents", "gair/agencybench"]
+
+    try:
+        command.downgrade(config, "150a1b2c3d4e")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "INSERT INTO users (user_id, role) VALUES (:user_id, 'admin'::role)"
+                ),
+                {"user_id": user_id},
+            )
+            for ordinal, (dataset_id, name) in enumerate(
+                zip(publication_ids, names, strict=True)
+            ):
+                version = f"migration-{marker}-{ordinal}"
+                connection.execute(
+                    sa.text(
+                        "INSERT INTO datasets "
+                        "(dataset_id, name, org, version, content_hash, task_count, "
+                        "harbor_payload) VALUES "
+                        "(:dataset_id, :name, :org, :version, :content_hash, 0, "
+                        "'{}'::jsonb)"
+                    ),
+                    {
+                        "dataset_id": dataset_id,
+                        "name": name,
+                        "org": name.split("/", maxsplit=1)[0],
+                        "version": version,
+                        "content_hash": f"migration-{marker}-{ordinal}",
+                    },
+                )
+                connection.execute(
+                    sa.text(
+                        "INSERT INTO canonical_dataset_publications "
+                        "(dataset_id, name, version, source_revision_kind, "
+                        "source_revision_value, manifest_digest, manifest_format, "
+                        "converter_name, converter_version, converter_mapping_digest, "
+                        "harbor_version, source_upstream, source_published_at, "
+                        "license_expression, notices, created_by) VALUES "
+                        "(:dataset_id, :name, :version, 'opaque', :revision, "
+                        ":manifest_digest, 'ge.harbor-dataset-manifest/v1', "
+                        "'migration-test', '1', :mapping_digest, 'test', "
+                        ":source_upstream, NULL, 'UNKNOWN', '{}', :created_by)"
+                    ),
+                    {
+                        "dataset_id": dataset_id,
+                        "name": name,
+                        "version": version,
+                        "revision": f"migration-{marker}-{ordinal}",
+                        "manifest_digest": "sha256:" + str(ordinal + 1) * 64,
+                        "mapping_digest": "sha256:" + str(ordinal + 3) * 64,
+                        "source_upstream": f"urn:migration:{marker}:{ordinal}",
+                        "created_by": user_id,
+                    },
+                )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO tasks "
+                    "(task_id, org, name, version, digest, state, contributor_id, "
+                    "title, domain) VALUES "
+                    "(:task_id, 'migration', :name, 1, :digest, "
+                    "'draft'::review_state, :user_id, 'Taxonomy migration', "
+                    "' UnCaTeGoRiZeD ')"
+                ),
+                {
+                    "task_id": task_id,
+                    "name": f"taxonomy-{marker}",
+                    "digest": "sha256:" + marker * 2,
+                    "user_id": user_id,
+                },
+            )
+
+        command.upgrade(config, "head")
+
+        with engine.connect() as connection:
+            assert connection.execute(
+                sa.text("SELECT domain, category FROM tasks WHERE task_id = :task_id"),
+                {"task_id": task_id},
+            ).one() == (None, None)
+            dates = dict(
+                connection.execute(
+                    sa.text(
+                        "SELECT name, source_published_at "
+                        "FROM canonical_dataset_publications "
+                        "WHERE dataset_id = ANY(:dataset_ids)"
+                    ),
+                    {"dataset_ids": publication_ids},
+                ).all()
+            )
+            assert dates == {
+                "apex-agents/apex-agents": datetime(
+                    2026, 1, 14, 15, 14, 34, tzinfo=UTC
+                ),
+                "gair/agencybench": datetime(2026, 1, 19, 10, 43, 31, tzinfo=UTC),
+            }
+            assert {
+                "task_taxonomy_terms",
+                "task_taxonomy_aliases",
+                "task_taxonomy_suggestions",
+            }.issubset(sa.inspect(connection).get_table_names())
+
+        command.downgrade(config, "150a1b2c3d4e")
+        with engine.connect() as connection:
+            columns = {
+                column["name"]: column
+                for column in sa.inspect(connection).get_columns("tasks")
+            }
+            assert columns["domain"]["nullable"] is False
+            assert "category" not in columns
+            assert (
+                connection.execute(
+                    sa.text("SELECT domain FROM tasks WHERE task_id = :task_id"),
+                    {"task_id": task_id},
+                ).scalar_one()
+                == "uncategorized"
+            )
+
+        command.upgrade(config, "head")
+        with engine.connect() as connection:
+            assert dict(
+                connection.execute(
+                    sa.text(
+                        "SELECT name, source_published_at "
+                        "FROM canonical_dataset_publications "
+                        "WHERE dataset_id = ANY(:dataset_ids)"
+                    ),
+                    {"dataset_ids": publication_ids},
+                ).all()
+            ) == {
+                "apex-agents/apex-agents": datetime(
+                    2026, 1, 14, 15, 14, 34, tzinfo=UTC
+                ),
+                "gair/agencybench": datetime(2026, 1, 19, 10, 43, 31, tzinfo=UTC),
+            }
+    finally:
+        command.upgrade(config, "head")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("DELETE FROM tasks WHERE task_id = :task_id"),
+                {"task_id": task_id},
+            )
+            connection.execute(
+                sa.text(
+                    "DELETE FROM canonical_dataset_publications "
+                    "WHERE dataset_id = ANY(:dataset_ids)"
+                ),
+                {"dataset_ids": publication_ids},
+            )
+            connection.execute(
+                sa.text("DELETE FROM datasets WHERE dataset_id = ANY(:dataset_ids)"),
+                {"dataset_ids": publication_ids},
+            )
+            connection.execute(
+                sa.text("DELETE FROM users WHERE user_id = :user_id"),
+                {"user_id": user_id},
+            )
+        engine.dispose()
 
 
 def test_cost_source_migration_backfills_populated_trials_with_deferred_triggers(

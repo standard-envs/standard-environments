@@ -181,8 +181,30 @@ def test_curator_synthesizes_description_from_task_metadata_when_missing(
     envelope = curate_dataset(source, tmp_path / "envelope")
 
     assert envelope.manifest.dataset.description == (
-        "Strict Harbor is a Fixture benchmark containing 2 tasks."
+        "Strict Harbor is a benchmark containing 2 tasks."
     )
+
+
+def test_curator_reads_only_explicit_dataset_taxonomy_from_readme(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"world\n")
+    original_instruction = (source / "tasks/alpha/instruction.md").read_text()
+    (source / "README.md").write_text(
+        "# Dataset overview\n"
+        "This benchmark mentions finance research in prose.\n"
+        "## Domain: Financial Services\n"
+        "| Category | Research |\n"
+    )
+
+    envelope = curate_dataset(source, tmp_path / "envelope")
+
+    assert envelope.manifest.dataset.domain == "Financial Services"
+    assert envelope.manifest.dataset.category == "Research"
+    assert (
+        tmp_path / "envelope/tasks/alpha/instruction.md"
+    ).read_text() == original_instruction
 
 
 def test_curator_records_resolved_source_publication_metadata(tmp_path: Path) -> None:

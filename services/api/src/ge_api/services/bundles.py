@@ -64,6 +64,12 @@ from ge_api.gate_diagnostics import (
     INVALID_TASK_NAME_MESSAGE,
     MISSING_REQUIRED_FILE_MESSAGES,
 )
+from ge_api.services.task_taxonomy import (
+    ExtractedTaxonomy,
+    TaxonomyCandidate,
+    extract_taxonomy,
+    resolve_taxonomy,
+)
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.harbor.scaffold import instruction_has_canary
 from ge_core.models.task import TaskProvenance
@@ -162,11 +168,6 @@ def collect_hashed_files(root: Path) -> list[Path]:
 #: this is purely a memory bound.
 _HASH_CHUNK_BYTES = 1024 * 1024
 
-_SEMANTIC_DOMAINS: tuple[tuple[str, str], ...] = (
-    ("private equity", "Private Equity"),
-    ("bioinformatics", "Bioinformatics"),
-)
-
 
 def _file_sha256(path: Path) -> str:
     hasher = hashlib.sha256()
@@ -244,7 +245,8 @@ class BundleMetadata:
     name: str
     title: str
     summary: str | None = None
-    domain: str = "uncategorized"
+    domain: TaxonomyCandidate | None = None
+    category: TaxonomyCandidate | None = None
     difficulty: str | None = None
     tags: list[str] = field(default_factory=list)
     profile_version: str | None = None
@@ -272,7 +274,10 @@ class BundleMetadata:
 
 
 def parse_bundle(
-    root: Path, *, fallback_domain: str = "uncategorized"
+    root: Path,
+    *,
+    dataset: dict[str, object] | None = None,
+    dataset_id: str | None = None,
 ) -> BundleMetadata:
     """Read a bundle directory into promoted metadata.
 
@@ -311,21 +316,22 @@ def parse_bundle(
         errors.append(INVALID_TASK_NAME_MESSAGE)
 
     canary_present = instruction_has_canary(root)
+    readmes = {
+        path.relative_to(root).as_posix(): path.read_text(
+            encoding="utf-8", errors="replace"
+        )
+        for path in sorted(root.glob("README*"))
+        if path.is_file()
+    }
+    taxonomy = extract_taxonomy(raw, dataset, readmes, dataset_id)
 
     return BundleMetadata(
         org=org,
         name=name,
         title=_first_str(task_table.get("title"), metadata.get("title")) or name,
         summary=_first_str(task_table.get("description"), metadata.get("description")),
-        domain=_first_str(
-            metadata.get("domain"),
-            metadata.get("category"),
-            metadata.get("upstream_domain"),
-            profile.get("domain"),
-        )
-        or _domain_from_description(task_table.get("description"))
-        or _first_str(fallback_domain)
-        or "uncategorized",
+        domain=taxonomy.domain,
+        category=taxonomy.category,
         difficulty=_first_str(metadata.get("difficulty")),
         tags=_semantic_tags(
             _string_list(metadata.get("tags"), task_table.get("keywords"))
@@ -355,17 +361,6 @@ def _first_str(*candidates: Any) -> str | None:
     return None
 
 
-def _domain_from_description(value: Any) -> str | None:
-    """Read a converter's ``Domain / task-id: prompt`` description prefix."""
-    description = _first_str(value)
-    if description is None:
-        return None
-    domain, separator, remainder = description.partition(" / ")
-    if not separator or ":" not in remainder:
-        return None
-    return _first_str(domain)
-
-
 def _string_list(*candidates: Any) -> list[str]:
     """Union of the string lists given, order-preserving and deduplicated.
 
@@ -392,82 +387,19 @@ def _words(value: str) -> tuple[str, ...]:
     return tuple(re.findall(r"[a-z0-9]+", value.casefold()))
 
 
-def _task_keywords(root: Path) -> set[str]:
-    try:
-        document = tomllib.loads((root / "task.toml").read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
-        return set()
-    task = document.get("task")
-    metadata = document.get("metadata")
-    task_table = task if isinstance(task, dict) else {}
-    metadata_table = metadata if isinstance(metadata, dict) else {}
-    return {
-        value.casefold()
-        for value in _string_list(
-            task_table.get("keywords"), metadata_table.get("tags")
-        )
-    }
-
-
-def infer_dataset_domain(
-    description: str | None,
-    task_roots: list[Path],
-    *,
-    fallback: str,
-) -> str:
-    """Choose a conservative semantic fallback for domain-less bundles."""
-    prose = " ".join(_words(description or ""))
-    for phrase, domain in _SEMANTIC_DOMAINS:
-        if " ".join(_words(phrase)) in prose:
-            return domain
-
-    keyword_sets = [_task_keywords(root) for root in task_roots]
-    if not keyword_sets or any(not values for values in keyword_sets):
-        return fallback
-    common = set.intersection(*keyword_sets)
-    keyword_domains = {
-        domain
-        for keyword in common
-        for phrase, domain in _SEMANTIC_DOMAINS
-        if set(_words(phrase)).issubset(_words(keyword))
-    }
-    if len(keyword_domains) == 1:
-        return keyword_domains.pop()
-    if len(keyword_domains) > 1:
-        return fallback
-    fallback_words = set(_words(fallback))
-    prose_words = set(_words(description or ""))
-    scored: list[tuple[int, str]] = []
-    for keyword in common:
-        words = tuple(word for word in _words(keyword) if word not in fallback_words)
-        if len(words) < 2 or not set(words).issubset(prose_words):
-            continue
-        scored.append((len(words), keyword))
-    if not scored:
-        return fallback
-    scored.sort(reverse=True)
-    if len(scored) > 1 and scored[0][0] == scored[1][0]:
-        return fallback
-    return " ".join(word.capitalize() for word in _words(scored[0][1]))
-
-
 def infer_dataset_summary(
     name: str,
     description: str | None,
     task_roots: list[Path],
-    *,
-    fallback_domain: str,
 ) -> str:
     """Keep source prose or synthesize one bounded deterministic summary."""
     if description is not None and description.strip():
         return description.strip()
     basename = name.rsplit("/", 1)[-1]
     title = " ".join(word.capitalize() for word in _words(basename)) or name
-    domain = infer_dataset_domain(None, task_roots, fallback=fallback_domain)
-    domain_title = " ".join(word.capitalize() for word in _words(domain))
     count = len(task_roots)
     noun = "task" if count == 1 else "tasks"
-    return f"{title} is a {domain_title} benchmark containing {count} {noun}."
+    return f"{title} is a benchmark containing {count} {noun}."
 
 
 def _app_slugs(environment: dict[str, Any], profile: dict[str, Any]) -> list[str]:
@@ -532,6 +464,8 @@ class PreparedBundle:
     digest: str
     #: Where the bytes live in object storage.
     stored: StoredObject
+    #: Catalog identity used to attribute non-mutating match suggestions.
+    catalog_dataset_id: str | None = None
 
     @property
     def archive_digest(self) -> str:
@@ -543,7 +477,8 @@ async def prepare_bundle(
     source_dir: Path,
     *,
     layered: bool = False,
-    fallback_domain: str = "uncategorized",
+    dataset: dict[str, object] | None = None,
+    dataset_id: str | None = None,
 ) -> PreparedBundle:
     """Parse, hash, and store a bundle -- everything before indexing.
 
@@ -559,7 +494,7 @@ async def prepare_bundle(
     can only be read by something that knows which is which -- so the choice
     belongs to the caller that also owns the store.
     """
-    metadata = parse_bundle(source_dir, fallback_domain=fallback_domain)
+    metadata = parse_bundle(source_dir, dataset=dataset, dataset_id=dataset_id)
     digest = harbor_content_digest(source_dir)
     # Deterministic re-pack, so identical content lands on one blob.
     stored = (
@@ -567,7 +502,12 @@ async def prepare_bundle(
         if layered
         else await storage.put_dir(source_dir)
     )
-    return PreparedBundle(metadata=metadata, digest=digest, stored=stored)
+    return PreparedBundle(
+        metadata=metadata,
+        digest=digest,
+        stored=stored,
+        catalog_dataset_id=dataset_id,
+    )
 
 
 async def index_prepared_bundle(
@@ -577,6 +517,7 @@ async def index_prepared_bundle(
     *,
     forked_from_digest: str | None = None,
     provenance: TaskProvenance | None = None,
+    persist_taxonomy: bool = False,
 ) -> IngestResult:
     """Index one already-stored bundle, one row per version.
 
@@ -591,6 +532,11 @@ async def index_prepared_bundle(
     the window R25 exists to close. `provenance` defaults to the column's own
     default; a fork passes the parent's so forking a benchmark task can never
     quietly upgrade it into something listable (SPEC 8.6).
+
+    `persist_taxonomy` is deliberately independent of provenance. Only a
+    canonical dataset publication may extend the shared benchmark vocabulary;
+    standalone, private, fork, and authoring paths keep their extracted values
+    on the task without registering terms or suggestions.
     """
     metadata = prepared.metadata
     digest = prepared.digest
@@ -651,6 +597,13 @@ async def index_prepared_bundle(
         )
     ) or 1
 
+    taxonomy = await resolve_taxonomy(
+        session,
+        ExtractedTaxonomy(domain=metadata.domain, category=metadata.category),
+        catalog_dataset_id=prepared.catalog_dataset_id,
+        source_task_id=metadata.qualified_name,
+        persist=persist_taxonomy,
+    )
     task = Task(
         org=metadata.org,
         name=metadata.name,
@@ -660,7 +613,8 @@ async def index_prepared_bundle(
         contributor_id=principal.user_id,
         title=metadata.title,
         summary=metadata.summary,
-        domain=metadata.domain,
+        domain=taxonomy.domain,
+        category=taxonomy.category,
         difficulty=metadata.difficulty,
         tags=metadata.tags,
         profile_version=metadata.profile_version,

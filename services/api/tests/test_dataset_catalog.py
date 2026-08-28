@@ -1,15 +1,14 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 from pathlib import Path
 
 import pytest
 
-import ge_api.services.dataset_catalog as dataset_catalog_module
 from ge_api.services.dataset_catalog import (
     CatalogCheckoutRefused,
-    clean_git_revision,
     load_catalog_snapshot,
     parse_catalog_snapshot,
 )
@@ -24,6 +23,10 @@ def _catalog_bytes(*datasets: dict[str, object]) -> bytes:
         ).encode()
         + b"\n"
     )
+
+
+def _digest(raw: bytes) -> str:
+    return f"sha256:{hashlib.sha256(raw).hexdigest()}"
 
 
 def _entry(
@@ -63,11 +66,7 @@ def test_catalog_snapshot_preserves_logical_entries_sharing_a_root() -> None:
         ),
     )
 
-    snapshot = parse_catalog_snapshot(
-        raw,
-        catalog_commit="b" * 40,
-        plugin_commit="c" * 40,
-    )
+    snapshot = parse_catalog_snapshot(raw)
 
     assert len(snapshot.entries) == 2
     assert {entry.definition.logical_key for entry in snapshot.entries} == {
@@ -81,34 +80,41 @@ def test_catalog_snapshot_preserves_logical_entries_sharing_a_root() -> None:
         ),
     }
     assert snapshot.catalog_digest.startswith("sha256:")
-    assert {entry.definition.adapter_version for entry in snapshot.entries} == {
-        "plugin@" + "c" * 40
+    assert {entry.definition.adapter_name for entry in snapshot.entries} == {
+        "catalog-adoption"
     }
+    assert {entry.definition.adapter_version for entry in snapshot.entries} == {"1"}
 
 
-def test_mapping_digest_ignores_unrelated_catalog_commits() -> None:
-    raw = _catalog_bytes(
-        _entry(
-            dataset_id="example/stable",
-            manifest_path="example/tasks/dataset.toml",
-            tasks_path="example/tasks",
-        )
+def test_mapping_digest_covers_the_complete_row_without_cross_row_churn() -> None:
+    stable = _entry(
+        dataset_id="example/stable",
+        manifest_path="example/tasks/dataset.toml",
+        tasks_path="example/tasks",
     )
+    unrelated = _entry(
+        dataset_id="example/unrelated",
+        manifest_path="unrelated/tasks/dataset.toml",
+        tasks_path="unrelated/tasks",
+    )
+    first = parse_catalog_snapshot(_catalog_bytes(stable, unrelated))
 
-    first = parse_catalog_snapshot(
-        raw,
-        catalog_commit="a" * 40,
-        plugin_commit="c" * 40,
-    )
-    second = parse_catalog_snapshot(
-        raw,
-        catalog_commit="b" * 40,
-        plugin_commit="c" * 40,
-    )
+    changed_unrelated = dict(unrelated, images=["example/image:latest"])
+    second = parse_catalog_snapshot(_catalog_bytes(stable, changed_unrelated))
+    changed_stable = dict(stable, images=["example/image:latest"])
+    third = parse_catalog_snapshot(_catalog_bytes(changed_stable, unrelated))
 
     assert (
         first.entries[0].definition.mapping_digest
         == second.entries[0].definition.mapping_digest
+    )
+    assert (
+        first.entries[1].definition.mapping_digest
+        != second.entries[1].definition.mapping_digest
+    )
+    assert (
+        first.entries[0].definition.mapping_digest
+        != third.entries[0].definition.mapping_digest
     )
 
 
@@ -122,11 +128,7 @@ def test_catalog_snapshot_keeps_over_limit_dataset_with_typed_blocker() -> None:
         )
     )
 
-    snapshot = parse_catalog_snapshot(
-        raw,
-        catalog_commit="b" * 40,
-        plugin_commit="c" * 40,
-    )
+    snapshot = parse_catalog_snapshot(raw)
 
     assert len(snapshot.entries) == 1
     assert snapshot.entries[0].blockers == ("resource_limit:max_tasks:25000",)
@@ -141,9 +143,7 @@ def test_catalog_readiness_blocked_is_an_actionable_pipeline_blocker() -> None:
                 tasks_path="example/tasks",
                 readiness="blocked",
             )
-        ),
-        catalog_commit="b" * 40,
-        plugin_commit="c" * 40,
+        )
     )
 
     assert snapshot.entries[0].blockers == ("catalog_readiness:blocked",)
@@ -158,63 +158,30 @@ def test_catalog_snapshot_reports_incoherent_paths_as_catalog_invalid() -> None:
     entry["path"] = "another-root"
 
     with pytest.raises(CatalogCheckoutRefused, match="catalog_invalid"):
-        parse_catalog_snapshot(
-            _catalog_bytes(entry),
-            catalog_commit="b" * 40,
-            plugin_commit="c" * 40,
-        )
+        parse_catalog_snapshot(_catalog_bytes(entry))
 
 
-def _git(repo: Path, *args: str) -> str:
-    return subprocess.run(
-        ["git", *args],
-        cwd=repo,
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.strip()
-
-
-def test_clean_git_revision_refuses_tracked_and_untracked_drift(tmp_path: Path) -> None:
-    repo = tmp_path / "catalog"
-    repo.mkdir()
-    _git(repo, "init", "-q")
-    _git(repo, "config", "user.name", "Dataset Test")
-    _git(repo, "config", "user.email", "dataset@example.test")
-    tracked = repo / "catalog.json"
-    tracked.write_text("{}\n")
-    _git(repo, "add", "catalog.json")
-    _git(repo, "commit", "-qm", "fixture")
-    expected = _git(repo, "rev-parse", "HEAD")
-
-    assert clean_git_revision(repo) == expected
-
-    tracked.write_text('{"changed":true}\n')
-    with pytest.raises(CatalogCheckoutRefused, match="checkout_dirty"):
-        clean_git_revision(repo)
-
-    _git(repo, "checkout", "--", "catalog.json")
-    (repo / "untracked.txt").write_text("not pinned\n")
-    with pytest.raises(CatalogCheckoutRefused, match="checkout_dirty"):
-        clean_git_revision(repo)
-
-
-def test_catalog_load_names_the_checkout_role_without_leaking_its_path(
+def test_catalog_load_reads_one_file_without_running_a_subprocess(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    catalog = tmp_path / "catalog-secret-path"
-    converter = tmp_path / "converter-secret-path"
+    root = tmp_path / "catalog"
+    root.mkdir()
+    raw = _catalog_bytes(
+        _entry(
+            dataset_id="example/data",
+            manifest_path="example/tasks/dataset.toml",
+            tasks_path="example/tasks",
+        )
+    )
+    (root / "catalog.json").write_bytes(raw)
 
-    def revision(checkout: Path) -> str:
-        if checkout == catalog:
-            return "a" * 40
-        raise CatalogCheckoutRefused("checkout_dirty")
+    def subprocess_forbidden(*args: object, **kwargs: object) -> None:
+        raise AssertionError((args, kwargs))
 
-    monkeypatch.setattr(dataset_catalog_module, "clean_git_revision", revision)
+    monkeypatch.setattr(subprocess, "run", subprocess_forbidden)
 
-    with pytest.raises(CatalogCheckoutRefused) as caught:
-        load_catalog_snapshot(catalog, converter)
+    snapshot = load_catalog_snapshot(root)
 
-    assert caught.value.code == "checkout_dirty"
-    assert caught.value.detail == "converter checkout"
-    assert str(converter) not in str(caught.value)
+    assert snapshot.catalog_digest == _digest(raw)
+    assert snapshot.entries[0].definition.adapter_name == "catalog-adoption"
+    assert snapshot.entries[0].definition.adapter_version == "1"

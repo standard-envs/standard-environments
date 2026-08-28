@@ -24,7 +24,12 @@ from pathlib import Path
 import pytest
 import sqlalchemy as sa
 
-from ge_api.db.tables import Task, ValidityGateResult
+from ge_api.db.tables import (
+    Task,
+    TaskTaxonomySuggestion,
+    TaskTaxonomyTerm,
+    ValidityGateResult,
+)
 from ge_api.services.bundles import (
     BundleError,
     archive_dir,
@@ -32,12 +37,12 @@ from ge_api.services.bundles import (
     extract_upload,
     harbor_content_digest,
     index_prepared_bundle,
-    infer_dataset_domain,
     infer_dataset_summary,
     ingest_bundle,
     parse_bundle,
     prepare_bundle,
 )
+from ge_api.services.task_taxonomy import TaxonomyCandidate
 from ge_api.testing import API_ROOT, SHARED_TASK_BUNDLE_DIR, as_user, write_bundle
 from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import Principal, Role
@@ -112,7 +117,10 @@ def test_parse_promotes_only_queryable_metadata(bundle_dir: Path) -> None:
     assert metadata.name == "widget"
     assert metadata.qualified_name == "acme/widget"
     assert metadata.difficulty == "medium"
-    assert metadata.domain == "accounting"
+    assert metadata.domain is None
+    assert metadata.category == TaxonomyCandidate(
+        "accounting", "task.metadata.category"
+    )
     # Tags union `[metadata] tags` with `[task] keywords`, order preserved.
     assert metadata.tags == ["reconciliation", "spreadsheets"]
     assert metadata.task_format_version == "1.0"
@@ -135,7 +143,9 @@ def test_parse_derives_domain_from_structured_task_description(
     document = document.replace('category = "accounting"\n', "")
     task_toml.write_text(document)
 
-    assert parse_bundle(bundle_dir).domain == "Bioinformatics"
+    assert parse_bundle(bundle_dir).domain == TaxonomyCandidate(
+        "Bioinformatics", "task.task.description:domain-prefix"
+    )
 
 
 def test_parse_promotes_upstream_domain_metadata(bundle_dir: Path) -> None:
@@ -145,10 +155,92 @@ def test_parse_promotes_upstream_domain_metadata(bundle_dir: Path) -> None:
     )
     task_toml.write_text(document)
 
-    assert parse_bundle(bundle_dir).domain == "Backend"
+    assert parse_bundle(bundle_dir).domain == TaxonomyCandidate(
+        "Backend", "task.metadata.upstream_domain"
+    )
 
 
-def test_dataset_domain_uses_description_and_shared_task_keywords(
+async def test_index_projects_separate_dataset_fallbacks(
+    session, bundle_storage, users, bundle_dir
+) -> None:
+    task_toml = bundle_dir / "task.toml"
+    task_toml.write_text(task_toml.read_text().replace('category = "accounting"\n', ""))
+    prepared = await prepare_bundle(
+        bundle_storage,
+        bundle_dir,
+        dataset={"domain": "Healthcare", "category": "Analysis"},
+        dataset_id="example/healthcare",
+    )
+
+    result = await index_prepared_bundle(
+        session,
+        Principal(user_id=users["admin"], role=Role.ADMIN),
+        prepared,
+        provenance=TaskProvenance.BENCHMARK_REFERENCE,
+    )
+
+    assert prepared.catalog_dataset_id == "example/healthcare"
+    assert (result.task.domain, result.task.category) == ("Healthcare", "Analysis")
+
+
+async def test_prepared_index_keeps_taxonomy_local_by_default(
+    session, bundle_storage, users, bundle_dir
+) -> None:
+    session.add(
+        TaskTaxonomyTerm(
+            kind="category",
+            normalized_key="analysis",
+            canonical_label="Analysis",
+        )
+    )
+    await session.flush()
+    task_toml = bundle_dir / "task.toml"
+    task_toml.write_text(task_toml.read_text().replace('category = "accounting"\n', ""))
+    prepared = await prepare_bundle(
+        bundle_storage,
+        bundle_dir,
+        dataset={"category": "Analysys"},
+        dataset_id="example/private-authoring",
+    )
+
+    result = await index_prepared_bundle(
+        session,
+        Principal(user_id=users["admin"], role=Role.ADMIN),
+        prepared,
+        provenance=TaskProvenance.BENCHMARK_REFERENCE,
+    )
+
+    assert result.task.category == "Analysys"
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(TaskTaxonomyTerm))
+        == 1
+    )
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count()).select_from(TaskTaxonomySuggestion)
+        )
+        == 0
+    )
+
+
+async def test_standalone_ingest_keeps_missing_taxonomy_null(
+    session, bundle_storage, users, bundle_dir
+) -> None:
+    task_toml = bundle_dir / "task.toml"
+    task_toml.write_text(task_toml.read_text().replace('category = "accounting"\n', ""))
+
+    result = await ingest_bundle(
+        session,
+        bundle_storage,
+        Principal(user_id=users["admin"], role=Role.ADMIN),
+        bundle_dir,
+    )
+
+    assert result.task.domain is None
+    assert result.task.category is None
+
+
+def test_bundle_keeps_semantic_tags_without_inferring_a_domain(
     tmp_path: Path,
 ) -> None:
     roots: list[Path] = []
@@ -167,55 +259,12 @@ def test_dataset_domain_uses_description_and_shared_task_keywords(
         )
         roots.append(root)
 
-    assert (
-        infer_dataset_domain(
-            "AA-Briefcase-Lite is a private-equity commercial-due-diligence scenario.",
-            roots,
-            fallback="aa-briefcase",
-        )
-        == "Private Equity"
-    )
-    assert (
-        "commercial-due-diligence"
-        in parse_bundle(roots[0], fallback_domain="Private Equity").tags
-    )
+    metadata = parse_bundle(roots[0])
+    assert "commercial-due-diligence" in metadata.tags
+    assert metadata.domain is None
 
 
-def test_dataset_domain_keeps_fallback_when_keyword_evidence_is_ambiguous(
-    bundle_dir: Path,
-) -> None:
-    task_toml = bundle_dir / "task.toml"
-    task_toml.write_text(
-        task_toml.read_text()
-        .replace('category = "accounting"\n', "")
-        .replace(
-            'keywords = ["reconciliation", "spreadsheets"]',
-            'keywords = ["financial-analysis", "risk-assessment"]',
-        )
-    )
-
-    assert (
-        infer_dataset_domain(
-            "A benchmark for financial analysis and risk assessment.",
-            [bundle_dir],
-            fallback="deliverable-rubric",
-        )
-        == "deliverable-rubric"
-    )
-
-
-def test_dataset_domain_keeps_fallback_when_task_keywords_are_not_utf8(
-    bundle_dir: Path,
-) -> None:
-    (bundle_dir / "task.toml").write_bytes(b"\xff\xfe")
-
-    assert (
-        infer_dataset_domain(None, [bundle_dir], fallback="deliverable-rubric")
-        == "deliverable-rubric"
-    )
-
-
-def test_dataset_summary_uses_a_controlled_common_keyword_domain(
+def test_dataset_summary_does_not_invent_a_domain(
     tmp_path: Path,
 ) -> None:
     roots: list[Path] = []
@@ -238,9 +287,8 @@ def test_dataset_summary_uses_a_controlled_common_keyword_domain(
             "aa-briefcase/lite",
             None,
             roots,
-            fallback_domain="aa-briefcase",
         )
-        == "Lite is a Private Equity benchmark containing 2 tasks."
+        == "Lite is a benchmark containing 2 tasks."
     )
 
 

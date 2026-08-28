@@ -54,7 +54,12 @@ export function TaskInspector({ taskId }: { taskId: string }) {
         <b className="font-mono text-[12.5px] font-medium">{task.name}</b>
         <span className="font-mono text-[10.5px] text-faint">v{task.version}</span>
         <StateChip state={task.state} provenance={task.provenance} />
-        <Chip tone="taxonomy">{task.domain}</Chip>
+        {task.domain ? (
+          <Chip tone="taxonomy">Domain · {task.domain}</Chip>
+        ) : null}
+        {task.category ? (
+          <Chip tone="taxonomy">Category · {task.category}</Chip>
+        ) : null}
         <Chip title={task.digest}>{task.digest.slice(0, 13)}…</Chip>
         <div className="flex-1" />
         <Link href={`/tasks/${task.id}`}>

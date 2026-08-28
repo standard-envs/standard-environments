@@ -105,7 +105,6 @@ from ge_api.services.bundles import (
     PreparedBundle,
     TaskIdentityInAuthoring,
     index_prepared_bundle,
-    infer_dataset_domain,
     lock_task_identity,
     prepare_bundle,
 )
@@ -424,8 +423,8 @@ async def _classify_locked(
             )
         )
         if any(
-            row.digest != task.record.bundle_digest
-            or row.archive_digest != task.record.bundle_manifest_digest
+            row.digest == task.record.bundle_digest
+            and row.archive_digest != task.record.bundle_manifest_digest
             for row in task_rows
         ):
             raise PublicationRefused("task_identity_conflict", kind="task")
@@ -850,18 +849,14 @@ class PostgresDatasetPublisher:
         if manifest_receipt.size_bytes != len(validated.manifest_bytes):
             raise PublicationRefused("publication_conflict", kind="storage")
         prepared_tasks: list[PreparedBundle] = []
-        dataset_family = validated.manifest.dataset.name.partition("/")[0]
-        dataset_domain = infer_dataset_domain(
-            validated.manifest.dataset.description,
-            [task.snapshot for task in validated.tasks],
-            fallback=dataset_family,
-        )
+        dataset_metadata = validated.manifest.dataset.model_dump(mode="python")
         for task in validated.tasks:
             prepared = await prepare_bundle(
                 self._storage,
                 task.snapshot,
                 layered=True,
-                fallback_domain=dataset_domain,
+                dataset=dataset_metadata,
+                dataset_id=validated.manifest.dataset.name,
             )
             _require_receipt(prepared.digest, task.record.bundle_digest)
             _require_receipt(
@@ -1003,6 +998,7 @@ class PostgresDatasetPublisher:
                         self._principal,
                         prepared,
                         provenance=TaskProvenance.BENCHMARK_REFERENCE,
+                        persist_taxonomy=True,
                     )
                 )
             except TaskIdentityInAuthoring as exc:

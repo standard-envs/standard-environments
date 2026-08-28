@@ -19,11 +19,17 @@ A chip reading "3" that filters to 2 rows is worse than no chip.
 from __future__ import annotations
 
 import hashlib
+from datetime import UTC, datetime
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import Task
+from ge_api.db.tables import (
+    CanonicalDatasetPublication,
+    CanonicalDatasetTask,
+    Dataset,
+    Task,
+)
 from ge_api.testing import as_user
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
@@ -37,6 +43,7 @@ async def _task(
     *,
     name: str,
     domain: str,
+    category: str | None = None,
     difficulty: str | None = "medium",
     visibility: TaskVisibility = TaskVisibility.BENCHMARK,
     provenance: TaskProvenance = TaskProvenance.BENCHMARK_REFERENCE,
@@ -51,6 +58,7 @@ async def _task(
         contributor_id=contributor_id,
         title=name.title(),
         domain=domain,
+        category=category,
         difficulty=difficulty,
         state=ReviewState.DRAFT,
         provenance=provenance,
@@ -72,10 +80,20 @@ async def corpus(session: AsyncSession, users) -> None:
     Uneven because the chips are *ranked* by count: equal counts everywhere
     would let a wrong `ORDER BY` pass.
     """
-    await _task(session, name="bank-a", domain="Investment Banking")
-    await _task(session, name="bank-b", domain="Investment Banking")
+    await _task(
+        session, name="bank-a", domain="Investment Banking", category="Research"
+    )
+    await _task(
+        session, name="bank-b", domain="Investment Banking", category="Analysis"
+    )
     await _task(session, name="bank-c", domain="Investment Banking")
-    await _task(session, name="law-a", domain="Legal", difficulty="hard")
+    await _task(
+        session,
+        name="law-a",
+        domain="Legal",
+        category="Research",
+        difficulty="hard",
+    )
     await _task(session, name="law-b", domain="Legal", difficulty="hard")
     await _task(session, name="med-a", domain="Medicine", difficulty=None)
 
@@ -97,6 +115,33 @@ async def test_domain_facet_tallies_the_corpus(client, corpus) -> None:
         ("Medicine", 1),
     ]
     assert body["total"] == 6
+
+
+async def test_domain_and_category_filters_compose_with_and(client, corpus) -> None:
+    response = await client.get(
+        "/tasks",
+        params={
+            "domain": "Investment Banking",
+            "category": "Research",
+            "visibility": "benchmark",
+        },
+        headers=as_user(READER),
+    )
+
+    assert response.status_code == 200, response.text
+    assert {(row["domain"], row["category"]) for row in response.json()["items"]} == {
+        ("Investment Banking", "Research")
+    }
+
+
+async def test_category_facet_omits_nulls(client, corpus) -> None:
+    response = await client.get(
+        "/tasks/facets", params={"field": "category"}, headers=as_user(READER)
+    )
+
+    assert response.status_code == 200, response.text
+    assert _values(response.json()) == [("Research", 2), ("Analysis", 1)]
+    assert response.json()["total"] == 6
 
 
 async def test_facets_route_is_not_swallowed_by_the_task_id_route(
@@ -289,6 +334,115 @@ async def test_superseded_versions_are_excluded(client, session, corpus) -> None
     assert dict(_values(body))["Medicine"] == 2, (
         "a superseded version was counted; the chip now disagrees with ?domain="
     )
+
+
+async def test_dataset_facets_keep_a_superseded_pinned_version(
+    client, session, users
+) -> None:
+    """A named dataset's facets describe its exact pinned task versions.
+
+    The catalog view hides superseded tasks, but dataset membership pins an
+    exact version. Its facet totals and values must therefore use the same
+    exception as ``GET /tasks?dataset_id=`` or the facet can disagree with the
+    list it filters.
+    """
+    successor = await _task(
+        session,
+        name="pinned-successor",
+        domain="Current domain",
+        category="Current category",
+    )
+    pinned = await _task(
+        session,
+        name="pinned-original",
+        domain="Archived domain",
+        category="Archived category",
+        superseded_by=successor,
+    )
+    dataset = Dataset(
+        name="pinned-facets",
+        org="harbor",
+        version="1.0.0",
+        description="Pinned facet regression corpus",
+        content_hash="sha256:" + hashlib.sha256(b"pinned-facets-content").hexdigest(),
+        task_count=1,
+    )
+    session.add(dataset)
+    await session.flush()
+    session.add(
+        CanonicalDatasetPublication(
+            dataset_id=dataset.dataset_id,
+            name=dataset.name,
+            version=dataset.version,
+            source_revision_kind="git_commit",
+            source_revision_value=hashlib.sha256(b"pinned-facets-source").hexdigest()[
+                :40
+            ],
+            manifest_digest="sha256:"
+            + hashlib.sha256(b"pinned-facets-manifest").hexdigest(),
+            manifest_format="ge.harbor-dataset-manifest/v1",
+            converter_name="harbor-convert",
+            converter_version="0.4.1",
+            converter_source_commit=hashlib.sha256(
+                b"pinned-facets-converter"
+            ).hexdigest()[:40],
+            converter_mapping_digest="sha256:"
+            + hashlib.sha256(b"pinned-facets-mapping").hexdigest(),
+            harbor_version="1.2.3",
+            source_upstream="https://example.invalid/pinned-facets",
+            source_digest="sha256:"
+            + hashlib.sha256(b"pinned-facets-source-digest").hexdigest(),
+            license_expression="Apache-2.0",
+            license_source="https://example.invalid/LICENSE",
+            notices=[],
+            source_published_at=datetime(2026, 6, 18, tzinfo=UTC),
+            created_by="dev-admin",
+        )
+    )
+    await session.flush()
+    session.add(
+        CanonicalDatasetTask(
+            dataset_id=dataset.dataset_id,
+            ordinal=0,
+            source_task_id="pinned-original",
+            harbor_name="harbor/pinned-original",
+            bundle_path="tasks/pinned-original",
+            task_id=pinned.task_id,
+            task_digest=pinned.digest,
+            bundle_manifest_digest="sha256:"
+            + hashlib.sha256(b"pinned-facets-bundle").hexdigest(),
+            step_count=1,
+            verifier_environment_mode="separate",
+            environment_type="docker",
+            criterion_count=1,
+            dimensions=["correctness"],
+            app_identities=["pinned-facets-app"],
+        )
+    )
+    await session.flush()
+
+    facet = (
+        await client.get(
+            "/tasks/facets",
+            params={"dataset_id": str(dataset.dataset_id), "field": "category"},
+            headers=as_user(READER),
+        )
+    ).json()
+    filtered = (
+        await client.get(
+            "/tasks",
+            params={
+                "dataset_id": str(dataset.dataset_id),
+                "category": "Archived category",
+                "visibility": "benchmark",
+            },
+            headers=as_user(READER),
+        )
+    ).json()
+
+    assert facet["total"] == filtered["total"] == 1
+    assert _values(facet) == [("Archived category", 1)]
+    assert [item["task_id"] for item in filtered["items"]] == [str(pinned.task_id)]
 
 
 async def test_an_unfacetable_field_is_refused(client, corpus) -> None:

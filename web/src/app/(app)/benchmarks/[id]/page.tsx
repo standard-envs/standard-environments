@@ -5,8 +5,14 @@ export default async function BenchmarkDetailPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ sector?: string }>;
+  searchParams: Promise<{ domain?: string; category?: string; sector?: string }>;
 }) {
-  const [{ id }, { sector }] = await Promise.all([params, searchParams]);
-  return <BenchmarkDetail datasetId={id} initialSector={sector ?? ""} />;
+  const [{ id }, search] = await Promise.all([params, searchParams]);
+  return (
+    <BenchmarkDetail
+      datasetId={id}
+      initialDomain={search.domain ?? search.sector ?? ""}
+      initialCategory={search.category ?? ""}
+    />
+  );
 }

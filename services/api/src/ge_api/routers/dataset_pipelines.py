@@ -62,7 +62,6 @@ async def sync_dataset_pipeline_catalog(
         snapshot = await asyncio.to_thread(
             load_catalog_snapshot,
             settings.dataset_catalog_root,
-            settings.dataset_converter_root,
         )
     except CatalogCheckoutRefused as exc:
         raise HTTPException(
@@ -73,9 +72,7 @@ async def sync_dataset_pipeline_catalog(
     return DatasetCatalogSyncRead(
         active=report.active,
         blocked=report.blocked,
-        catalog_commit=snapshot.catalog_commit,
         catalog_digest=snapshot.catalog_digest,
-        plugin_commit=snapshot.plugin_commit,
     )
 
 

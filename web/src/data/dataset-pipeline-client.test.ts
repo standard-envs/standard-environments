@@ -33,9 +33,7 @@ function definitionWire(overrides: Record<string, unknown> = {}) {
     adapter_name: "archipelago-to-harbor",
     adapter_version: `plugin@${"b".repeat(40)}`,
     mapping_digest: `sha256:${"c".repeat(64)}`,
-    catalog_commit: "d".repeat(40),
     catalog_digest: `sha256:${"e".repeat(64)}`,
-    plugin_commit: "f".repeat(40),
     blocked_reasons: [],
     active: true,
     observed_at: "2026-08-26T12:00:00Z",
@@ -150,9 +148,7 @@ describe("dataset pipeline client", () => {
         response({
           active: 76,
           blocked: 8,
-          catalog_commit: "a".repeat(40),
           catalog_digest: `sha256:${"b".repeat(64)}`,
-          plugin_commit: "c".repeat(40),
         }),
       )
       .mockResolvedValueOnce(response(runWire({ status: "queued", stage: "queued" })))
@@ -163,7 +159,11 @@ describe("dataset pipeline client", () => {
     const started = await startDatasetPipelineRun(DEFINITION_ID, "dev-admin");
     const cancelled = await cancelDatasetPipelineRun(RUN_ID, "dev-admin");
 
-    expect(sync).toMatchObject({ active: 76, blocked: 8 });
+    expect(sync).toEqual({
+      active: 76,
+      blocked: 8,
+      catalogDigest: `sha256:${"b".repeat(64)}`,
+    });
     expect(started.status).toBe("queued");
     expect(cancelled.status).toBe("cancel_requested");
     expect(request.mock.calls.map(([url]) => url)).toEqual([

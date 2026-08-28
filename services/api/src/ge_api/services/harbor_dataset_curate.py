@@ -95,6 +95,7 @@ from ge_api.services.harbor_dataset_import import (
     _validate_manifest,
     _write_all,
 )
+from ge_api.services.task_taxonomy import extract_taxonomy
 from ge_core.harbor.scaffold import SUPPORTED_HARBOR_VERSION
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
@@ -619,6 +620,8 @@ def _dataset_record(raw: bytes) -> tuple[DatasetRecord, tuple[_Member, ...]]:
             name=table.get("name", ""),
             version=table.get("version", ""),
             description=table.get("description"),
+            domain=table.get("domain"),
+            category=table.get("category"),
             source_revision=SourceRevision(
                 kind="sha256", value=hashlib.sha256(raw).hexdigest()
             ),
@@ -626,6 +629,39 @@ def _dataset_record(raw: bytes) -> tuple[DatasetRecord, tuple[_Member, ...]]:
     except ValidationError as exc:
         raise CurationRefused("dataset_toml_invalid", str(exc)) from exc
     return record, tuple(parsed)
+
+
+def _dataset_readme_taxonomy(
+    reader: LocalManifestReader,
+    root_fd: int,
+    limits: ImportLimits,
+    dataset: DatasetRecord,
+    source_tasks_path: PurePosixPath,
+) -> DatasetRecord:
+    """Fill missing dataset taxonomy from explicit README markers only."""
+    readmes: dict[str, str] = {}
+    for path in (PurePosixPath("README.md"), source_tasks_path / "README.md"):
+        try:
+            content = reader.read_manifest(root_fd, path, limits)
+        except _Refusal:
+            continue
+        readmes[path.as_posix()] = content.decode("utf-8", errors="replace")
+    extracted = extract_taxonomy(
+        task={},
+        dataset=dataset.model_dump(mode="python"),
+        readmes=readmes,
+        dataset_id=dataset.name,
+    )
+    return dataset.model_copy(
+        update={
+            "domain": dataset.domain
+            or (extracted.domain.raw_value if extracted.domain is not None else None),
+            "category": dataset.category
+            or (
+                extracted.category.raw_value if extracted.category is not None else None
+            ),
+        }
+    )
 
 
 def _walk(
@@ -1000,6 +1036,9 @@ def curate_dataset(
             with _refusals(source_manifest_path.as_posix()):
                 raw = reader.read_manifest(root_fd, source_manifest_path, limits)
             dataset, members = _dataset_record(raw)
+            dataset = _dataset_readme_taxonomy(
+                reader, root_fd, limits, dataset, source_tasks_path
+            )
             if limit is not None:
                 if limit < 1:
                     raise CurationRefused("limit_invalid", f"--limit {limit}")
@@ -1052,7 +1091,6 @@ def curate_dataset(
                     dataset.name,
                     dataset.description,
                     [root / task.bundle_path for task in tasks],
-                    fallback_domain=dataset.name.partition("/")[0],
                 )
             }
         )

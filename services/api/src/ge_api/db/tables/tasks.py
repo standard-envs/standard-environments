@@ -89,6 +89,7 @@ class Task(Base):
         sa.CheckConstraint("version >= 1", name="version_positive"),
         digest_check("forked_from_digest"),
         sa.Index("ix_tasks_domain_state", "domain", "state"),
+        sa.Index("ix_tasks_category_state", "category", "state"),
         # Every read path filters on visibility, and most of them filter on it
         # together with the owner -- "mine, or public, or shared with me". A
         # composite in that order serves both halves of the predicate from one
@@ -207,7 +208,9 @@ class Task(Base):
     summary: Mapped[str | None] = mapped_column(sa.Text)
     #: Free-form by design: the catalog's domains are product data, and an enum
     #: here would mean a migration every time a new vertical appears.
-    domain: Mapped[str] = mapped_column(sa.Text, nullable=False, index=True)
+    domain: Mapped[str | None] = mapped_column(sa.Text, index=True)
+    #: Work type, independent of the subject-area `domain`.
+    category: Mapped[str | None] = mapped_column(sa.Text)
     #: Matches Harbor's `Difficulty` vocabulary (easy/medium/hard/unknown) but
     #: is not constrained to it -- Harbor may add members, and a task we cannot
     #: index because their enum grew is a worse failure than a loose string.

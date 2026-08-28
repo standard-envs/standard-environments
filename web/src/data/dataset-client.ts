@@ -40,7 +40,7 @@ const BENCHMARK_PROVENANCE = "benchmark_reference";
 
 const ROUTE_ABSENT = new Set([404, 405, 501]);
 
-/** See the call site in `fetchSectorFacets` for why 422 is absent-ish there. */
+/** See the taxonomy-facet call site for why 422 is absent-ish there. */
 const FACETS_ROUTE_ABSENT: ReadonlySet<number> = new Set([422]);
 
 const trialPageWireSchema = z.object({
@@ -273,7 +273,8 @@ export interface CorpusTask {
   readonly org: string;
   readonly name: string;
   readonly title: string;
-  readonly domain: string;
+  readonly domain: string | null;
+  readonly category: string | null;
   readonly difficulty: string | null;
   readonly state: TaskState;
   readonly version: number;
@@ -294,6 +295,7 @@ export interface CorpusTaskPage {
 export interface CorpusQuery {
   readonly q?: string;
   readonly domain?: string;
+  readonly category?: string;
   /** Scope to one canonical publication's own membership (`?dataset_id=`). */
   readonly datasetId?: string;
   readonly limit?: number;
@@ -309,6 +311,7 @@ function corpusTaskFromWire(
     name: wire.name,
     title: wire.title,
     domain: wire.domain,
+    category: wire.category,
     difficulty: wire.difficulty,
     state: wire.state,
     version: wire.version,
@@ -337,7 +340,7 @@ export async function fetchCorpusTaskPage(
   const limit = query.limit ?? 50;
   const offset = query.offset ?? 0;
   // TODO(PR 80): add `visibility=benchmark` here alongside the provenance
-  // filter, and to the served-facets query in `fetchSectorFacets`, so chip
+  // filter, and to the served-facets query, so chip
   // counts and list counts stay equal.
   const params = new URLSearchParams({
     provenance: BENCHMARK_PROVENANCE,
@@ -346,6 +349,7 @@ export async function fetchCorpusTaskPage(
   });
   if (query.q) params.set("q", query.q);
   if (query.domain) params.set("domain", query.domain);
+  if (query.category) params.set("category", query.category);
   if (query.datasetId) params.set("dataset_id", query.datasetId);
 
   const wire = taskPageWireSchema.parse(
@@ -362,16 +366,17 @@ export async function fetchCorpusTaskPage(
   };
 }
 
-/* ── sectors ──────────────────────────────────────────────────────────── */
+/* ── taxonomy facets ──────────────────────────────────────────────────── */
 
-export interface SectorFacet {
-  /** The exact `tasks.domain` value — pass it straight back as `?domain=`. */
-  readonly sector: string;
+export type TaxonomyField = "domain" | "category";
+
+export interface TaxonomyFacet {
+  readonly value: string;
   readonly taskCount: number;
 }
 
-export interface SectorFacets {
-  readonly items: readonly SectorFacet[];
+export interface TaxonomyFacets {
+  readonly items: readonly TaxonomyFacet[];
   readonly total: number;
   /** True when the tally was derived client-side rather than served. */
   readonly derived: boolean;
@@ -404,11 +409,12 @@ const MAX_DERIVED_PAGES = 10;
  * Shared by the global derived fallback and the per-benchmark tally below —
  * same walk, different `scope`. Bounded by `MAX_DERIVED_PAGES` either way.
  */
-async function deriveSectorFacetsByWalking(
+async function deriveTaxonomyFacetsByWalking(
   devUserId: string,
   scope: CorpusQuery,
+  field: TaxonomyField,
   signal?: AbortSignal,
-): Promise<SectorFacets> {
+): Promise<TaxonomyFacets> {
   const counts = new Map<string, number>();
   let offset = 0;
   let total = 0;
@@ -421,7 +427,8 @@ async function deriveSectorFacetsByWalking(
     );
     total = result.total;
     for (const task of result.items) {
-      counts.set(task.domain, (counts.get(task.domain) ?? 0) + 1);
+      const value = task[field];
+      if (value) counts.set(value, (counts.get(value) ?? 0) + 1);
     }
     offset += result.items.length;
     if (result.items.length === 0 || offset >= result.total) break;
@@ -431,10 +438,10 @@ async function deriveSectorFacetsByWalking(
 
   return {
     items: [...counts.entries()]
-      .map(([sector, taskCount]) => ({ sector, taskCount }))
+      .map(([value, taskCount]) => ({ value, taskCount }))
       // Task count descending is the ranking basis the index states on screen:
       // most-run would need trial visibility to widen past own-trials-only.
-      .sort((a, b) => b.taskCount - a.taskCount || a.sector.localeCompare(b.sector)),
+      .sort((a, b) => b.taskCount - a.taskCount || a.value.localeCompare(b.value)),
     total,
     derived: true,
     truncated,
@@ -442,28 +449,40 @@ async function deriveSectorFacetsByWalking(
 }
 
 /**
- * The sectors one benchmark's own tasks cover, with a task count each.
+ * One benchmark's taxonomy values, with a task count each.
  *
- * `GET /tasks/facets` (see `routers/tasks.py::list_task_facets`) tallies the
- * whole shared corpus and accepts only `field` — there is no benchmark- or
- * dataset-scoping parameter on it, so pairing its result against one
- * benchmark row is what produced the crossed counts this replaces (a
- * sector's *global* count shown as if it belonged to whichever benchmark the
- * card happened to be under). Per-benchmark counts are therefore always
- * derived by walking that benchmark's own membership (`?dataset_id=`, the
- * same filter `GET /tasks` already exposes) and tallying `domain`
- * client-side. The derived corpus row (no real publication yet) has no
- * `dataset_id` to scope by; its "one benchmark" already *is* the whole
- * walked corpus, so it is walked unscoped.
+ * `GET /tasks/facets` (see `routers/tasks.py::list_task_facets`) accepts the
+ * canonical dataset id, so the server tallies only that publication's own
+ * membership. This prevents the old crossed-count bug where a global value
+ * count appeared beside whichever benchmark card happened to be on screen.
+ * The derived corpus row has no canonical dataset id; its "one benchmark"
+ * already is the whole walked corpus, so it is tallied client-side.
  */
-export async function fetchBenchmarkSectorFacets(
+export async function fetchBenchmarkTaxonomyFacets(
   datasetId: string,
+  field: TaxonomyField,
   devUserId: string,
   signal?: AbortSignal,
-): Promise<SectorFacets> {
-  const scope: CorpusQuery =
-    datasetId === DERIVED_CORPUS_ID ? {} : { datasetId };
-  return deriveSectorFacetsByWalking(devUserId, scope, signal);
+): Promise<TaxonomyFacets> {
+  if (datasetId === DERIVED_CORPUS_ID) {
+    return deriveTaxonomyFacetsByWalking(devUserId, {}, field, signal);
+  }
+  const wire = facetWireSchema.parse(
+    await datasetJson(
+      `/tasks/facets?field=${field}&dataset_id=${encodeURIComponent(datasetId)}`,
+      devUserId,
+      signal,
+    ),
+  );
+  return {
+    items: wire.values.map((item) => ({
+      value: item.value,
+      taskCount: item.count,
+    })),
+    total: wire.total,
+    derived: false,
+    truncated: false,
+  };
 }
 
 /**
@@ -495,10 +514,10 @@ export interface BenchmarkTaskNames {
  * already states, so it is read from there rather than guessed from a prefix.
  *
  * Deliberately its own walk rather than a read of the detail page's task
- * table: that table is paged at 50 and carries the user's search and sector
+ * table: that table is paged at 50 and carries the user's search and taxonomy
  * filters, so its rows are a *view* of membership, never membership itself.
  *
- * Bounded by the same cap as the sector tally, and says so when it hits it —
+ * Bounded by the same cap as the taxonomy tally, and says so when it hits it —
  * a silently short walk would drop trials from the tab with no tell.
  */
 export async function fetchBenchmarkTaskNames(
@@ -526,9 +545,9 @@ export async function fetchBenchmarkTaskNames(
 }
 
 /**
- * The sectors the corpus covers, with a task count each.
+ * The taxonomy values the corpus covers, with a task count each.
  *
- * A sector is `tasks.domain` — APEX's vertical ("Investment Banking"), promoted
+ * A domain is `tasks.domain` — APEX's vertical ("Investment Banking"), promoted
  * by `services/bundles.py:312` and filterable as `?domain=`. Nothing is
  * invented here: this counts a column the ingest already fills.
  *
@@ -536,17 +555,18 @@ export async function fetchBenchmarkTaskNames(
  * corpus at the server's own page ceiling. Bounded, labelled on screen, and it
  * disappears the moment the endpoint exists.
  */
-export async function fetchSectorFacets(
+export async function fetchTaxonomyFacets(
+  field: TaxonomyField,
   devUserId: string,
   signal?: AbortSignal,
-): Promise<SectorFacets> {
+): Promise<TaxonomyFacets> {
   const payload = await proposedJson(
     // TODO(PR 80): once the visibility lane lands, send `visibility=benchmark`
     // here AND in `fetchCorpusTaskPage` below. The chip counts come from this
     // tally and the list counts from that query, so a filter added to one and
     // not the other makes "Investment Banking · 37" disagree with the 37 rows
     // the page then shows.
-    `/tasks/facets?field=domain&provenance=${BENCHMARK_PROVENANCE}`,
+    `/tasks/facets?field=${field}&provenance=${BENCHMARK_PROVENANCE}`,
     devUserId,
     signal,
     // UUID route swallow: while `/tasks/facets` does not exist, FastAPI matches
@@ -559,7 +579,7 @@ export async function fetchSectorFacets(
     const wire = facetWireSchema.parse(payload);
     return {
       items: wire.values.map((item) => ({
-        sector: item.value,
+        value: item.value,
         taskCount: item.count,
       })),
       total: wire.total,
@@ -568,7 +588,7 @@ export async function fetchSectorFacets(
     };
   }
 
-  return deriveSectorFacetsByWalking(devUserId, {}, signal);
+  return deriveTaxonomyFacetsByWalking(devUserId, {}, field, signal);
 }
 
 /* ── one task's contents ──────────────────────────────────────────────── */
@@ -644,7 +664,8 @@ export interface TaskInspection {
   readonly version: number;
   readonly title: string;
   readonly summary: string | null;
-  readonly domain: string;
+  readonly domain: string | null;
+  readonly category: string | null;
   readonly difficulty: string | null;
   readonly state: TaskState;
   readonly tags: readonly string[];
@@ -707,6 +728,7 @@ export async function fetchTaskInspection(
     title: detail.title,
     summary: detail.summary,
     domain: detail.domain,
+    category: detail.category,
     difficulty: detail.difficulty,
     state: detail.state,
     tags: detail.tags,

@@ -24,6 +24,7 @@ from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import pytest
+import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
@@ -230,6 +231,34 @@ async def test_list_datasets_is_newest_first_and_paginates(
     second = await client.get("/datasets?limit=1&offset=1", headers=as_user(READER))
     assert [item["dataset_id"] for item in second.json()["items"]] == ordered[1:]
     assert second.json()["offset"] == 1
+
+
+async def test_list_datasets_keeps_only_the_current_publication_per_name(
+    client, session, two_publications
+) -> None:
+    newer_alpha = await _publication(
+        session,
+        name="alpha",
+        version="1.0.1",
+        seed="alpha-newer",
+        task_count=0,
+    )
+    await session.execute(
+        sa.update(CanonicalDatasetPublication)
+        .where(CanonicalDatasetPublication.dataset_id == newer_alpha)
+        .values(created_at=datetime(2027, 1, 1, tzinfo=UTC))
+    )
+    await session.flush()
+
+    page = (await client.get("/datasets", headers=as_user(READER))).json()
+
+    assert page["total"] == 2
+    assert [item["name"] for item in page["items"]].count("alpha") == 1
+    alpha = next(item for item in page["items"] if item["name"] == "alpha")
+    assert alpha["dataset_id"] == str(newer_alpha)
+    for dataset_id in (two_publications["alpha"], newer_alpha):
+        response = await client.get(f"/datasets/{dataset_id}", headers=as_user(READER))
+        assert response.status_code == 200
 
 
 async def test_list_datasets_requires_a_principal(client, two_publications) -> None:
