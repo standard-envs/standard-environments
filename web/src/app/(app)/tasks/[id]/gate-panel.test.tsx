@@ -128,6 +128,7 @@ describe("GatePanel", () => {
               model: "claude-sonnet-4-6",
               criteria: [
                 { id: "taskgen_quality", outcome: "pass", explanation: "checked" },
+                { id: "security", outcome: "pass", explanation: null },
               ],
             },
           }
@@ -147,6 +148,7 @@ describe("GatePanel", () => {
     expect(report).toHaveTextContent("claude-code · claude-sonnet-4-6");
     expect(report).toHaveTextContent("taskgen_quality");
     expect(report).toHaveTextContent("checked");
+    expect(report).toHaveTextContent("No explanation retained.");
   });
 
   it("keeps a refusal next to the control that caused it", async () => {

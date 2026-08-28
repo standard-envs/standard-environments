@@ -133,7 +133,13 @@ def _job_result(trials: list[dict[str, Any]]) -> dict[str, Any]:
 class _LadderRunner:
     """Answers nop, oracle, and the check child, each in its own job."""
 
-    def __init__(self, digest: str, *, check_failed: str | None = None) -> None:
+    def __init__(
+        self,
+        digest: str,
+        *,
+        check_failed: str | None = None,
+        check_reasoning: str | None = "checked",
+    ) -> None:
         self.digest = digest
         self.check_failed = check_failed
         self.agents_run: list[str] = []
@@ -172,7 +178,7 @@ class _LadderRunner:
                         "name": name,
                         "value": 0 if name == check_failed else 1,
                         "raw": "fail" if name == check_failed else "pass",
-                        "reasoning": "checked",
+                        **({"reasoning": check_reasoning} if check_reasoning else {}),
                     }
                     for name in criteria
                 ],
@@ -496,6 +502,32 @@ async def test_task_workspace_reports_pending_then_running_rung_lifecycle(
         ("oracle", "not_run"),
         ("check", "not_run"),
     ]
+
+
+async def test_task_detail_keeps_a_completed_report_without_explanations(
+    client, session, gated_task, claude_credential, bundle_storage, tmp_path
+) -> None:
+    """Outcome evidence remains visible when Harbor retained no prose."""
+    _, gate = await _drive(
+        session,
+        gated_task,
+        bundle_storage,
+        tmp_path / "bundles",
+        credential_id=claude_credential.credential_id,
+        quality_estimated_usd=0.10,
+        runner=_LadderRunner(gated_task.digest, check_reasoning=None),
+    )
+    assert gate is not None and gate.passed
+
+    response = await client.get(
+        f"/tasks/{gated_task.task_id}", headers=as_user(CONTRIBUTOR.user_id)
+    )
+
+    assert response.status_code == 200, response.text
+    report = response.json()["validity_gate"]["analyze_report"]
+    assert report is not None
+    assert report["criteria"]
+    assert all(criterion["explanation"] is None for criterion in report["criteria"])
 
 
 async def test_a_failed_check_criterion_keeps_the_gate_shut(

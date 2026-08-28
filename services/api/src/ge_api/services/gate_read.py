@@ -151,10 +151,7 @@ async def read_task_validity_gate(
             )
         )
         if criteria and all(
-            row.raw in ("pass", "fail", "not_applicable")
-            and row.reasoning is not None
-            and bool(row.reasoning.strip())
-            for row in criteria
+            row.raw in ("pass", "fail", "not_applicable") for row in criteria
         ):
             read.analyze_report = AnalyzeReportRead(
                 trial_id=quality.trial_id,
@@ -164,7 +161,7 @@ async def read_task_validity_gate(
                     AnalyzeCriterionRead(
                         id=row.criterion_id,
                         outcome=cast(AnalyzeOutcome, row.raw),
-                        explanation=cast(str, row.reasoning),
+                        explanation=row.reasoning,
                     )
                     for row in criteria
                 ],

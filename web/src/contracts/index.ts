@@ -285,7 +285,7 @@ export type TaskProvenance = "contributed" | "benchmark_reference";
 export interface AnalyzeCriterion {
   readonly id: string;
   readonly outcome: "pass" | "fail" | "not_applicable";
-  readonly explanation: string;
+  readonly explanation: string | null;
 }
 
 export interface AnalyzeReport {
@@ -294,8 +294,10 @@ export interface AnalyzeReport {
   readonly criteria: readonly AnalyzeCriterion[];
 }
 
+export type GateCheckId = "schema" | "canary" | "nop" | "oracle" | "check";
+
 export interface GateCheck {
-  readonly id: string;
+  readonly id: GateCheckId;
   readonly label: string;
   /**
    * `not_run` is not `fail`: a rung that has never been asked has told us

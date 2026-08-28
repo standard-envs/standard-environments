@@ -178,7 +178,7 @@ class AnalyzeCriterionRead(BaseModel):
 
     id: str
     outcome: AnalyzeOutcome
-    explanation: str
+    explanation: str | None
 
 
 class AnalyzeReportRead(BaseModel):

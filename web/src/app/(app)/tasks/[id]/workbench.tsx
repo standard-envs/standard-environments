@@ -747,7 +747,7 @@ export function GatePanel({
                   <span>{criterion.outcome.replace("_", " ")}</span>
                 </div>
                 <p className="mt-1 whitespace-pre-wrap text-muted">
-                  {criterion.explanation}
+                  {criterion.explanation ?? "No explanation retained."}
                 </p>
               </article>
             ))}

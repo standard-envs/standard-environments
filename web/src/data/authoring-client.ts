@@ -66,7 +66,7 @@ export const gateWireSchema = z.object({
         z.object({
           id: z.string().min(1),
           outcome: z.enum(["pass", "fail", "not_applicable"]),
-          explanation: z.string().min(1),
+          explanation: z.string().min(1).nullable(),
         }),
       ),
     })
@@ -884,17 +884,8 @@ function rungCheck(
   target: number,
   running: boolean,
 ): GateCheck {
-  const recorded = gate?.rungs.find((rung) => rung.rung === id);
-  if (recorded) {
-    return {
-      id,
-      label,
-      kind: "check",
-      status: recorded.status === "pending" ? "running" : recorded.status,
-      offerable: recorded.status === "not_run",
-      ...(recorded.trial_id ? { trialId: recorded.trial_id } : {}),
-    };
-  }
+  const recorded = recordedRungCheck(id, label, gate);
+  if (recorded) return recorded;
   if (!gate || (reward === null && exceptions === null)) {
     return {
       id,
@@ -924,6 +915,23 @@ function rungCheck(
     kind: "check",
     status: reward === target ? "pass" : "fail",
     ...(reward === target ? {} : { detail: `scored ${reward}` }),
+  };
+}
+
+function recordedRungCheck(
+  id: "nop" | "oracle" | "check",
+  label: string,
+  gate: GateWire | null,
+): GateCheck | null {
+  const recorded = gate?.rungs.find((rung) => rung.rung === id);
+  if (!recorded) return null;
+  return {
+    id,
+    label,
+    kind: "check",
+    status: recorded.status === "pending" ? "running" : recorded.status,
+    offerable: recorded.status === "not_run",
+    ...(recorded.trial_id ? { trialId: recorded.trial_id } : {}),
   };
 }
 
@@ -1004,16 +1012,12 @@ function checkRung(
   climbing: boolean,
 ): GateCheck {
   const label = "check · harbor analyze";
-  const recorded = gate?.rungs.find((rung) => rung.rung === "check");
+  const recorded = recordedRungCheck("check", label, gate);
   if (recorded) {
     const report = gate?.analyze_report;
     return {
-      id: "check",
-      label,
-      kind: "check",
-      status: recorded.status === "pending" ? "running" : recorded.status,
-      ...(recorded.trial_id ? { trialId: recorded.trial_id } : {}),
-      ...(report && report.trial_id === recorded.trial_id
+      ...recorded,
+      ...(report && report.trial_id === recorded.trialId
         ? {
             report: {
               agent: report.agent,
