@@ -132,6 +132,8 @@ class DatasetRecord(_ClosedModel):
     name: NonEmpty
     version: NonEmpty
     description: str | None
+    domain: str | None = None
+    category: str | None = None
     source_revision: SourceRevision
 
 

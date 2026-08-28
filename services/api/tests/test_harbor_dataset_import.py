@@ -1210,7 +1210,7 @@ async def test_already_converted_dataset_imports_without_source_adapter(
     ]
 
 
-async def test_pipeline_uses_dataset_family_when_bundle_has_no_domain(
+async def test_pipeline_keeps_taxonomy_null_when_bundle_and_dataset_have_none(
     canonical_import: ValidatedDatasetImport,
     publisher_factory: PublisherFactory,
     session: AsyncSession,
@@ -1222,7 +1222,8 @@ async def test_pipeline_uses_dataset_family_when_bundle_has_no_domain(
     assert report.status == "accepted"
     task = await session.scalar(sa.select(TaskRow))
     assert task is not None
-    assert task.domain == "fixture"
+    assert task.domain is None
+    assert task.category is None
 
 
 async def test_invalid_member_aborts_dataset_publication(
