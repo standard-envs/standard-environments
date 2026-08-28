@@ -8,6 +8,7 @@ index is a later workflow with its own verification and approval boundary.
 from __future__ import annotations
 
 import asyncio
+import re
 import shutil
 import tempfile
 import tomllib
@@ -23,7 +24,7 @@ import tomlkit.exceptions
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.authoring_schemas import DraftConfigPatch
+from ge_api.authoring_schemas import AuthoringCompileRequest, DraftConfigPatch
 from ge_api.db.tables import (
     DraftQualityCheckRun,
     DraftRevision,
@@ -46,6 +47,13 @@ from ge_api.services.bundles import (
 from ge_api.services.forks import ForkRefused, fork_identity, rewrite_task_name
 from ge_api.services.gate import materialise_bundle
 from ge_api.services.visibility import may_edit, visible_to
+from ge_core.harbor.authoring import (
+    AuthoringCompileError,
+    ConfigOperation,
+    compile_task_toml,
+)
+from ge_core.harbor.authoring_paths import AuthoringPathError, editable_authoring_path
+from ge_core.harbor.authoring_schema import task_authoring_schema
 from ge_core.harbor.scaffold import build_task_scaffold, write_task_scaffold
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
@@ -68,9 +76,13 @@ MAX_TREE_ENTRIES = 100_000
 MAX_AUTHORING_READ_CONCURRENCY = 8
 MAX_PATH_BYTES = 1024
 MAX_PATH_COMPONENT_BYTES = 255
+MAX_COMPILE_TEXT_BYTES = 16 * 1024 * 1024
+_SECRET_KEY = re.compile(r"(?:KEY|SECRET|TOKEN|PASSWORD|CREDENTIAL|AUTH)", re.I)
+_EMPTY_ENV_REFERENCE = re.compile(r"^\$\{[A-Za-z_][A-Za-z0-9_]*:-\}$")
 
 _EDITABLE_ROOTS = frozenset({"instruction.md", "task.toml"})
 _EDITABLE_DIRS = frozenset({"tests", "solution"})
+_PRESERVED_AUTHORING_DIRS = frozenset({"environment", "solution", "tests"})
 _STORAGE_CAPABILITIES = (
     "get_bytes",
     "put_bytes",
@@ -110,6 +122,7 @@ class AuthoringStorageUnavailable(AuthoringError, RuntimeError):
 
 
 type AuthoringActionCode = Literal[
+    "schema_conflict",
     "spend_refused",
     "credential_conflict",
     "gate_run_refused",
@@ -167,6 +180,14 @@ class AuthoringFile:
     revision_id: UUID
     path: str
     content: str
+
+
+@dataclass(frozen=True, slots=True)
+class AuthoringCompilePreview:
+    draft: AuthoringDraft
+    task_toml: str
+    config: dict
+    changed: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -324,6 +345,30 @@ def _editable_path(raw: str) -> str:
     if path in _EDITABLE_DIRS:
         raise AuthoringValidationError(f"{path} is a directory, not an editable file")
     return path
+
+
+def _batch_editable_path(raw: str) -> str:
+    if raw == "task.toml":
+        return raw
+    try:
+        return editable_authoring_path(raw)
+    except AuthoringPathError as exc:
+        raise AuthoringValidationError(str(exc)) from exc
+
+
+def _prune_empty_parent_directories(
+    entries: list[LayerEntry], deleted_paths: set[str]
+) -> list[LayerEntry]:
+    updated = entries
+    for path in deleted_paths:
+        for parent in PurePosixPath(path).parents:
+            relative = parent.as_posix()
+            if relative == "." or relative in _PRESERVED_AUTHORING_DIRS:
+                break
+            prefix = f"{relative}/"
+            if not any(entry.path.startswith(prefix) for entry in updated):
+                updated = [entry for entry in updated if entry.path != relative]
+    return updated
 
 
 async def _draft_row(
@@ -1280,6 +1325,263 @@ async def patch_draft_config(
     )
 
 
+def _validate_secret_references(value: object) -> None:
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key == "env" and isinstance(item, dict):
+                for env_key, env_value in item.items():
+                    if _SECRET_KEY.search(str(env_key)) and not (
+                        isinstance(env_value, str)
+                        and _EMPTY_ENV_REFERENCE.fullmatch(env_value)
+                    ):
+                        raise AuthoringValidationError(
+                            f"secret-like environment key {env_key!r} must use "
+                            "an empty env reference"
+                        )
+            _validate_secret_references(item)
+    elif isinstance(value, list):
+        for item in value:
+            _validate_secret_references(item)
+
+
+def _validate_candidate_entries(entries: list[LayerEntry]) -> None:
+    if len(entries) > MAX_TREE_ENTRIES:
+        raise AuthoringValidationError("draft tree has too many entries")
+    by_path: dict[str, LayerEntry] = {}
+    by_case: dict[str, str] = {}
+    for entry in entries:
+        if entry.path in by_path:
+            raise AuthoringValidationError(f"duplicate bundle path: {entry.path}")
+        folded = entry.path.casefold()
+        if folded in by_case and by_case[folded] != entry.path:
+            raise AuthoringValidationError(
+                f"case-colliding bundle paths: {by_case[folded]} and {entry.path}"
+            )
+        by_path[entry.path] = entry
+        by_case[folded] = entry.path
+    for path in by_path:
+        for parent in PurePosixPath(path).parents:
+            relative = parent.as_posix()
+            if relative == ".":
+                break
+            ancestor = by_path.get(relative)
+            if ancestor is not None and not ancestor.directory:
+                raise AuthoringValidationError(
+                    f"{path} is nested below bundle file {relative}"
+                )
+
+
+async def _candidate_gitignore_lines(
+    storage: ObjectStorage,
+    entries: list[LayerEntry],
+    replacements: dict[str, tuple[bytes, int]],
+    removals: set[str],
+) -> list[str] | None:
+    if ".gitignore" in removals:
+        return None
+    replacement = replacements.get(".gitignore")
+    if replacement is not None:
+        return replacement[0].decode("utf-8").splitlines()
+    entry = next(
+        (item for item in entries if item.path == ".gitignore" and not item.directory),
+        None,
+    )
+    if entry is None:
+        return None
+    data = await _read_entry(storage, tuple(entries), ".gitignore")
+    try:
+        return data.decode("utf-8").splitlines()
+    except UnicodeDecodeError as exc:
+        raise AuthoringValidationError("draft .gitignore is not UTF-8") from exc
+
+
+async def compile_draft(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    draft_id: UUID,
+    request: AuthoringCompileRequest,
+    *,
+    persist: bool,
+) -> AuthoringCompilePreview:
+    storage = _require_layered_storage(storage)
+    current_schema = task_authoring_schema()["schema_digest"]
+    if request.schema_digest != current_schema:
+        raise AuthoringActionRefused(
+            "authoring schema changed; reload before saving",
+            code="schema_conflict",
+            status_code=409,
+        )
+    config_paths = [tuple(operation.path) for operation in request.config_operations]
+    if any(
+        len(path) > 32
+        or sum(len(str(part).encode("utf-8")) for part in path) > MAX_PATH_BYTES
+        or any(
+            len(str(part).encode("utf-8")) > MAX_PATH_COMPONENT_BYTES for part in path
+        )
+        for path in config_paths
+    ):
+        raise AuthoringValidationError("config operation path is too long")
+    if len(config_paths) != len(set(config_paths)):
+        raise AuthoringValidationError("config operations contain duplicate paths")
+    if any(
+        left != right and (left[: len(right)] == right or right[: len(left)] == left)
+        for index, left in enumerate(config_paths)
+        for right in config_paths[index + 1 :]
+    ):
+        raise AuthoringValidationError("config operations contain overlapping paths")
+    file_paths = [mutation.path for mutation in request.file_mutations]
+    if len(file_paths) != len(set(file_paths)):
+        raise AuthoringValidationError("file mutations contain duplicate paths")
+    text_bytes = sum(
+        len((mutation.content or "").encode("utf-8"))
+        for mutation in request.file_mutations
+    )
+    if text_bytes > MAX_COMPILE_TEXT_BYTES:
+        raise AuthoringValidationError("compile text exceeds 16 MiB")
+    draft_row = await _draft_row(session, principal, draft_id)
+    current = await _current_revision(session, draft_row)
+    if current.revision_id != request.expected_revision_id:
+        raise AuthoringConflict(
+            "draft changed since it was read; reload before saving",
+            current_revision_id=current.revision_id,
+        )
+    entries = list(await _manifest_entries(storage, current))
+    task_data = await _read_entry(storage, tuple(entries), "task.toml")
+    if APP_SELECTION_BASE_MARKER in task_data.decode("utf-8"):
+        raise AuthoringValidationError(
+            "task.toml contains reserved app-selection metadata; deselect apps first"
+        )
+    try:
+        compiled = compile_task_toml(
+            task_data.decode("utf-8"),
+            [
+                ConfigOperation(
+                    operation.op,
+                    tuple(operation.path),
+                    operation.value,
+                    operation.index,
+                    operation.from_index,
+                )
+                for operation in request.config_operations
+            ],
+        )
+    except (UnicodeDecodeError, AuthoringCompileError) as exc:
+        raise AuthoringValidationError(str(exc)) from exc
+    expected_name = f"{draft_row.org}/{draft_row.name}"
+    if compiled.config.get("task", {}).get("name") != expected_name:
+        raise AuthoringValidationError(
+            f"task.toml identity [task].name must remain {expected_name!r}"
+        )
+    _validate_secret_references(compiled.config)
+    replacements: dict[str, tuple[bytes, int]] = {}
+    removals: set[str] = set()
+    if compiled.changed:
+        rendered = compiled.task_toml.encode("utf-8")
+        if len(rendered) > MAX_FILE_BYTES:
+            raise AuthoringValidationError("rendered task.toml exceeds 2 MiB")
+        replacements["task.toml"] = (rendered, REGULAR_MODE)
+    existing_files = {entry.path for entry in entries if not entry.directory}
+    for mutation in request.file_mutations:
+        path = _batch_editable_path(mutation.path)
+        if path == "task.toml":
+            raise AuthoringValidationError(
+                "task.toml is edited through config operations"
+            )
+        if mutation.op == "delete":
+            if path in {"instruction.md"}:
+                raise AuthoringValidationError(f"draft file {path} is required")
+            if path in existing_files:
+                removals.add(path)
+            continue
+        if mutation.content is None:
+            raise AuthoringValidationError("write_text requires content")
+        data = mutation.content.encode("utf-8")
+        if len(data) > MAX_FILE_BYTES:
+            raise AuthoringValidationError("draft file exceeds 2 MiB")
+        old = next((entry for entry in entries if entry.path == path), None)
+        mode = (
+            int(mutation.mode, 8)
+            if mutation.mode
+            else (old.mode if old and old.mode is not None else REGULAR_MODE)
+        )
+        replacements[path] = (data, mode)
+    candidate_ignore = await _candidate_gitignore_lines(
+        storage, entries, replacements, removals
+    )
+    changed_paths = set(replacements) | removals
+    updated = [entry for entry in entries if entry.path not in changed_paths]
+    updated = _prune_empty_parent_directories(updated, removals)
+    for path, (data, mode) in replacements.items():
+        for parent in PurePosixPath(path).parents:
+            relative = parent.as_posix()
+            if relative != "." and not any(entry.path == relative for entry in updated):
+                updated.append(LayerEntry(path=relative, directory=True))
+        updated.append(
+            LayerEntry(
+                path=path,
+                digest=digest_bytes(data),
+                size=len(data),
+                mode=mode,
+            )
+        )
+    _validate_candidate_entries(updated)
+    for entry in updated:
+        if (
+            not entry.directory
+            and entry.path != ".gitignore"
+            and is_harbor_ignored_path(entry.path, gitignore_lines=candidate_ignore)
+        ):
+            raise AuthoringValidationError(
+                f"candidate .gitignore excludes bundle file {entry.path}"
+            )
+    manifest = encode_layer_manifest(updated)
+    if len(manifest) > MAX_MANIFEST_BYTES:
+        raise AuthoringValidationError("draft manifest exceeds 16 MiB")
+    changed = digest_bytes(manifest) != current.manifest_digest
+    snapshot = _snapshot(draft_row, current)
+    if not persist or not changed:
+        return AuthoringCompilePreview(
+            snapshot, compiled.task_toml, compiled.config, changed
+        )
+    for data, _mode in replacements.values():
+        stored = await storage.put_bytes(data)
+        digest = digest_bytes(data)
+        if stored.digest != digest:
+            raise AuthoringValidationError(
+                "object storage returned the wrong file digest"
+            )
+    stored_manifest = await storage.put_bytes(manifest, content_type=CONTENT_TYPE)
+    manifest_digest = digest_bytes(manifest)
+    if stored_manifest.digest != manifest_digest:
+        raise AuthoringValidationError(
+            "object storage returned the wrong manifest digest"
+        )
+    with tempfile.TemporaryDirectory(prefix="ge-authoring-compile-") as temporary:
+        root = Path(temporary) / "bundle"
+        await storage.materialise_dir(manifest_digest, root)
+        harbor_digest = harbor_content_digest(root)
+    locked_draft, locked_current = await _locked_revision(
+        session, principal, draft_id, request.expected_revision_id
+    )
+    await _require_editable_revision(session, locked_current.revision_id)
+    revision = DraftRevision(
+        revision_id=uuid4(),
+        draft_id=locked_draft.draft_id,
+        parent_revision_id=locked_current.revision_id,
+        sequence=locked_current.sequence + 1,
+        manifest_digest=manifest_digest,
+        harbor_digest=harbor_digest,
+        created_by=principal.user_id,
+    )
+    session.add(revision)
+    locked_draft.current_revision_id = revision.revision_id
+    await session.flush()
+    return AuthoringCompilePreview(
+        _snapshot(locked_draft, revision), compiled.task_toml, compiled.config, True
+    )
+
+
 def _validate_against_harbor_schema(raw: dict) -> None:
     from harbor.models.task.config import TaskConfig
     from pydantic import ValidationError
@@ -1321,13 +1623,7 @@ async def delete_draft_file(
     if existing is None:
         raise AuthoringNotFound(f"draft has no file {path}")
     updated = [entry for entry in entries if entry.path != path]
-    for parent in PurePosixPath(path).parents:
-        relative = parent.as_posix()
-        if relative in {".", "tests", "solution"}:
-            break
-        prefix = f"{relative}/"
-        if not any(entry.path.startswith(prefix) for entry in updated):
-            updated = [entry for entry in updated if entry.path != relative]
+    updated = _prune_empty_parent_directories(updated, {path})
     revision = await _append_manifest_revision(
         session,
         storage,

@@ -165,6 +165,31 @@ export const draftWorkspaceWireSchema = z.object({
   active_job_status: z.string().nullable(),
   active_live_trial_ids: z.array(z.string()),
   validity_gate: gateWireSchema.nullable().default(null),
+  config: z.record(z.string(), jsonValue).default({}),
+  tree: z.object({
+    entries: z.array(
+      z.object({
+        path: z.string().min(1),
+        directory: z.boolean(),
+        digest: z.string().nullable(),
+        size_bytes: z.number().int().nonnegative().nullable(),
+      }),
+    ),
+    total: z.number().int().nonnegative(),
+    limit: z.number().int().nonnegative(),
+    offset: z.number().int().nonnegative(),
+  }).default({ entries: [], total: 0, limit: 0, offset: 0 }),
+  diagnostics: z.array(
+    z.object({
+      severity: z.enum(["error", "warning", "info"]),
+      code: z.string(),
+      message: z.string(),
+      config_path: z.array(z.union([z.string(), z.number().int()])).nullable(),
+      file_path: z.string().nullable(),
+      source: z.enum(["harbor", "ge_profile", "provider", "authoring"]),
+    }),
+  ).default([]),
+  schema_digest: digest.default(`sha256:${"0".repeat(64)}`),
 });
 
 export type DraftWorkspaceWire = z.infer<typeof draftWorkspaceWireSchema>;
@@ -296,6 +321,57 @@ export interface DraftAuthoringWorkspace {
   readonly baseImageId: string | null;
   readonly criteria: CriteriaSet;
   readonly gate: readonly GateCheck[];
+  readonly taskToml: string;
+  readonly config: Readonly<Record<string, JsonValue>>;
+  readonly tree: readonly AuthoringTreeEntry[];
+  readonly diagnostics: readonly AuthoringDiagnostic[];
+  readonly schemaDigest: string;
+}
+
+export interface AuthoringTreeEntry {
+  readonly path: string;
+  readonly directory: boolean;
+  readonly digest: string | null;
+  readonly sizeBytes: number | null;
+}
+
+export interface AuthoringDiagnostic {
+  readonly severity: "error" | "warning" | "info";
+  readonly code: string;
+  readonly message: string;
+  readonly configPath: readonly (string | number)[] | null;
+  readonly filePath: string | null;
+  readonly source: "harbor" | "ge_profile" | "provider" | "authoring";
+}
+
+export type AuthoringConfigOperation = {
+  readonly op: "set" | "remove" | "insert" | "move" | "delete";
+  readonly path: readonly (string | number)[];
+  readonly value?: JsonValue | null;
+  readonly index?: number;
+  readonly from_index?: number;
+};
+
+export type AuthoringFileMutation = {
+  readonly op: "write_text" | "delete";
+  readonly path: string;
+  readonly content?: string;
+  readonly mode?: "0644" | "0755";
+};
+
+export interface AuthoringTaskSchema {
+  readonly harborVersion: string;
+  readonly schemaVersion: string;
+  readonly schemaDigest: string;
+  readonly root: Record<string, JsonValue>;
+}
+
+export interface AuthoringPreview {
+  readonly taskToml: string;
+  readonly config: Readonly<Record<string, JsonValue>>;
+  readonly diagnostics: readonly AuthoringDiagnostic[];
+  readonly valid: boolean;
+  readonly wouldChange: boolean;
 }
 
 export async function loadDraftAuthoringWorkspace(
@@ -325,7 +401,150 @@ export async function loadDraftAuthoringWorkspace(
     baseImageId: wire.base_image_id,
     criteria: mapCriteria({ ...wire.criteria, revision_id: wire.revision_id }),
     gate: gateChecks(wire.validity_gate),
+    taskToml: wire.task_toml,
+    config: wire.config,
+    tree: wire.tree.entries.map((entry) => ({
+      path: entry.path,
+      directory: entry.directory,
+      digest: entry.digest,
+      sizeBytes: entry.size_bytes,
+    })),
+    diagnostics: wire.diagnostics.map(mapAuthoringDiagnostic),
+    schemaDigest: wire.schema_digest,
   };
+}
+
+const taskSchemaWireSchema = z.object({
+  harbor_version: z.string(),
+  schema_version: z.string(),
+  schema_digest: digest,
+  root: z.record(z.string(), jsonValue),
+});
+
+const previewWireSchema = z.object({
+  task_toml: z.string(),
+  config: z.record(z.string(), jsonValue),
+  diagnostics: draftWorkspaceWireSchema.shape.diagnostics,
+  valid: z.boolean(),
+  would_change: z.boolean(),
+});
+
+const compileWireSchema = previewWireSchema.omit({
+  valid: true,
+  would_change: true,
+}).extend({ draft: draftWireSchema, changed: z.boolean() });
+
+function mapAuthoringDiagnostic(
+  value: z.infer<typeof draftWorkspaceWireSchema>["diagnostics"][number],
+): AuthoringDiagnostic {
+  return {
+    severity: value.severity,
+    code: value.code,
+    message: value.message,
+    configPath: value.config_path,
+    filePath: value.file_path,
+    source: value.source,
+  };
+}
+
+export async function loadAuthoringTaskSchema(
+  principalId: string,
+  signal: AbortSignal,
+): Promise<AuthoringTaskSchema> {
+  const wire = taskSchemaWireSchema.parse(
+    await authoringJson("/authoring/task-schema", principalId, { signal }),
+  );
+  return {
+    harborVersion: wire.harbor_version,
+    schemaVersion: wire.schema_version,
+    schemaDigest: wire.schema_digest,
+    root: wire.root,
+  };
+}
+
+function compileBody(
+  workspace: DraftAuthoringWorkspace,
+  schemaDigest: string,
+  configOperations: readonly AuthoringConfigOperation[],
+  fileMutations: readonly AuthoringFileMutation[],
+) {
+  return JSON.stringify({
+    expected_revision_id: workspace.revisionId,
+    schema_digest: schemaDigest,
+    config_operations: configOperations,
+    file_mutations: fileMutations,
+  });
+}
+
+export async function previewDraftAuthoring(
+  workspace: DraftAuthoringWorkspace,
+  schemaDigest: string,
+  configOperations: readonly AuthoringConfigOperation[],
+  fileMutations: readonly AuthoringFileMutation[],
+  principalId: string,
+  signal: AbortSignal,
+): Promise<AuthoringPreview> {
+  const wire = previewWireSchema.parse(
+    await authoringJson(`/drafts/${workspace.draftId}/preview`, principalId, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: compileBody(workspace, schemaDigest, configOperations, fileMutations),
+      signal,
+    }),
+  );
+  return {
+    taskToml: wire.task_toml,
+    config: wire.config,
+    diagnostics: wire.diagnostics.map(mapAuthoringDiagnostic),
+    valid: wire.valid,
+    wouldChange: wire.would_change,
+  };
+}
+
+export async function compileDraftAuthoring(
+  workspace: DraftAuthoringWorkspace,
+  schemaDigest: string,
+  configOperations: readonly AuthoringConfigOperation[],
+  fileMutations: readonly AuthoringFileMutation[],
+  principalId: string,
+  signal: AbortSignal,
+): Promise<DraftAuthoringWorkspace> {
+  const wire = compileWireSchema.parse(
+    await authoringJson(`/drafts/${workspace.draftId}/compile`, principalId, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: compileBody(workspace, schemaDigest, configOperations, fileMutations),
+      signal,
+    }),
+  );
+  const updated = await loadDraftAuthoringWorkspace(
+    workspace.draftId,
+    principalId,
+    signal,
+  );
+  if (updated.revisionId !== wire.draft.current.revision_id) {
+    throw new Error("Compile did not return one coherent revision");
+  }
+  return updated;
+}
+
+export async function loadDraftTextFile(
+  workspace: DraftAuthoringWorkspace,
+  path: string,
+  principalId: string,
+  signal: AbortSignal,
+): Promise<string> {
+  const wire = fileWireSchema.parse(
+    await authoringJson(
+      `/drafts/${workspace.draftId}/files/${path.split("/").map(encodeURIComponent).join("/")}`,
+      principalId,
+      { signal },
+    ),
+  );
+  if (wire.revision_id !== workspace.revisionId || wire.path !== path) {
+    throw new Error("File response is not from the loaded revision");
+  }
+  return wire.content;
 }
 
 export async function loadAppSelectionCatalog(

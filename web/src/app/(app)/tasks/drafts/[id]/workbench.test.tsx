@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -22,6 +22,7 @@ function workspaceResponse(
   sequence = 1,
   isFork = true,
   appSlugs = ["clock"],
+  schemaDigest = `sha256:${"9".repeat(64)}`,
 ): Response {
   return new Response(
     JSON.stringify({
@@ -76,6 +77,22 @@ function workspaceResponse(
       active_job_status: null,
       active_live_trial_ids: [],
       validity_gate: null,
+      config: {
+        schema_version: "1.4",
+        task: { name: "acme/my-private-fork", version: "1.0.0" },
+        artifacts: [],
+      },
+      tree: {
+        entries: [
+          { path: "instruction.md", directory: false, digest: `sha256:${"d".repeat(64)}`, size_bytes: instruction.length },
+          { path: "environment/", directory: true, digest: null, size_bytes: null },
+        ],
+        total: 2,
+        limit: 2,
+        offset: 0,
+      },
+      diagnostics: [],
+      schema_digest: schemaDigest,
     }),
     { status: 200, headers: { "content-type": "application/json" } },
   );
@@ -87,6 +104,150 @@ afterEach(() => {
 });
 
 describe("DraftWorkbench", () => {
+  it("blocks preview and compile when the rendered schema differs from the draft", async () => {
+    const currentDigest = `sha256:${"8".repeat(64)}`;
+    const fetch = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+      void _init;
+      const url = String(input);
+      if (url.endsWith("/authoring/task-schema")) {
+        return new Response(JSON.stringify({
+          harbor_version: "0.21.0",
+          schema_version: "1.4",
+          schema_digest: currentDigest,
+          root: {
+            type: "object",
+            properties: { artifacts: { title: "Artifacts", type: "array", items: { type: "string" } } },
+          },
+        }), { status: 200 });
+      }
+      if (url.endsWith("/app-catalog/base-images?origin=platform")) {
+        return new Response(JSON.stringify({ items: [] }), { status: 200 });
+      }
+      if (url.includes("/catalog/apps?")) {
+        return new Response(JSON.stringify({ items: [], total: 0, limit: 200, offset: 0 }), { status: 200 });
+      }
+      return workspaceResponse();
+    });
+    vi.stubGlobal("fetch", fetch);
+    render(<DraftWorkbench draftId={DRAFT_ID} />, { wrapper: wrapper() });
+
+    expect(await screen.findByText("The draft schema changed. Reload before compiling.")).toBeInTheDocument();
+    const artifacts = screen.getByLabelText("Artifacts");
+    fireEvent.change(artifacts, { target: { value: '["/tmp/result"]' } });
+    fireEvent.blur(artifacts);
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    expect(fetch.mock.calls.some(([input]) => /\/(preview|compile)$/.test(String(input)))).toBe(false);
+  });
+
+  it("renders schema sections, previews operations, and compiles without a catalog", async () => {
+    const fetch = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+      void _init;
+      const url = String(input);
+      if (url.endsWith("/authoring/task-schema")) {
+        return new Response(JSON.stringify({
+          harbor_version: "0.21.0",
+          schema_version: "1.4",
+          schema_digest: `sha256:${"9".repeat(64)}`,
+          root: {
+            type: "object",
+            properties: {
+              schema_version: { title: "Schema Version", type: "string", default: "1.4" },
+              task: {
+                $ref: "#/$defs/PackageInfo",
+              },
+              artifacts: { title: "Artifacts", type: "array", items: { type: "string" } },
+            },
+            $defs: {
+              PackageInfo: {
+                type: "object",
+                required: ["name", "version"],
+                properties: {
+                  name: { title: "Name", type: "string" },
+                  version: { title: "Version", type: "string" },
+                },
+              },
+            },
+          },
+        }), { status: 200 });
+      }
+      if (url.endsWith("/app-catalog/base-images?origin=platform")) {
+        return new Response(JSON.stringify({ items: [] }), { status: 200 });
+      }
+      if (url.includes("/catalog/apps?")) {
+        return new Response(JSON.stringify({ items: [], total: 0, limit: 200, offset: 0 }), { status: 200 });
+      }
+      if (url.endsWith(`/drafts/${DRAFT_ID}/preview`)) {
+        return new Response(JSON.stringify({
+          task_toml: 'schema_version = "1.4"\nartifacts = ["/tmp/result"]\n',
+          config: {
+            schema_version: "1.4",
+            task: { name: "acme/my-private-fork", version: "1.0.0" },
+            artifacts: ["/tmp/result"],
+          },
+          diagnostics: [],
+          valid: true,
+          would_change: true,
+        }), { status: 200 });
+      }
+      if (url.endsWith(`/drafts/${DRAFT_ID}/compile`)) {
+        return new Response(JSON.stringify({
+          draft: {
+            draft_id: DRAFT_ID,
+            base_task_id: null,
+            org: "acme",
+            name: "my-private-fork",
+            current: {
+              revision_id: "f9469e6b-8100-475a-b64f-132576118cc3",
+              sequence: 2,
+              manifest_digest: `sha256:${"e".repeat(64)}`,
+              harbor_digest: `sha256:${"f".repeat(64)}`,
+            },
+          },
+          task_toml: 'schema_version = "1.4"\nartifacts = ["/tmp/result"]\n',
+          config: { schema_version: "1.4", artifacts: ["/tmp/result"] },
+          diagnostics: [],
+          changed: true,
+        }), { status: 200 });
+      }
+      return workspaceResponse();
+    });
+    vi.stubGlobal("fetch", fetch);
+    const user = (await import("@testing-library/user-event")).default.setup();
+    render(<DraftWorkbench draftId={DRAFT_ID} />, { wrapper: wrapper() });
+
+    expect(await screen.findByText("Harbor 0.21.0 · schema 1.4")).toBeInTheDocument();
+    expect(screen.getByLabelText("Name")).toBeDisabled();
+    expect(screen.getByText("Files")).toBeInTheDocument();
+    expect(screen.getByText("task.toml preview")).toBeInTheDocument();
+    await user.upload(
+      screen.getByLabelText("Upload Harbor YAML"),
+      new File(["artifacts:\n  - /tmp/from-yaml\n"], "task.yaml", { type: "application/yaml" }),
+    );
+    await vi.waitFor(() => expect(fetch.mock.calls.some(([input, init]) =>
+      String(input).endsWith(`/drafts/${DRAFT_ID}/preview`)
+      && String(init?.body).includes("/tmp/from-yaml"),
+    )).toBe(true));
+    const artifacts = screen.getByLabelText("Artifacts");
+    await vi.waitFor(() => expect(artifacts).toHaveValue('[\n  "/tmp/result"\n]'));
+    fireEvent.change(artifacts, { target: { value: '["/tmp/result"]' } });
+    fireEvent.blur(artifacts);
+    expect(await screen.findByText('artifacts = ["/tmp/result"]', { exact: false })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(fetch).toHaveBeenCalledWith(
+      `http://localhost:8000/drafts/${DRAFT_ID}/compile`,
+      expect.objectContaining({ method: "POST" }),
+    );
+    const previewRequest = fetch.mock.calls.find(([input]) => String(input).endsWith(`/drafts/${DRAFT_ID}/preview`));
+    const compileRequest = fetch.mock.calls.find(([input]) => String(input).endsWith(`/drafts/${DRAFT_ID}/compile`));
+    expect(JSON.parse(String(previewRequest?.[1]?.body))).toMatchObject({
+      schema_digest: `sha256:${"9".repeat(64)}`,
+    });
+    expect(JSON.parse(String(compileRequest?.[1]?.body))).toMatchObject({
+      schema_digest: `sha256:${"9".repeat(64)}`,
+    });
+  });
+
   it("loads the coherent returned draft without unsupported criteria controls", async () => {
     const fetch = vi.fn().mockResolvedValue(workspaceResponse());
     vi.stubGlobal("fetch", fetch);

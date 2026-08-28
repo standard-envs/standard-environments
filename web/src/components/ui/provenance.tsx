@@ -44,7 +44,7 @@ export function Provenance({ state, measured, awaiting, className }: ProvenanceP
         className,
       )}
     >
-      <span className="flex items-center gap-1.5 text-faint">
+      <span className="flex items-center gap-1.5 text-muted">
         <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", DOT[state])} aria-hidden />
         {LABEL[state]}
       </span>
@@ -52,7 +52,7 @@ export function Provenance({ state, measured, awaiting, className }: ProvenanceP
       {awaiting ? (
         <>
           <span className="text-faint">·</span>
-          <span className="text-faint">awaiting {awaiting}</span>
+          <span className="text-muted">awaiting {awaiting}</span>
         </>
       ) : null}
     </div>

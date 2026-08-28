@@ -84,7 +84,7 @@ export default function VerifierPanel({ config, data, actions }: Props) {
           </div>
         </div>
 
-        <div className="min-w-0 flex-1 font-mono text-[11.5px] leading-[1.7] text-faint">
+        <div className="min-w-0 flex-1 font-mono text-[11.5px] leading-[1.7] text-muted">
           {voided ? (
             <span className="text-warn">
               void — {data.verifier.exceptionType} raised before a reward file was written.
@@ -303,7 +303,7 @@ function Criterion({
 
         <span className="min-w-0 flex-1">
           <span className="block text-[12.5px] leading-snug">{criterion.label}</span>
-          <span className="mt-0.5 block font-mono text-[10.5px] text-faint">
+          <span className="mt-0.5 block font-mono text-[10.5px] text-muted">
             {criterion.name}
             {config.showWeights ? ` · w ${criterion.weight}` : ""}
             {/* The judge's literal answer, kept beside the number. A "no" on

@@ -34,6 +34,7 @@ type AuthoringErrorCode = Literal[
     "authoring_not_found",
     "authoring_conflict",
     "revision_conflict",
+    "schema_conflict",
     "authoring_validation",
     "request_validation",
     "layered_authoring_unavailable",
@@ -97,6 +98,70 @@ class AuthoringFileWrite(BaseModel):
 
     expected_revision_id: UUID
     content: str
+
+
+class AuthoringConfigOperation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    op: Literal["set", "remove", "insert", "move", "delete"]
+    path: list[str | int] = Field(min_length=1)
+    value: JsonValue | None = None
+    index: int | None = Field(default=None, ge=0)
+    from_index: int | None = Field(default=None, ge=0)
+
+
+class AuthoringFileMutation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    op: Literal["write_text", "delete"]
+    path: str
+    content: str | None = None
+    mode: Literal["0644", "0755"] | None = None
+
+
+class AuthoringCompileRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_revision_id: UUID
+    schema_digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+    config_operations: list[AuthoringConfigOperation] = Field(
+        default_factory=list, max_length=500
+    )
+    file_mutations: list[AuthoringFileMutation] = Field(
+        default_factory=list, max_length=500
+    )
+
+
+class AuthoringDiagnosticRead(BaseModel):
+    severity: Literal["error", "warning", "info"]
+    code: str
+    message: str
+    config_path: list[str | int] | None = None
+    file_path: str | None = None
+    source: Literal["harbor", "ge_profile", "provider", "authoring"]
+
+
+class AuthoringPreviewRead(BaseModel):
+    task_toml: str
+    config: dict[str, JsonValue]
+    diagnostics: list[AuthoringDiagnosticRead]
+    valid: bool
+    would_change: bool
+
+
+class AuthoringCompileRead(BaseModel):
+    draft: AuthoringDraftRead
+    task_toml: str
+    config: dict[str, JsonValue]
+    diagnostics: list[AuthoringDiagnosticRead]
+    changed: bool
+
+
+class AuthoringTaskSchemaRead(BaseModel):
+    harbor_version: str
+    schema_version: str
+    schema_digest: str
+    root: dict[str, JsonValue]
 
 
 class DraftEnvironmentPatch(BaseModel):
@@ -370,6 +435,10 @@ class DraftWorkspaceRead(BaseModel):
     active_job_status: RunStatus | None = None
     active_live_trial_ids: list[str]
     validity_gate: DraftValidityGateRead | None = None
+    config: dict[str, JsonValue]
+    tree: AuthoringTreeRead
+    diagnostics: list[AuthoringDiagnosticRead] = Field(default_factory=list)
+    schema_digest: str
 
 
 class ForkDraftLineageRead(BaseModel):
