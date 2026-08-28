@@ -271,9 +271,12 @@ class LiveTrialPublisher:
             if structured.cursor is not None:
                 self._raw_tailer.evict(trial)
                 return structured
-            return self._raw_tailer.tail(
+            raw = self._raw_tailer.tail(
                 trial, last_step_id=last_step_id, agent_name=agent_name
             )
+            if not raw.projection.steps:
+                return NativeTailResult(raw.projection, None)
+            return raw
         self._tailer.evict(trial)
         return self._raw_tailer.tail(
             trial, last_step_id=last_step_id, agent_name=agent_name
