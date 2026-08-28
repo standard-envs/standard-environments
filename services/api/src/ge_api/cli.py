@@ -2177,8 +2177,16 @@ async def _run_gcpbatch_reconcile(args: argparse.Namespace) -> int:
                 )
             )
         )
-    report = await runner.reconcile(active)  # type: ignore[attr-defined]
+        known = list(
+            await session.scalars(
+                sa.select(JobSubmission.job_id).where(
+                    JobSubmission.environment == "gcpbatch"
+                )
+            )
+        )
+    report = await runner.reconcile(active, known)  # type: ignore[attr-defined]
     print(f"active jobs       {len(active)}")
+    print(f"foreign jobs      {len(report.foreign_jobs)}")
     print(f"kept jobs         {len(report.kept_jobs)}")
     print(f"deleted jobs      {len(report.deleted_jobs)}")
     for name in report.deleted_jobs:

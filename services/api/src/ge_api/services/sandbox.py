@@ -127,8 +127,6 @@ async def resolve_sandbox(
         return settings.runner.environment.value, {}
 
     kwargs: dict[str, Any] = dict(selection.kwargs())
-    # Selects the per-dataset instance template (baked boot image) on the VM side.
-    kwargs["dataset"] = task.org
     task_cas = (
         CasLocation(bucket=settings.storage.bucket, project=settings.storage.project)
         if settings.storage.backend is StorageBackend.GCS

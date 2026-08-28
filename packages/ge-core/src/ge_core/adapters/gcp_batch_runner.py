@@ -101,6 +101,8 @@ class ReconcileReport:
     deleted_jobs: list[str] = field(default_factory=list)
     deleted_secrets: list[str] = field(default_factory=list)
     kept_jobs: list[str] = field(default_factory=list)
+    #: Managed jobs no row in this database explains: another deployment's.
+    foreign_jobs: list[str] = field(default_factory=list)
 
 
 def preflight_reasons(
@@ -691,11 +693,18 @@ class GcpBatchRunner:
 
     # -- reconcile -------------------------------------------------------
 
-    async def reconcile(self, active_job_ids: Iterable[UUID]) -> ReconcileReport:
-        """Provider-first sweep: delete what the estate holds that no live GE
-        job explains, both directions, after the retention window."""
+    async def reconcile(
+        self, active_job_ids: Iterable[UUID], known_job_ids: Iterable[UUID]
+    ) -> ReconcileReport:
+        """Provider-first sweep over the jobs this database knows.
+
+        A managed job with no row here belongs to another deployment sharing
+        the project; it is reported, never cancelled (two workers on two
+        databases cancelled each other's runs on 2026-08-28).
+        """
         clients = await self._c()
         active = {str(job_id) for job_id in active_job_ids}
+        known = {str(job_id) for job_id in known_job_ids} | active
         now = self._clock()
         retention = timedelta(seconds=self._settings.job_retention_seconds)
         report = ReconcileReport()
@@ -703,26 +712,24 @@ class GcpBatchRunner:
         jobs = await clients.batch.list_jobs(f'labels.{MANAGED_LABEL}="true"')
         for view in jobs:
             job_id = view.labels.get(JOB_LABEL)
-            if job_id in active and view.state in LIVE_STATES:
-                report.kept_jobs.append(view.name)
+            if job_id not in known:
+                report.foreign_jobs.append(view.name)
                 continue
             if view.state in LIVE_STATES:
-                # Live but unknown to us: the lease was lost or the row is gone.
-                await clients.batch.cancel_job(view.name)
+                if job_id not in active:
+                    # Live on the estate, terminal here: the lease was lost.
+                    await clients.batch.cancel_job(view.name)
                 report.kept_jobs.append(view.name)
                 continue
             ended = view.events[-1].time if view.events else view.create_time
-            if ended is not None and now - ended < retention and job_id in active:
-                report.kept_jobs.append(view.name)
-                continue
-            if ended is not None and now - ended < retention:
+            if job_id in active or (ended is not None and now - ended < retention):
                 report.kept_jobs.append(view.name)
                 continue
             await clients.batch.delete_job(view.name)
             report.deleted_jobs.append(view.name)
         for secret_id in await clients.secrets.list_secret_ids("ge-job-"):
             job_id = secret_id.removeprefix("ge-job-")
-            if job_id in active:
+            if job_id in active or job_id not in known:
                 continue
             await clients.secrets.delete_secret(secret_id)
             report.deleted_secrets.append(secret_id)

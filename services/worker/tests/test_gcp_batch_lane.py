@@ -80,3 +80,24 @@ async def test_provider_metadata_lands_as_phase_rows(session, users) -> None:
     await session.commit()
     await session.refresh(job, attribute_names=["provider_phases"])
     assert len(job.provider_phases) == 2
+
+
+async def test_the_task_org_selects_the_dataset_template(session, users) -> None:
+    from ge_api.db.tables import Task
+
+    task = Task(
+        org="agencybench",
+        name="backend-scenario1",
+        version=1,
+        digest="sha256:" + "d" * 64,
+        contributor_id="dev-contributor",
+        title="Backend scenario 1",
+    )
+    session.add(task)
+    await session.flush()
+    job = await _enqueue(session, "gcpbatch")
+    job.task_id = task.task_id
+    await session.flush()
+
+    assert await store.task_org(session, job) == "agencybench"
+    assert await store.task_org(session, await _enqueue(session, "docker")) is None

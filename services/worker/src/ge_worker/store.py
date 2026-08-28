@@ -36,7 +36,7 @@ from uuid import UUID, uuid4
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import JobCredential, JobEnv, JobSubmission
+from ge_api.db.tables import JobCredential, JobEnv, JobSubmission, Task
 from ge_api.services.job_env import build_job_env
 from ge_core.models.credential import CredentialRole
 from ge_core.models.job_env import refused_job_env_selector_names
@@ -591,3 +591,10 @@ def _require_lease(job: JobSubmission) -> None:
         raise StaleLease(
             f"job {job.job_id} holds no lease; another worker has taken it over"
         )
+
+
+async def task_org(session: AsyncSession, job: JobSubmission) -> str | None:
+    """The dataset org of a job's task: selects the baked template (121)."""
+    if job.task_id is None:
+        return None
+    return await session.scalar(sa.select(Task.org).where(Task.task_id == job.task_id))

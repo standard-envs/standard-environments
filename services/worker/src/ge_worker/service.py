@@ -361,14 +361,25 @@ class JobService:
             reconcile = getattr(runner, "reconcile", None)
             if reconcile is None:
                 continue
-            active = await session.scalars(
-                sa.select(JobSubmission.job_id).where(
-                    JobSubmission.environment == environment,
-                    JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
+            active = list(
+                await session.scalars(
+                    sa.select(JobSubmission.job_id).where(
+                        JobSubmission.environment == environment,
+                        JobSubmission.status.in_(
+                            (RunStatus.PENDING, RunStatus.RUNNING)
+                        ),
+                    )
+                )
+            )
+            known = list(
+                await session.scalars(
+                    sa.select(JobSubmission.job_id).where(
+                        JobSubmission.environment == environment
+                    )
                 )
             )
             try:
-                report = await reconcile(list(active))
+                report = await reconcile(active, known)
             except Exception:  # noqa: BLE001 -- a sweep must never stop the tick
                 logger.exception("reconcile failed for lane %s", environment)
                 continue
@@ -665,11 +676,14 @@ class JobService:
             await self._nack(session, job, error=str(exc))
             return job
 
+        environment_kwargs = dict(job.environment_kwargs)
+        if environment_kwargs:
+            environment_kwargs["dataset"] = await store.task_org(session, job)
         spec = JobSpec(
             job_id=job.job_id,
             harbor_job_config=job.harbor_job_config,
             environment=job.environment,
-            environment_kwargs=dict(job.environment_kwargs),
+            environment_kwargs=environment_kwargs,
             submitted_by=job.submitted_by,
             litellm_key=job.litellm_key,
             # Non-secret selectors like `REWARDKIT_JUDGE`. Submission validates

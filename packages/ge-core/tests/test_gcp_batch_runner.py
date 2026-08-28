@@ -531,20 +531,32 @@ async def test_reconcile_deletes_only_what_no_live_job_explains(tmp_path: Path) 
     old = h.now - timedelta(days=2)
     h.batch.set_state(orphan_name, SUCCEEDED, at=old)
 
-    # A live Batch job the database has forgotten is cancelled, not ignored.
+    # Live on the estate but terminal in this database: the lease was lost.
     ghost = h.spec()
     await h.runner.submit(ghost)
     ghost_name = h.job_name(ghost.job_id, BatchPhase.AGENT)
     h.batch.set_state(ghost_name, RUNNING)
 
-    report = await h.runner.reconcile(active_job_ids=[live.job_id])
+    # Another deployment's job (no row here): reported, never touched.
+    foreign = h.spec()
+    await h.runner.submit(foreign)
+    foreign_name = h.job_name(foreign.job_id, BatchPhase.AGENT)
+    h.batch.set_state(foreign_name, RUNNING)
+
+    report = await h.runner.reconcile(
+        active_job_ids=[live.job_id],
+        known_job_ids=[live.job_id, orphan.job_id, ghost.job_id],
+    )
     assert report.deleted_jobs == [orphan_name]
     assert live_name in report.kept_jobs
     assert ghost_name in h.batch.cancelled
+    assert report.foreign_jobs == [foreign_name]
+    assert foreign_name not in h.batch.cancelled
     assert sorted(report.deleted_secrets) == sorted(
         [f"ge-job-{orphan.job_id}", f"ge-job-{ghost.job_id}"]
     )
     assert f"ge-job-{live.job_id}" in h.secrets.payloads
+    assert f"ge-job-{foreign.job_id}" in h.secrets.payloads
 
 
 def test_google_batch_job_mounts_socket_and_work_at_identical_paths() -> None:
