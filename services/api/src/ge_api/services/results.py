@@ -128,6 +128,7 @@ _JOB_STAT_COLUMNS = (
     "cost_usd",
 )
 _EVIDENCE_AUTHORITY = "_ge_evidence_authority"
+_GRADER_WINDOW = "_ge_grader_window"
 _EVIDENCE_REASON = "_ge_evidence_reason"
 _EVIDENCE_JOB_HMAC = "_ge_evidence_job_hmac_sha256"
 _INVALID_EVIDENCE_REASONS = frozenset(
@@ -196,6 +197,8 @@ class _TrialEvidence:
     atif_final_metrics: Mapping[str, Any] | None = None
     receipt_digest: str | None = None
     replay_payload_hmac: Callable[[object], str | None] | None = None
+    #: Batch regrade trial's own window; the row carries the agent trial's.
+    grader_window: Mapping[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -306,13 +309,14 @@ def _read_trial_results(
         parsed.append((result_path, payload, _uuid(payload.get("id"))))
 
     trial_ids = tuple(trial_id for _, _, trial_id in parsed)
+    grader_windows: dict[Path, dict[str, Any]] = {}
     if batch_job_dir(root) is not None:
         # A GCP Batch tree (121): its own conjunction, never the local one.
         # The regrade trial's window is the grading; report the agent run's.
         for result_path, payload, _ in parsed:
             window = agent_phase_window(result_path.parent)
             if window:
-                payload["_ge_grader_window"] = {
+                grader_windows[result_path] = {
                     k: payload.get(k) for k in ("started_at", "finished_at")
                 }
                 payload.update(window)
@@ -366,6 +370,7 @@ def _read_trial_results(
                     reward_errors=reward_errors,
                     atif_final_metrics=atif_final_metrics,
                     receipt_digest=evidence.receipt_digest,
+                    grader_window=grader_windows.get(result_path),
                     replay_payload_hmac=(
                         evidence.protected_payload_hmac
                         if evidence.replay_protected
@@ -932,6 +937,8 @@ async def ingest_trial_result(
     )
     harbor_payload = dict(scrubbed_trial)
     harbor_payload.update(evidence_projection)
+    if evidence.grader_window:
+        harbor_payload[_GRADER_WINDOW] = dict(evidence.grader_window)
 
     values: dict[str, Any] = {
         "trial_id": trial_id,

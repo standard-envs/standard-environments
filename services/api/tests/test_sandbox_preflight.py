@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from ge_api.services.sandbox import task_regrade_reasons
 
 BASE = """schema_version = "1.4"
@@ -86,3 +88,16 @@ async def test_registry_image_map_reads_only_registry_digest_rows(session) -> No
         "ge-minimal:0.1.0": "us-east1-docker.pkg.dev/p/ge/ge-minimal@sha256:" + "b" * 64
     }
     assert unmapped == ["ge-verifier:0.4.0"]
+
+
+def test_multi_stage_from_names_are_not_images(tmp_path: Path) -> None:
+    from ge_api.services.sandbox import local_image_references
+
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "Dockerfile").write_text(
+        "FROM ace-food-grader:0.1.0 AS base\n"
+        "FROM --platform=linux/amd64 BASE\n"
+        "FROM scratch\n"
+        "COPY . /tests/\n"
+    )
+    assert local_image_references(tmp_path) == ["ace-food-grader:0.1.0"]

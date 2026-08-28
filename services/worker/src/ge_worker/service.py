@@ -1836,7 +1836,11 @@ class JobService:
         against the same output directory.
         """
         async with self._sessionmaker() as session:
-            jobs = await store.adopt_running(session, kinds=self._settings.kinds)
+            jobs = await store.adopt_running(
+                session,
+                kinds=self._settings.kinds,
+                environments=self._served_environments(),
+            )
             for job in jobs:
                 # The row is legitimately running, but its lease token belongs
                 # to a process that no longer exists -- and `heartbeat` and
@@ -1868,6 +1872,7 @@ class JobService:
                 cancellation = await store.claim_cancellation(
                     session,
                     kinds=self._settings.kinds,
+                    environments=self._served_environments(),
                     exclude_job_ids=attempted_cancellations,
                     lease_seconds=self._settings.lease_seconds,
                 )

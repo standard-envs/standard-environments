@@ -1,7 +1,7 @@
 """121: per-job sandbox selection and remote-phase facts for the GCP Batch lane.
 
 Revision ID: 121a1b2c3d4e
-Revises: 149a1b2c3d4e
+Revises: 135b1c2d3e4f
 
 No jsonb (SPEC 7.1, `test_category_b_tables_have_no_jsonb`): the selection
 is three columns, the image mapping and per-phase provider facts are rows.

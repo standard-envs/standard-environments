@@ -31,7 +31,8 @@ GCPBATCH = RunnerEnvironment.GCPBATCH.value
 
 
 _FROM = re.compile(
-    r"^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)", re.IGNORECASE | re.MULTILINE
+    r"^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?",
+    re.IGNORECASE | re.MULTILINE,
 )
 
 
@@ -55,9 +56,16 @@ def local_image_references(root: Path) -> list[str]:
         root / "environment" / "Dockerfile",
     ):
         if dockerfile.is_file():
-            for match in _FROM.finditer(dockerfile.read_text()):
+            matches = list(_FROM.finditer(dockerfile.read_text()))
+            # `FROM <stage>` names an earlier build stage, not an image.
+            stages = {m.group(2).lower() for m in matches if m.group(2)}
+            for match in matches:
                 ref = match.group(1)
-                if ref.lower() != "scratch" and not ref.startswith("$"):
+                if (
+                    ref.lower() not in stages
+                    and ref.lower() != "scratch"
+                    and not ref.startswith("$")
+                ):
                     refs.append(ref)
     return [r for r in dict.fromkeys(refs) if not _registry_digest_reference(r)]
 

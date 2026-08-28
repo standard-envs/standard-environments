@@ -256,6 +256,7 @@ async def claim_cancellation(
     session: AsyncSession,
     *,
     kinds: list[str] | None = None,
+    environments: Sequence[str] | None = None,
     exclude_job_ids: set[UUID] | None = None,
     lease_seconds: int = 300,
 ) -> JobSubmission | None:
@@ -289,6 +290,8 @@ async def claim_cancellation(
     ]
     if kinds:
         conditions.append(JobSubmission.kind.in_(kinds))
+    if environments is not None:
+        conditions.append(JobSubmission.environment.in_(list(environments)))
     if exclude_job_ids:
         conditions.append(JobSubmission.job_id.not_in(exclude_job_ids))
     job = await session.scalar(
@@ -315,6 +318,7 @@ async def claim_terminalization(
     session: AsyncSession,
     *,
     kinds: list[str] | None = None,
+    environments: Sequence[str] | None = None,
     job_id: UUID | None = None,
     expected_lease_token: UUID | None = None,
     exclude_job_ids: set[UUID] | None = None,
@@ -349,6 +353,8 @@ async def claim_terminalization(
         conditions.append(JobSubmission.cancel_requested_at.is_(None))
     if kinds:
         conditions.append(JobSubmission.kind.in_(kinds))
+    if environments is not None:
+        conditions.append(JobSubmission.environment.in_(list(environments)))
     if job_id is not None:
         conditions.append(JobSubmission.job_id == job_id)
     if exclude_job_ids:
@@ -504,6 +510,7 @@ async def adopt_running(
     session: AsyncSession,
     *,
     kinds: list[str] | None = None,
+    environments: Sequence[str] | None = None,
     exclude_job_ids: set[UUID] | None = None,
 ) -> list[JobSubmission]:
     """Jobs that were running when we last stopped, and have a live handle.
@@ -527,6 +534,8 @@ async def adopt_running(
     ]
     if kinds:
         conditions.append(JobSubmission.kind.in_(kinds))
+    if environments is not None:
+        conditions.append(JobSubmission.environment.in_(list(environments)))
     if exclude_job_ids:
         conditions.append(JobSubmission.job_id.not_in(exclude_job_ids))
     rows = await session.scalars(
