@@ -76,7 +76,7 @@ test("opens the retained Harbor analyze report from the completed gate rung", as
               trial_id: CHECK_TRIAL_ID,
             },
           ],
-          analyze_report: {
+          quality_report: {
             trial_id: CHECK_TRIAL_ID,
             agent: "harbor-analyze",
             model: "quality-checker-v1",
@@ -122,9 +122,9 @@ test("opens the retained Harbor analyze report from the completed gate rung", as
   await page.goto(`/tasks/${TASK_ID}`);
 
   await expect(page.getByText("completed-analyze", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "View analyze report" }).click();
+  await page.getByRole("button", { name: "View task quality report" }).click();
 
-  const report = page.getByRole("dialog", { name: "Analyze report" });
+  const report = page.getByRole("dialog", { name: "Task quality report" });
   await expect(report).toBeVisible();
   await expect(report).toContainText("harbor-analyze · quality-checker-v1");
   await expect(report).toContainText("task_is_self_contained");

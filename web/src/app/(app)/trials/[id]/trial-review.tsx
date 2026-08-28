@@ -289,7 +289,7 @@ export function TrialAnalysisControl({
           else launch.mutate();
         }}
       >
-        {busy ? "Analyzing…" : value?.report ? "View analysis" : "Analyze"}
+        {busy ? "Analyzing…" : value ? "View analysis" : "Analyze"}
       </Button>
       {launch.error ? (
         <span className="max-w-64 truncate font-mono text-[11px] text-err">
@@ -314,7 +314,7 @@ export function TrialAnalysisControl({
             {value.error ? <p className="text-err">{value.error}</p> : null}
             {value.report ? (
               <AnalysisReport report={value.report} />
-            ) : (
+            ) : value.error ? null : (
               <p className="font-mono text-[12px] text-muted">
                 Harbor is evaluating this retained trajectory against the analysis rubric.
               </p>

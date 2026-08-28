@@ -504,6 +504,52 @@ async def test_task_workspace_reports_pending_then_running_rung_lifecycle(
     ]
 
 
+async def test_task_workspace_does_not_mix_a_new_ladder_with_old_rungs(
+    client, session, gated_task, claude_credential, bundle_storage, tmp_path
+) -> None:
+    """A re-gate starts a new ladder instead of borrowing the prior verdict."""
+    _, gate = await _drive(
+        session,
+        gated_task,
+        bundle_storage,
+        tmp_path / "bundles",
+        credential_id=claude_credential.credential_id,
+        quality_estimated_usd=0.10,
+    )
+    assert gate is not None and gate.passed
+
+    service = _service(session, _LadderRunner(gated_task.digest), bundle_storage)
+    new_job = await enqueue_gate_run(
+        session,
+        gated_task,
+        meter=service._services.meter,
+        bundle_root=tmp_path / "bundles",
+        submitted_by=CONTRIBUTOR.user_id,
+        estimated_usd=0.25,
+        quality_estimated_usd=0.10,
+        credential_id=claude_credential.credential_id,
+    )
+    await session.execute(
+        sa.update(ValidityGateRun)
+        .where(ValidityGateRun.job_id == new_job.job_id)
+        .values(requested_at=datetime(2027, 1, 1, tzinfo=UTC))
+    )
+    await session.flush()
+
+    response = await client.get(
+        f"/tasks/{gated_task.task_id}/workspace",
+        headers=as_user(CONTRIBUTOR.user_id),
+    )
+    assert response.status_code == 200, response.text
+    validity_gate = response.json()["validity_gate"]
+    assert [(rung["rung"], rung["status"]) for rung in validity_gate["rungs"]] == [
+        ("nop", "pending"),
+        ("oracle", "not_run"),
+        ("check", "not_run"),
+    ]
+    assert validity_gate["quality_report"] is None
+
+
 async def test_task_detail_keeps_a_completed_report_without_explanations(
     client, session, gated_task, claude_credential, bundle_storage, tmp_path
 ) -> None:

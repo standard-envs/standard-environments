@@ -81,9 +81,24 @@ async def read_task_validity_gate(
         )
     ).all()
     latest: dict[GateRung, tuple[ValidityGateRun, JobSubmission]] = {}
-    for run, job in rung_rows:
-        if run.rung is not None:
-            latest.setdefault(run.rung, (run, job))
+    nop_pair = next(
+        ((run, job) for run, job in rung_rows if run.rung is GateRung.NOP),
+        None,
+    )
+    if nop_pair is not None:
+        latest[GateRung.NOP] = nop_pair
+        nop_run, _ = nop_pair
+        oracle_pair = next(
+            (
+                (run, job)
+                for run, job in rung_rows
+                if run.rung is GateRung.ORACLE
+                and run.predecessor_job_id == nop_run.job_id
+            ),
+            None,
+        )
+        if oracle_pair is not None:
+            latest[GateRung.ORACLE] = oracle_pair
 
     rungs: list[ValidityGateRungRead] = []
     for rung in (GateRung.NOP, GateRung.ORACLE):
@@ -105,18 +120,28 @@ async def read_task_validity_gate(
             )
         )
 
-    quality_row = (
-        await session.execute(
-            sa.select(DraftQualityCheckRun, JobSubmission)
-            .join(JobSubmission, JobSubmission.job_id == DraftQualityCheckRun.job_id)
-            .where(DraftQualityCheckRun.task_id == task_id)
-            .order_by(
-                JobSubmission.submitted_at.desc(),
-                JobSubmission.job_id.desc(),
+    oracle_pair = latest.get(GateRung.ORACLE)
+    quality_row = None
+    if oracle_pair is not None:
+        oracle_run, _ = oracle_pair
+        quality_row = (
+            await session.execute(
+                sa.select(DraftQualityCheckRun, JobSubmission)
+                .join(
+                    JobSubmission,
+                    JobSubmission.job_id == DraftQualityCheckRun.job_id,
+                )
+                .where(
+                    DraftQualityCheckRun.task_id == task_id,
+                    DraftQualityCheckRun.predecessor_oracle_job_id == oracle_run.job_id,
+                )
+                .order_by(
+                    JobSubmission.submitted_at.desc(),
+                    JobSubmission.job_id.desc(),
+                )
+                .limit(1)
             )
-            .limit(1)
-        )
-    ).one_or_none()
+        ).one_or_none()
     if quality_row is None:
         rungs.append(ValidityGateRungRead(rung="check", status="not_run"))
         read.rungs = rungs

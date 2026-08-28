@@ -90,6 +90,43 @@ it("offers Analyze on a completed trial and renders Harbor's report", async () =
   expect(fetchMock.mock.calls[1]?.[1]).toMatchObject({ method: "POST" });
 });
 
+it("labels a retained analysis failure as a view action", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      Response.json({
+        job_id: "26af7554-ad7d-4141-b9bb-d31b12933aa0",
+        source_trial_id: TRIAL,
+        status: "failed",
+        agent: "antigravity-cli",
+        model: "gemini-3.7-flash-medium",
+        report: null,
+        error: "Harbor retained no analysis report.",
+      }),
+    ),
+  );
+  const user = userEvent.setup();
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <TrialAnalysisControl
+        trialId={TRIAL}
+        devUserId="dev-contributor"
+        agent="antigravity-cli"
+        model="gemini-3.7-flash-medium"
+      />
+    </QueryClientProvider>,
+  );
+
+  await user.click(await screen.findByRole("button", { name: "View analysis" }));
+
+  expect(
+    await screen.findByRole("dialog", { name: "Trial analysis" }),
+  ).toHaveTextContent("Harbor retained no analysis report.");
+});
+
 it.each(["agent-trajectory", "agent-transcript"] as const)(
   "renders complete ATIF from a %s trace as transcript UI with its download",
   async (kind) => {
