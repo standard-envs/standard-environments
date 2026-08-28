@@ -1277,12 +1277,13 @@ function transcriptFromPreview(
   status: "running" | "complete" | "error",
 ): Transcript {
   const preview = previewTrajectory(state, steps);
-  return transcriptFromAtif(
+  return transcriptFromAtifView(
     trialId,
     preview.trajectory,
     status,
     state?.estimated_cost_usd,
     preview.structured,
+    true,
   );
 }
 
@@ -1553,14 +1554,37 @@ function retryDelay(milliseconds: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-/** Convert validated ATIF transport data into the existing module contract. */
+/** Convert authoritative ATIF data without discarding retained evidence. */
 export function transcriptFromAtif(
   trialId: string,
   trajectory: AtifTrajectory,
   status: "running" | "complete" | "error",
   estimatedCost?: number | null,
-  liveProjectionStructured = false,
 ): Transcript {
+  return transcriptFromAtifView(
+    trialId,
+    trajectory,
+    status,
+    estimatedCost,
+    false,
+    false,
+  );
+}
+
+function transcriptFromAtifView(
+  trialId: string,
+  trajectory: AtifTrajectory,
+  status: "running" | "complete" | "error",
+  estimatedCost: number | null | undefined,
+  liveProjectionStructured: boolean,
+  boundLivePreview: boolean,
+): Transcript {
+  const visibleText = (value: string, label: string, sourceCallId?: string) =>
+    boundLivePreview
+      ? boundedLivePreview(value, label, sourceCallId)
+      : sourceCallId
+        ? `[${sourceCallId}] ${value}`
+        : value;
   const model = trajectory.agent.model_name ?? "unknown";
   const modelProvider = model.includes("/") ? model.split("/", 1)[0] : null;
   const atifCost = trajectory.final_metrics?.total_cost_usd ?? null;
@@ -1607,7 +1631,7 @@ export function transcriptFromAtif(
         detail: "Context collapsed",
         durationMs: 0,
         ...(step.message
-          ? { payload: boundedLivePreview(redactSecrets(step.message), "Context") }
+          ? { payload: visibleText(redactSecrets(step.message), "Context") }
           : {}),
       };
     }
@@ -1619,7 +1643,7 @@ export function transcriptFromAtif(
       // prints, `payload` is what a step-row renderer expands. Redaction is
       // applied here as it is everywhere else on this path.
       const text = step.message ? redactSecrets(step.message) : "";
-      const preview = boundedLivePreview(text, "Raw output");
+      const preview = visibleText(text, "Raw output");
       return {
         id: String(step.step_id),
         kind: "output",
@@ -1629,17 +1653,17 @@ export function transcriptFromAtif(
         ...(preview ? { payload: preview } : {}),
       };
     }
-    const payload = boundedLivePreview(
+    const payload = visibleText(
       [
       step.tool_calls?.length
-        ? boundedLivePreview(
+        ? visibleText(
             JSON.stringify(redactArtifact(step.tool_calls)),
             "Tool input",
           )
         : "",
       observations
         .map((result) =>
-          boundedLivePreview(
+          visibleText(
             redactSecrets(result.content),
             "Tool result",
             result.source_call_id,
@@ -1654,14 +1678,14 @@ export function transcriptFromAtif(
     return {
       id: String(step.step_id),
       kind: tool ? "tool" : final ? "final" : "think",
-      name: boundedLivePreview(
+      name: visibleText(
         step.tool_calls?.[0]?.function_name ??
           (observations.length > 0 ? "Tool result" : final ? "Final answer" : "Agent"),
         "Tool name",
       ),
       detail:
         (step.message
-          ? boundedLivePreview(redactSecrets(step.message), "Assistant narration")
+          ? visibleText(redactSecrets(step.message), "Assistant narration")
           : null) ??
         (observations.length > 0
           ? `${observations.length} tool result${observations.length === 1 ? "" : "s"}`
@@ -1699,7 +1723,7 @@ export function transcriptFromAtif(
     // promote — the terminal pane already is the whole output.
     ...(status === "complete" && !raw && lastMessage
       ? {
-          finalAnswer: boundedLivePreview(
+          finalAnswer: visibleText(
             redactSecrets(lastMessage),
             "Final answer",
           ),

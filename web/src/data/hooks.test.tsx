@@ -1241,7 +1241,14 @@ describe("useWorkspace with a live trial", () => {
                   step_id: 1,
                   source: "agent",
                   timestamp: "2026-08-19T09:00:00Z",
-                  message: "done",
+                  message: "d".repeat(40_000),
+                  tool_calls: [
+                    {
+                      tool_call_id: "terminal-1",
+                      function_name: "finish",
+                      arguments: {},
+                    },
+                  ],
                 },
               ],
               final_metrics: { total_cost_usd: 0.3 },
@@ -1262,7 +1269,8 @@ describe("useWorkspace with a live trial", () => {
         costUsd: 0.3,
         costMeasurementSource: "atif_final_metrics",
         tokens: { input: null, cache: null, output: null },
-        steps: [{ detail: "done" }],
+        steps: [{ detail: "d".repeat(40_000) }],
+        finalAnswer: "d".repeat(40_000),
       }),
     );
     expect(stream).toHaveBeenCalledTimes(2);
@@ -1715,7 +1723,7 @@ describe("useWorkspace with a live trial", () => {
     mounted.unmount();
   });
 
-  it("labels grok-build shell activity and omits an oversized result preview", () => {
+  it("retains complete oversized evidence in an authoritative trajectory", () => {
     const transcript = transcriptFromAtif(
       liveRef,
       {
@@ -1754,19 +1762,11 @@ describe("useWorkspace with a live trial", () => {
         detail: "Checking the workspace.",
       }),
     ]);
-    expect(transcript.steps[0]?.payload).toContain(
-      "Tool result omitted from preview: 40000 bytes",
-    );
-    expect(transcript.steps[0]?.payload).toContain(
-      "full retained evidence",
-    );
-    expect(transcript.steps[0]?.payload).not.toContain("x".repeat(1_000));
-    expect(new TextEncoder().encode(transcript.steps[0]?.payload).byteLength).toBeLessThan(
-      20_000,
-    );
+    expect(transcript.steps[0]?.payload).toContain("x".repeat(40_000));
+    expect(transcript.steps[0]?.payload).not.toContain("omitted from preview");
   });
 
-  it("bounds every caller-visible structured step field with retained-evidence wording", () => {
+  it("retains every redacted caller-visible field in an authoritative trajectory", () => {
     const transcript = transcriptFromAtif(
       liveRef,
       {
@@ -1791,21 +1791,10 @@ describe("useWorkspace with a live trial", () => {
       "running",
     );
 
-    for (const step of transcript.steps) {
-      for (const value of [step.name, step.detail, step.payload]) {
-        if (value !== undefined) {
-          expect(new TextEncoder().encode(value).byteLength).toBeLessThan(20_000);
-        }
-      }
-    }
-    expect(transcript.steps[0]?.payload).toContain("Context omitted from preview");
-    expect(transcript.steps[1]?.name).toContain("Tool name omitted from preview");
-    expect(transcript.steps[1]?.detail).toContain(
-      "Assistant narration omitted from preview",
-    );
-    expect(JSON.stringify(transcript.steps)).toContain("full retained evidence");
-    expect(JSON.stringify(transcript.steps)).not.toContain("n".repeat(1_000));
-    expect(JSON.stringify(transcript.steps)).not.toContain("t".repeat(1_000));
+    expect(transcript.steps[0]?.payload).toBe("c".repeat(40_000));
+    expect(transcript.steps[1]?.name).toBe("t".repeat(40_000));
+    expect(transcript.steps[1]?.detail).toBe("n".repeat(40_000));
+    expect(JSON.stringify(transcript.steps)).not.toContain("omitted from preview");
   });
 
   it("projects captured grok-build shell frames through shared tool steps", async () => {
@@ -1839,7 +1828,7 @@ describe("useWorkspace with a live trial", () => {
             toolCallId: "shell-1",
             status: "completed",
             content: [],
-            rawOutput: { exit_code: 0, output: "/app\n" },
+            rawOutput: { exit_code: 0, output: "x".repeat(40_000) },
             locations: [],
           },
           { type: "text", data: " Done." },
@@ -1874,7 +1863,13 @@ describe("useWorkspace with a live trial", () => {
       ]),
     );
     expect(mounted.result.current.transcript?.steps[1]?.payload).toContain(
-      '"output":"/app\\n"',
+      "Tool result omitted from preview: 40027 bytes",
+    );
+    expect(mounted.result.current.transcript?.steps[1]?.payload).toContain(
+      "full retained evidence",
+    );
+    expect(mounted.result.current.transcript?.steps[1]?.payload).not.toContain(
+      "x".repeat(1_000),
     );
     mounted.unmount();
   });

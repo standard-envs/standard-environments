@@ -196,6 +196,12 @@ class IncrementalCodexProjector:
                 self._flush_pending(steps)
         elif kind == "task_complete":
             self._flush_pending(steps)
+        elif kind == "mcp_tool_call_end":
+            completed = self._matched_mcp_result(payload)
+            if completed is not None:
+                call_id, content = completed
+                self.pending_tool_results[call_id] = "\n".join(content)
+                self.saw_model_output = True
 
     def _consume_response(
         self,
@@ -286,6 +292,20 @@ class IncrementalCodexProjector:
         payload = event.get("payload")
         if not isinstance(payload, dict) or payload.get("type") != "mcp_tool_call_end":
             return False
+        completed = self._matched_mcp_result(payload)
+        if completed is None:
+            return False
+        call_id, _content = completed
+        self.pending_tool_results[call_id] = (
+            f"[Tool result omitted from live preview: {line_bytes} bytes; "
+            "download raw agent output for full retained evidence.]"
+        )
+        self.saw_model_output = True
+        return True
+
+    def _matched_mcp_result(
+        self, payload: dict[str, Any]
+    ) -> tuple[str, list[str]] | None:
         call_id = payload.get("call_id")
         invocation = payload.get("invocation")
         duration = payload.get("duration")
@@ -304,7 +324,7 @@ class IncrementalCodexProjector:
             or not self._is_non_negative_int(duration.get("nanos"))
             or not self._is_captured_mcp_result(result)
         ):
-            return False
+            return None
         pending_call = next(
             (
                 call
@@ -314,13 +334,9 @@ class IncrementalCodexProjector:
             None,
         )
         if pending_call is None or pending_call["function_name"] != invocation["tool"]:
-            return False
-        self.pending_tool_results[call_id] = (
-            f"[Tool result omitted from live preview: {line_bytes} bytes; "
-            "download raw agent output for full retained evidence.]"
-        )
-        self.saw_model_output = True
-        return True
+            return None
+        assert isinstance(result, dict)
+        return call_id, [block["text"] for block in result["Ok"]["content"]]
 
     @staticmethod
     def _is_non_negative_int(value: Any) -> bool:
