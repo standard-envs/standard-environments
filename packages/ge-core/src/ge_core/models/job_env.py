@@ -111,10 +111,7 @@ JOB_ENV_SELECTOR_VALUES: Mapping[str, frozenset[str]] = MappingProxyType(
     {
         "REWARDKIT_JUDGE": frozenset(provider.id for provider in _CLI_JUDGES),
         "REWARDKIT_MODEL": frozenset().union(*JUDGE_MODEL_VALUES.values()),
-        **{
-            name: frozenset().union(*provider.efforts_by_slug.values())
-            for name, provider in _EFFORT_JUDGES.items()
-        },
+        **{name: provider.effort_values for name, provider in _EFFORT_JUDGES.items()},
     }
 )
 
@@ -128,7 +125,9 @@ JOB_ENV_SELECTOR_HELP = (
     "that CLI judge (codex: the account catalog, query with `codex debug "
     "models`; claude-code: claude CLI ids/aliases; agy: measured agy slugs) "
     "and never accompanies a provider judge; "
-    "AGY_MODEL_EFFORT=low|medium|high pairs only with REWARDKIT_JUDGE=agy "
+    "CODEX_MODEL_EFFORT=low|medium|high|xhigh|max|ultra optionally overrides "
+    "a selected codex model; AGY_MODEL_EFFORT=low|medium|high pairs only with "
+    "REWARDKIT_JUDGE=agy "
     "and the slug's measured effort, and is required for effort-tiered agy "
     "slugs."
 )
@@ -185,15 +184,16 @@ def refused_job_env_selector_names(env: Mapping[str, str]) -> frozenset[str]:
         # Name the ABSENT selector, not the model (Devin, PR 101): the
         # actionable fix is adding the effort, and a refusal naming
         # REWARDKIT_MODEL sent the caller to change the wrong field.
+        model_efforts = provider.efforts_by_slug.get(model or "", frozenset())
         allowed = (
-            provider.efforts_by_slug.get(model or "", frozenset())
-            if judge == provider.id
+            (model_efforts if provider.effort_required else provider.effort_values)
+            if judge == provider.id and model
             else frozenset()
         )
         if name in env:
             if env[name] not in allowed:
                 refused.add(name)
-        elif allowed:
+        elif provider.effort_required and model_efforts:
             # Effort-tiered slugs hard-reject at the CLI's arg parse when the
             # flag is absent; refusing here fails submit, not grading.
             refused.add(name)

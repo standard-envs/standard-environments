@@ -53,6 +53,7 @@ from ge_core.models.job_env import (
     is_openrouter_judge_route,
 )
 from ge_core.models.market import CredentialSource
+from ge_core.models.model_providers import CODEX_MODEL_EFFORTS
 from ge_core.models.review import ReviewDecision, ReviewState, SubmissionTarget
 from ge_core.models.task import (
     GateCredentialPolicy,
@@ -278,6 +279,7 @@ class CodexModelJobEnvSelectors(BaseModel):
 
     REWARDKIT_JUDGE: Literal["codex"]
     REWARDKIT_MODEL: str
+    CODEX_MODEL_EFFORT: str | None = None
 
     @field_validator("REWARDKIT_MODEL")
     @classmethod
@@ -288,6 +290,13 @@ class CodexModelJobEnvSelectors(BaseModel):
                 "REWARDKIT_MODEL is not an admissible model slug for the "
                 "named judge backend"
             )
+        return value
+
+    @field_validator("CODEX_MODEL_EFFORT")
+    @classmethod
+    def _reviewed_codex_effort(cls, value: str | None) -> str | None:
+        if value is not None and value not in CODEX_MODEL_EFFORTS:
+            raise ValueError("CODEX_MODEL_EFFORT is not a supported Codex level")
         return value
 
 
@@ -1305,6 +1314,7 @@ class AgentCatalogModelRead(BaseModel):
     supported_parameters: list[str] = Field(default_factory=list)
     price: AgentModelPriceRead | None = None
     efforts: list[str] = Field(default_factory=list)
+    default_effort: str | None = None
     is_free: bool
     available: bool
     availability_reason: CatalogUnavailableReason | None = None

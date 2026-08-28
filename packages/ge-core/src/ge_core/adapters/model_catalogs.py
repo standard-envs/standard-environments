@@ -155,6 +155,39 @@ class CodexCliCatalog:
         provider = self._provider
         try:
             payload = await self._read()
+            listed = payload.get("models", [])
+            if not isinstance(listed, list):
+                listed = []
+            models = tuple(
+                CatalogModel(
+                    provider_model_id=str(item["slug"]),
+                    harbor_model_name=provider.harbor_model_name(str(item["slug"])),
+                    display_name=str(item.get("display_name") or item["slug"]),
+                    efforts=tuple(
+                        str(level["effort"])
+                        for level in item.get("supported_reasoning_levels", [])
+                        if isinstance(level, dict)
+                        and level.get("effort") in provider.effort_values
+                    ),
+                    default_effort=(
+                        str(item["default_reasoning_level"])
+                        if item.get("default_reasoning_level") in provider.effort_values
+                        and any(
+                            isinstance(level, dict)
+                            and level.get("effort")
+                            == item.get("default_reasoning_level")
+                            for level in item.get("supported_reasoning_levels", [])
+                        )
+                        else None
+                    ),
+                )
+                for item in listed
+                # Hidden slugs are internal (codex-auto-review, gpt-reserve), and
+                # never offer a slug the submit path must refuse.
+                if isinstance(item, dict)
+                and item.get("visibility") == "list"
+                and provider.admits_model(str(item.get("slug", "")))
+            )
         except FileNotFoundError:
             return unavailable_catalog(
                 provider, self.ENDPOINT, CatalogUnavailableReason.PROVIDER_UNAVAILABLE
@@ -167,27 +200,6 @@ class CodexCliCatalog:
             return unavailable_catalog(
                 provider, self.ENDPOINT, CatalogUnavailableReason.INVALID_RESPONSE
             )
-        listed = payload.get("models", [])
-        if not isinstance(listed, list):
-            listed = []
-        models = tuple(
-            CatalogModel(
-                provider_model_id=str(item["slug"]),
-                harbor_model_name=provider.harbor_model_name(str(item["slug"])),
-                display_name=str(item.get("display_name") or item["slug"]),
-                efforts=tuple(
-                    str(level["effort"])
-                    for level in item.get("supported_reasoning_levels", [])
-                    if isinstance(level, dict) and "effort" in level
-                ),
-            )
-            for item in listed
-            # Hidden slugs are internal (codex-auto-review, gpt-reserve), and
-            # never offer a slug the submit path must refuse.
-            if isinstance(item, dict)
-            and item.get("visibility") == "list"
-            and provider.admits_model(str(item.get("slug", "")))
-        )
         return ModelCatalog(
             provider=provider.credential_provider,
             credential_id=None,

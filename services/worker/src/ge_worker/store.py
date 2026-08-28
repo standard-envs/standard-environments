@@ -71,9 +71,9 @@ async def enqueue(
 
     `credentials` is a mapping because a trial needs two: the agent drives the
     harness and the verifier's judge authenticates separately, usually to a
-    different provider (R24). `env` carries only `REWARDKIT_JUDGE` and
-    `REWARDKIT_MODEL`; the shared service refuses every name/value pair outside
-    the pinned registry, so this cannot become a plaintext or host-process-control
+    different provider (R24). `env` carries only the shared registry's reviewed
+    judge/model/effort selectors; the shared service refuses every other
+    name/value pair, so this cannot become a plaintext or host-process-control
     channel.
     """
     job = JobSubmission(

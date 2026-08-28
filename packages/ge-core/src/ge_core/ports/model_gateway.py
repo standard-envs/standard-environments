@@ -124,7 +124,15 @@ class CatalogModel:
     #: Measured reasoning efforts the provider's consumer accepts for this
     #: slug; empty when the flag is rejected or the provider has no such axis.
     efforts: tuple[str, ...] = ()
+    #: Provider-selected effort when the caller sends no explicit override.
+    default_effort: str | None = None
     availability_reason: CatalogUnavailableReason | None = None
+
+    def __post_init__(self) -> None:
+        if self.default_effort is not None and self.default_effort not in self.efforts:
+            raise ValueError(
+                "a model's default effort must be one of its supported efforts"
+            )
 
     @property
     def is_free(self) -> bool:

@@ -3,12 +3,31 @@ import { describe, expect, it } from "vitest";
 import type { AgentRosterEntry, Credential, RunTargetSelection } from "@/contracts";
 
 import {
+  judgeEnvironment,
   resolveRunTargetRefusal,
   resolveRunTargets,
   runTargetRefusal,
   selectPreferredCredential,
   selectAvailableTargets,
 } from "./workbench";
+
+describe("judgeEnvironment", () => {
+  it("leaves Codex on the model default unless an override is explicit", () => {
+    expect(
+      judgeEnvironment("codex", "gpt-5.6-sol", undefined, ""),
+    ).toEqual({
+      REWARDKIT_JUDGE: "codex",
+      REWARDKIT_MODEL: "gpt-5.6-sol",
+    });
+    expect(
+      judgeEnvironment("codex", "gpt-5.6-sol", undefined, "ultra"),
+    ).toEqual({
+      REWARDKIT_JUDGE: "codex",
+      REWARDKIT_MODEL: "gpt-5.6-sol",
+      CODEX_MODEL_EFFORT: "ultra",
+    });
+  });
+});
 
 function credential(id: string, isDefault: boolean): Credential {
   return {

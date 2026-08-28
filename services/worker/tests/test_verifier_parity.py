@@ -45,7 +45,7 @@ REFERENCE = "ge-verifier:test"
 def _labels(judges: str, **extra: str) -> dict[str, str]:
     return {
         JUDGES_LABEL: judges,
-        COMMIT_LABEL: "5197e85b4885fd67971554398579b4d6bdf06686",
+        COMMIT_LABEL: "501431bc5abc186beb7e9a18438712fb9b5c489b",
         VERSION_LABEL: "0.4.0",
         **extra,
     }
@@ -75,7 +75,7 @@ def test_labels_parse_into_a_sorted_manifest() -> None:
     manifest = parse_manifest(_labels("codex,agy,claude-code"))
     assert manifest.judges == ("agy", "claude-code", "codex")
     assert manifest.image_version == "0.4.0"
-    assert manifest.rewardkit_commit == "5197e85b4885fd67971554398579b4d6bdf06686"
+    assert manifest.rewardkit_commit == "501431bc5abc186beb7e9a18438712fb9b5c489b"
     assert manifest.labelled is True
 
 
@@ -266,10 +266,14 @@ def _build_script():
 
 
 def test_the_build_reads_the_commit_ge_core_declares() -> None:
-    from ge_core.harbor.pin import harbor_pin
+    from ge_core.harbor.pin import HarborPin
 
-    inputs = _build_script().resolve("0.4.0", "ge-verifier", stage=False)
-    assert inputs.rewardkit_commit == harbor_pin().commit
+    build_script = _build_script()
+    declared = HarborPin.parse(
+        build_script.declared_rewardkit_spec(), distribution="harbor-rewardkit"
+    )
+    inputs = build_script.resolve("0.4.0", "ge-verifier", stage=False)
+    assert inputs.rewardkit_commit == declared.commit
     assert inputs.build_args()["HOST_JUDGES"] == ",".join(expected_judges())
 
 

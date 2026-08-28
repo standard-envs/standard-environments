@@ -326,13 +326,15 @@ def test_rendered_verifier_transports_model_selector_to_pinned_rewardkit(
     rubric = tomllib.loads((task_dir / "tests" / "rubric" / "rubric.toml").read_text())
     selectors = {
         "REWARDKIT_JUDGE": "codex",
-        "REWARDKIT_MODEL": "gpt-5.2",
+        "REWARDKIT_MODEL": "gpt-5.6-sol",
+        "CODEX_MODEL_EFFORT": "ultra",
     }
     referenced = {
         match.group(1)
         for value in task_config["verifier"]["env"].values()
         if (match := re.fullmatch(r"\$\{([^}:]+)(?::-[^}]*)?\}", value))
     }
+    assert set(selectors) <= referenced
 
     # Start without any provider/selector value referenced by the task. Tests
     # must not read a developer's real API key merely because it was exported
@@ -385,7 +387,13 @@ def test_rendered_verifier_transports_model_selector_to_pinned_rewardkit(
     assert judge.model == selectors["REWARDKIT_MODEL"]
     # RewardKit 0.1.7's Codex backend passes the selected model through without
     # the provider prefix that Codex itself does not accept.
-    assert get_agent(judge.agent).model_args(judge.model) == ["-m", "gpt-5.2"]
+    backend = get_agent(judge.agent)
+    command = backend.build_command("judge", {"type": "object"})
+    try:
+        assert command[-2:] == ["-c", "model_reasoning_effort=ultra"]
+        assert backend.model_args(judge.model) == ["-m", "gpt-5.6-sol"]
+    finally:
+        backend.cleanup()
     assert os.environ["REWARDKIT_MODEL"] == selectors["REWARDKIT_MODEL"]
     assert os.environ["ANTHROPIC_API_KEY"] == ""
     assert os.environ["OPENAI_API_KEY"] == ""
