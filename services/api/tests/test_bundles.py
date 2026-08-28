@@ -204,6 +204,17 @@ def test_dataset_domain_keeps_fallback_when_keyword_evidence_is_ambiguous(
     )
 
 
+def test_dataset_domain_keeps_fallback_when_task_keywords_are_not_utf8(
+    bundle_dir: Path,
+) -> None:
+    (bundle_dir / "task.toml").write_bytes(b"\xff\xfe")
+
+    assert (
+        infer_dataset_domain(None, [bundle_dir], fallback="deliverable-rubric")
+        == "deliverable-rubric"
+    )
+
+
 def test_dataset_summary_uses_a_controlled_common_keyword_domain(
     tmp_path: Path,
 ) -> None:

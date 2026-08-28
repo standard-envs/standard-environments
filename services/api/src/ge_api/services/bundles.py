@@ -394,8 +394,8 @@ def _words(value: str) -> tuple[str, ...]:
 
 def _task_keywords(root: Path) -> set[str]:
     try:
-        document = tomllib.loads((root / "task.toml").read_text())
-    except (OSError, tomllib.TOMLDecodeError):
+        document = tomllib.loads((root / "task.toml").read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
         return set()
     task = document.get("task")
     metadata = document.get("metadata")

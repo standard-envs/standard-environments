@@ -448,6 +448,19 @@ async def test_the_curated_envelope_passes_the_importer_s_own_preflight(
     assert envelope.manifest.provenance.source_published_at == published_at
 
 
+def test_dateless_curation_omits_source_publication_date_from_manifest(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source"
+    out = tmp_path / "envelope"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"world\n")
+
+    curate_dataset(source, out)
+
+    document = json.loads((out / "harbor-dataset-manifest.v1.json").read_bytes())
+    assert "source_published_at" not in document["provenance"]
+
+
 def test_a_stale_declared_digest_is_recorded_as_evidence_not_refused(
     tmp_path: Path,
 ) -> None:

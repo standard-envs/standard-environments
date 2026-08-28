@@ -1108,7 +1108,13 @@ def curate_dataset(
         raise CurationRefused("manifest_schema_invalid", str(exc)) from exc
     with _refusals(MANIFEST_NAME):
         _validate_manifest(manifest, limits)
-    manifest_digest = write_manifest(root, manifest.model_dump(mode="json"))
+    manifest_document = manifest.model_dump(mode="json")
+    if manifest.provenance.source_published_at is None:
+        # Keep dateless V1 manifests byte-compatible with envelopes produced
+        # before this optional provenance field existed. A real date remains
+        # part of the canonical document and therefore its digest.
+        manifest_document["provenance"].pop("source_published_at")
+    manifest_digest = write_manifest(root, manifest_document)
 
     unique_bytes = sum(store.blobs.values())
     return CuratedEnvelope(
