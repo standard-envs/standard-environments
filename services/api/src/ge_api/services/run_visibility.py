@@ -21,6 +21,8 @@ def job_visible_to(principal: Principal) -> sa.ColumnElement[bool]:
     if principal.is_admin:
         return sa.true()
     own = JobSubmission.submitted_by == principal.user_id
+    # Load-bearing: an outer query may join Task; this correlate keeps the
+    # EXISTS's Task local instead of binding it to that outer FROM.
     public_task = (
         sa.exists()
         .where(
