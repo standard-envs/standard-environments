@@ -223,6 +223,15 @@ async def test_owner_can_launch_and_read_completed_trial_analysis(
     assert body["model"] == "noop"
     assert body["report"] is None
 
+    conflicting = await client.post(
+        f"/trials/{trial.trial_id}/analyze",
+        json={"agent": "nop", "model": "different-model"},
+        headers=as_user(RUNNER),
+    )
+    assert conflicting.status_code == 409, conflicting.text
+    assert "active analysis" in conflicting.json()["detail"]
+    assert "different agent or model" in conflicting.json()["detail"]
+
     read_back = await client.get(
         f"/trials/{trial.trial_id}/analysis", headers=as_user(RUNNER)
     )

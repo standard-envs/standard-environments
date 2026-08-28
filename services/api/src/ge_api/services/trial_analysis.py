@@ -81,6 +81,10 @@ async def enqueue_trial_analysis(
         .limit(1)
     )
     if active is not None:
+        if active.agent != agent or active.model != model:
+            raise TrialAnalysisRefused(
+                f"active analysis {active.job_id} uses a different agent or model"
+            )
         return active
 
     credentials = []
