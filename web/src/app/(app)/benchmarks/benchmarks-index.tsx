@@ -35,14 +35,13 @@ export function BenchmarksIndex() {
       const completedOrder = right.completedRunCount - left.completedRunCount;
       if (completedOrder !== 0) return completedOrder;
       if (left.completedRunCount === 0) {
-        const leftPublished = left.sourcePublishedAt
-          ? Date.parse(left.sourcePublishedAt)
-          : Number.NEGATIVE_INFINITY;
-        const rightPublished = right.sourcePublishedAt
-          ? Date.parse(right.sourcePublishedAt)
-          : Number.NEGATIVE_INFINITY;
-        const publishedOrder = rightPublished - leftPublished;
-        if (publishedOrder !== 0) return publishedOrder;
+        const leftPublished = left.sourcePublishedAt;
+        const rightPublished = right.sourcePublishedAt;
+        if (leftPublished !== rightPublished) {
+          if (leftPublished === null) return 1;
+          if (rightPublished === null) return -1;
+          return rightPublished.localeCompare(leftPublished);
+        }
       }
       return left.name.localeCompare(right.name);
     });

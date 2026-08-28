@@ -185,6 +185,35 @@ describe("BenchmarksPage", () => {
     ).toEqual(["Zebra Suite", "Alpha Suite"]);
   });
 
+  it("orders undated zero-run benchmarks by name", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue([
+      {
+        ...APEX_AGENTS,
+        name: "zebra-suite",
+        completedRunCount: 0,
+        sourcePublishedAt: null,
+      },
+      {
+        ...AGENCY_BENCH,
+        name: "alpha-suite",
+        completedRunCount: 0,
+        sourcePublishedAt: null,
+      },
+    ]);
+
+    renderPage();
+    await screen.findByText("Zebra Suite");
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Sort benchmarks" }),
+      "completed",
+    );
+
+    expect(
+      screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent),
+    ).toEqual(["Alpha Suite", "Zebra Suite"]);
+  });
+
   it("links each card straight to its own detail page, no sector query", async () => {
     vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue([APEX_AGENTS]);
 
